@@ -36,7 +36,10 @@ export class PlansController {
     }
     const req = parsed.data;
 
-    const weather = await this.weather.forLocation(req.profile.location);
+    const weather = await this.weather.forLocationOnDate(
+      req.profile.location,
+      req.date,
+    );
 
     // Merge any client-supplied history with the account's stored history.
     const stored = await this.store.getHistory(userId);

@@ -43,6 +43,19 @@
 		return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 	})();
 
+	// Weather phrased in the right tense for the day being viewed: it *was* X on a
+	// past day, it *is* X today, it *will be* X on an upcoming day. Only shown once
+	// the plan for the selected day has loaded, so it never lags behind the date.
+	const weatherLine = $derived.by(() => {
+		if (view !== 'ready' || !plan?.weather) return null;
+		const { tempC, label } = plan.weather;
+		const t = `${Math.round(tempC)}°C · ${label.toLowerCase()}`;
+		const diff = selectedDate.compare(todayDate);
+		if (diff < 0) return `It was ${t}`;
+		if (diff > 0) return `It'll be ${t}`;
+		return `It's ${t} right now`;
+	});
+
 	// Guards against out-of-order responses when the user navigates quickly: only
 	// the most recent request is allowed to update the view.
 	let reqId = 0;
@@ -153,6 +166,9 @@
 				<h1 class="font-display text-3xl font-semibold tracking-tight">
 					{#if plan}{plan.intro}{:else}Let's shape a day worth living.{/if}
 				</h1>
+				{#if weatherLine}
+					<p class="text-sm text-muted-foreground">{weatherLine}.</p>
+				{/if}
 			</div>
 		</header>
 
@@ -163,11 +179,6 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
-			{#if plan.weather}
-				<p class="mb-4 text-sm text-muted-foreground">
-					{Math.round(plan.weather.tempC)}°C · {plan.weather.label}
-				</p>
-			{/if}
 			<DayTimeline blocks={plan.blocks} energyCurve={plan.energyCurve} date={dateStr} now />
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">

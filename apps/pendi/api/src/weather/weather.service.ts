@@ -31,19 +31,26 @@ interface CacheEntry {
   value: WeatherSummary | undefined;
 }
 
-/** Weather via Open-Meteo (free, no API key). Geocodes the label, then fetches current. */
+/** Weather via Open-Meteo (free, no API key). Geocodes the label, then fetches
+ *  weather appropriate to the date — current today, forecast ahead, archive past. */
 @Injectable()
 export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
   private readonly cache = new Map<string, CacheEntry>();
   private readonly ttl = 30 * 60 * 1000; // 30 min
 
-  async forLocation(
+  /** Weather for a specific ISO date (YYYY-MM-DD): live `current` for today, the
+   *  daily forecast for upcoming days, the historical archive for past days.
+   *  Returns undefined outside Open-Meteo's range (≈3 months back, 16 days ahead). */
+  async forLocationOnDate(
     location: GeoLocation,
+    isoDate: string,
   ): Promise<WeatherSummary | undefined> {
-    const key = (
+    const today = new Date().toISOString().slice(0, 10);
+    const base = (
       location.label ?? `${location.lat},${location.lon}`
     ).toLowerCase();
+    const key = `${base}@${isoDate === today ? 'today' : isoDate}`;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < this.ttl) return hit.value;
 
@@ -56,7 +63,10 @@ export class WeatherService {
         lon = geo?.lon;
       }
       if (lat != null && lon != null) {
-        value = await this.current(lat, lon);
+        value =
+          isoDate === today
+            ? await this.current(lat, lon)
+            : await this.daily(lat, lon, isoDate, isoDate < today);
       }
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
@@ -101,6 +111,43 @@ export class WeatherService {
       code: c.weather_code,
       label: WMO[c.weather_code] ?? 'Unknown',
       isDaylight: c.is_day === 1,
+    };
+  }
+
+  /** Daily weather for one date — the forecast API for the future, the archive
+   *  API for the past. Temperature is the day's mean (mean of max/min). */
+  private async daily(
+    lat: number,
+    lon: number,
+    isoDate: string,
+    isPast: boolean,
+  ): Promise<WeatherSummary | undefined> {
+    const host = isPast
+      ? 'https://archive-api.open-meteo.com/v1/archive'
+      : 'https://api.open-meteo.com/v1/forecast';
+    const url =
+      `${host}?latitude=${lat}&longitude=${lon}` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min` +
+      `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as {
+      daily?: {
+        weather_code?: (number | null)[];
+        temperature_2m_max?: (number | null)[];
+        temperature_2m_min?: (number | null)[];
+      };
+    };
+    const d = data.daily;
+    const code = d?.weather_code?.[0];
+    const max = d?.temperature_2m_max?.[0];
+    const min = d?.temperature_2m_min?.[0];
+    if (code == null || max == null || min == null) return undefined;
+    return {
+      tempC: Math.round(((max + min) / 2) * 10) / 10,
+      code,
+      label: WMO[code] ?? 'Unknown',
+      // Daily data has no day/night phase; the engine treats this as neutral.
     };
   }
 }
