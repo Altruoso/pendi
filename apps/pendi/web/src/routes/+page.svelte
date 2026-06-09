@@ -1,7 +1,14 @@
 <script lang="ts">
 	import type { GeneratedDayPlan } from '@pendi/types';
 	import { onMount } from 'svelte';
-	import { getLocalTimeZone, today, now as zonedNow } from '@internationalized/date';
+	import {
+		getLocalTimeZone,
+		today,
+		now as zonedNow,
+		DateFormatter,
+		type CalendarDate
+	} from '@internationalized/date';
+	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api';
@@ -15,32 +22,63 @@
 	let started = false;
 
 	const tz = getLocalTimeZone();
-	const date = today(tz).toString();
+	const todayDate = today(tz);
+	// The day whose schedule we're viewing — navigable into the past and future.
+	let selectedDate = $state<CalendarDate>(todayDate);
+	const dateStr = $derived(selectedDate.toString());
+	const isToday = $derived(selectedDate.compare(todayDate) === 0);
+
+	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
+	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
+	const relLabel = $derived.by(() => {
+		const diff = selectedDate.compare(todayDate);
+		if (diff === 0) return 'Today';
+		if (selectedDate.compare(todayDate.add({ days: 1 })) === 0) return 'Tomorrow';
+		if (selectedDate.compare(todayDate.subtract({ days: 1 })) === 0) return 'Yesterday';
+		return dayFmt.formatToParts(selectedDate.toDate(tz)).find((p) => p.type === 'weekday')!.value;
+	});
+	const fullDate = $derived(dayFmt.format(selectedDate.toDate(tz)));
 	const greeting = (() => {
 		const h = zonedNow(tz).hour;
 		return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 	})();
 
+	// Guards against out-of-order responses when the user navigates quickly: only
+	// the most recent request is allowed to update the view.
+	let reqId = 0;
+
 	async function buildDay() {
+		const mine = ++reqId;
 		view = 'loading';
 		let profile;
 		try {
 			profile = await loadProfile();
 		} catch {
-			view = 'offline';
+			if (mine === reqId) view = 'offline';
 			return;
 		}
+		if (mine !== reqId) return;
 		if (!profile) {
 			view = 'no-profile';
 			return;
 		}
 		try {
-			plan = await api.generateDayPlan(profile, date);
+			const result = await api.generateDayPlan(profile, dateStr);
+			if (mine !== reqId) return;
+			plan = result;
 			view = 'ready';
 		} catch {
-			view = 'error';
+			if (mine === reqId) view = 'error';
 		}
 	}
+
+	function goToDay(date: CalendarDate) {
+		selectedDate = date;
+		void buildDay();
+	}
+	const prevDay = () => goToDay(selectedDate.subtract({ days: 1 }));
+	const nextDay = () => goToDay(selectedDate.add({ days: 1 }));
+	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
 		await auth.restore();
@@ -73,11 +111,49 @@
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else}
-		<header class="mb-7 space-y-1">
-			<p class="text-sm text-muted-foreground">{greeting}.</p>
-			<h1 class="font-display text-3xl font-semibold tracking-tight">
-				{#if plan}{plan.intro}{:else}Let's shape a day worth living.{/if}
-			</h1>
+		<header class="mb-7 space-y-4">
+			<!-- Day navigation: step through past and upcoming schedules. -->
+			<div class="flex items-center justify-between gap-2">
+				<Button
+					variant="ghost"
+					size="icon"
+					onclick={prevDay}
+					aria-label="Previous day"
+					title="Previous day"
+				>
+					<ChevronLeft class="size-5" />
+				</Button>
+
+				<div class="flex min-w-0 flex-col items-center text-center">
+					<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
+					<span class="text-xs text-muted-foreground">{fullDate}</span>
+				</div>
+
+				<Button
+					variant="ghost"
+					size="icon"
+					onclick={nextDay}
+					aria-label="Next day"
+					title="Next day"
+				>
+					<ChevronRight class="size-5" />
+				</Button>
+			</div>
+
+			{#if !isToday}
+				<div class="flex justify-center">
+					<Button variant="outline" size="sm" onclick={goToday}>Back to today</Button>
+				</div>
+			{/if}
+
+			<div class="space-y-1">
+				{#if isToday}
+					<p class="text-sm text-muted-foreground">{greeting}.</p>
+				{/if}
+				<h1 class="font-display text-3xl font-semibold tracking-tight">
+					{#if plan}{plan.intro}{:else}Let's shape a day worth living.{/if}
+				</h1>
+			</div>
 		</header>
 
 		{#if view === 'loading'}
@@ -92,7 +168,7 @@
 					{Math.round(plan.weather.tempC)}°C · {plan.weather.label}
 				</p>
 			{/if}
-			<DayTimeline blocks={plan.blocks} energyCurve={plan.energyCurve} {date} now />
+			<DayTimeline blocks={plan.blocks} energyCurve={plan.energyCurve} date={dateStr} now />
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<p class="font-medium">Let's finish setting up your days.</p>
