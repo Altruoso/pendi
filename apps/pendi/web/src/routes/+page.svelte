@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { GeneratedDayPlan } from '@pendi/types';
+	import type { GeneratedDayPlan, OnboardingProfile } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import {
 		getLocalTimeZone,
@@ -19,6 +19,7 @@
 	type View = 'auth' | 'guest' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
 	let view = $state<View>('auth');
 	let plan = $state<GeneratedDayPlan | null>(null);
+	let profile = $state<OnboardingProfile | null>(null);
 	let started = false;
 
 	const tz = getLocalTimeZone();
@@ -72,20 +73,21 @@
 	async function buildDay() {
 		const mine = ++reqId;
 		view = 'loading';
-		let profile;
+		let loaded;
 		try {
-			profile = await loadProfile();
+			loaded = await loadProfile();
 		} catch {
 			if (mine === reqId) view = 'offline';
 			return;
 		}
 		if (mine !== reqId) return;
-		if (!profile) {
+		if (!loaded) {
 			view = 'no-profile';
 			return;
 		}
+		profile = loaded;
 		try {
-			const result = await api.generateDayPlan(profile, dateStr);
+			const result = await api.generateDayPlan(loaded, dateStr);
 			if (mine !== reqId) return;
 			plan = result;
 			view = 'ready';
@@ -188,7 +190,13 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
-			<DayTimeline blocks={plan.blocks} energyCurve={plan.energyCurve} date={dateStr} now />
+			<DayTimeline
+				blocks={plan.blocks}
+				energyCurve={plan.energyCurve}
+				date={dateStr}
+				wake={profile?.wake}
+				now
+			/>
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<p class="font-medium">Let's finish setting up your days.</p>

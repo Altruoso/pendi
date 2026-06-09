@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { PlanBlock, EnergyPoint } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
+	import { Sunrise, ChevronUp, ChevronDown } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
+	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON } from '$lib/internal/activity-style.js';
 	import EnergyCurve from './energy-curve.svelte';
 
@@ -9,15 +11,21 @@
 		blocks,
 		energyCurve = [],
 		date,
+		wake,
 		now: showNow = false
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
 		/** ISO date (YYYY-MM-DD) this plan is for. */
 		date: string;
+		/** Wake time "HH:MM" — the day starts here; earlier hours are hidden. */
+		wake?: string;
 		/** Draw the current-time line when the date is today. */
 		now?: boolean;
 	} = $props();
+
+	/** When true, reveal the hours before wake (otherwise the day starts at wake). */
+	let showEarly = $state(false);
 
 	/** Vertical scale: how many pixels one minute of the day occupies. */
 	const PX_PER_MIN = 1.5;
@@ -34,14 +42,32 @@
 	const isToday = $derived(today(tz).toString() === date);
 	const nowMin = $derived(isToday && showNow ? now(tz).hour * 60 + now(tz).minute : -1);
 
+	const wakeMin = $derived.by(() => {
+		const m = wake ? /^(\d{2}):(\d{2})$/.exec(wake) : null;
+		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+	});
+
+	const firstBlock = $derived(
+		blocks.length ? Math.min(...blocks.map((b) => startMinute(b.start))) : 360
+	);
+	// Earliest data we *could* show (curve + blocks) if the user expands.
+	const dataStart = $derived.by(() => {
+		const mins = [...energyCurve.map((p) => p.minutes), ...blocks.map((b) => startMinute(b.start))];
+		return mins.length ? Math.max(0, Math.min(...mins)) : 0;
+	});
+	// Collapsed start: wake time (never later than the first block); else padded.
+	const collapsedLo = $derived(
+		wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30)
+	);
+	// There are earlier hours worth a toggle only if expanding reveals more.
+	const canShowEarly = $derived(dataStart < collapsedLo);
+
 	// Shared time window, snapped to the 15-minute grid so blocks, the curve and
-	// the markers all line up. Pad a little before/after the first/last block.
+	// the markers all line up.
 	const win = $derived.by(() => {
 		if (blocks.length === 0) return { start: 360, end: 1380 };
-		const starts = blocks.map((b) => startMinute(b.start));
-		const ends = blocks.map((b) => startMinute(b.end));
-		const lo = Math.max(0, Math.min(...starts) - 30);
-		const hi = Math.min(1440, Math.max(...ends) + 30);
+		const hi = Math.min(1440, Math.max(...blocks.map((b) => startMinute(b.end))) + 30);
+		const lo = showEarly ? dataStart : collapsedLo;
 		return { start: Math.floor(lo / STEP) * STEP, end: Math.ceil(hi / STEP) * STEP };
 	});
 
@@ -62,6 +88,7 @@
 	});
 
 	const showNowLine = $derived(nowMin >= win.start && nowMin <= win.end);
+	const showWakeLine = $derived(wakeMin != null && wakeMin >= win.start && wakeMin <= win.end);
 </script>
 
 {#if blocks.length === 0}
@@ -70,6 +97,23 @@
 		<p class="mt-1 text-base font-medium">Let's shape something worth living.</p>
 	</div>
 {:else}
+	{#if canShowEarly}
+		<div class="mb-2 flex justify-center">
+			<Button
+				variant="ghost"
+				size="sm"
+				class="h-7 gap-1.5 text-xs"
+				onclick={() => (showEarly = !showEarly)}
+			>
+				{#if showEarly}
+					<ChevronUp class="size-3.5" /> Hide early hours
+				{:else}
+					<ChevronDown class="size-3.5" /> Show early hours
+				{/if}
+			</Button>
+		</div>
+	{/if}
+
 	<div class="flex gap-2">
 		<!-- Time axis: a marker every 15 minutes, labelled. -->
 		<div class="relative w-11 shrink-0" style="height:{totalPx}px" aria-hidden="true">
@@ -153,6 +197,20 @@
 					</article>
 				{/each}
 			</div>
+
+			<!-- Wake time: a marked line where the day begins. -->
+			{#if showWakeLine}
+				<div
+					class="border-foreground/25 pointer-events-none absolute inset-x-0 z-[5] border-t border-dashed"
+					style="top:{y(wakeMin ?? 0)}px"
+				>
+					<span
+						class="bg-background text-muted-foreground absolute -top-2.5 left-0 flex items-center gap-1 rounded px-1 text-[10px] font-medium"
+					>
+						<Sunrise class="size-3" /> Wake {hhmm(wakeMin ?? 0)}
+					</span>
+				</div>
+			{/if}
 
 			<!-- Current time: a line across the curve and the blocks. -->
 			{#if showNowLine}
