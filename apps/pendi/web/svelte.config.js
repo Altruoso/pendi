@@ -7,7 +7,11 @@ const config = {
 		runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
 	},
 	// Client/SPA app — talks to the Pendi API (hosted or self-hosted). See docs/ARCHITECTURE.md.
-	kit: { adapter: adapter({ fallback: 'index.html' }) }
+	// env.dir points at the monorepo root so PUBLIC_API_URL is read from the shared .env.
+	kit: {
+		adapter: adapter({ fallback: 'index.html' }),
+		env: { dir: '../../..' }
+	}
 };
 
 export default config;

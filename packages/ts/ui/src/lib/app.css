@@ -20,8 +20,10 @@
 :root {
 	--radius: 0.75rem;
 
-	--font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-	--font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+	/* Self-hosted variable fonts (see each app's +layout.svelte) with graceful
+	   fallbacks to static @fontsource / system fonts. */
+	--font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-display: 'Fraunces Variable', 'Fraunces', Georgia, 'Times New Roman', serif;
 
 	/* Energy of a block (theme-aware; overridden in dark families). */
 	--energy-low: oklch(0.7 0.06 230);

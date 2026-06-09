@@ -1,5 +1,8 @@
 /* Pendi web styles. The shared design system (Tailwind + tokens + themes) comes
    from @pendi/ui; see DESIGN.md. */
 @import '@pendi/ui/styles';
+/* Self-hosted variable fonts, bundled into the build (no external CDN). */
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/fraunces/index.css';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';

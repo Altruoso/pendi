@@ -7,7 +7,11 @@ const config = {
 		runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
 	},
 	// Tauri SPA — bundled into the native shell. See docs/ARCHITECTURE.md.
-	kit: { adapter: adapter({ fallback: 'index.html' }) }
+	// env.dir points at the monorepo root so PUBLIC_API_URL is read from the shared .env.
+	kit: {
+		adapter: adapter({ fallback: 'index.html' }),
+		env: { dir: '../../..' }
+	}
 };
 
 export default config;

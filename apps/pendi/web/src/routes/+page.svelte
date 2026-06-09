@@ -3,6 +3,13 @@
 	import * as Card from '@pendi/ui/card';
 	import { Button } from '@pendi/ui/button';
 	import { getLocalTimeZone, now as zonedNow, today } from '@internationalized/date';
+	import { api, API_URL } from '$lib/api';
+
+	// Connectivity check against the build-time API origin.
+	let apiOk = $state<boolean | null>(null);
+	$effect(() => {
+		api.ping().then((ok) => (apiOk = ok));
+	});
 
 	const tz = getLocalTimeZone();
 	const base = today(tz);
@@ -49,4 +56,15 @@
 	<div class="mt-6 flex justify-center">
 		<Button>Plan today</Button>
 	</div>
+
+	<p class="mt-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+		<span
+			class="inline-block size-2 rounded-full {apiOk === null
+				? 'bg-muted-foreground/40'
+				: apiOk
+					? 'bg-kind-movement'
+					: 'bg-destructive'}"
+		></span>
+		API {apiOk === null ? 'checking' : apiOk ? 'connected' : 'unreachable'} · {API_URL}
+	</p>
 </main>

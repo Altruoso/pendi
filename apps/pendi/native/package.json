@@ -17,6 +17,9 @@
 		"lint": "prettier --check . && eslint ."
 	},
 	"dependencies": {
+		"@fontsource-variable/fraunces": "^5.2.5",
+		"@fontsource-variable/inter": "^5.2.5",
+		"@internationalized/date": "^3.12.0",
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
 		"@pendi/types": "workspace:*",

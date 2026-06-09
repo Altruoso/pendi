@@ -58,6 +58,47 @@ pnpm dev:web      # SvelteKit web
 pnpm dev:native   # Tauri desktop/mobile app
 ```
 
+## API URL (build-time)
+
+The web client talks to **one** API origin, and it is **baked in at build time** from
+`PUBLIC_API_URL` (in the monorepo root `.env`). The web client has no runtime API
+switcher — to point it at a different API you change `PUBLIC_API_URL` and rebuild
+(or restart the dev server). The native (Tauri) app uses the same `PUBLIC_API_URL` as
+its **default** endpoint, but may switch to a self-hosted instance at runtime.
+
+```bash
+# .env
+PUBLIC_API_URL=http://localhost:3000
+```
+
+## Testing the web client against the API
+
+The home page shows a small connectivity indicator (`API connected · <url>`).
+
+**With Docker (both together):**
+
+```bash
+cp .env.example .env        # first time
+docker compose up           # api :3000, web :5173, db :8000
+# open http://localhost:5173 → the indicator should read "API connected"
+```
+
+**With the local toolchain (two terminals):**
+
+```bash
+# terminal 1 — API on :3000
+pnpm dev:api
+
+# terminal 2 — web on :5173 (reads PUBLIC_API_URL from the root .env at startup)
+pnpm dev:web
+# open http://localhost:5173
+```
+
+CORS is enabled on the API (any origin in dev; set `CORS_ORIGIN` to restrict). If you
+change `PUBLIC_API_URL`, restart `pnpm dev:web` so the new value is baked in. To test a
+production build of the web client: `pnpm --filter @pendi/web build && pnpm --filter
+@pendi/web preview` (with the API running).
+
 ## Common tasks
 
 ```bash

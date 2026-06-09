@@ -1,5 +1,7 @@
 import { DayPlan, type ConnectivityMode } from "@pendi/types";
 
+export type { ConnectivityMode } from "@pendi/types";
+
 /**
  * Configuration for a {@link PendiClient}.
  *
@@ -44,6 +46,21 @@ export class PendiClient {
       throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
     }
     return res.json();
+  }
+
+  /** Liveness check — resolves true if the API base URL is reachable. */
+  async ping(): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/`, { method: "GET" });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The API base URL this client targets. */
+  get baseURL(): string {
+    return this.baseUrl;
   }
 
   /** Fetch the plan for a given ISO date (YYYY-MM-DD). */
