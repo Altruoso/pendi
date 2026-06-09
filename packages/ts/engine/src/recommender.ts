@@ -176,14 +176,9 @@ export function buildBlocks(
   });
 }
 
-/** A warm one-line greeting referencing time, name, and weather. */
-export function buildIntro(
-  profile: OnboardingProfile,
-  weather: WeatherSummary | undefined,
-): string {
+/** A warm one-line greeting referencing the person by name. Weather is surfaced
+ *  separately (in the right tense for the day), so it's intentionally not here. */
+export function buildIntro(profile: OnboardingProfile): string {
   const first = profile.name.split(/\s+/)[0] || profile.name;
-  const w = weather
-    ? ` It's ${Math.round(weather.tempC)}°C and ${weather.label.toLowerCase()} where you are.`
-    : "";
-  return `Here's a day shaped around your energy, ${first}.${w} Take what helps and leave the rest.`;
+  return `Here's a day shaped around your energy, ${first}. Take what helps and leave the rest.`;
 }

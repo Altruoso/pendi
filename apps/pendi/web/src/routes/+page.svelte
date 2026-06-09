@@ -43,6 +43,15 @@
 		return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 	})();
 
+	// The headline reframes by tense: a recap for past days, the personalized
+	// greeting for today, a gentle "how to approach it" for upcoming days.
+	const headline = $derived.by(() => {
+		const diff = selectedDate.compare(todayDate);
+		if (diff < 0) return "Here's how your day went.";
+		if (diff > 0) return "Here's how you can go about this day.";
+		return plan?.intro ?? "Let's shape a day worth living.";
+	});
+
 	// Weather phrased in the right tense for the day being viewed: it *was* X on a
 	// past day, it *is* X today, it *will be* X on an upcoming day. Only shown once
 	// the plan for the selected day has loaded, so it never lags behind the date.
@@ -164,7 +173,7 @@
 					<p class="text-sm text-muted-foreground">{greeting}.</p>
 				{/if}
 				<h1 class="font-display text-3xl font-semibold tracking-tight">
-					{#if plan}{plan.intro}{:else}Let's shape a day worth living.{/if}
+					{headline}
 				</h1>
 				{#if weatherLine}
 					<p class="text-sm text-muted-foreground">{weatherLine}.</p>

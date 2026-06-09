@@ -49,7 +49,7 @@ export function generateDayPlan(
   const withActivity = applyActivityEffects(base, blocks);
   return {
     date,
-    intro: buildIntro(profile, weather),
+    intro: buildIntro(profile),
     weather,
     energyCurve: toCurve(withActivity),
     blocks,
