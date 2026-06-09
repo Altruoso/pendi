@@ -11,6 +11,9 @@ const gitignorePath = path.resolve(import.meta.dirname, '.gitignore');
 
 export default defineConfig(
 	includeIgnoreFile(gitignorePath),
+	// Vendored shadcn-svelte components — generated, framework-agnostic code we
+	// don't author; don't hold it to the app's SvelteKit-specific lint rules.
+	{ ignores: ['src/lib/components/ui/**'] },
 	js.configs.recommended,
 	ts.configs.recommended,
 	svelte.configs.recommended,

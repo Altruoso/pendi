@@ -1,3 +1,259 @@
-/* Shared base styles for the Pendi UI library.
-   Consumers import this via `@pendi/ui/styles`. */
+/* Pendi UI base styles. Consumers import this via `@pendi/ui/styles`.
+   See DESIGN.md for the token architecture: two axes on <html>
+     data-theme  → neutral/surface tokens  (dawn | dusk | light | dark)
+     data-accent → --primary / --primary-foreground / --ring
+   :root holds the Dawn + Clementine defaults so first paint is correct pre-JS. */
 @import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* app.css ships to dist/app.css; scan the built components next to it so their
+   utility classes survive tree-shaking in the consuming app's Tailwind build. */
+@source "../dist";
+
+/* Dark-family themes carry the `dark` class on <html> so Tailwind dark: variants work. */
+@custom-variant dark (&:is(.dark *));
+
+/* bits-ui exposes state via data-state; map for Switch/Checkbox/RadioGroup. */
+@custom-variant data-checked (&[data-state="checked"]);
+@custom-variant data-unchecked (&[data-state="unchecked"]);
+
+:root {
+	--radius: 0.75rem;
+
+	--font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+
+	/* Energy of a block (theme-aware; overridden in dark families). */
+	--energy-low: oklch(0.7 0.06 230);
+	--energy-medium: oklch(0.75 0.05 95);
+	--energy-high: oklch(0.72 0.13 55);
+
+	/* Kinds of time — all visually equal in legitimacy (holistic, not work-first). */
+	--kind-work: oklch(0.62 0.11 235);
+	--kind-rest: oklch(0.64 0.08 300);
+	--kind-movement: oklch(0.66 0.12 150);
+	--kind-meal: oklch(0.7 0.12 55);
+	--kind-connection: oklch(0.68 0.13 20);
+	--kind-personal: oklch(0.66 0.09 110);
+
+	/* charts / sidebar tokens, defined once to satisfy @theme inline */
+	--chart-1: var(--primary);
+	--chart-2: var(--kind-movement);
+	--chart-3: var(--kind-work);
+	--chart-4: var(--kind-meal);
+	--chart-5: var(--kind-rest);
+	--sidebar: var(--card);
+	--sidebar-foreground: var(--card-foreground);
+	--sidebar-primary: var(--primary);
+	--sidebar-primary-foreground: var(--primary-foreground);
+	--sidebar-accent: var(--accent);
+	--sidebar-accent-foreground: var(--accent-foreground);
+	--sidebar-border: var(--border);
+	--sidebar-ring: var(--ring);
+}
+
+/* ── Theme: Dawn (light default) — warm linen, sunlit morning ── */
+:root,
+:root[data-theme='dawn'] {
+	--background: oklch(0.965 0.012 75);
+	--foreground: oklch(0.3 0.02 60);
+	--card: oklch(0.985 0.009 75);
+	--card-foreground: oklch(0.3 0.02 60);
+	--popover: oklch(0.99 0.008 75);
+	--popover-foreground: oklch(0.3 0.02 60);
+	--secondary: oklch(0.93 0.016 72);
+	--secondary-foreground: oklch(0.33 0.02 60);
+	--muted: oklch(0.93 0.014 72);
+	--muted-foreground: oklch(0.5 0.022 64);
+	--accent: oklch(0.92 0.02 72);
+	--accent-foreground: oklch(0.33 0.02 60);
+	--destructive: oklch(0.58 0.16 27);
+	--destructive-foreground: oklch(0.98 0.01 75);
+	--border: oklch(0.88 0.018 72);
+	--input: oklch(0.88 0.018 72);
+}
+
+/* ── Theme: Dusk (dark default) — warm charcoal, calm evening ── */
+:root[data-theme='dusk'],
+.dark:root[data-theme='dusk'] {
+	--background: oklch(0.24 0.012 70);
+	--foreground: oklch(0.9 0.013 80);
+	--card: oklch(0.275 0.012 70);
+	--card-foreground: oklch(0.9 0.013 80);
+	--popover: oklch(0.275 0.012 70);
+	--popover-foreground: oklch(0.9 0.013 80);
+	--secondary: oklch(0.32 0.013 70);
+	--secondary-foreground: oklch(0.9 0.013 80);
+	--muted: oklch(0.31 0.012 70);
+	--muted-foreground: oklch(0.7 0.015 75);
+	--accent: oklch(0.34 0.014 70);
+	--accent-foreground: oklch(0.9 0.013 80);
+	--destructive: oklch(0.62 0.17 27);
+	--destructive-foreground: oklch(0.96 0.01 80);
+	--border: oklch(0.36 0.013 70);
+	--input: oklch(0.36 0.013 70);
+
+	--energy-low: oklch(0.62 0.07 230);
+	--energy-medium: oklch(0.68 0.06 95);
+	--energy-high: oklch(0.68 0.14 55);
+}
+
+/* ── Theme: Light (clean shadcn slate) ── */
+:root[data-theme='light'] {
+	--background: oklch(1 0 0);
+	--foreground: oklch(0.129 0.042 264.695);
+	--card: oklch(1 0 0);
+	--card-foreground: oklch(0.129 0.042 264.695);
+	--popover: oklch(1 0 0);
+	--popover-foreground: oklch(0.129 0.042 264.695);
+	--secondary: oklch(0.968 0.007 247.896);
+	--secondary-foreground: oklch(0.208 0.042 265.755);
+	--muted: oklch(0.968 0.007 247.896);
+	--muted-foreground: oklch(0.554 0.046 257.417);
+	--accent: oklch(0.968 0.007 247.896);
+	--accent-foreground: oklch(0.208 0.042 265.755);
+	--destructive: oklch(0.577 0.245 27.325);
+	--destructive-foreground: oklch(0.984 0.003 247.858);
+	--border: oklch(0.929 0.013 255.508);
+	--input: oklch(0.929 0.013 255.508);
+}
+
+/* ── Theme: Dark (modern night, shadcn slate) ── */
+:root[data-theme='dark'],
+.dark:root[data-theme='dark'] {
+	--background: oklch(0.129 0.042 264.695);
+	--foreground: oklch(0.984 0.003 247.858);
+	--card: oklch(0.208 0.042 265.755);
+	--card-foreground: oklch(0.984 0.003 247.858);
+	--popover: oklch(0.208 0.042 265.755);
+	--popover-foreground: oklch(0.984 0.003 247.858);
+	--secondary: oklch(0.279 0.041 260.031);
+	--secondary-foreground: oklch(0.984 0.003 247.858);
+	--muted: oklch(0.279 0.041 260.031);
+	--muted-foreground: oklch(0.704 0.04 256.788);
+	--accent: oklch(0.279 0.041 260.031);
+	--accent-foreground: oklch(0.984 0.003 247.858);
+	--destructive: oklch(0.704 0.191 22.216);
+	--destructive-foreground: oklch(0.984 0.003 247.858);
+	--border: oklch(1 0 0 / 10%);
+	--input: oklch(1 0 0 / 15%);
+}
+
+/* ── Accent presets (--primary / --primary-foreground / --ring) ──
+   Clementine is the default and lives in :root so first paint is correct. */
+:root,
+:root[data-accent='clementine'] {
+	--primary: oklch(0.68 0.16 55);
+	--primary-foreground: oklch(0.99 0.012 75);
+	--ring: oklch(0.68 0.16 55 / 0.55);
+}
+:root[data-accent='sage'] {
+	--primary: oklch(0.6 0.08 150);
+	--primary-foreground: oklch(0.99 0.01 150);
+	--ring: oklch(0.6 0.08 150 / 0.55);
+}
+:root[data-accent='terracotta'] {
+	--primary: oklch(0.58 0.13 40);
+	--primary-foreground: oklch(0.99 0.012 40);
+	--ring: oklch(0.58 0.13 40 / 0.55);
+}
+:root[data-accent='sky'] {
+	--primary: oklch(0.62 0.11 235);
+	--primary-foreground: oklch(0.99 0.01 235);
+	--ring: oklch(0.62 0.11 235 / 0.55);
+}
+:root[data-accent='lavender'] {
+	--primary: oklch(0.6 0.11 300);
+	--primary-foreground: oklch(0.99 0.01 300);
+	--ring: oklch(0.6 0.11 300 / 0.55);
+}
+:root[data-accent='honey'] {
+	--primary: oklch(0.74 0.13 85);
+	--primary-foreground: oklch(0.28 0.04 85);
+	--ring: oklch(0.74 0.13 85 / 0.55);
+}
+:root[data-accent='slate'] {
+	--primary: oklch(0.5 0.02 265);
+	--primary-foreground: oklch(0.98 0.003 265);
+	--ring: oklch(0.5 0.02 265 / 0.55);
+}
+
+/* On dark families, lift accent lightness for contrast. */
+.dark:root[data-accent='clementine'] {
+	--primary: oklch(0.76 0.15 60);
+	--primary-foreground: oklch(0.26 0.04 60);
+}
+.dark:root[data-accent='terracotta'] {
+	--primary: oklch(0.66 0.13 42);
+	--primary-foreground: oklch(0.24 0.04 42);
+}
+.dark:root[data-accent='sage'] {
+	--primary: oklch(0.68 0.09 150);
+	--primary-foreground: oklch(0.22 0.03 150);
+}
+
+@theme inline {
+	--radius-sm: calc(var(--radius) - 4px);
+	--radius-md: calc(var(--radius) - 2px);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) + 4px);
+
+	--font-sans: var(--font-sans);
+	--font-display: var(--font-display);
+
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+
+	--color-energy-low: var(--energy-low);
+	--color-energy-medium: var(--energy-medium);
+	--color-energy-high: var(--energy-high);
+	--color-kind-work: var(--kind-work);
+	--color-kind-rest: var(--kind-rest);
+	--color-kind-movement: var(--kind-movement);
+	--color-kind-meal: var(--kind-meal);
+	--color-kind-connection: var(--kind-connection);
+	--color-kind-personal: var(--kind-personal);
+
+	--color-chart-1: var(--chart-1);
+	--color-chart-2: var(--chart-2);
+	--color-chart-3: var(--chart-3);
+	--color-chart-4: var(--chart-4);
+	--color-chart-5: var(--chart-5);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+	* {
+		border-color: var(--border);
+		outline-color: var(--ring);
+	}
+	body {
+		background-color: var(--background);
+		color: var(--foreground);
+		font-family: var(--font-sans);
+	}
+}

@@ -17,6 +17,7 @@
 		"test:watch": "vitest"
 	},
 	"dependencies": {
+		"@internationalized/date": "^3.12.0",
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
 		"@pendi/types": "workspace:*",

@@ -5,7 +5,12 @@ energy, rhythms, and life, and builds a day actually worth living.
 
 - Product pitch: [`docs/Pendi_Pitch.md`](docs/Pendi_Pitch.md)
 - Architecture & deployment model: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Product direction: [`PRODUCT.md`](PRODUCT.md) · Visual system: [`DESIGN.md`](DESIGN.md)
 - Agent / contributor instructions: [`AI.md`](AI.md)
+
+The UI is warm, welcoming, and calm (a companion for a healthy, holistic, productive
+day) built on shadcn-svelte. Components live in `@pendi/ui`; calendars use
+`@internationalized/date` + the shadcn Calendar primitives. See `DESIGN.md`.
 
 ## Stack
 

@@ -1,9 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dawn" data-accent="clementine">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			// Apply saved prefs (or OS color-scheme on first visit) before paint to
+			// avoid a flash of the wrong theme. See DESIGN.md.
+			try {
+				const p = JSON.parse(localStorage.getItem('pendi_prefs') || '{}');
+				const root = document.documentElement;
+				const dark =
+					p.theme === 'dusk' ||
+					p.theme === 'dark' ||
+					(!p.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+				root.setAttribute('data-theme', p.theme || (dark ? 'dusk' : 'dawn'));
+				root.setAttribute('data-accent', p.accent || 'clementine');
+				root.classList.toggle('dark', dark);
+			} catch (e) {}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

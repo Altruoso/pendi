@@ -25,6 +25,26 @@ shared TypeScript packages (`@pendi/*`). Rust crates live under `packages/rust/`
 pinned in the pnpm catalog (`pnpm-workspace.yaml`). Run `pnpm dev` / `pnpm build` /
 `pnpm check` from the root.
 
+## Design & Product (required reading for any UI work)
+
+The visual and product direction lives in [`DESIGN.md`](DESIGN.md) and
+[`PRODUCT.md`](PRODUCT.md). Pendi should feel **welcoming, warm, and comfy** — a
+companion for a healthy, holistic, productive day — while staying calm and
+professional. Follow them for any UI change. In short:
+
+- **shadcn-svelte is the component vocabulary.** Use it wherever a component fits;
+  don't hand-roll what shadcn covers. Components live in `@pendi/ui`; add more with
+  `pnpm --filter @pendi/ui add <component>`. The design system (Tailwind v4 tokens,
+  warm theme presets, energy/kind color language) is `@pendi/ui`'s `app.css`, imported
+  by the apps via `@pendi/ui/styles`.
+- **Theming** is two axes on `<html>`: `data-theme` (dawn | dusk | light | dark) and
+  `data-accent` (clementine default, …), applied client-side from `pendi_prefs`.
+- **Calendars / scheduling** are built on `@internationalized/date` + the shadcn
+  Calendar primitives (never raw `Date` math for user-facing dates), composed into
+  presentational components in `@pendi/ui` (e.g. `day-plan-calendar`). This mirrors the
+  sibling project hazyquill's approach.
+- Warm, encouraging tone — no streaks-as-pressure, guilt, or manufactured urgency.
+
 ## Commits & AI Attribution (required)
 
 **AI is never to be attributed in commits.** Do not add `Co-Authored-By` lines for
