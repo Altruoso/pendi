@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { OnboardingProfile, type Sex } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
-	import { Label } from '@pendi/ui/label';
+	import * as Select from '@pendi/ui/select';
+	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Button } from '@pendi/ui/button';
 	import { X, Plus } from '@lucide/svelte';
 
@@ -15,115 +19,138 @@
 		onsubmit: (profile: OnboardingProfile) => Promise<void> | void;
 	} = $props();
 
-	// Snapshot the initial profile once — the form owns its state thereafter.
-	const init = initial;
-	let name = $state(init?.name ?? '');
-	let age = $state(init?.age ?? 30);
-	let sex = $state<Sex>(init?.sex ?? 'prefer_not_to_say');
-	let wake = $state(init?.wake ?? '07:00');
-	let sleep = $state(init?.sleep ?? '23:00');
-	let amenities = $state<string[]>(init?.amenities ?? []);
-	let interests = $state(init?.interests ?? []);
-	let locationLabel = $state(init?.location?.label ?? '');
-	let cycleEnabled = $state(init?.cycle?.enabled ?? false);
-	let lastPeriodStart = $state(init?.cycle?.lastPeriodStart ?? '');
-	let avgCycleLength = $state(init?.cycle?.avgCycleLength ?? 28);
+	const initialData = {
+		name: '',
+		age: 30,
+		sex: 'prefer_not_to_say' as Sex,
+		wake: '07:00',
+		sleep: '23:00',
+		amenities: [] as string[],
+		interests: [] as { label: string; cadencePerWeek: number }[],
+		location: { label: '' },
+		cycle: { enabled: false, avgCycleLength: 28, lastPeriodStart: undefined },
+		...initial
+	};
+
+	const form = superForm(defaults(initialData, zod4(OnboardingProfile)), {
+		SPA: true,
+		dataType: 'json',
+		validators: zod4Client(OnboardingProfile),
+		async onUpdate({ form: f }) {
+			if (f.valid) await onsubmit(f.data);
+		}
+	});
+	const { form: formData, enhance, submitting } = form;
+
+	const SEX_LABEL: Record<Sex, string> = {
+		female: 'Female',
+		male: 'Male',
+		other: 'Other',
+		prefer_not_to_say: 'Prefer not to say'
+	};
 
 	let amenityDraft = $state('');
 	let interestDraft = $state('');
-	let cadenceDraft = $state(3);
-	let errors = $state<string[]>([]);
-	let busy = $state(false);
+	let cadenceDraft = $state('3');
+	const CADENCE_LABEL: Record<string, string> = {
+		'7': 'daily',
+		'3': 'a few times a week',
+		'1': 'weekly'
+	};
+	const cadenceText = (n: number) => (n >= 7 ? 'daily' : n >= 3 ? 'a few times a week' : 'weekly');
 
 	function addAmenity() {
 		const v = amenityDraft.trim();
-		if (v && !amenities.includes(v)) amenities = [...amenities, v];
+		if (v && !$formData.amenities.includes(v)) $formData.amenities = [...$formData.amenities, v];
 		amenityDraft = '';
 	}
 	function addInterest() {
 		const v = interestDraft.trim();
-		if (v && !interests.some((i) => i.label === v))
-			interests = [...interests, { label: v, cadencePerWeek: cadenceDraft }];
+		if (v && !$formData.interests.some((i) => i.label === v))
+			$formData.interests = [
+				...$formData.interests,
+				{ label: v, cadencePerWeek: Number(cadenceDraft) }
+			];
 		interestDraft = '';
 	}
-	const cadenceLabel = (n: number) => (n >= 7 ? 'daily' : n >= 3 ? 'a few times a week' : 'weekly');
-
-	async function submit(e: SubmitEvent) {
-		e.preventDefault();
-		errors = [];
-		const candidate = {
-			name,
-			age: Number(age),
-			sex,
-			wake,
-			sleep,
-			amenities,
-			interests,
-			location: { label: locationLabel },
-			cycle: cycleEnabled
-				? {
-						enabled: true,
-						lastPeriodStart: lastPeriodStart || undefined,
-						avgCycleLength: Number(avgCycleLength)
-					}
-				: undefined
-		};
-		const parsed = OnboardingProfile.safeParse(candidate);
-		if (!parsed.success) {
-			errors = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
-			return;
-		}
-		busy = true;
-		try {
-			await onsubmit(parsed.data);
-		} finally {
-			busy = false;
-		}
-	}
-
-	const selectClass =
-		'border-input bg-card focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none';
 </script>
 
-<form class="space-y-6" onsubmit={submit}>
+<form method="POST" use:enhance class="space-y-6">
 	<div class="grid gap-4 sm:grid-cols-2">
-		<div class="space-y-1.5">
-			<Label for="name">What should we call you?</Label>
-			<Input id="name" bind:value={name} placeholder="Your name" />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="age">Age</Label>
-			<Input id="age" type="number" min="13" max="120" bind:value={age} />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="sex">Sex</Label>
-			<select id="sex" class={selectClass} bind:value={sex}>
-				<option value="female">Female</option>
-				<option value="male">Male</option>
-				<option value="other">Other</option>
-				<option value="prefer_not_to_say">Prefer not to say</option>
-			</select>
-		</div>
-		<div class="space-y-1.5">
-			<Label for="location">Where are you?</Label>
-			<Input id="location" bind:value={locationLabel} placeholder="City or region" />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="wake">Usually wake at</Label>
-			<Input id="wake" type="time" bind:value={wake} />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="sleep">Usually sleep at</Label>
-			<Input id="sleep" type="time" bind:value={sleep} />
-		</div>
+		<Form.Field {form} name="name">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>What should we call you?</Form.Label>
+					<Input {...props} bind:value={$formData.name} placeholder="Your name" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="age">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Age</Form.Label>
+					<Input {...props} type="number" min="13" max="120" bind:value={$formData.age} />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="sex">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Sex</Form.Label>
+					<Select.Root type="single" bind:value={$formData.sex} name={props.name}>
+						<Select.Trigger {...props}>{SEX_LABEL[$formData.sex]}</Select.Trigger>
+						<Select.Content>
+							{#each Object.entries(SEX_LABEL) as [value, label] (value)}
+								<Select.Item {value} {label} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="location.label">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Where are you?</Form.Label>
+					<Input {...props} bind:value={$formData.location.label} placeholder="City or region" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="wake">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Usually wake at</Form.Label>
+					<Input {...props} type="time" bind:value={$formData.wake} />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="sleep">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Usually sleep at</Form.Label>
+					<Input {...props} type="time" bind:value={$formData.sleep} />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 	</div>
 
 	<!-- Amenities -->
-	<div class="space-y-2">
-		<Label>What do you have access to?</Label>
-		<p class="text-xs text-muted-foreground">
+	<Form.Field {form} name="amenities">
+		<Form.Label>What do you have access to?</Form.Label>
+		<Form.Description>
 			Gym, kitchen, park, home office, a bike… so suggestions fit your day.
-		</p>
+		</Form.Description>
 		<div class="flex gap-2">
 			<Input
 				bind:value={amenityDraft}
@@ -134,15 +161,15 @@
 				<Plus class="size-4" />
 			</Button>
 		</div>
-		{#if amenities.length}
+		{#if $formData.amenities.length}
 			<div class="flex flex-wrap gap-2">
-				{#each amenities as a (a)}
+				{#each $formData.amenities as a (a)}
 					<span class="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs">
 						{a}
 						<button
 							type="button"
 							aria-label="Remove {a}"
-							onclick={() => (amenities = amenities.filter((x) => x !== a))}
+							onclick={() => ($formData.amenities = $formData.amenities.filter((x) => x !== a))}
 						>
 							<X class="size-3" />
 						</button>
@@ -150,38 +177,43 @@
 				{/each}
 			</div>
 		{/if}
-	</div>
+		<Form.FieldErrors />
+	</Form.Field>
 
 	<!-- Interests -->
-	<div class="space-y-2">
-		<Label>What do you love?</Label>
-		<p class="text-xs text-muted-foreground">
+	<Form.Field {form} name="interests">
+		<Form.Label>What do you love?</Form.Label>
+		<Form.Description>
 			Music, art, games, anime, reading… and how often you'd like to make time for them.
-		</p>
+		</Form.Description>
 		<div class="flex gap-2">
 			<Input
 				bind:value={interestDraft}
 				placeholder="Add an interest"
 				onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addInterest())}
 			/>
-			<select class="{selectClass} w-44" bind:value={cadenceDraft}>
-				<option value={7}>daily</option>
-				<option value={3}>a few times a week</option>
-				<option value={1}>weekly</option>
-			</select>
+			<Select.Root type="single" bind:value={cadenceDraft}>
+				<Select.Trigger class="w-44">{CADENCE_LABEL[cadenceDraft]}</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="7" label="daily" />
+					<Select.Item value="3" label="a few times a week" />
+					<Select.Item value="1" label="weekly" />
+				</Select.Content>
+			</Select.Root>
 			<Button type="button" variant="outline" size="icon" onclick={addInterest}>
 				<Plus class="size-4" />
 			</Button>
 		</div>
-		{#if interests.length}
+		{#if $formData.interests.length}
 			<div class="flex flex-wrap gap-2">
-				{#each interests as i (i.label)}
+				{#each $formData.interests as i (i.label)}
 					<span class="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs">
-						{i.label} · {cadenceLabel(i.cadencePerWeek)}
+						{i.label} · {cadenceText(i.cadencePerWeek)}
 						<button
 							type="button"
 							aria-label="Remove {i.label}"
-							onclick={() => (interests = interests.filter((x) => x.label !== i.label))}
+							onclick={() =>
+								($formData.interests = $formData.interests.filter((x) => x.label !== i.label))}
 						>
 							<X class="size-3" />
 						</button>
@@ -189,39 +221,58 @@
 				{/each}
 			</div>
 		{/if}
-	</div>
+		<Form.FieldErrors />
+	</Form.Field>
 
 	<!-- Cycle (opt-in) -->
-	<div class="space-y-2 rounded-xl border p-4">
-		<label class="flex items-center gap-2 text-sm font-medium">
-			<input type="checkbox" bind:checked={cycleEnabled} class="size-4" />
-			Tune my days to my cycle (optional)
-		</label>
-		<p class="text-xs text-muted-foreground">
-			If you menstruate, Pendi can gently lighten the load on lower-energy days. Entirely optional,
-			private, and always overridable.
-		</p>
-		{#if cycleEnabled}
-			<div class="grid gap-4 pt-1 sm:grid-cols-2">
-				<div class="space-y-1.5">
-					<Label for="lps">First day of your last period</Label>
-					<Input id="lps" type="date" bind:value={lastPeriodStart} />
+	<div class="space-y-3 rounded-xl border p-4">
+		{#if $formData.cycle}
+			<Form.Field {form} name="cycle.enabled">
+				<Form.Control>
+					{#snippet children({ props })}
+						<div class="flex items-center gap-2">
+							<Checkbox {...props} bind:checked={$formData.cycle!.enabled} />
+							<Form.Label class="font-medium">Tune my days to my cycle (optional)</Form.Label>
+						</div>
+					{/snippet}
+				</Form.Control>
+			</Form.Field>
+			<p class="text-xs text-muted-foreground">
+				If you menstruate, Pendi can gently lighten the load on lower-energy days. Entirely
+				optional, private, and always overridable.
+			</p>
+			{#if $formData.cycle!.enabled}
+				<div class="grid gap-4 pt-1 sm:grid-cols-2">
+					<Form.Field {form} name="cycle.lastPeriodStart">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>First day of your last period</Form.Label>
+								<Input {...props} type="date" bind:value={$formData.cycle!.lastPeriodStart} />
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
+					<Form.Field {form} name="cycle.avgCycleLength">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>Average cycle length (days)</Form.Label>
+								<Input
+									{...props}
+									type="number"
+									min="20"
+									max="40"
+									bind:value={$formData.cycle!.avgCycleLength}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
 				</div>
-				<div class="space-y-1.5">
-					<Label for="acl">Average cycle length (days)</Label>
-					<Input id="acl" type="number" min="20" max="40" bind:value={avgCycleLength} />
-				</div>
-			</div>
+			{/if}
 		{/if}
 	</div>
 
-	{#if errors.length}
-		<ul class="space-y-1 text-sm text-destructive">
-			{#each errors as err (err)}<li>{err}</li>{/each}
-		</ul>
-	{/if}
-
-	<Button type="submit" disabled={busy} class="w-full sm:w-auto">
-		{busy ? 'Saving…' : submitLabel}
-	</Button>
+	<Form.Button disabled={$submitting} class="w-full sm:w-auto">
+		{$submitting ? 'Saving…' : submitLabel}
+	</Form.Button>
 </form>
