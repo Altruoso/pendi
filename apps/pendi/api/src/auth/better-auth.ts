@@ -9,11 +9,25 @@ export interface AuthDeps {
   mail: MailSender;
   secret: string;
   baseURL: string;
+  /** Web app origin — where post-verification redirects should land. */
+  webURL: string;
   trustedOrigins: string[];
 }
 
 /** DI token for the Better Auth instance. */
 export const BETTER_AUTH = Symbol('BETTER_AUTH');
+
+/**
+ * Better Auth builds verification links whose `callbackURL` defaults to `/`,
+ * which resolves against the API origin — so clicking the link would land the
+ * user on the API, not the web app. Rewrite it to the web origin so the user is
+ * sent back to the frontend once their email is verified.
+ */
+function redirectTo(rawUrl: string, target: string): string {
+  const u = new URL(rawUrl);
+  u.searchParams.set('callbackURL', target);
+  return u.toString();
+}
 
 function emailHtml(
   heading: string,
@@ -62,7 +76,7 @@ export function createAuth(deps: AuthDeps) {
           html: emailHtml(
             'Welcome to Pendi',
             `Hi ${user.name || 'there'}, confirm your email to finish setting up your account.`,
-            { url, label: 'Verify email' },
+            { url: redirectTo(url, `${deps.webURL}/`), label: 'Verify email' },
           ),
         });
       },

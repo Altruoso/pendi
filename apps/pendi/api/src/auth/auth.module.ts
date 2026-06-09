@@ -45,6 +45,10 @@ const AUTH_DB = Symbol('AUTH_DB');
             'dev-insecure-secret-change-me',
           baseURL:
             config.get<string>('BETTER_AUTH_URL') ?? 'http://localhost:3000',
+          webURL:
+            config.get<string>('PUBLIC_URL') ??
+            config.get<string>('CORS_ORIGIN')?.split(',')[0].trim() ??
+            'http://localhost:5173',
           trustedOrigins: config
             .get<string>('CORS_ORIGIN')
             ?.split(',')
