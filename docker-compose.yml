@@ -1,0 +1,89 @@
+# Pendi — dev stack. `docker compose up` builds and runs the whole project
+# (API + web client) against a local SurrealDB, reading config from `.env`.
+#
+#   cp .env.example .env   # if you don't have one
+#   docker compose up
+#
+#   web → http://localhost:${WEB_PORT:-5173}
+#   api → http://localhost:${PENDI_API_PORT:-3000}
+#   db  → ws://localhost:8000/rpc   (Surrealist UI on http://localhost:8190)
+name: pendi
+
+# Source is bind-mounted for hot reload; node_modules and the shared packages'
+# dist/ are kept as anonymous volumes so the image's installed/built copies
+# survive the mount (host may be a different OS/arch, or have no build yet).
+x-app-volumes: &app-volumes
+  - .:/app
+  - /app/node_modules
+  - /app/apps/pendi/api/node_modules
+  - /app/apps/pendi/web/node_modules
+  - /app/packages/ts/types/node_modules
+  - /app/packages/ts/types/dist
+  - /app/packages/ts/client/node_modules
+  - /app/packages/ts/client/dist
+  - /app/packages/ts/app-core/node_modules
+  - /app/packages/ts/app-core/dist
+  - /app/packages/ts/ui/node_modules
+  - /app/packages/ts/ui/dist
+
+services:
+  # NestJS API — default hosted backend (also self-hostable).
+  api:
+    container_name: pendi-api
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm --filter @pendi/api dev
+    env_file: .env
+    environment:
+      # Container always listens on 3000; host port is configurable.
+      PORT: "3000"
+      SURREALDB_URL: ws://surrealdb:8000/rpc
+    ports:
+      - "${PENDI_API_PORT:-3000}:3000"
+    volumes: *app-volumes
+    depends_on:
+      - surrealdb
+    restart: unless-stopped
+
+  # SvelteKit web client (SPA).
+  web:
+    container_name: pendi-web
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm --filter @pendi/web dev
+    env_file: .env
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+    volumes: *app-volumes
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # SurrealDB — default database.
+  surrealdb:
+    container_name: pendi-surrealdb
+    image: surrealdb/surrealdb:v2.3.10
+    command: >
+      start --log info
+      --user ${SURREALDB_USER:-root}
+      --pass ${SURREALDB_PASS:-pendi-dev-password}
+      rocksdb://data
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./db/data:/data
+    restart: unless-stopped
+
+  # Surrealist — visual IDE for SurrealDB.
+  surrealist:
+    container_name: pendi-surrealist
+    image: surrealdb/surrealist:latest
+    ports:
+      - "8190:8080"
+    depends_on:
+      - surrealdb
+    restart: unless-stopped

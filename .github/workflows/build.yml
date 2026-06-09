@@ -1,0 +1,40 @@
+name: Build
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-pnpm
+      - run: pnpm build
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            packages/ts/types/dist
+            packages/ts/client/dist
+            packages/ts/app-core/dist
+            packages/ts/ui/dist
+            apps/pendi/api/dist
+            apps/pendi/web/build
+            apps/pendi/native/build
+          include-hidden-files: true
+          if-no-files-found: ignore

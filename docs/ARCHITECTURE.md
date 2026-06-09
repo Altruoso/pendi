@@ -42,7 +42,11 @@ pendi/
 │       ├── app-core/ @pendi/app-core — shared cross-client logic (Svelte library)
 │       └── ui/       @pendi/ui       — shared Svelte component library
 ├── docs/
-├── pnpm-workspace.yaml  (workspaces + dependency catalog)
+├── docker/dev/Dockerfile     (shared dev image for api + web)
+├── docker-compose.yml        (dev stack: api, web, surrealdb, surrealist)
+├── .env.example
+├── .github/workflows/        (CI: code-quality, build, test)
+├── pnpm-workspace.yaml       (workspaces + dependency catalog)
 ├── turbo.json
 └── package.json
 ```
@@ -52,6 +56,13 @@ task running, and a pnpm **catalog** pinning shared versions. `zod` and
 `sveltekit-superforms` are wired in from the start. Both client apps run as SPAs
 (`adapter-static` with an `index.html` fallback, SSR disabled) since they are
 backed by the Pendi API rather than a SvelteKit server.
+
+### Running it
+
+The dev stack runs with Docker: `cp .env.example .env && docker compose up` brings up
+the API, web client, SurrealDB, and Surrealist together (source bind-mounted for hot
+reload). The native Tauri app runs on the host. See the [README](../README.md) for
+ports and the local-toolchain alternative.
 
 Common commands (from the repo root):
 

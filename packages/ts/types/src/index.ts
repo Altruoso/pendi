@@ -10,29 +10,29 @@ import { z } from "zod";
 
 /** How a client is connected to its planning backend. See docs/ARCHITECTURE.md. */
 export const ConnectivityMode = z.enum([
-	"hosted", // company-hosted API
-	"self-hosted", // user/friend-group-hosted API
-	"byok", // standalone, bring-your-own model key
-	"on-device", // standalone, local inference
+  "hosted", // company-hosted API
+  "self-hosted", // user/friend-group-hosted API
+  "byok", // standalone, bring-your-own model key
+  "on-device", // standalone, local inference
 ]);
 export type ConnectivityMode = z.infer<typeof ConnectivityMode>;
 
 /** A single planned block within a day. */
 export const PlanBlock = z.object({
-	id: z.string(),
-	title: z.string().min(1),
-	start: z.iso.datetime(),
-	end: z.iso.datetime(),
-	energy: z.enum(["low", "medium", "high"]).default("medium"),
-	notes: z.string().optional(),
+  id: z.string(),
+  title: z.string().min(1),
+  start: z.iso.datetime(),
+  end: z.iso.datetime(),
+  energy: z.enum(["low", "medium", "high"]).default("medium"),
+  notes: z.string().optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
 
 /** A day's plan, tuned to the user. */
 export const DayPlan = z.object({
-	id: z.string(),
-	userId: z.string(),
-	date: z.iso.date(),
-	blocks: z.array(PlanBlock).default([]),
+  id: z.string(),
+  userId: z.string(),
+  date: z.iso.date(),
+  blocks: z.array(PlanBlock).default([]),
 });
 export type DayPlan = z.infer<typeof DayPlan>;

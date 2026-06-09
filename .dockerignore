@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/build
+**/.svelte-kit
+**/.turbo
+**/target
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+db/data
+*.log
+.DS_Store
