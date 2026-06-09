@@ -1,13 +1,9 @@
 import {
-  AuthResponse,
   DayPlan,
   GeneratedDayPlan,
   OnboardingProfile,
-  User,
   type ConnectivityMode,
-  type Credentials,
   type PlanHistoryEntry,
-  type SignupRequest,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -93,22 +89,9 @@ export class PendiClient {
     return this.mode;
   }
 
-  // ── Auth ────────────────────────────────────────────────────────────────
-
-  /** Create an account (the account step of onboarding). */
-  async signup(req: SignupRequest): Promise<AuthResponse> {
-    return AuthResponse.parse(await this.post(`/auth/signup`, req));
-  }
-
-  /** Log in with email + password. */
-  async login(credentials: Credentials): Promise<AuthResponse> {
-    return AuthResponse.parse(await this.post(`/auth/login`, credentials));
-  }
-
-  /** The current authenticated user (uses the bearer token). */
-  async me(): Promise<User> {
-    return User.parse(await this.json(`/auth/me`));
-  }
+  // Accounts, sessions, email verification and password reset are handled by
+  // Better Auth at `/api/auth/*`; clients use the Better Auth client for those
+  // and pass the resulting bearer token here via `token`.
 
   // ── Profile & plans (require auth) ───────────────────────────────────────
 

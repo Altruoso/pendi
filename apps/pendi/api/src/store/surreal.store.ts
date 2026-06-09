@@ -1,21 +1,10 @@
-import { Surreal } from 'surrealdb';
+import type { Surreal } from 'surrealdb';
 import { OnboardingProfile, type PlanHistoryEntry } from '@pendi/types';
-import type { Store, StoredUser } from './store.interface';
+import type { Store } from './store.interface';
+import { connectSurreal, type SurrealConnectConfig } from './surreal-connect';
 
-export interface SurrealConfig {
-  url: string;
-  namespace: string;
-  database: string;
-  username: string;
-  password: string;
-}
+export type SurrealConfig = SurrealConnectConfig;
 
-interface UserRow {
-  uid: string;
-  email: string;
-  name: string;
-  passwordHash: string;
-}
 interface HistoryRow {
   date: string;
   interest?: string | null;
@@ -23,83 +12,26 @@ interface HistoryRow {
 }
 
 /**
- * Real persistence on SurrealDB v3 (via the v2.x JS SDK). Schemaless tables with
- * a unique index on user email. Records are keyed by the app's own uuids
- * (`type::record('user', uid)`), with `uid` stored as a field for easy retrieval.
+ * App-domain persistence on SurrealDB v3 (SDK 2.x): profiles + plan history,
+ * keyed by the Better Auth user id. Accounts/sessions are owned by Better Auth
+ * (its own tables in the same database). Records use `type::record()` (v3).
  */
 export class SurrealStore implements Store {
   readonly kind = 'surrealdb';
-  private readonly db = new Surreal();
+  private db!: Surreal;
 
   constructor(private readonly cfg: SurrealConfig) {}
 
   async init(): Promise<void> {
-    // Connect as root WITHOUT selecting a namespace/database — they may not exist
-    // yet, and SurrealDB v3 rejects selecting a missing namespace.
-    await this.db.connect(new URL(this.cfg.url), {
-      authentication: {
-        username: this.cfg.username,
-        password: this.cfg.password,
-      },
-    });
-
-    // Identifiers can't be parameterized in DDL; restrict to a safe charset.
-    const ns = this.ident(this.cfg.namespace);
-    const db = this.ident(this.cfg.database);
-
-    // Create the namespace/database, then select them and define the schema.
-    await this.db.query(`DEFINE NAMESPACE IF NOT EXISTS ${ns};`);
-    await this.db.use({ namespace: ns });
-    await this.db.query(`DEFINE DATABASE IF NOT EXISTS ${db};`);
-    await this.db.use({ namespace: ns, database: db });
+    this.db = await connectSurreal(this.cfg);
     await this.db.query(`
-      DEFINE TABLE IF NOT EXISTS user SCHEMALESS;
-      DEFINE INDEX IF NOT EXISTS user_email ON TABLE user FIELDS email UNIQUE;
       DEFINE TABLE IF NOT EXISTS profile SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS history SCHEMALESS;
     `);
   }
 
-  private ident(value: string): string {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
-      throw new Error(`Unsafe SurrealDB identifier: ${value}`);
-    }
-    return value;
-  }
-
   async close(): Promise<void> {
-    await this.db.close();
-  }
-
-  async createUser(user: StoredUser): Promise<StoredUser> {
-    await this.db.query(
-      `CREATE type::record('user', $uid) CONTENT {
-         uid: $uid, email: $email, name: $name, passwordHash: $hash
-       };`,
-      {
-        uid: user.id,
-        email: user.email.toLowerCase(),
-        name: user.name,
-        hash: user.passwordHash,
-      },
-    );
-    return user;
-  }
-
-  async getUserByEmail(email: string): Promise<StoredUser | null> {
-    const [rows] = await this.db.query<[UserRow[]]>(
-      `SELECT * FROM user WHERE email = $email LIMIT 1;`,
-      { email: email.toLowerCase() },
-    );
-    return rows?.[0] ? this.toUser(rows[0]) : null;
-  }
-
-  async getUserById(id: string): Promise<StoredUser | null> {
-    const [rows] = await this.db.query<[UserRow[]]>(
-      `SELECT * FROM type::record('user', $uid);`,
-      { uid: id },
-    );
-    return rows?.[0] ? this.toUser(rows[0]) : null;
+    await this.db?.close();
   }
 
   async getProfile(userId: string): Promise<OnboardingProfile | null> {
@@ -148,14 +80,5 @@ export class SurrealStore implements Store {
       activityType:
         (r.activityType as PlanHistoryEntry['activityType']) ?? undefined,
     }));
-  }
-
-  private toUser(row: UserRow): StoredUser {
-    return {
-      id: row.uid,
-      email: row.email,
-      name: row.name,
-      passwordHash: row.passwordHash,
-    };
   }
 }

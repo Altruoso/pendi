@@ -1,16 +1,9 @@
 import type { OnboardingProfile, PlanHistoryEntry } from '@pendi/types';
 
-/** A user record as stored (includes the password hash; never returned raw). */
-export interface StoredUser {
-  id: string;
-  email: string;
-  name: string;
-  passwordHash: string;
-}
-
 /**
- * Persistence strategy for accounts, profiles, and plan history. Implemented by
- * an in-memory store (dev/CI/fallback) and a SurrealDB store (real persistence).
+ * App-domain persistence: profiles + plan history, keyed by the Better Auth user
+ * id. Implemented by SurrealDB (real) and an in-memory fallback. Accounts/sessions
+ * are owned by Better Auth, not this store.
  */
 export interface Store {
   /** Connect / prepare. Throws if a configured backend is unreachable. */
@@ -19,10 +12,6 @@ export interface Store {
   close?(): Promise<void>;
   /** A short label for logs ("surrealdb" | "in-memory"). */
   readonly kind: string;
-
-  createUser(user: StoredUser): Promise<StoredUser>;
-  getUserByEmail(email: string): Promise<StoredUser | null>;
-  getUserById(id: string): Promise<StoredUser | null>;
 
   getProfile(userId: string): Promise<OnboardingProfile | null>;
   saveProfile(

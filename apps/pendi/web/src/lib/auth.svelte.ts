@@ -1,8 +1,17 @@
-import type { User, Credentials, SignupRequest } from '@pendi/types';
-import { api } from './api';
-import { getToken, setToken, clearToken } from './token';
+import type { User } from '@pendi/types';
+import { authClient, getToken, clearToken } from './auth-client';
 
-/** Reactive auth state for the web app (account required). */
+export interface SignupInput {
+	name: string;
+	email: string;
+	password: string;
+}
+export interface LoginInput {
+	email: string;
+	password: string;
+}
+
+/** Reactive auth state for the web app (account required), backed by Better Auth. */
 class AuthStore {
 	user = $state<User | null>(null);
 	/** True once we've checked for an existing session on load. */
@@ -12,13 +21,23 @@ class AuthStore {
 		return this.user !== null;
 	}
 
-	/** Restore the session from a stored token, if any. */
+	private adopt(user: { id: string; email: string; name: string }): void {
+		this.user = { id: user.id, email: user.email, name: user.name };
+		this.loaded = true;
+	}
+
+	/** Restore the session from a stored bearer token, if any. */
 	async restore(): Promise<void> {
 		if (this.loaded) return;
 		if (getToken()) {
-			try {
-				this.user = await api.me();
-			} catch {
+			const { data } = await authClient.getSession();
+			if (data?.user) {
+				this.user = {
+					id: data.user.id,
+					email: data.user.email,
+					name: data.user.name
+				};
+			} else {
 				clearToken();
 				this.user = null;
 			}
@@ -26,23 +45,34 @@ class AuthStore {
 		this.loaded = true;
 	}
 
-	async signup(req: SignupRequest): Promise<void> {
-		const res = await api.signup(req);
-		setToken(res.token);
-		this.user = res.user;
-		this.loaded = true;
+	async signup(input: SignupInput): Promise<void> {
+		const { data, error } = await authClient.signUp.email(input);
+		if (error || !data) throw new Error(error?.message ?? 'Could not create account');
+		this.adopt(data.user);
 	}
 
-	async login(credentials: Credentials): Promise<void> {
-		const res = await api.login(credentials);
-		setToken(res.token);
-		this.user = res.user;
-		this.loaded = true;
+	async login(input: LoginInput): Promise<void> {
+		const { data, error } = await authClient.signIn.email(input);
+		if (error || !data) throw new Error(error?.message ?? 'Invalid email or password');
+		this.adopt(data.user);
 	}
 
-	logout(): void {
-		clearToken();
-		this.user = null;
+	async logout(): Promise<void> {
+		try {
+			await authClient.signOut();
+		} finally {
+			clearToken();
+			this.user = null;
+		}
+	}
+
+	/** Send a password-reset email. */
+	async requestPasswordReset(email: string): Promise<void> {
+		const { error } = await authClient.requestPasswordReset({
+			email,
+			redirectTo: `${location.origin}/reset`
+		});
+		if (error) throw new Error(error.message ?? 'Could not send reset email');
 	}
 }
 

@@ -6,11 +6,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { OnboardingProfile, PlanHistoryEntry } from '@pendi/types';
-import type { Store, StoredUser } from './store.interface';
+import type { Store } from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
-
-export type { StoredUser } from './store.interface';
 
 /**
  * Facade over the persistence strategy. Uses **SurrealDB when `SURREALDB_URL` is
@@ -60,15 +58,6 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
 
   init(): Promise<void> {
     return this.impl.init();
-  }
-  createUser(user: StoredUser): Promise<StoredUser> {
-    return this.impl.createUser(user);
-  }
-  getUserByEmail(email: string): Promise<StoredUser | null> {
-    return this.impl.getUserByEmail(email);
-  }
-  getUserById(id: string): Promise<StoredUser | null> {
-    return this.impl.getUserById(id);
   }
   getProfile(userId: string): Promise<OnboardingProfile | null> {
     return this.impl.getProfile(userId);

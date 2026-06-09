@@ -105,19 +105,29 @@ The science it implements is documented in [`ENERGY_MODEL.md`](ENERGY_MODEL.md).
   computed deterministically, then Claude rewrites only the *copy/intro*; on any failure
   it falls back to the engine's text. The science never changes.
 - **Weather**: Open-Meteo (free, no key), geocoded from the profile's location label.
-- **Accounts**: **web is account-required** — email/password auth (`/auth/signup`,
-  `/auth/login`, `/auth/me`); profiles/plans are keyed by the authenticated user. **Native**
-  keeps the profile locally and runs the engine offline. Pure logic stays in `@pendi/engine`
-  so native needs no API.
+- **Accounts**: **web is account-required**, handled by **Better Auth** mounted at
+  `/api/auth/*` (email/password, email verification, password reset, bearer sessions). Accounts
+  and sessions live in their own SurrealDB v3 tables via the **`@pendi/surreal-better-auth`**
+  adapter (a separate package; uses `type::record()` and pre-creates schemaless tables for v3).
+  The web app uses the Better Auth client in **bearer mode**: it stores the `set-auth-token`
+  header and sends `Authorization: Bearer`, which also authenticates the app's profile/plan
+  routes through the Nest `AuthGuard` (`auth.api.getSession`). Profiles/plans are keyed by the
+  Better Auth user id. **Native** keeps the profile locally and runs the engine offline. Pure
+  logic stays in `@pendi/engine` so native needs no API.
+- **Mail**: a small `MailSender` seam (`apps/pendi/api/src/mail`) selected by `MAIL_TRANSPORT` —
+  `smtp` (default → **Mailpit** in dev, catch-all inbox at http://localhost:8025) or `resend`
+  (stub adapter for the real Resend HTTP API). Better Auth's verification/reset callbacks send
+  through it.
 - **Persistence (the store strategy)**: `apps/pendi/api/src/store` defines a `Store`
-  interface with two implementations — `SurrealStore` (real SurrealDB v3) and `MemoryStore`
-  (fallback). `StoreService` selects **SurrealDB when `SURREALDB_URL` is set and reachable**
-  (logs `Persistence: SurrealDB`), else falls back to memory with a loud warning. Verified:
-  accounts + profiles survive an API restart in SurrealDB v3.
+  interface with two implementations — `SurrealStore` (real SurrealDB v3, profiles + plan
+  history) and `MemoryStore` (fallback). `StoreService` selects **SurrealDB when `SURREALDB_URL`
+  is set and reachable** (logs `Persistence: SurrealDB`), else falls back to memory with a loud
+  warning. Verified: accounts (Better Auth) + profiles survive an API restart in SurrealDB v3.
   - Uses the **`surrealdb@2.x` JS SDK** (the v1.x client could not handshake a v3 server).
-  - v3 specifics handled in `SurrealStore`: connect as root then `DEFINE NAMESPACE/DATABASE
-    IF NOT EXISTS` before selecting them; records use **`type::record()`** (v3 renamed
-    `type::thing`); schemaless tables with a `UNIQUE` index on user email.
+  - v3 specifics handled in `connectSurreal`/`SurrealStore`: connect as root then `DEFINE
+    NAMESPACE/DATABASE IF NOT EXISTS` before selecting them; records use **`type::record()`**
+    (v3 renamed `type::thing`); schemaless tables. The same `connectSurreal` helper backs both
+    the app store and the Better Auth adapter so they share one database.
 
 ## Design Implications
 

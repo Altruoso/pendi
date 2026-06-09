@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { StoreModule } from './store/store.module';
+import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
 import { ProfileModule } from './profile/profile.module';
@@ -18,6 +19,7 @@ import { PlansModule } from './plans/plans.module';
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
     StoreModule,
+    MailModule,
     AuthModule,
     WeatherModule,
     ProfileModule,

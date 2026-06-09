@@ -32,8 +32,8 @@
 		toast.success('Saved');
 	}
 
-	function logout() {
-		auth.logout();
+	async function logout() {
+		await auth.logout();
 		void goto('/');
 	}
 </script>

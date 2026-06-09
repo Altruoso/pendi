@@ -1,32 +1,31 @@
 import {
   CanActivate,
   ExecutionContext,
+  Inject,
   Injectable,
   UnauthorizedException,
   createParamDecorator,
 } from '@nestjs/common';
+import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
-import { AuthService } from './auth.service';
+import { BETTER_AUTH, type AuthInstance } from './better-auth';
 
 interface AuthedRequest extends Request {
   userId?: string;
 }
 
-/** Requires a valid bearer token; attaches the user id to the request. */
+/** Requires a valid Better Auth session (cookie or bearer token). */
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private readonly auth: AuthService) {}
+  constructor(@Inject(BETTER_AUTH) private readonly auth: AuthInstance) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();
-    const header = req.headers['authorization'];
-    const token =
-      typeof header === 'string' && header.startsWith('Bearer ')
-        ? header.slice(7)
-        : null;
-    const userId = token ? this.auth.verify(token) : null;
-    if (!userId) throw new UnauthorizedException();
-    req.userId = userId;
+    const session = await this.auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+    if (!session?.user) throw new UnauthorizedException();
+    req.userId = session.user.id;
     return true;
   }
 }
