@@ -27,9 +27,17 @@ function daysSinceLast(
 
 /**
  * Pick up to `count` interests to feature on `date`, most "due" first.
- * Score ≈ (days since last) / (target gap); recently-used interests are
- * down-weighted to keep variety.
+ *
+ * Score = (days since last + 1) × cadencePerWeek. Weighting by cadence is what
+ * makes a *daily* interest (7/wk) outrank a *weekly* one (1/wk): a daily
+ * interest is due every day, so even shown yesterday its score (2 × 7 = 14)
+ * still beats a weekly one neglected a full week (8 × 1 = 8). A lower-cadence
+ * interest still surfaces eventually as its "since" climbs, which keeps variety.
+ * A never-seen interest counts as a week overdue — due enough to appear soon,
+ * but not so dominant that it bumps an established daily interest off the day.
  */
+const NEVER_SEEN_DAYS = 7;
+
 export function chooseInterests(
   interests: Interest[],
   date: string,
@@ -39,18 +47,11 @@ export function chooseInterests(
   const scored = interests
     .filter((i) => i.cadencePerWeek > 0)
     .map((interest) => {
-      const targetGap = 7 / interest.cadencePerWeek; // days between occurrences
       const since = daysSinceLast(interest.label, date, history);
-      // Never-seen ⇒ very due; otherwise ratio to target gap.
-      let score = since === Infinity ? 99 : since / targetGap;
-      // Anti-adaptation: strong penalty for same-day repeats unless ~daily.
-      if (since === 0 && interest.cadencePerWeek < 7) score -= 5;
-      return { interest, score };
+      const effSince = since === Infinity ? NEVER_SEEN_DAYS : since;
+      return { interest, score: (effSince + 1) * interest.cadencePerWeek };
     })
     .sort((a, b) => b.score - a.score);
 
-  return scored
-    .filter((s) => s.score > 0)
-    .slice(0, count)
-    .map((s) => s.interest);
+  return scored.slice(0, count).map((s) => s.interest);
 }

@@ -119,6 +119,19 @@ describe("interest cadence", () => {
     expect(day1[0].label).not.toBe(day2[0].label);
     expect(day2.map((i) => i.label)).toContain("art");
   });
+
+  it("features a daily interest every day (cadence is honored)", () => {
+    const withPiano = [{ label: "piano", cadencePerWeek: 7 }, ...interests];
+    const history: { date: string; interest: string }[] = [];
+    let pianoDays = 0;
+    for (let d = 0; d < 14; d++) {
+      const date = `2026-06-${String(10 + d).padStart(2, "0")}`;
+      const chosen = chooseInterests(withPiano, date, history, 2);
+      if (chosen.some((i) => i.label === "piano")) pianoDays++;
+      for (const c of chosen) history.push({ date, interest: c.label });
+    }
+    expect(pianoDays).toBe(14);
+  });
 });
 
 describe("generateDayPlan", () => {
