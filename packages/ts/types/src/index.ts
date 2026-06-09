@@ -177,6 +177,9 @@ export const WeatherSummary = z.object({
   code: z.number().int(),
   label: z.string(),
   isDaylight: z.boolean().optional(),
+  /** Local "HH:MM" sunrise/sunset for the day, when known. */
+  sunrise: z.string().optional(),
+  sunset: z.string().optional(),
 });
 export type WeatherSummary = z.infer<typeof WeatherSummary>;
 

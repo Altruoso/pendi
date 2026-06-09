@@ -195,6 +195,9 @@
 				energyCurve={plan.energyCurve}
 				date={dateStr}
 				wake={profile?.wake}
+				sleep={profile?.sleep}
+				sunrise={plan.weather?.sunrise}
+				sunset={plan.weather?.sunset}
 				now
 			/>
 		{:else if view === 'no-profile'}

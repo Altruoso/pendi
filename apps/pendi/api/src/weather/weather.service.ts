@@ -31,6 +31,12 @@ interface CacheEntry {
   value: WeatherSummary | undefined;
 }
 
+/** Extract the local "HH:MM" from an Open-Meteo ISO time (e.g. 2026-06-10T06:12). */
+function hhmm(iso: string | null | undefined): string | undefined {
+  const m = iso ? /T(\d{2}:\d{2})/.exec(iso) : null;
+  return m ? m[1] : undefined;
+}
+
 /** Weather via Open-Meteo (free, no API key). Geocodes the label, then fetches
  *  weather appropriate to the date — current today, forecast ahead, archive past. */
 @Injectable()
@@ -94,7 +100,7 @@ export class WeatherService {
   ): Promise<WeatherSummary | undefined> {
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,weather_code,is_day&timezone=auto`;
+      `&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto`;
     const res = await fetch(url);
     if (!res.ok) return undefined;
     const data = (await res.json()) as {
@@ -103,6 +109,7 @@ export class WeatherService {
         weather_code: number;
         is_day: number;
       };
+      daily?: { sunrise?: (string | null)[]; sunset?: (string | null)[] };
     };
     const c = data.current;
     if (!c) return undefined;
@@ -111,6 +118,8 @@ export class WeatherService {
       code: c.weather_code,
       label: WMO[c.weather_code] ?? 'Unknown',
       isDaylight: c.is_day === 1,
+      sunrise: hhmm(data.daily?.sunrise?.[0]),
+      sunset: hhmm(data.daily?.sunset?.[0]),
     };
   }
 
@@ -127,7 +136,7 @@ export class WeatherService {
       : 'https://api.open-meteo.com/v1/forecast';
     const url =
       `${host}?latitude=${lat}&longitude=${lon}` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
     const res = await fetch(url);
     if (!res.ok) return undefined;
@@ -136,6 +145,8 @@ export class WeatherService {
         weather_code?: (number | null)[];
         temperature_2m_max?: (number | null)[];
         temperature_2m_min?: (number | null)[];
+        sunrise?: (string | null)[];
+        sunset?: (string | null)[];
       };
     };
     const d = data.daily;
@@ -147,6 +158,8 @@ export class WeatherService {
       tempC: Math.round(((max + min) / 2) * 10) / 10,
       code,
       label: WMO[code] ?? 'Unknown',
+      sunrise: hhmm(d?.sunrise?.[0]),
+      sunset: hhmm(d?.sunset?.[0]),
       // Daily data has no day/night phase; the engine treats this as neutral.
     };
   }
