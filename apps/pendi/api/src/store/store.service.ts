@@ -8,10 +8,18 @@ import { ConfigService } from '@nestjs/config';
 import { Surreal } from 'surrealdb';
 import type { OnboardingProfile, PlanHistoryEntry } from '@pendi/types';
 
+/** A user record as stored (includes the password hash; never returned raw). */
+export interface StoredUser {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+}
+
 /**
- * Persistence for web profiles + plan history. Backed by SurrealDB when it's
- * reachable; otherwise an in-memory fallback so the API still works in dev/CI
- * and degrades gracefully. (Web profiles live server-side — see ARCHITECTURE.md.)
+ * Persistence for accounts, web profiles, and plan history. Backed by SurrealDB
+ * when it's reachable; otherwise an in-memory fallback so the API still works in
+ * dev/CI and degrades gracefully. (Web profiles live server-side — see ARCHITECTURE.md.)
  */
 @Injectable()
 export class StoreService implements OnModuleInit, OnModuleDestroy {
@@ -20,8 +28,33 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   private useDb = false;
 
   // In-memory fallback
+  private readonly memUsers = new Map<string, StoredUser>(); // by id
+  private readonly memUsersByEmail = new Map<string, StoredUser>();
   private readonly memProfiles = new Map<string, OnboardingProfile>();
   private readonly memHistory = new Map<string, PlanHistoryEntry[]>();
+
+  // ── Users ──────────────────────────────────────────────────────────────
+  createUser(user: StoredUser): StoredUser {
+    this.memUsers.set(user.id, user);
+    this.memUsersByEmail.set(user.email.toLowerCase(), user);
+    if (this.useDb && this.db) {
+      this.db
+        .query(`UPSERT type::thing('user', $id) CONTENT $data;`, {
+          id: user.id,
+          data: user,
+        })
+        .catch((err: unknown) => this.fallback(err));
+    }
+    return user;
+  }
+
+  getUserByEmail(email: string): StoredUser | null {
+    return this.memUsersByEmail.get(email.toLowerCase()) ?? null;
+  }
+
+  getUserById(id: string): StoredUser | null {
+    return this.memUsers.get(id) ?? null;
+  }
 
   constructor(private readonly config: ConfigService) {}
 

@@ -2,9 +2,9 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Headers,
   Inject,
   Post,
+  UseGuards,
 } from '@nestjs/common';
 import {
   GenerateDayPlanRequest,
@@ -13,9 +13,11 @@ import {
 } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { StoreService } from '../store/store.service';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 
 @Controller('plans')
+@UseGuards(AuthGuard)
 export class PlansController {
   constructor(
     @Inject(PLAN_GENERATOR) private readonly generator: PlanGenerator,
@@ -26,7 +28,7 @@ export class PlansController {
   @Post('generate')
   async generate(
     @Body() body: unknown,
-    @Headers('x-user-id') userId?: string,
+    @CurrentUserId() userId: string,
   ): Promise<GeneratedDayPlan> {
     const parsed = GenerateDayPlanRequest.safeParse(body);
     if (!parsed.success) {
@@ -36,25 +38,21 @@ export class PlansController {
 
     const weather = await this.weather.forLocation(req.profile.location);
 
-    // Merge any client-supplied history with the user's server-stored history.
-    if (userId) {
-      const stored = await this.store.getHistory(userId);
-      req.history = [...req.history, ...stored];
-    }
+    // Merge any client-supplied history with the account's stored history.
+    const stored = await this.store.getHistory(userId);
+    req.history = [...req.history, ...stored];
 
     const plan = await this.generator.generate(req, weather);
 
     // Record which interests were featured, for tomorrow's cadence.
-    if (userId) {
-      const entries: PlanHistoryEntry[] = plan.blocks
-        .filter((b) => b.interest)
-        .map((b) => ({
-          date: plan.date,
-          interest: b.interest,
-          activityType: b.activityType,
-        }));
-      await this.store.addHistory(userId, entries);
-    }
+    const entries: PlanHistoryEntry[] = plan.blocks
+      .filter((b) => b.interest)
+      .map((b) => ({
+        date: plan.date,
+        interest: b.interest,
+        activityType: b.activityType,
+      }));
+    await this.store.addHistory(userId, entries);
 
     return plan;
   }

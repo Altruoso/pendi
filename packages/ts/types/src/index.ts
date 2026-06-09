@@ -52,6 +52,38 @@ export type Sex = z.infer<typeof Sex>;
 /** HH:MM 24-hour clock string. */
 export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM");
 
+// ── Accounts & auth (web is account-required) ─────────────────────────────────
+
+/** A public user account (never includes the password hash). */
+export const User = z.object({
+  id: z.string(),
+  email: z.email(),
+  name: z.string().min(1),
+});
+export type User = z.infer<typeof User>;
+
+/** Login credentials. */
+export const Credentials = z.object({
+  email: z.email(),
+  password: z.string().min(8, "At least 8 characters"),
+});
+export type Credentials = z.infer<typeof Credentials>;
+
+/** Sign-up request (account step of onboarding). */
+export const SignupRequest = z.object({
+  name: z.string().min(1),
+  email: z.email(),
+  password: z.string().min(8, "At least 8 characters"),
+});
+export type SignupRequest = z.infer<typeof SignupRequest>;
+
+/** Response from signup/login: a bearer token + the user. */
+export const AuthResponse = z.object({
+  token: z.string(),
+  user: User,
+});
+export type AuthResponse = z.infer<typeof AuthResponse>;
+
 // ── Onboarding profile ────────────────────────────────────────────────────────
 
 /** Opt-in menstrual-cycle info; modulates predicted energy (docs/ENERGY_MODEL.md §2). */

@@ -4,6 +4,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Label } from '@pendi/ui/label';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Button } from '@pendi/ui/button';
@@ -147,7 +148,7 @@
 
 	<!-- Amenities -->
 	<Form.Field {form} name="amenities">
-		<Form.Label>What do you have access to?</Form.Label>
+		<Label>What do you have access to?</Label>
 		<Form.Description>
 			Gym, kitchen, park, home office, a bike… so suggestions fit your day.
 		</Form.Description>
@@ -182,7 +183,7 @@
 
 	<!-- Interests -->
 	<Form.Field {form} name="interests">
-		<Form.Label>What do you love?</Form.Label>
+		<Label>What do you love?</Label>
 		<Form.Description>
 			Music, art, games, anime, reading… and how often you'd like to make time for them.
 		</Form.Description>

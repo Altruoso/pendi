@@ -1,12 +1,19 @@
 import {
+  AuthResponse,
   DayPlan,
   GeneratedDayPlan,
   OnboardingProfile,
+  User,
   type ConnectivityMode,
+  type Credentials,
   type PlanHistoryEntry,
+  type SignupRequest,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
+
+/** A bearer token, or a function that returns the current one (for dynamic auth). */
+export type TokenSource = string | (() => string | undefined);
 
 /**
  * Configuration for a {@link PendiClient}.
@@ -20,10 +27,8 @@ export interface PendiClientOptions {
   baseUrl: string;
   /** Which connectivity mode this client is operating in. */
   mode?: ConnectivityMode;
-  /** Bearer token for authenticated requests, when applicable. */
-  token?: string;
-  /** Stable user id for server-stored profiles (minimal identity, pre-auth). */
-  userId?: string;
+  /** Bearer token (or a getter) for authenticated requests. */
+  token?: TokenSource;
   /** Override the fetch implementation (e.g. Tauri's, or a test double). */
   fetch?: typeof fetch;
 }
@@ -32,22 +37,24 @@ export interface PendiClientOptions {
 export class PendiClient {
   private readonly baseUrl: string;
   private readonly mode: ConnectivityMode;
-  private readonly token?: string;
-  private readonly userId?: string;
+  private readonly token?: TokenSource;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: PendiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.mode = options.mode ?? "hosted";
     this.token = options.token;
-    this.userId = options.userId;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+  }
+
+  private currentToken(): string | undefined {
+    return typeof this.token === "function" ? this.token() : this.token;
   }
 
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const headers = new Headers(init?.headers);
-    if (this.token) headers.set("authorization", `Bearer ${this.token}`);
-    if (this.userId) headers.set("x-user-id", this.userId);
+    const token = this.currentToken();
+    if (token) headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", "application/json");
     return this.fetchImpl(`${this.baseUrl}${path}`, { ...init, headers });
   }
@@ -60,6 +67,14 @@ export class PendiClient {
     return res.json();
   }
 
+  private post(path: string, body: unknown): Promise<unknown> {
+    return this.json(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
   /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
@@ -70,36 +85,34 @@ export class PendiClient {
     }
   }
 
-  /** The API base URL this client targets. */
   get baseURL(): string {
     return this.baseUrl;
   }
 
-  /** The connectivity mode this client was constructed with. */
   get connectivityMode(): ConnectivityMode {
     return this.mode;
   }
 
-  /** Generate a day's plan from the profile (energy curve + recommendation blocks). */
-  async generateDayPlan(
-    profile: OnboardingProfile,
-    date: string,
-    history: PlanHistoryEntry[] = [],
-  ): Promise<GeneratedDayPlan> {
-    const data = await this.json(`/plans/generate`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ profile, date, history }),
-    });
-    return GeneratedDayPlan.parse(data);
+  // ── Auth ────────────────────────────────────────────────────────────────
+
+  /** Create an account (the account step of onboarding). */
+  async signup(req: SignupRequest): Promise<AuthResponse> {
+    return AuthResponse.parse(await this.post(`/auth/signup`, req));
   }
 
-  /** Fetch the persisted plan for a given ISO date (YYYY-MM-DD). */
-  async getDayPlan(date: string): Promise<DayPlan> {
-    return DayPlan.parse(await this.json(`/plans/${date}`));
+  /** Log in with email + password. */
+  async login(credentials: Credentials): Promise<AuthResponse> {
+    return AuthResponse.parse(await this.post(`/auth/login`, credentials));
   }
 
-  /** The server-stored onboarding profile for this user, or null if none yet. */
+  /** The current authenticated user (uses the bearer token). */
+  async me(): Promise<User> {
+    return User.parse(await this.json(`/auth/me`));
+  }
+
+  // ── Profile & plans (require auth) ───────────────────────────────────────
+
+  /** The signed-in user's onboarding profile, or null if not set up yet. */
   async getProfile(): Promise<OnboardingProfile | null> {
     const res = await this.request(`/profile`, { method: "GET" });
     if (res.status === 404) return null;
@@ -109,13 +122,24 @@ export class PendiClient {
     return OnboardingProfile.parse(await res.json());
   }
 
-  /** Upsert the onboarding profile for this user. */
+  /** Upsert the signed-in user's profile. */
   async saveProfile(profile: OnboardingProfile): Promise<OnboardingProfile> {
-    const data = await this.json(`/profile`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(profile),
-    });
-    return OnboardingProfile.parse(data);
+    return OnboardingProfile.parse(await this.post(`/profile`, profile));
+  }
+
+  /** Generate a day's plan (energy curve + recommendation blocks). */
+  async generateDayPlan(
+    profile: OnboardingProfile,
+    date: string,
+    history: PlanHistoryEntry[] = [],
+  ): Promise<GeneratedDayPlan> {
+    return GeneratedDayPlan.parse(
+      await this.post(`/plans/generate`, { profile, date, history }),
+    );
+  }
+
+  /** Fetch the persisted plan for a given ISO date (YYYY-MM-DD). */
+  async getDayPlan(date: string): Promise<DayPlan> {
+    return DayPlan.parse(await this.json(`/plans/${date}`));
   }
 }
