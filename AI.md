@@ -11,33 +11,11 @@ life, and builds a day actually worth living. See the product pitch in
 [`docs/Cadence_Pitch.md`](docs/Cadence_Pitch.md) for full concept, tiers, pricing,
 business model, and roadmap.
 
-## Architecture & Deployment Model
+## Architecture
 
-Cadence is a **client application** that can run in several connectivity modes. The
-client is backend-agnostic: the same app supports collaboration via a remote API or
-fully standalone operation.
-
-**Connected modes (collaboration features available):**
-
-- **Default hosted API** — the company-hosted backend. The standard, zero-config
-  option for most users.
-- **Self-hosted API** — a user and their friend group can run their own instance of
-  the backend. The client must let users point at an arbitrary self-hosted endpoint
-  and interoperate with it exactly as it would with the default API.
-
-**Standalone modes (single user, no collaboration features):**
-
-- **BYOK (bring your own key)** — the user supplies their own model-provider API key.
-  The client talks to the AI provider directly; planning works solo without any
-  Cadence backend.
-- **On-device** — inference runs locally with no network dependency, distributed as
-  platform-native background/bundled assets: background assets on iOS/macOS, and the
-  equivalent packaging on Android and Windows.
-
-Design implication: the AI/planning layer must be abstracted behind a single
-interface so the backend (hosted, self-hosted, direct-BYOK, or on-device) is a
-swappable provider. Collaboration features are gated to the connected modes and must
-degrade gracefully when the user is standalone.
+The connectivity and deployment model (hosted / self-hosted APIs, standalone BYOK and
+on-device modes) lives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Keep
+architecture detail there, not in this file.
 
 ## Commits & AI Attribution (required)
 
