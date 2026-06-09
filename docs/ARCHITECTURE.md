@@ -105,14 +105,19 @@ The science it implements is documented in [`ENERGY_MODEL.md`](ENERGY_MODEL.md).
   computed deterministically, then Claude rewrites only the *copy/intro*; on any failure
   it falls back to the engine's text. The science never changes.
 - **Weather**: Open-Meteo (free, no key), geocoded from the profile's location label.
-- **Profiles**: **web is online-only** — the profile is calculated/stored/synced via the
-  API (`PUT/GET /profile`), keyed by a minimal per-browser `x-user-id` (uuid in
-  localStorage; real auth is a later step). **Native** keeps the profile locally and runs
-  the engine offline. Pure logic stays in `@pendi/engine` so native needs no API.
-- **Persistence today**: the `StoreService` uses SurrealDB when reachable, else an
-  in-memory fallback. Note: the `surrealdb@1.x` JS client cannot yet handshake with the
-  v3 server (version check fails), so dev currently uses the in-memory fallback —
-  swapping in a v3-compatible SurrealDB client is the follow-up to land real persistence.
+- **Accounts**: **web is account-required** — email/password auth (`/auth/signup`,
+  `/auth/login`, `/auth/me`); profiles/plans are keyed by the authenticated user. **Native**
+  keeps the profile locally and runs the engine offline. Pure logic stays in `@pendi/engine`
+  so native needs no API.
+- **Persistence (the store strategy)**: `apps/pendi/api/src/store` defines a `Store`
+  interface with two implementations — `SurrealStore` (real SurrealDB v3) and `MemoryStore`
+  (fallback). `StoreService` selects **SurrealDB when `SURREALDB_URL` is set and reachable**
+  (logs `Persistence: SurrealDB`), else falls back to memory with a loud warning. Verified:
+  accounts + profiles survive an API restart in SurrealDB v3.
+  - Uses the **`surrealdb@2.x` JS SDK** (the v1.x client could not handshake a v3 server).
+  - v3 specifics handled in `SurrealStore`: connect as root then `DEFINE NAMESPACE/DATABASE
+    IF NOT EXISTS` before selecting them; records use **`type::record()`** (v3 renamed
+    `type::thing`); schemaless tables with a `UNIQUE` index on user email.
 
 ## Design Implications
 

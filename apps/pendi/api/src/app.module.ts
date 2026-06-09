@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { StoreModule } from './store/store.module';
@@ -10,7 +11,12 @@ import { PlansModule } from './plans/plans.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    // Load the monorepo-root .env (so the API gets SURREALDB_URL etc. when run
+    // from its package dir), then any local .env, then process.env (docker).
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: [join(__dirname, '../../../../.env'), '.env'],
+    }),
     StoreModule,
     AuthModule,
     WeatherModule,

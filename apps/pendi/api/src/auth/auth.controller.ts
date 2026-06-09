@@ -22,15 +22,15 @@ export class AuthController {
   ) {}
 
   @Post('signup')
-  signup(@Body() body: unknown): AuthResponse {
+  async signup(@Body() body: unknown): Promise<AuthResponse> {
     const parsed = SignupRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const { name, email, password } = parsed.data;
-    if (this.store.getUserByEmail(email)) {
+    if (await this.store.getUserByEmail(email)) {
       throw new ConflictException('That email is already registered');
     }
     const id = randomUUID();
-    this.store.createUser({
+    await this.store.createUser({
       id,
       email,
       name,
@@ -40,10 +40,10 @@ export class AuthController {
   }
 
   @Post('login')
-  login(@Body() body: unknown): AuthResponse {
+  async login(@Body() body: unknown): Promise<AuthResponse> {
     const parsed = Credentials.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const user = this.store.getUserByEmail(parsed.data.email);
+    const user = await this.store.getUserByEmail(parsed.data.email);
     if (
       !user ||
       !this.auth.verifyPassword(parsed.data.password, user.passwordHash)
@@ -58,8 +58,8 @@ export class AuthController {
 
   @Get('me')
   @UseGuards(AuthGuard)
-  me(@CurrentUserId() userId: string): User {
-    const user = this.store.getUserById(userId);
+  async me(@CurrentUserId() userId: string): Promise<User> {
+    const user = await this.store.getUserById(userId);
     if (!user) throw new UnauthorizedException();
     return { id: user.id, email: user.email, name: user.name };
   }
