@@ -1,7 +1,7 @@
 {
 	"name": "@pendi/app-core",
 	"version": "0.0.1",
-	"description": "Shared cross-client logic for Pendi / Cadence (stores, connectivity, planning helpers).",
+	"description": "Shared cross-client logic for Pendi (stores, connectivity, planning helpers).",
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build && npm run prepack",

@@ -1,4 +1,4 @@
-// Shared cross-client logic for Pendi / Cadence.
+// Shared cross-client logic for Pendi.
 // Re-export entry points here as the package grows (stores, planning helpers, etc.).
 
 import { PendiClient, type PendiClientOptions } from "@pendi/client";

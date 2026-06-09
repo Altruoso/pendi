@@ -6,9 +6,9 @@ files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, etc.) are symlinks to it.
 
 ## Project
 
-**Cadence** — an AI day-planning companion that learns your energy, rhythms, and
+**Pendi** — an AI day-planning companion that learns your energy, rhythms, and
 life, and builds a day actually worth living. See the product pitch in
-[`docs/Cadence_Pitch.md`](docs/Cadence_Pitch.md) for full concept, tiers, pricing,
+[`docs/Pendi_Pitch.md`](docs/Pendi_Pitch.md) for full concept, tiers, pricing,
 business model, and roadmap.
 
 ## Architecture

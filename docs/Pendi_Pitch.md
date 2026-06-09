@@ -1,6 +1,6 @@
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
-CADENCE
+PENDI
 
 Your day, tuned to you.
 
@@ -12,7 +12,7 @@ Confidential Draft, 2026
 
 Confidential, Page 1
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Contents
 
@@ -48,7 +48,7 @@ Confidential, Page 2
 
 Abbreviations
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Abbreviation
 AI
@@ -120,12 +120,12 @@ World Health Organization
 
 Confidential, Page 3
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 1. The Idea in One Breath
 
-Cadence
-Most calendar apps tell you what you have to do. Cadence tells you how to actually live the day, fitting your
+Pendi
+Most calendar apps tell you what you have to do. Pendi tells you how to actually live the day, fitting your
 work, your friends, your hobbies, your rest, and your energy into a plan your brain can sustain.
 It treats a day as a system to be tuned, not a list to be survived.
 
@@ -135,7 +135,7 @@ for three weeks. Your reading list doesn't know you have a free 40-minute window
 tool optimizes one slice of life and ignores the others, so the human becomes the integration layer,
 manually stitching it all together and usually failing.
 
-Cadence is the integration layer. It pulls these signals together and uses an AI engine grounded in
+Pendi is the integration layer. It pulls these signals together and uses an AI engine grounded in
 circadian rhythm, energy patterns, and habit science to propose a realistic, sustainable plan for the day,
 then quietly re-plans when life changes.
 
@@ -173,7 +173,7 @@ Welfare) recognized 883 cases of work-related mental-health disorders, the highe
 
 Confidential, Page 4
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Market
 
@@ -207,7 +207,7 @@ stroke and heart disease from working 55+ hours/week, a 29% rise since 2000, est
 hours as the largest occupational disease burden. [6]
 
 Across every target market the same pattern holds: people are time-starved, the boundary between
-work and life has eroded, and rest and personal goals lose by default. That is precisely the gap Cadence
+work and life has eroded, and rest and personal goals lose by default. That is precisely the gap Pendi
 is built to close.
 
 Sources
@@ -225,7 +225,7 @@ https://www.who.int/news/item/17-05-2021-long-working-hours-increasing-deaths-fr
 
 3. How It Works
 
-Cadence ingests a set of signals (with explicit consent for each), builds a private, on-device profile of
+Pendi ingests a set of signals (with explicit consent for each), builds a private, on-device profile of
 how the individual actually functions, and generates a structured daily plan that adapts in real time.
 
 Signals In
@@ -252,7 +252,7 @@ Friends' free-time and availability windows for real-world meetups.
 
 Confidential, Page 5
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Signal
 
@@ -286,12 +286,12 @@ to verify.
 
 4. Signature Behaviors
 
-These are the moments that make Cadence feel different from a to-do list:
+These are the moments that make Pendi feel different from a to-do list:
 
 Reconnecting friends
 "You and Priya haven't met in five weeks. You're both free Saturday 4 to 6pm, and it's forecast to be clear."
 
-Cadence cross-references two social calendars and surfaces a shared window, turning good intentions into an
+Pendi cross-references two social calendars and surfaces a shared window, turning good intentions into an
 actual plan.
 
 Right-sized reading
@@ -306,16 +306,16 @@ could look like."
 
 Confidential, Page 6
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
-Cadence looks up level/mission length, allocates a guilt-free, bounded block, and maps the next session,
+Pendi looks up level/mission length, allocates a guilt-free, bounded block, and maps the next session,
 making leisure intentional instead of a time sink.
 
 Studying that sticks
 "Your exam is Thursday 10am. Starting today, I'll schedule revision blocks at 10am to train your brain to be
 sharp at that hour."
 
-For students, Cadence aligns study blocks to the actual test time and duration, using time-of-day priming to
+For students, Pendi aligns study blocks to the actual test time and duration, using time-of-day priming to
 build familiarity and reduce exam-day friction.
 
 Weather-aware substitution (the standout feature)
@@ -328,7 +328,7 @@ own, and substitutes intelligently so the goal still gets met.
 Graceful re-planning
 "A 3pm meeting just landed. I've pushed your gym block to 6:30pm and moved reading to tomorrow morning."
 
-When the unexpected happens, the user logs it and Cadence reflows today, then ripples the change across
+When the unexpected happens, the user logs it and Pendi reflows today, then ripples the change across
 subsequent days, instead of leaving a broken plan behind.
 
 5. Product Tiers
@@ -371,7 +371,7 @@ Employers & teams
 
 Confidential, Page 7
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 The corporate tier is the commercial wedge
 It is also the most defensible. The hard, explicit boundary between work-visible and life-private data is both an
@@ -425,7 +425,7 @@ Two distinct go-to-market motions:
 
 Confidential, Page 8
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 •  Consumer-led (India, US): Free tier spreads through the social layer; Personal tier converts power
 
@@ -532,7 +532,7 @@ calendar connections.
 
 Confidential, Page 9
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 •  Wellbeing positioning: sold from the benefits/HR budget as a retention and burnout-reduction
 
@@ -637,7 +637,7 @@ Unit economics (Personal)
 
 Confidential, Page 10
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 •  LTV (gross): ~$75 over a ~20-month lifetime at 5% monthly churn.
 
@@ -693,7 +693,7 @@ enterprise second, seeded by the consumer base already inside target companies.
 
 The viral loop (why CAC stays low)
 
-Cadence's free tier is inherently multiplayer: the social availability layer only works if your friends are on
+Pendi's free tier is inherently multiplayer: the social availability layer only works if your friends are on
 it too. That builds invitation into the core loop rather than bolting it on.
 
 •  A user wants to schedule time with a friend → invites them to compare availability.
@@ -727,7 +727,7 @@ priming hook.
 
 Confidential, Page 11
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Stage
 
@@ -749,7 +749,7 @@ optimization.
 Enterprise entry
 
 Companies where employees already use
-Cadence personally, in wellbeing-
+Pendi personally, in wellbeing-
 conscious or high-burnout sectors.
 
 Bottom-up: employee usage →
@@ -785,8 +785,8 @@ $8 band and the LTV:CAC math holds; if it doesn't, no ad budget will save it.
 
 12. Competitive Comparison
 
-The market splits into two camps that each solve part of Cadence's problem: AI schedulers that optimize
-the work calendar, and energy/wellbeing tools that optimize sleep and recovery. Cadence's bet is that
+The market splits into two camps that each solve part of Pendi's problem: AI schedulers that optimize
+the work calendar, and energy/wellbeing tools that optimize sleep and recovery. Pendi's bet is that
 the two belong together, alongside social life and leisure. The legend below is deliberately honest, and
 rivals earn full marks where they lead.
 
@@ -794,7 +794,7 @@ rivals earn full marks where they lead.
 
 Capability
 
-Cadence
+Pendi
 
 Motion /
 Reclaim
@@ -886,7 +886,7 @@ Graceful re-planning
 
 Confidential, Page 12
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Capability
 
@@ -906,7 +906,7 @@ Local-first private profile
 
 Corpo tier w/ data wall
 
-Cadence
+Pendi
 
 Motion /
 Reclaim
@@ -1037,7 +1037,7 @@ Plain cal.
 
 Reading the table honestly: Motion and Reclaim win on calendar automation, while Rise and Lifestack
 are the real threats on the energy axis. Lifestack already builds schedules around biometric energy
-windows, and Rise pioneered circadian energy forecasting. Cadence's defensible ground is the bottom
+windows, and Rise pioneered circadian energy forecasting. Pendi's defensible ground is the bottom
 seven rows. No competitor combines energy-aware planning with weather, owned-amenity substitution,
 hobby intelligence, social matching, and a work/life data wall in one product. That intersection is the
 core of the strategy.
@@ -1105,7 +1105,7 @@ could bolt on missing features.
 
 Confidential, Page 13
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 •  Consumer virality via social layer in India / US.
 •  Partnerships: publishers, game studios, gyms, VR
@@ -1250,7 +1250,7 @@ P2
 
 Confidential, Page 14
 
-CADENCE   ·   Product Pitch
+PENDI   ·   Product Pitch
 
 Feature
 

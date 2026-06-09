@@ -1,7 +1,7 @@
 {
   "name": "@pendi/api",
   "version": "0.0.1",
-  "description": "Pendi API — Cadence day-planning backend (default hosted & self-hostable)",
+  "description": "Pendi API — day-planning backend (default hosted & self-hostable)",
   "author": "",
   "private": true,
   "license": "UNLICENSED",

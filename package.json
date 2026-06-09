@@ -1,7 +1,7 @@
 {
 	"name": "pendi",
 	"version": "1.0.0",
-	"description": "Pendi — Cadence, an AI day-planning companion",
+	"description": "Pendi — an AI day-planning companion",
 	"private": true,
 	"scripts": {
 		"prepare": "husky",

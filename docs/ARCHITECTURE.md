@@ -1,6 +1,6 @@
-# Cadence — Architecture & Deployment Model
+# Pendi — Architecture & Deployment Model
 
-Cadence is a **client application** that can run in several connectivity modes. The
+Pendi is a **client application** that can run in several connectivity modes. The
 client is backend-agnostic: the same app supports collaboration via a remote API or
 fully standalone operation.
 
@@ -18,7 +18,7 @@ fully standalone operation.
 
 - **BYOK (bring your own key)** — the user supplies their own model-provider API key.
   The client talks to the AI provider directly; planning works solo without any
-  Cadence backend.
+  Pendi backend.
 - **On-device** — inference runs locally with no network dependency, distributed as
   platform-native background/bundled assets: background assets on iOS/macOS, and the
   equivalent packaging on Android and Windows.

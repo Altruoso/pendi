@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Shared Zod schemas for Pendi / Cadence.
+ * Shared Zod schemas for Pendi.
  *
  * These are the single source of truth for data shapes that cross the wire
  * between the API, web, and native clients. Derive TypeScript types from the
