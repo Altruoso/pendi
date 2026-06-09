@@ -18,10 +18,14 @@ async function bootstrap() {
   const origins = process.env.CORS_ORIGIN?.split(',').map((o) => o.trim());
   app.enableCors({ origin: origins ?? true, credentials: true });
 
-  // Mount Better Auth on the raw Express instance. Express 5 requires a NAMED
-  // wildcard (`*splat`), so the catch-all under /api/auth is `/api/auth/*splat`.
+  // Mount Better Auth on the raw Express instance as a ROUTE (`app.all`), not
+  // mounted middleware (`app.use`). With `use`, Express folds the matched path
+  // into `req.baseUrl` and better-call drops the query string (breaking e.g.
+  // reset-password's `callbackURL`); `all` keeps `originalUrl` intact. Express 5
+  // requires a NAMED wildcard, hence `/api/auth/*splat`.
   const auth = app.get<AuthInstance>(BETTER_AUTH);
-  app.use('/api/auth/*splat', toNodeHandler(auth));
+  const expressApp = app.getHttpAdapter().getInstance();
+  expressApp.all('/api/auth/*splat', toNodeHandler(auth));
 
   // Now parse JSON for every other route (Nest controllers).
   app.use(express.json());

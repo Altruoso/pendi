@@ -66,13 +66,19 @@ class AuthStore {
 		}
 	}
 
-	/** Send a password-reset email. */
+	/** Send a password-reset email (link lands on /reset with a token). */
 	async requestPasswordReset(email: string): Promise<void> {
 		const { error } = await authClient.requestPasswordReset({
 			email,
 			redirectTo: `${location.origin}/reset`
 		});
 		if (error) throw new Error(error.message ?? 'Could not send reset email');
+	}
+
+	/** Complete a reset using the token from the email link. */
+	async resetPassword(newPassword: string, token: string): Promise<void> {
+		const { error } = await authClient.resetPassword({ newPassword, token });
+		if (error) throw new Error(error.message ?? 'Could not reset password');
 	}
 }
 

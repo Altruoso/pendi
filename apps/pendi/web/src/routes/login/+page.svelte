@@ -51,7 +51,13 @@
 		<Form.Field {form} name="password">
 			<Form.Control>
 				{#snippet children({ props })}
-					<Form.Label>Password</Form.Label>
+					<div class="flex items-center justify-between">
+						<Form.Label>Password</Form.Label>
+						<a
+							class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+							href="/forgot-password">Forgot password?</a
+						>
+					</div>
 					<Input {...props} type="password" bind:value={$formData.password} />
 				{/snippet}
 			</Form.Control>

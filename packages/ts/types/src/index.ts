@@ -84,6 +84,18 @@ export const AuthResponse = z.object({
 });
 export type AuthResponse = z.infer<typeof AuthResponse>;
 
+/** "Forgot password" form: which account to email a reset link to. */
+export const ForgotPasswordRequest = z.object({
+  email: z.email(),
+});
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequest>;
+
+/** "Reset password" form: the new password (token comes from the email link). */
+export const ResetPasswordForm = z.object({
+  password: z.string().min(8, "At least 8 characters"),
+});
+export type ResetPasswordForm = z.infer<typeof ResetPasswordForm>;
+
 // ── Onboarding profile ────────────────────────────────────────────────────────
 
 /** Opt-in menstrual-cycle info; modulates predicted energy (docs/ENERGY_MODEL.md §2). */

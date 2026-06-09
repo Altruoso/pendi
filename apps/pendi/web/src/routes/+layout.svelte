@@ -16,9 +16,8 @@
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
-	const showNav = $derived(
-		auth.isLoggedIn && !['/onboarding', '/login'].includes(page.url.pathname)
-	);
+	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset'];
+	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname));
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
