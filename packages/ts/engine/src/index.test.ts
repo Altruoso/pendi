@@ -120,6 +120,26 @@ describe("interest cadence", () => {
     expect(day2.map((i) => i.label)).toContain("art");
   });
 
+  it("rotates two equal-cadence interests through the prominent slot", () => {
+    const both = [
+      { label: "art", cadencePerWeek: 3 },
+      { label: "music", cadencePerWeek: 3 },
+    ];
+    const history: { date: string; interest: string }[] = [];
+    const prominent = new Set<string>();
+    const shown = new Set<string>();
+    for (let d = 0; d < 14; d++) {
+      const date = `2026-06-${String(10 + d).padStart(2, "0")}`;
+      const chosen = chooseInterests(both, date, history, 2);
+      if (chosen[0]) prominent.add(chosen[0].label);
+      chosen.forEach((c) => shown.add(c.label));
+      for (const c of chosen) history.push({ date, interest: c.label });
+    }
+    // Both appear, and both take the lead (evening) slot at least once.
+    expect(shown).toEqual(new Set(["art", "music"]));
+    expect(prominent).toEqual(new Set(["art", "music"]));
+  });
+
   it("features a daily interest every day (cadence is honored)", () => {
     const withPiano = [{ label: "piano", cadencePerWeek: 7 }, ...interests];
     const history: { date: string; interest: string }[] = [];
