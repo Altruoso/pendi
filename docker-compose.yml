@@ -63,14 +63,15 @@ services:
       - api
     restart: unless-stopped
 
-  # SurrealDB — default database.
+  # SurrealDB — default database (v3). RocksDB is the proven on-disk backend
+  # (SurrealKV is the newer alternative: swap to surrealkv://data if preferred).
   surrealdb:
     container_name: pendi-surrealdb
-    image: surrealdb/surrealdb:v2.3.10
+    image: surrealdb/surrealdb:v3.1.3
     command: >
       start --log info
-      --user ${SURREALDB_USER:-root}
-      --pass ${SURREALDB_PASS:-pendi-dev-password}
+      --username ${SURREALDB_USER:-root}
+      --password ${SURREALDB_PASS:-pendi-dev-password}
       rocksdb://data
     ports:
       - "8000:8000"

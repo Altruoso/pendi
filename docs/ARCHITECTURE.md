@@ -70,9 +70,32 @@ Common commands (from the repo root):
 - `pnpm build` — build all packages and apps
 - `pnpm check` — type-check the whole workspace
 
+## Data & storage
+
+**Database: SurrealDB v3** (`surrealdb/surrealdb:v3.1.3`, RocksDB backend in dev).
+
+This was a deliberate choice, not just the scaffold default. SurrealDB was weighed
+against libSQL/SQLite and Postgres specifically for Pendi's shape — and it was kept for
+v3 because it is the one engine that runs **both embedded (in the Tauri/Rust client for
+on-device & BYOK modes) and as a server (for hosted & self-hosted)** with the same query
+language and data model, which maps cleanly onto the four connectivity modes above. Live
+queries also give realtime collaboration out of the box, and it keeps parity with the
+sibling projects (syr/syren). The accepted trade-offs are a younger engine and
+major-version churn (hence pinning a specific v3 tag).
+
+- The alternatives, for the record: **libSQL/SQLite + Drizzle** (best reliability and
+  offline-first sync, weaker multi-model) and **Postgres** (best hosted scale + pgvector,
+  but can't embed → needs a separate on-device store). Revisit if on-device sync fidelity
+  or hosted scale becomes the dominant constraint.
+- **Upgrading across majors needs a data migration** (`surreal export` → `surreal import`);
+  the dev `db/data` volume is disposable, so wiping it is fine in development.
+- v3 CLI uses `--username` / `--password` (the old `--user` / `--pass` are still aliases).
+
 ## Design Implications
 
 - The AI/planning layer must be abstracted behind a single interface so the backend
   (hosted, self-hosted, direct-BYOK, or on-device) is a swappable provider.
+- The storage layer follows the same rule: SurrealDB embedded on-device, SurrealDB
+  server when connected — one model, swapped by mode.
 - Collaboration features are gated to the connected modes and must degrade
   gracefully when the user is standalone.
