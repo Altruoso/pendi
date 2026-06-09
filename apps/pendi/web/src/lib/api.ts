@@ -1,5 +1,6 @@
 import { PUBLIC_API_URL } from '$env/static/public';
 import { PendiClient } from '@pendi/client';
+import { getUserId } from './identity';
 
 /**
  * The API origin this web build targets. It is baked in at build time from
@@ -9,5 +10,12 @@ import { PendiClient } from '@pendi/client';
  */
 export const API_URL = PUBLIC_API_URL;
 
-/** Shared API client for the web app (hosted mode, fixed build-time origin). */
-export const api = new PendiClient({ baseUrl: API_URL, mode: 'hosted' });
+/**
+ * Shared API client for the web app (hosted mode, fixed build-time origin).
+ * Carries the per-browser user id so the server can resolve this user's profile.
+ */
+export const api = new PendiClient({
+	baseUrl: API_URL,
+	mode: 'hosted',
+	userId: getUserId()
+});

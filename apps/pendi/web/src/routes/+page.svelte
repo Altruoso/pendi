@@ -1,70 +1,79 @@
 <script lang="ts">
-	import DayPlanCalendar, { type DayPlanCalendarEntry } from '@pendi/ui/day-plan-calendar';
-	import * as Card from '@pendi/ui/card';
+	import type { GeneratedDayPlan } from '@pendi/types';
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { getLocalTimeZone, today, now as zonedNow } from '@internationalized/date';
+	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
-	import { getLocalTimeZone, now as zonedNow, today } from '@internationalized/date';
-	import { api, API_URL } from '$lib/api';
+	import { api } from '$lib/api';
+	import { loadProfile } from '$lib/profile';
 
-	// Connectivity check against the build-time API origin.
-	let apiOk = $state<boolean | null>(null);
-	$effect(() => {
-		api.ping().then((ok) => (apiOk = ok));
-	});
+	type View = 'loading' | 'ready' | 'error' | 'offline';
+	let view = $state<View>('loading');
+	let plan = $state<GeneratedDayPlan | null>(null);
 
 	const tz = getLocalTimeZone();
-	const base = today(tz);
-	const isoToday = (offset: number) => base.add({ days: offset }).toString();
+	const date = today(tz).toString();
+	const greeting = (() => {
+		const h = zonedNow(tz).hour;
+		return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+	})();
 
-	// Sample plan — replace with data from @pendi/client. Holistic mix of kinds.
-	const entries: DayPlanCalendarEntry[] = [
-		{ date: isoToday(0), time: '07:30', title: 'Morning walk', kind: 'movement', energy: 'medium' },
-		{ date: isoToday(0), time: '09:00', title: 'Deep work', kind: 'work', energy: 'high' },
-		{
-			date: isoToday(0),
-			time: '13:00',
-			title: 'Lunch with Sam',
-			kind: 'connection',
-			energy: 'medium'
-		},
-		{ date: isoToday(1), time: '08:00', title: 'Slow morning', kind: 'rest', energy: 'low' },
-		{ date: isoToday(2), time: '18:30', title: 'Cook dinner', kind: 'meal', energy: 'medium' },
-		{ date: isoToday(3), time: '20:00', title: 'Read', kind: 'personal', energy: 'low' }
-	];
+	async function load() {
+		view = 'loading';
+		let profile;
+		try {
+			profile = await loadProfile();
+		} catch {
+			view = 'offline';
+			return;
+		}
+		if (!profile) {
+			await goto('/onboarding');
+			return;
+		}
+		try {
+			plan = await api.generateDayPlan(profile, date);
+			view = 'ready';
+		} catch {
+			view = 'error';
+		}
+	}
 
-	const hour = zonedNow(tz).hour;
-	const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+	onMount(load);
 </script>
 
-<main class="mx-auto max-w-3xl px-5 py-10">
-	<header class="mb-8 space-y-1">
+<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
+	<header class="mb-7 space-y-1">
 		<p class="text-sm text-muted-foreground">{greeting}.</p>
 		<h1 class="font-display text-3xl font-semibold tracking-tight">
-			Let's shape a day worth living.
+			{#if plan}{plan.intro}{:else}Let's shape a day worth living.{/if}
 		</h1>
 	</header>
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Your month</Card.Title>
-			<Card.Description>A calm view of how your days are taking shape.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<DayPlanCalendar {entries} onSelectDay={(d) => console.log('select', d)} />
-		</Card.Content>
-	</Card.Root>
-
-	<div class="mt-6 flex justify-center">
-		<Button>Plan today</Button>
-	</div>
-
-	<p class="mt-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-		<span
-			class="inline-block size-2 rounded-full {apiOk === null
-				? 'bg-muted-foreground/40'
-				: apiOk
-					? 'bg-kind-movement'
-					: 'bg-destructive'}"
-		></span>
-		API {apiOk === null ? 'checking' : apiOk ? 'connected' : 'unreachable'} · {API_URL}
-	</p>
+	{#if view === 'loading'}
+		<div class="space-y-2.5">
+			{#each Array(5) as _, i (i)}
+				<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
+			{/each}
+		</div>
+	{:else if view === 'ready' && plan}
+		{#if plan.weather}
+			<p class="mb-4 text-sm text-muted-foreground">
+				{Math.round(plan.weather.tempC)}°C · {plan.weather.label}
+			</p>
+		{/if}
+		<DayTimeline blocks={plan.blocks} energyCurve={plan.energyCurve} {date} now />
+	{:else if view === 'offline'}
+		<div class="rounded-xl border border-dashed p-8 text-center">
+			<p class="font-medium">Can't reach Pendi right now.</p>
+			<p class="mt-1 text-sm text-muted-foreground">Pendi needs a connection on the web.</p>
+			<Button class="mt-4" onclick={load}>Try again</Button>
+		</div>
+	{:else}
+		<div class="rounded-xl border border-dashed p-8 text-center">
+			<p class="font-medium">We couldn't build your day just now.</p>
+			<Button class="mt-4" onclick={load}>Try again</Button>
+		</div>
+	{/if}
 </main>

@@ -9,8 +9,8 @@
 
 export { cn } from './utils.js';
 export { default as DayPlanCalendar } from './components/day-plan-calendar.svelte';
-export type {
-	DayPlanCalendarEntry,
-	EnergyLevel,
-	TimeKind
-} from './components/day-plan-calendar.svelte';
+export { default as DayTimeline } from './components/day-timeline.svelte';
+export { default as EnergyCurve } from './components/energy-curve.svelte';
+export type { DayPlanCalendarEntry } from './components/day-plan-calendar.svelte';
+// Canonical kind/energy types live in @pendi/types; re-exported for convenience.
+export type { TimeKind, EnergyLevel } from '@pendi/types';

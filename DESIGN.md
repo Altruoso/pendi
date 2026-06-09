@@ -128,7 +128,9 @@ the same approach as the sibling project hazyquill.
   (the apps wire data): a **month grid** (`day-plan-calendar.svelte`, modeled on
   hazyquill's `schedule-calendar`) showing blocks per day with the energy/kind color
   language, and a **day timeline** for the focused day. Keep them data-agnostic so
-  hosted, self-hosted, BYOK, and on-device clients all reuse them.
+  hosted, self-hosted, BYOK, and on-device clients all reuse them. *Realized as
+  `day-timeline.svelte` (the top→bottom day) + `energy-curve.svelte` (a bespoke vertical
+  SVG of the predicted energy, aligned to the same time axis).*
 - Month grid conventions: week starts Monday, today gets a soft `ring-primary` (never a
   loud fill), block chips are truncated with the kind's tint, a legend explains the
   colors. Past/missed blocks are muted, not alarming.

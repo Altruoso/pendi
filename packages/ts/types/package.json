@@ -24,7 +24,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "check": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

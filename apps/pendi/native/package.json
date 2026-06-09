@@ -22,6 +22,7 @@
 		"@internationalized/date": "^3.12.0",
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
+		"@pendi/engine": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
 		"@tauri-apps/api": "^2.5.0",

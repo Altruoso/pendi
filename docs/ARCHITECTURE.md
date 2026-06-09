@@ -91,6 +91,29 @@ major-version churn (hence pinning a specific v3 tag).
   the dev `db/data` volume is disposable, so wiping it is fine in development.
 - v3 CLI uses `--username` / `--password` (the old `--user` / `--pass` are still aliases).
 
+## Day planning (energy + recommendations)
+
+The planning logic — the predicted energy curve, the activity-effects layer, the
+recommender, and the interest-cadence scheduler — lives in the shared **`@pendi/engine`**
+package. It is pure (depends only on `@pendi/types`; no I/O, DB, or secrets), so the
+**same code runs server-side (API, for the web client) and on-device (native, offline)**.
+The science it implements is documented in [`ENERGY_MODEL.md`](ENERGY_MODEL.md).
+
+- **Generator seam** (`apps/pendi/api/src/plans`): a `PlanGenerator` bound by factory —
+  `HeuristicGenerator` (pure `@pendi/engine`) by default, `ClaudeGenerator` when
+  `ANTHROPIC_API_KEY` is set. Claude **wraps** the engine: the energy curve + blocks are
+  computed deterministically, then Claude rewrites only the *copy/intro*; on any failure
+  it falls back to the engine's text. The science never changes.
+- **Weather**: Open-Meteo (free, no key), geocoded from the profile's location label.
+- **Profiles**: **web is online-only** — the profile is calculated/stored/synced via the
+  API (`PUT/GET /profile`), keyed by a minimal per-browser `x-user-id` (uuid in
+  localStorage; real auth is a later step). **Native** keeps the profile locally and runs
+  the engine offline. Pure logic stays in `@pendi/engine` so native needs no API.
+- **Persistence today**: the `StoreService` uses SurrealDB when reachable, else an
+  in-memory fallback. Note: the `surrealdb@1.x` JS client cannot yet handshake with the
+  v3 server (version check fails), so dev currently uses the in-memory fallback —
+  swapping in a v3-compatible SurrealDB client is the follow-up to land real persistence.
+
 ## Design Implications
 
 - The AI/planning layer must be abstracted behind a single interface so the backend
