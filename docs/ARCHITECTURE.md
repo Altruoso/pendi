@@ -23,6 +23,42 @@ fully standalone operation.
   platform-native background/bundled assets: background assets on iOS/macOS, and the
   equivalent packaging on Android and Windows.
 
+## Monorepo Layout
+
+pnpm + Turborepo workspace. TypeScript packages are managed by pnpm; Rust crates
+under `packages/rust/` (and the Tauri app's `src-tauri/`) are managed by Cargo.
+
+```
+pendi/
+├── apps/
+│   └── pendi/
+│       ├── api/      @pendi/api      — NestJS backend (default hosted & self-hostable)
+│       ├── web/      @pendi/web      — SvelteKit SPA client
+│       └── native/   @pendi/native   — Tauri + SvelteKit desktop/mobile client
+├── packages/
+│   └── ts/
+│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsup)
+│       ├── client/   @pendi/client   — backend-agnostic API client
+│       ├── app-core/ @pendi/app-core — shared cross-client logic (Svelte library)
+│       └── ui/       @pendi/ui       — shared Svelte component library
+├── docs/
+├── pnpm-workspace.yaml  (workspaces + dependency catalog)
+├── turbo.json
+└── package.json
+```
+
+Tooling: **NestJS** (API), **SvelteKit** (web), **Tauri** (native), **Turborepo**
+task running, and a pnpm **catalog** pinning shared versions. `zod` and
+`sveltekit-superforms` are wired in from the start. Both client apps run as SPAs
+(`adapter-static` with an `index.html` fallback, SSR disabled) since they are
+backed by the Pendi API rather than a SvelteKit server.
+
+Common commands (from the repo root):
+
+- `pnpm dev` — run everything via Turbo (`pnpm dev:api` / `dev:web` / `dev:native` for one)
+- `pnpm build` — build all packages and apps
+- `pnpm check` — type-check the whole workspace
+
 ## Design Implications
 
 - The AI/planning layer must be abstracted behind a single interface so the backend

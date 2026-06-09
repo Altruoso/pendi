@@ -1,0 +1,46 @@
+{
+	"name": "pendi",
+	"version": "1.0.0",
+	"description": "Pendi — Cadence, an AI day-planning companion",
+	"private": true,
+	"scripts": {
+		"prepare": "husky",
+		"dev": "turbo dev",
+		"dev:web": "pnpm --filter @pendi/web dev",
+		"dev:api": "pnpm --filter @pendi/api dev",
+		"dev:native": "pnpm --filter @pendi/native tauri:dev",
+		"build": "turbo build",
+		"preview": "turbo preview",
+		"format": "turbo format",
+		"format:check": "turbo format:check",
+		"lint": "turbo lint",
+		"check": "turbo check",
+		"test": "turbo test"
+	},
+	"keywords": [],
+	"author": "",
+	"license": "ISC",
+	"packageManager": "pnpm@10.29.3",
+	"dependencies": {
+		"@pendi/app-core": "workspace:*",
+		"@pendi/types": "workspace:*",
+		"@pendi/ui": "workspace:*"
+	},
+	"devDependencies": {
+		"husky": "^9.1.7",
+		"lint-staged": "^15.4.3",
+		"prettier": "^3.6.2",
+		"prettier-plugin-svelte": "^3.4.0",
+		"prettier-plugin-tailwindcss": "^0.6.14",
+		"turbo": "^2.8.0"
+	},
+	"lint-staged": {
+		"*.{js,ts,jsx,tsx,svelte,json,css,scss,md,html,yml,yaml}": "prettier --write"
+	},
+	"pnpm": {
+		"onlyBuiltDependencies": ["@pendi/types", "@tailwindcss/oxide", "esbuild"]
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	}
+}

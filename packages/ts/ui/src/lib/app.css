@@ -1,0 +1,3 @@
+/* Shared base styles for the Pendi / Cadence UI library.
+   Consumers import this via `@pendi/ui/styles`. */
+@import "tailwindcss";

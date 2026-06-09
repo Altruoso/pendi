@@ -14,8 +14,16 @@ business model, and roadmap.
 ## Architecture
 
 The connectivity and deployment model (hosted / self-hosted APIs, standalone BYOK and
-on-device modes) lives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Keep
-architecture detail there, not in this file.
+on-device modes) and the full monorepo layout live in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Keep architecture detail there, not in
+this file.
+
+**Stack at a glance:** pnpm + Turborepo monorepo. `apps/pendi/{api,web,native}` —
+NestJS API, SvelteKit web, Tauri native. `packages/ts/{types,client,app-core,ui}` —
+shared TypeScript packages (`@pendi/*`). Rust crates live under `packages/rust/`.
+`zod` and `sveltekit-superforms` are wired in from the start; shared versions are
+pinned in the pnpm catalog (`pnpm-workspace.yaml`). Run `pnpm dev` / `pnpm build` /
+`pnpm check` from the root.
 
 ## Commits & AI Attribution (required)
 
