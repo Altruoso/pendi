@@ -106,4 +106,7 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   deleteAvatar(userId: string): Promise<void> {
     return this.impl.deleteAvatar(userId);
   }
+  deleteAllUserData(userId: string): Promise<void> {
+    return this.impl.deleteAllUserData(userId);
+  }
 }

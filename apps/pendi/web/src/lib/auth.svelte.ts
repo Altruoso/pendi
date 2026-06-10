@@ -66,6 +66,15 @@ class AuthStore {
 		}
 	}
 
+	/** Permanently delete the account (and all app data, server-side). Requires
+	 *  the current password for confirmation. */
+	async deleteAccount(password: string): Promise<void> {
+		const { error } = await authClient.deleteUser({ password });
+		if (error) throw new Error(error.message ?? 'Could not delete account');
+		clearToken();
+		this.user = null;
+	}
+
 	/** Send a password-reset email (link lands on /reset with a token). */
 	async requestPasswordReset(email: string): Promise<void> {
 		const { error } = await authClient.requestPasswordReset({

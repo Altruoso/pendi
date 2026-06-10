@@ -5,6 +5,7 @@
 	import { auth } from '$lib/auth.svelte';
 	import { api } from '$lib/api';
 	import { getSettingsCtx } from '$lib/components/settings/context';
+	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
 	const ctx = getSettingsCtx();
 
@@ -98,3 +99,5 @@
 		<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 	</a>
 </div>
+
+<DeleteAccount />

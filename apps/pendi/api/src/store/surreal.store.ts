@@ -202,6 +202,16 @@ export class SurrealStore implements Store {
     });
   }
 
+  async deleteAllUserData(userId: string): Promise<void> {
+    await this.deleteAvatar(userId);
+    await this.db.query(
+      `DELETE type::record('profile', $uid);
+       DELETE schedule WHERE user = type::record('user', $uid);
+       DELETE override WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+  }
+
   private async readOverrides(
     sql: string,
     vars: Record<string, unknown>,

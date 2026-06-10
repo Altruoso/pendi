@@ -12,6 +12,8 @@ export interface AuthDeps {
   /** Web app origin — where post-verification redirects should land. */
   webURL: string;
   trustedOrigins: string[];
+  /** Erase a user's app data just before Better Auth deletes the account. */
+  onDeleteUser?: (userId: string) => Promise<void>;
 }
 
 /** DI token for the Better Auth instance. */
@@ -52,6 +54,17 @@ export function createAuth(deps: AuthDeps) {
     baseURL: deps.baseURL,
     basePath: '/api/auth',
     trustedOrigins: deps.trustedOrigins,
+    user: {
+      // Account deletion: the user confirms with their password, then Better
+      // Auth removes the account/sessions. `beforeDelete` first erases all of
+      // the app's own data for that user (profile, schedule, overrides, avatar).
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async (user) => {
+          await deps.onDeleteUser?.(user.id);
+        },
+      },
+    },
     emailAndPassword: {
       enabled: true,
       sendResetPassword: async ({ user, url }) => {

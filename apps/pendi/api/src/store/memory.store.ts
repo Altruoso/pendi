@@ -82,4 +82,12 @@ export class MemoryStore implements Store {
     this.avatars.delete(userId);
     return Promise.resolve();
   }
+
+  deleteAllUserData(userId: string): Promise<void> {
+    this.profiles.delete(userId);
+    this.schedules.delete(userId);
+    this.overrides.delete(userId);
+    this.avatars.delete(userId);
+    return Promise.resolve();
+  }
 }

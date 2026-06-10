@@ -56,4 +56,9 @@ export interface Store {
   getAvatar(userId: string): Promise<AvatarData | null>;
   /** Remove the user's avatar. */
   deleteAvatar(userId: string): Promise<void>;
+
+  /** Erase ALL app data for a user (profile, schedules, overrides, avatar) —
+   *  used on account deletion. The Better Auth account/sessions are removed
+   *  separately by Better Auth itself. */
+  deleteAllUserData(userId: string): Promise<void>;
 }
