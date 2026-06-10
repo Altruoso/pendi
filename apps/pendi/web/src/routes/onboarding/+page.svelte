@@ -54,7 +54,8 @@
 		commitments: [],
 		goals: [],
 		location: { label: '' },
-		cycle: { enabled: false, avgCycleLength: 28, lastPeriodStart: undefined }
+		cycle: { enabled: false, avgCycleLength: 28, lastPeriodStart: undefined },
+		essentials: {}
 	};
 
 	const form = superForm(defaults(initialData, zod4(OnboardingProfile)), {

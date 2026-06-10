@@ -152,6 +152,20 @@ export function buildBaseSchedule(
     for (const d of days.length ? days : ORDER) busy[d].push([s, e]);
   };
 
+  // User-set essentials (Settings → Essentials) override the derived meal
+  // anchors; clamp into the waking day so a typo can't strand a meal at 3am.
+  const essentials = profile.essentials ?? {};
+  const mealAt = (
+    pref: string | undefined,
+    fallback: number,
+    durationMin: number,
+  ): number => {
+    if (!pref) return fallback;
+    let m = parseClock(pref);
+    if (m < wake) m += 1440; // "00:30 dinner" means after midnight, not pre-dawn
+    return Math.max(wake + 30, Math.min(m, dayEnd - durationMin));
+  };
+
   // Sleep inertia: the first ~30 min after waking is grogginess, not free time
   // (Tassi & Muzet 2000; Trotti 2017) — nothing gets scheduled into it.
   const gentleS = wake + 30;
@@ -175,7 +189,7 @@ export function buildBaseSchedule(
 
   // Breakfast (daily) — eating within ~2 h of waking supports circadian
   // alignment (St-Onge et al. 2017, AHA statement).
-  const breakfastS = wake + 60;
+  const breakfastS = mealAt(essentials.breakfast, wake + 60, 30);
   blocks.push({
     uid: "breakfast",
     title: "Breakfast",
@@ -192,7 +206,11 @@ export function buildBaseSchedule(
   markBusy(ORDER, breakfastS, breakfastS + 30);
 
   // Lunch (daily, midday).
-  const lunchMin = Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30));
+  const lunchMin = mealAt(
+    essentials.lunch,
+    Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30)),
+    45,
+  );
   blocks.push({
     uid: "lunch",
     title: "Lunch",
@@ -210,9 +228,10 @@ export function buildBaseSchedule(
 
   // Dinner (daily) — finishing ≥2–3 h before bed protects sleep and metabolic
   // health (St-Onge 2017; Gu et al. 2020 on late dinners).
-  const dinnerS = Math.min(
-    Math.max(lunchMin + 45 + 120, sleep - 180),
-    sleep - 105,
+  const dinnerS = mealAt(
+    essentials.dinner,
+    Math.min(Math.max(lunchMin + 45 + 120, sleep - 180), sleep - 105),
+    45,
   );
   blocks.push({
     uid: "dinner",

@@ -9,6 +9,7 @@
 		CalendarDays,
 		Palette,
 		ShieldAlert,
+		UtensilsCrossed,
 		ChevronRight
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte';
@@ -23,6 +24,20 @@
 			icon: User,
 			title: 'Personal details',
 			desc: 'Name, age, sleep & wake, cycle tuning.'
+		},
+		{
+			href: '/settings/essentials',
+			icon: UtensilsCrossed,
+			title: 'Essentials',
+			desc: () => {
+				const e = ctx.profile.essentials ?? {};
+				const set = [e.breakfast && 'breakfast', e.lunch && 'lunch', e.dinner && 'dinner'].filter(
+					Boolean
+				);
+				return set.length
+					? `Your times for ${set.join(', ')}.`
+					: 'Breakfast, lunch & dinner times Pendi plans around.';
+			}
 		},
 		{
 			href: '/settings/commitments',

@@ -43,7 +43,37 @@ const profile: OnboardingProfile = {
   commitments: [workCommitment],
   goals: [],
   location: { label: "Berlin" },
+  essentials: {},
 };
+
+describe("essentials", () => {
+  it("user-set breakfast/lunch/dinner times move the meal anchors", () => {
+    const pe: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      essentials: { breakfast: "09:15", lunch: "14:00", dinner: "20:30" },
+    };
+    const sched = buildBaseSchedule(pe);
+    const at = (uid: string) => sched.find((b) => b.uid === uid)!.startLocal;
+    expect(at("breakfast")).toBe("09:15");
+    expect(at("lunch")).toBe("14:00");
+    expect(at("dinner")).toBe("20:30");
+  });
+
+  it("an essentials typo is clamped into the waking day", () => {
+    const pe: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      essentials: { breakfast: "03:00" }, // pre-wake → lands after midnight cap
+    };
+    const sched = buildBaseSchedule(pe);
+    const b = sched.find((x) => x.uid === "breakfast")!;
+    // 03:00 reads as after-midnight (wake 07:00 → +1440), clamped to day end - 30.
+    expect(b.startLocal >= "07:30" || b.startLocal <= "23:59").toBe(true);
+    const m = Number(b.startLocal.slice(0, 2)) * 60 + Number(b.startLocal.slice(3));
+    expect(m).toBeGreaterThanOrEqual(7 * 60 + 30);
+  });
+});
 
 const goal = (over: Partial<Goal> & Pick<Goal, "label">): Goal => ({
   category: "other",

@@ -214,6 +214,23 @@ export const Amenity = z.object({
 });
 export type Amenity = z.infer<typeof Amenity>;
 
+/** Optional HH:MM that treats a cleared time input ("") as unset. */
+const OptionalClockTime = z.preprocess(
+  (v) => (v === "" ? undefined : v),
+  ClockTime.optional(),
+);
+
+/**
+ * Daily essentials Pendi anchors the day around. Each is a start time;
+ * leave blank and the engine places it from your wake/sleep rhythm.
+ */
+export const Essentials = z.object({
+  breakfast: OptionalClockTime,
+  lunch: OptionalClockTime,
+  dinner: OptionalClockTime,
+});
+export type Essentials = z.infer<typeof Essentials>;
+
 /** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
@@ -240,6 +257,8 @@ export const OnboardingProfile = z.object({
   goals: z.array(Goal).default([]),
   location: GeoLocation,
   cycle: CycleInfo.optional(),
+  /** Meal-time anchors (breakfast/lunch/dinner); blanks are auto-placed. */
+  essentials: Essentials.default({}),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
