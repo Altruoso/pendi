@@ -1,11 +1,18 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { Button } from '@pendi/ui/button';
-	import { User, Dumbbell, CalendarClock, Home, CalendarDays, ChevronRight } from '@lucide/svelte';
+	import {
+		User,
+		Dumbbell,
+		CalendarClock,
+		Home,
+		CalendarDays,
+		ShieldAlert,
+		ChevronRight
+	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte';
 	import { api } from '$lib/api';
 	import { getSettingsCtx } from '$lib/components/settings/context';
-	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
 	const ctx = getSettingsCtx();
 
@@ -46,6 +53,12 @@
 					? `${n} ${n === 1 ? 'goal' : 'goals'}, placed by energy & preference.`
 					: 'What you want in your days.';
 			}
+		},
+		{
+			href: '/settings/account',
+			icon: ShieldAlert,
+			title: 'Account',
+			desc: 'Sign out, or permanently delete your account.'
 		}
 	];
 
@@ -99,5 +112,3 @@
 		<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 	</a>
 </div>
-
-<DeleteAccount />
