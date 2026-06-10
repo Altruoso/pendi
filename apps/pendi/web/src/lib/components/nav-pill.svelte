@@ -3,7 +3,15 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { House, Settings, RefreshCw, LogOut } from '@lucide/svelte';
+	import {
+		House,
+		Settings,
+		RefreshCw,
+		LogOut,
+		MessageCircle,
+		Users,
+		Newspaper
+	} from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Popover from '@pendi/ui/popover';
 	import * as Avatar from '@pendi/ui/avatar';
@@ -19,7 +27,16 @@
 	let avatarUrl = $state<string | null>(null);
 
 	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
-	const onToday = $derived(page.url.pathname === '/');
+
+	// The active tab keeps its label; the rest collapse to icons (fits phones).
+	const tabs = [
+		{ href: '/', label: 'Today', icon: House, exact: true },
+		{ href: '/chat', label: 'Chat', icon: MessageCircle, exact: false },
+		{ href: '/circle', label: 'Circle', icon: Users, exact: false },
+		{ href: '/reader', label: 'Reader', icon: Newspaper, exact: false }
+	];
+	const isActive = (t: (typeof tabs)[number]) =>
+		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 
 	const initials = $derived(
 		(auth.user?.name ?? '')
@@ -79,18 +96,23 @@
 	aria-label="Primary"
 	class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
 >
-	<a
-		href="/"
-		aria-label="Today"
-		aria-current={onToday ? 'page' : undefined}
-		class={cn(
-			'flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors',
-			onToday ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'
-		)}
-	>
-		<House class="size-4" />
-		<span>Today</span>
-	</a>
+	{#each tabs as t (t.href)}
+		{@const active = isActive(t)}
+		{@const Icon = t.icon}
+		<a
+			href={t.href}
+			aria-label={t.label}
+			title={t.label}
+			aria-current={active ? 'page' : undefined}
+			class={cn(
+				'flex min-h-11 items-center gap-2 rounded-full text-sm font-medium transition-colors',
+				active ? 'bg-primary/10 px-4 text-primary' : 'px-3 text-muted-foreground hover:bg-muted'
+			)}
+		>
+			<Icon class="size-4" />
+			{#if active}<span>{t.label}</span>{/if}
+		</a>
+	{/each}
 
 	<Popover.Root bind:open={menuOpen}>
 		<Popover.Trigger
