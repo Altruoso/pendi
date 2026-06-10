@@ -1,0 +1,75 @@
+import type { MediaRelease, TrackedMedia } from '@pendi/types';
+
+/** One series' catch-up state: aired episodes the user hasn't watched. */
+export interface SeriesBacklog {
+  trackedId: string;
+  title: string;
+  kind: TrackedMedia['kind'];
+  /** Episode/chapter numbers that are out but unwatched, ascending. */
+  unwatched: number[];
+  /** Minutes per episode when known (provider metadata / kind default). */
+  perEpisodeMin: number | null;
+  /** unwatched.length × perEpisodeMin, when computable. */
+  totalMin: number | null;
+}
+
+const KIND_DEFAULT_MIN: Partial<Record<TrackedMedia['kind'], number>> = {
+  anime: 24,
+  tv: 40,
+};
+
+const epNumOf = (label: string): number | null => {
+  const m = /(?:ep|episode|ch|chapter)\.?\s*#?(\d+)/i.exec(label);
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * Mirror of the watchlist's backlog inference: "aired" is the next upcoming
+ * release minus one, else the highest already-released number we synced,
+ * else the full episode count (finished shows). Completed items never
+ * backlog.
+ */
+export function computeBacklog(
+  tracked: TrackedMedia[],
+  releases: MediaRelease[],
+  nowIso: string,
+): SeriesBacklog[] {
+  const out: SeriesBacklog[] = [];
+  for (const t of tracked) {
+    if (t.completedAt) continue;
+    const nums = (filter: (r: MediaRelease) => boolean) =>
+      releases
+        .filter(
+          (r) =>
+            r.provider === t.provider &&
+            r.externalId === t.externalId &&
+            filter(r),
+        )
+        .map((r) => epNumOf(r.label))
+        .filter((n): n is number => n !== null);
+    const future = nums((r) => r.releaseAt > nowIso);
+    const past = nums((r) => r.releaseAt <= nowIso);
+    const epCount = t.meta?.episodes ?? null;
+    let aired: number;
+    if (future.length) aired = Math.min(...future) - 1;
+    else if (past.length) aired = Math.max(...past);
+    else if (epCount) aired = epCount;
+    else aired = 0;
+    if (epCount) aired = Math.min(aired, epCount);
+    const watched = new Set(t.watchedEpisodes);
+    const unwatched: number[] = [];
+    for (let n = 1; n <= aired; n++) if (!watched.has(n)) unwatched.push(n);
+    if (!unwatched.length) continue;
+    const perEpisodeMin =
+      t.meta?.runtimeMin ?? KIND_DEFAULT_MIN[t.kind] ?? null;
+    out.push({
+      trackedId: t.id,
+      title: t.title,
+      kind: t.kind,
+      unwatched,
+      perEpisodeMin,
+      totalMin: perEpisodeMin ? unwatched.length * perEpisodeMin : null,
+    });
+  }
+  return out.sort((a, b) => a.title.localeCompare(b.title));
+}

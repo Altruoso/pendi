@@ -2,10 +2,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
-import type { ChatToolUse, OnboardingProfile, Todo } from '@pendi/types';
+import type { ChatToolUse, MediaRelease, OnboardingProfile, Todo, TrackedMedia } from '@pendi/types';
 import { ProfileRepository } from '../profile/profile.repository';
 import { ChatMessageRepository } from './chat.repository';
 import { MediaReleaseRepository, TrackedMediaRepository } from '../media/media.repository';
+import { computeBacklog } from '../media/backlog';
 import { OverrideRepository } from '../plans/plans.repository';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
@@ -55,6 +56,12 @@ const PERSONA =
   `avoids the post-lunch dip; creative work likes loose evenings.\n` +
   `- Use their amenities: rain + a VR headset with Beat Saber = cardio stays indoors. ` +
   `Releases they track are legitimate plans, not guilty pleasures.\n` +
+  `- Saying you did something does NOT do it: every change MUST be an actual tool ` +
+  `call in the CURRENT turn. Never write "[actions taken: ...]" or any summary of ` +
+  `edits you did not make — if a change is worth mentioning, call its tool first.\n` +
+  `- Backlog/catch-up requests: call get_watch_backlog and size blocks from its ` +
+  `totalMin (plus a short buffer) — never guess "an hour". If the user asks to cover ` +
+  `ALL of it and it doesn't fit today, schedule what fits and say what remains.\n` +
   `- Warm, brief, concrete. No guilt, no streaks, no pressure. Confirm what you changed ` +
   `in one or two sentences; the timeline shows the rest.`;
 
@@ -77,7 +84,7 @@ export class ChatService {
     releaseSync: ReleaseSyncService,
     overrides: OverrideRepository,
     reminders: ReminderRepository,
-    trackedMedia: TrackedMediaRepository,
+    private readonly trackedMedia: TrackedMediaRepository,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -111,11 +118,17 @@ export class ChatService {
     // The user's wall clock beats the server's (containers run UTC). Their
     // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
     const date = clock?.localTime.slice(0, 10) ?? today();
-    const [plan, releases, todos] = await Promise.all([
+    const nowIso = new Date().toISOString();
+    const [plan, releases, todos, tracked, pastReleases] = await Promise.all([
       this.plans.generateForDate(userId, date, { profile }).catch(() => null),
       this.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
       this.todos.listByUser(userId).catch((): Todo[] => []),
+      this.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
+      this.releases
+        .forUser(userId, new Date(Date.now() - 30 * 86400000).toISOString(), nowIso)
+        .catch((): MediaRelease[] => []),
     ]);
+    const backlog = computeBacklog(tracked, [...pastReleases, ...releases], nowIso);
     return JSON.stringify({
       now: clock
         ? {
@@ -156,6 +169,14 @@ export class ChatService {
           }
         : null,
       upcomingReleases: releases.slice(0, 10),
+      // Aired-but-unwatched per series; get_watch_backlog has the full detail.
+      watchBacklog: backlog.slice(0, 6).map((b) => ({
+        title: b.title,
+        unwatchedCount: b.unwatched.length,
+        episodes: b.unwatched.slice(0, 12),
+        perEpisodeMin: b.perEpisodeMin,
+        totalMin: b.totalMin,
+      })),
       openTodos: todos
         .filter((t) => t.status === 'open')
         .slice(0, 10)
@@ -199,14 +220,29 @@ export class ChatService {
         this.contextBlock(userId, profile, clock),
       ]);
 
-      const messages: Anthropic.MessageParam[] = history.map((m) => ({
-        role: m.role,
-        content:
-          m.role === 'assistant' && m.tools.length
-            ? `${m.text}\n[actions taken: ${m.tools.map((t) => t.summary).join('; ')}]`
-            : m.text || '…',
-      }));
-      messages.push({ role: 'user', content: message });
+      // Replay history with CLEAN assistant text — appending "[actions taken:
+      // …]" to assistant turns taught the model to WRITE that line instead of
+      // calling tools. Tool summaries ride along as a note inside the next
+      // user turn (out of the model's own voice).
+      const messages: Anthropic.MessageParam[] = [];
+      let pendingToolNote = '';
+      for (const m of history) {
+        if (m.role === 'assistant') {
+          messages.push({ role: 'assistant', content: m.text || '…' });
+          if (m.tools?.length) {
+            pendingToolNote = `[server note: your previous reply executed these tools — ${m.tools
+              .map((t) => t.summary)
+              .join('; ')}. Their effects are already applied.]\n\n`;
+          }
+        } else {
+          messages.push({
+            role: 'user',
+            content: `${pendingToolNote}${m.text || '…'}`,
+          });
+          pendingToolNote = '';
+        }
+      }
+      messages.push({ role: 'user', content: `${pendingToolNote}${message}` });
 
       const system: Anthropic.TextBlockParam[] = [
         {

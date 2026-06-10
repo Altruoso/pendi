@@ -10,6 +10,7 @@ import {
   MediaReleaseRepository,
   TrackedMediaRepository,
 } from '../media/media.repository';
+import { computeBacklog } from '../media/backlog';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 
 /** What a tool run hands back to the loop + the UI chips. */
@@ -195,6 +196,12 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'get_watch_backlog',
+    description:
+      "Aired-but-unwatched episodes per tracked series, with per-episode and total minutes. ALWAYS call this before scheduling catch-up/backlog watching — size the block from totalMin (plus a small buffer), never guess. If totalMin exceeds the free time today, schedule what fits and say what's left.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
     name: 'remove_recurring_block',
     description:
       "Remove a recurring block from the standing schedule ENTIRELY — every upcoming day. Use when the user quit/finished something ('my CAT classes ended', 'I dropped the gym class'). If the block came from a commitment, goal or meal, its profile entry is cleaned up too. For a single day use remove_block_for_day instead; for a missed day report use set_block_outcome.",
@@ -310,6 +317,28 @@ export class ChatToolRunner {
         return {
           result: w ?? { note: 'No forecast available for that date.' },
           summary: `Checked the weather for ${date}`,
+        };
+      }
+      case 'get_watch_backlog': {
+        const nowIso = new Date().toISOString();
+        const lookback = new Date(Date.now() - 30 * 86400000).toISOString();
+        const horizon = new Date(Date.now() + 15 * 86400000).toISOString();
+        const [tracked, releases] = await Promise.all([
+          this.trackedMedia.listByUser(userId),
+          this.releases.forUser(userId, lookback, horizon),
+        ]);
+        const backlog = computeBacklog(tracked, releases, nowIso);
+        const totalMin = backlog.reduce((a, b) => a + (b.totalMin ?? 0), 0);
+        return {
+          result: { series: backlog, totalMin },
+          summary: backlog.length
+            ? `Backlog: ${backlog
+                .map(
+                  (b) =>
+                    `${b.title} ${b.unwatched.length} eps${b.totalMin ? ` (~${b.totalMin}m)` : ''}`,
+                )
+                .join(', ')}`
+            : 'Backlog is clear',
         };
       }
       case 'list_upcoming_releases': {
