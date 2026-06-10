@@ -335,6 +335,9 @@ importers:
       '@pendi/engine':
         specifier: workspace:*
         version: link:../../../packages/ts/engine
+      '@pendi/presets':
+        specifier: workspace:*
+        version: link:../../../packages/ts/presets
       '@pendi/types':
         specifier: workspace:*
         version: link:../../../packages/ts/types

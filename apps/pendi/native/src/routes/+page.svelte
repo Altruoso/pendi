@@ -12,7 +12,11 @@
 		sex: 'prefer_not_to_say',
 		wake: '07:00',
 		sleep: '23:00',
-		amenities: ['gym', 'kitchen', 'park'],
+		amenities: [
+			{ label: 'gym', category: 'fitness', tags: ['indoor', 'cardio', 'strength'] },
+			{ label: 'kitchen', category: 'home', tags: ['indoor', 'cooking'] },
+			{ label: 'park', category: 'outdoor', tags: ['outdoor'] }
+		],
 		commitments: [
 			{
 				id: 'work',

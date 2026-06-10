@@ -1,0 +1,50 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  NotFoundException,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { z } from 'zod';
+import {
+  SuggestKind,
+  type EnrichAmenityResponse,
+  type SuggestResponse,
+} from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { StoreService } from '../store/store.service';
+import { SuggestService } from './suggest.service';
+
+const SuggestRequest = z.object({ kind: SuggestKind });
+const EnrichRequest = z.object({ label: z.string().min(1).max(120) });
+
+@Controller()
+@UseGuards(AuthGuard)
+export class SuggestController {
+  constructor(
+    private readonly suggest: SuggestService,
+    private readonly store: StoreService,
+  ) {}
+
+  /** AI "more ideas" for goals / amenities / feeds, personalized to the profile. */
+  @Post('suggest')
+  async suggestMore(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<SuggestResponse> {
+    const parsed = SuggestRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const profile = await this.store.getProfile(userId);
+    if (!profile) throw new NotFoundException('No profile yet');
+    return this.suggest.suggest(parsed.data.kind, profile);
+  }
+
+  /** Tag a free-text amenity with capabilities (heuristics + AI when keyed). */
+  @Post('amenities/enrich')
+  async enrich(@Body() body: unknown): Promise<EnrichAmenityResponse> {
+    const parsed = EnrichRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.suggest.enrichAmenity(parsed.data.label);
+  }
+}

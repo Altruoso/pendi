@@ -2,18 +2,28 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile, Goal, GoalCategory, TimeWindow } from '@pendi/types';
 	import { unplacedGoals } from '@pendi/engine';
+	import { filterGoalPresets, inferRegion, type GoalPreset } from '@pendi/presets';
 	import * as Select from '@pendi/ui/select';
+	import * as Tabs from '@pendi/ui/tabs';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { Plus, Trash2, Info } from '@lucide/svelte';
+	import { Plus, Trash2, Info, GraduationCap, Sparkles, Clock } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { api } from '$lib/api';
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels';
+	import SuggestionChip from './suggestion-chip.svelte';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
 
 	let draft = $state('');
 	let draftCat = $state<GoalCategory>('exercise');
+
+	function pushGoal(g: Goal) {
+		if ($formData.goals.some((x) => x.label.toLowerCase() === g.label.toLowerCase())) return;
+		$formData.goals = [...$formData.goals, g];
+	}
 
 	function add() {
 		const v = draft.trim();
@@ -29,6 +39,60 @@
 			$formData.goals = [...$formData.goals, g];
 		}
 		draft = '';
+	}
+
+	// ── Suggestions: curated presets (age/region aware) + AI "more ideas" ─────
+	const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+	const presets = $derived(
+		filterGoalPresets({
+			age: $formData.age,
+			region: inferRegion($formData.location),
+			exclude: $formData.goals.map((g) => g.label)
+		})
+	);
+	const examPresets = $derived(presets.filter((p) => p.exam));
+	const workoutPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('workout-')));
+	const hobbyPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('hobby-')));
+
+	function presetBlurb(p: GoalPreset): string {
+		if (!p.exam) return p.blurb;
+		const months = p.exam.typicalMonths.length
+			? `typically ${p.exam.typicalMonths.map((m) => MONTHS[m - 1]).join('/')}`
+			: 'offered year-round';
+		return [p.exam.eligibility, months].filter(Boolean).join(' · ');
+	}
+	function addPreset(p: GoalPreset) {
+		pushGoal({
+			label: p.label,
+			category: p.category,
+			cadencePerWeek: p.cadencePerWeek,
+			durationMin: p.durationMin,
+			preferredWindow: p.preferredWindow ?? 'anytime',
+			commuteMin: 0
+		});
+	}
+
+	let aiItems = $state<
+		{ label: string; category: GoalCategory; durationMin: number; cadencePerWeek: number; preferredWindow: TimeWindow; blurb: string }[]
+	>([]);
+	let aiLoading = $state(false);
+	let aiHidden = $state(false);
+	async function moreIdeas() {
+		aiLoading = true;
+		try {
+			const res = await api.suggest('goals');
+			if (!res.aiAvailable) {
+				aiHidden = true;
+				toast.info('Connect an AI key to get personalized ideas.');
+				return;
+			}
+			aiItems = res.goals;
+			if (!res.goals.length) toast.info('No new ideas right now — your goals look great.');
+		} catch {
+			toast.error("Couldn't fetch ideas just now.");
+		} finally {
+			aiLoading = false;
+		}
 	}
 	function remove(label: string) {
 		$formData.goals = $formData.goals.filter((g) => g.label !== label);
@@ -66,6 +130,13 @@
 		</p>
 	</div>
 
+	<Tabs.Root value="yours" class="w-full">
+		<Tabs.List class="grid w-full grid-cols-2">
+			<Tabs.Trigger value="yours">Your goals</Tabs.Trigger>
+			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
+		</Tabs.List>
+
+		<Tabs.Content value="yours" class="space-y-4 pt-3">
 	<!-- Add row -->
 	<div class="flex flex-wrap gap-2">
 		<Input
@@ -199,4 +270,107 @@
 			</p>
 		</div>
 	{/if}
+		</Tabs.Content>
+
+		<Tabs.Content value="suggestions" class="space-y-5 pt-3">
+			{#if examPresets.length}
+				<div class="space-y-2">
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Exams you could prepare for
+					</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each examPresets as p (p.id)}
+							<SuggestionChip
+								label={p.label}
+								blurb={presetBlurb(p)}
+								icon={GraduationCap}
+								onadd={() => addPreset(p)}
+							/>
+						{/each}
+					</div>
+					<p class="text-xs text-muted-foreground">
+						Exam practice gets pinned to the exam's usual sitting times — training your brain for
+						the hour it has to perform.
+					</p>
+				</div>
+			{/if}
+
+			{#if workoutPresets.length}
+				<div class="space-y-2">
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Workouts</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each workoutPresets as p (p.id)}
+							<SuggestionChip
+								label={p.label}
+								blurb={p.blurb}
+								icon={GOAL_CATEGORIES.find((c) => c.v === p.category)?.icon}
+								onadd={() => addPreset(p)}
+							/>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
+			{#if hobbyPresets.length}
+				<div class="space-y-2">
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Hobbies & life
+					</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each hobbyPresets as p (p.id)}
+							<SuggestionChip
+								label={p.label}
+								blurb={p.blurb}
+								icon={GOAL_CATEGORIES.find((c) => c.v === p.category)?.icon}
+								onadd={() => addPreset(p)}
+							/>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
+			{#if aiItems.length}
+				<div class="space-y-2">
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Ideas for you
+					</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each aiItems as s (s.label)}
+							<SuggestionChip
+								label={s.label}
+								blurb={s.blurb}
+								icon={GOAL_CATEGORIES.find((c) => c.v === s.category)?.icon}
+								onadd={() => {
+									pushGoal({
+										label: s.label,
+										category: s.category,
+										cadencePerWeek: s.cadencePerWeek,
+										durationMin: s.durationMin,
+										preferredWindow: s.preferredWindow,
+										commuteMin: 0
+									});
+									aiItems = aiItems.filter((x) => x.label !== s.label);
+								}}
+							/>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
+			{#if !aiHidden}
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="gap-1.5"
+					disabled={aiLoading}
+					onclick={moreIdeas}
+				>
+					{#if aiLoading}<Clock class="size-3.5 animate-spin" /> Thinking…{:else}<Sparkles
+							class="size-3.5"
+						/> More ideas{/if}
+				</Button>
+			{/if}
+		</Tabs.Content>
+	</Tabs.Root>
 </div>

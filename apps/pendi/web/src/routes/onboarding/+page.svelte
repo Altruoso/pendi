@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { OnboardingProfile, type Sex, type SignupRequest } from '@pendi/types';
+	import { OnboardingProfile, type Amenity, type Sex, type SignupRequest } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { superForm, defaults } from 'sveltekit-superforms';
@@ -50,7 +50,7 @@
 		sex: 'prefer_not_to_say' as Sex,
 		wake: '07:00',
 		sleep: '23:00',
-		amenities: [] as string[],
+		amenities: [] as Amenity[],
 		commitments: [],
 		goals: [],
 		location: { label: '' },

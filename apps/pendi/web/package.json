@@ -24,6 +24,7 @@
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
 		"@pendi/engine": "workspace:*",
+		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
 		"better-auth": "^1.6.15",

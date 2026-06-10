@@ -1,0 +1,187 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import Anthropic from '@anthropic-ai/sdk';
+import {
+  AmenityCategory,
+  AmenitySuggestion,
+  EnrichAmenityResponse,
+  FeedSuggestion,
+  GoalSuggestion,
+  type OnboardingProfile,
+  type SuggestKind,
+  type SuggestResponse,
+} from '@pendi/types';
+import { inferAmenityTags } from '@pendi/engine';
+
+/** Heuristic category for a free-text amenity label (AI refines when keyed). */
+function inferCategory(label: string): AmenityCategory {
+  const l = label.toLowerCase();
+  if (/saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(l))
+    return 'game';
+  if (/quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(l))
+    return 'tech';
+  if (/gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(l))
+    return 'fitness';
+  if (/park|trail|pool|court|beach|garden|lake/.test(l)) return 'outdoor';
+  if (/kitchen|desk|balcony|terrace|bathtub|nook|room|studio/.test(l))
+    return 'home';
+  return 'other';
+}
+
+/**
+ * Optional AI layer behind the "More ideas ✨" buttons and free-text amenity
+ * tagging. No `ANTHROPIC_API_KEY` → curated presets still work; this simply
+ * reports `aiAvailable: false` / falls back to keyword heuristics.
+ */
+@Injectable()
+export class SuggestService {
+  private readonly logger = new Logger(SuggestService.name);
+  private readonly client: Anthropic | null;
+  private readonly model: string;
+
+  constructor(config: ConfigService) {
+    const key = config.get<string>('ANTHROPIC_API_KEY');
+    this.client = key ? new Anthropic({ apiKey: key }) : null;
+    this.model =
+      config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5';
+  }
+
+  get aiAvailable(): boolean {
+    return this.client !== null;
+  }
+
+  /** AI-personalized suggestions to supplement the curated presets. */
+  async suggest(
+    kind: SuggestKind,
+    profile: OnboardingProfile,
+  ): Promise<SuggestResponse> {
+    const empty: SuggestResponse = {
+      aiAvailable: this.aiAvailable,
+      goals: [],
+      amenities: [],
+      feeds: [],
+    };
+    if (!this.client) return empty;
+
+    const have =
+      kind === 'goals'
+        ? profile.goals.map((g) => g.label)
+        : kind === 'amenities'
+          ? profile.amenities.map((a) => a.label)
+          : [];
+    const shape =
+      kind === 'goals'
+        ? '{"items":[{"label":string,"category":"exercise|practice|create|play|read|social|relax|chores|other","durationMin":number,"cadencePerWeek":1-7,"preferredWindow":"morning|midday|afternoon|evening|anytime","blurb":string}]}'
+        : kind === 'amenities'
+          ? '{"items":[{"label":string,"category":"home|fitness|outdoor|tech|game|other","tags":string[],"blurb":string}]}'
+          : '{"items":[{"title":string,"url":string,"blurb":string}]}';
+    const ask =
+      kind === 'goals'
+        ? 'Suggest up to 6 NEW goals/hobbies/practices this person would plausibly love, given their age, location, amenities, and existing goals. Mix maintenance (fitness) and growth (skills, exams relevant to their age/region). Short warm blurbs.'
+        : kind === 'amenities'
+          ? 'Suggest up to 6 amenities (spaces, gear, games) this person likely has or would benefit from listing, given their goals and location. Tags are capability markers like "indoor","cardio","vr","art".'
+          : 'Suggest up to 6 RSS/Atom feeds (real, well-known, working URLs only) matching their interests. Prefer official feeds.';
+
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 1200,
+        system:
+          'You are Pendi, a warm day-planning companion. Personalize suggestions to the profile. ' +
+          'Never suggest something already in their lists. Return ONLY JSON, exactly the shape requested.',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `${ask}\nReturn JSON: ${shape}\n\nProfile: ` +
+              JSON.stringify({
+                age: profile.age,
+                sex: profile.sex,
+                location: profile.location.label,
+                amenities: profile.amenities.map((a) => a.label),
+                goals: profile.goals.map((g) => `${g.label} (${g.category})`),
+                already: have,
+              }),
+          },
+        ],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('');
+      const json = JSON.parse(
+        text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1),
+      ) as { items?: unknown[] };
+      const items = (json.items ?? []).slice(0, 8);
+      const haveSet = new Set(have.map((l) => l.toLowerCase()));
+      const fresh = <T extends { label?: string; title?: string }>(x: T) =>
+        !haveSet.has((x.label ?? x.title ?? '').toLowerCase());
+
+      if (kind === 'goals') {
+        return {
+          ...empty,
+          goals: items
+            .map((i) => GoalSuggestion.safeParse(i))
+            .flatMap((p) => (p.success ? [p.data] : []))
+            .filter(fresh),
+        };
+      }
+      if (kind === 'amenities') {
+        return {
+          ...empty,
+          amenities: items
+            .map((i) => AmenitySuggestion.safeParse(i))
+            .flatMap((p) => (p.success ? [p.data] : []))
+            .filter(fresh),
+        };
+      }
+      return {
+        ...empty,
+        feeds: items
+          .map((i) => FeedSuggestion.safeParse(i))
+          .flatMap((p) => (p.success ? [p.data] : [])),
+      };
+    } catch (err) {
+      this.logger.warn(`Suggest failed: ${(err as Error).message}`);
+      return empty;
+    }
+  }
+
+  /** Capability tags + category for a free-text amenity (heuristics + AI). */
+  async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
+    const heuristic: EnrichAmenityResponse = {
+      category: inferCategory(label),
+      tags: inferAmenityTags(label),
+    };
+    if (!this.client) return heuristic;
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 200,
+        system:
+          'Classify an amenity (space, gear, or game someone has access to) for a day-planning app. ' +
+          'Return ONLY JSON: {"category":"home|fitness|outdoor|tech|game|other","tags":string[]}. ' +
+          'Tags are lowercase capability markers from: indoor, outdoor, cardio, strength, flexibility, ' +
+          'vr, console, pc, art, music, reading, cooking, social, relax, focus, cozy, rhythm, dance, ' +
+          'daylight, cycling, gaming — plus at most one custom tag if essential.',
+        messages: [{ role: 'user', content: `Amenity: ${label}` }],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('');
+      const parsed = EnrichAmenityResponse.safeParse(
+        JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)),
+      );
+      if (!parsed.success) return heuristic;
+      return {
+        category:
+          parsed.data.category === 'other'
+            ? heuristic.category
+            : parsed.data.category,
+        tags: [...new Set([...heuristic.tags, ...parsed.data.tags])],
+      };
+    } catch (err) {
+      this.logger.warn(`Enrich failed: ${(err as Error).message}`);
+      return heuristic;
+    }
+  }
+}

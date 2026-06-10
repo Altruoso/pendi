@@ -9,6 +9,8 @@ import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
 import { ProfileModule } from './profile/profile.module';
 import { PlansModule } from './plans/plans.module';
+import { SuggestModule } from './suggest/suggest.module';
+import { MediaModule } from './media/media.module';
 
 @Module({
   imports: [
@@ -24,6 +26,8 @@ import { PlansModule } from './plans/plans.module';
     WeatherModule,
     ProfileModule,
     PlansModule,
+    SuggestModule,
+    MediaModule,
   ],
   controllers: [AppController],
   providers: [AppService],

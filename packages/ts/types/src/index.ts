@@ -221,7 +221,19 @@ export const OnboardingProfile = z.object({
   sex: Sex,
   wake: ClockTime,
   sleep: ClockTime,
-  amenities: z.array(z.string().min(1)).default([]),
+  /** Accepts legacy plain strings; normalized to tagged `Amenity` objects. */
+  amenities: z
+    .array(
+      z
+        .union([z.string().min(1), Amenity])
+        .transform(
+          (a): Amenity =>
+            typeof a === "string"
+              ? { label: a, category: "other", tags: [] }
+              : a,
+        ),
+    )
+    .default([]),
   /** Fixed scheduled obligations (work, school, class…) — profile-driven. */
   commitments: z.array(Commitment).default([]),
   /** Recurring goals/practices the user wants; uncapped. */
@@ -440,3 +452,79 @@ export const GenerateDayPlanRequest = z.object({
   date: z.iso.date(),
 });
 export type GenerateDayPlanRequest = z.infer<typeof GenerateDayPlanRequest>;
+
+// ── Suggestions (curated presets + optional AI "more ideas") ─────────────────
+
+export const SuggestKind = z.enum(["goals", "amenities", "feeds"]);
+export type SuggestKind = z.infer<typeof SuggestKind>;
+
+export const GoalSuggestion = z.object({
+  label: z.string().min(1),
+  category: GoalCategory.default("other"),
+  durationMin: z.number().int().min(5).max(480).default(45),
+  cadencePerWeek: z.number().int().min(1).max(7).default(3),
+  preferredWindow: TimeWindow.default("anytime"),
+  blurb: z.string().default(""),
+});
+export type GoalSuggestion = z.infer<typeof GoalSuggestion>;
+
+export const AmenitySuggestion = z.object({
+  label: z.string().min(1),
+  category: AmenityCategory.default("other"),
+  tags: z.array(z.string()).default([]),
+  blurb: z.string().default(""),
+});
+export type AmenitySuggestion = z.infer<typeof AmenitySuggestion>;
+
+export const FeedSuggestion = z.object({
+  title: z.string().min(1),
+  url: z.string().min(1),
+  blurb: z.string().default(""),
+});
+export type FeedSuggestion = z.infer<typeof FeedSuggestion>;
+
+/** Response of POST /suggest — AI-personalized additions to the curated presets. */
+export const SuggestResponse = z.object({
+  aiAvailable: z.boolean(),
+  goals: z.array(GoalSuggestion).default([]),
+  amenities: z.array(AmenitySuggestion).default([]),
+  feeds: z.array(FeedSuggestion).default([]),
+});
+export type SuggestResponse = z.infer<typeof SuggestResponse>;
+
+/** Response of POST /amenities/enrich — capability tags for a free-text entry. */
+export const EnrichAmenityResponse = z.object({
+  category: AmenityCategory,
+  tags: z.array(z.string()),
+});
+export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
+
+// ── Media search (IGDB / AniList / TMDB / Open Library …) ────────────────────
+
+/** One normalized media search hit, regardless of provider. */
+export const MediaSearchResult = z.object({
+  provider: z.string(),
+  externalId: z.string(),
+  kind: MediaKind,
+  title: z.string(),
+  imageUrl: z.string().optional(),
+  year: z.number().int().optional(),
+  url: z.string().optional(),
+  /** Secondary line — genres, author, studio… */
+  subtitle: z.string().optional(),
+  meta: z
+    .object({
+      hltbMainHours: z.number().optional(),
+      episodes: z.number().int().optional(),
+      runtimeMin: z.number().int().optional(),
+    })
+    .optional(),
+});
+export type MediaSearchResult = z.infer<typeof MediaSearchResult>;
+
+export const MediaSearchResponse = z.object({
+  results: z.array(MediaSearchResult).default([]),
+  /** Which providers actually answered (missing keys → provider absent). */
+  providers: z.array(z.string()).default([]),
+});
+export type MediaSearchResponse = z.infer<typeof MediaSearchResponse>;

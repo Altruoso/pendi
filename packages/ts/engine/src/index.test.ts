@@ -39,7 +39,7 @@ const profile: OnboardingProfile = {
   sex: "female",
   wake: "07:00",
   sleep: "23:00",
-  amenities: ["gym", "kitchen", "park"],
+  amenities: [{ label: "gym", category: "fitness", tags: ["indoor", "cardio", "strength"] }],
   commitments: [workCommitment],
   goals: [],
   location: { label: "Berlin" },
@@ -613,7 +613,10 @@ describe("weather + amenity substitution", () => {
     const rain = { tempC: 12, code: 63, label: "rain" };
     const pg: OnboardingProfile = {
       ...profile,
-      amenities: ["Quest 3", "Beat Saber"],
+      amenities: [
+        { label: "Quest 3", category: "tech", tags: [] },
+        { label: "Beat Saber", category: "game", tags: [] },
+      ],
       goals: [goal({ label: "cardio", category: "exercise", durationMin: 30 })],
     };
     const plan = expandSchedule(buildBaseSchedule(pg), pg, DATE, rain);
@@ -625,7 +628,7 @@ describe("weather + amenity substitution", () => {
     const clear = { tempC: 21, code: 0, label: "clear sky" };
     const pg: OnboardingProfile = {
       ...profile,
-      amenities: ["Beat Saber"],
+      amenities: [{ label: "Beat Saber", category: "game", tags: [] }],
       goals: [goal({ label: "cardio", category: "exercise", durationMin: 30 })],
     };
     const plan = expandSchedule(buildBaseSchedule(pg), pg, DATE, clear);

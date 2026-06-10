@@ -1,7 +1,13 @@
 // Friendly labels for the settings editors. The engine owns the *science*
 // (energy demand, default window) per GoalCategory; these are just the words and
 // glyphs the user sees. Kept here so onboarding and the settings sub-pages agree.
-import type { GoalCategory, TimeWindow, CommitmentType, Weekday } from '@pendi/types';
+import type {
+	GoalCategory,
+	TimeWindow,
+	CommitmentType,
+	Weekday,
+	AmenityCategory
+} from '@pendi/types';
 import {
 	Dumbbell,
 	GraduationCap,
@@ -15,6 +21,9 @@ import {
 	Briefcase,
 	School,
 	CalendarClock,
+	Home,
+	Trees,
+	MonitorSmartphone,
 	type Icon as LucideIcon
 } from '@lucide/svelte';
 
@@ -68,3 +77,18 @@ export const WEEKDAYS: { v: Weekday; l: string }[] = [
 
 export const cadenceText = (n: number): string =>
 	n >= 7 ? 'daily' : n >= 3 ? 'a few times a week' : 'weekly';
+
+export const AMENITY_CATEGORIES: { v: AmenityCategory; l: string; icon: typeof LucideIcon }[] = [
+	{ v: 'home', l: 'Home', icon: Home },
+	{ v: 'fitness', l: 'Fitness', icon: Dumbbell },
+	{ v: 'outdoor', l: 'Outdoors', icon: Trees },
+	{ v: 'tech', l: 'Tech', icon: MonitorSmartphone },
+	{ v: 'game', l: 'Games', icon: Gamepad2 },
+	{ v: 'other', l: 'Other', icon: Sparkles }
+];
+export const AMENITY_ICON: Record<AmenityCategory, typeof LucideIcon> = Object.fromEntries(
+	AMENITY_CATEGORIES.map((c) => [c.v, c.icon])
+) as Record<AmenityCategory, typeof LucideIcon>;
+export const AMENITY_LABEL: Record<AmenityCategory, string> = Object.fromEntries(
+	AMENITY_CATEGORIES.map((c) => [c.v, c.l])
+) as Record<AmenityCategory, string>;

@@ -1,10 +1,15 @@
 import {
+  EnrichAmenityResponse,
   GeneratedDayPlan,
+  MediaSearchResponse,
   OnboardingProfile,
+  SuggestResponse,
   type ConnectivityMode,
+  type MediaKind,
   type SaveOverrideRequest,
   type ScheduleUpdateRequest,
   type ScheduleVersion,
+  type SuggestKind,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -160,5 +165,31 @@ export class PendiClient {
   /** URL for the subscribable recurring calendar (fetch with the bearer token). */
   calendarIcsUrl(): string {
     return `${this.baseUrl}/plans/calendar.ics`;
+  }
+
+  // ── Suggestions & media search ───────────────────────────────────────────
+
+  /** AI "more ideas" for goals / amenities / feeds (empty when no key configured). */
+  async suggest(kind: SuggestKind): Promise<SuggestResponse> {
+    return SuggestResponse.parse(await this.post(`/suggest`, { kind }));
+  }
+
+  /** Capability tags + category for a free-text amenity label. */
+  async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
+    return EnrichAmenityResponse.parse(
+      await this.post(`/amenities/enrich`, { label }),
+    );
+  }
+
+  /** Search games/anime/movies/books across whichever providers have keys. */
+  async searchMedia(
+    query: string,
+    kind?: MediaKind,
+  ): Promise<MediaSearchResponse> {
+    const params = new URLSearchParams({ q: query });
+    if (kind) params.set("kind", kind);
+    return MediaSearchResponse.parse(
+      await this.json(`/media/search?${params}`),
+    );
   }
 }

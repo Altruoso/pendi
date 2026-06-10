@@ -43,17 +43,27 @@ const TAG_HINTS: [RegExp, string[]][] = [
   [/kitchen/i, ["cooking", "indoor"]],
 ];
 
-/** Normalize `(string | Amenity)[]` → `Amenity[]`, inferring tags for strings. */
+/** Best-effort tags for a label, from the keyword hints. */
+export function inferAmenityTags(label: string): string[] {
+  const tags = new Set<string>();
+  for (const [re, ts] of TAG_HINTS) {
+    if (re.test(label)) ts.forEach((t) => tags.add(t));
+  }
+  return [...tags];
+}
+
+/**
+ * Normalize `(string | Amenity)[]` → `Amenity[]`. Strings — and objects the
+ * user never tagged — get keyword-inferred tags so substitution still works.
+ */
 export function normalizeAmenities(
   amenities: ReadonlyArray<string | Amenity>,
 ): Amenity[] {
   return amenities.map((a) => {
-    if (typeof a !== "string") return a;
-    const tags = new Set<string>();
-    for (const [re, ts] of TAG_HINTS) {
-      if (re.test(a)) ts.forEach((t) => tags.add(t));
+    if (typeof a !== "string") {
+      return a.tags.length ? a : { ...a, tags: inferAmenityTags(a.label) };
     }
-    return { label: a, category: "other", tags: [...tags] };
+    return { label: a, category: "other", tags: inferAmenityTags(a) };
   });
 }
 
