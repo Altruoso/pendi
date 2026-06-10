@@ -253,44 +253,93 @@ Each goal carries a **category** that sets a research-backed default time window
 (does it want a high-energy slot, a low one, or is it flexible). The category — never the user — also
 fixes the icon and the energy demand; the user can override the window.
 
-- **Exercise → morning/early, never late.** Exercise timing modulates cardio-metabolic benefit;
-  **vigorous evening exercise delays melatonin and degrades sleep**, while morning/afternoon training
-  is well tolerated and morning exercise also advances the clock via light exposure. → Exercise
-  defaults to **morning**, biased toward higher energy, and is **barred from the ~90 min before sleep**.
-  (Chronobiology of Exercise — PMC10214902; evening exercise & sleep — Sleep Foundation review.)
+- **Exercise → morning/early when there's a real gap, never crammed pre-work, never late.** Exercise
+  timing modulates cardio-metabolic benefit. Meta-analytically, **evening exercise per se does not harm
+  sleep — vigorous exercise ending within ~1 h of bedtime does** (lower sleep efficiency, more
+  wake-after-onset). → Exercise defaults to **morning**, biased toward higher energy, **barred from the
+  ~90 min before sleep**, and only takes a morning slot when one genuinely exists after breakfast
+  (Stutz et al. 2019, Sports Med, doi:10.1007/s40279-018-1015-0; Nat Commun 2025 dose-response,
+  PMC12000559; Chronobiology of Exercise — PMC10214902).
 - **Skill practice / learning → high-energy / afternoon; study before sleep.** Motor-skill *acquisition*
   happens at any time but **afternoon training consolidates better**, and **pre-sleep study aids memory
   consolidation** overnight. → Practice biases to a high-energy window (morning peak or second wind);
   Read/learn defaults to **evening** (pre-sleep). (Time-of-day effects on skill acquisition &
   consolidation — PMC8993858 / Sci Rep 2022.)
-- **Creative / insight work → off-peak is fine (even better).** Insight problems are solved *more often*
-  at a person's **non-optimal** time of day — lower focus widens associative scope. → Create is
-  **energy-flexible** (`anytime`), not forced to fight for the peak. (Wieth & Zacks, "When the
-  non-optimal is optimal".)
+- **Creative / insight work → off-peak, i.e. the evening.** Insight problems are solved *more often*
+  at a person's **non-optimal** time of day — lower inhibitory focus widens associative scope (the
+  **synchrony effect**). → Create defaults to **evening** (off-peak for the morning-type majority),
+  stays energy-flexible, and is never placed in the pre-work scramble. (Wieth & Zacks 2011,
+  doi:10.1080/13546783.2011.625663.)
+- **High-demand goals avoid the post-lunch dip.** Alertness reliably sags in the early afternoon; the
+  curve's 12-h harmonic encodes it, and placement adds an explicit penalty for high-demand goals whose
+  midpoint falls in `[lunch+30, lunch+150]` (Monk 2005, doi:10.1016/j.csm.2004.12.002; Valdez 2019,
+  PMC6430172).
 - **Everything else** follows §1.4 **demand-matching**: high-demand goals into high-energy windows,
   restorative goals (relax, read) into the dips/evening; chronotype already shifts the curve (§2).
 
 The per-category table (default window, energy bias, demand, icon, copy) lives in
-`packages/ts/engine/src/goal-config.ts` and cites this section.
+`packages/ts/engine/src/goal-config.ts`; the per-paper numbers are collected in
+[`docs/research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
+
+### 6.1b Meals & the wake/sleep rims (anchors)
+
+Three meals and two rims are first-class anchors, not leftovers:
+
+- **Sleep-inertia buffer.** The first **~30 min after waking** is grogginess, not free time — nothing is
+  scheduled into `[wake, wake+30]`; the *gentle start* fills `[wake+30, wake+60]` (Tassi & Muzet 2000;
+  Hilditch & McHill 2019, doi:10.2147/NSS.S188911).
+- **Breakfast at `wake + 60`** (30 min) — eating within the first ~2 h of waking supports circadian
+  alignment and regular-pattern benefits (St-Onge et al. 2017 AHA statement,
+  doi:10.1161/CIR.0000000000000476 — vendored).
+- **Lunch** midday (existing anchor).
+- **Dinner at `min(max(lunch+165, sleep−180), sleep−105)`** (45 min) — targets **≥2–3 h between dinner
+  and bed**; a 22:00-vs-18:00 dinner measurably worsens nocturnal glucose and fat oxidation (St-Onge
+  2017; Gu et al. 2020, doi:10.1210/clinem/dgaa354).
+- **Wind-down at `sleep − 60`** (45 min) — the best-evidenced sleep-hygiene lever after schedule
+  regularity (Irish et al. 2015, doi:10.1016/j.smrv.2014.10.001).
 
 ### 6.2 Placement algorithm (`schedule.ts buildBaseSchedule`)
 
-1. **Anchors** are laid first: commitment blocks (on their own days/hours), the gentle morning start,
-   lunch, wind-down. A **per-weekday busy map** tracks occupied intervals.
+1. **Anchors** are laid first: commitment blocks (on their own days/hours), the sleep-inertia buffer,
+   gentle start, **breakfast, lunch, dinner**, wind-down (§6.1b). A **per-weekday busy map** tracks
+   occupied intervals.
 2. A **representative energy curve** (`baselineEnergy`, circadian shape is date-independent) gives
    predicted energy at any minute.
-3. Goals are placed **most-constrained first** (specific window, longer, more days). Each goal scans the
-   15-min-aligned starts inside its free windows **on its recurrence days** that fit its duration and
-   respect `avoidBeforeSleepMin`, scoring each by *window match* + *energy-bias fit* (`energyAt` vs the
-   goal's demand) + an earliness tiebreak. It takes the best slot **free on the most of its days**,
-   places there, and marks the lanes busy — so **no two goals share a slot** and none lands on a
-   commitment.
+3. Goals are placed **most-constrained first** (specific window, higher demand, longer). Each goal scans
+   the 15-min-aligned starts **on its recurrence days** that fit its duration + commute + a **10-min
+   transition gap** and respect `avoidBeforeSleepMin`, scoring each by:
+   *window match* (×3) + *energy-bias fit* + **window-center closeness** (replaces the old
+   earliest-wins tiebreak that crammed flexible goals into the early morning) + an **adjacency bonus**
+   (abutting existing blocks beats stranding slivers) + an **after-work bonus** for leisure on long
+   (≥6 h) obligation days − a **post-lunch-dip penalty** for high-demand goals (§6.1). It takes the
+   best slot **free on the most of its days**, places there, and marks the lanes busy — so **no two
+   goals share a slot** and none lands on a commitment.
 4. **Overflow is honest** (§5 budget): a goal that fits fewer days drops to a lower cadence, and one
    that fits *no* slot is left **unplaced** and surfaced to the user ("your week is full") — never
    silently overlapped.
 
-So `cardio · daily` lands in the 07:00–09:00 gap before a 9–5, not at 22:00; `read · daily` lands in the
-evening; a Tue/Thu evening class pushes those nights' goals elsewhere.
+So with a 9–5: `cardio · daily` lands **after work** (the 8:30–9:00 sliver is honestly too small once
+breakfast exists) but takes the morning when work starts later; `digital art` lands in loose **evening**
+time, never at 07:00 before breakfast; `read · daily` lands in the evening.
+
+### 6.3 Per-day conflict resolution (`resolve-day.ts`)
+
+The base schedule is the *weekly ideal*; each day is repaired against that day's fixed reality
+(`resolveDayConflicts`, run inside `expandSchedule` after overrides):
+
+- **Fixed-that-day:** commitments, one-off user adds, and any block the user moved/resized that day
+  (overrides pin it). **User choices always beat engine anchors.**
+- **Wind-down yields, never dies.** If a fixed block overlaps `[sleep−60, sleep]` — the 21:00–23:00
+  class — wind-down moves to **after** the latest such block (capped +3 h) and *effective lights-out*
+  slides later, with an honest note ("Night class runs till 23:00 — wind down after it; lights out
+  ≈ 23:45"). The routine survives; the bedtime flexes (Irish 2015: routine consistency > rigid clock).
+- **Meals & gentle start** shift to the nearest free slot within ±90 min (shortening to 20 min if
+  cramped), and are dropped with a note only as a last resort.
+- **Displaced goals** relocate to the nearest free slot ≤3 h away that still respects their pre-sleep
+  bar, else sit the day out with a note ("Skipped piano — today's packed").
+
+The resolved day also reports a **`balance`** split (sleep / obligated / planned personal / free
+minutes) and its **`conflictNotes`** on the `GeneratedDayPlan`.
 
 ---
 
@@ -321,6 +370,18 @@ Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows
 **Interests & cadence**
 - Intrinsic motivation / interest → vitality (SDT) — [SDT intrinsic motivation](https://selfdeterminationtheory.org/topics/application-intrinsic-motivation/), [PMC8656453](https://pmc.ncbi.nlm.nih.gov/articles/PMC8656453/).
 - Variety & frequency / hedonic-adaptation prevention — [Sheldon & Lyubomirsky (PDF)](https://sonjalyubomirsky.com/wp-content/uploads/2024/03/Lyubomirsky-2011.pdf), [Testing the HAP model (PDF)](https://greatergood.berkeley.edu/images/uploads/The_Challenge_of_Staying_Happier.pdf).
+
+**Activity timing, meals & per-day resolution (§6)**
+- Evening exercise & sleep meta-analysis — Stutz, Eiholzer & Spengler 2019, *Sports Med* 49:269–287 — [doi:10.1007/s40279-018-1015-0](https://doi.org/10.1007/s40279-018-1015-0); dose-response replication — [PMC12000559](https://pmc.ncbi.nlm.nih.gov/articles/PMC12000559/).
+- Meal timing & frequency (AHA statement) — St-Onge et al. 2017, *Circulation* — [doi:10.1161/CIR.0000000000000476](https://doi.org/10.1161/CIR.0000000000000476) — **vendored**.
+- Late-dinner metabolism — Gu et al. 2020, *JCEM* 105(8) — [doi:10.1210/clinem/dgaa354](https://doi.org/10.1210/clinem/dgaa354).
+- Sleep inertia — Tassi & Muzet 2000, *Sleep Med Rev* — [doi:10.1053/smrv.2000.0098](https://doi.org/10.1053/smrv.2000.0098); Hilditch & McHill 2019 — [doi:10.2147/NSS.S188911](https://doi.org/10.2147/NSS.S188911).
+- Sleep hygiene — Irish et al. 2015, *Sleep Med Rev* 22:23–36 — [PMC4400203](https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/).
+- Synchrony effect (insight at off-peak) — Wieth & Zacks 2011, *Thinking & Reasoning* 17(4) — [doi:10.1080/13546783.2011.625663](https://doi.org/10.1080/13546783.2011.625663).
+- Post-lunch dip — Monk 2005, *Clin Sports Med* 24(2) — [doi:10.1016/j.csm.2004.12.002](https://doi.org/10.1016/j.csm.2004.12.002).
+- Walking & creativity — Oppezzo & Schwartz 2014, *JEP:LMC* 40(4) — [doi:10.1037/a0036577](https://doi.org/10.1037/a0036577) — **vendored**.
+- Nature & attention restoration — Kaplan 1995, *J Environ Psychol* 15(3) — [doi:10.1016/0272-4944(95)90001-2](https://doi.org/10.1016/0272-4944(95)90001-2).
+- Parameter table → [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
 
 **Day structure / event budget (§5)**
 - Attention residue when switching tasks — Leroy 2009, *Org. Behavior & Human Decision Processes* 109(2):168–181 — [RePEc](https://ideas.repec.org/a/eee/jobhdp/v109y2009i2p168-181.html).
