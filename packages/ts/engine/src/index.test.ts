@@ -229,6 +229,44 @@ describe("base schedule + expansion (uncapped goals, profile work days)", () => 
       true,
     );
   });
+
+  it("tags blocks with uid + recurring; one-off adds are non-recurring & can overlap", () => {
+    const schedule = buildBaseSchedule(profile);
+    const overrides: DayOverride[] = [
+      {
+        id: "a1",
+        date: DATE,
+        uid: "evt-commute",
+        op: "add",
+        patch: { title: "Commute", startLocal: "08:30", durationMin: 30 },
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+      {
+        id: "a2",
+        date: DATE,
+        uid: "evt-animalcrossing",
+        op: "add",
+        patch: {
+          title: "Animal Crossing",
+          startLocal: "08:30",
+          durationMin: 30,
+        },
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+    ];
+    const plan = expandSchedule(schedule, profile, DATE, undefined, overrides);
+    // Recurring schedule blocks carry their uid and recurring=true.
+    const work = plan.blocks.find((b) => b.uid === "gentle-start");
+    expect(work?.recurring).toBe(true);
+    // Two one-off adds at the same time both appear and are non-recurring.
+    const commute = plan.blocks.find((b) => b.uid === "evt-commute");
+    const game = plan.blocks.find((b) => b.uid === "evt-animalcrossing");
+    expect(commute?.recurring).toBe(false);
+    expect(game?.recurring).toBe(false);
+    expect(commute?.start).toBe(game?.start); // simultaneous
+  });
 });
 
 describe("generateDayPlan", () => {

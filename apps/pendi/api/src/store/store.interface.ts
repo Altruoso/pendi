@@ -31,6 +31,8 @@ export interface Store {
 
   /** Upsert a per-day override (keyed by user + date + block uid). */
   saveOverride(userId: string, override: DayOverride): Promise<void>;
+  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
+  deleteOverride(userId: string, date: string, uid: string): Promise<void>;
   /** Overrides for a single date. */
   getOverrides(userId: string, date: string): Promise<DayOverride[]>;
   /** Overrides across a date range (inclusive) — for calendar export. */

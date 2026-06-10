@@ -5,6 +5,7 @@
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON } from '$lib/internal/activity-style.js';
+	import { lanePack } from '$lib/internal/lane-pack.js';
 	import EnergyCurve from './energy-curve.svelte';
 
 	let {
@@ -15,7 +16,11 @@
 		sleep,
 		sunrise,
 		sunset,
-		now: showNow = false
+		now: showNow = false,
+		onEdit,
+		onMove,
+		onResize,
+		onAdd
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -30,6 +35,11 @@
 		sunset?: string;
 		/** Draw the current-time line when the date is today. */
 		now?: boolean;
+		/** CRUD callbacks — when present, blocks become interactive (drag/edit/add). */
+		onEdit?: (block: PlanBlock) => void;
+		onMove?: (block: PlanBlock, startMin: number) => void;
+		onResize?: (block: PlanBlock, startMin: number, durationMin: number) => void;
+		onAdd?: (startMin: number) => void;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -39,6 +49,9 @@
 	/** Vertical scale: how many pixels one minute of the day occupies. */
 	const PX_PER_MIN = 1.5;
 	const STEP = 15; // minutes between time markers
+	const snap = (m: number) => Math.round(m / STEP) * STEP;
+
+	const interactive = $derived(!!(onEdit || onMove || onResize || onAdd));
 
 	const startMinute = (iso: string): number => {
 		const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -66,7 +79,6 @@
 	const lastBlock = $derived(
 		blocks.length ? Math.max(...blocks.map((b) => startMinute(b.end))) : 1080
 	);
-	// Earliest / latest we *could* show (curve + blocks + sun times) if expanded.
 	const dataStart = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
@@ -84,19 +96,15 @@
 		];
 		return mins.length ? Math.min(1440, Math.max(...mins)) : 1080;
 	});
-	// Collapsed bounds: wake → sleep, never clipping a block.
 	const collapsedLo = $derived(
 		wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30)
 	);
 	const collapsedHi = $derived(
 		sleepMin != null ? Math.max(sleepMin, lastBlock) : Math.min(1440, lastBlock + 30)
 	);
-	// Offer a toggle only when expanding would actually reveal more.
 	const canShowEarly = $derived(dataStart < collapsedLo);
 	const canShowLate = $derived(dataEnd > collapsedHi);
 
-	// Shared time window, snapped to the 15-minute grid so blocks, the curve and
-	// the markers all line up.
 	const win = $derived.by(() => {
 		if (blocks.length === 0) return { start: 360, end: 1380 };
 		const lo = showEarly ? dataStart : collapsedLo;
@@ -107,14 +115,12 @@
 	const totalPx = $derived((win.end - win.start) * PX_PER_MIN);
 	const y = (min: number): number => (min - win.start) * PX_PER_MIN;
 
-	// One marker every 15 minutes; the ones on the hour read bolder.
 	const ticks = $derived.by(() => {
 		const out: { min: number; isHour: boolean }[] = [];
 		for (let m = win.start; m <= win.end; m += STEP) out.push({ min: m, isHour: m % 60 === 0 });
 		return out;
 	});
 
-	// Sun (sunrise/sunset) and personal (wake/sleep) markers, within the window.
 	type Mark = { min: number; Icon: typeof Sunrise; label: string; sun: boolean };
 	const marks = $derived.by(() => {
 		const all: Mark[] = [];
@@ -131,14 +137,98 @@
 		const cur = blocks.find((b) => startMinute(b.start) <= nowMin && nowMin < startMinute(b.end));
 		return cur?.id ?? null;
 	});
-
 	const showNowLine = $derived(nowMin >= win.start && nowMin <= win.end);
+
+	// Side-by-side columns for overlapping blocks (calendar day-view).
+	const lanes = $derived(
+		lanePack(blocks.map((b) => ({ start: startMinute(b.start), end: startMinute(b.end) })))
+	);
+
+	// ── Drag (move / resize), snapped to the 15-minute grid ──────────────────
+	let drag = $state<null | {
+		id: string;
+		mode: 'move' | 'resize';
+		baseStart: number;
+		baseDur: number;
+		pointerStartY: number;
+		cur: number; // moved start (move) or new duration (resize)
+		moved: boolean;
+	}>(null);
+
+	// Live start/end for a block, accounting for an in-progress drag.
+	function span(block: PlanBlock): { s: number; e: number } {
+		const s0 = startMinute(block.start);
+		const dur0 = startMinute(block.end) - s0;
+		if (drag?.id === block.id) {
+			return drag.mode === 'move'
+				? { s: drag.cur, e: drag.cur + dur0 }
+				: { s: s0, e: s0 + drag.cur };
+		}
+		return { s: s0, e: s0 + dur0 };
+	}
+
+	function startDrag(e: PointerEvent, block: PlanBlock, mode: 'move' | 'resize') {
+		if (!interactive) return;
+		if (mode === 'resize' && !onResize) return;
+		e.preventDefault();
+		const s = startMinute(block.start);
+		const dur = startMinute(block.end) - s;
+		drag = {
+			id: block.id,
+			mode,
+			baseStart: s,
+			baseDur: dur,
+			pointerStartY: e.clientY,
+			cur: mode === 'move' ? s : dur,
+			moved: false
+		};
+		window.addEventListener('pointermove', onDragMove);
+		window.addEventListener('pointerup', onDragEnd);
+	}
+	function onDragMove(e: PointerEvent) {
+		if (!drag) return;
+		const dy = e.clientY - drag.pointerStartY;
+		if (Math.abs(dy) > 4) drag.moved = true;
+		const deltaMin = dy / PX_PER_MIN;
+		if (drag.mode === 'move') {
+			drag.cur = Math.max(0, Math.min(1440 - drag.baseDur, snap(drag.baseStart + deltaMin)));
+		} else {
+			drag.cur = Math.max(STEP, snap(drag.baseDur + deltaMin));
+		}
+	}
+	function onDragEnd() {
+		window.removeEventListener('pointermove', onDragMove);
+		window.removeEventListener('pointerup', onDragEnd);
+		const d = drag;
+		drag = null;
+		if (!d) return;
+		const block = blocks.find((b) => b.id === d.id);
+		if (!block) return;
+		if (!d.moved) {
+			onEdit?.(block);
+		} else if (d.mode === 'move') {
+			onMove?.(block, d.cur);
+		} else {
+			onResize?.(block, d.baseStart, d.cur);
+		}
+	}
+
+	function addAt(e: MouseEvent) {
+		if (!onAdd || e.target !== e.currentTarget) return;
+		const offsetY = (e as MouseEvent & { offsetY: number }).offsetY;
+		onAdd(snap(win.start + offsetY / PX_PER_MIN));
+	}
 </script>
 
 {#if blocks.length === 0}
 	<div class="border-border/70 rounded-xl border border-dashed p-8 text-center">
 		<p class="text-muted-foreground text-sm">Your day is open.</p>
 		<p class="mt-1 text-base font-medium">Let's shape something worth living.</p>
+		{#if onAdd}
+			<Button class="mt-4" size="sm" onclick={() => onAdd?.(snap(win.start + 180))}
+				>Add an event</Button
+			>
+		{/if}
 	</div>
 {:else}
 	{#if canShowEarly}
@@ -149,11 +239,9 @@
 				class="h-7 gap-1.5 text-xs"
 				onclick={() => (showEarly = !showEarly)}
 			>
-				{#if showEarly}
-					<ChevronUp class="size-3.5" /> Hide early hours
-				{:else}
-					<ChevronDown class="size-3.5" /> Show early hours
-				{/if}
+				{#if showEarly}<ChevronUp class="size-3.5" /> Hide early hours{:else}<ChevronDown
+						class="size-3.5"
+					/> Show early hours{/if}
 			</Button>
 		</div>
 	{/if}
@@ -174,9 +262,8 @@
 			{/each}
 		</div>
 
-		<!-- Energy rail + blocks share one grid and one now-line. -->
 		<div class="relative flex flex-1 gap-2" style="height:{totalPx}px">
-			<!-- 15-minute gridlines, spanning the curve and the blocks. -->
+			<!-- 15-minute gridlines. -->
 			<div class="pointer-events-none absolute inset-0" aria-hidden="true">
 				{#each ticks as t (t.min)}
 					<div
@@ -189,9 +276,9 @@
 				{/each}
 			</div>
 
-			<!-- Energy rail (vertical), mapped to the same window. -->
+			<!-- Energy rail. -->
 			<div class="relative w-9 shrink-0">
-				<div class="bg-muted/40 absolute inset-y-0 inset-x-0 rounded-full"></div>
+				<div class="bg-muted/40 absolute inset-x-0 inset-y-0 rounded-full"></div>
 				<EnergyCurve
 					points={energyCurve}
 					startMin={win.start}
@@ -200,19 +287,28 @@
 				/>
 			</div>
 
-			<!-- Blocks, positioned and sized by their actual time. -->
-			<div class="relative flex-1">
-				{#each blocks as block (block.id)}
+			<!-- Blocks, positioned by time and packed side-by-side when overlapping. -->
+			<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+			<div class="relative flex-1" class:cursor-copy={!!onAdd} onclick={addAt}>
+				{#each blocks as block, i (block.id)}
 					{@const Icon = KIND_ICON[block.kind]}
-					{@const s = startMinute(block.start)}
-					{@const e = startMinute(block.end)}
+					{@const sp = span(block)}
+					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
 					<article
 						class={cn(
-							'bg-card absolute inset-x-0 overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+							'bg-card absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 							ENERGY_BORDER[block.energy],
-							block.id === currentId && 'ring-primary ring-2 ring-inset'
+							block.id === currentId && 'ring-primary ring-2 ring-inset',
+							drag?.id === block.id && 'z-20 shadow-lg',
+							interactive &&
+								'hover:ring-primary/40 cursor-grab touch-none select-none hover:ring-1 active:cursor-grabbing'
 						)}
-						style="top:{y(s)}px; height:{Math.max((e - s) * PX_PER_MIN - 4, 32)}px"
+						style="top:{y(sp.s)}px; height:{Math.max(
+							(sp.e - sp.s) * PX_PER_MIN - 4,
+							32
+						)}px; left:calc({(lane.col * 100) / lane.cols}% + 1px); width:calc({100 /
+							lane.cols}% - 2px)"
+						onpointerdown={(e) => startDrag(e, block, 'move')}
 					>
 						<div class="flex items-center gap-2">
 							<span
@@ -223,9 +319,9 @@
 							>
 								<Icon class="size-3.5" />
 							</span>
-							<span class="text-muted-foreground text-[11px] tabular-nums">
-								{hhmm(s)}–{hhmm(e)}
-							</span>
+							<span class="text-muted-foreground text-[11px] tabular-nums"
+								>{hhmm(sp.s)}–{hhmm(sp.e)}</span
+							>
 							<h3 class="truncate text-sm font-medium">{block.title}</h3>
 							{#if block.interest}
 								<span
@@ -235,14 +331,26 @@
 								</span>
 							{/if}
 						</div>
-						<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
-							{block.recommendation}
-						</p>
+						{#if lane.cols < 2}
+							<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
+								{block.recommendation}
+							</p>
+						{/if}
+						{#if interactive && onResize}
+							<!-- svelte-ignore a11y_no_static_element_interactions -->
+							<div
+								class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+								onpointerdown={(e) => {
+									e.stopPropagation();
+									startDrag(e, block, 'resize');
+								}}
+							></div>
+						{/if}
 					</article>
 				{/each}
 			</div>
 
-			<!-- Sunrise/sunset + wake/sleep markers across the curve and blocks. -->
+			<!-- Sunrise/sunset + wake/sleep markers. -->
 			{#each marks as m (m.label)}
 				{@const Icon = m.Icon}
 				<div
@@ -265,7 +373,7 @@
 				</div>
 			{/each}
 
-			<!-- Current time: a line across the curve and the blocks. -->
+			<!-- Current time line. -->
 			{#if showNowLine}
 				<div
 					class="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-primary"
@@ -286,11 +394,9 @@
 				class="h-7 gap-1.5 text-xs"
 				onclick={() => (showLate = !showLate)}
 			>
-				{#if showLate}
-					<ChevronUp class="size-3.5" /> Hide late hours
-				{:else}
-					<ChevronDown class="size-3.5" /> Show late hours
-				{/if}
+				{#if showLate}<ChevronUp class="size-3.5" /> Hide late hours{:else}<ChevronDown
+						class="size-3.5"
+					/> Show late hours{/if}
 			</Button>
 		</div>
 	{/if}

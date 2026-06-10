@@ -101,6 +101,17 @@ export class SurrealStore implements Store {
     );
   }
 
+  async deleteOverride(
+    userId: string,
+    date: string,
+    uid: string,
+  ): Promise<void> {
+    await this.db.query(
+      `DELETE type::record('override', [$uid, $date, $blockUid]);`,
+      { uid: userId, date, blockUid: uid },
+    );
+  }
+
   async getOverrides(userId: string, date: string): Promise<DayOverride[]> {
     return this.readOverrides(
       `SELECT date, uid, op, patch, source, createdAt FROM override

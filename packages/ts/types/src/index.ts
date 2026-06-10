@@ -168,6 +168,10 @@ export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 /** A single planned block within a day. */
 export const PlanBlock = z.object({
   id: z.string(),
+  /** The originating schedule/override block uid — the CRUD target. */
+  uid: z.string().default(""),
+  /** True if this came from the recurring schedule (vs a one-time `add` override). */
+  recurring: z.boolean().default(false),
   title: z.string().min(1),
   start: z.iso.datetime(),
   end: z.iso.datetime(),

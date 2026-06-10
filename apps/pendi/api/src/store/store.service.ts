@@ -81,6 +81,9 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   saveOverride(userId: string, override: DayOverride): Promise<void> {
     return this.impl.saveOverride(userId, override);
   }
+  deleteOverride(userId: string, date: string, uid: string): Promise<void> {
+    return this.impl.deleteOverride(userId, date, uid);
+  }
   getOverrides(userId: string, date: string): Promise<DayOverride[]> {
     return this.impl.getOverrides(userId, date);
   }

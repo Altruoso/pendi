@@ -2,11 +2,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   NotFoundException,
   Param,
   Post,
+  Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -112,6 +114,32 @@ export class PlansController {
     };
     await this.store.saveOverride(userId, override);
     return { ok: true };
+  }
+
+  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
+  @Delete('override/:date/:uid')
+  async removeOverride(
+    @Param('date') date: string,
+    @Param('uid') uid: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new BadRequestException('Date must be YYYY-MM-DD');
+    }
+    await this.store.deleteOverride(userId, date, uid);
+    return { ok: true };
+  }
+
+  /** The effective recurring schedule for a date (for editing the series). */
+  @Get('schedule')
+  async getSchedule(
+    @CurrentUserId() userId: string,
+    @Query('date') date?: string,
+  ): Promise<ScheduleVersion> {
+    const versions = await this.store.getSchedules(userId);
+    const resolved = resolveSchedule(versions, date ?? today());
+    if (!resolved) throw new NotFoundException('No schedule yet');
+    return resolved;
   }
 
   /** Append a schedule version (append-only; temporary = higher priority + range). */

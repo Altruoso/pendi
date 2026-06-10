@@ -126,6 +126,25 @@ export class PendiClient {
     await this.post(`/plans/override`, input);
   }
 
+  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
+  async deleteOverride(date: string, uid: string): Promise<void> {
+    const res = await this.request(
+      `/plans/override/${date}/${encodeURIComponent(uid)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for delete override`,
+      );
+    }
+  }
+
+  /** The effective recurring schedule for a date (for editing the series). */
+  async getSchedule(date?: string): Promise<ScheduleVersion> {
+    const q = date ? `?date=${date}` : "";
+    return (await this.json(`/plans/schedule${q}`)) as ScheduleVersion;
+  }
+
   /** Append a schedule version (append-only; temporary = higher priority + range). */
   async updateSchedule(input: ScheduleUpdateRequest): Promise<ScheduleVersion> {
     return (await this.post(`/plans/schedule`, input)) as ScheduleVersion;

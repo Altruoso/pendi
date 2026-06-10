@@ -48,6 +48,11 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
+  deleteOverride(userId: string, date: string, uid: string): Promise<void> {
+    this.overrides.get(userId)?.delete(`${date}:${uid}`);
+    return Promise.resolve();
+  }
+
   getOverrides(userId: string, date: string): Promise<DayOverride[]> {
     const all = [...(this.overrides.get(userId)?.values() ?? [])];
     return Promise.resolve(all.filter((o) => o.date === date));

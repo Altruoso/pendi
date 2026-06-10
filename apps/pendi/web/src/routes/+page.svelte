@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { GeneratedDayPlan, OnboardingProfile } from '@pendi/types';
+	import type { GeneratedDayPlan, OnboardingProfile, PlanBlock } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import {
 		getLocalTimeZone,
@@ -8,12 +8,15 @@
 		DateFormatter,
 		type CalendarDate
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Plus } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api';
 	import { auth } from '$lib/auth.svelte';
 	import { loadProfile } from '$lib/profile';
+	import EventEditor from '$lib/components/event-editor.svelte';
+	import { moveBlock, resizeBlock } from '$lib/events';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
 	type View = 'auth' | 'guest' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
@@ -93,6 +96,37 @@
 			view = 'ready';
 		} catch {
 			if (mine === reqId) view = 'error';
+		}
+	}
+
+	// ── Event CRUD ─────────────────────────────────────────────────────────────
+	let editorOpen = $state(false);
+	let editorBlock = $state<PlanBlock | null>(null);
+	let editorStart = $state(540);
+
+	function openAdd(min = 540) {
+		editorBlock = null;
+		editorStart = min;
+		editorOpen = true;
+	}
+	function openEdit(block: PlanBlock) {
+		editorBlock = block;
+		editorOpen = true;
+	}
+	async function commitMove(block: PlanBlock, start: number) {
+		try {
+			await moveBlock(dateStr, block, start);
+			await buildDay();
+		} catch {
+			toast.error("Couldn't move that event.");
+		}
+	}
+	async function commitResize(block: PlanBlock, start: number, durationMin: number) {
+		try {
+			await resizeBlock(dateStr, block, start, durationMin);
+			await buildDay();
+		} catch {
+			toast.error("Couldn't resize that event.");
 		}
 	}
 
@@ -190,6 +224,11 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
+			<div class="mb-3 flex justify-end">
+				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd(540)}>
+					<Plus class="size-4" /> Add event
+				</Button>
+			</div>
 			<DayTimeline
 				blocks={plan.blocks}
 				energyCurve={plan.energyCurve}
@@ -199,6 +238,17 @@
 				sunrise={plan.weather?.sunrise}
 				sunset={plan.weather?.sunset}
 				now
+				onEdit={openEdit}
+				onMove={commitMove}
+				onResize={commitResize}
+				onAdd={openAdd}
+			/>
+			<EventEditor
+				bind:open={editorOpen}
+				date={dateStr}
+				block={editorBlock}
+				defaultStartMin={editorStart}
+				onsaved={buildDay}
 			/>
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">

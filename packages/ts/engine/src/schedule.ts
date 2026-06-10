@@ -235,11 +235,14 @@ function toPlanBlock(
   rb: RecurringBlock,
   date: string,
   curve: number[],
+  recurring: boolean,
 ): PlanBlock {
   const startMin = parseClock(rb.startLocal);
   const endMin = Math.min(startMin + rb.durationMin, 1439);
   return {
     id: `${date}-${rb.uid}`,
+    uid: rb.uid,
+    recurring,
     title: rb.title,
     start: isoAt(date, startMin),
     end: isoAt(date, endMin),
@@ -292,7 +295,7 @@ export function expandSchedule(
             goal: mod.goal ?? rb.goal,
           }
         : rb;
-      const block = toPlanBlock(merged, date, baseline);
+      const block = toPlanBlock(merged, date, baseline, true);
       const outcome = modifyByUid.get(rb.uid)?.patch?.outcome;
       const energy = modifyByUid.get(rb.uid)?.patch?.energy;
       return {
@@ -323,6 +326,7 @@ export function expandSchedule(
         },
         date,
         baseline,
+        false,
       ),
     );
   }
