@@ -207,10 +207,10 @@
 	<!-- Work rhythm (profile-driven; weekend is whatever you say it is) -->
 	<div class="space-y-3">
 		<Label>When do you work?</Label>
-		<Form.Description>
+		<p class="text-sm text-muted-foreground">
 			Pick your work days and hours — there's no assumed Mon–Fri or 9–5. Leave days empty if you
 			don't have set work time.
-		</Form.Description>
+		</p>
 		<div class="flex flex-wrap gap-1.5">
 			{#each WEEKDAYS as d (d.v)}
 				<button
