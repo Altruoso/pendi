@@ -4,6 +4,8 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Switch } from '@pendi/ui/switch';
+	import { Label } from '@pendi/ui/label';
 	import { getSettingsCtx } from '$lib/components/settings/context';
 
 	const ctx = getSettingsCtx();
@@ -21,18 +23,21 @@
 		{
 			name: 'essentials.breakfast' as const,
 			key: 'breakfast' as const,
+			skipKey: 'skipBreakfast' as const,
 			label: 'Breakfast',
 			hint: 'Auto: about an hour after you wake.'
 		},
 		{
 			name: 'essentials.lunch' as const,
 			key: 'lunch' as const,
+			skipKey: 'skipLunch' as const,
 			label: 'Lunch',
 			hint: 'Auto: midday, after the morning settles.'
 		},
 		{
 			name: 'essentials.dinner' as const,
 			key: 'dinner' as const,
+			skipKey: 'skipDinner' as const,
 			label: 'Dinner',
 			hint: 'Auto: ~3 hours before sleep, protecting wind-down.'
 		}
@@ -48,16 +53,36 @@
 <form method="POST" use:enhance class="space-y-6">
 	<div class="grid gap-4 sm:grid-cols-3">
 		{#each MEALS as meal (meal.key)}
-			<Form.Field {form} name={meal.name}>
-				<Form.Control>
-					{#snippet children({ props })}
-						<Form.Label>{meal.label}</Form.Label>
-						<Input {...props} type="time" bind:value={$formData.essentials[meal.key]} />
-					{/snippet}
-				</Form.Control>
-				<Form.Description>{meal.hint}</Form.Description>
-				<Form.FieldErrors />
-			</Form.Field>
+			{@const skipped = $formData.essentials[meal.skipKey] === true}
+			<div class="space-y-2.5">
+				<Form.Field {form} name={meal.name}>
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class={skipped ? 'text-muted-foreground' : ''}>{meal.label}</Form.Label>
+							<Input
+								{...props}
+								type="time"
+								disabled={skipped}
+								bind:value={$formData.essentials[meal.key]}
+							/>
+						{/snippet}
+					</Form.Control>
+					<Form.Description>
+						{skipped ? 'Not scheduled — the time stays free.' : meal.hint}
+					</Form.Description>
+					<Form.FieldErrors />
+				</Form.Field>
+				<div class="flex items-center gap-2">
+					<Switch
+						id="skip-{meal.key}"
+						checked={skipped}
+						onCheckedChange={(v) => ($formData.essentials[meal.skipKey] = v)}
+					/>
+					<Label for="skip-{meal.key}" class="text-xs text-muted-foreground">
+						I skip this meal
+					</Label>
+				</div>
+			</div>
 		{/each}
 	</div>
 	<Form.Button disabled={$submitting} class="w-full sm:w-auto">

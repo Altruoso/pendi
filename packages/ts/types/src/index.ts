@@ -228,6 +228,10 @@ export const Essentials = z.object({
   breakfast: OptionalClockTime,
   lunch: OptionalClockTime,
   dinner: OptionalClockTime,
+  /** Some people don't eat all three — a skipped meal is never scheduled. */
+  skipBreakfast: z.boolean().optional(),
+  skipLunch: z.boolean().optional(),
+  skipDinner: z.boolean().optional(),
 });
 export type Essentials = z.infer<typeof Essentials>;
 

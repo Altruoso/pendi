@@ -60,6 +60,21 @@ describe("essentials", () => {
     expect(at("dinner")).toBe("20:30");
   });
 
+  it("skipped meals are never scheduled, and lunch skip stops the workday split", () => {
+    const pe: OnboardingProfile = {
+      ...profile, // includes the 09:00–17:00 work commitment
+      essentials: { skipBreakfast: true, skipLunch: true },
+    };
+    const sched = buildBaseSchedule(pe);
+    expect(sched.find((b) => b.uid === "breakfast")).toBeUndefined();
+    expect(sched.find((b) => b.uid === "lunch")).toBeUndefined();
+    expect(sched.find((b) => b.uid === "dinner")).toBeDefined();
+    // Without lunch the commitment stays whole instead of splitting around it.
+    const work = sched.filter((b) => b.uid.startsWith("commit-"));
+    expect(work).toHaveLength(1);
+    expect(work[0].durationMin).toBe(8 * 60);
+  });
+
   it("an essentials typo is clamped into the waking day", () => {
     const pe: OnboardingProfile = {
       ...profile,

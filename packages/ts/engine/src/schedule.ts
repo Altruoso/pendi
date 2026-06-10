@@ -155,6 +155,11 @@ export function buildBaseSchedule(
   // User-set essentials (Settings → Essentials) override the derived meal
   // anchors; clamp into the waking day so a typo can't strand a meal at 3am.
   const essentials = profile.essentials ?? {};
+  const skip = {
+    breakfast: essentials.skipBreakfast === true,
+    lunch: essentials.skipLunch === true,
+    dinner: essentials.skipDinner === true,
+  };
   const mealAt = (
     pref: string | undefined,
     fallback: number,
@@ -190,6 +195,7 @@ export function buildBaseSchedule(
   // Breakfast (daily) — eating within ~2 h of waking supports circadian
   // alignment (St-Onge et al. 2017, AHA statement).
   const breakfastS = mealAt(essentials.breakfast, wake + 60, 30);
+  if (!skip.breakfast) {
   blocks.push({
     uid: "breakfast",
     title: "Breakfast",
@@ -204,13 +210,16 @@ export function buildBaseSchedule(
       "A real breakfast within a couple of hours of waking — it sets the day's metabolic clock.",
   });
   markBusy(ORDER, breakfastS, breakfastS + 30);
+  }
 
-  // Lunch (daily, midday).
+  // Lunch (daily, midday). lunchMin is computed even when lunch is skipped —
+  // the dinner fallback and the post-lunch-dip penalty anchor to nominal midday.
   const lunchMin = mealAt(
     essentials.lunch,
     Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30)),
     45,
   );
+  if (!skip.lunch) {
   blocks.push({
     uid: "lunch",
     title: "Lunch",
@@ -225,6 +234,7 @@ export function buildBaseSchedule(
       "A proper lunch, away from screens — it pays off this afternoon.",
   });
   markBusy(ORDER, lunchMin, lunchMin + 45);
+  }
 
   // Dinner (daily) — finishing ≥2–3 h before bed protects sleep and metabolic
   // health (St-Onge 2017; Gu et al. 2020 on late dinners).
@@ -233,6 +243,7 @@ export function buildBaseSchedule(
     Math.min(Math.max(lunchMin + 45 + 120, sleep - 180), sleep - 105),
     45,
   );
+  if (!skip.dinner) {
   blocks.push({
     uid: "dinner",
     title: "Dinner",
@@ -247,8 +258,10 @@ export function buildBaseSchedule(
       "Dinner with daylight between it and bed — your sleep will thank you.",
   });
   markBusy(ORDER, dinnerS, dinnerS + 45);
+  }
 
-  // Commitments (work / school / class …) — split around lunch when they span it.
+  // Commitments (work / school / class …) — split around lunch when they span
+  // it (no lunch, no split).
   profile.commitments.forEach((c, i) => {
     if (!c.days.length) return;
     const cs = parseClock(c.start);
@@ -256,7 +269,7 @@ export function buildBaseSchedule(
     if (ce <= cs) ce += 1440;
     const baseUid = `commit-${slug(c.label || c.type)}-${i}`;
     const segs: Interval[] =
-      cs < lunchMin && lunchMin + 45 < ce
+      !skip.lunch && cs < lunchMin && lunchMin + 45 < ce
         ? [
             [cs, lunchMin],
             [lunchMin + 45, ce],

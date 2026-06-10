@@ -31,11 +31,13 @@
 			title: 'Essentials',
 			desc: () => {
 				const e = ctx.profile.essentials ?? {};
-				const set = [e.breakfast && 'breakfast', e.lunch && 'lunch', e.dinner && 'dinner'].filter(
-					Boolean
-				);
-				return set.length
-					? `Your times for ${set.join(', ')}.`
+				const bits = [
+					e.skipBreakfast ? 'no breakfast' : e.breakfast && `breakfast ${e.breakfast}`,
+					e.skipLunch ? 'no lunch' : e.lunch && `lunch ${e.lunch}`,
+					e.skipDinner ? 'no dinner' : e.dinner && `dinner ${e.dinner}`
+				].filter(Boolean);
+				return bits.length
+					? `${bits.join(' · ')}.`
 					: 'Breakfast, lunch & dinner times Pendi plans around.';
 			}
 		},
