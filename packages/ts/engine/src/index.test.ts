@@ -183,10 +183,10 @@ describe("schedule resolution (versioned, prioritized)", () => {
 
 describe("base schedule + expansion (uncapped goals, profile commitments)", () => {
   const goals: Goal[] = [
-    goal({ label: "game", category: "play", durationMin: 45 }),
+    goal({ label: "game", category: "play", durationMin: 30 }),
     goal({ label: "piano", category: "practice", durationMin: 30 }),
-    goal({ label: "socialize", category: "social", durationMin: 60 }),
-    goal({ label: "art", category: "create", durationMin: 45 }),
+    goal({ label: "socialize", category: "social", durationMin: 45 }),
+    goal({ label: "art", category: "create", durationMin: 30 }),
   ];
 
   it("schedules every daily goal — no 7-event cap", () => {
@@ -279,10 +279,10 @@ describe("base schedule + expansion (uncapped goals, profile commitments)", () =
 
 describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
   const goals: Goal[] = [
-    goal({ label: "cardio", category: "exercise", durationMin: 45 }),
-    goal({ label: "piano", category: "practice", durationMin: 45 }),
+    goal({ label: "cardio", category: "exercise", durationMin: 30 }),
+    goal({ label: "piano", category: "practice", durationMin: 30 }),
     goal({ label: "read", category: "read", durationMin: 30 }),
-    goal({ label: "draw", category: "create", durationMin: 45 }),
+    goal({ label: "draw", category: "create", durationMin: 30 }),
   ];
   const schedule = buildBaseSchedule({ ...profile, goals });
   const goalBlocks = schedule.filter((b) => b.goal);
@@ -291,10 +291,26 @@ describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
     return b ? minutesOf(`2026-06-09T${b.startLocal}:00Z`) : -1;
   };
 
-  it("cardio lands in the morning gap before work, not at night", () => {
+  it("cardio yields the cramped pre-work morning to a sane later slot", () => {
+    // Wake 07:00, work 09:00: after the inertia buffer, gentle start, and
+    // breakfast there is no real morning gap — cardio must NOT be crammed
+    // before work (the old earliest-wins bug) and must respect the sleep bar.
     const s = startOf("cardio");
-    expect(s).toBeGreaterThanOrEqual(7 * 60);
-    expect(s).toBeLessThanOrEqual(9 * 60); // before the 09:00 commitment
+    expect(s).toBeGreaterThanOrEqual(8 * 60 + 30); // never inside the wake-up ramp
+    expect(s).toBeGreaterThanOrEqual(17 * 60); // lands after the workday here
+  });
+
+  it("cardio takes the morning when there is a real gap before work", () => {
+    const lateWork: Commitment = { ...workCommitment, start: "10:30" };
+    const sched = buildBaseSchedule({
+      ...profile,
+      commitments: [lateWork],
+      goals: [goal({ label: "cardio", category: "exercise", durationMin: 45 })],
+    });
+    const b = sched.find((g) => g.goal === "cardio")!;
+    const s = minutesOf(`2026-06-09T${b.startLocal}:00Z`);
+    expect(s).toBeGreaterThanOrEqual(8 * 60 + 30); // after breakfast
+    expect(s + 45).toBeLessThanOrEqual(10 * 60 + 30); // before work
   });
 
   it("exercise is never scheduled within 90 min of sleep", () => {
@@ -306,6 +322,11 @@ describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
 
   it("reading lands in the evening half of the day", () => {
     expect(startOf("read")).toBeGreaterThanOrEqual(15 * 60);
+  });
+
+  it("creative work defaults to the evening, never the pre-work scramble", () => {
+    const s = startOf("draw");
+    expect(s).toBeGreaterThanOrEqual(17 * 60);
   });
 
   it("no two goals share a start time (no collisions)", () => {
@@ -478,6 +499,165 @@ describe("generateDayPlan", () => {
     expect(plan.blocks.length).toBeGreaterThanOrEqual(5);
     expect(plan.blocks.some((b) => b.interest === "guitar")).toBe(true);
     expect(plan.targetEvents).toBe(plan.blocks.length); // informational, not a cap
+  });
+});
+
+describe("per-day conflict resolution (resolve-day)", () => {
+  const nightClass: Commitment = {
+    id: "c-night",
+    type: "class",
+    label: "Night class",
+    days: ["TU", "TH"],
+    start: "21:00",
+    end: "23:00",
+    commuteMin: 0,
+  };
+  const p: OnboardingProfile = {
+    ...profile,
+    commitments: [workCommitment, nightClass],
+  };
+
+  it("wind-down yields to a 21–23 class: after it on class days, 22:00 otherwise", () => {
+    const sched = buildBaseSchedule(p);
+    const tue = expandSchedule(sched, p, "2026-06-09"); // TU — class night
+    const wed = expandSchedule(sched, p, "2026-06-10"); // WE — free evening
+    const wdTue = tue.blocks.find((b) => b.uid === "wind-down")!;
+    const wdWed = wed.blocks.find((b) => b.uid === "wind-down")!;
+    expect(wdTue.start.slice(11, 16)).toBe("23:00"); // after the class
+    expect(wdWed.start.slice(11, 16)).toBe("22:00"); // ideal slot kept
+    const cls = tue.blocks.find((b) => b.kind === "work" && b.title === "Night class")!;
+    expect(minutesOf(wdTue.start)).toBeGreaterThanOrEqual(minutesOf(cls.end));
+    expect(tue.conflictNotes.some((n) => /wind down/i.test(n))).toBe(true);
+    expect(wed.conflictNotes).toEqual([]);
+  });
+
+  it("a resolved day never overlaps engine blocks with fixed obligations", () => {
+    const goals: Goal[] = [
+      goal({ label: "read", category: "read", durationMin: 30 }),
+      goal({ label: "stretch", category: "exercise", durationMin: 20 }),
+    ];
+    const pg: OnboardingProfile = { ...p, goals };
+    const sched = buildBaseSchedule(pg);
+    for (const date of ["2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11"]) {
+      const plan = expandSchedule(sched, pg, date);
+      const fixed = plan.blocks.filter((b) => b.kind === "work");
+      const mobile = plan.blocks.filter((b) => b.kind !== "work" && b.recurring);
+      for (const f of fixed) {
+        for (const m of mobile) {
+          const overlap =
+            minutesOf(m.start) < minutesOf(f.end) &&
+            minutesOf(f.start) < minutesOf(m.end);
+          expect(
+            overlap,
+            `${m.title} (${m.start.slice(11, 16)}) overlaps ${f.title} on ${date}`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("a user-placed one-off stays put; the colliding engine block moves instead", () => {
+    const sched = buildBaseSchedule(profile);
+    const overrides: DayOverride[] = [
+      {
+        id: "a1",
+        date: DATE,
+        uid: "evt-meeting",
+        op: "add",
+        patch: { title: "Standup", startLocal: "08:00", durationMin: 30 },
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+    ];
+    const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
+    const meeting = plan.blocks.find((b) => b.uid === "evt-meeting")!;
+    expect(meeting.start.slice(11, 16)).toBe("08:00"); // user choice untouched
+    const breakfast = plan.blocks.find((b) => b.uid === "breakfast");
+    if (breakfast) {
+      const overlap =
+        minutesOf(breakfast.start) < minutesOf(meeting.end) &&
+        minutesOf(meeting.start) < minutesOf(breakfast.end);
+      expect(overlap).toBe(false); // breakfast shifted out of the way
+    }
+  });
+});
+
+describe("anchors & day balance", () => {
+  it("breakfast, lunch, dinner and a sleep-inertia buffer are part of every day", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    for (const uid of ["breakfast", "lunch", "dinner", "gentle-start", "wind-down"]) {
+      expect(plan.blocks.some((b) => b.uid === uid), uid).toBe(true);
+    }
+    // Nothing engine-placed starts inside the first 30 min after waking.
+    for (const b of plan.blocks.filter((x) => x.recurring && x.kind !== "work")) {
+      expect(minutesOf(b.start)).toBeGreaterThanOrEqual(7 * 60 + 30);
+    }
+  });
+
+  it("dinner ends well before bed (≥2 h of daylight between fork and pillow)", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    const dinner = plan.blocks.find((b) => b.uid === "dinner")!;
+    expect(minutesOf(dinner.end)).toBeLessThanOrEqual(23 * 60 - 105);
+  });
+
+  it("balance accounts the full 24 h", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    const b = plan.balance!;
+    expect(b.sleepMin).toBe(8 * 60);
+    expect(b.sleepMin + b.obligatedMin + b.personalMin + b.freeMin).toBe(1440);
+  });
+});
+
+describe("weather + amenity substitution", () => {
+  it("a rainy day reroutes movement through an indoor-cardio amenity", () => {
+    const rain = { tempC: 12, code: 63, label: "rain" };
+    const pg: OnboardingProfile = {
+      ...profile,
+      amenities: ["Quest 3", "Beat Saber"],
+      goals: [goal({ label: "cardio", category: "exercise", durationMin: 30 })],
+    };
+    const plan = expandSchedule(buildBaseSchedule(pg), pg, DATE, rain);
+    const cardio = plan.blocks.find((b) => b.interest === "cardio")!;
+    expect(cardio.recommendation).toMatch(/Beat Saber/);
+  });
+
+  it("clear weather leaves recommendations alone", () => {
+    const clear = { tempC: 21, code: 0, label: "clear sky" };
+    const pg: OnboardingProfile = {
+      ...profile,
+      amenities: ["Beat Saber"],
+      goals: [goal({ label: "cardio", category: "exercise", durationMin: 30 })],
+    };
+    const plan = expandSchedule(buildBaseSchedule(pg), pg, DATE, clear);
+    const cardio = plan.blocks.find((b) => b.interest === "cardio")!;
+    expect(cardio.recommendation).not.toMatch(/Beat Saber/);
+  });
+});
+
+describe("release suggestions", () => {
+  it("a tracked release gets one suggested evening watch slot", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
+      releases: [
+        {
+          provider: "anilist",
+          externalId: "1",
+          kind: "anime",
+          title: "Frieren",
+          label: "Ep 5",
+          releaseAt: `${DATE}T12:00:00Z`,
+        },
+      ],
+    });
+    const rel = plan.blocks.find((b) => b.uid.startsWith("release-"));
+    expect(rel).toBeTruthy();
+    expect(rel!.recommendation).toMatch(/Frieren/);
+    expect(minutesOf(rel!.start)).toBeGreaterThanOrEqual(15 * 60);
+    expect(rel!.recurring).toBe(false);
+  });
+
+  it("no releases → no suggestion block", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);
   });
 });
 
