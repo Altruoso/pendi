@@ -33,6 +33,11 @@ export abstract class BaseRepository<
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
       if (v === null) continue;
+      if (k === 'id' && Array.isArray(v)) {
+        // Legacy composite record ids surface as arrays via meta::id.
+        out[k] = v.map(String).join(':');
+        continue;
+      }
       out[k] = v instanceof RecordId ? String(v.id) : v;
     }
     return out;

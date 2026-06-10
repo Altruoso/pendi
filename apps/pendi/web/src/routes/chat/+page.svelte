@@ -139,7 +139,12 @@
 </script>
 
 <main class="mx-auto flex h-[calc(100dvh-1rem)] max-w-2xl flex-col px-5 pt-8 pb-24">
-	{#if view === 'guest'}
+	{#if view === 'auth'}
+		<!-- Session check in flight — never render a fully blank page. -->
+		<div class="flex flex-1 items-center justify-center">
+			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+		</div>
+	{:else if view === 'guest'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
 			<MessageCircle class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat with Pendi</h1>
@@ -212,7 +217,7 @@
 									{@html render(b.text)}
 								</div>
 							{/if}
-							{#each b.tools as t (t.name + t.summary)}
+							{#each b.tools as t, ti (ti)}
 								<div
 									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
 								>
