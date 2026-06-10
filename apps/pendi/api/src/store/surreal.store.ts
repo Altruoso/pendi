@@ -12,9 +12,11 @@ interface HistoryRow {
 }
 
 /**
- * App-domain persistence on SurrealDB v3 (SDK 2.x): profiles + plan history,
- * keyed by the Better Auth user id. Accounts/sessions are owned by Better Auth
- * (its own tables in the same database). Records use `type::record()` (v3).
+ * App-domain persistence on SurrealDB v3 (SDK 2.x): profiles + plan history.
+ * Profiles are keyed by the user's record id (`profile:⟨userId⟩`, a point
+ * lookup); history rows carry a `user` **record link** to the Better Auth user
+ * record (`user:⟨id⟩`), indexed by `(user, date)`. Accounts/sessions are owned
+ * by Better Auth (its own tables in the same database).
  */
 export class SurrealStore implements Store {
   readonly kind = 'surrealdb';
@@ -27,6 +29,7 @@ export class SurrealStore implements Store {
     await this.db.query(`
       DEFINE TABLE IF NOT EXISTS profile SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS history SCHEMALESS;
+      DEFINE INDEX IF NOT EXISTS history_user_date ON history FIELDS user, date;
     `);
   }
 
@@ -56,22 +59,33 @@ export class SurrealStore implements Store {
   }
 
   async addHistory(userId: string, entries: PlanHistoryEntry[]): Promise<void> {
-    for (const e of entries) {
-      await this.db.query(`CREATE history CONTENT $data;`, {
-        data: {
-          userId,
+    if (entries.length === 0) return;
+    // `user` is a record link to the Better Auth user record (`user:⟨id⟩`), not a
+    // bare string — indexed and joinable. Insert the batch in one query.
+    await this.db.query(
+      `FOR $e IN $entries {
+         CREATE history CONTENT {
+           user: type::record('user', $uid),
+           date: $e.date,
+           interest: $e.interest,
+           activityType: $e.activityType,
+         };
+       };`,
+      {
+        uid: userId,
+        entries: entries.map((e) => ({
           date: e.date,
           interest: e.interest ?? null,
           activityType: e.activityType ?? null,
-        },
-      });
-    }
+        })),
+      },
+    );
   }
 
   async getHistory(userId: string): Promise<PlanHistoryEntry[]> {
     const [rows] = await this.db.query<[HistoryRow[]]>(
       `SELECT date, interest, activityType FROM history
-         WHERE userId = $uid ORDER BY date DESC LIMIT 90;`,
+         WHERE user = type::record('user', $uid) ORDER BY date DESC LIMIT 90;`,
       { uid: userId },
     );
     return (rows ?? []).map((r) => ({

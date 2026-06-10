@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createAdapter } from "better-auth/adapters";
 import type { Where } from "better-auth/types";
-import type { Surreal } from "surrealdb";
+import { RecordId, type Surreal } from "surrealdb";
 
 export interface SurrealAdapterOptions {
   /** Log generated queries (handy while developing). */
@@ -19,37 +19,64 @@ const COMPARE: Record<string, string> = {
   gte: ">=",
 };
 
-/**
- * Map a SurrealDB row back to a plain Better Auth record. We store Better Auth's
- * string id in a `bid` field (so all queries stay plain-string and don't need
- * RecordId conversion); the SurrealDB record `id` is dropped and replaced by it.
- */
-function toPlain(row: Row | null | undefined): Row | null {
-  if (!row) return null;
-  const { bid, id: _id, ...rest } = row as Row & { bid?: string; id?: unknown };
-  return { ...rest, id: bid };
+/** The string id part of a SurrealDB record id (`user:⟨abc⟩` → `"abc"`). */
+function idPart(id: unknown): string {
+  if (id instanceof RecordId) return String(id.id);
+  if (id && typeof id === "object" && "id" in (id as Row))
+    return String((id as Row).id);
+  return String(id);
 }
 
 /**
- * Pre-create the Better Auth tables as schemaless (so the very first read of an
- * empty table doesn't error on SurrealDB v3). Call once after connecting. The
- * default models cover core email/password auth.
+ * Map a SurrealDB row back to a plain Better Auth record. Better Auth's string
+ * id IS the SurrealDB record id (e.g. `user:⟨abc⟩`), so reads are point lookups
+ * and there's no extra id field; we just project the record id back to a string.
+ */
+function toPlain(row: Row | null | undefined): Row | null {
+  if (!row) return null;
+  const { id, ...rest } = row as Row & { id?: unknown };
+  return { ...rest, id: idPart(id) };
+}
+
+/** Indexes for the core Better Auth models — turn field lookups into index hits. */
+const INDEXES: Record<string, string[]> = {
+  user: ["DEFINE INDEX IF NOT EXISTS user_email ON user FIELDS email UNIQUE"],
+  session: [
+    "DEFINE INDEX IF NOT EXISTS session_token ON session FIELDS token UNIQUE",
+    "DEFINE INDEX IF NOT EXISTS session_user ON session FIELDS userId",
+  ],
+  account: [
+    "DEFINE INDEX IF NOT EXISTS account_user ON account FIELDS userId",
+    "DEFINE INDEX IF NOT EXISTS account_lookup ON account FIELDS providerId, accountId",
+  ],
+  verification: [
+    "DEFINE INDEX IF NOT EXISTS verification_identifier ON verification FIELDS identifier",
+  ],
+};
+
+/**
+ * Pre-create the Better Auth tables (schemaless) and their lookup indexes, so
+ * the first read of an empty table doesn't error on SurrealDB v3 and the hot
+ * paths (session-by-token, user-by-email) are index hits rather than scans.
  */
 export async function defineSchema(
   db: Surreal,
   models: string[] = ["user", "session", "account", "verification"],
 ): Promise<void> {
-  const defs = models
-    .filter((m) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(m))
-    .map((m) => `DEFINE TABLE IF NOT EXISTS ${m} SCHEMALESS;`)
-    .join("\n");
-  if (defs) await db.query(defs);
+  const stmts: string[] = [];
+  for (const m of models) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(m)) continue;
+    stmts.push(`DEFINE TABLE IF NOT EXISTS ${m} SCHEMALESS;`);
+    for (const idx of INDEXES[m] ?? []) stmts.push(`${idx};`);
+  }
+  if (stmts.length) await db.query(stmts.join("\n"));
 }
 
 /**
  * A SurrealDB v3 adapter for Better Auth, built on the surrealdb 2.x query API.
- * Schemaless tables; one table per Better Auth model (`user`, `session`,
- * `account`, `verification`, …). Pass a connected `Surreal` instance.
+ * Schemaless tables; one per Better Auth model. The model's string id is stored
+ * as the SurrealDB record id (`type::record(table, id)`), so id lookups are
+ * native point reads. Pass a connected `Surreal` instance.
  */
 export const surrealAdapter = (
   db: Surreal,
@@ -86,15 +113,32 @@ export const surrealAdapter = (
         where?: Where[],
       ): { clause: string; vars: Row } => {
         if (!where || where.length === 0) return { clause: "", vars: {} };
+        const t = getModelName(model);
         const vars: Row = {};
         const parts: string[] = [];
         where.forEach((w, i) => {
-          const field =
-            w.field === "id" ? "bid" : getFieldName({ model, field: w.field });
           const op = w.operator ?? "eq";
           const p = `w${i}`;
           const conn = i === 0 ? "" : ` ${w.connector ?? "AND"} `;
           let cond: string;
+
+          // `id` is the SurrealDB record id — compare against RecordId values.
+          if (w.field === "id") {
+            if (op === "in" || op === "not_in") {
+              const vals = (Array.isArray(w.value) ? w.value : [w.value]).map(
+                (v) => new RecordId(t, v as string),
+              );
+              cond = `id ${op === "not_in" ? "NOT IN" : "IN"} $${p}`;
+              vars[p] = vals;
+            } else {
+              cond = `id ${COMPARE[op] ?? "="} $${p}`;
+              vars[p] = new RecordId(t, w.value as string);
+            }
+            parts.push(conn + cond);
+            return;
+          }
+
+          const field = getFieldName({ model, field: w.field });
           if (op === "in") {
             cond = `${field} IN $${p}`;
             vars[p] = Array.isArray(w.value) ? w.value : [w.value];
@@ -125,10 +169,9 @@ export const surrealAdapter = (
           const content = { ...(data as Row) };
           const id = (content.id as string | undefined) ?? randomUUID();
           delete content.id;
-          content.bid = id;
           const rows = await run(
-            `CREATE type::table($t) CONTENT $content RETURN AFTER;`,
-            { t, content },
+            `CREATE type::record($t, $id) CONTENT $content RETURN AFTER;`,
+            { t, id, content },
           );
           return toPlain(rows[0]) as never;
         },
@@ -150,7 +193,7 @@ export const surrealAdapter = (
           if (sortBy) {
             const f =
               sortBy.field === "id"
-                ? "bid"
+                ? "id"
                 : getFieldName({ model, field: sortBy.field });
             suffix += ` ORDER BY ${f} ${sortBy.direction === "desc" ? "DESC" : "ASC"}`;
           }
