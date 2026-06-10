@@ -5,7 +5,6 @@
 	import type {
 		FeedItem,
 		FeedRecommendation,
-		FeedSubscription,
 		MediaKind,
 		MediaRelease,
 		MediaSearchResult,
@@ -14,6 +13,9 @@
 	import * as Tabs from '@pendi/ui/tabs';
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Select from '@pendi/ui/select';
+	import * as Sheet from '@pendi/ui/sheet';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Switch } from '@pendi/ui/switch';
@@ -26,24 +28,45 @@
 		CheckCheck,
 		Search,
 		CalendarClock,
-		Sparkles
+		Sparkles,
+		ChevronRight,
+		Folder,
+		FolderPlus,
+		Inbox,
+		MoreHorizontal,
+		PanelLeft,
+		RefreshCw
 	} from '@lucide/svelte';
 	import { api } from '$lib/api';
 	import { auth } from '$lib/auth.svelte';
+	import { reader } from '$lib/reader-store.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
 	// ── Articles state ─────────────────────────────────────────────────────────
-	let subs = $state<FeedSubscription[]>([]);
-	let items = $state<FeedItem[]>([]);
+	// Subscriptions/folders/read marks live in the local reader store; the API
+	// only proxies the actual feed fetches. Items are session state.
+	let itemsByFeed = $state<Record<string, FeedItem[]>>({});
+	let failedFeeds = $state<string[]>([]);
+	let refreshing = $state(false);
 	let recommendations = $state<FeedRecommendation[]>([]);
 	let unreadOnly = $state(false);
-	let activeFeed = $state<string | null>(null);
-	let loadingItems = $state(false);
+	let scope = $state<
+		{ kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'feed'; url: string }
+	>({ kind: 'all' });
+	let openFolders = $state<Record<string, boolean>>({});
+	let sidebarOpen = $state(false); // mobile sheet
+	let reading = $state<FeedItem | null>(null);
+
 	let addOpen = $state(false);
 	let addUrl = $state('');
+	let addFolderId = $state<string>('');
 	let adding = $state(false);
-	let reading = $state<FeedItem | null>(null);
+	let folderDialog = $state<{ open: boolean; name: string; editingId: string | null }>({
+		open: false,
+		name: '',
+		editingId: null
+	});
 
 	// ── Watchlist state ────────────────────────────────────────────────────────
 	let tracked = $state<TrackedMedia[]>([]);
@@ -64,27 +87,81 @@
 		{ v: 'book', l: 'Book' }
 	];
 
-	const unreadCount = $derived(items.filter((i) => !i.read).length);
+	// ── Derived reader views ───────────────────────────────────────────────────
 
-	async function loadArticles() {
-		loadingItems = true;
-		try {
-			[subs, items] = await Promise.all([
-				api.getFeedSubscriptions(),
-				api.getFeedItems({
-					unreadOnly,
-					feedId: activeFeed ?? undefined,
-					limit: 100
-				})
-			]);
-			if (!subs.length || !recommendations.length) {
-				recommendations = await api.getFeedRecommendations().catch(() => []);
-			}
-		} catch {
-			toast.error("Couldn't load your reader just now.");
-		} finally {
-			loadingItems = false;
+	const topLevelSubs = $derived(reader.subs.filter((s) => !s.folderId));
+	const subsOfFolder = (folderId: string) => reader.subs.filter((s) => s.folderId === folderId);
+
+	const unreadByFeed = $derived.by(() => {
+		const m: Record<string, number> = {};
+		for (const s of reader.subs) {
+			m[s.url] = (itemsByFeed[s.url] ?? []).filter((i) => !reader.isRead(s.url, i.guid)).length;
 		}
+		return m;
+	});
+	const unreadOfFolder = (folderId: string) =>
+		subsOfFolder(folderId).reduce((n, s) => n + (unreadByFeed[s.url] ?? 0), 0);
+	const unreadTotal = $derived(Object.values(unreadByFeed).reduce((a, b) => a + b, 0));
+
+	const scopedUrls = $derived(
+		scope.kind === 'all'
+			? reader.subs.map((s) => s.url)
+			: scope.kind === 'folder'
+				? subsOfFolder(scope.id).map((s) => s.url)
+				: [scope.url]
+	);
+	const scopeTitle = $derived.by(() => {
+		const s = scope; // narrow once — closures don't keep $state narrowing
+		if (s.kind === 'all') return 'All items';
+		if (s.kind === 'folder') return reader.folders.find((f) => f.id === s.id)?.name ?? 'Folder';
+		return reader.subs.find((x) => x.url === s.url)?.title ?? 'Feed';
+	});
+
+	const scopedItems = $derived(
+		scopedUrls
+			.flatMap((u) => itemsByFeed[u] ?? [])
+			.map((i) => ({ ...i, read: reader.isRead(i.feedId, i.guid) }))
+			.filter((i) => !unreadOnly || !i.read)
+			.sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
+	);
+
+	const dayGroups = $derived.by(() => {
+		const groups: { label: string; items: FeedItem[] }[] = [];
+		for (const item of scopedItems) {
+			const label = dayLabel(item.publishedAt);
+			const last = groups[groups.length - 1];
+			if (last && last.label === label) last.items.push(item);
+			else groups.push({ label, items: [item] });
+		}
+		return groups;
+	});
+
+	// ── Fetching ───────────────────────────────────────────────────────────────
+
+	async function refreshAll() {
+		if (!reader.subs.length || refreshing) return;
+		refreshing = true;
+		failedFeeds = [];
+		const queue = reader.subs.map((s) => s.url);
+		const failed: string[] = [];
+		const worker = async () => {
+			for (let url = queue.shift(); url; url = queue.shift()) {
+				try {
+					const res = await api.fetchFeed(url);
+					itemsByFeed[url] = res.items;
+					reader.updateSubMeta(url, res.feed);
+				} catch {
+					failed.push(url);
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+		failedFeeds = failed;
+		refreshing = false;
+	}
+
+	async function loadRecommendations() {
+		recommendations = await api.getFeedRecommendations().catch(() => []);
 	}
 
 	async function loadWatchlist() {
@@ -95,47 +172,81 @@
 		}
 	}
 
-	async function subscribe(url: string) {
+	// ── Subscriptions / folders ────────────────────────────────────────────────
+
+	async function subscribe(url: string, folderId?: string) {
+		if (reader.isSubscribed(url)) {
+			toast.info('Already subscribed to that feed.');
+			return;
+		}
 		adding = true;
 		try {
-			await api.subscribeFeed(url);
-			toast.success('Subscribed.');
+			const res = await api.fetchFeed(url);
+			reader.subscribe({
+				url,
+				title: res.feed.title,
+				siteUrl: res.feed.siteUrl,
+				imageUrl: res.feed.imageUrl,
+				folderId: folderId || undefined
+			});
+			itemsByFeed[url] = res.items;
+			toast.success(`Subscribed to ${res.feed.title}.`);
 			addUrl = '';
 			addOpen = false;
-			await loadArticles();
 		} catch (err) {
-			toast.error((err as Error).message.replace(/^Pendi API \d+ [^:]*/, 'Subscription failed'));
+			toast.error(
+				(err as Error).message.replace(/^Pendi API \d+ [^:]*:?\s*/, '') || 'Subscription failed.'
+			);
 		} finally {
 			adding = false;
 		}
 	}
 
-	async function unsubscribe(feedId: string) {
-		try {
-			await api.unsubscribeFeed(feedId);
-			if (activeFeed === feedId) activeFeed = null;
-			await loadArticles();
-		} catch {
-			toast.error("Couldn't unsubscribe.");
-		}
+	function unsubscribe(url: string) {
+		const title = reader.subs.find((s) => s.url === url)?.title ?? 'feed';
+		reader.unsubscribe(url);
+		delete itemsByFeed[url];
+		if (scope.kind === 'feed' && scope.url === url) scope = { kind: 'all' };
+		toast.success(`Unsubscribed from ${title}.`);
 	}
+
+	function saveFolder() {
+		const name = folderDialog.name.trim();
+		if (!name) return;
+		if (folderDialog.editingId) {
+			reader.renameFolder(folderDialog.editingId, name);
+		} else {
+			const folder = reader.addFolder(name);
+			openFolders[folder.id] = true;
+		}
+		folderDialog = { open: false, name: '', editingId: null };
+	}
+
+	function removeFolder(id: string) {
+		if (scope.kind === 'folder' && scope.id === id) scope = { kind: 'all' };
+		reader.removeFolder(id);
+	}
+
+	// ── Reading ────────────────────────────────────────────────────────────────
 
 	function openItem(item: FeedItem) {
 		reading = item;
-		if (!item.read) {
-			items = items.map((i) => (i.guid === item.guid ? { ...i, read: true } : i));
-			void api.markFeedItemsRead([item.guid]).catch(() => {});
+		reader.markRead(item.feedId, [item.guid]);
+	}
+
+	function markScopeRead() {
+		for (const url of scopedUrls) {
+			const guids = (itemsByFeed[url] ?? []).map((i) => i.guid);
+			reader.markRead(url, guids);
 		}
 	}
 
-	async function markAllRead() {
-		items = items.map((i) => ({ ...i, read: true }));
-		try {
-			await api.markFeedItemsRead('all');
-		} catch {
-			toast.error("Couldn't mark everything read.");
-		}
+	function selectScope(next: typeof scope) {
+		scope = next;
+		sidebarOpen = false;
 	}
+
+	// ── Watchlist (server-side tracked media, unchanged) ───────────────────────
 
 	function onMediaQuery() {
 		clearTimeout(debounceTimer);
@@ -186,20 +297,38 @@
 		}
 	}
 
+	// ── Helpers ────────────────────────────────────────────────────────────────
+
 	const stripHtml = (html: string): string => {
 		const div = document.createElement('div');
 		div.innerHTML = html;
 		return (div.textContent ?? '').trim();
 	};
-	const clean = (html: string): string => DOMPurify.sanitize(html);
+	// Server-side sanitizer already restricts iframe hosts to known players;
+	// client pass re-checks everything else but must let those media tags through.
+	const clean = (html: string): string =>
+		DOMPurify.sanitize(html, {
+			ADD_TAGS: ['iframe', 'video', 'audio', 'source'],
+			ADD_ATTR: ['allowfullscreen', 'frameborder', 'allow', 'controls', 'poster', 'preload']
+		});
 	const timeAgo = (iso?: string): string => {
 		if (!iso) return '';
 		const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-		if (mins < 60) return `${mins}m ago`;
+		if (mins < 60) return `${mins}m`;
 		const h = Math.round(mins / 60);
-		if (h < 24) return `${h}h ago`;
-		const d = Math.round(h / 24);
-		return d === 1 ? 'yesterday' : `${d}d ago`;
+		if (h < 24) return `${h}h`;
+		return `${Math.round(h / 24)}d`;
+	};
+	const dayLabel = (iso?: string): string => {
+		if (!iso) return 'Earlier';
+		const d = new Date(iso);
+		const today = new Date();
+		const yesterday = new Date(today);
+		yesterday.setDate(today.getDate() - 1);
+		const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+		if (same(d, today)) return 'Today';
+		if (same(d, yesterday)) return 'Yesterday';
+		return d.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	};
 	const releaseDay = (iso: string): string => {
 		const today = new Date().toISOString().slice(0, 10);
@@ -208,6 +337,8 @@
 		const dt = new Date(d + 'T00:00:00');
 		return dt.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
 	};
+	const hideBrokenImg = (e: Event) =>
+		((e.currentTarget as HTMLImageElement).style.display = 'none');
 
 	onMount(async () => {
 		await auth.restore();
@@ -216,11 +347,170 @@
 			return;
 		}
 		view = 'ready';
-		await Promise.all([loadArticles(), loadWatchlist()]);
+		await Promise.all([
+			refreshAll(),
+			loadWatchlist(),
+			reader.subs.length ? Promise.resolve() : loadRecommendations()
+		]);
 	});
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
+{#snippet feedRow(sub: (typeof reader.subs)[number], indent: boolean)}
+	<div
+		class={`group flex items-center gap-2 rounded-lg py-1.5 pr-1 transition-colors hover:bg-muted ${indent ? 'pl-7' : 'pl-2'} ${scope.kind === 'feed' && scope.url === sub.url ? 'bg-primary/10 text-primary' : ''}`}
+	>
+		<button
+			type="button"
+			class="flex min-w-0 flex-1 items-center gap-2 text-left"
+			onclick={() => selectScope({ kind: 'feed', url: sub.url })}
+		>
+			{#if sub.imageUrl}
+				<img
+					src={sub.imageUrl}
+					alt=""
+					class="size-4 shrink-0 rounded-sm object-cover"
+					loading="lazy"
+					onerror={hideBrokenImg}
+				/>
+			{:else}
+				<Rss class="size-3.5 shrink-0 text-muted-foreground" />
+			{/if}
+			<span class="truncate text-sm">{sub.title}</span>
+		</button>
+		{#if unreadByFeed[sub.url]}
+			<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+				>{unreadByFeed[sub.url]}</span
+			>
+		{/if}
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger
+				class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
+				aria-label="Feed options for {sub.title}"
+			>
+				<MoreHorizontal class="size-3.5" />
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="start" class="w-44">
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger>Move to folder</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubContent>
+						<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, undefined)}>
+							No folder
+						</DropdownMenu.Item>
+						{#each reader.folders as folder (folder.id)}
+							<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, folder.id)}>
+								{folder.name}
+							</DropdownMenu.Item>
+						{/each}
+					</DropdownMenu.SubContent>
+				</DropdownMenu.Sub>
+				{#if sub.siteUrl}
+					<DropdownMenu.Item onclick={() => window.open(sub.siteUrl, '_blank')}>
+						Open website
+					</DropdownMenu.Item>
+				{/if}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item variant="destructive" onclick={() => unsubscribe(sub.url)}>
+					Unsubscribe
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</div>
+{/snippet}
+
+{#snippet sidebar()}
+	<nav class="flex h-full flex-col">
+		<div class="flex-1 space-y-0.5 overflow-y-auto">
+			<button
+				type="button"
+				class={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${scope.kind === 'all' ? 'bg-primary/10 text-primary' : ''}`}
+				onclick={() => selectScope({ kind: 'all' })}
+			>
+				<Inbox class="size-4 shrink-0" />
+				<span class="flex-1 text-sm font-medium">All items</span>
+				{#if unreadTotal}
+					<span class="text-xs tabular-nums text-muted-foreground">{unreadTotal}</span>
+				{/if}
+			</button>
+
+			{#each reader.folders as folder (folder.id)}
+				<Collapsible.Root open={openFolders[folder.id] ?? true}>
+					<div
+						class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''}`}
+					>
+						<Collapsible.Trigger
+							class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+							aria-label="Toggle {folder.name}"
+							onclick={() => (openFolders[folder.id] = !(openFolders[folder.id] ?? true))}
+						>
+							<ChevronRight
+								class={`size-3.5 transition-transform ${(openFolders[folder.id] ?? true) ? 'rotate-90' : ''}`}
+							/>
+						</Collapsible.Trigger>
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-2 text-left"
+							onclick={() => selectScope({ kind: 'folder', id: folder.id })}
+						>
+							<Folder class="size-4 shrink-0 text-muted-foreground" />
+							<span class="truncate text-sm font-medium">{folder.name}</span>
+						</button>
+						{#if unreadOfFolder(folder.id)}
+							<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+								>{unreadOfFolder(folder.id)}</span
+							>
+						{/if}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger
+								class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
+								aria-label="Folder options for {folder.name}"
+							>
+								<MoreHorizontal class="size-3.5" />
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="start" class="w-44">
+								<DropdownMenu.Item
+									onclick={() =>
+										(folderDialog = { open: true, name: folder.name, editingId: folder.id })}
+								>
+									Rename
+								</DropdownMenu.Item>
+								<DropdownMenu.Item variant="destructive" onclick={() => removeFolder(folder.id)}>
+									Remove folder
+								</DropdownMenu.Item>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
+					</div>
+					<Collapsible.Content>
+						{#each subsOfFolder(folder.id) as sub (sub.url)}
+							{@render feedRow(sub, true)}
+						{:else}
+							<p class="py-1 pl-7 text-xs text-muted-foreground">No feeds yet</p>
+						{/each}
+					</Collapsible.Content>
+				</Collapsible.Root>
+			{/each}
+
+			{#each topLevelSubs as sub (sub.url)}
+				{@render feedRow(sub, false)}
+			{/each}
+		</div>
+
+		<div class="flex shrink-0 gap-1 border-t pt-2">
+			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
+				<Plus class="size-3.5" /> Feed
+			</Button>
+			<Button
+				variant="ghost"
+				size="sm"
+				class="flex-1 gap-1.5"
+				onclick={() => (folderDialog = { open: true, name: '', editingId: null })}
+			>
+				<FolderPlus class="size-3.5" /> Folder
+			</Button>
+		</div>
+	</nav>
+{/snippet}
+
+<main class="mx-auto max-w-5xl px-5 py-10 pb-28">
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<Rss class="size-8 text-muted-foreground" />
@@ -234,130 +524,158 @@
 		<header class="mb-6 space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
 			<p class="text-sm text-muted-foreground">
-				The things you follow, without opening five other apps.
+				The things you follow, without opening five other apps. Feeds stay on this device.
 			</p>
 		</header>
 
 		<Tabs.Root value="articles" class="w-full">
-			<Tabs.List class="grid w-full grid-cols-2">
+			<Tabs.List class="grid w-full max-w-md grid-cols-2">
 				<Tabs.Trigger value="articles">
-					Articles{#if unreadCount}&nbsp;<span class="text-xs text-muted-foreground"
-							>({unreadCount})</span
+					Articles{#if unreadTotal}&nbsp;<span class="text-xs text-muted-foreground"
+							>({unreadTotal})</span
 						>{/if}
 				</Tabs.Trigger>
 				<Tabs.Trigger value="watchlist">Watchlist</Tabs.Trigger>
 			</Tabs.List>
 
 			<!-- ── Articles ─────────────────────────────────────────────────────── -->
-			<Tabs.Content value="articles" class="space-y-4 pt-4">
-				{#if subs.length}
-					<div class="flex items-center gap-2 overflow-x-auto pb-1">
-						<button
-							type="button"
-							class={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${activeFeed === null ? 'border-primary/40 bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-							onclick={() => {
-								activeFeed = null;
-								void loadArticles();
-							}}
-						>
-							All
-						</button>
-						{#each subs as s (s.feed.id)}
-							<span
-								class={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${activeFeed === s.feed.id ? 'border-primary/40 bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-							>
-								<button
-									type="button"
-									onclick={() => {
-										activeFeed = s.feed.id;
-										void loadArticles();
-									}}
+			<Tabs.Content value="articles" class="pt-4">
+				{#if reader.subs.length}
+					<div class="flex gap-6">
+						<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
+						<aside class="hidden w-60 shrink-0 md:block">
+							{@render sidebar()}
+						</aside>
+
+						<section class="min-w-0 flex-1 space-y-4">
+							<div class="flex items-center justify-between gap-2">
+								<div class="flex min-w-0 items-center gap-2">
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8 md:hidden"
+										aria-label="Feeds and folders"
+										onclick={() => (sidebarOpen = true)}
+									>
+										<PanelLeft class="size-4" />
+									</Button>
+									<h2 class="truncate font-medium">{scopeTitle}</h2>
+								</div>
+								<div class="flex shrink-0 items-center gap-2">
+									<div class="mr-1 flex items-center gap-1.5">
+										<Switch id="unread-only" bind:checked={unreadOnly} />
+										<Label for="unread-only" class="text-xs text-muted-foreground">Unread</Label>
+									</div>
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8"
+										aria-label="Refresh feeds"
+										disabled={refreshing}
+										onclick={refreshAll}
+									>
+										<RefreshCw class={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8"
+										aria-label="Mark all read"
+										title="Mark all read"
+										onclick={markScopeRead}
+									>
+										<CheckCheck class="size-4" />
+									</Button>
+								</div>
+							</div>
+
+							{#if failedFeeds.length}
+								<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+									Couldn't refresh {failedFeeds.length === 1
+										? (reader.subs.find((s) => s.url === failedFeeds[0])?.title ?? 'one feed')
+										: `${failedFeeds.length} feeds`} just now.
+								</p>
+							{/if}
+
+							{#if refreshing && !scopedItems.length}
+								<div class="space-y-2.5">
+									{#each Array(5) as _, i (i)}
+										<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
+									{/each}
+								</div>
+							{:else if dayGroups.length}
+								{#each dayGroups as group (group.label)}
+									<div class="space-y-2">
+										<p
+											class="sticky top-0 z-10 bg-background/95 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
+										>
+											{group.label}
+										</p>
+										<ul class="space-y-2">
+											{#each group.items as item (item.feedId + item.guid)}
+												<li>
+													<button
+														type="button"
+														class="flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+														onclick={() => openItem(item)}
+													>
+														<div class="min-w-0 flex-1">
+															<div class="flex items-center gap-2 text-xs text-muted-foreground">
+																{#if !item.read}
+																	<span class="size-1.5 shrink-0 rounded-full bg-primary"></span>
+																{/if}
+																<span class="truncate">{item.feedTitle}</span>
+																{#if item.publishedAt}
+																	<span class="shrink-0">· {timeAgo(item.publishedAt)}</span>
+																{/if}
+															</div>
+															<h3
+																class={`mt-1 line-clamp-2 text-sm ${item.read ? 'font-normal text-muted-foreground' : 'font-medium'}`}
+															>
+																{item.title}
+															</h3>
+															{#if item.summary}
+																<p
+																	class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground"
+																>
+																	{stripHtml(item.summary)}
+																</p>
+															{/if}
+														</div>
+														{#if item.imageUrl}
+															<!-- NNW-style right-aligned preview thumbnail -->
+															<img
+																src={item.imageUrl}
+																alt=""
+																class="h-16 w-16 shrink-0 rounded-lg object-cover"
+																loading="lazy"
+																onerror={hideBrokenImg}
+															/>
+														{/if}
+													</button>
+												</li>
+											{/each}
+										</ul>
+									</div>
+								{/each}
+							{:else}
+								<p
+									class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
 								>
-									{s.feed.title}
-								</button>
-								{#if activeFeed === s.feed.id}
-									<button
-										type="button"
-										aria-label="Unsubscribe from {s.feed.title}"
-										title="Unsubscribe"
-										onclick={() => unsubscribe(s.feed.id)}
-									>
-										<X class="size-3" />
-									</button>
-								{/if}
-							</span>
-						{/each}
+									{unreadOnly ? "You're all caught up." : 'Nothing here yet — hit refresh.'}
+								</p>
+							{/if}
+						</section>
 					</div>
-
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex items-center gap-2">
-							<Switch
-								id="unread-only"
-								checked={unreadOnly}
-								onCheckedChange={(v) => {
-									unreadOnly = v;
-									void loadArticles();
-								}}
-							/>
-							<Label for="unread-only" class="text-xs text-muted-foreground">Unread only</Label>
-						</div>
-						<div class="flex gap-2">
-							<Button variant="ghost" size="sm" class="gap-1.5" onclick={markAllRead}>
-								<CheckCheck class="size-3.5" /> Mark all read
-							</Button>
-							<Button variant="outline" size="sm" class="gap-1.5" onclick={() => (addOpen = true)}>
-								<Plus class="size-3.5" /> Add feed
-							</Button>
-						</div>
-					</div>
-
-					{#if loadingItems}
-						<div class="space-y-2.5">
-							{#each Array(4) as _, i (i)}
-								<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
-							{/each}
-						</div>
-					{:else if items.length}
-						<ul class="space-y-2.5">
-							{#each items as item (item.feedId + item.guid)}
-								<li>
-									<button
-										type="button"
-										class="w-full rounded-xl border p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-										onclick={() => openItem(item)}
-									>
-										<div class="flex items-center gap-2 text-xs text-muted-foreground">
-											{#if !item.read}
-												<span class="size-1.5 shrink-0 rounded-full bg-primary"></span>
-											{/if}
-											<span class="truncate">{item.feedTitle}</span>
-											{#if item.publishedAt}
-												<span class="ml-auto shrink-0">{timeAgo(item.publishedAt)}</span>
-											{/if}
-										</div>
-										<h3 class="mt-1 line-clamp-2 text-sm font-medium">{item.title}</h3>
-										{#if item.summary}
-											<p class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
-												{stripHtml(item.summary)}
-											</p>
-										{/if}
-									</button>
-								</li>
-							{/each}
-						</ul>
-					{:else}
-						<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-							{unreadOnly ? "You're all caught up." : 'Nothing here yet — feeds update every half hour.'}
-						</p>
-					{/if}
 				{:else}
 					<!-- Empty state: recommended feeds from your interests. -->
-					<div class="space-y-4 rounded-xl border border-dashed p-6">
+					<div class="mx-auto max-w-2xl space-y-4 rounded-xl border border-dashed p-6">
 						<div class="text-center">
 							<Sparkles class="mx-auto size-6 text-muted-foreground" />
 							<p class="mt-2 font-medium">Build your reader</p>
 							<p class="mt-1 text-sm text-muted-foreground">
-								Based on your goals and hobbies, you might like these:
+								Based on your goals and hobbies, you might like these. Subscriptions live on this
+								device — nothing is stored on the server.
 							</p>
 						</div>
 						<div class="grid gap-2 sm:grid-cols-2">
@@ -388,7 +706,7 @@
 			</Tabs.Content>
 
 			<!-- ── Watchlist ────────────────────────────────────────────────────── -->
-			<Tabs.Content value="watchlist" class="space-y-4 pt-4">
+			<Tabs.Content value="watchlist" class="mx-auto max-w-2xl space-y-4 pt-4">
 				<div class="flex gap-2">
 					<Select.Root type="single" bind:value={mediaKind}>
 						<Select.Trigger class="w-32 shrink-0">
@@ -431,7 +749,9 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted">
+									<span
+										class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted"
+									>
 										<Search class="size-4" />
 									</span>
 								{/if}
@@ -465,7 +785,9 @@
 											loading="lazy"
 										/>
 									{:else}
-										<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<span
+											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+										>
 											<CalendarClock class="size-4" />
 										</span>
 									{/if}
@@ -498,7 +820,9 @@
 											loading="lazy"
 										/>
 									{:else}
-										<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<span
+											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+										>
 											<CalendarClock class="size-4" />
 										</span>
 									{/if}
@@ -530,6 +854,13 @@
 	{/if}
 </main>
 
+<!-- Mobile sidebar -->
+<Sheet.Root bind:open={sidebarOpen}>
+	<Sheet.Content side="left" class="w-72 p-4 pt-10">
+		{@render sidebar()}
+	</Sheet.Content>
+</Sheet.Root>
+
 <!-- Add-feed dialog -->
 <Dialog.Root bind:open={addOpen}>
 	<Dialog.Content class="sm:max-w-md">
@@ -544,17 +875,30 @@
 			class="space-y-3"
 			onsubmit={(e) => {
 				e.preventDefault();
-				if (addUrl.trim()) void subscribe(addUrl.trim());
+				if (addUrl.trim()) void subscribe(addUrl.trim(), addFolderId || undefined);
 			}}
 		>
 			<Input bind:value={addUrl} placeholder="https://example.com/feed.xml" type="url" required />
-			{#if recommendations.length && subs.length}
+			{#if reader.folders.length}
+				<Select.Root type="single" bind:value={addFolderId}>
+					<Select.Trigger class="w-full">
+						{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="" label="No folder" />
+						{#each reader.folders as folder (folder.id)}
+							<Select.Item value={folder.id} label={folder.name} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+			{/if}
+			{#if recommendations.length && reader.subs.length}
 				<div class="max-h-44 space-y-1.5 overflow-y-auto">
-					{#each recommendations.slice(0, 6) as r (r.id)}
+					{#each recommendations.filter((r) => !reader.isSubscribed(r.url)).slice(0, 6) as r (r.id)}
 						<button
 							type="button"
 							class="flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
-							onclick={() => subscribe(r.url)}
+							onclick={() => subscribe(r.url, addFolderId || undefined)}
 						>
 							<Rss class="size-3.5 shrink-0 text-muted-foreground" />
 							<span class="truncate">{r.title}</span>
@@ -570,6 +914,38 @@
 	</Dialog.Content>
 </Dialog.Root>
 
+<!-- New/rename folder dialog -->
+<Dialog.Root
+	open={folderDialog.open}
+	onOpenChange={(v) => (folderDialog = { ...folderDialog, open: v })}
+>
+	<Dialog.Content class="sm:max-w-sm">
+		<Dialog.Header>
+			<Dialog.Title>{folderDialog.editingId ? 'Rename folder' : 'New folder'}</Dialog.Title>
+			<Dialog.Description>Group feeds the way you think about them.</Dialog.Description>
+		</Dialog.Header>
+		<form
+			class="space-y-3"
+			onsubmit={(e) => {
+				e.preventDefault();
+				saveFolder();
+			}}
+		>
+			<Input bind:value={folderDialog.name} placeholder="Tech, Fiction, News…" required />
+			<div class="flex justify-end gap-2">
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => (folderDialog = { open: false, name: '', editingId: null })}
+				>
+					Cancel
+				</Button>
+				<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
+			</div>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
 <!-- Article view -->
 <Dialog.Root open={reading !== null} onOpenChange={(v) => !v && (reading = null)}>
 	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
@@ -577,10 +953,22 @@
 			<Dialog.Header>
 				<Dialog.Title class="pr-6 leading-snug">{reading.title}</Dialog.Title>
 				<Dialog.Description>
-					{reading.feedTitle}{reading.publishedAt ? ` · ${timeAgo(reading.publishedAt)}` : ''}
+					{reading.feedTitle}{reading.publishedAt ? ` · ${timeAgo(reading.publishedAt)} ago` : ''}
 				</Dialog.Description>
 			</Dialog.Header>
-			<article class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_img]:rounded-lg">
+			{#if reading.videoUrl}
+				<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
+				{#if reading.videoType?.startsWith('audio/')}
+					<audio controls preload="metadata" src={reading.videoUrl} class="w-full"></audio>
+				{:else}
+					<!-- svelte-ignore a11y_media_has_caption — feeds don't ship captions -->
+					<video controls preload="metadata" src={reading.videoUrl} class="w-full rounded-lg"
+					></video>
+				{/if}
+			{/if}
+			<article
+				class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_iframe]:aspect-video [&_iframe]:w-full [&_iframe]:rounded-lg [&_img]:rounded-lg [&_video]:w-full [&_video]:rounded-lg"
+			>
 				<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized server-side AND client-side -->
 				{@html clean(reading.content || reading.summary)}
 			</article>
