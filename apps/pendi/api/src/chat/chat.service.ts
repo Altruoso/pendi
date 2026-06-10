@@ -228,7 +228,12 @@ export class ChatService {
       let pendingToolNote = '';
       for (const m of history) {
         if (m.role === 'assistant') {
-          messages.push({ role: 'assistant', content: m.text || '…' });
+          // Strip the legacy "[actions taken: …]" lines older threads carry
+          // inside the stored text — the model imitates anything it sees.
+          const cleanText = m.text
+            .replace(/\[actions taken:[^\]]*\]/gi, '')
+            .trim();
+          messages.push({ role: 'assistant', content: cleanText || '…' });
           if (m.tools?.length) {
             pendingToolNote = `[server note: your previous reply executed these tools — ${m.tools
               .map((t) => t.summary)
@@ -256,6 +261,16 @@ export class ChatService {
         },
       ];
 
+      // "Want me to X?" → "yes" → prose-only "Done" is the model's known
+      // failure shape; if an affirmative turn ends with no tool calls, nudge
+      // it once to actually execute.
+      const isAffirmative =
+        message.trim().length <= 120 &&
+        /^(yes|yeah|yep|sure|ok(ay)?|please|do it|go ahead|sounds good|fit|perfect|alright)\b/i.test(
+          message.trim(),
+        );
+      let toolsThisTurn = 0;
+      let nudged = false;
       for (let loop = 0; loop < MAX_LOOPS; loop++) {
         const stream = this.client.messages.stream({
           model: this.model,
@@ -273,7 +288,20 @@ export class ChatService {
         const toolUses = msg.content.filter(
           (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use',
         );
-        if (!toolUses.length) break;
+        if (!toolUses.length) {
+          if (isAffirmative && toolsThisTurn === 0 && !nudged) {
+            nudged = true;
+            messages.push({ role: 'assistant', content: msg.content });
+            messages.push({
+              role: 'user',
+              content:
+                '[server note: the user accepted your proposal, but no tool ran this turn — nothing has actually changed. Execute it now with the appropriate tool calls, then confirm in one short sentence.]',
+            });
+            continue;
+          }
+          break;
+        }
+        toolsThisTurn += toolUses.length;
 
         messages.push({ role: 'assistant', content: msg.content });
         const results: Anthropic.ToolResultBlockParam[] = [];
