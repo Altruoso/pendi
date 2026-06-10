@@ -16,6 +16,7 @@
 					(!p.theme && matchMedia('(prefers-color-scheme: dark)').matches);
 				root.setAttribute('data-theme', p.theme || (dark ? 'dusk' : 'dawn'));
 				root.setAttribute('data-accent', p.accent || 'clementine');
+				if (p.appFont && p.appFont !== 'default') root.setAttribute('data-app-font', p.appFont);
 				root.classList.toggle('dark', dark);
 			} catch (e) {}
 		</script>

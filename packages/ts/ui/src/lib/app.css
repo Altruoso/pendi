@@ -141,6 +141,38 @@
 	--input: oklch(1 0 0 / 15%);
 }
 
+/* ── Theme: High contrast (accessibility) — near-white paper, near-black ink,
+   hard borders. Light color-scheme; pairs with any accent. ── */
+:root[data-theme='contrast'] {
+	--background: oklch(0.97 0.005 90);
+	--foreground: oklch(0.16 0.01 60);
+	--card: oklch(1 0 0);
+	--card-foreground: oklch(0.16 0.01 60);
+	--popover: oklch(1 0 0);
+	--popover-foreground: oklch(0.16 0.01 60);
+	--secondary: oklch(0.93 0.006 80);
+	--secondary-foreground: oklch(0.16 0.01 60);
+	--muted: oklch(0.94 0.006 80);
+	--muted-foreground: oklch(0.32 0.012 60);
+	--accent: oklch(0.91 0.008 80);
+	--accent-foreground: oklch(0.16 0.01 60);
+	--destructive: oklch(0.48 0.22 27);
+	--destructive-foreground: oklch(0.99 0.005 90);
+	--border: oklch(0.42 0.018 60);
+	--input: oklch(0.42 0.018 60);
+}
+
+/* ── App font axis (accessibility) — swaps BOTH body and display faces so the
+   whole app honors the choice, not just long-form text. ── */
+:root[data-app-font='atkinson'] {
+	--font-sans: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+	--font-display: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+}
+:root[data-app-font='opendyslexic'] {
+	--font-sans: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
+	--font-display: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
+}
+
 /* ── Accent presets (--primary / --primary-foreground / --ring) ──
    Clementine is the default and lives in :root so first paint is correct. */
 :root,
@@ -258,4 +290,9 @@
 		color: var(--foreground);
 		font-family: var(--font-sans);
 	}
+}
+
+/* Bionic reading: the bolded fixation prefix of each word. */
+b.bionic {
+	font-weight: 700;
 }

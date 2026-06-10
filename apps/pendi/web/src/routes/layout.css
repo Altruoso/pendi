@@ -4,5 +4,10 @@
 /* Self-hosted variable fonts, bundled into the build (no external CDN). */
 @import '@fontsource-variable/inter/index.css';
 @import '@fontsource-variable/fraunces/index.css';
+/* Accessible faces, selectable in Settings → Appearance. */
+@import '@fontsource/atkinson-hyperlegible/400.css';
+@import '@fontsource/atkinson-hyperlegible/700.css';
+@import '@fontsource/opendyslexic/400.css';
+@import '@fontsource/opendyslexic/700.css';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';

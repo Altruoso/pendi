@@ -40,6 +40,8 @@
 	import { api } from '$lib/api';
 	import { auth } from '$lib/auth.svelte';
 	import { reader } from '$lib/reader-store.svelte';
+	import { prefs } from '$lib/prefs.svelte';
+	import { applyBionic, bionicText } from '$lib/bionic';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -445,6 +447,9 @@
 			ADD_TAGS: ['iframe', 'video', 'audio', 'source'],
 			ADD_ATTR: ['allowfullscreen', 'frameborder', 'allow', 'controls', 'poster', 'preload']
 		});
+	/** Sanitize, then bionic-format text nodes when the reading pref is on. */
+	const cleanForReading = (html: string): string =>
+		prefs.current.bionic ? applyBionic(clean(html)) : clean(html);
 	const timeAgo = (iso?: string): string => {
 		if (!iso) return '';
 		const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
@@ -841,7 +846,12 @@
 																<p
 																	class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground"
 																>
-																	{stripHtml(item.summary)}
+																	{#if prefs.current.bionic}
+																		<!-- eslint-disable-next-line svelte/no-at-html-tags — bionicText escapes everything -->
+																		{@html bionicText(stripHtml(item.summary))}
+																	{:else}
+																		{stripHtml(item.summary)}
+																	{/if}
 																</p>
 															{/if}
 														</div>
@@ -1184,7 +1194,7 @@
 				class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_iframe]:aspect-video [&_iframe]:w-full [&_iframe]:rounded-lg [&_img]:rounded-lg [&_video]:w-full [&_video]:rounded-lg"
 			>
 				<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized server-side AND client-side -->
-				{@html clean(reading.content || reading.summary)}
+				{@html cleanForReading(reading.content || reading.summary)}
 			</article>
 			{#if reading.link}
 				<div class="flex justify-end">

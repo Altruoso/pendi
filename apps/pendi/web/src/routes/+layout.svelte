@@ -8,10 +8,12 @@
 	import { Toaster } from '@pendi/ui/sonner';
 	import NavPill from '$lib/components/nav-pill.svelte';
 	import { auth } from '$lib/auth.svelte';
+	import { prefs } from '$lib/prefs.svelte';
 
 	let { children } = $props();
 
 	onMount(() => {
+		prefs.init();
 		void auth.restore();
 	});
 

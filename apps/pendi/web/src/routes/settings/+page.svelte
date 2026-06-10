@@ -7,6 +7,7 @@
 		CalendarClock,
 		Home,
 		CalendarDays,
+		Palette,
 		ShieldAlert,
 		ChevronRight
 	} from '@lucide/svelte';
@@ -53,6 +54,12 @@
 					? `${n} ${n === 1 ? 'goal' : 'goals'}, placed by energy & preference.`
 					: 'What you want in your days.';
 			}
+		},
+		{
+			href: '/settings/appearance',
+			icon: Palette,
+			title: 'Appearance & accessibility',
+			desc: 'Theme, accent, typeface, bionic reading.'
 		},
 		{
 			href: '/settings/account',
