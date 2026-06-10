@@ -13,6 +13,9 @@
 	import { Plus, Trash2, Info, GraduationCap, Sparkles, Clock, BadgeCheck } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
+	import { useSyncedTab } from '$lib/use-synced-tab.svelte';
+
+	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours');
 	import { auth } from '$lib/auth.svelte';
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels';
 	import SuggestionChip from './suggestion-chip.svelte';
@@ -197,7 +200,7 @@
 		</p>
 	</div>
 
-	<Tabs.Root value="yours" class="w-full">
+	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
 			<Tabs.Trigger value="yours">Your goals</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>

@@ -41,10 +41,14 @@
 	import { api } from '$lib/api';
 	import { auth } from '$lib/auth.svelte';
 	import { reader } from '$lib/reader-store.svelte';
+	import { useSyncedTab } from '$lib/use-synced-tab.svelte';
 	import { prefs } from '$lib/prefs.svelte';
 	import { applyBionic, bionicText } from '$lib/bionic';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
+
+	// Tabs sync with ?tab=… so reloads and deep links land on the right pane.
+	const tab = useSyncedTab(['articles', 'watchlist'] as const, 'articles');
 
 	// ── Articles state ─────────────────────────────────────────────────────────
 	// Subscriptions/folders/read marks live in the local reader store; the API
@@ -800,7 +804,7 @@
 			</p>
 		</header>
 
-		<Tabs.Root value="articles" class="w-full">
+		<Tabs.Root bind:value={tab.value} class="w-full">
 			<Tabs.List class="mx-auto grid w-full max-w-2xl grid-cols-2">
 				<Tabs.Trigger value="articles">
 					Articles{#if unreadTotal}&nbsp;<span class="text-xs text-muted-foreground"

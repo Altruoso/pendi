@@ -10,6 +10,9 @@
 	import { X, Plus, Search, Sparkles, Clock } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
+	import { useSyncedTab } from '$lib/use-synced-tab.svelte';
+
+	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours');
 	import { AMENITY_CATEGORIES, AMENITY_ICON } from './labels';
 	import SuggestionChip from './suggestion-chip.svelte';
 
@@ -132,7 +135,7 @@
 		table.
 	</Form.Description>
 
-	<Tabs.Root value="yours" class="w-full">
+	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
 			<Tabs.Trigger value="yours">Yours</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
