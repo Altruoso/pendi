@@ -52,11 +52,11 @@ export class WeatherService {
     location: GeoLocation,
     isoDate: string,
   ): Promise<WeatherSummary | undefined> {
-    const today = new Date().toISOString().slice(0, 10);
+    const serverToday = new Date().toISOString().slice(0, 10);
     const base = (
       location.label ?? `${location.lat},${location.lon}`
     ).toLowerCase();
-    const key = `${base}@${isoDate === today ? 'today' : isoDate}`;
+    const key = `${base}@${isoDate}`;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < this.ttl) return hit.value;
 
@@ -69,10 +69,17 @@ export class WeatherService {
         lon = geo?.lon;
       }
       if (lat != null && lon != null) {
+        // Whether `isoDate` is "today" depends on the LOCATION's clock, not
+        // the server's UTC date (a Mohali 1am request for its local today hit
+        // the daily branch and read the day-aggregate "drizzle" as "now").
+        // Near-today dates go through a combined call that returns the
+        // location's local time and lets us pick live-vs-forecast correctly.
+        const dayDiff =
+          (Date.parse(isoDate) - Date.parse(serverToday)) / 86400000;
         value =
-          isoDate === today
-            ? await this.current(lat, lon)
-            : await this.daily(lat, lon, isoDate, isoDate < today);
+          dayDiff >= -1 && dayDiff <= 1
+            ? await this.nearToday(lat, lon, isoDate)
+            : await this.daily(lat, lon, isoDate, isoDate < serverToday);
       }
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
@@ -94,32 +101,60 @@ export class WeatherService {
     return r ? { lat: r.latitude, lon: r.longitude } : null;
   }
 
-  private async current(
+  /** One call for dates within a day of now: live conditions when `isoDate`
+   *  IS today at the location (per the response's local clock), that date's
+   *  forecast/archive aggregate otherwise. */
+  private async nearToday(
     lat: number,
     lon: number,
+    isoDate: string,
   ): Promise<WeatherSummary | undefined> {
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto`;
+      `&current=temperature_2m,weather_code,is_day` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
+      `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto&past_days=0`;
     const res = await fetch(url);
     if (!res.ok) return undefined;
     const data = (await res.json()) as {
       current?: {
+        time?: string;
         temperature_2m: number;
         weather_code: number;
         is_day: number;
       };
-      daily?: { sunrise?: (string | null)[]; sunset?: (string | null)[] };
+      daily?: {
+        weather_code?: (number | null)[];
+        temperature_2m_max?: (number | null)[];
+        temperature_2m_min?: (number | null)[];
+        sunrise?: (string | null)[];
+        sunset?: (string | null)[];
+      };
     };
     const c = data.current;
-    if (!c) return undefined;
+    const localToday = c?.time?.slice(0, 10);
+    if (c && localToday === isoDate) {
+      return {
+        tempC: c.temperature_2m,
+        code: c.weather_code,
+        label: WMO[c.weather_code] ?? 'Unknown',
+        isDaylight: c.is_day === 1,
+        sunrise: hhmm(data.daily?.sunrise?.[0]),
+        sunset: hhmm(data.daily?.sunset?.[0]),
+      };
+    }
+    // Not today at the location — use the requested date's daily aggregate.
+    const d = data.daily;
+    const code = d?.weather_code?.[0];
+    const max = d?.temperature_2m_max?.[0];
+    const min = d?.temperature_2m_min?.[0];
+    if (code == null || max == null || min == null) return undefined;
     return {
-      tempC: c.temperature_2m,
-      code: c.weather_code,
-      label: WMO[c.weather_code] ?? 'Unknown',
-      isDaylight: c.is_day === 1,
-      sunrise: hhmm(data.daily?.sunrise?.[0]),
-      sunset: hhmm(data.daily?.sunset?.[0]),
+      tempC: Math.round(((max + min) / 2) * 10) / 10,
+      code,
+      label: WMO[code] ?? 'Unknown',
+      sunrise: hhmm(d?.sunrise?.[0]),
+      sunset: hhmm(d?.sunset?.[0]),
     };
   }
 
