@@ -29,6 +29,8 @@ export interface Store {
 
   /** Upsert a day's plan as an ICS document (one row per user+date). */
   saveDay(userId: string, date: string, ics: string): Promise<void>;
+  /** A single day's ICS, or null if none stored (point lookup). */
+  getDay(userId: string, date: string): Promise<string | null>;
   /** Recent days, newest first — for cadence and calendar export. */
   getRecentDays(userId: string, limit?: number): Promise<StoredDay[]>;
 }

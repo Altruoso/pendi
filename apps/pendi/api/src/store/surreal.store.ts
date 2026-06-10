@@ -71,6 +71,14 @@ export class SurrealStore implements Store {
     );
   }
 
+  async getDay(userId: string, date: string): Promise<string | null> {
+    const [rows] = await this.db.query<[{ ics: string }[]]>(
+      `SELECT ics FROM type::record('day', [$uid, $date]);`,
+      { uid: userId, date },
+    );
+    return rows?.[0]?.ics ?? null;
+  }
+
   async getRecentDays(userId: string, limit = 90): Promise<StoredDay[]> {
     const [rows] = await this.db.query<[DayRow[]]>(
       `SELECT date, ics FROM day

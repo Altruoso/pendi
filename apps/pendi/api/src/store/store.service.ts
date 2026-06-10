@@ -71,6 +71,9 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   saveDay(userId: string, date: string, ics: string): Promise<void> {
     return this.impl.saveDay(userId, date, ics);
   }
+  getDay(userId: string, date: string): Promise<string | null> {
+    return this.impl.getDay(userId, date);
+  }
   getRecentDays(userId: string, limit?: number): Promise<StoredDay[]> {
     return this.impl.getRecentDays(userId, limit);
   }

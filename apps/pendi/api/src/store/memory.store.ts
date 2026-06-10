@@ -32,6 +32,10 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
+  getDay(userId: string, date: string): Promise<string | null> {
+    return Promise.resolve(this.days.get(userId)?.get(date) ?? null);
+  }
+
   getRecentDays(userId: string, limit = 90): Promise<StoredDay[]> {
     const byDate = this.days.get(userId);
     if (!byDate) return Promise.resolve([]);

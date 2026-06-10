@@ -2,10 +2,15 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   Inject,
+  NotFoundException,
+  Param,
   Post,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { GenerateDayPlanRequest, type GeneratedDayPlan } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { dayPlanToICS, icsToHistoryEntries } from './ics';
@@ -49,5 +54,25 @@ export class PlansController {
     await this.store.saveDay(userId, plan.date, dayPlanToICS(plan));
 
     return plan;
+  }
+
+  /** Download a stored day as an iCalendar file: `GET /plans/2026-06-10.ics`. */
+  @Get(':date.ics')
+  async exportIcs(
+    @Param('date') date: string,
+    @CurrentUserId() userId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new BadRequestException('Date must be YYYY-MM-DD');
+    }
+    const ics = await this.store.getDay(userId, date);
+    if (!ics) throw new NotFoundException('No plan stored for that day');
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="pendi-${date}.ics"`,
+    );
+    return ics;
   }
 }
