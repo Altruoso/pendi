@@ -521,7 +521,9 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'ready'}
-		<header class="mb-6 space-y-1">
+		<!-- Header + tabs live in the same centered 2xl column as every other
+		     page; only the subscribed two-pane area below uses the full width. -->
+		<header class="mx-auto mb-6 max-w-2xl space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
 			<p class="text-sm text-muted-foreground">
 				The things you follow, without opening five other apps. Feeds stay on this device.
@@ -529,7 +531,7 @@
 		</header>
 
 		<Tabs.Root value="articles" class="w-full">
-			<Tabs.List class="grid w-full max-w-md grid-cols-2">
+			<Tabs.List class="mx-auto grid w-full max-w-2xl grid-cols-2">
 				<Tabs.Trigger value="articles">
 					Articles{#if unreadTotal}&nbsp;<span class="text-xs text-muted-foreground"
 							>({unreadTotal})</span
