@@ -105,6 +105,32 @@ class ReaderStore {
 		this.persist();
 	}
 
+	/**
+	 * Drag-and-drop: set `urls` as the complete, ordered membership of a group
+	 * (a folder, or the top level when undefined). Rendering only depends on
+	 * relative order within a group, so the group is re-appended to the flat
+	 * array — other groups keep their internal order.
+	 */
+	reorderSubs(urls: string[], folderId: string | undefined): void {
+		const byUrl = new Map(this.subs.map((s) => [s.url, s]));
+		const moved = urls.flatMap((u) => {
+			const s = byUrl.get(u);
+			return s ? [{ ...s, folderId }] : [];
+		});
+		const movedSet = new Set(urls);
+		this.subs = [...this.subs.filter((s) => !movedSet.has(s.url)), ...moved];
+		this.persist();
+	}
+
+	reorderFolders(ids: string[]): void {
+		const byId = new Map(this.folders.map((f) => [f.id, f]));
+		this.folders = ids.flatMap((id) => {
+			const f = byId.get(id);
+			return f ? [f] : [];
+		});
+		this.persist();
+	}
+
 	// ── Folders ────────────────────────────────────────────────────────────────
 
 	addFolder(name: string): ReaderFolder {

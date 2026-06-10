@@ -227,6 +227,140 @@
 		reader.removeFolder(id);
 	}
 
+	// ── Drag-and-drop (same shape as syren's channel/category organizer) ──────
+
+	let dragType = $state<'feed' | 'folder' | null>(null);
+	let draggedId = $state<string | null>(null); // feed url or folder id
+	let dropTargetId = $state<string | null>(null);
+	let dropTargetKind = $state<'feed' | 'folder-header' | 'folder' | null>(null);
+	let dropSide = $state<'above' | 'below'>('above');
+
+	function startFeedDrag(e: DragEvent, url: string) {
+		if (!e.dataTransfer) return;
+		dragType = 'feed';
+		draggedId = url;
+		e.dataTransfer.effectAllowed = 'move';
+		e.dataTransfer.setData('text/plain', url);
+	}
+
+	function startFolderDrag(e: DragEvent, folderId: string) {
+		if (!e.dataTransfer) return;
+		dragType = 'folder';
+		draggedId = folderId;
+		e.dataTransfer.effectAllowed = 'move';
+		e.dataTransfer.setData('text/plain', folderId);
+	}
+
+	function onFeedDragOver(e: DragEvent, url: string) {
+		if (dragType !== 'feed' || !draggedId || draggedId === url) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		dropTargetId = url;
+		dropTargetKind = 'feed';
+		dropSide = e.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+	}
+
+	function onFolderHeaderDragOver(e: DragEvent, folderId: string) {
+		if (dragType !== 'feed' || !draggedId) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+		dropTargetId = folderId;
+		dropTargetKind = 'folder-header';
+	}
+
+	function onFolderWrapperDragOver(e: DragEvent, folderId: string) {
+		if (!draggedId) return;
+		if (dragType === 'feed') {
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+			dropTargetId = folderId;
+			dropTargetKind = 'folder-header';
+		} else if (dragType === 'folder' && draggedId !== folderId) {
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+			const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+			dropTargetId = folderId;
+			dropTargetKind = 'folder';
+			dropSide = e.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+		}
+	}
+
+	function onTopLevelZoneDragOver(e: DragEvent) {
+		if (dragType !== 'feed' || !draggedId) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+		dropTargetId = '__top__';
+		dropTargetKind = 'feed';
+	}
+
+	function onDragLeave(e: DragEvent) {
+		const related = e.relatedTarget as Node | null;
+		if (related && (e.currentTarget as HTMLElement).contains(related)) return;
+		e.stopPropagation();
+		dropTargetId = null;
+		dropTargetKind = null;
+	}
+
+	function onDrop(e: DragEvent) {
+		e.preventDefault();
+		e.stopPropagation();
+		if (!draggedId || !dropTargetId) return resetDrag();
+		if (dragType === 'feed') handleFeedDrop();
+		else if (dragType === 'folder') handleFolderDrop();
+		resetDrag();
+	}
+
+	function handleFeedDrop() {
+		const dragged = reader.subs.find((s) => s.url === draggedId);
+		if (!dragged) return;
+
+		// Dropped onto a folder header (or the top-level zone): append to that group.
+		if (dropTargetKind === 'folder-header' || dropTargetId === '__top__') {
+			const folderId = dropTargetId === '__top__' ? undefined : dropTargetId!;
+			const group = (folderId ? subsOfFolder(folderId) : topLevelSubs).filter(
+				(s) => s.url !== dragged.url
+			);
+			reader.reorderSubs([...group.map((s) => s.url), dragged.url], folderId);
+			if (folderId) openFolders[folderId] = true;
+			return;
+		}
+
+		// Dropped onto a feed row: insert above/below within that row's group.
+		const target = reader.subs.find((s) => s.url === dropTargetId);
+		if (!target) return;
+		const folderId = target.folderId;
+		const group = (folderId ? subsOfFolder(folderId) : topLevelSubs).filter(
+			(s) => s.url !== dragged.url
+		);
+		let insertIdx = group.findIndex((s) => s.url === target.url);
+		if (insertIdx < 0) insertIdx = group.length;
+		if (dropSide === 'below') insertIdx++;
+		const urls = group.map((s) => s.url);
+		urls.splice(insertIdx, 0, dragged.url);
+		reader.reorderSubs(urls, folderId);
+	}
+
+	function handleFolderDrop() {
+		if (dropTargetKind !== 'folder') return;
+		const ids = reader.folders.map((f) => f.id).filter((id) => id !== draggedId);
+		let insertIdx = ids.indexOf(dropTargetId!);
+		if (insertIdx < 0) insertIdx = ids.length;
+		if (dropSide === 'below') insertIdx++;
+		ids.splice(insertIdx, 0, draggedId!);
+		reader.reorderFolders(ids);
+	}
+
+	function resetDrag() {
+		dragType = null;
+		draggedId = null;
+		dropTargetId = null;
+		dropTargetKind = null;
+	}
+
 	// ── Reading ────────────────────────────────────────────────────────────────
 
 	function openItem(item: FeedItem) {
@@ -356,9 +490,25 @@
 </script>
 
 {#snippet feedRow(sub: (typeof reader.subs)[number], indent: boolean)}
+	{@const isDragged = dragType === 'feed' && draggedId === sub.url}
+	{@const isDropTarget = dropTargetKind === 'feed' && dropTargetId === sub.url}
 	<div
-		class={`group flex items-center gap-2 rounded-lg py-1.5 pr-1 transition-colors hover:bg-muted ${indent ? 'pl-7' : 'pl-2'} ${scope.kind === 'feed' && scope.url === sub.url ? 'bg-primary/10 text-primary' : ''}`}
+		class="relative"
+		role="listitem"
+		ondragover={(e) => onFeedDragOver(e, sub.url)}
+		ondragleave={onDragLeave}
+		ondrop={onDrop}
 	>
+		{#if isDropTarget && dropSide === 'above'}
+			<div class="absolute -top-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
+		{/if}
+		<div
+			class={`group flex items-center gap-2 rounded-lg py-1.5 pr-1 transition-colors hover:bg-muted ${indent ? 'pl-7' : 'pl-2'} ${scope.kind === 'feed' && scope.url === sub.url ? 'bg-primary/10 text-primary' : ''} ${isDragged ? 'opacity-40' : ''}`}
+			role="listitem"
+			draggable="true"
+			ondragstart={(e) => startFeedDrag(e, sub.url)}
+			ondragend={resetDrag}
+		>
 		<button
 			type="button"
 			class="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -414,6 +564,10 @@
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
+		</div>
+		{#if isDropTarget && dropSide === 'below'}
+			<div class="absolute -bottom-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
+		{/if}
 	</div>
 {/snippet}
 
@@ -433,9 +587,29 @@
 			</button>
 
 			{#each reader.folders as folder (folder.id)}
-				<Collapsible.Root open={openFolders[folder.id] ?? true}>
+				{@const isFolderDragged = dragType === 'folder' && draggedId === folder.id}
+				{@const isFolderDropTarget = dropTargetKind === 'folder' && dropTargetId === folder.id}
+				{@const isHeaderDrop = dropTargetKind === 'folder-header' && dropTargetId === folder.id}
+				<div
+					class={`relative ${isFolderDragged ? 'opacity-40' : ''}`}
+					role="group"
+					ondragover={(e) => onFolderWrapperDragOver(e, folder.id)}
+					ondragleave={onDragLeave}
+					ondrop={onDrop}
+				>
+					{#if isFolderDropTarget && dropSide === 'above'}
+						<div class="absolute -top-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
+					{/if}
+					<Collapsible.Root open={openFolders[folder.id] ?? true}>
 					<div
-						class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''}`}
+						class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''} ${isHeaderDrop ? 'bg-primary/10 ring-1 ring-primary/40' : ''}`}
+						role="group"
+						draggable="true"
+						ondragstart={(e) => startFolderDrag(e, folder.id)}
+						ondragend={resetDrag}
+						ondragover={(e) => onFolderHeaderDragOver(e, folder.id)}
+						ondragleave={onDragLeave}
+						ondrop={onDrop}
 					>
 						<Collapsible.Trigger
 							class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
@@ -486,12 +660,29 @@
 							<p class="py-1 pl-7 text-xs text-muted-foreground">No feeds yet</p>
 						{/each}
 					</Collapsible.Content>
-				</Collapsible.Root>
+					</Collapsible.Root>
+					{#if isFolderDropTarget && dropSide === 'below'}
+						<div class="absolute -bottom-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
+					{/if}
+				</div>
 			{/each}
 
 			{#each topLevelSubs as sub (sub.url)}
 				{@render feedRow(sub, false)}
 			{/each}
+
+			{#if dragType === 'feed' && reader.subs.find((s) => s.url === draggedId)?.folderId}
+				<!-- Mirror of syren's "uncategorize" zone: drop to pull out of its folder. -->
+				<div
+					class={`mt-1 rounded-lg border border-dashed px-2 py-2 text-center text-xs transition-colors ${dropTargetId === '__top__' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'}`}
+					role="region"
+					ondragover={onTopLevelZoneDragOver}
+					ondragleave={onDragLeave}
+					ondrop={onDrop}
+				>
+					Drop here to remove from folder
+				</div>
+			{/if}
 		</div>
 
 		<div class="flex shrink-0 gap-1 border-t pt-2">
