@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AssessPlanResponse,
   ChatCapabilities,
   ChatMessage,
   ChatStreamEvent,
@@ -141,18 +142,27 @@ export class PendiClient {
   }
 
   /** Resolve + expand a day (schedule + overrides → energy curve + blocks).
+   *  `refine: false` → deterministic plan only (fast, zero AI credits);
    *  `refresh: true` forces a fresh AI copy-rewrite (bypasses the server cache). */
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
-    opts?: { refresh?: boolean },
+    opts?: { refresh?: boolean; refine?: boolean },
   ): Promise<GeneratedDayPlan> {
     return GeneratedDayPlan.parse(
       await this.post(`/plans/generate`, {
         profile,
         date,
         refresh: opts?.refresh ?? false,
+        refine: opts?.refine ?? true,
       }),
+    );
+  }
+
+  /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.) */
+  async assessPlan(date: string, change: string): Promise<AssessPlanResponse> {
+    return AssessPlanResponse.parse(
+      await this.post(`/plans/assess`, { date, change }),
     );
   }
 

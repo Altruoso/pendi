@@ -452,8 +452,27 @@ export const GenerateDayPlanRequest = z.object({
   date: z.iso.date(),
   /** Force a fresh AI copy-rewrite instead of serving the cached one. */
   refresh: z.boolean().default(false),
+  /** false → deterministic plan only (fast, zero AI credits) — used by the
+   *  web after manual edits; the AI polish happens on explicit re-tune. */
+  refine: z.boolean().default(true),
 });
 export type GenerateDayPlanRequest = z.infer<typeof GenerateDayPlanRequest>;
+
+/** Ask whether a manual edit warrants an AI re-tune of the day. */
+export const AssessPlanRequest = z.object({
+  date: z.iso.date(),
+  /** Human summary of what changed ("Moved \"Reading\" to 14:00"). */
+  change: z.string().min(1).max(300),
+});
+export type AssessPlanRequest = z.infer<typeof AssessPlanRequest>;
+
+export const AssessPlanResponse = z.object({
+  recommend: z.boolean(),
+  /** One short line shown in the prompt-toast. */
+  reason: z.string().default(""),
+  aiAvailable: z.boolean(),
+});
+export type AssessPlanResponse = z.infer<typeof AssessPlanResponse>;
 
 // ── Suggestions (curated presets + optional AI "more ideas") ─────────────────
 

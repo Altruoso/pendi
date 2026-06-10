@@ -7,6 +7,8 @@ import {
   EnrichAmenityResponse,
   FeedSuggestion,
   GoalSuggestion,
+  type AssessPlanResponse,
+  type GeneratedDayPlan,
   type OnboardingProfile,
   type SuggestKind,
   type SuggestResponse,
@@ -147,6 +149,64 @@ export class SuggestService {
     } catch (err) {
       this.logger.warn(`Suggest failed: ${(err as Error).message}`);
       return empty;
+    }
+  }
+
+  /**
+   * Tiny judge behind the post-edit prompt: given the (deterministic) day and
+   * the user's manual change, is an AI re-tune worth offering? Costs ~150
+   * tokens on the cheap model; never blocks the edit itself.
+   */
+  async assessPlan(
+    plan: GeneratedDayPlan,
+    change: string,
+  ): Promise<AssessPlanResponse> {
+    // Heuristic floor (also the no-key fallback): conflicts always warrant it.
+    const heuristic: AssessPlanResponse = {
+      recommend: plan.conflictNotes.length > 0,
+      reason: plan.conflictNotes[0] ?? '',
+      aiAvailable: this.aiAvailable,
+    };
+    if (!this.client) return heuristic;
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 120,
+        system:
+          'You judge whether a manual edit to a day plan warrants offering an AI re-tune ' +
+          '(re-flowing recommendations, surfacing knock-on effects). Recommend ONLY for ' +
+          'meaningful reshapes: big time moves (≥2h), removed/moved meals or wind-down, new ' +
+          'conflicts, or edits that strand other blocks. Small nudges (±30 min, retitles, ' +
+          'resizes) do NOT warrant it. Return ONLY JSON: {"recommend":boolean,"reason":string} ' +
+          '(reason ≤ 80 chars, warm, addressed to the user).',
+        messages: [
+          {
+            role: 'user',
+            content: JSON.stringify({
+              change,
+              conflictNotes: plan.conflictNotes,
+              blocks: plan.blocks.map(
+                (b) =>
+                  `${b.start.slice(11, 16)}-${b.end.slice(11, 16)} ${b.title} (${b.kind})`,
+              ),
+            }),
+          },
+        ],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('');
+      const json = JSON.parse(
+        text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1),
+      ) as { recommend?: boolean; reason?: string };
+      return {
+        recommend: json.recommend === true || heuristic.recommend,
+        reason: (json.reason ?? heuristic.reason).slice(0, 120),
+        aiAvailable: true,
+      };
+    } catch (err) {
+      this.logger.warn(`Assess failed: ${(err as Error).message}`);
+      return heuristic;
     }
   }
 

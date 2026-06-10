@@ -8,12 +8,15 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  AssessPlanRequest,
   SuggestKind,
+  type AssessPlanResponse,
   type EnrichAmenityResponse,
   type SuggestResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { StoreService } from '../store/store.service';
+import { PlansService } from '../plans/plans.service';
 import { SuggestService } from './suggest.service';
 
 const SuggestRequest = z.object({ kind: SuggestKind });
@@ -25,7 +28,20 @@ export class SuggestController {
   constructor(
     private readonly suggest: SuggestService,
     private readonly store: StoreService,
+    private readonly plans: PlansService,
   ) {}
+
+  /** Post-edit judge: should we offer an AI re-tune for this day? Cheap. */
+  @Post('plans/assess')
+  async assess(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<AssessPlanResponse> {
+    const parsed = AssessPlanRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const plan = await this.plans.generateForDate(userId, parsed.data.date);
+    return this.suggest.assessPlan(plan, parsed.data.change);
+  }
 
   /** AI "more ideas" for goals / amenities / feeds, personalized to the profile. */
   @Post('suggest')

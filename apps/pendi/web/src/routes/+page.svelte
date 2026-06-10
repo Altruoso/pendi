@@ -101,6 +101,54 @@
 		}
 	}
 
+	// In-place refresh after an edit: deterministic plan only (fast, free) and
+	// NO loading skeleton — the timeline just updates under the cursor.
+	async function refreshQuiet(refine = false) {
+		if (!profile) return buildDay();
+		const mine = ++reqId;
+		try {
+			const result = await api.generateDayPlan(profile, dateStr, { refine });
+			if (mine !== reqId) return;
+			plan = result;
+			view = 'ready';
+		} catch {
+			if (mine === reqId) toast.error("Couldn't refresh the day.");
+		}
+	}
+
+	// After an edit settles, a cheap background judge decides whether the day
+	// would benefit from a full AI re-tune — and only ASKS, never just does it.
+	let assessSeq = 0;
+	function assessInBackground(change: string) {
+		const mine = ++assessSeq;
+		void (async () => {
+			try {
+				const { recommend, reason } = await api.assessPlan(dateStr, change);
+				if (!recommend || mine !== assessSeq) return;
+				toast(reason || 'That change reshapes your day a little.', {
+					description: 'Want Pendi to re-tune the plan around it?',
+					duration: 10000,
+					action: {
+						label: 'Re-tune',
+						onClick: () => {
+							void (async () => {
+								await refreshQuiet(true);
+								toast.success('Day re-tuned.');
+							})();
+						}
+					}
+				});
+			} catch {
+				/* assess is best-effort */
+			}
+		})();
+	}
+
+	async function afterEdit(change: string) {
+		await refreshQuiet(false);
+		assessInBackground(change);
+	}
+
 	// ── Event CRUD ─────────────────────────────────────────────────────────────
 	let editorOpen = $state(false);
 	let editorBlock = $state<PlanBlock | null>(null);
@@ -130,10 +178,13 @@
 		editorBlock = block;
 		editorOpen = true;
 	}
+	const hhmmOf = (min: number) =>
+		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
 	async function commitMove(block: PlanBlock, start: number) {
 		try {
 			await moveBlock(dateStr, block, start);
-			await buildDay();
+			await afterEdit(`Moved "${block.title}" to ${hhmmOf(start)}`);
 		} catch {
 			toast.error("Couldn't move that event.");
 		}
@@ -141,7 +192,7 @@
 	async function commitResize(block: PlanBlock, start: number, durationMin: number) {
 		try {
 			await resizeBlock(dateStr, block, start, durationMin);
-			await buildDay();
+			await afterEdit(`Resized "${block.title}" to ${durationMin} min at ${hhmmOf(start)}`);
 		} catch {
 			toast.error("Couldn't resize that event.");
 		}
@@ -156,7 +207,8 @@
 		const wasRecurring = block.recurring;
 		try {
 			await removeThisDay(date, block);
-			await buildDay();
+			await refreshQuiet(false);
+			assessInBackground(`Removed "${block.title}" from the day`);
 			toast.success(`Removed "${block.title}" from this day`, {
 				action: {
 					label: 'Undo',
@@ -181,7 +233,7 @@
 										}
 									});
 								}
-								await buildDay();
+								await refreshQuiet(false);
 							} catch {
 								toast.error("Couldn't restore that event.");
 							}
@@ -214,13 +266,14 @@
 		}
 	});
 
-	// The chat bumps this after a mutating tool runs — rebuild the visible day.
+	// The chat bumps this after a mutating tool runs — refresh the visible day
+	// in place (no skeleton, no AI call; the chat already made the decisions).
 	let handledPlanVersion = planSignal.version;
 	$effect(() => {
 		const v = planSignal.version;
 		if (v !== handledPlanVersion) {
 			handledPlanVersion = v;
-			if (started) void buildDay();
+			if (started) void refreshQuiet(false);
 		}
 	});
 </script>
