@@ -12,6 +12,13 @@ name: pendi
 # Source is bind-mounted for hot reload; node_modules and the shared packages'
 # dist/ are kept as anonymous volumes so the image's installed/built copies
 # survive the mount (host may be a different OS/arch, or have no build yet).
+#
+# Rebuilding a shared package while the stack runs happens INSIDE a container
+# (host dist/ dirs are pinned as mountpoints), e.g.:
+#   docker compose exec api pnpm --filter @pendi/engine build
+#   docker compose exec web pnpm --filter @pendi/ui run build:in-place
+# (ui needs build:in-place — svelte-package tries to rm the dist mountpoint.)
+# After big dependency changes: docker compose up --build --renew-anon-volumes
 x-app-volumes: &app-volumes
   - .:/app
   - /app/node_modules

@@ -43,6 +43,11 @@ const RemoveBlock = z.object({
   date: z.string().regex(DATE),
   uid: z.string().min(1),
 });
+const SetOutcome = z.object({
+  date: z.string().regex(DATE),
+  uid: z.string().min(1),
+  outcome: z.enum(['success', 'fail']),
+});
 const UpdateRecurring = z.object({
   uid: z.string().min(1),
   title: z.string().min(1).max(120).optional(),
@@ -139,11 +144,25 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'remove_block_for_day',
     description:
-      "Remove a block from ONE date (skip today's gym, drop a suggestion). Recurring blocks are excluded just for that day; one-off events are deleted.",
+      "Remove a block from ONE date (skip today's gym, drop a suggestion). Recurring blocks are excluded just for that day; one-off events are deleted. For something the user MEANT to do but didn't, prefer set_block_outcome('fail') — it keeps the honest record visible.",
     input_schema: {
       type: 'object',
       properties: { date: { type: 'string' }, uid: { type: 'string' } },
       required: ['date', 'uid'],
+    },
+  },
+  {
+    name: 'set_block_outcome',
+    description:
+      "Record how a block ACTUALLY went: 'success' when the user says they did it, 'fail' when they missed/skipped it. ALWAYS call this when the user reports reality ('I couldn't do piano today', 'got my run in'). It shows on the timeline (done/skipped) and feeds the energy re-prediction — never silently delete a missed block instead.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string' },
+        uid: { type: 'string' },
+        outcome: { type: 'string', enum: ['success', 'fail'] },
+      },
+      required: ['date', 'uid', 'outcome'],
     },
   },
   {
@@ -346,6 +365,37 @@ export class ChatToolRunner {
         return {
           result: { ok: true },
           summary: `Moved ${req.uid} to ${req.startLocal} on ${req.date}`,
+          mutatedDate: req.date,
+        };
+      }
+      case 'set_block_outcome': {
+        const req = SetOutcome.parse(input);
+        const overrides = await this.store.getOverrides(userId, req.date);
+        const existingAdd = overrides.find(
+          (o) => o.uid === req.uid && o.op === 'add',
+        );
+        const existingModify = overrides.find(
+          (o) => o.uid === req.uid && o.op === 'modify',
+        );
+        await this.plans.applyOverride(
+          userId,
+          {
+            date: req.date,
+            uid: req.uid,
+            op: existingAdd ? 'add' : 'modify',
+            patch: {
+              ...(existingAdd?.patch ?? existingModify?.patch ?? {}),
+              outcome: req.outcome,
+            },
+          },
+          'llm',
+        );
+        return {
+          result: { ok: true },
+          summary:
+            req.outcome === 'success'
+              ? `Marked ${req.uid} as done on ${req.date}`
+              : `Marked ${req.uid} as skipped on ${req.date}`,
           mutatedDate: req.date,
         };
       }

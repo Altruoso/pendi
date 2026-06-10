@@ -315,10 +315,12 @@
 					{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
 					{@const sp = span(block)}
 					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
+					{@const missed = block.outcome === 'fail'}
 					<article
 						class={cn(
 							'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 							ENERGY_BORDER[block.energy],
+							missed && 'opacity-55',
 							block.id === currentId && 'ring-primary ring-2 ring-inset',
 							drag?.id === block.id && 'z-20 shadow-lg',
 							interactive &&
@@ -343,8 +345,22 @@
 							<span class="text-muted-foreground text-[11px] tabular-nums"
 								>{hhmm(sp.s)}–{hhmm(sp.e)}</span
 							>
-							<h3 class="truncate text-sm font-medium">{block.title}</h3>
+							<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
+								{block.title}
+							</h3>
 							<span class="ml-auto flex shrink-0 items-center gap-1">
+								{#if block.outcome}
+									<span
+										class={cn(
+											'rounded-full px-2 py-0.5 text-[11px] font-medium',
+											missed
+												? 'bg-muted text-muted-foreground'
+												: 'bg-primary/10 text-primary'
+										)}
+									>
+										{missed ? 'skipped' : 'done'}
+									</span>
+								{/if}
 								{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
 									<span
 										class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] capitalize"

@@ -658,6 +658,27 @@ describe("release suggestions", () => {
     expect(rel!.recurring).toBe(false);
   });
 
+  it("a one-off add carries its outcome through to the plan block", () => {
+    const overrides: DayOverride[] = [
+      {
+        id: "a1",
+        date: DATE,
+        uid: "evt-walk",
+        op: "add",
+        patch: {
+          title: "Walk",
+          startLocal: "18:00",
+          durationMin: 30,
+          outcome: "success",
+        },
+        source: "llm",
+        createdAt: "2026-06-09T00:00:00Z",
+      },
+    ];
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, overrides);
+    expect(plan.blocks.find((b) => b.uid === "evt-walk")?.outcome).toBe("success");
+  });
+
   it("no releases → no suggestion block", () => {
     const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
     expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);

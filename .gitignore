@@ -20,3 +20,5 @@ target/
 
 # SeaweedFS / object storage data
 s3/data/
+db/valkey
+.pnpm-store

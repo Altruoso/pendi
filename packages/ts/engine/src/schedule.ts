@@ -625,26 +625,27 @@ export function expandSchedule(
   for (const o of overrides) {
     if (o.op !== "add" || !o.patch) continue;
     const startMin = parseClock(o.patch.startLocal ?? "12:00");
+    const added = toPlanBlock(
+      {
+        uid: o.uid,
+        title: o.patch.title ?? "Personal time",
+        kind: o.patch.kind ?? "personal",
+        activityType: o.patch.activityType ?? "other",
+        rrule: "FREQ=DAILY",
+        startLocal: clock(startMin),
+        durationMin: o.patch.durationMin ?? 45,
+        goal: o.patch.goal,
+        category: o.patch.category,
+        energyRequirement: 0.3,
+        value: 0.5,
+        recommendation: o.patch.recommendation ?? "",
+      },
+      date,
+      baseline,
+      false,
+    );
     blocks.push(
-      toPlanBlock(
-        {
-          uid: o.uid,
-          title: o.patch.title ?? "Personal time",
-          kind: o.patch.kind ?? "personal",
-          activityType: o.patch.activityType ?? "other",
-          rrule: "FREQ=DAILY",
-          startLocal: clock(startMin),
-          durationMin: o.patch.durationMin ?? 45,
-          goal: o.patch.goal,
-          category: o.patch.category,
-          energyRequirement: 0.3,
-          value: 0.5,
-          recommendation: o.patch.recommendation ?? "",
-        },
-        date,
-        baseline,
-        false,
-      ),
+      o.patch.outcome ? { ...added, outcome: o.patch.outcome } : added,
     );
   }
 
