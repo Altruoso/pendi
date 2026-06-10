@@ -600,7 +600,9 @@
 					{#if isFolderDropTarget && dropSide === 'above'}
 						<div class="absolute -top-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
 					{/if}
-					<Collapsible.Root open={openFolders[folder.id] ?? true}>
+					<Collapsible.Root
+						bind:open={() => openFolders[folder.id] ?? true, (v) => (openFolders[folder.id] = v)}
+					>
 					<div
 						class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''} ${isHeaderDrop ? 'bg-primary/10 ring-1 ring-primary/40' : ''}`}
 						role="group"
@@ -614,7 +616,6 @@
 						<Collapsible.Trigger
 							class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
 							aria-label="Toggle {folder.name}"
-							onclick={() => (openFolders[folder.id] = !(openFolders[folder.id] ?? true))}
 						>
 							<ChevronRight
 								class={`size-3.5 transition-transform ${(openFolders[folder.id] ?? true) ? 'rotate-90' : ''}`}
