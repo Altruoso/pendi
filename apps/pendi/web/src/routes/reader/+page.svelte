@@ -921,10 +921,12 @@
 			</Tabs.Content>
 
 			<!-- ── Watchlist ────────────────────────────────────────────────────── -->
-			<Tabs.Content value="watchlist" class="mx-auto max-w-2xl space-y-4 pt-4">
+			<!-- w-full matters: Tabs.Root is a flex column, and mx-auto alone would
+			     shrink-wrap this pane to its content instead of the 2xl column. -->
+			<Tabs.Content value="watchlist" class="mx-auto w-full max-w-2xl space-y-4 pt-4">
 				<div class="flex gap-2">
 					<Select.Root type="single" bind:value={mediaKind}>
-						<Select.Trigger class="w-32 shrink-0">
+						<Select.Trigger class="h-10 w-36 shrink-0">
 							{KINDS.find((k) => k.v === mediaKind)?.l}
 						</Select.Trigger>
 						<Select.Content>
@@ -938,7 +940,7 @@
 							class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
 						/>
 						<Input
-							class="pl-9"
+							class="h-10 pl-9"
 							bind:value={mediaQuery}
 							oninput={onMediaQuery}
 							placeholder="Track something — Frieren, Dune, Baldur's Gate…"
