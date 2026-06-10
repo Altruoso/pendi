@@ -4,7 +4,9 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -12,6 +14,8 @@ import {
 import {
   MediaKind,
   TrackMediaRequest,
+  UpdateTrackedRequest,
+  type MediaDetail,
   type MediaRelease,
   type MediaSearchResponse,
   type TrackedMedia,
@@ -63,8 +67,84 @@ export class MediaController {
     const parsed = TrackMediaRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const tracked = await this.trackedRepo.track(userId, parsed.data);
-    void this.releaseSync.syncFor([tracked]);
+    // Await the first sync so "Coming up" is populated by the time the client
+    // refreshes — best-effort, a provider hiccup must not fail the track.
+    await this.releaseSync.syncFor([tracked]).catch(() => undefined);
     return tracked;
+  }
+
+  /** Patch watch progress; full coverage auto-completes, explicit flag wins. */
+  @Patch('track/:id')
+  async updateTracked(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const parsed = UpdateTrackedRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const row = (await this.trackedRepo.listByUser(userId)).find(
+      (t) => t.id === id,
+    );
+    if (!row) throw new NotFoundException('Not tracking that');
+
+    const watched =
+      parsed.data.watchedEpisodes ?? row.watchedEpisodes ?? [];
+    const epCount = row.meta?.episodes ?? undefined;
+    let completedAt: string | null;
+    if (parsed.data.completed === true) {
+      completedAt = row.completedAt ?? new Date().toISOString();
+    } else if (parsed.data.completed === false) {
+      completedAt = null;
+    } else if (epCount && watched.length >= epCount) {
+      completedAt = row.completedAt ?? new Date().toISOString();
+    } else if (epCount && row.completedAt) {
+      completedAt = null; // un-watching after auto-complete reopens it
+    } else {
+      completedAt = row.completedAt ?? null;
+    }
+    const updated = await this.trackedRepo.updateProgress(userId, id, {
+      watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
+      completedAt,
+    });
+    if (!updated) throw new NotFoundException('Not tracking that');
+    return updated;
+  }
+
+  /** Rich title detail (description, genres, episode count) for the dialog. */
+  @Get('detail')
+  async detail(
+    @CurrentUserId() userId: string,
+    @Query('provider') provider?: string,
+    @Query('externalId') externalId?: string,
+    @Query('kind') kind?: string,
+  ): Promise<MediaDetail> {
+    const parsedKind = MediaKind.safeParse(kind);
+    if (!provider || !externalId || !parsedKind.success) {
+      throw new BadRequestException('provider, externalId and kind required');
+    }
+    const rich = await this.media.detail(
+      provider,
+      externalId,
+      parsedKind.data,
+    );
+    if (rich) return rich;
+    // Providers without a detail API (IGDB/Open Library/RSS): fall back to
+    // what we stored when the user tracked it.
+    const row = (await this.trackedRepo.listByUser(userId)).find(
+      (t) => t.provider === provider && t.externalId === externalId,
+    );
+    if (!row) throw new NotFoundException('No detail available');
+    return {
+      provider,
+      externalId,
+      kind: row.kind,
+      title: row.title,
+      imageUrl: row.imageUrl,
+      url: row.url,
+      genres: [],
+      episodes: row.meta?.episodes ?? undefined,
+      runtimeMin: row.meta?.runtimeMin ?? undefined,
+    };
   }
 
   @Delete('track/:id')

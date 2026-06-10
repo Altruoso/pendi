@@ -5,6 +5,7 @@
 	import type {
 		FeedItem,
 		FeedRecommendation,
+		MediaDetail,
 		MediaKind,
 		MediaRelease,
 		MediaSearchResult,
@@ -81,6 +82,66 @@
 	let mediaProviders = $state<string[] | null>(null);
 	let searchSeq = 0;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// ── Detail dialog (episodes, description, completion) ─────────────────────
+	let detail = $state<{ tracked: TrackedMedia; rich: MediaDetail | null; loading: boolean } | null>(
+		null
+	);
+	let progressBusy = $state(false);
+	let completedOpen = $state(false);
+
+	const tracking = $derived(tracked.filter((t) => !t.completedAt));
+	const completed = $derived(tracked.filter((t) => t.completedAt));
+
+	function openDetail(t: TrackedMedia) {
+		detail = { tracked: t, rich: null, loading: true };
+		void api
+			.getMediaDetail(t.provider, t.externalId, t.kind)
+			.then((rich) => {
+				if (detail?.tracked.id === t.id) detail = { ...detail, rich, loading: false };
+			})
+			.catch(() => {
+				if (detail?.tracked.id === t.id) detail = { ...detail, loading: false };
+			});
+	}
+
+	function openDetailForRelease(rel: MediaRelease) {
+		const t = tracked.find(
+			(x) => x.provider === rel.provider && x.externalId === rel.externalId
+		);
+		if (t) openDetail(t);
+	}
+
+	async function patchProgress(input: { watchedEpisodes?: number[]; completed?: boolean }) {
+		if (!detail || progressBusy) return;
+		progressBusy = true;
+		const id = detail.tracked.id;
+		try {
+			const updated = await api.updateTrackedMedia(id, input);
+			tracked = tracked.map((t) => (t.id === id ? updated : t));
+			if (detail?.tracked.id === id) detail = { ...detail, tracked: updated };
+			if (updated.completedAt) completedOpen = true;
+		} catch {
+			toast.error("Couldn't save your progress.");
+		} finally {
+			progressBusy = false;
+		}
+	}
+
+	function toggleEpisode(n: number) {
+		if (!detail) return;
+		const cur = new Set(detail.tracked.watchedEpisodes);
+		if (cur.has(n)) cur.delete(n);
+		else cur.add(n);
+		void patchProgress({ watchedEpisodes: [...cur] });
+	}
+
+	const episodeCount = (t: TrackedMedia, rich: MediaDetail | null): number =>
+		rich?.episodes ?? t.meta?.episodes ?? 0;
+	const unitOf = (kind: MediaKind): string =>
+		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book'
+			? 'Ch'
+			: 'Ep';
 
 	const KINDS: { v: MediaKind; l: string }[] = [
 		{ v: 'anime', l: 'Anime' },
@@ -423,7 +484,8 @@
 				externalId: r.externalId,
 				title: r.title,
 				imageUrl: r.imageUrl,
-				url: r.url
+				url: r.url,
+				meta: r.meta
 			});
 			mediaQuery = '';
 			mediaResults = [];
@@ -1006,63 +1068,67 @@
 						</p>
 						<ul class="space-y-2">
 							{#each releases.slice(0, 8) as rel (rel.provider + rel.externalId + rel.label)}
-								<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
-									{#if rel.imageUrl}
-										<img
-											src={rel.imageUrl}
-											alt=""
-											class="h-12 w-9 shrink-0 rounded-md object-cover"
-											loading="lazy"
-										/>
-									{:else}
-										<span
-											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
-										>
-											<CalendarClock class="size-4" />
-										</span>
-									{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{rel.title}</span>
-										<span class="block text-xs text-muted-foreground">{rel.label}</span>
-									</span>
-									<span class="shrink-0 text-xs font-medium text-primary"
-										>{releaseDay(rel.releaseAt)}</span
+								<li>
+									<button
+										type="button"
+										class="flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+										onclick={() => openDetailForRelease(rel)}
 									>
+										{#if rel.imageUrl}
+											<img
+												src={rel.imageUrl}
+												alt=""
+												class="h-12 w-9 shrink-0 rounded-md object-cover"
+												loading="lazy"
+											/>
+										{:else}
+											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{rel.title}</span>
+											<span class="block text-xs text-muted-foreground">{rel.label}</span>
+										</span>
+										<span class="shrink-0 text-xs font-medium text-primary">{releaseDay(rel.releaseAt)}</span>
+									</button>
 								</li>
 							{/each}
 						</ul>
 					</div>
 				{/if}
 
-				{#if tracked.length}
+				{#if tracking.length}
 					<div class="space-y-2">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							Tracking
-						</p>
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Tracking</p>
 						<ul class="grid gap-2 sm:grid-cols-2">
-							{#each tracked as t (t.id)}
-								<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
-									{#if t.imageUrl}
-										<img
-											src={t.imageUrl}
-											alt=""
-											class="h-12 w-9 shrink-0 rounded-md object-cover"
-											loading="lazy"
-										/>
-									{:else}
-										<span
-											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
-										>
-											<CalendarClock class="size-4" />
-										</span>
-									{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{t.title}</span>
-										<span class="block text-xs text-muted-foreground capitalize">{t.kind}</span>
-									</span>
+							{#each tracking as t (t.id)}
+								{@const eps = episodeCount(t, null)}
+								<li
+									class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40"
+								>
 									<button
 										type="button"
-										class="text-muted-foreground transition-colors hover:text-destructive"
+										class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+										onclick={() => openDetail(t)}
+									>
+										{#if t.imageUrl}
+											<img src={t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
+										{:else}
+											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{t.title}</span>
+											<span class="block text-xs text-muted-foreground capitalize">
+												{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes.length}/{eps}{/if}
+											</span>
+										</span>
+									</button>
+									<button
+										type="button"
+										class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
 										aria-label="Stop tracking {t.title}"
 										onclick={() => untrack(t)}
 									>
@@ -1072,7 +1138,56 @@
 							{/each}
 						</ul>
 					</div>
-				{:else if !mediaResults.length}
+				{/if}
+
+				{#if completed.length}
+					<!-- Finished things fold away instead of cluttering the tracking grid. -->
+					<Collapsible.Root bind:open={completedOpen}>
+						<Collapsible.Trigger
+							class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+						>
+							<ChevronRight class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`} />
+							Completed ({completed.length})
+						</Collapsible.Trigger>
+						<Collapsible.Content>
+							<ul class="grid gap-2 pt-2 sm:grid-cols-2">
+								{#each completed as t (t.id)}
+									<li
+										class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"
+									>
+										<button
+											type="button"
+											class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+											onclick={() => openDetail(t)}
+										>
+											{#if t.imageUrl}
+												<img src={t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
+											{:else}
+												<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+													<CheckCheck class="size-4" />
+												</span>
+											{/if}
+											<span class="min-w-0 flex-1">
+												<span class="block truncate text-sm font-medium">{t.title}</span>
+												<span class="block text-xs text-muted-foreground capitalize">{t.kind} · finished</span>
+											</span>
+										</button>
+										<button
+											type="button"
+											class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+											aria-label="Remove {t.title}"
+											onclick={() => untrack(t)}
+										>
+											<X class="size-4" />
+										</button>
+									</li>
+								{/each}
+							</ul>
+						</Collapsible.Content>
+					</Collapsible.Root>
+				{/if}
+
+				{#if !tracked.length && !mediaResults.length}
 					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 						Track shows, manga, games or books — new episodes and chapters get a slot on your
 						timeline the day they drop. Webtoons & web serials work via their RSS feeds in
@@ -1209,6 +1324,158 @@
 					</Button>
 				</div>
 			{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Media detail: metadata + per-episode progress -->
+<Dialog.Root open={detail !== null} onOpenChange={(v) => !v && (detail = null)}>
+	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+		{#if detail}
+			{@const t = detail.tracked}
+			{@const rich = detail.rich}
+			{@const eps = episodeCount(t, rich)}
+			{@const unit = unitOf(t.kind)}
+			{@const watched = new Set(t.watchedEpisodes)}
+			<Dialog.Header>
+				<Dialog.Title class="pr-6 leading-snug">{rich?.title ?? t.title}</Dialog.Title>
+				<Dialog.Description class="capitalize">
+					{[
+						t.kind,
+						rich?.year,
+						rich?.status,
+						eps ? `${eps} ${unit === 'Ch' ? 'chapters' : 'episodes'}` : null,
+						rich?.runtimeMin ? `${rich.runtimeMin} min` : null
+					]
+						.filter(Boolean)
+						.join(' · ')}
+				</Dialog.Description>
+			</Dialog.Header>
+
+			<div class="flex gap-4">
+				{#if rich?.imageUrl ?? t.imageUrl}
+					<img
+						src={rich?.imageUrl ?? t.imageUrl}
+						alt=""
+						class="h-36 w-24 shrink-0 rounded-lg object-cover"
+					/>
+				{/if}
+				<div class="min-w-0 flex-1 space-y-2">
+					{#if rich?.genres?.length}
+						<div class="flex flex-wrap gap-1.5">
+							{#each rich.genres.slice(0, 6) as g (g)}
+								<span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">{g}</span>
+							{/each}
+						</div>
+					{/if}
+					{#if detail.loading}
+						<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
+					{:else if rich?.description}
+						<p class="line-clamp-6 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
+							{rich.description}
+						</p>
+					{:else}
+						<p class="text-sm text-muted-foreground">No description available.</p>
+					{/if}
+				</div>
+			</div>
+
+			{#if eps}
+				<div class="space-y-2">
+					<div class="flex items-center justify-between">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							{unit === 'Ch' ? 'Chapters' : 'Episodes'} — tap to mark watched
+						</p>
+						<span class="text-xs tabular-nums text-muted-foreground">
+							{t.watchedEpisodes.length}/{eps}
+						</span>
+					</div>
+					<!-- Progress so far, at a glance. -->
+					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
+						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
+					</div>
+					<div class="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pt-1">
+						{#each Array(eps) as _, idx (idx)}
+							{@const n = idx + 1}
+							<button
+								type="button"
+								disabled={progressBusy}
+								aria-pressed={watched.has(n)}
+								class={`min-w-9 rounded-md border px-2 py-1.5 text-xs tabular-nums transition-colors ${watched.has(n) ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+								onclick={() => toggleEpisode(n)}
+							>
+								{n}
+							</button>
+						{/each}
+					</div>
+					<div class="flex justify-end gap-2 pt-1">
+						{#if t.watchedEpisodes.length < eps}
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={progressBusy}
+								onclick={() =>
+									patchProgress({ watchedEpisodes: Array.from({ length: eps }, (_, k) => k + 1) })}
+							>
+								Mark all watched
+							</Button>
+						{:else}
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={progressBusy}
+								onclick={() => patchProgress({ watchedEpisodes: [], completed: false })}
+							>
+								Reset progress
+							</Button>
+						{/if}
+					</div>
+				</div>
+			{:else}
+				<!-- No episode count (movies, games, books without data): one switch. -->
+				<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
+					<div class="space-y-0.5">
+						<Label for="media-completed" class="text-sm font-medium">
+							{t.completedAt ? 'Completed' : 'Mark as completed'}
+						</Label>
+						<p class="text-xs text-muted-foreground">Finished items fold into Completed below.</p>
+					</div>
+					<Switch
+						id="media-completed"
+						checked={Boolean(t.completedAt)}
+						disabled={progressBusy}
+						onCheckedChange={(v) => patchProgress({ completed: v })}
+					/>
+				</div>
+			{/if}
+
+			<div class="flex items-center justify-between">
+				{#if rich?.url ?? t.url}
+					<Button
+						variant="outline"
+						size="sm"
+						class="gap-1.5"
+						href={rich?.url ?? t.url}
+						target="_blank"
+					>
+						<ExternalLink class="size-3.5" /> Open on {t.provider}
+					</Button>
+				{:else}
+					<span></span>
+				{/if}
+				<Button
+					variant="ghost"
+					size="sm"
+					class="text-muted-foreground hover:text-destructive"
+					onclick={() => {
+						const gone = t;
+						detail = null;
+						void untrack(gone);
+					}}
+				>
+					Stop tracking
+				</Button>
+			</div>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

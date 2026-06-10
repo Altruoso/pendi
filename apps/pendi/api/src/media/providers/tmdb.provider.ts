@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { MediaRelease, MediaSearchResult } from '@pendi/types';
+import type { MediaDetail, MediaRelease, MediaSearchResult } from '@pendi/types';
 
 const BASE = 'https://api.themoviedb.org/3';
 const IMG = 'https://image.tmdb.org/t/p/w342';
@@ -60,6 +60,46 @@ export class TmdbProvider {
       ) || undefined,
       url: `https://www.themoviedb.org/${kind}/${h.id}`,
     }));
+  }
+
+  /** Rich title detail for the watchlist dialog. */
+  async detail(
+    externalId: string,
+    kind: 'movie' | 'tv',
+  ): Promise<MediaDetail | null> {
+    const d = await this.get<{
+      title?: string;
+      name?: string;
+      overview?: string;
+      genres?: { name: string }[];
+      status?: string;
+      number_of_episodes?: number;
+      episode_run_time?: number[];
+      runtime?: number;
+      poster_path?: string;
+      backdrop_path?: string;
+      release_date?: string;
+      first_air_date?: string;
+    }>(`/${kind}/${externalId}`);
+    if (!d) return null;
+    return {
+      provider: this.id,
+      externalId,
+      kind,
+      title: (kind === 'movie' ? d.title : d.name) ?? `#${externalId}`,
+      description: d.overview || undefined,
+      imageUrl: d.poster_path ? `${IMG}${d.poster_path}` : undefined,
+      bannerUrl: d.backdrop_path ? `${IMG}${d.backdrop_path}` : undefined,
+      url: `https://www.themoviedb.org/${kind}/${externalId}`,
+      year:
+        Number(
+          (kind === 'movie' ? d.release_date : d.first_air_date)?.slice(0, 4),
+        ) || undefined,
+      status: d.status?.toLowerCase(),
+      genres: (d.genres ?? []).map((g) => g.name),
+      episodes: d.number_of_episodes,
+      runtimeMin: d.episode_run_time?.[0] ?? d.runtime,
+    };
   }
 
   /** Upcoming releases: a movie's release date / a show's next episode. */

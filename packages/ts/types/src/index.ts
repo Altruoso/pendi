@@ -586,9 +586,46 @@ export const TrackedMedia = z.object({
   title: z.string(),
   imageUrl: z.string().optional(),
   url: z.string().optional(),
+  /** Provider metadata captured at track time (episode counts, runtime…). */
+  meta: z
+    .object({
+      hltbMainHours: nullish(z.number()),
+      episodes: nullish(z.number().int()),
+      runtimeMin: nullish(z.number().int()),
+    })
+    .optional(),
+  /** Episode/chapter numbers the user has marked watched/read. */
+  watchedEpisodes: z.array(z.number().int()).default([]),
+  /** Set when everything's watched (auto) or the user marks it done. */
+  completedAt: z.iso.datetime().optional(),
   addedAt: z.iso.datetime(),
 });
 export type TrackedMedia = z.infer<typeof TrackedMedia>;
+
+/** Patch a tracked item's progress. Omitted fields are untouched. */
+export const UpdateTrackedRequest = z.object({
+  watchedEpisodes: z.array(z.number().int().min(1)).optional(),
+  completed: z.boolean().optional(),
+});
+export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
+
+/** Rich per-title detail for the watchlist dialog (provider-backed). */
+export const MediaDetail = z.object({
+  provider: z.string(),
+  externalId: z.string(),
+  kind: MediaKind,
+  title: z.string(),
+  description: nullish(z.string()),
+  imageUrl: nullish(z.string()),
+  bannerUrl: nullish(z.string()),
+  url: nullish(z.string()),
+  year: nullish(z.number().int()),
+  status: nullish(z.string()),
+  genres: z.array(z.string()).default([]),
+  episodes: nullish(z.number().int()),
+  runtimeMin: nullish(z.number().int()),
+});
+export type MediaDetail = z.infer<typeof MediaDetail>;
 
 /** Input to start tracking (usually a picked MediaSearchResult). */
 export const TrackMediaRequest = z.object({
@@ -598,6 +635,13 @@ export const TrackMediaRequest = z.object({
   title: z.string().min(1),
   imageUrl: z.string().optional(),
   url: z.string().optional(),
+  meta: z
+    .object({
+      hltbMainHours: nullish(z.number()),
+      episodes: nullish(z.number().int()),
+      runtimeMin: nullish(z.number().int()),
+    })
+    .optional(),
 });
 export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
 

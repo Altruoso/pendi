@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type {
+import type { MediaDetail,
   MediaKind,
   MediaSearchResponse,
   MediaSearchResult,
@@ -26,6 +26,21 @@ export class MediaService {
     private readonly tmdb: TmdbProvider,
     private readonly openLibrary: OpenLibraryProvider,
   ) {}
+
+  /** Provider-backed rich detail; null when the provider can't answer. */
+  async detail(
+    provider: string,
+    externalId: string,
+    kind: MediaKind,
+  ): Promise<MediaDetail | null> {
+    if (provider === 'anilist' && (kind === 'anime' || kind === 'manga')) {
+      return this.anilist.detail(externalId, kind);
+    }
+    if (provider === 'tmdb' && (kind === 'movie' || kind === 'tv')) {
+      return this.tmdb.detail(externalId, kind);
+    }
+    return null; // igdb/openlibrary/rss items fall back to the tracked row
+  }
 
   async search(query: string, kind?: MediaKind): Promise<MediaSearchResponse> {
     const providers: string[] = [];

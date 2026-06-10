@@ -13,6 +13,7 @@ import {
   FeedRecommendation,
   FocusSession,
   GeneratedDayPlan,
+  MediaDetail,
   MediaRelease,
   MediaSearchResponse,
   OnboardingProfile,
@@ -34,6 +35,7 @@ import {
   type SuggestKind,
   type TrackMediaRequest,
   type UpdateTodoRequest,
+  type UpdateTrackedRequest,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -237,6 +239,30 @@ export class PendiClient {
   /** Track a picked search result for release notifications & watch slots. */
   async trackMedia(input: TrackMediaRequest): Promise<TrackedMedia> {
     return TrackedMedia.parse(await this.post(`/media/track`, input));
+  }
+
+  /** Patch watch progress (per-episode marks / completed flag). */
+  async updateTrackedMedia(
+    id: string,
+    input: UpdateTrackedRequest,
+  ): Promise<TrackedMedia> {
+    return TrackedMedia.parse(
+      await this.json(`/media/track/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }),
+    );
+  }
+
+  /** Rich title detail for the watchlist dialog. */
+  async getMediaDetail(
+    provider: string,
+    externalId: string,
+    kind: MediaKind,
+  ): Promise<MediaDetail> {
+    const params = new URLSearchParams({ provider, externalId, kind });
+    return MediaDetail.parse(await this.json(`/media/detail?${params}`));
   }
 
   async untrackMedia(id: string): Promise<void> {

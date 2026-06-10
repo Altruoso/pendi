@@ -4,7 +4,7 @@ import { BaseRepository } from '../db/base.repository';
 import { DbService } from '../db/db.service';
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
-const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, addedAt`;
+const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, meta, watchedEpisodes, completedAt, addedAt`;
 
 /** Media the user tracks for releases. Normal surreal record ids. */
 @Injectable()
@@ -22,7 +22,7 @@ export class TrackedMediaRepository extends BaseRepository {
 
   async track(
     userId: string,
-    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+    item: Omit<TrackedMedia, 'id' | 'addedAt' | 'watchedEpisodes' | 'completedAt'>,
   ): Promise<TrackedMedia> {
     const [existing] = await this.db.query<[unknown[]]>(
       `SELECT ${FIELDS} FROM tracked_media
@@ -34,11 +34,31 @@ export class TrackedMediaRepository extends BaseRepository {
     const created = await this.create({
       ...item,
       user: userId,
+      watchedEpisodes: [],
       addedAt: new Date().toISOString(),
     });
     const parsed = TrackedMedia.safeParse(created);
     if (parsed.success) return parsed.data;
     throw new Error('Failed to track media');
+  }
+
+  /** Patch watch progress; null completedAt clears it. Returns the fresh row. */
+  async updateProgress(
+    userId: string,
+    id: string,
+    patch: { watchedEpisodes?: number[]; completedAt?: string | null },
+  ): Promise<TrackedMedia | null> {
+    await this.db.query(
+      `UPDATE tracked_media MERGE $patch
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, patch },
+    );
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT ${FIELDS} FROM tracked_media
+        WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1;`,
+      { tid: id, uid: userId },
+    );
+    return this.parse(rows)[0] ?? null;
   }
 
   async untrack(userId: string, id: string): Promise<void> {

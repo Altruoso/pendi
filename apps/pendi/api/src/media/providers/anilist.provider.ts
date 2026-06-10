@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { MediaRelease, MediaSearchResult } from '@pendi/types';
+import type { MediaDetail, MediaRelease, MediaSearchResult } from '@pendi/types';
 
 const GQL = 'https://graphql.anilist.co';
 
@@ -41,6 +41,52 @@ export class AnilistProvider {
       this.logger.warn(`AniList request failed: ${(err as Error).message}`);
       return null;
     }
+  }
+
+  /** Rich title detail for the watchlist dialog. */
+  async detail(
+    externalId: string,
+    kind: 'anime' | 'manga',
+  ): Promise<MediaDetail | null> {
+    const data = await this.gql<{
+      Media: AlMedia & {
+        description?: string;
+        genres?: string[];
+        status?: string;
+        bannerImage?: string;
+        coverImage?: { large?: string; extraLarge?: string };
+      };
+    }>(
+      `query ($id: Int) {
+        Media(id: $id) {
+          id title { romaji english } description(asHtml: false)
+          genres status episodes chapters duration siteUrl format
+          startDate { year } coverImage { large extraLarge } bannerImage
+        }
+      }`,
+      { id: Number(externalId) },
+    );
+    const m = data?.Media;
+    if (!m) return null;
+    return {
+      provider: this.id,
+      externalId,
+      kind,
+      title: m.title.english || m.title.romaji || `#${m.id}`,
+      // AniList descriptions carry light HTML — flatten to plain text.
+      description: m.description
+        ?.replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .trim(),
+      imageUrl: m.coverImage?.extraLarge ?? m.coverImage?.large ?? undefined,
+      bannerUrl: m.bannerImage ?? undefined,
+      url: m.siteUrl,
+      year: m.startDate?.year,
+      status: m.status?.toLowerCase().replace(/_/g, ' '),
+      genres: m.genres ?? [],
+      episodes: m.episodes ?? m.chapters ?? undefined,
+      runtimeMin: m.duration ?? undefined,
+    };
   }
 
   async search(
