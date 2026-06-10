@@ -52,6 +52,10 @@ export type Sex = z.infer<typeof Sex>;
 /** HH:MM 24-hour clock string. */
 export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM");
 
+/** Weekday, in iCalendar `BYDAY` form so it drops straight into an RRULE. */
+export const Weekday = z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
+export type Weekday = z.infer<typeof Weekday>;
+
 // ── Accounts & auth (web is account-required) ─────────────────────────────────
 
 /** A public user account (never includes the password hash). */
@@ -115,12 +119,32 @@ export const GeoLocation = z.object({
 });
 export type GeoLocation = z.infer<typeof GeoLocation>;
 
-/** An interest/hobby and how often the user wants it in their days. */
-export const Interest = z.object({
-  label: z.string().min(1),
-  cadencePerWeek: z.number().int().min(0).max(21).default(2),
+/**
+ * The user's work rhythm. **Profile-driven, never assumed** — "weekend" is not
+ * Saturday/Sunday (retail, shift work…), and hours are not 9–5. `days` lists the
+ * weekdays the user works; everything else is off time.
+ */
+export const WorkPattern = z.object({
+  days: z.array(Weekday).default([]),
+  start: ClockTime.default("09:00"),
+  end: ClockTime.default("17:00"),
 });
-export type Interest = z.infer<typeof Interest>;
+export type WorkPattern = z.infer<typeof WorkPattern>;
+
+/**
+ * A recurring personal goal/practice the user wants in their days (game, piano,
+ * socialize, art…). **Uncapped** — the user decides how many. `cadencePerWeek`
+ * is how often; `byDays` pins specific days (else the engine assigns them).
+ */
+export const Goal = z.object({
+  label: z.string().min(1),
+  activityType: ActivityType.default("leisure"),
+  cadencePerWeek: z.number().int().min(1).max(7).default(3),
+  byDays: z.array(Weekday).optional(),
+  durationMin: z.number().int().min(5).max(480).default(45),
+  preferredTime: ClockTime.optional(),
+});
+export type Goal = z.infer<typeof Goal>;
 
 /** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 export const OnboardingProfile = z.object({
@@ -130,7 +154,10 @@ export const OnboardingProfile = z.object({
   wake: ClockTime,
   sleep: ClockTime,
   amenities: z.array(z.string().min(1)).default([]),
-  interests: z.array(Interest).default([]),
+  /** Work rhythm (days + hours) — profile-driven, not assumed. */
+  work: WorkPattern.default({ days: [], start: "09:00", end: "17:00" }),
+  /** Recurring goals/practices the user wants; uncapped. */
+  goals: z.array(Goal).default([]),
   location: GeoLocation,
   cycle: CycleInfo.optional(),
 });
@@ -195,27 +222,100 @@ export const GeneratedDayPlan = z.object({
 });
 export type GeneratedDayPlan = z.infer<typeof GeneratedDayPlan>;
 
-/** One past recommendation, fed back so the cadence model can vary interests. */
-export const PlanHistoryEntry = z.object({
-  date: z.iso.date(),
-  interest: z.string().optional(),
-  activityType: ActivityType.optional(),
-});
-export type PlanHistoryEntry = z.infer<typeof PlanHistoryEntry>;
+// ── Recurring schedule + per-day overrides (the iCalendar master/override model) ─
 
-/** Request body for POST /plans/generate. */
+/**
+ * A recurring block in a schedule — the master component. `rrule` (an iCalendar
+ * RRULE string, e.g. `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`) says which days it
+ * recurs; `startLocal`+`durationMin` place it. docs/SCHEDULING.md.
+ */
+export const RecurringBlock = z.object({
+  uid: z.string(),
+  title: z.string().min(1),
+  kind: TimeKind.default("personal"),
+  activityType: ActivityType.default("other"),
+  rrule: z.string(),
+  startLocal: ClockTime,
+  durationMin: z.number().int().min(5).max(1440),
+  /** The goal label this block fulfills, if any. */
+  goal: z.string().optional(),
+  energyRequirement: z.number().min(0).max(1).default(0.3),
+  value: z.number().min(0).max(1).default(0.5),
+  recommendation: z.string().default(""),
+});
+export type RecurringBlock = z.infer<typeof RecurringBlock>;
+
+/**
+ * A schedule version. Append-only and time-versioned: past schedules are
+ * immutable. A day resolves to the highest-`priority` version whose
+ * [validFrom, validUntil] covers it (base = priority 0, open-ended; a temporary
+ * change is a higher-priority bounded version that reverts afterward).
+ */
+export const ScheduleVersion = z.object({
+  id: z.string(),
+  priority: z.number().int().default(0),
+  validFrom: z.iso.date(),
+  validUntil: z.iso.date().nullable().default(null),
+  blocks: z.array(RecurringBlock).default([]),
+  source: z.enum(["profile", "user", "llm"]).default("profile"),
+  createdAt: z.iso.datetime(),
+});
+export type ScheduleVersion = z.infer<typeof ScheduleVersion>;
+
+/** The fields a per-day override may change on a block (for `modify`/`add`). */
+export const OverridePatch = z
+  .object({
+    title: z.string(),
+    startLocal: ClockTime,
+    durationMin: z.number().int().min(5).max(1440),
+    kind: TimeKind,
+    activityType: ActivityType,
+    recommendation: z.string(),
+    goal: z.string(),
+    energy: EnergyLevel,
+    outcome: z.enum(["success", "fail"]),
+  })
+  .partial();
+export type OverridePatch = z.infer<typeof OverridePatch>;
+
+/**
+ * A standalone per-day adjustment over the resolved schedule — does NOT create a
+ * schedule version. `exclude` → EXDATE (skip), `modify` → RECURRENCE-ID override,
+ * `add` → a one-off event that day. Written by the user or the LLM anomaly layer.
+ */
+export const DayOverride = z.object({
+  id: z.string(),
+  date: z.iso.date(),
+  uid: z.string(),
+  op: z.enum(["modify", "exclude", "add"]),
+  patch: OverridePatch.optional(),
+  source: z.enum(["user", "llm"]).default("user"),
+  createdAt: z.iso.datetime(),
+});
+export type DayOverride = z.infer<typeof DayOverride>;
+
+/** Input to append a schedule version (server assigns id + createdAt). */
+export const ScheduleUpdateRequest = z.object({
+  blocks: z.array(RecurringBlock).default([]),
+  validFrom: z.iso.date().optional(),
+  validUntil: z.iso.date().nullable().optional(),
+  priority: z.number().int().optional(),
+  source: z.enum(["profile", "user", "llm"]).default("user"),
+});
+export type ScheduleUpdateRequest = z.infer<typeof ScheduleUpdateRequest>;
+
+/** Input to save a per-day override (server assigns id + createdAt). */
+export const SaveOverrideRequest = z.object({
+  date: z.iso.date(),
+  uid: z.string(),
+  op: z.enum(["modify", "exclude", "add"]),
+  patch: OverridePatch.optional(),
+});
+export type SaveOverrideRequest = z.infer<typeof SaveOverrideRequest>;
+
+/** Request body for generating/resolving a single day. */
 export const GenerateDayPlanRequest = z.object({
   profile: OnboardingProfile,
   date: z.iso.date(),
-  history: z.array(PlanHistoryEntry).default([]),
 });
 export type GenerateDayPlanRequest = z.infer<typeof GenerateDayPlanRequest>;
-
-/** A persisted day's plan, tuned to the user. */
-export const DayPlan = z.object({
-  id: z.string(),
-  userId: z.string(),
-  date: z.iso.date(),
-  blocks: z.array(PlanBlock).default([]),
-});
-export type DayPlan = z.infer<typeof DayPlan>;

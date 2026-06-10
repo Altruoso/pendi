@@ -1,70 +1,127 @@
-import { createEvents, type DateArray, type EventAttributes } from 'ics';
-import * as nodeIcal from 'node-ical';
+import ICAL from 'ical.js';
 import type {
+  ScheduleVersion,
+  DayOverride,
   GeneratedDayPlan,
-  PlanHistoryEntry,
-  ActivityType,
+  RecurringBlock,
 } from '@pendi/types';
 
-/** A day's plan is a set of timed events; we persist/export it as iCalendar
- *  (RFC 5545) using the `ics` library (generation) and `node-ical` (read-back).
- *  Block metadata that the cadence model needs rides along as `categories`. */
+/**
+ * iCalendar (RFC 5545) at the edge — rendered from the typed schedule/overrides,
+ * never the canonical store. `scheduleToICS` emits the real recurring calendar
+ * (master VEVENTs with RRULE + RECURRENCE-ID/EXDATE overrides) for subscription;
+ * `dayToICS` emits a single expanded day. Built with `ical.js`.
+ */
 
-/** `2026-06-10T07:00:00Z` → `[2026, 6, 10, 7, 0]` (ics months are 1-based). */
-function toDateArray(iso: string): DateArray {
-  const m = /(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
-  if (!m) throw new Error(`Unparseable block time: ${iso}`);
-  return [+m[1], +m[2], +m[3], +m[4], +m[5]];
+const PRODID = '-//Pendi//Day Plan//EN';
+const uidOf = (blockUid: string) => `${blockUid}@pendi.app`;
+const localTime = (iso: string) =>
+  ICAL.Time.fromString(iso.replace(/Z$/, '').slice(0, 19), undefined);
+const atLocal = (date: string, hhmm: string) =>
+  ICAL.Time.fromString(`${date}T${hhmm}:00`, undefined);
+
+function newCalendar(name: string): InstanceType<typeof ICAL.Component> {
+  const cal = new ICAL.Component(['vcalendar', [], []]);
+  cal.updatePropertyWithValue('prodid', PRODID);
+  cal.updatePropertyWithValue('version', '2.0');
+  cal.updatePropertyWithValue('calscale', 'GREGORIAN');
+  cal.updatePropertyWithValue('x-wr-calname', name);
+  return cal;
 }
 
-/** Serialize a generated day to an iCalendar (`.ics`) document. */
-export function dayPlanToICS(plan: GeneratedDayPlan): string {
-  const events: EventAttributes[] = plan.blocks.map((b) => ({
-    uid: `${b.id}@pendi.app`,
-    // Floating local wall-clock (no timezone conversion) — matches the timeline.
-    start: toDateArray(b.start),
-    startInputType: 'local',
-    startOutputType: 'local',
-    end: toDateArray(b.end),
-    endInputType: 'local',
-    endOutputType: 'local',
-    title: b.title,
-    description: b.recommendation,
-    categories: [
-      b.kind,
-      ...(b.interest ? [`interest:${b.interest}`] : []),
-      `activity:${b.activityType}`,
-    ],
-    calName: `Pendi — ${plan.date}`,
-    productId: 'pendi/engine',
-  }));
-  const { error, value } = createEvents(events);
-  if (error || !value) throw error ?? new Error('ICS generation failed');
-  return value;
+/** A recurring master VEVENT for one block, anchored on `anchorDate`. */
+function masterEvent(block: RecurringBlock, anchorDate: string) {
+  const ve = new ICAL.Component('vevent');
+  ve.updatePropertyWithValue('uid', uidOf(block.uid));
+  ve.updatePropertyWithValue('dtstart', atLocal(anchorDate, block.startLocal));
+  ve.updatePropertyWithValue('duration', `PT${block.durationMin}M`);
+  ve.updatePropertyWithValue('summary', block.title);
+  if (block.recommendation)
+    ve.updatePropertyWithValue('description', block.recommendation);
+  ve.updatePropertyWithValue('rrule', ICAL.Recur.fromString(block.rrule));
+  ve.updatePropertyWithValue('categories', block.kind);
+  return ve;
 }
 
-/** Read a stored day's events back into the cadence model's lightweight history
- *  (the day's `date` plus each event's interest / activity type). */
-export function icsToHistoryEntries(
-  ics: string,
-  date: string,
-): PlanHistoryEntry[] {
-  const parsed = nodeIcal.sync.parseICS(ics);
-  const entries: PlanHistoryEntry[] = [];
-  for (const comp of Object.values(parsed)) {
-    if (!comp || comp.type !== 'VEVENT') continue;
-    const cats = comp.categories ?? [];
-    const interest = cats
-      .find((c) => c.startsWith('interest:'))
-      ?.slice('interest:'.length);
-    const activity = cats
-      .find((c) => c.startsWith('activity:'))
-      ?.slice('activity:'.length);
-    entries.push({
-      date,
-      interest,
-      activityType: activity as ActivityType | undefined,
-    });
+/**
+ * The user's standing schedule as a subscribable recurring calendar: one master
+ * VEVENT per block, with each override applied as an EXDATE (skip), a
+ * RECURRENCE-ID override (modify), or a standalone event (add).
+ */
+export function scheduleToICS(
+  schedule: ScheduleVersion,
+  overrides: DayOverride[] = [],
+  calName = 'Pendi',
+): string {
+  const cal = newCalendar(calName);
+  const byUid = new Map(schedule.blocks.map((b) => [b.uid, b]));
+  const masters = new Map<string, InstanceType<typeof ICAL.Component>>();
+
+  for (const block of schedule.blocks) {
+    const ve = masterEvent(block, schedule.validFrom);
+    masters.set(block.uid, ve);
+    cal.addSubcomponent(ve);
   }
-  return entries;
+
+  for (const o of overrides) {
+    const block = byUid.get(o.uid);
+    if (o.op === 'exclude' && block) {
+      masters
+        .get(o.uid)
+        ?.addPropertyWithValue('exdate', atLocal(o.date, block.startLocal));
+    } else if (o.op === 'modify' && block) {
+      const ov = new ICAL.Component('vevent');
+      ov.updatePropertyWithValue('uid', uidOf(block.uid));
+      ov.updatePropertyWithValue(
+        'recurrence-id',
+        atLocal(o.date, block.startLocal),
+      );
+      ov.updatePropertyWithValue(
+        'dtstart',
+        atLocal(o.date, o.patch?.startLocal ?? block.startLocal),
+      );
+      ov.updatePropertyWithValue(
+        'duration',
+        `PT${o.patch?.durationMin ?? block.durationMin}M`,
+      );
+      ov.updatePropertyWithValue('summary', o.patch?.title ?? block.title);
+      const desc = o.patch?.recommendation ?? block.recommendation;
+      if (desc) ov.updatePropertyWithValue('description', desc);
+      cal.addSubcomponent(ov);
+    } else if (o.op === 'add') {
+      const ev = new ICAL.Component('vevent');
+      ev.updatePropertyWithValue('uid', `${o.uid}-${o.date}@pendi.app`);
+      ev.updatePropertyWithValue(
+        'dtstart',
+        atLocal(o.date, o.patch?.startLocal ?? '12:00'),
+      );
+      ev.updatePropertyWithValue(
+        'duration',
+        `PT${o.patch?.durationMin ?? 45}M`,
+      );
+      ev.updatePropertyWithValue('summary', o.patch?.title ?? 'Personal time');
+      if (o.patch?.recommendation)
+        ev.updatePropertyWithValue('description', o.patch.recommendation);
+      cal.addSubcomponent(ev);
+    }
+  }
+
+  return cal.toString();
+}
+
+/** A single expanded day as plain (non-recurring) events. */
+export function dayToICS(plan: GeneratedDayPlan): string {
+  const cal = newCalendar(`Pendi — ${plan.date}`);
+  for (const b of plan.blocks) {
+    const ve = new ICAL.Component('vevent');
+    ve.updatePropertyWithValue('uid', `${b.id}@pendi.app`);
+    ve.updatePropertyWithValue('dtstart', localTime(b.start));
+    ve.updatePropertyWithValue('dtend', localTime(b.end));
+    ve.updatePropertyWithValue('summary', b.title);
+    if (b.recommendation)
+      ve.updatePropertyWithValue('description', b.recommendation);
+    ve.updatePropertyWithValue('categories', b.kind);
+    cal.addSubcomponent(ve);
+  }
+  return cal.toString();
 }

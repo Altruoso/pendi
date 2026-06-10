@@ -180,9 +180,14 @@ capability; the model supports it now.)
 
 Energy says *when* to do things; this says *how many distinct things* a day should hold. Too few
 events ⇒ monotony and missed mastery/pleasure; too many ⇒ fragmentation, attention residue, and
-stress. Several independent literatures converge on a narrow band, and Pendi scales within it per
-person. The deterministic engine computes this **event budget**; the AI layer then reshapes the
-blocks to fit it (§4.6).
+stress. Several independent literatures converge on a narrow band, and Pendi computes a comfortable
+target per person.
+
+> **Advisory, not a cap.** This budget is *guidance*, never a hard limit. The user decides how many
+> goals they want — autonomy is itself a driver of wellbeing (SDT). If they want to game, practice
+> piano, socialize, and do art *every day*, Pendi schedules all four (see
+> [`SCHEDULING.md`](SCHEDULING.md)). The energy science informs *ordering and pacing*; it does not
+> truncate the user's day. `eventBudget` is surfaced as a gentle "this is a lot for one day" signal.
 
 ### 5.1 What bounds the count
 

@@ -6,7 +6,6 @@
 import type {
   OnboardingProfile,
   WeatherSummary,
-  PlanHistoryEntry,
   GeneratedDayPlan,
   EnergyPoint,
 } from "@pendi/types";
@@ -16,15 +15,13 @@ import {
   weatherMultiplier,
   SAMPLE_STEP,
 } from "./energy-model.js";
-import { buildBlocks, buildIntro } from "./recommender.js";
-import { chooseInterests } from "./cadence.js";
-import { idealEventCount } from "./day-structure.js";
+import { buildBaseSchedule, expandSchedule } from "./schedule.js";
 
 export * from "./energy-model.js";
 export * from "./activities.js";
-export * from "./cadence.js";
 export * from "./recommender.js";
 export * from "./day-structure.js";
+export * from "./schedule.js";
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -33,30 +30,16 @@ function toCurve(values: number[]): EnergyPoint[] {
 }
 
 /**
- * Generate a full day: greeting, energy curve, and recommendation blocks.
- * The curve is computed deterministically (chronobiology + weather + planned
- * activity effects); recommendations come from the rules. The API may then have
- * Claude rewrite the *copy* over this same curve — the science never changes.
+ * Generate a day for a profile with no stored schedule: build the base recurring
+ * schedule and expand it for `date`. The persisted path resolves a stored
+ * schedule version + that day's overrides and calls `expandSchedule` directly.
  */
 export function generateDayPlan(
   profile: OnboardingProfile,
   date: string,
   weather?: WeatherSummary,
-  history: PlanHistoryEntry[] = [],
 ): GeneratedDayPlan {
-  const w = weatherMultiplier(weather);
-  const base = baselineEnergy(profile, date).map((v) => clamp(v * w));
-  const interests = chooseInterests(profile.interests, date, history, 2);
-  const blocks = buildBlocks(profile, date, base, weather, interests);
-  const withActivity = applyActivityEffects(base, blocks);
-  return {
-    date,
-    intro: buildIntro(profile),
-    weather,
-    targetEvents: idealEventCount(profile),
-    energyCurve: toCurve(withActivity),
-    blocks,
-  };
+  return expandSchedule(buildBaseSchedule(profile), profile, date, weather);
 }
 
 /**

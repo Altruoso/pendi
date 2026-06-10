@@ -1,17 +1,13 @@
 import { Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
-import { generateDayPlan } from '@pendi/engine';
-import {
-  GeneratedDayPlan,
-  type GenerateDayPlanRequest,
-  type WeatherSummary,
-} from '@pendi/types';
+import { GeneratedDayPlan, type OnboardingProfile } from '@pendi/types';
 import type { PlanGenerator } from './plan-generator';
 
 /**
- * Claude wraps the engine: the energy curve + blocks are computed deterministically,
- * then Claude rewrites the recommendation copy + greeting in Pendi's warm voice.
- * On any failure it falls back to the engine's own copy — the science never changes.
+ * Claude refines the deterministically-expanded day: it rewrites the
+ * recommendation copy + greeting in Pendi's warm voice over the same blocks and
+ * energy curve. On any failure it falls back to the engine's own copy — the
+ * schedule + science never change.
  */
 export class ClaudeGenerator implements PlanGenerator {
   private readonly logger = new Logger(ClaudeGenerator.name);
@@ -21,11 +17,10 @@ export class ClaudeGenerator implements PlanGenerator {
     this.client = new Anthropic({ apiKey });
   }
 
-  async generate(
-    req: GenerateDayPlanRequest,
-    weather?: WeatherSummary,
+  async refine(
+    base: GeneratedDayPlan,
+    profile: OnboardingProfile,
   ): Promise<GeneratedDayPlan> {
-    const base = generateDayPlan(req.profile, req.date, weather, req.history);
     try {
       const system =
         "You are Pendi, a warm, calm day-planning companion. Rewrite each block's " +
@@ -33,7 +28,7 @@ export class ClaudeGenerator implements PlanGenerator {
         'pushy, never guilt or streaks. Keep each recommendation to 1–2 sentences. Honor ' +
         "the block's kind and the person's interests/amenities. Return ONLY JSON.";
       const payload = {
-        profile: req.profile,
+        profile,
         intro: base.intro,
         blocks: base.blocks.map((b) => ({
           id: b.id,

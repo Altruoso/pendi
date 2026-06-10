@@ -66,3 +66,13 @@ block scripted downloads, so click through to read. Each entry notes the model c
 | Cuijpers, van Straten & Warmerdam 2007 — behavioural activation meta-analysis | floor: ≥1 mastery + 1 pleasure/day | 🔗 [ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S027273580600136X) |
 | Urban-Wojcik et al. 2022 — activity diversity & affect/cognition | variety floor for wellbeing | 🔗 [PMC8754752](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8754752/) |
 | Heller et al. 2020 — real-world experiential diversity → positive affect | variety → mood | 🔗 [Nature Neuroscience](https://www.nature.com/articles/s41593-020-0636-4) |
+
+## Scheduling model — recurring schedule + per-day overrides ([SCHEDULING.md](../SCHEDULING.md))
+
+| Spec / source | Grounds | File / link |
+|---|---|---|
+| RFC 5545 — iCalendar | RRULE, RECURRENCE-ID (§3.8.4.4), EXDATE/RDATE (§3.8.5) — the master/override model | 📄 `rfc5545-icalendar.txt` |
+| RFC 4791 — CalDAV | store master + overridden components together; expand on read | 📄 `rfc4791-caldav.txt` |
+| Google Calendar — recurring events | `recurringEventId` + `originalStartTime` instance/override model | 🔗 [guide](https://developers.google.com/workspace/calendar/api/guides/recurringevents) |
+| `ical.js` (Mozilla) | parse / expand (RecurExpansion) / serialize iCalendar incl. overrides | 🔗 [GitHub](https://github.com/kewisch/ical.js) |
+| `rrule` (jkbrzt) | RRULE/RRuleSet expansion (`between`, rdate/exdate) | 🔗 [GitHub](https://github.com/jkbrzt/rrule) |

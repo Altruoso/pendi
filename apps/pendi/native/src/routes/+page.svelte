@@ -13,9 +13,10 @@
 		wake: '07:00',
 		sleep: '23:00',
 		amenities: ['gym', 'kitchen', 'park'],
-		interests: [
-			{ label: 'guitar', cadencePerWeek: 3 },
-			{ label: 'reading', cadencePerWeek: 7 }
+		work: { days: ['MO', 'TU', 'WE', 'TH', 'FR'], start: '09:00', end: '17:00' },
+		goals: [
+			{ label: 'guitar', activityType: 'focus', cadencePerWeek: 3, durationMin: 30 },
+			{ label: 'reading', activityType: 'leisure', cadencePerWeek: 7, durationMin: 30 }
 		],
 		location: { label: 'Local' }
 	};

@@ -20,6 +20,14 @@
 		onsubmit: (profile: OnboardingProfile) => Promise<void> | void;
 	} = $props();
 
+	type Weekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
+	type Goal = {
+		label: string;
+		cadencePerWeek: number;
+		activityType: 'leisure' | 'focus' | 'movement' | 'rest' | 'meal' | 'other';
+		durationMin: number;
+	};
+
 	const initialData = {
 		name: '',
 		age: 30,
@@ -27,11 +35,22 @@
 		wake: '07:00',
 		sleep: '23:00',
 		amenities: [] as string[],
-		interests: [] as { label: string; cadencePerWeek: number }[],
+		work: { days: [] as Weekday[], start: '09:00', end: '17:00' },
+		goals: [] as Goal[],
 		location: { label: '' },
 		cycle: { enabled: false, avgCycleLength: 28, lastPeriodStart: undefined },
 		...initial
 	};
+
+	const WEEKDAYS: { v: Weekday; l: string }[] = [
+		{ v: 'MO', l: 'Mon' },
+		{ v: 'TU', l: 'Tue' },
+		{ v: 'WE', l: 'Wed' },
+		{ v: 'TH', l: 'Thu' },
+		{ v: 'FR', l: 'Fri' },
+		{ v: 'SA', l: 'Sat' },
+		{ v: 'SU', l: 'Sun' }
+	];
 
 	const form = superForm(defaults(initialData, zod4(OnboardingProfile)), {
 		SPA: true,
@@ -51,8 +70,8 @@
 	};
 
 	let amenityDraft = $state('');
-	let interestDraft = $state('');
-	let cadenceDraft = $state('3');
+	let goalDraft = $state('');
+	let cadenceDraft = $state('7');
 	const CADENCE_LABEL: Record<string, string> = {
 		'7': 'daily',
 		'3': 'a few times a week',
@@ -65,14 +84,18 @@
 		if (v && !$formData.amenities.includes(v)) $formData.amenities = [...$formData.amenities, v];
 		amenityDraft = '';
 	}
-	function addInterest() {
-		const v = interestDraft.trim();
-		if (v && !$formData.interests.some((i) => i.label === v))
-			$formData.interests = [
-				...$formData.interests,
-				{ label: v, cadencePerWeek: Number(cadenceDraft) }
+	function addGoal() {
+		const v = goalDraft.trim();
+		if (v && !$formData.goals.some((g) => g.label === v))
+			$formData.goals = [
+				...$formData.goals,
+				{ label: v, cadencePerWeek: Number(cadenceDraft), activityType: 'leisure', durationMin: 45 }
 			];
-		interestDraft = '';
+		goalDraft = '';
+	}
+	function toggleWorkDay(d: Weekday) {
+		const days = $formData.work.days;
+		$formData.work.days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d];
 	}
 </script>
 
@@ -181,17 +204,53 @@
 		<Form.FieldErrors />
 	</Form.Field>
 
-	<!-- Interests -->
-	<Form.Field {form} name="interests">
-		<Label>What do you love?</Label>
+	<!-- Work rhythm (profile-driven; weekend is whatever you say it is) -->
+	<div class="space-y-3">
+		<Label>When do you work?</Label>
 		<Form.Description>
-			Music, art, games, anime, reading… and how often you'd like to make time for them.
+			Pick your work days and hours — there's no assumed Mon–Fri or 9–5. Leave days empty if you
+			don't have set work time.
+		</Form.Description>
+		<div class="flex flex-wrap gap-1.5">
+			{#each WEEKDAYS as d (d.v)}
+				<button
+					type="button"
+					onclick={() => toggleWorkDay(d.v)}
+					class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+						($formData.work.days.includes(d.v)
+							? 'border-primary bg-primary text-primary-foreground'
+							: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+				>
+					{d.l}
+				</button>
+			{/each}
+		</div>
+		{#if $formData.work.days.length}
+			<div class="grid max-w-sm gap-4 sm:grid-cols-2">
+				<div class="space-y-1">
+					<Label for="work-start">Start</Label>
+					<Input id="work-start" type="time" bind:value={$formData.work.start} />
+				</div>
+				<div class="space-y-1">
+					<Label for="work-end">End</Label>
+					<Input id="work-end" type="time" bind:value={$formData.work.end} />
+				</div>
+			</div>
+		{/if}
+	</div>
+
+	<!-- Goals — uncapped; the day flexes to fit them -->
+	<Form.Field {form} name="goals">
+		<Label>What do you want in your days?</Label>
+		<Form.Description>
+			Music, art, games, piano, time with people… add as many as you like and how often. Pendi fits
+			them all in — there's no cap.
 		</Form.Description>
 		<div class="flex gap-2">
 			<Input
-				bind:value={interestDraft}
-				placeholder="Add an interest"
-				onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addInterest())}
+				bind:value={goalDraft}
+				placeholder="Add a goal"
+				onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addGoal())}
 			/>
 			<Select.Root type="single" bind:value={cadenceDraft}>
 				<Select.Trigger class="w-44">{CADENCE_LABEL[cadenceDraft]}</Select.Trigger>
@@ -201,20 +260,19 @@
 					<Select.Item value="1" label="weekly" />
 				</Select.Content>
 			</Select.Root>
-			<Button type="button" variant="outline" size="icon" onclick={addInterest}>
+			<Button type="button" variant="outline" size="icon" onclick={addGoal}>
 				<Plus class="size-4" />
 			</Button>
 		</div>
-		{#if $formData.interests.length}
+		{#if $formData.goals.length}
 			<div class="flex flex-wrap gap-2">
-				{#each $formData.interests as i (i.label)}
+				{#each $formData.goals as g (g.label)}
 					<span class="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs">
-						{i.label} · {cadenceText(i.cadencePerWeek)}
+						{g.label} · {cadenceText(g.cadencePerWeek)}
 						<button
 							type="button"
-							aria-label="Remove {i.label}"
-							onclick={() =>
-								($formData.interests = $formData.interests.filter((x) => x.label !== i.label))}
+							aria-label="Remove {g.label}"
+							onclick={() => ($formData.goals = $formData.goals.filter((x) => x.label !== g.label))}
 						>
 							<X class="size-3" />
 						</button>

@@ -5,8 +5,12 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { OnboardingProfile } from '@pendi/types';
-import type { Store, StoredDay } from './store.interface';
+import type {
+  OnboardingProfile,
+  ScheduleVersion,
+  DayOverride,
+} from '@pendi/types';
+import type { Store } from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
 
@@ -68,13 +72,23 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   ): Promise<OnboardingProfile> {
     return this.impl.saveProfile(userId, profile);
   }
-  saveDay(userId: string, date: string, ics: string): Promise<void> {
-    return this.impl.saveDay(userId, date, ics);
+  appendSchedule(userId: string, version: ScheduleVersion): Promise<void> {
+    return this.impl.appendSchedule(userId, version);
   }
-  getDay(userId: string, date: string): Promise<string | null> {
-    return this.impl.getDay(userId, date);
+  getSchedules(userId: string): Promise<ScheduleVersion[]> {
+    return this.impl.getSchedules(userId);
   }
-  getRecentDays(userId: string, limit?: number): Promise<StoredDay[]> {
-    return this.impl.getRecentDays(userId, limit);
+  saveOverride(userId: string, override: DayOverride): Promise<void> {
+    return this.impl.saveOverride(userId, override);
+  }
+  getOverrides(userId: string, date: string): Promise<DayOverride[]> {
+    return this.impl.getOverrides(userId, date);
+  }
+  getOverridesRange(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<DayOverride[]> {
+    return this.impl.getOverridesRange(userId, from, to);
   }
 }

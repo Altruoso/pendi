@@ -1,16 +1,13 @@
-import type { OnboardingProfile } from '@pendi/types';
-
-/** A stored day: the plan serialized as an iCalendar (`.ics`) document. */
-export interface StoredDay {
-  /** ISO date (YYYY-MM-DD). */
-  date: string;
-  /** The day's events as a VCALENDAR document. */
-  ics: string;
-}
+import type {
+  OnboardingProfile,
+  ScheduleVersion,
+  DayOverride,
+} from '@pendi/types';
 
 /**
- * App-domain persistence: profiles + the day plans (stored as ICS, one document
- * per day). Implemented by SurrealDB (real) and an in-memory fallback.
+ * App-domain persistence: profiles, the user's append-only **schedule versions**
+ * (recurring blocks), and per-day **overrides** (standalone adjustments over the
+ * resolved schedule). A day is computed from these — never stored per-day.
  * Accounts/sessions are owned by Better Auth, not this store.
  */
 export interface Store {
@@ -27,10 +24,19 @@ export interface Store {
     profile: OnboardingProfile,
   ): Promise<OnboardingProfile>;
 
-  /** Upsert a day's plan as an ICS document (one row per user+date). */
-  saveDay(userId: string, date: string, ics: string): Promise<void>;
-  /** A single day's ICS, or null if none stored (point lookup). */
-  getDay(userId: string, date: string): Promise<string | null>;
-  /** Recent days, newest first — for cadence and calendar export. */
-  getRecentDays(userId: string, limit?: number): Promise<StoredDay[]>;
+  /** Append a schedule version (immutable; past schedules are never rewritten). */
+  appendSchedule(userId: string, version: ScheduleVersion): Promise<void>;
+  /** All of the user's schedule versions (for priority/effectivity resolution). */
+  getSchedules(userId: string): Promise<ScheduleVersion[]>;
+
+  /** Upsert a per-day override (keyed by user + date + block uid). */
+  saveOverride(userId: string, override: DayOverride): Promise<void>;
+  /** Overrides for a single date. */
+  getOverrides(userId: string, date: string): Promise<DayOverride[]>;
+  /** Overrides across a date range (inclusive) — for calendar export. */
+  getOverridesRange(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<DayOverride[]>;
 }

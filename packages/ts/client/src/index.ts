@@ -1,9 +1,10 @@
 import {
-  DayPlan,
   GeneratedDayPlan,
   OnboardingProfile,
   type ConnectivityMode,
-  type PlanHistoryEntry,
+  type SaveOverrideRequest,
+  type ScheduleUpdateRequest,
+  type ScheduleVersion,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -110,19 +111,28 @@ export class PendiClient {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
   }
 
-  /** Generate a day's plan (energy curve + recommendation blocks). */
+  /** Resolve + expand a day (schedule + overrides → energy curve + blocks). */
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
-    history: PlanHistoryEntry[] = [],
   ): Promise<GeneratedDayPlan> {
     return GeneratedDayPlan.parse(
-      await this.post(`/plans/generate`, { profile, date, history }),
+      await this.post(`/plans/generate`, { profile, date }),
     );
   }
 
-  /** Fetch the persisted plan for a given ISO date (YYYY-MM-DD). */
-  async getDayPlan(date: string): Promise<DayPlan> {
-    return DayPlan.parse(await this.json(`/plans/${date}`));
+  /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
+  async saveOverride(input: SaveOverrideRequest): Promise<void> {
+    await this.post(`/plans/override`, input);
+  }
+
+  /** Append a schedule version (append-only; temporary = higher priority + range). */
+  async updateSchedule(input: ScheduleUpdateRequest): Promise<ScheduleVersion> {
+    return (await this.post(`/plans/schedule`, input)) as ScheduleVersion;
+  }
+
+  /** URL for the subscribable recurring calendar (fetch with the bearer token). */
+  calendarIcsUrl(): string {
+    return `${this.baseUrl}/plans/calendar.ics`;
   }
 }
