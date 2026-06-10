@@ -124,19 +124,36 @@
 		return m ? Number(m[1]) : null;
 	};
 
-	const backlog = $derived(
-		pastReleases
-			.filter((r) => {
-				const t = tracked.find(
-					(x) => x.provider === r.provider && x.externalId === r.externalId
-				);
-				if (!t || t.completedAt) return false;
-				const n = epNumOf(r.label);
-				return n === null || !t.watchedEpisodes.includes(n);
-			})
-			// Oldest first — catch-up order.
-			.sort((a, b) => a.releaseAt.localeCompare(b.releaseAt))
-	);
+	/**
+	 * Per-series catch-up: every aired-but-unwatched episode. "Aired" is
+	 * inferred from the next upcoming release (next − 1), else the highest
+	 * past release we synced, else the full count (finished shows).
+	 */
+	const backlogSeries = $derived.by(() => {
+		const numsFor = (list: MediaRelease[], t: TrackedMedia) =>
+			list
+				.filter((r) => r.provider === t.provider && r.externalId === t.externalId)
+				.map((r) => epNumOf(r.label))
+				.filter((n): n is number => n !== null);
+		const out: { t: TrackedMedia; aired: number; unwatched: number[] }[] = [];
+		for (const t of tracked) {
+			if (t.completedAt) continue;
+			const epCount = t.meta?.episodes ?? null;
+			const future = numsFor(releases, t);
+			const past = numsFor(pastReleases, t);
+			let aired: number;
+			if (future.length) aired = Math.min(...future) - 1;
+			else if (past.length) aired = Math.max(...past);
+			else if (epCount) aired = epCount; // no schedule info → assume it's all out
+			else aired = 0; // ongoing, unknown count, nothing synced yet
+			if (epCount) aired = Math.min(aired, epCount);
+			const watched = new Set(t.watchedEpisodes);
+			const unwatched: number[] = [];
+			for (let n = 1; n <= aired; n++) if (!watched.has(n)) unwatched.push(n);
+			if (unwatched.length) out.push({ t, aired, unwatched });
+		}
+		return out.sort((a, b) => a.t.title.localeCompare(b.t.title));
+	});
 
 	/** Patch a tracked row and reflect it everywhere (list + open dialog). */
 	async function patchTracked(
@@ -150,13 +167,8 @@
 		return updated;
 	}
 
-	/** One-tap "watched it" on a backlog row. */
-	async function markBacklogWatched(rel: MediaRelease) {
-		const t = tracked.find(
-			(x) => x.provider === rel.provider && x.externalId === rel.externalId
-		);
-		const n = epNumOf(rel.label);
-		if (!t || n === null) return;
+	/** One-tap "watched it" for a single episode chip in the backlog. */
+	async function markEpisodeWatched(t: TrackedMedia, n: number) {
 		try {
 			await patchTracked(t.id, { watchedEpisodes: [...t.watchedEpisodes, n] });
 		} catch {
@@ -1147,53 +1159,6 @@
 					</div>
 				{/if}
 
-				{#if backlog.length}
-					<!-- Released but not yet watched — tick off straight from the list. -->
-					<div class="space-y-2">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							Backlog — out now, unwatched
-						</p>
-						<ul class="space-y-2">
-							{#each backlog.slice(0, 10) as rel (rel.provider + rel.externalId + rel.label)}
-								<li class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40">
-									<button
-										type="button"
-										class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-										onclick={() => openDetailForRelease(rel)}
-									>
-										{#if rel.imageUrl}
-											<img src={rel.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
-										{:else}
-											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-												<CalendarClock class="size-4" />
-											</span>
-										{/if}
-										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm font-medium">{rel.title}</span>
-											<span class="block text-xs text-muted-foreground">
-												{rel.label} · {releaseDay(rel.releaseAt)}
-											</span>
-										</span>
-									</button>
-									{#if epNumOf(rel.label) !== null}
-										<Button
-											variant="ghost"
-											size="sm"
-											class="h-8 shrink-0 gap-1.5 text-xs"
-											onclick={() => markBacklogWatched(rel)}
-										>
-											<CheckCheck class="size-3.5" /> Watched
-										</Button>
-									{/if}
-								</li>
-							{/each}
-							{#if backlog.length > 10}
-								<li class="px-1 text-xs text-muted-foreground">…and {backlog.length - 10} more in your shows' episode grids.</li>
-							{/if}
-						</ul>
-					</div>
-				{/if}
-
 				{#if releases.length}
 					<div class="space-y-2">
 						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -1267,6 +1232,63 @@
 									>
 										<X class="size-4" />
 									</button>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+
+				{#if backlogSeries.length}
+					<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Backlog — out now, unwatched
+						</p>
+						<ul class="space-y-2">
+							{#each backlogSeries as item (item.t.id)}
+								{@const unit = unitOf(item.t.kind)}
+								<li class="space-y-2 rounded-xl border p-2.5">
+									<button
+										type="button"
+										class="flex w-full items-center gap-2.5 text-left"
+										onclick={() => openDetail(item.t)}
+									>
+										{#if item.t.imageUrl}
+											<img src={item.t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
+										{:else}
+											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{item.t.title}</span>
+											<span class="block text-xs text-muted-foreground">
+												{item.unwatched.length} to catch up · next {unit} {item.unwatched[0]}
+											</span>
+										</span>
+									</button>
+									<!-- Tap an episode to mark it watched; the rest live in the grid. -->
+									<div class="flex flex-wrap gap-1.5">
+										{#each item.unwatched.slice(0, 24) as n (n)}
+											<button
+												type="button"
+												class="min-w-9 rounded-md border px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+												title="Mark {unit} {n} watched"
+												onclick={() => markEpisodeWatched(item.t, n)}
+											>
+												{n}
+											</button>
+										{/each}
+										{#if item.unwatched.length > 24}
+											<button
+												type="button"
+												class="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
+												onclick={() => openDetail(item.t)}
+											>
+												+{item.unwatched.length - 24} more
+											</button>
+										{/if}
+									</div>
 								</li>
 							{/each}
 						</ul>
