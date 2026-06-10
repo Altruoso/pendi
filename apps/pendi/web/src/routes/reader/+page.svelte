@@ -573,6 +573,20 @@
 
 {#snippet sidebar()}
 	<nav class="flex h-full flex-col">
+		<!-- Add actions live up top, next to the rest of the page's controls. -->
+		<div class="mb-2 flex shrink-0 gap-1 border-b pb-2">
+			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
+				<Plus class="size-3.5" /> Feed
+			</Button>
+			<Button
+				variant="ghost"
+				size="sm"
+				class="flex-1 gap-1.5"
+				onclick={() => (folderDialog = { open: true, name: '', editingId: null })}
+			>
+				<FolderPlus class="size-3.5" /> Folder
+			</Button>
+		</div>
 		<div class="flex-1 space-y-0.5 overflow-y-auto">
 			<button
 				type="button"
@@ -686,19 +700,6 @@
 			{/if}
 		</div>
 
-		<div class="flex shrink-0 gap-1 border-t pt-2">
-			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
-				<Plus class="size-3.5" /> Feed
-			</Button>
-			<Button
-				variant="ghost"
-				size="sm"
-				class="flex-1 gap-1.5"
-				onclick={() => (folderDialog = { open: true, name: '', editingId: null })}
-			>
-				<FolderPlus class="size-3.5" /> Folder
-			</Button>
-		</div>
 	</nav>
 {/snippet}
 
