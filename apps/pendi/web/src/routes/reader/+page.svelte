@@ -708,9 +708,7 @@
 	</nav>
 {/snippet}
 
-<main
-	class={`mx-auto w-full max-w-5xl px-5 ${view === 'ready' ? 'flex h-dvh min-h-0 flex-col pt-10 pb-24' : 'py-10 pb-28'}`}
->
+<main class="mx-auto max-w-5xl px-5 py-10 pb-28">
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<Rss class="size-8 text-muted-foreground" />
@@ -723,15 +721,15 @@
 	{:else if view === 'ready'}
 		<!-- Header + tabs live in the same centered 2xl column as every other
 		     page; only the subscribed two-pane area below uses the full width. -->
-		<header class="mx-auto mb-6 w-full max-w-2xl shrink-0 space-y-1">
+		<header class="mx-auto mb-6 max-w-2xl space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
 			<p class="text-sm text-muted-foreground">
 				The things you follow, without opening five other apps. Feeds stay on this device.
 			</p>
 		</header>
 
-		<Tabs.Root value="articles" class="flex min-h-0 w-full flex-1 flex-col">
-			<Tabs.List class="mx-auto grid w-full max-w-2xl shrink-0 grid-cols-2">
+		<Tabs.Root value="articles" class="w-full">
+			<Tabs.List class="mx-auto grid w-full max-w-2xl grid-cols-2">
 				<Tabs.Trigger value="articles">
 					Articles{#if unreadTotal}&nbsp;<span class="text-xs text-muted-foreground"
 							>({unreadTotal})</span
@@ -741,20 +739,16 @@
 			</Tabs.List>
 
 			<!-- ── Articles ─────────────────────────────────────────────────────── -->
-			<Tabs.Content value="articles" class="min-h-0 flex-1 pt-4">
+			<Tabs.Content value="articles" class="pt-4">
 				{#if reader.subs.length}
-					<div class="flex h-full min-h-0 gap-6">
+					<div class="flex gap-6">
 						<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
-						<aside class="relative hidden w-60 shrink-0 md:block">
+						<aside class="hidden w-60 shrink-0 md:block">
 							{@render sidebar()}
-							<!-- Fade the rail out near its end instead of clipping hard. -->
-							<div
-								class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent"
-							></div>
 						</aside>
 
-						<section class="flex min-w-0 flex-1 flex-col">
-							<div class="mb-3 flex shrink-0 items-center justify-between gap-2">
+						<section class="min-w-0 flex-1 space-y-4">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex min-w-0 items-center gap-2">
 									<Button
 										variant="ghost"
@@ -795,8 +789,6 @@
 								</div>
 							</div>
 
-							<div class="relative min-h-0 flex-1">
-								<div class="h-full space-y-4 overflow-y-auto pb-12">
 							{#if failedFeeds.length}
 								<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
 									Couldn't refresh {failedFeeds.length === 1
@@ -878,17 +870,10 @@
 									{unreadOnly ? "You're all caught up." : 'Nothing here yet — hit refresh.'}
 								</p>
 							{/if}
-								</div>
-								<!-- Content fades into the page background at the container's end. -->
-								<div
-									class="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-background to-transparent"
-								></div>
-							</div>
 						</section>
 					</div>
 				{:else}
 					<!-- Empty state: recommended feeds from your interests. -->
-					<div class="h-full overflow-y-auto">
 					<div class="mx-auto max-w-2xl space-y-4 rounded-xl border border-dashed p-6">
 						<div class="text-center">
 							<Sparkles class="mx-auto size-6 text-muted-foreground" />
@@ -922,15 +907,11 @@
 							<Plus class="size-3.5" /> Add a feed by URL
 						</Button>
 					</div>
-					</div>
 				{/if}
 			</Tabs.Content>
 
 			<!-- ── Watchlist ────────────────────────────────────────────────────── -->
-			<Tabs.Content
-				value="watchlist"
-				class="mx-auto min-h-0 w-full max-w-2xl flex-1 space-y-4 overflow-y-auto pt-4 pb-12"
-			>
+			<Tabs.Content value="watchlist" class="mx-auto max-w-2xl space-y-4 pt-4">
 				<div class="flex gap-2">
 					<Select.Root type="single" bind:value={mediaKind}>
 						<Select.Trigger class="w-32 shrink-0">

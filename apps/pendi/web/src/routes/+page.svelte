@@ -31,19 +31,6 @@
 	const todayDate = today(tz);
 	// The day whose schedule we're viewing — navigable into the past and future.
 	let selectedDate = $state<CalendarDate>(todayDate);
-	// The timeline scrolls inside its own container; center it on "now" when a
-	// day first renders (only today has the now-line — other days start at top).
-	let timelineScroller = $state<HTMLDivElement | null>(null);
-	let centeredFor = '';
-	$effect(() => {
-		const d = dateStr;
-		const el = timelineScroller;
-		if (!plan || !el || centeredFor === d) return;
-		centeredFor = d;
-		requestAnimationFrame(() => {
-			el.querySelector('[aria-label="Current time"]')?.scrollIntoView({ block: 'center' });
-		});
-	});
 	const dateStr = $derived(selectedDate.toString());
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
 
@@ -291,9 +278,7 @@
 	});
 </script>
 
-<main
-	class={`mx-auto w-full max-w-2xl px-5 ${view === 'ready' && plan ? 'flex h-dvh min-h-0 flex-col pt-10 pb-24' : 'py-10 pb-28'}`}
->
+<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
 	{#if view === 'guest'}
 		<!-- Logged-out landing — explicit actions, no auto-redirect. -->
 		<div class="flex min-h-[70vh] flex-col items-center justify-center text-center">
@@ -311,7 +296,7 @@
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else}
-		<header class="mb-7 shrink-0 space-y-4">
+		<header class="mb-7 space-y-4">
 			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
@@ -394,37 +379,28 @@
 			</div>
 		{:else if view === 'ready' && plan}
 			{#if isToday}
-				<div class="shrink-0"><TodosCard /></div>
+				<TodosCard />
 			{/if}
-			<div class="mb-3 flex shrink-0 justify-end">
+			<div class="mb-3 flex justify-end">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
 					<Plus class="size-4" /> Add event
 				</Button>
 			</div>
-			<!-- The day scrolls inside this container so the actions stay on screen;
-			     content fades into the background near the end instead of clipping. -->
-			<div class="relative min-h-0 flex-1">
-				<div bind:this={timelineScroller} class="h-full overflow-y-auto pb-10">
-					<DayTimeline
-						blocks={plan.blocks}
-						energyCurve={plan.energyCurve}
-						date={dateStr}
-						wake={profile?.wake}
-						sleep={profile?.sleep}
-						sunrise={plan.weather?.sunrise}
-						sunset={plan.weather?.sunset}
-						now
-						onEdit={openEdit}
-						onMove={commitMove}
-						onResize={commitResize}
-						onAdd={openAdd}
-						onRemove={commitRemove}
-					/>
-				</div>
-				<div
-					class="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-background to-transparent"
-				></div>
-			</div>
+			<DayTimeline
+				blocks={plan.blocks}
+				energyCurve={plan.energyCurve}
+				date={dateStr}
+				wake={profile?.wake}
+				sleep={profile?.sleep}
+				sunrise={plan.weather?.sunrise}
+				sunset={plan.weather?.sunset}
+				now
+				onEdit={openEdit}
+				onMove={commitMove}
+				onResize={commitResize}
+				onAdd={openAdd}
+				onRemove={commitRemove}
+			/>
 			<EventEditor
 				bind:open={editorOpen}
 				date={dateStr}
