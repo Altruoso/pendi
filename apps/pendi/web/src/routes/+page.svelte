@@ -18,6 +18,7 @@
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import { moveBlock, resizeBlock, removeThisDay, fieldsOf } from '$lib/events';
+	import { planSignal } from '$lib/plan-signal.svelte';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
 	type View = 'auth' | 'guest' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
@@ -210,6 +211,16 @@
 		if (!started) {
 			started = true;
 			await buildDay();
+		}
+	});
+
+	// The chat bumps this after a mutating tool runs — rebuild the visible day.
+	let handledPlanVersion = planSignal.version;
+	$effect(() => {
+		const v = planSignal.version;
+		if (v !== handledPlanVersion) {
+			handledPlanVersion = v;
+			if (started) void buildDay();
 		}
 	});
 </script>

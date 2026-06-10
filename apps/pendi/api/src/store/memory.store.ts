@@ -12,6 +12,7 @@ import type {
   Reminder,
   FocusSession,
   ExamPlan,
+  ChatMessage,
 } from '@pendi/types';
 import type {
   AvatarData,
@@ -47,6 +48,7 @@ export class MemoryStore implements Store {
   private readonly reminders = new Map<string, Map<string, Reminder>>();
   private readonly focus = new Map<string, FocusSession[]>();
   private readonly examPlans = new Map<string, Map<string, ExamPlan>>();
+  private readonly chats = new Map<string, ChatMessage[]>();
   // `${a}|${b}` (sorted) → friendship
   private readonly friendships = new Map<string, FriendshipRow>();
   private readonly meetups = new Map<string, MeetupRow>();
@@ -398,6 +400,28 @@ export class MemoryStore implements Store {
     return Promise.resolve(null); // no auth tables in the in-memory store
   }
 
+  // ── Chat history ───────────────────────────────────────────────────────
+
+  appendChatMessage(
+    userId: string,
+    msg: Omit<ChatMessage, 'id'>,
+  ): Promise<ChatMessage> {
+    const full: ChatMessage = { ...msg, id: randomUUID() };
+    const list = this.chats.get(userId) ?? [];
+    list.push(full);
+    this.chats.set(userId, list.slice(-500));
+    return Promise.resolve(full);
+  }
+
+  getChatHistory(userId: string, limit = 30): Promise<ChatMessage[]> {
+    return Promise.resolve((this.chats.get(userId) ?? []).slice(-limit));
+  }
+
+  clearChat(userId: string): Promise<void> {
+    this.chats.delete(userId);
+    return Promise.resolve();
+  }
+
   // ── Social ─────────────────────────────────────────────────────────────
   // The in-memory store has no auth tables, so user lookup returns null —
   // social features effectively need SurrealDB (fine for dev fallback).
@@ -465,6 +489,7 @@ export class MemoryStore implements Store {
     this.reminders.delete(userId);
     this.focus.delete(userId);
     this.examPlans.delete(userId);
+    this.chats.delete(userId);
     return Promise.resolve();
   }
 }

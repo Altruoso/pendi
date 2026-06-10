@@ -1,0 +1,259 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import Anthropic from '@anthropic-ai/sdk';
+import type { Response } from 'express';
+import type { ChatToolUse, OnboardingProfile, Todo } from '@pendi/types';
+import { StoreService } from '../store/store.service';
+import { PlansService, addDays, today } from '../plans/plans.service';
+import { WeatherService } from '../weather/weather.service';
+import { ReleaseSyncService } from '../media/release-sync.service';
+import { FeedsService } from '../feeds/feeds.service';
+import { CHAT_TOOLS, ChatToolRunner } from './chat.tools';
+
+const MAX_LOOPS = 8;
+const HISTORY_LIMIT = 30;
+
+/** Stable persona — first system block, cacheable across every turn. */
+const PERSONA =
+  `You are Pendi, a warm, calm day-planning companion. The user talks to you to ` +
+  `adjust their day when life happens — a class running late, rain ruining a run, ` +
+  `a new episode dropping, an exam coming up.\n\n` +
+  `Principles:\n` +
+  `- The deterministic engine already built their day around their energy; you make ` +
+  `surgical adjustments, not rewrites. Prefer move/remove/add on specific dates; ` +
+  `touch the standing schedule only when they clearly want a permanent change.\n` +
+  `- ALWAYS read the day (get_day_plan) before editing it — use real uids and real gaps.\n` +
+  `- Respect the science: wind-down belongs after late obligations (lights-out slides, ` +
+  `the routine survives); vigorous exercise ends ≥90 min before sleep; demanding work ` +
+  `avoids the post-lunch dip; creative work likes loose evenings.\n` +
+  `- Use their amenities: rain + a VR headset with Beat Saber = cardio stays indoors. ` +
+  `Releases they track are legitimate plans, not guilty pleasures.\n` +
+  `- Warm, brief, concrete. No guilt, no streaks, no pressure. Confirm what you changed ` +
+  `in one or two sentences; the timeline shows the rest.\n` +
+  `- If a request is ambiguous (which day? which block?), ask one short question instead ` +
+  `of guessing.`;
+
+@Injectable()
+export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+  private readonly client: Anthropic | null;
+  readonly model: string;
+  private readonly busy = new Set<string>();
+  private readonly runner: ChatToolRunner;
+
+  constructor(
+    config: ConfigService,
+    private readonly store: StoreService,
+    private readonly plans: PlansService,
+    weather: WeatherService,
+    releaseSync: ReleaseSyncService,
+    feeds: FeedsService,
+  ) {
+    const key = config.get<string>('ANTHROPIC_API_KEY');
+    this.client = key ? new Anthropic({ apiKey: key }) : null;
+    this.model = config.get<string>('PENDI_CHAT_MODEL') ?? 'claude-opus-4-8';
+    this.runner = new ChatToolRunner(
+      store,
+      plans,
+      weather,
+      releaseSync,
+      feeds,
+    );
+  }
+
+  get available(): boolean {
+    return this.client !== null;
+  }
+
+  isBusy(userId: string): boolean {
+    return this.busy.has(userId);
+  }
+
+  /** Volatile context block — sits AFTER the cached persona breakpoint. */
+  private async contextBlock(
+    userId: string,
+    profile: OnboardingProfile,
+  ): Promise<string> {
+    const date = today();
+    const [plan, releases, todos] = await Promise.all([
+      this.plans.generateForDate(userId, date, { profile }).catch(() => null),
+      this.store.getReleasesFor(userId, date, addDays(date, 7)).catch(() => []),
+      this.store.getTodos(userId).catch((): Todo[] => []),
+    ]);
+    return JSON.stringify({
+      today: date,
+      profile: {
+        name: profile.name,
+        age: profile.age,
+        wake: profile.wake,
+        sleep: profile.sleep,
+        location: profile.location.label,
+        amenities: profile.amenities.map((a) => ({
+          label: a.label,
+          tags: a.tags,
+        })),
+        goals: profile.goals.map((g) => `${g.label} (${g.category})`),
+        commitments: profile.commitments.map(
+          (c) => `${c.label} ${c.days.join(',')} ${c.start}-${c.end}`,
+        ),
+      },
+      todayPlan: plan
+        ? {
+            weather: plan.weather,
+            conflictNotes: plan.conflictNotes,
+            blocks: plan.blocks.map((b) => ({
+              uid: b.uid,
+              title: b.title,
+              start: b.start.slice(11, 16),
+              end: b.end.slice(11, 16),
+              kind: b.kind,
+              recurring: b.recurring,
+            })),
+          }
+        : null,
+      upcomingReleases: releases.slice(0, 10),
+      openTodos: todos
+        .filter((t) => t.status === 'open')
+        .slice(0, 10)
+        .map((t) => ({ title: t.title, deadline: t.deadline })),
+    });
+  }
+
+  /**
+   * The agentic SSE turn: stream text deltas, execute tool calls against the
+   * same services the REST API uses, loop until the model is done, persist
+   * the exchange, and tell the client which dates changed.
+   */
+  async streamTurn(
+    userId: string,
+    message: string,
+    res: Response,
+  ): Promise<void> {
+    const send = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    if (!this.client) {
+      send('error', { message: 'AI is not configured on this server.' });
+      send('done', {});
+      res.end();
+      return;
+    }
+    this.busy.add(userId);
+    const mutated = new Set<string>();
+    const toolLog: ChatToolUse[] = [];
+    let assistantText = '';
+    try {
+      const profile = await this.store.getProfile(userId);
+      if (!profile) {
+        send('error', { message: 'Set up your profile first — then we can plan together.' });
+        send('done', {});
+        return;
+      }
+      const [history, context] = await Promise.all([
+        this.store.getChatHistory(userId, HISTORY_LIMIT),
+        this.contextBlock(userId, profile),
+      ]);
+
+      const messages: Anthropic.MessageParam[] = history.map((m) => ({
+        role: m.role,
+        content:
+          m.role === 'assistant' && m.tools.length
+            ? `${m.text}\n[actions taken: ${m.tools.map((t) => t.summary).join('; ')}]`
+            : m.text || '…',
+      }));
+      messages.push({ role: 'user', content: message });
+
+      const system: Anthropic.TextBlockParam[] = [
+        {
+          type: 'text',
+          text: PERSONA,
+          cache_control: { type: 'ephemeral' },
+        },
+        {
+          type: 'text',
+          text: `Current context (refreshed each turn):\n${context}`,
+        },
+      ];
+
+      for (let loop = 0; loop < MAX_LOOPS; loop++) {
+        const stream = this.client.messages.stream({
+          model: this.model,
+          max_tokens: 8000,
+          thinking: { type: 'adaptive' },
+          system,
+          tools: CHAT_TOOLS,
+          messages,
+        });
+        stream.on('text', (delta) => {
+          assistantText += delta;
+          send('text', { delta });
+        });
+        const msg = await stream.finalMessage();
+        const toolUses = msg.content.filter(
+          (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use',
+        );
+        if (!toolUses.length) break;
+
+        messages.push({ role: 'assistant', content: msg.content });
+        const results: Anthropic.ToolResultBlockParam[] = [];
+        for (const tu of toolUses) {
+          send('tool_start', { name: tu.name });
+          try {
+            const outcome = await this.runner.run(
+              userId,
+              profile,
+              tu.name,
+              tu.input,
+            );
+            toolLog.push({ name: tu.name, summary: outcome.summary });
+            if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);
+            send('tool_result', { name: tu.name, summary: outcome.summary });
+            results.push({
+              type: 'tool_result',
+              tool_use_id: tu.id,
+              content: JSON.stringify(outcome.result).slice(0, 8000),
+            });
+          } catch (err) {
+            const why = (err as Error).message.slice(0, 300);
+            send('tool_result', {
+              name: tu.name,
+              summary: `Couldn't ${tu.name}: ${why}`,
+            });
+            results.push({
+              type: 'tool_result',
+              tool_use_id: tu.id,
+              content: `Error: ${why}`,
+              is_error: true,
+            });
+          }
+        }
+        messages.push({ role: 'user', content: results });
+      }
+
+      if (mutated.size) send('plan_updated', { dates: [...mutated] });
+
+      const now = new Date().toISOString();
+      await this.store.appendChatMessage(userId, {
+        role: 'user',
+        text: message,
+        tools: [],
+        createdAt: now,
+      });
+      await this.store.appendChatMessage(userId, {
+        role: 'assistant',
+        text: assistantText.trim() || '(adjusted your plan)',
+        tools: toolLog,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      this.logger.warn(`Chat turn failed: ${(err as Error).message}`);
+      send('error', {
+        message: "Something hiccuped on my side — try that once more?",
+      });
+    } finally {
+      this.busy.delete(userId);
+      send('done', {});
+      res.end();
+    }
+  }
+}

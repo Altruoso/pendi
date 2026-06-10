@@ -1,0 +1,68 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ConflictException,
+  Delete,
+  Get,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import { z } from 'zod';
+import type { ChatCapabilities, ChatMessage } from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { StoreService } from '../store/store.service';
+import { ChatService } from './chat.service';
+
+const ChatRequest = z.object({ message: z.string().min(1).max(4000) });
+
+@Controller('chat')
+@UseGuards(AuthGuard)
+export class ChatController {
+  constructor(
+    private readonly chat: ChatService,
+    private readonly store: StoreService,
+  ) {}
+
+  /** One conversational turn, streamed as SSE (text / tool_* / plan_updated / done). */
+  @Post()
+  async turn(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const parsed = ChatRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    if (this.chat.isBusy(userId)) {
+      throw new ConflictException('A previous message is still streaming.');
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no'); // SSE through nginx-style proxies
+    res.flushHeaders();
+    await this.chat.streamTurn(userId, parsed.data.message, res);
+  }
+
+  @Get('history')
+  history(@CurrentUserId() userId: string): Promise<ChatMessage[]> {
+    return this.store.getChatHistory(userId, 50);
+  }
+
+  @Delete()
+  async clear(@CurrentUserId() userId: string): Promise<{ ok: true }> {
+    await this.store.clearChat(userId);
+    return { ok: true };
+  }
+
+  /** Whether the chat is usable (key configured) — the web gates the tab UI. */
+  @Get('capabilities')
+  capabilities(): ChatCapabilities {
+    return {
+      available: this.chat.available,
+      model: this.chat.available ? this.chat.model : undefined,
+    };
+  }
+}

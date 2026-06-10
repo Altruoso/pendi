@@ -11,6 +11,7 @@ import type {
   Reminder,
   FocusSession,
   ExamPlan,
+  ChatMessage,
 } from '@pendi/types';
 
 /** Options for listing reader items. */
@@ -183,6 +184,15 @@ export interface Store {
 
   /** The Better Auth account email for delivery, when resolvable. */
   getUserEmail(userId: string): Promise<string | null>;
+
+  // ── Chat history ─────────────────────────────────────────────────────────
+  appendChatMessage(
+    userId: string,
+    msg: Omit<ChatMessage, 'id'>,
+  ): Promise<ChatMessage>;
+  /** Most recent `limit` messages, oldest→newest. */
+  getChatHistory(userId: string, limit?: number): Promise<ChatMessage[]>;
+  clearChat(userId: string): Promise<void>;
 
   // ── Social ───────────────────────────────────────────────────────────────
   findUserByEmail(email: string): Promise<PublicUserRow | null>;

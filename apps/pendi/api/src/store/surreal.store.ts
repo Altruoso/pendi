@@ -14,6 +14,7 @@ import {
   Reminder,
   FocusSession,
   ExamPlan,
+  ChatMessage,
 } from '@pendi/types';
 import type {
   AvatarData,
@@ -65,6 +66,7 @@ export class SurrealStore implements Store {
       DEFINE TABLE IF NOT EXISTS exam_plan SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS friendship SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS meetup SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS chat_message SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
       DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
       DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
@@ -83,6 +85,7 @@ export class SurrealStore implements Store {
       DEFINE INDEX IF NOT EXISTS friendship_addressee ON friendship FIELDS addressee;
       DEFINE INDEX IF NOT EXISTS meetup_proposer ON meetup FIELDS proposer;
       DEFINE INDEX IF NOT EXISTS meetup_invitee ON meetup FIELDS invitee;
+      DEFINE INDEX IF NOT EXISTS chat_user ON chat_message FIELDS user;
     `);
     // Avatar object storage is optional: it needs SurrealDB started with
     // `--allow-experimental files` and SURREAL_BUCKET_FOLDER_ALLOWLIST. Guard it
@@ -442,6 +445,41 @@ export class SurrealStore implements Store {
     return rows?.[0]?.email ?? null;
   }
 
+  // ── Chat history ───────────────────────────────────────────────────────
+
+  async appendChatMessage(
+    userId: string,
+    msg: Omit<ChatMessage, 'id'>,
+  ): Promise<ChatMessage> {
+    const id = randomUUID();
+    await this.db.query(
+      `CREATE type::record('chat_message', [$uid, $tid]) CONTENT $data;`,
+      {
+        uid: userId,
+        tid: id,
+        data: { ...msg, tid: id, user: new RecordId('user', userId) },
+      },
+    );
+    return { ...msg, id };
+  }
+
+  async getChatHistory(userId: string, limit = 30): Promise<ChatMessage[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, role, text, tools, createdAt
+         FROM chat_message WHERE user = type::record('user', $uid)
+         ORDER BY createdAt DESC LIMIT $limit;`,
+      { uid: userId, limit },
+    );
+    return this.rowsOf(rows, ChatMessage).reverse();
+  }
+
+  async clearChat(userId: string): Promise<void> {
+    await this.db.query(
+      `DELETE chat_message WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+  }
+
   // ── Social ─────────────────────────────────────────────────────────────
 
   async findUserByEmail(email: string): Promise<PublicUserRow | null> {
@@ -555,7 +593,10 @@ export class SurrealStore implements Store {
        DELETE todo WHERE user = type::record('user', $uid);
        DELETE reminder WHERE user = type::record('user', $uid);
        DELETE focus_session WHERE user = type::record('user', $uid);
-       DELETE exam_plan WHERE user = type::record('user', $uid);`,
+       DELETE exam_plan WHERE user = type::record('user', $uid);
+       DELETE chat_message WHERE user = type::record('user', $uid);
+       DELETE friendship WHERE requester = $uid OR addressee = $uid;
+       DELETE meetup WHERE proposer = $uid OR invitee = $uid;`,
       { uid: userId },
     );
   }

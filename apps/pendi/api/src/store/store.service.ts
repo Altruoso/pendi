@@ -18,6 +18,7 @@ import type {
   Reminder,
   FocusSession,
   ExamPlan,
+  ChatMessage,
 } from '@pendi/types';
 import type {
   AvatarData,
@@ -246,6 +247,20 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   }
   getUserEmail(userId: string): Promise<string | null> {
     return this.impl.getUserEmail(userId);
+  }
+
+  // ── Chat history ──────────────────────────────────────────────────────────
+  appendChatMessage(
+    userId: string,
+    msg: Omit<ChatMessage, 'id'>,
+  ): Promise<ChatMessage> {
+    return this.impl.appendChatMessage(userId, msg);
+  }
+  getChatHistory(userId: string, limit?: number): Promise<ChatMessage[]> {
+    return this.impl.getChatHistory(userId, limit);
+  }
+  clearChat(userId: string): Promise<void> {
+    return this.impl.clearChat(userId);
   }
 
   // ── Social ────────────────────────────────────────────────────────────────

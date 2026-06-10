@@ -582,6 +582,48 @@ export const FeedRecommendation = z.object({
 });
 export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
 
+// ── Chat with Pendi (schedule-adjusting assistant) ───────────────────────────
+
+export const ChatToolUse = z.object({
+  name: z.string(),
+  /** One human line for the activity chip ("Moved Reading to 21:00"). */
+  summary: z.string(),
+});
+export type ChatToolUse = z.infer<typeof ChatToolUse>;
+
+export const ChatMessage = z.object({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  tools: z.array(ChatToolUse).default([]),
+  createdAt: z.iso.datetime(),
+});
+export type ChatMessage = z.infer<typeof ChatMessage>;
+
+/** SSE events streamed by POST /chat. */
+export const ChatStreamEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text"), delta: z.string() }),
+  z.object({ type: z.literal("tool_start"), name: z.string() }),
+  z.object({
+    type: z.literal("tool_result"),
+    name: z.string(),
+    summary: z.string(),
+  }),
+  z.object({
+    type: z.literal("plan_updated"),
+    dates: z.array(z.iso.date()),
+  }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+  z.object({ type: z.literal("done") }),
+]);
+export type ChatStreamEvent = z.infer<typeof ChatStreamEvent>;
+
+export const ChatCapabilities = z.object({
+  available: z.boolean(),
+  model: z.string().optional(),
+});
+export type ChatCapabilities = z.infer<typeof ChatCapabilities>;
+
 // ── Social: friends, availability, meetups ───────────────────────────────────
 
 export const PublicUser = z.object({

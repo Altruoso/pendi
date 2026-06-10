@@ -1,5 +1,8 @@
 import { z } from "zod";
 import {
+  ChatCapabilities,
+  ChatMessage,
+  ChatStreamEvent,
   EnrichAmenityResponse,
   ExamPlan,
   FeedItem,
@@ -436,5 +439,76 @@ export class PendiClient {
         {},
       ),
     );
+  }
+
+  // ── Chat with Pendi ──────────────────────────────────────────────────────
+
+  /** Whether the schedule-adjusting chat is available (AI key configured). */
+  async getChatCapabilities(): Promise<ChatCapabilities> {
+    return ChatCapabilities.parse(await this.json(`/chat/capabilities`));
+  }
+
+  async getChatHistory(): Promise<ChatMessage[]> {
+    return z.array(ChatMessage).parse(await this.json(`/chat/history`));
+  }
+
+  async clearChat(): Promise<void> {
+    const res = await this.request(`/chat`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for clear chat`);
+  }
+
+  /**
+   * One conversational turn, streamed. Yields typed events: `text` deltas,
+   * `tool_start`/`tool_result` activity, `plan_updated` (refresh the day!),
+   * `error`, and a final `done`.
+   */
+  async *chatStream(
+    message: string,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatStreamEvent> {
+    const headers = new Headers({
+      "content-type": "application/json",
+      accept: "text/event-stream",
+    });
+    const token = this.currentToken();
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    const res = await this.fetchImpl(`${this.baseUrl}/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message }),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for /chat`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let event = "message";
+          let data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event: ")) event = line.slice(7).trim();
+            else if (line.startsWith("data: ")) data += line.slice(6);
+          }
+          if (!data) continue;
+          const parsed = ChatStreamEvent.safeParse({
+            type: event,
+            ...(JSON.parse(data) as object),
+          });
+          if (parsed.success) yield parsed.data;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 }

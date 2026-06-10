@@ -15,6 +15,7 @@ import { MediaModule } from './media/media.module';
 import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { SocialModule } from './social/social.module';
+import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { SocialModule } from './social/social.module';
     FeedsModule,
     TodosModule,
     SocialModule,
+    ChatModule,
   ],
   controllers: [AppController],
   providers: [AppService],

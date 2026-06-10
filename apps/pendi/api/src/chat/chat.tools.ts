@@ -1,0 +1,481 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { recommendFeeds, inferRegion } from '@pendi/presets';
+import { TrackMediaRequest, type OnboardingProfile } from '@pendi/types';
+import { z } from 'zod';
+import { StoreService } from '../store/store.service';
+import { PlansService, addDays, today } from '../plans/plans.service';
+import { WeatherService } from '../weather/weather.service';
+import { ReleaseSyncService } from '../media/release-sync.service';
+import { FeedsService } from '../feeds/feeds.service';
+
+/** What a tool run hands back to the loop + the UI chips. */
+export interface ToolOutcome {
+  /** JSON-able result for the model. */
+  result: unknown;
+  /** One human line for the chat's activity chip. */
+  summary: string;
+  /** Date whose plan changed (drives the `plan_updated` event). */
+  mutatedDate?: string;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const AddEvent = z.object({
+  date: z.string().regex(DATE),
+  title: z.string().min(1).max(120),
+  startLocal: z.string().regex(CLOCK),
+  durationMin: z.number().int().min(5).max(720),
+  kind: z
+    .enum(['work', 'rest', 'movement', 'meal', 'connection', 'personal'])
+    .default('personal'),
+  activityType: z
+    .enum(['movement', 'focus', 'leisure', 'rest', 'meal', 'other'])
+    .default('other'),
+});
+const MoveBlock = z.object({
+  date: z.string().regex(DATE),
+  uid: z.string().min(1),
+  startLocal: z.string().regex(CLOCK),
+  durationMin: z.number().int().min(5).max(720).optional(),
+});
+const RemoveBlock = z.object({
+  date: z.string().regex(DATE),
+  uid: z.string().min(1),
+});
+const UpdateRecurring = z.object({
+  uid: z.string().min(1),
+  title: z.string().min(1).max(120).optional(),
+  startLocal: z.string().regex(CLOCK).optional(),
+  durationMin: z.number().int().min(5).max(720).optional(),
+  days: z
+    .array(z.enum(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']))
+    .optional(),
+});
+const CreateTodoTool = z.object({
+  title: z.string().min(1).max(200),
+  deadline: z.string().regex(DATE).optional(),
+  remindAt: z.iso.datetime().optional(),
+});
+const CreateReminderTool = z.object({
+  message: z.string().min(1).max(300),
+  dueAt: z.iso.datetime(),
+  email: z.boolean().default(false),
+});
+
+/** Tool schemas — descriptions are prescriptive about WHEN to call each. */
+export const CHAT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'get_day_plan',
+    description:
+      "Fetch the user's plan for a date (blocks with uid/start/end/kind, conflict notes, day balance). ALWAYS call this before adding, moving, or removing anything on that date — you need the real uids and free gaps, never guess them.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'YYYY-MM-DD' },
+      },
+      required: ['date'],
+    },
+  },
+  {
+    name: 'get_weather',
+    description:
+      'Forecast/observed weather for a date. Call when the user mentions weather or when suggesting outdoor vs indoor activities.',
+    input_schema: {
+      type: 'object',
+      properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
+    name: 'list_upcoming_releases',
+    description:
+      "Upcoming releases (episodes/chapters/games) for the user's tracked media. Call when discussing what to watch/play or planning leisure time.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', description: 'Look-ahead window, default 7' },
+      },
+    },
+  },
+  {
+    name: 'add_event',
+    description:
+      'Add a one-off event to a specific date (a meeting, an errand, a workout). Call after get_day_plan confirms the slot makes sense. Overlaps with existing blocks are allowed when the user asks for them.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string' },
+        title: { type: 'string' },
+        startLocal: { type: 'string', description: 'HH:MM 24h' },
+        durationMin: { type: 'integer' },
+        kind: {
+          type: 'string',
+          enum: ['work', 'rest', 'movement', 'meal', 'connection', 'personal'],
+        },
+        activityType: {
+          type: 'string',
+          enum: ['movement', 'focus', 'leisure', 'rest', 'meal', 'other'],
+        },
+      },
+      required: ['date', 'title', 'startLocal', 'durationMin'],
+    },
+  },
+  {
+    name: 'move_block',
+    description:
+      "Move (and optionally resize) one block on ONE date — e.g. push wind-down after a late class, shift reading to 21:00. Use the uid from get_day_plan. This changes that day only; for every-day changes use update_recurring_block.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string' },
+        uid: { type: 'string' },
+        startLocal: { type: 'string', description: 'HH:MM 24h' },
+        durationMin: { type: 'integer', description: 'Optional new duration' },
+      },
+      required: ['date', 'uid', 'startLocal'],
+    },
+  },
+  {
+    name: 'remove_block_for_day',
+    description:
+      "Remove a block from ONE date (skip today's gym, drop a suggestion). Recurring blocks are excluded just for that day; one-off events are deleted.",
+    input_schema: {
+      type: 'object',
+      properties: { date: { type: 'string' }, uid: { type: 'string' } },
+      required: ['date', 'uid'],
+    },
+  },
+  {
+    name: 'update_recurring_block',
+    description:
+      'Change a recurring block on ALL upcoming days (retitle, new time, new duration, different weekdays). Only for standing-schedule changes the user clearly wants everywhere; day-specific tweaks use move_block.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        uid: { type: 'string' },
+        title: { type: 'string' },
+        startLocal: { type: 'string' },
+        durationMin: { type: 'integer' },
+        days: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'],
+          },
+        },
+      },
+      required: ['uid'],
+    },
+  },
+  {
+    name: 'create_todo',
+    description:
+      'Add a to-do (optionally with a deadline and a reminder datetime). Call when the user mentions something they must not forget that is a task, not a scheduled block.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        deadline: { type: 'string', description: 'YYYY-MM-DD' },
+        remindAt: { type: 'string', description: 'ISO datetime' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'create_reminder',
+    description:
+      'Schedule a one-off nudge at a specific datetime ("remind me Friday 6pm to confirm the venue"). For tasks with substance prefer create_todo.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        dueAt: { type: 'string', description: 'ISO datetime' },
+        email: { type: 'boolean' },
+      },
+      required: ['message', 'dueAt'],
+    },
+  },
+  {
+    name: 'track_media',
+    description:
+      'Start tracking a show/manga/game/book for release alerts. Requires provider+externalId from a prior search — when the user names a title you have not seen ids for, ask them to add it from the Reader, or use list_upcoming_releases to check what is already tracked.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string' },
+        externalId: { type: 'string' },
+        kind: {
+          type: 'string',
+          enum: ['anime', 'manga', 'movie', 'tv', 'game', 'book', 'webtoon', 'fiction'],
+        },
+        title: { type: 'string' },
+      },
+      required: ['provider', 'externalId', 'kind', 'title'],
+    },
+  },
+  {
+    name: 'recommend_feeds',
+    description:
+      "Curated RSS feeds matching the user's interests. Call when they ask what to read/follow.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'subscribe_feed',
+    description:
+      'Subscribe the user to an RSS/Atom feed URL (e.g. one returned by recommend_feeds, or a Steam/RoyalRoad/Webtoon per-title feed they asked for).',
+    input_schema: {
+      type: 'object',
+      properties: { url: { type: 'string' } },
+      required: ['url'],
+    },
+  },
+];
+
+/** Executes one tool call, scoped to the user. Throws → reported as tool error. */
+export class ChatToolRunner {
+  constructor(
+    private readonly store: StoreService,
+    private readonly plans: PlansService,
+    private readonly weather: WeatherService,
+    private readonly releaseSync: ReleaseSyncService,
+    private readonly feeds: FeedsService,
+  ) {}
+
+  async run(
+    userId: string,
+    profile: OnboardingProfile,
+    name: string,
+    input: unknown,
+  ): Promise<ToolOutcome> {
+    switch (name) {
+      case 'get_day_plan': {
+        const { date } = z
+          .object({ date: z.string().regex(DATE) })
+          .parse(input);
+        const plan = await this.plans.generateForDate(userId, date, {
+          profile,
+        });
+        return {
+          result: {
+            date,
+            balance: plan.balance,
+            conflictNotes: plan.conflictNotes,
+            blocks: plan.blocks.map((b) => ({
+              uid: b.uid,
+              title: b.title,
+              start: b.start.slice(11, 16),
+              end: b.end.slice(11, 16),
+              kind: b.kind,
+              recurring: b.recurring,
+            })),
+          },
+          summary: `Read the plan for ${date}`,
+        };
+      }
+      case 'get_weather': {
+        const { date } = z
+          .object({ date: z.string().regex(DATE) })
+          .parse(input);
+        const w = await this.weather.forLocationOnDate(profile.location, date);
+        return {
+          result: w ?? { note: 'No forecast available for that date.' },
+          summary: `Checked the weather for ${date}`,
+        };
+      }
+      case 'list_upcoming_releases': {
+        const { days } = z
+          .object({ days: z.number().int().min(1).max(30).default(7) })
+          .parse(input ?? {});
+        const releases = await this.store.getReleasesFor(
+          userId,
+          today(),
+          addDays(today(), days),
+        );
+        return {
+          result: releases,
+          summary: `Looked up releases (${releases.length} in the next ${days}d)`,
+        };
+      }
+      case 'add_event': {
+        const req = AddEvent.parse(input);
+        const uid = `evt-llm-${Math.random().toString(36).slice(2, 8)}`;
+        await this.plans.applyOverride(
+          userId,
+          {
+            date: req.date,
+            uid,
+            op: 'add',
+            patch: {
+              title: req.title,
+              startLocal: req.startLocal,
+              durationMin: req.durationMin,
+              kind: req.kind,
+              activityType: req.activityType,
+            },
+          },
+          'llm',
+        );
+        return {
+          result: { ok: true, uid },
+          summary: `Added "${req.title}" at ${req.startLocal} on ${req.date}`,
+          mutatedDate: req.date,
+        };
+      }
+      case 'move_block': {
+        const req = MoveBlock.parse(input);
+        const overrides = await this.store.getOverrides(userId, req.date);
+        const existingAdd = overrides.find(
+          (o) => o.uid === req.uid && o.op === 'add',
+        );
+        const patch = {
+          ...(existingAdd?.patch ?? {}),
+          startLocal: req.startLocal,
+          ...(req.durationMin ? { durationMin: req.durationMin } : {}),
+        };
+        await this.plans.applyOverride(
+          userId,
+          {
+            date: req.date,
+            uid: req.uid,
+            op: existingAdd ? 'add' : 'modify',
+            patch,
+          },
+          'llm',
+        );
+        return {
+          result: { ok: true },
+          summary: `Moved ${req.uid} to ${req.startLocal} on ${req.date}`,
+          mutatedDate: req.date,
+        };
+      }
+      case 'remove_block_for_day': {
+        const req = RemoveBlock.parse(input);
+        const overrides = await this.store.getOverrides(userId, req.date);
+        const isAdd = overrides.some(
+          (o) => o.uid === req.uid && o.op === 'add',
+        );
+        if (isAdd) {
+          await this.plans.removeOverride(userId, req.date, req.uid);
+        } else {
+          await this.plans.applyOverride(
+            userId,
+            { date: req.date, uid: req.uid, op: 'exclude' },
+            'llm',
+          );
+        }
+        return {
+          result: { ok: true },
+          summary: `Removed ${req.uid} from ${req.date}`,
+          mutatedDate: req.date,
+        };
+      }
+      case 'update_recurring_block': {
+        const req = UpdateRecurring.parse(input);
+        const version = await this.plans.getSchedule(userId, today());
+        if (!version) throw new Error('No standing schedule yet');
+        const exists = version.blocks.some((b) => b.uid === req.uid);
+        if (!exists) throw new Error(`No recurring block with uid ${req.uid}`);
+        const blocks = version.blocks.map((b) =>
+          b.uid === req.uid
+            ? {
+                ...b,
+                title: req.title ?? b.title,
+                startLocal: req.startLocal ?? b.startLocal,
+                durationMin: req.durationMin ?? b.durationMin,
+                rrule: req.days?.length
+                  ? req.days.length >= 7
+                    ? 'FREQ=DAILY'
+                    : `FREQ=WEEKLY;BYDAY=${req.days.join(',')}`
+                  : b.rrule,
+              }
+            : b,
+        );
+        await this.plans.appendVersion(userId, {
+          blocks,
+          validFrom: today(),
+          validUntil: null,
+          source: 'llm',
+        });
+        return {
+          result: { ok: true },
+          summary: `Updated the standing schedule for ${req.uid}`,
+          mutatedDate: today(),
+        };
+      }
+      case 'create_todo': {
+        const req = CreateTodoTool.parse(input);
+        const todo = await this.store.createTodo(userId, {
+          title: req.title,
+          deadline: req.deadline,
+          remindAt: req.remindAt,
+          status: 'open',
+          createdAt: new Date().toISOString(),
+        });
+        if (req.remindAt) {
+          await this.store.createReminder(userId, {
+            message: req.title,
+            dueAt: req.remindAt,
+            email: false,
+            status: 'pending',
+            entityRef: { kind: 'todo', id: todo.id },
+            createdAt: new Date().toISOString(),
+          });
+        }
+        return {
+          result: { ok: true, id: todo.id },
+          summary: `Added to-do "${req.title}"`,
+        };
+      }
+      case 'create_reminder': {
+        const req = CreateReminderTool.parse(input);
+        const r = await this.store.createReminder(userId, {
+          message: req.message,
+          dueAt: req.dueAt,
+          email: req.email,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        });
+        return {
+          result: { ok: true, id: r.id },
+          summary: `Reminder set for ${req.dueAt.slice(0, 16).replace('T', ' ')}`,
+        };
+      }
+      case 'track_media': {
+        const req = TrackMediaRequest.parse(input);
+        const tracked = await this.store.trackMedia(userId, req);
+        void this.releaseSync.syncFor([tracked]);
+        return {
+          result: { ok: true, id: tracked.id },
+          summary: `Now tracking "${req.title}"`,
+        };
+      }
+      case 'recommend_feeds': {
+        const subs = await this.store.getSubscriptions(userId);
+        const recs = recommendFeeds({
+          interests: [
+            ...profile.goals.flatMap((g) => [g.label, g.category]),
+            ...profile.amenities.flatMap((a) => [a.label, ...a.tags]),
+            'news',
+          ],
+          region: inferRegion(profile.location),
+          exclude: subs.map((s) => s.feed.url),
+        }).slice(0, 8);
+        return {
+          result: recs.map((r) => ({ title: r.title, url: r.url, blurb: r.blurb })),
+          summary: `Found ${recs.length} feed suggestion(s)`,
+        };
+      }
+      case 'subscribe_feed': {
+        const { url } = z.object({ url: z.url() }).parse(input);
+        const sub = await this.feeds.subscribeByUrl(userId, url);
+        return {
+          result: { ok: true, title: sub.feed.title },
+          summary: `Subscribed to ${sub.feed.title}`,
+        };
+      }
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
+  }
+}
