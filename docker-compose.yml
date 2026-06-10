@@ -40,11 +40,13 @@ services:
       # Container always listens on 3000; host port is configurable.
       PORT: "3000"
       SURREALDB_URL: ws://surrealdb:8000/rpc
+      VALKEY_URL: redis://valkey:6379
     ports:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes
     depends_on:
       - surrealdb
+      - valkey
     restart: unless-stopped
 
   # SvelteKit web client (SPA).
@@ -93,6 +95,19 @@ services:
       - "8190:8080"
     depends_on:
       - surrealdb
+    restart: unless-stopped
+
+  # Valkey — cache: Better Auth session reads + AI results (plan copy-rewrites,
+  # amenity enrichment) so regenerating an unchanged day never re-burns credits.
+  valkey:
+    container_name: pendi-valkey
+    image: valkey/valkey:8-alpine
+    # Light snapshotting so cached sessions/copy survive a container restart.
+    command: valkey-server --save 60 1
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./db/valkey:/data
     restart: unless-stopped
 
   # Mailpit — dev mail catcher. SMTP on :1025, web inbox on http://localhost:8025.

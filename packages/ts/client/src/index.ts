@@ -140,13 +140,19 @@ export class PendiClient {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
   }
 
-  /** Resolve + expand a day (schedule + overrides → energy curve + blocks). */
+  /** Resolve + expand a day (schedule + overrides → energy curve + blocks).
+   *  `refresh: true` forces a fresh AI copy-rewrite (bypasses the server cache). */
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
+    opts?: { refresh?: boolean },
   ): Promise<GeneratedDayPlan> {
     return GeneratedDayPlan.parse(
-      await this.post(`/plans/generate`, { profile, date }),
+      await this.post(`/plans/generate`, {
+        profile,
+        date,
+        refresh: opts?.refresh ?? false,
+      }),
     );
   }
 

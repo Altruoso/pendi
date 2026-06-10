@@ -4,6 +4,13 @@ import { surrealAdapter } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
 
+/** Better Auth's secondary-storage contract (session cache; TTL in seconds). */
+export interface AuthSecondaryStorage {
+  get: (key: string) => Promise<string | null>;
+  set: (key: string, value: string, ttl?: number) => Promise<void>;
+  delete: (key: string) => Promise<void>;
+}
+
 export interface AuthDeps {
   db: Surreal;
   mail: MailSender;
@@ -14,6 +21,11 @@ export interface AuthDeps {
   trustedOrigins: string[];
   /** Erase a user's app data just before Better Auth deletes the account. */
   onDeleteUser?: (userId: string) => Promise<void>;
+  /**
+   * Valkey/Redis-backed session cache. Sessions stay persisted in SurrealDB
+   * (`storeSessionInDatabase`) — the cache just absorbs the per-request reads.
+   */
+  secondaryStorage?: AuthSecondaryStorage;
 }
 
 /** DI token for the Better Auth instance. */
@@ -54,6 +66,14 @@ export function createAuth(deps: AuthDeps) {
     baseURL: deps.baseURL,
     basePath: '/api/auth',
     trustedOrigins: deps.trustedOrigins,
+    // With secondaryStorage set, session reads hit the cache instead of the
+    // database on every authenticated request; the DB stays the durable copy.
+    ...(deps.secondaryStorage
+      ? {
+          secondaryStorage: deps.secondaryStorage,
+          session: { storeSessionInDatabase: true },
+        }
+      : {}),
     user: {
       // Account deletion: the user confirms with their password, then Better
       // Auth removes the account/sessions. `beforeDelete` first erases all of

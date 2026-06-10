@@ -12,6 +12,7 @@ import {
   type SuggestResponse,
 } from '@pendi/types';
 import { inferAmenityTags } from '@pendi/engine';
+import { CacheService } from '../cache/cache.service';
 
 /** Heuristic category for a free-text amenity label (AI refines when keyed). */
 function inferCategory(label: string): AmenityCategory {
@@ -39,7 +40,10 @@ export class SuggestService {
   private readonly client: Anthropic | null;
   private readonly model: string;
 
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    private readonly cache: CacheService,
+  ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
     this.model =
@@ -146,13 +150,17 @@ export class SuggestService {
     }
   }
 
-  /** Capability tags + category for a free-text amenity (heuristics + AI). */
+  /** Capability tags + category for a free-text amenity (heuristics + AI).
+   *  AI results cache by label — "Beat Saber" is the same answer for everyone. */
   async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
     };
     if (!this.client) return heuristic;
+    const cacheKey = `amenity:enrich:v1:${label.trim().toLowerCase()}`;
+    const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);
+    if (cached) return cached;
     try {
       const msg = await this.client.messages.create({
         model: this.model,
@@ -172,13 +180,15 @@ export class SuggestService {
         JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)),
       );
       if (!parsed.success) return heuristic;
-      return {
+      const merged: EnrichAmenityResponse = {
         category:
           parsed.data.category === 'other'
             ? heuristic.category
             : parsed.data.category,
         tags: [...new Set([...heuristic.tags, ...parsed.data.tags])],
       };
+      await this.cache.setJson(cacheKey, merged, 7 * 24 * 3600);
+      return merged;
     } catch (err) {
       this.logger.warn(`Enrich failed: ${(err as Error).message}`);
       return heuristic;

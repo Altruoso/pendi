@@ -4,6 +4,7 @@ import { defineSchema } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 import { connectSurreal } from '../store/surreal-connect';
 import { StoreService } from '../store/store.service';
+import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
 import { AuthGuard } from './auth.guard';
@@ -32,17 +33,29 @@ const AUTH_DB = Symbol('AUTH_DB');
     },
     {
       provide: BETTER_AUTH,
-      inject: [AUTH_DB, MAIL_SENDER, ConfigService, StoreService],
+      inject: [AUTH_DB, MAIL_SENDER, ConfigService, StoreService, CacheService],
       useFactory: (
         db: Surreal,
         mail: MailSender,
         config: ConfigService,
         store: StoreService,
+        cache: CacheService,
       ): AuthInstance =>
         createAuth({
           db,
           mail,
           onDeleteUser: (userId) => store.deleteAllUserData(userId),
+          // Only hand Better Auth a session cache when a REAL Valkey/Redis is
+          // connected — the in-memory fallback would silently drop sessions
+          // across API restarts.
+          secondaryStorage:
+            cache.kind === 'valkey'
+              ? {
+                  get: (key) => cache.get(`auth:${key}`),
+                  set: (key, value, ttl) => cache.set(`auth:${key}`, value, ttl),
+                  delete: (key) => cache.del(`auth:${key}`),
+                }
+              : undefined,
           secret:
             config.get<string>('BETTER_AUTH_SECRET') ??
             'dev-insecure-secret-change-me',

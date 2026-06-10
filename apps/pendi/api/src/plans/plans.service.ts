@@ -1,5 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   GeneratedDayPlan,
   OnboardingProfile,
@@ -15,6 +15,7 @@ import {
 } from '@pendi/engine';
 import { WeatherService } from '../weather/weather.service';
 import { StoreService } from '../store/store.service';
+import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
@@ -28,13 +29,52 @@ export const addDays = (iso: string, n: number): string =>
  * The REST controller, the chat tools, the social meetup flow, and the exam
  * flow all go through these methods so behavior never forks per entry point.
  */
+/** TTL for cached AI copy — long; the input hash already handles correctness. */
+const COPY_TTL_SEC = 48 * 3600;
+
+/** The cached slice of a refined plan: just the words Claude wrote. */
+interface RefinedCopy {
+  intro: string;
+  recs: Record<string, string>;
+}
+
 @Injectable()
 export class PlansService {
   constructor(
     @Inject(PLAN_GENERATOR) private readonly generator: PlanGenerator,
     private readonly weather: WeatherService,
     private readonly store: StoreService,
+    private readonly cache: CacheService,
   ) {}
+
+  /**
+   * Cache key for the AI copy-refinement: hashes exactly the inputs Claude's
+   * rewrite consumes (profile + intro + each block's id/kind/title/energy/
+   * interest/recommendation). Anything that would change the refined copy —
+   * a moved block, new weather substitution, edited goals — changes the hash,
+   * so stale entries are simply never hit; no manual invalidation needed.
+   */
+  private copyKey(
+    userId: string,
+    date: string,
+    plan: GeneratedDayPlan,
+    profile: OnboardingProfile,
+  ): string {
+    const basis = JSON.stringify({
+      p: profile,
+      i: plan.intro,
+      b: plan.blocks.map((b) => [
+        b.id,
+        b.kind,
+        b.title,
+        b.energy,
+        b.interest ?? '',
+        b.recommendation,
+      ]),
+    });
+    const hash = createHash('sha256').update(basis).digest('hex').slice(0, 20);
+    return `plan:copy:v1:${userId}:${date}:${hash}`;
+  }
 
   /** A base schedule version from the profile (priority 0, effective from today). */
   baseVersion(profile: OnboardingProfile): ScheduleVersion {
@@ -70,11 +110,20 @@ export class PlansService {
    * `refine` runs the copy generator (Claude when configured); skip it for
    * internal consumers (chat tools, free/busy intersection) that only need
    * the deterministic structure.
+   *
+   * The Claude rewrite is the only part that costs credits, so its output is
+   * cached by an input hash: regenerating an unchanged day serves the cached
+   * copy on top of a freshly computed deterministic plan. Pass `refresh` to
+   * explicitly force a new rewrite.
    */
   async generateForDate(
     userId: string,
     date: string,
-    opts: { profile?: OnboardingProfile; refine?: boolean } = {},
+    opts: {
+      profile?: OnboardingProfile;
+      refine?: boolean;
+      refresh?: boolean;
+    } = {},
   ): Promise<GeneratedDayPlan> {
     const profile = opts.profile ?? (await this.store.getProfile(userId));
     if (!profile) throw new NotFoundException('No profile yet');
@@ -91,7 +140,37 @@ export class PlansService {
     const plan = expandSchedule(blocks, profile, date, weather, overrides, {
       releases,
     });
-    return opts.refine ? this.generator.refine(plan, profile) : plan;
+    if (!opts.refine) return plan;
+    if (this.generator.kind !== 'claude') {
+      return this.generator.refine(plan, profile);
+    }
+
+    const key = this.copyKey(userId, date, plan, profile);
+    if (!opts.refresh) {
+      const cached = await this.cache.getJson<RefinedCopy>(key);
+      if (cached) {
+        return {
+          ...plan,
+          intro: cached.intro || plan.intro,
+          blocks: plan.blocks.map((b) => ({
+            ...b,
+            recommendation: cached.recs[b.id] ?? b.recommendation,
+          })),
+        };
+      }
+    }
+    const refined = await this.generator.refine(plan, profile);
+    await this.cache.setJson(
+      key,
+      {
+        intro: refined.intro,
+        recs: Object.fromEntries(
+          refined.blocks.map((b) => [b.id, b.recommendation]),
+        ),
+      } satisfies RefinedCopy,
+      COPY_TTL_SEC,
+    );
+    return refined;
   }
 
   /** Upsert a per-day adjustment (move/skip/add/outcome) over the schedule. */

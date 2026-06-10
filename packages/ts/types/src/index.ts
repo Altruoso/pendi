@@ -450,6 +450,8 @@ export type SaveOverrideRequest = z.infer<typeof SaveOverrideRequest>;
 export const GenerateDayPlanRequest = z.object({
   profile: OnboardingProfile,
   date: z.iso.date(),
+  /** Force a fresh AI copy-rewrite instead of serving the cached one. */
+  refresh: z.boolean().default(false),
 });
 export type GenerateDayPlanRequest = z.infer<typeof GenerateDayPlanRequest>;
 

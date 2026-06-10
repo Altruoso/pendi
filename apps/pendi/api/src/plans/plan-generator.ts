@@ -9,6 +9,8 @@ export const PLAN_GENERATOR = Symbol('PLAN_GENERATOR');
  * the *copy* (intro + per-block recommendations) is written.
  */
 export interface PlanGenerator {
+  /** Whether refining costs money ("claude") or is a free no-op ("heuristic"). */
+  readonly kind: 'claude' | 'heuristic';
   refine(
     plan: GeneratedDayPlan,
     profile: OnboardingProfile,
@@ -17,6 +19,7 @@ export interface PlanGenerator {
 
 /** Default generator — keeps the engine's own copy, no API key needed. */
 export class HeuristicGenerator implements PlanGenerator {
+  readonly kind = 'heuristic';
   refine(plan: GeneratedDayPlan): Promise<GeneratedDayPlan> {
     return Promise.resolve(plan);
   }

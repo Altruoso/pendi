@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { StoreModule } from './store/store.module';
+import { CacheModule } from './cache/cache.module';
 import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
@@ -26,6 +27,7 @@ import { ChatModule } from './chat/chat.module';
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
     ScheduleModule.forRoot(),
+    CacheModule,
     StoreModule,
     MailModule,
     AuthModule,

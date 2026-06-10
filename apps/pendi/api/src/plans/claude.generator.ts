@@ -10,6 +10,7 @@ import type { PlanGenerator } from './plan-generator';
  * schedule + science never change.
  */
 export class ClaudeGenerator implements PlanGenerator {
+  readonly kind = 'claude';
   private readonly logger = new Logger(ClaudeGenerator.name);
   private readonly client: Anthropic;
 

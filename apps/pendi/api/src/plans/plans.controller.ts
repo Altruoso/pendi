@@ -42,8 +42,12 @@ export class PlansController {
   ): Promise<GeneratedDayPlan> {
     const parsed = GenerateDayPlanRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { profile, date } = parsed.data;
-    return this.plans.generateForDate(userId, date, { profile, refine: true });
+    const { profile, date, refresh } = parsed.data;
+    return this.plans.generateForDate(userId, date, {
+      profile,
+      refine: true,
+      refresh,
+    });
   }
 
   /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
