@@ -188,6 +188,8 @@ export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
   intro: z.string(),
   weather: WeatherSummary.optional(),
+  /** Ideal number of distinct activity events for this day (docs/ENERGY_MODEL.md §5). */
+  targetEvents: z.number().int().min(1).default(7),
   energyCurve: z.array(EnergyPoint).default([]),
   blocks: z.array(PlanBlock).default([]),
 });

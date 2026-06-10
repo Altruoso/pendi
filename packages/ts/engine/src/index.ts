@@ -18,11 +18,13 @@ import {
 } from "./energy-model.js";
 import { buildBlocks, buildIntro } from "./recommender.js";
 import { chooseInterests } from "./cadence.js";
+import { idealEventCount } from "./day-structure.js";
 
 export * from "./energy-model.js";
 export * from "./activities.js";
 export * from "./cadence.js";
 export * from "./recommender.js";
+export * from "./day-structure.js";
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -51,6 +53,7 @@ export function generateDayPlan(
     date,
     intro: buildIntro(profile),
     weather,
+    targetEvents: idealEventCount(profile),
     energyCurve: toCurve(withActivity),
     blocks,
   };

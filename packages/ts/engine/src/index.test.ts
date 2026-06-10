@@ -9,6 +9,8 @@ import {
   applyActivityEffects,
   generateDayPlan,
   chooseInterests,
+  eventBudget,
+  idealEventCount,
 } from "./index.js";
 
 const profile: OnboardingProfile = {
@@ -164,5 +166,38 @@ describe("generateDayPlan", () => {
     expect(plan.energyCurve.length).toBe(48);
     expect(plan.blocks.length).toBeGreaterThanOrEqual(5);
     expect(plan.blocks.some((b) => b.interest === "guitar")).toBe(true);
+    expect(plan.targetEvents).toBe(7); // 16 h waking window
+  });
+});
+
+describe("event budget (day structure)", () => {
+  it("scales the target with the waking window, clamped to [5, 9]", () => {
+    // 16 h day → ~7
+    expect(idealEventCount({ ...profile, wake: "07:00", sleep: "23:00" })).toBe(
+      7,
+    );
+    // Short 11 h day → floored at 5
+    expect(idealEventCount({ ...profile, wake: "09:00", sleep: "20:00" })).toBe(
+      5,
+    );
+    // Very long 22 h day → capped at 9
+    expect(idealEventCount({ ...profile, wake: "02:00", sleep: "00:00" })).toBe(
+      9,
+    );
+  });
+
+  it("nudges older adults down a notch", () => {
+    const young = idealEventCount({ ...profile, age: 30 });
+    const old = idealEventCount({ ...profile, age: 70 });
+    expect(old).toBe(young - 1);
+  });
+
+  it("caps demanding focus blocks at 3 and sets sane rails", () => {
+    const b = eventBudget({ ...profile, wake: "07:00", sleep: "23:00" });
+    expect(b.maxFocus).toBeLessThanOrEqual(3);
+    expect(b.maxFocus).toBeGreaterThanOrEqual(1);
+    expect(b.min).toBe(5);
+    expect(b.max).toBe(9);
+    expect(b.minBlockMin).toBe(30);
   });
 });

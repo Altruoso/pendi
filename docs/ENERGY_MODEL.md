@@ -176,7 +176,66 @@ capability; the model supports it now.)
 
 ---
 
-## 5. Sources
+## 5. Day structure — how many events should a day hold?
+
+Energy says *when* to do things; this says *how many distinct things* a day should hold. Too few
+events ⇒ monotony and missed mastery/pleasure; too many ⇒ fragmentation, attention residue, and
+stress. Several independent literatures converge on a narrow band, and Pendi scales within it per
+person. The deterministic engine computes this **event budget**; the AI layer then reshapes the
+blocks to fit it (§4.6).
+
+### 5.1 What bounds the count
+
+- **Switching is expensive.** Every task switch leaves *attention residue* — part of your mind stays
+  on the previous task and degrades the next (Leroy 2009). After an interruption it takes ~23 min to
+  fully re-engage (Mark, Gudith & Klocke 2008), and modern on-screen focus has fragmented to ~47 s
+  between switches (Mark 2023). The lesson: **minimise switches**; an "event" must be a real block
+  (≥ ~30 min), not a fleeting context switch.
+- **The natural unit is the ultradian cycle.** Wakefulness runs in ~90–120 min basic rest–activity
+  cycles (BRAC; Kleitman) — ~60–90 min of high alertness then ~20 min of trough. One activity event
+  ≈ one cycle **plus its transition** (~110–140 min). So a 16 h waking day has a hard **capacity** of
+  ~8–10 distinct blocks; beyond that you're fragmenting, not scheduling.
+- **Demanding focus is capped at ~4 h/day**, typically as ~2–3 blocks of 90–120 min (Newport;
+  Ericsson's deliberate-practice ceiling). So **at most ~3 high-demand events**, regardless of how
+  long you're awake.
+- **Plannability caps the total at ~9.** The "1-3-5" rule (1 big + 3 medium + 5 small ≈ 9 tasks) and
+  Miller's 7 ± 2 working-memory limit both put a comfortable ceiling around **9 trackable things**.
+- **A floor for wellbeing.** Behavioural activation lifts mood with as few as **2 intentional
+  activities/day — one *mastery*, one *pleasure*** (Cuijpers et al. meta-analysis); and *activity
+  diversity* itself is linked to better affect and cognitive health (Urban-Wojcik et al. 2022). So a
+  day needs at least a handful of distinct, meaningful events — not one long undifferentiated block.
+
+These bound the same number from both sides: **~5 (floor) to ~9 (ceiling) distinct activity events
+per day**, with **~6–7 a comfortable default** for a typical 16 h waking window — which is also why
+the rule-based template lands at 5–7 (§4.1).
+
+### 5.2 Per-person event budget
+
+`packages/ts/engine/src/day-structure.ts` turns a profile into an **event budget**:
+
+- **`target`** — ideal number of events ≈ `wakingMinutes / 140`, i.e. roughly one event per ultradian
+  cycle-plus-transition, **clamped to [5, 9]**. A 16 h day → ~7; a short 11 h day → 5; a long 19 h
+  day → 9. Older adults (≥ 65) get a small −1 nudge (fewer, longer blocks; lower switching tolerance).
+- **`maxFocus`** — demanding **focus** events, capped at **3** (the ~4 h deep-work ceiling), floored
+  at 1, scaled by waking hours.
+- **`minBlockMin = 30`** — the shortest a real event may be (below this it's a context switch, not a
+  block).
+- **`min`/`max` = 5/9** — hard rails the AI must not cross.
+
+The number of **switches** is then `target − 1` (≈ 4–8/day), which keeps the day comfortably out of
+the fragmentation regime while preserving the variety wellbeing wants.
+
+### 5.3 How it's used
+
+The deterministic plan exposes `targetEvents` on `GeneratedDayPlan`. When `ANTHROPIC_API_KEY` is set,
+the AI layer (§4.6) is given the budget (`target`, `maxFocus`, `minBlockMin`, and the energy curve)
+and **may split, merge, or drop blocks** to hit the target count and the focus cap — while the energy
+*science* (the curve, demand-matching) stays deterministic. Without a key, the rule-based 5–7 block
+template stands as-is; it already sits inside the band.
+
+---
+
+## 6. Sources
 
 Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows; otherwise a link).
 
@@ -203,3 +262,12 @@ Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows
 **Interests & cadence**
 - Intrinsic motivation / interest → vitality (SDT) — [SDT intrinsic motivation](https://selfdeterminationtheory.org/topics/application-intrinsic-motivation/), [PMC8656453](https://pmc.ncbi.nlm.nih.gov/articles/PMC8656453/).
 - Variety & frequency / hedonic-adaptation prevention — [Sheldon & Lyubomirsky (PDF)](https://sonjalyubomirsky.com/wp-content/uploads/2024/03/Lyubomirsky-2011.pdf), [Testing the HAP model (PDF)](https://greatergood.berkeley.edu/images/uploads/The_Challenge_of_Staying_Happier.pdf).
+
+**Day structure / event budget (§5)**
+- Attention residue when switching tasks — Leroy 2009, *Org. Behavior & Human Decision Processes* 109(2):168–181 — [RePEc](https://ideas.repec.org/a/eee/jobhdp/v109y2009i2p168-181.html).
+- Cost of interrupted work / ~23 min to refocus — Mark, Gudith & Klocke 2008, *CHI* — [ACM](https://dl.acm.org/doi/10.1145/1357054.1357072); attention fragmentation (~47 s) — Mark, *Attention Span* (2023).
+- Basic rest–activity cycle (BRAC), ~90–120 min — Kleitman — [overview](https://en.wikipedia.org/wiki/Basic_rest%E2%80%93activity_cycle).
+- ~4 h/day deep-work ceiling — Newport, *Deep Work*; Ericsson et al. deliberate-practice limits — [PMC overview](https://pmc.ncbi.nlm.nih.gov/articles/PMC9211580/).
+- Working-memory limit 7 ± 2 — Miller 1956, *Psychological Review* 63(2):81–97.
+- Behavioural activation (≥1 mastery + 1 pleasure/day) — Cuijpers, van Straten & Warmerdam 2007 meta-analysis — [ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S027273580600136X).
+- Activity diversity ↔ affect & cognitive health — Urban-Wojcik et al. 2022 — [PMC8754752](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8754752/); real-world experiential diversity → positive affect — Heller et al. 2020.

@@ -53,3 +53,16 @@ block scripted downloads, so click through to read. Each entry notes the model c
 | Needs, motivation & vitality | autonomy → vitality | 🔗 [PMC8656453](https://pmc.ncbi.nlm.nih.gov/articles/PMC8656453/) |
 | Lyubomirsky — hedonic adaptation to experiences | why variety matters | 📄 `lyubomirsky-2011-hedonic-adaptation.pdf` |
 | Sheldon & Lyubomirsky — HAP model ("staying happier") | cadence: variety + spacing | 📄 `sheldon-lyubomirsky-staying-happier-HAP.pdf` |
+
+## Day structure / event budget (§5)
+
+| Paper | Grounds | File / link |
+|---|---|---|
+| Leroy 2009 — attention residue when switching tasks | switches are costly → minimise them | 🔗 [RePEc](https://ideas.repec.org/a/eee/jobhdp/v109y2009i2p168-181.html) |
+| Mark, Gudith & Klocke 2008 — the cost of interrupted work | ~23 min to refocus; events must be real blocks | 🔗 [ACM](https://dl.acm.org/doi/10.1145/1357054.1357072) |
+| Kleitman — basic rest–activity cycle (BRAC) | ~90–120 min ultradian unit → event size/capacity | 🔗 [overview](https://en.wikipedia.org/wiki/Basic_rest%E2%80%93activity_cycle) |
+| Ericsson, Krampe & Tesch-Römer 1993 — deliberate practice | ~4 h/day focus ceiling → `maxFocus` | 📄 `ericsson-1993-deliberate-practice.pdf` |
+| Miller 1956 — the magical number seven, plus or minus two | plannability ceiling ≈ 9 (`max`) | 🔗 [classic](https://psychclassics.yorku.ca/Miller/) |
+| Cuijpers, van Straten & Warmerdam 2007 — behavioural activation meta-analysis | floor: ≥1 mastery + 1 pleasure/day | 🔗 [ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S027273580600136X) |
+| Urban-Wojcik et al. 2022 — activity diversity & affect/cognition | variety floor for wellbeing | 🔗 [PMC8754752](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8754752/) |
+| Heller et al. 2020 — real-world experiential diversity → positive affect | variety → mood | 🔗 [Nature Neuroscience](https://www.nature.com/articles/s41593-020-0636-4) |
