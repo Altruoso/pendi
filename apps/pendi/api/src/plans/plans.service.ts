@@ -21,6 +21,13 @@ import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** Mirrors @pendi/engine's block-uid slug (commit-<slug>-<i>, goal-<slug>). */
+const slugify = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
 export const addDays = (iso: string, n: number): string =>
   new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000)
     .toISOString()
@@ -217,6 +224,10 @@ export class PlansService {
     userId: string,
     req: ScheduleUpdateRequest,
   ): Promise<ScheduleVersion> {
+    // Removing a profile-derived block "everywhere" must also remove its
+    // source (commitment / goal / meal), or the next profile save would
+    // rebuild the base schedule and resurrect it.
+    await this.pruneProfileEntities(userId, req);
     const version: ScheduleVersion = {
       id: randomUUID(),
       priority: req.priority ?? 0,
@@ -228,6 +239,64 @@ export class PlansService {
     };
     await this.schedules.append(userId, version);
     return version;
+  }
+
+  /**
+   * Mirror whole-schedule block removals back into the profile: a dropped
+   * `commit-*` uid deletes that commitment, `goal-*` deletes the goal, and a
+   * dropped meal anchor flips its "I skip this meal" essential. Non-derived
+   * uids (wind-down, gentle-start, user events) are left alone.
+   */
+  private async pruneProfileEntities(
+    userId: string,
+    req: ScheduleUpdateRequest,
+  ): Promise<void> {
+    const profile = await this.profiles.get(userId);
+    if (!profile) return;
+    const current = resolveSchedule(
+      await this.schedules.listByUser(userId),
+      req.validFrom ?? today(),
+    );
+    if (!current) return;
+    const kept = new Set(req.blocks.map((b) => b.uid));
+    const removed = current.blocks
+      .map((b) => b.uid)
+      .filter((uid) => !kept.has(uid));
+    if (!removed.length) return;
+
+    let changed = false;
+    const essentials = { ...(profile.essentials ?? {}) };
+    for (const uid of removed) {
+      if (uid.startsWith('commit-')) {
+        // uid = commit-<slug>-<index>; match by slug (index may have shifted).
+        const stem = uid.slice('commit-'.length).replace(/-\d+$/, '');
+        const next = profile.commitments.filter(
+          (c) => slugify(c.label || c.type) !== stem,
+        );
+        if (next.length !== profile.commitments.length) {
+          profile.commitments = next;
+          changed = true;
+        }
+      } else if (uid.startsWith('goal-')) {
+        const stem = uid.slice('goal-'.length);
+        const next = profile.goals.filter((g) => slugify(g.label) !== stem);
+        if (next.length !== profile.goals.length) {
+          profile.goals = next;
+          changed = true;
+        }
+      } else if (uid === 'breakfast' || uid === 'lunch' || uid === 'dinner') {
+        const key =
+          `skip${uid[0].toUpperCase()}${uid.slice(1)}` as 'skipBreakfast' | 'skipLunch' | 'skipDinner';
+        if (essentials[key] !== true) {
+          essentials[key] = true;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      profile.essentials = essentials;
+      await this.profiles.save(userId, profile);
+    }
   }
 
   /**
