@@ -462,13 +462,12 @@ export function resolveSchedule(
       v.validFrom <= date && (v.validUntil == null || date <= v.validUntil),
   );
   if (covering.length === 0) return null;
-  return covering.sort((a, b) =>
-    b.priority !== a.priority
-      ? b.priority - a.priority
-      : a.validFrom < b.validFrom
-        ? 1
-        : -1,
-  )[0];
+  return covering.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.validFrom !== b.validFrom) return a.validFrom < b.validFrom ? 1 : -1;
+    // Same-day saves tie on (priority, validFrom) — the newest one wins.
+    return a.createdAt < b.createdAt ? 1 : -1;
+  })[0];
 }
 
 function toPlanBlock(

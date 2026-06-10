@@ -75,6 +75,29 @@ describe("essentials", () => {
     expect(work[0].durationMin).toBe(8 * 60);
   });
 
+  it("the newest of two same-day schedule versions wins", () => {
+    const mk = (createdAt: string, lunchStart: string): ScheduleVersion => ({
+      id: createdAt,
+      priority: 0,
+      validFrom: "2026-06-10",
+      validUntil: null,
+      source: "profile",
+      createdAt,
+      blocks: buildBaseSchedule({
+        ...profile,
+        commitments: [],
+        essentials: { lunch: lunchStart },
+      }),
+    });
+    const older = mk("2026-06-10T08:00:00.000Z", "12:00");
+    const newer = mk("2026-06-10T12:00:00.000Z", "14:30");
+    const picked = resolveSchedule([older, newer], "2026-06-11");
+    expect(picked?.blocks.find((b) => b.uid === "lunch")?.startLocal).toBe("14:30");
+    // Order in the array must not matter.
+    const picked2 = resolveSchedule([newer, older], "2026-06-11");
+    expect(picked2?.createdAt).toBe(newer.createdAt);
+  });
+
   it("an essentials typo is clamped into the waking day", () => {
     const pe: OnboardingProfile = {
       ...profile,

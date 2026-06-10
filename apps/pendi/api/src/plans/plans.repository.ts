@@ -18,7 +18,7 @@ export class ScheduleRepository extends BaseRepository {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT meta::id(id) AS id, priority, validFrom, validUntil, blocks, source, createdAt
          FROM schedule WHERE ${USER_WHERE}
-         ORDER BY priority DESC, validFrom DESC;`,
+         ORDER BY priority DESC, validFrom DESC, createdAt DESC;`,
       { uid: userId },
     );
     return (rows ?? [])
