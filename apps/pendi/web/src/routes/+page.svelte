@@ -16,7 +16,7 @@
 	import { auth } from '$lib/auth.svelte';
 	import { loadProfile } from '$lib/profile';
 	import EventEditor from '$lib/components/event-editor.svelte';
-	import { moveBlock, resizeBlock } from '$lib/events';
+	import { moveBlock, resizeBlock, removeThisDay, fieldsOf } from '$lib/events';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
 	type View = 'auth' | 'guest' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
@@ -104,9 +104,24 @@
 	let editorBlock = $state<PlanBlock | null>(null);
 	let editorStart = $state(540);
 
-	function openAdd(min = 540) {
+	const toMin = (hm?: string) => {
+		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
+		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+	};
+	// Sensible default for "Add event": now (snapped) on today, mid-morning on
+	// other days — clamped inside the waking window.
+	function defaultAddMin(): number {
+		const wake = toMin(profile?.wake) ?? 420;
+		const sleep = toMin(profile?.sleep) ?? 1380;
+		const base = isToday
+			? Math.round((zonedNow(tz).hour * 60 + zonedNow(tz).minute) / 15) * 15
+			: wake + 120;
+		return Math.max(wake, Math.min(sleep - 45, base));
+	}
+
+	function openAdd(min?: number) {
 		editorBlock = null;
-		editorStart = min;
+		editorStart = min ?? defaultAddMin();
 		editorOpen = true;
 	}
 	function openEdit(block: PlanBlock) {
@@ -127,6 +142,53 @@
 			await buildDay();
 		} catch {
 			toast.error("Couldn't resize that event.");
+		}
+	}
+
+	// Quick × on a block: remove from this day, with Undo. One-offs restore by
+	// re-saving their add override; recurring blocks restore by deleting the
+	// exclude override the removal created.
+	async function commitRemove(block: PlanBlock) {
+		const date = dateStr;
+		const fields = fieldsOf(block);
+		const wasRecurring = block.recurring;
+		try {
+			await removeThisDay(date, block);
+			await buildDay();
+			toast.success(`Removed "${block.title}" from this day`, {
+				action: {
+					label: 'Undo',
+					onClick: () => {
+						void (async () => {
+							try {
+								if (wasRecurring) {
+									await api.deleteOverride(date, block.uid);
+								} else {
+									await api.saveOverride({
+										date,
+										uid: block.uid,
+										op: 'add',
+										patch: {
+											title: fields.title,
+											kind: fields.kind,
+											activityType: fields.activityType,
+											startLocal: fields.start,
+											durationMin: fields.durationMin,
+											goal: fields.goal,
+											category: fields.category
+										}
+									});
+								}
+								await buildDay();
+							} catch {
+								toast.error("Couldn't restore that event.");
+							}
+						})();
+					}
+				}
+			});
+		} catch {
+			toast.error("Couldn't remove that event.");
 		}
 	}
 
@@ -215,6 +277,33 @@
 					<p class="text-sm text-muted-foreground">{weatherLine}.</p>
 				{/if}
 			</div>
+
+			<!-- Day balance: where the 24h go — sleep / commitments / yours. -->
+			{#if view === 'ready' && plan?.balance}
+				{@const bal = plan.balance}
+				{@const total = Math.max(1, bal.sleepMin + bal.obligatedMin + bal.personalMin + bal.freeMin)}
+				{@const hrs = (m: number) => `${Math.round(m / 30) / 2}h`}
+				<div class="space-y-1.5">
+					<div class="flex h-1.5 overflow-hidden rounded-full" role="img" aria-label="Day balance">
+						<div class="bg-kind-rest/70" style="width:{(bal.sleepMin / total) * 100}%"></div>
+						<div class="bg-kind-work/70" style="width:{(bal.obligatedMin / total) * 100}%"></div>
+						<div class="bg-kind-personal/70" style="width:{(bal.personalMin / total) * 100}%"></div>
+						<div class="bg-muted" style="width:{(bal.freeMin / total) * 100}%"></div>
+					</div>
+					<p class="text-xs text-muted-foreground">
+						{hrs(bal.sleepMin)} sleep · {hrs(bal.obligatedMin)} commitments · {hrs(
+							bal.personalMin + bal.freeMin
+						)} yours
+					</p>
+				</div>
+			{/if}
+			{#if view === 'ready' && plan?.conflictNotes?.length}
+				<div class="space-y-0.5">
+					{#each plan.conflictNotes as note (note)}
+						<p class="text-xs text-muted-foreground/80 italic">{note}</p>
+					{/each}
+				</div>
+			{/if}
 		</header>
 
 		{#if view === 'loading'}
@@ -225,7 +314,7 @@
 			</div>
 		{:else if view === 'ready' && plan}
 			<div class="mb-3 flex justify-end">
-				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd(540)}>
+				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
 					<Plus class="size-4" /> Add event
 				</Button>
 			</div>
@@ -242,6 +331,7 @@
 				onMove={commitMove}
 				onResize={commitResize}
 				onAdd={openAdd}
+				onRemove={commitRemove}
 			/>
 			<EventEditor
 				bind:open={editorOpen}

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { PlanBlock, EnergyPoint } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
-	import { Sunrise, Sunset, Eye, EyeClosed, ChevronUp, ChevronDown } from '@lucide/svelte';
+	import { Sunrise, Sunset, Eye, EyeClosed, ChevronUp, ChevronDown, X, Plus } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
@@ -20,7 +20,8 @@
 		onEdit,
 		onMove,
 		onResize,
-		onAdd
+		onAdd,
+		onRemove
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -40,6 +41,8 @@
 		onMove?: (block: PlanBlock, startMin: number) => void;
 		onResize?: (block: PlanBlock, startMin: number, durationMin: number) => void;
 		onAdd?: (startMin: number) => void;
+		/** Quick per-block remove (the × on each block) — removes from this day. */
+		onRemove?: (block: PlanBlock) => void;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -218,6 +221,19 @@
 		const offsetY = (e as MouseEvent & { offsetY: number }).offsetY;
 		onAdd(snap(win.start + offsetY / PX_PER_MIN));
 	}
+
+	// ── Add-rail: a thin strip on the right edge that adds at ANY time, even ──
+	// over occupied slots (clicking a block opens edit, so overlapping events —
+	// "a meeting during work" — need their own affordance).
+	let railMin = $state<number | null>(null);
+	function railMove(e: PointerEvent) {
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const m = snap(win.start + (e.clientY - rect.top) / PX_PER_MIN);
+		railMin = Math.max(win.start, Math.min(win.end - STEP, m));
+	}
+	function railClick() {
+		if (railMin != null) onAdd?.(railMin);
+	}
 </script>
 
 {#if blocks.length === 0}
@@ -288,15 +304,20 @@
 			</div>
 
 			<!-- Blocks, positioned by time and packed side-by-side when overlapping. -->
-			<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-			<div class="relative flex-1" class:cursor-copy={!!onAdd} onclick={addAt}>
+			<div class="relative flex-1">
+				<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+				<div
+					class={cn('absolute inset-y-0 left-0', onAdd ? 'right-4' : 'right-0')}
+					class:cursor-copy={!!onAdd}
+					onclick={addAt}
+				>
 				{#each blocks as block, i (block.id)}
 					{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
 					{@const sp = span(block)}
 					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
 					<article
 						class={cn(
-							'bg-card absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+							'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 							ENERGY_BORDER[block.energy],
 							block.id === currentId && 'ring-primary ring-2 ring-inset',
 							drag?.id === block.id && 'z-20 shadow-lg',
@@ -323,13 +344,30 @@
 								>{hhmm(sp.s)}–{hhmm(sp.e)}</span
 							>
 							<h3 class="truncate text-sm font-medium">{block.title}</h3>
-							{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
-								<span
-									class="bg-muted text-muted-foreground ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] capitalize"
-								>
-									{block.interest}
-								</span>
-							{/if}
+							<span class="ml-auto flex shrink-0 items-center gap-1">
+								{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
+									<span
+										class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] capitalize"
+									>
+										{block.interest}
+									</span>
+								{/if}
+								{#if onRemove}
+									<button
+										type="button"
+										class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:opacity-100 flex size-5 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+										aria-label="Remove {block.title} from this day"
+										title="Remove from this day"
+										onpointerdown={(e) => e.stopPropagation()}
+										onclick={(e) => {
+											e.stopPropagation();
+											onRemove?.(block);
+										}}
+									>
+										<X class="size-3.5" />
+									</button>
+								{/if}
+							</span>
 						</div>
 						{#if lane.cols < 2}
 							<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
@@ -348,6 +386,32 @@
 						{/if}
 					</article>
 				{/each}
+				</div>
+
+				{#if onAdd}
+					<!-- Hover indicator for the add-rail: a line + time chip at the snapped slot. -->
+					{#if railMin != null}
+						<div
+							class="border-primary/50 pointer-events-none absolute inset-x-0 z-30 border-t border-dashed"
+							style="top:{y(railMin)}px"
+						>
+							<span
+								class="bg-primary text-primary-foreground absolute -top-2.5 right-4 flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+							>
+								<Plus class="size-2.5" />
+								{hhmm(railMin)}
+							</span>
+						</div>
+					{/if}
+					<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+					<div
+						class="hover:bg-primary/10 absolute inset-y-0 right-0 z-30 w-4 cursor-copy rounded-sm transition-colors"
+						title="Add an event here (works over busy time too)"
+						onpointermove={railMove}
+						onpointerleave={() => (railMin = null)}
+						onclick={railClick}
+					></div>
+				{/if}
 			</div>
 
 			<!-- Sunrise/sunset + wake/sleep markers. -->
