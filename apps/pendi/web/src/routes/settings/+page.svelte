@@ -1,36 +1,54 @@
 <script lang="ts">
-	import type { OnboardingProfile } from '@pendi/types';
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
-	import ProfileForm from '$lib/components/profile-form.svelte';
+	import { User, Dumbbell, CalendarClock, Home, CalendarDays, ChevronRight } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte';
-	import { loadProfile, saveProfile } from '$lib/profile';
+	import { api } from '$lib/api';
+	import { getSettingsCtx } from '$lib/components/settings/context';
 
-	type View = 'loading' | 'guest' | 'ready';
-	let view = $state<View>('loading');
-	let profile = $state<OnboardingProfile | null>(null);
+	const ctx = getSettingsCtx();
 
-	onMount(async () => {
-		await auth.restore();
-		if (!auth.isLoggedIn) {
-			view = 'guest';
-			return;
+	const sections = [
+		{
+			href: '/settings/profile',
+			icon: User,
+			title: 'Personal details',
+			desc: 'Name, age, sleep & wake, cycle tuning.'
+		},
+		{
+			href: '/settings/commitments',
+			icon: CalendarClock,
+			title: 'Commitments',
+			desc: () => {
+				const n = ctx.profile.commitments.length;
+				return n
+					? `${n} fixed ${n === 1 ? 'anchor' : 'anchors'} in your week.`
+					: 'Work, school, classes, appointments.';
+			}
+		},
+		{
+			href: '/settings/amenities',
+			icon: Home,
+			title: 'Amenities',
+			desc: () => {
+				const n = ctx.profile.amenities.length;
+				return n ? `${n} available.` : 'Gym, kitchen, park, home office…';
+			}
+		},
+		{
+			href: '/settings/goals',
+			icon: Dumbbell,
+			title: 'Goals',
+			desc: () => {
+				const n = ctx.profile.goals.length;
+				return n
+					? `${n} ${n === 1 ? 'goal' : 'goals'}, placed by energy & preference.`
+					: 'What you want in your days.';
+			}
 		}
-		try {
-			profile = await loadProfile();
-		} catch {
-			toast.error("Couldn't reach Pendi. Check your connection.");
-		}
-		view = 'ready';
-	});
+	];
 
-	async function handle(updated: OnboardingProfile) {
-		await saveProfile(updated);
-		profile = updated;
-		toast.success('Saved');
-	}
+	const text = (d: string | (() => string)) => (typeof d === 'function' ? d() : d);
 
 	async function logout() {
 		await auth.logout();
@@ -38,27 +56,45 @@
 	}
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-12 pb-28">
-	{#if view === 'guest'}
-		<div class="rounded-xl border border-dashed p-8 text-center">
-			<p class="font-medium">Please log in to manage your settings.</p>
-			<Button class="mt-4" href="/login">Log in</Button>
-		</div>
-	{:else if view === 'loading'}
-		<div class="space-y-4">
-			<div class="h-9 animate-pulse rounded-md bg-muted"></div>
-			<div class="h-9 animate-pulse rounded-md bg-muted"></div>
-		</div>
-	{:else}
-		<header class="mb-8 flex items-start justify-between">
-			<div class="space-y-1">
-				<h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
-				<p class="text-muted-foreground">
-					Signed in as {auth.user?.email}.
-				</p>
+<header class="mb-8 flex items-start justify-between">
+	<div class="space-y-1">
+		<h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
+		<p class="text-muted-foreground">Signed in as {auth.user?.email}.</p>
+	</div>
+	<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
+</header>
+
+<div class="space-y-3">
+	{#each sections as s (s.href)}
+		<button
+			type="button"
+			onclick={() => goto(s.href)}
+			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+		>
+			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<s.icon class="size-5" />
+			</span>
+			<div class="min-w-0 flex-1">
+				<p class="font-medium">{s.title}</p>
+				<p class="truncate text-sm text-muted-foreground">{text(s.desc)}</p>
 			</div>
-			<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
-		</header>
-		<ProfileForm initial={profile} submitLabel="Save changes" onsubmit={handle} />
-	{/if}
-</main>
+			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+		</button>
+	{/each}
+
+	<a
+		href={api.calendarIcsUrl()}
+		class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+	>
+		<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+			<CalendarDays class="size-5" />
+		</span>
+		<div class="min-w-0 flex-1">
+			<p class="font-medium">Subscribe to your calendar</p>
+			<p class="truncate text-sm text-muted-foreground">
+				Your standing schedule as a live .ics feed.
+			</p>
+		</div>
+		<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+	</a>
+</div>

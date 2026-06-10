@@ -4,7 +4,7 @@
 	import { Sunrise, Sunset, Eye, EyeClosed, ChevronUp, ChevronDown } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON } from '$lib/internal/activity-style.js';
+	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
 	import { lanePack } from '$lib/internal/lane-pack.js';
 	import EnergyCurve from './energy-curve.svelte';
 
@@ -291,7 +291,7 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 			<div class="relative flex-1" class:cursor-copy={!!onAdd} onclick={addAt}>
 				{#each blocks as block, i (block.id)}
-					{@const Icon = KIND_ICON[block.kind]}
+					{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
 					{@const sp = span(block)}
 					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
 					<article
@@ -323,7 +323,7 @@
 								>{hhmm(sp.s)}–{hhmm(sp.e)}</span
 							>
 							<h3 class="truncate text-sm font-medium">{block.title}</h3>
-							{#if block.interest}
+							{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
 								<span
 									class="bg-muted text-muted-foreground ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] capitalize"
 								>

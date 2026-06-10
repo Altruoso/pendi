@@ -15,7 +15,8 @@
 >
 	{#each items as item (item.href)}
 		{@const Icon = item.icon}
-		{@const active = page.url.pathname === item.href}
+		{@const active =
+			item.href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(item.href)}
 		<a
 			href={item.href}
 			aria-label={item.label}

@@ -15,6 +15,7 @@ import type {
   DayOverride,
   Weekday,
   Goal,
+  TimeWindow,
   EnergyLevel,
   EnergyPoint,
 } from "@pendi/types";
@@ -28,6 +29,7 @@ import {
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
 import { buildIntro } from "./recommender.js";
+import { GOAL_CONFIG } from "./goal-config.js";
 
 const ORDER: Weekday[] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 // new Date().getUTCDay(): 0=Sun … 6=Sat
@@ -83,30 +85,41 @@ const slug = (s: string): string =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-function goalBlock(goal: Goal, startMin: number): RecurringBlock {
-  const days = goal.byDays?.length
-    ? goal.byDays
-    : spreadDays(goal.cadencePerWeek);
+const cap = (s: string): string =>
+  s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+
+/** A goal's recurring block at a chosen start, on the days it could be placed. */
+function goalBlock(
+  goal: Goal,
+  startMin: number,
+  days: Weekday[],
+): RecurringBlock {
+  const cfg = GOAL_CONFIG[goal.category];
   return {
     uid: `goal-${slug(goal.label)}`,
-    title: goal.label,
-    kind: "personal",
-    activityType: goal.activityType,
+    title: cap(goal.label),
+    kind: cfg.kind,
+    activityType: cfg.activityType,
     rrule: rruleFor(days),
     startLocal: clock(startMin),
     durationMin: goal.durationMin,
     goal: goal.label,
-    energyRequirement: requirementFor(goal.activityType),
+    category: goal.category,
+    energyRequirement: cfg.energyReq,
     value: 0.6,
-    recommendation: `Make real space for ${goal.label} — the things you choose to do are the point, not extras.`,
+    recommendation: cfg.copy(goal.label),
   };
 }
 
+type Interval = [number, number];
+const isFree = (ivs: Interval[], s: number, e: number): boolean =>
+  !ivs.some(([a, b]) => s < b && a < e);
+
 /**
- * Build the base recurring schedule from the profile: a gentle morning start,
- * work blocks on the profile's *own* work days during its *own* work hours,
- * lunch, every goal the user set (uncapped), and a wind-down. The energy science
- * informs ordering, never a hard cap on how much the user wants in a day.
+ * Build the base recurring schedule: fixed anchors (commitments, gentle start,
+ * lunch, wind-down) first, then place each goal into the best free slot across
+ * its days — energy- and preference-aware, never overlapping (docs/ENERGY_MODEL §6).
+ * Overflow is honest: a goal that fits no slot is left out (see `unplacedGoals`).
  */
 export function buildBaseSchedule(
   profile: OnboardingProfile,
@@ -114,58 +127,43 @@ export function buildBaseSchedule(
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440;
+  const dayEnd = Math.min(sleep, 1439);
+  const L = sleep - wake;
   const blocks: RecurringBlock[] = [];
 
+  // Per-weekday occupancy so goals never land on an anchor or each other.
+  const busy: Record<Weekday, Interval[]> = {
+    MO: [],
+    TU: [],
+    WE: [],
+    TH: [],
+    FR: [],
+    SA: [],
+    SU: [],
+  };
+  const markBusy = (days: Weekday[], s: number, e: number) => {
+    for (const d of days.length ? days : ORDER) busy[d].push([s, e]);
+  };
+
+  // Gentle start (daily).
+  const gentleS = wake + 30;
   blocks.push({
     uid: "gentle-start",
     title: "Gentle start",
     kind: "movement",
     activityType: "movement",
     rrule: "FREQ=DAILY",
-    startLocal: clock(wake + 30),
+    startLocal: clock(gentleS),
     durationMin: 30,
     energyRequirement: requirementFor("movement"),
     value: 0.5,
     recommendation:
       "Ease in with some light movement — it wakes the brain and lifts the whole morning.",
   });
+  markBusy(ORDER, gentleS, gentleS + 30);
 
-  // Work blocks, split around lunch, only on the profile's work days.
-  const work = profile.work;
-  let lunchMin = Math.min(sleep - 120, wake + 330); // ~5.5h after wake by default
-  if (work.days.length) {
-    const ws = parseClock(work.start);
-    let we = parseClock(work.end);
-    if (we <= ws) we += 1440;
-    lunchMin = Math.round((ws + we) / 2 - 22);
-    blocks.push({
-      uid: "work-am",
-      title: "Work",
-      kind: "work",
-      activityType: "focus",
-      rrule: rruleFor(work.days),
-      startLocal: clock(ws),
-      durationMin: Math.max(30, lunchMin - ws),
-      energyRequirement: requirementFor("focus"),
-      value: 0.7,
-      recommendation:
-        "Your focused work window — give your most demanding tasks the high-energy hours.",
-    });
-    blocks.push({
-      uid: "work-pm",
-      title: "Work",
-      kind: "work",
-      activityType: "focus",
-      rrule: rruleFor(work.days),
-      startLocal: clock(lunchMin + 45),
-      durationMin: Math.max(30, we - (lunchMin + 45)),
-      energyRequirement: requirementFor("focus"),
-      value: 0.7,
-      recommendation:
-        "Carry the afternoon — wrap what matters before you clock off.",
-    });
-  }
-
+  // Lunch (daily, midday).
+  const lunchMin = Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30));
   blocks.push({
     uid: "lunch",
     title: "Lunch",
@@ -179,37 +177,142 @@ export function buildBaseSchedule(
     recommendation:
       "A proper lunch, away from screens — it pays off this afternoon.",
   });
+  markBusy(ORDER, lunchMin, lunchMin + 45);
 
-  // Personal goals — stacked into the free window after work (uncapped).
-  const workEndMin =
-    parseClock(work.end) <= parseClock(work.start)
-      ? parseClock(work.end) + 1440
-      : parseClock(work.end);
-  const windowStart = work.days.length
-    ? Math.max(workEndMin, lunchMin + 90) + 30
-    : wake + 240;
-  let cursor = windowStart;
-  for (const goal of profile.goals) {
-    if (cursor + goal.durationMin > sleep - 60) cursor = windowStart; // wrap, allow stacking
-    blocks.push(goalBlock(goal, cursor));
-    cursor += goal.durationMin + 10;
-  }
+  // Commitments (work / school / class …) — split around lunch when they span it.
+  profile.commitments.forEach((c, i) => {
+    if (!c.days.length) return;
+    const cs = parseClock(c.start);
+    let ce = parseClock(c.end);
+    if (ce <= cs) ce += 1440;
+    const baseUid = `commit-${slug(c.label || c.type)}-${i}`;
+    const segs: Interval[] =
+      cs < lunchMin && lunchMin + 45 < ce
+        ? [
+            [cs, lunchMin],
+            [lunchMin + 45, ce],
+          ]
+        : [[cs, ce]];
+    segs.forEach(([s, e], j) => {
+      blocks.push({
+        uid: segs.length > 1 ? `${baseUid}-${j}` : baseUid,
+        title: cap(c.label),
+        kind: "work",
+        activityType: "focus",
+        rrule: rruleFor(c.days),
+        startLocal: clock(s),
+        durationMin: Math.max(15, e - s),
+        energyRequirement: requirementFor("focus"),
+        value: 0.7,
+        recommendation: c.location
+          ? `${cap(c.label)} — at ${c.location}.`
+          : `${cap(c.label)}.`,
+      });
+    });
+    markBusy(c.days, cs, ce);
+  });
 
+  // Wind down (daily).
+  const wdS = sleep - 60;
   blocks.push({
     uid: "wind-down",
     title: "Wind down",
     kind: "personal",
     activityType: "rest",
     rrule: "FREQ=DAILY",
-    startLocal: clock(sleep - 60),
+    startLocal: clock(wdS),
     durationMin: 45,
     energyRequirement: requirementFor("rest"),
     value: 0.4,
     recommendation:
       "Wind down gently — dim the lights, ease off screens. Protecting sleep protects tomorrow.",
   });
+  markBusy(ORDER, wdS, sleep);
+
+  // Representative energy curve (circadian shape is date-independent).
+  const curve = baselineEnergy(profile, "2026-06-15");
+
+  // The window a goal should land in: the user's pick, else the category's
+  // research-backed default (ENERGY_MODEL §6).
+  const effectiveWindow = (goal: Goal): TimeWindow =>
+    goal.preferredWindow !== "anytime"
+      ? goal.preferredWindow
+      : GOAL_CONFIG[goal.category].defaultWindow;
+
+  const windowBand = (w: TimeWindow): Interval => {
+    switch (w) {
+      case "morning":
+        return [wake, wake + L * 0.25];
+      case "midday":
+        return [wake + L * 0.25, wake + L * 0.5];
+      case "afternoon":
+        return [wake + L * 0.5, wake + L * 0.75];
+      case "evening":
+        return [wake + L * 0.75, sleep];
+      default:
+        return [wake, sleep];
+    }
+  };
+
+  // Place goals most-constrained first (specific window, higher demand, longer).
+  const sorted = [...profile.goals].sort((a, b) => {
+    const aw = effectiveWindow(a) !== "anytime" ? 1 : 0;
+    const bw = effectiveWindow(b) !== "anytime" ? 1 : 0;
+    if (aw !== bw) return bw - aw;
+    const ar = GOAL_CONFIG[a.category].energyReq;
+    const br = GOAL_CONFIG[b.category].energyReq;
+    if (ar !== br) return br - ar;
+    return b.durationMin - a.durationMin;
+  });
+
+  for (const goal of sorted) {
+    const cfg = GOAL_CONFIG[goal.category];
+    const wantDays = goal.byDays?.length
+      ? goal.byDays
+      : spreadDays(goal.cadencePerWeek);
+    const dur = goal.durationMin;
+    const latest = sleep - cfg.avoidBeforeSleepMin;
+    const [wb0, wb1] = windowBand(effectiveWindow(goal));
+    let best: { s: number; days: Weekday[]; score: number } | null = null;
+    for (let s = wake; s + dur <= Math.min(dayEnd, latest); s += 15) {
+      const e = s + dur;
+      const freeDays = wantDays.filter((d) => isFree(busy[d], s, e));
+      if (!freeDays.length) continue;
+      const mid = s + dur / 2;
+      const en = energyAt(curve, mid % 1440);
+      const energyScore =
+        cfg.energyBias === "high"
+          ? en
+          : cfg.energyBias === "low"
+            ? 1 - en
+            : 1 - Math.abs(en - 0.5);
+      const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
+      const earliness = (sleep - s) / (L * 100); // gentle tiebreak: earlier wins
+      const score = inWindow * 3 + energyScore + earliness;
+      if (
+        !best ||
+        freeDays.length > best.days.length ||
+        (freeDays.length === best.days.length && score > best.score)
+      ) {
+        best = { s, days: freeDays, score };
+      }
+    }
+    if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
+    blocks.push(goalBlock(goal, best.s, best.days));
+    markBusy(best.days, best.s, best.s + dur);
+  }
 
   return blocks;
+}
+
+/** Goal labels the engine couldn't fit anywhere in the week ("didn't fit" advisory). */
+export function unplacedGoals(profile: OnboardingProfile): string[] {
+  const placed = new Set(
+    buildBaseSchedule(profile)
+      .map((b) => b.goal)
+      .filter(Boolean),
+  );
+  return profile.goals.map((g) => g.label).filter((l) => !placed.has(l));
 }
 
 /** Pick the effective schedule version for `date`: highest priority whose range covers it. */
@@ -250,6 +353,7 @@ function toPlanBlock(
     energy: bandFor(energyAt(curve, startMin)),
     recommendation: rb.recommendation,
     activityType: rb.activityType,
+    category: rb.category,
     interest: rb.goal,
     energyRequirement: rb.energyRequirement,
     expectedEnergyDelta: defaultDelta(rb.activityType),
@@ -293,6 +397,7 @@ export function expandSchedule(
             activityType: mod.activityType ?? rb.activityType,
             recommendation: mod.recommendation ?? rb.recommendation,
             goal: mod.goal ?? rb.goal,
+            category: mod.category ?? rb.category,
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -320,6 +425,7 @@ export function expandSchedule(
           startLocal: clock(startMin),
           durationMin: o.patch.durationMin ?? 45,
           goal: o.patch.goal,
+          category: o.patch.category,
           energyRequirement: 0.3,
           value: 0.5,
           recommendation: o.patch.recommendation ?? "",

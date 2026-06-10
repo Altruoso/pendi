@@ -119,30 +119,68 @@ export const GeoLocation = z.object({
 });
 export type GeoLocation = z.infer<typeof GeoLocation>;
 
+/** A scheduled obligation — not just "work" (school, class, appointment, shift…). */
+export const CommitmentType = z.enum([
+  "work",
+  "school",
+  "class",
+  "appointment",
+  "other",
+]);
+export type CommitmentType = z.infer<typeof CommitmentType>;
+
 /**
- * The user's work rhythm. **Profile-driven, never assumed** — "weekend" is not
- * Saturday/Sunday (retail, shift work…), and hours are not 9–5. `days` lists the
- * weekdays the user works; everything else is off time.
+ * A fixed recurring commitment. **Profile-driven, never assumed** — days and
+ * hours are whatever the user sets (no Mon–Fri / 9–5). The day's anchors.
  */
-export const WorkPattern = z.object({
+export const Commitment = z.object({
+  id: z.string(),
+  type: CommitmentType.default("work"),
+  label: z.string().min(1).default("Work"),
   days: z.array(Weekday).default([]),
   start: ClockTime.default("09:00"),
   end: ClockTime.default("17:00"),
+  location: z.string().optional(),
 });
-export type WorkPattern = z.infer<typeof WorkPattern>;
+export type Commitment = z.infer<typeof Commitment>;
+
+/** Friendly goal category — fixes the icon, energy demand, and default time window
+ *  (the placement science lives in @pendi/engine goal-config; docs/ENERGY_MODEL §6). */
+export const GoalCategory = z.enum([
+  "exercise",
+  "practice",
+  "create",
+  "play",
+  "read",
+  "social",
+  "relax",
+  "chores",
+  "other",
+]);
+export type GoalCategory = z.infer<typeof GoalCategory>;
+
+/** Preferred time of day for a goal (quartiles of the waking day; anytime = flexible). */
+export const TimeWindow = z.enum([
+  "morning",
+  "midday",
+  "afternoon",
+  "evening",
+  "anytime",
+]);
+export type TimeWindow = z.infer<typeof TimeWindow>;
 
 /**
- * A recurring personal goal/practice the user wants in their days (game, piano,
- * socialize, art…). **Uncapped** — the user decides how many. `cadencePerWeek`
- * is how often; `byDays` pins specific days (else the engine assigns them).
+ * A recurring personal goal/practice (game, piano, cardio, art…). **Uncapped.**
+ * `category` drives placement defaults; `preferredWindow` overrides when it goes;
+ * `cadencePerWeek`/`byDays` say how often; `durationMin` how long.
  */
 export const Goal = z.object({
   label: z.string().min(1),
-  activityType: ActivityType.default("leisure"),
+  category: GoalCategory.default("other"),
   cadencePerWeek: z.number().int().min(1).max(7).default(3),
   byDays: z.array(Weekday).optional(),
   durationMin: z.number().int().min(5).max(480).default(45),
-  preferredTime: ClockTime.optional(),
+  preferredWindow: TimeWindow.default("anytime"),
 });
 export type Goal = z.infer<typeof Goal>;
 
@@ -154,8 +192,8 @@ export const OnboardingProfile = z.object({
   wake: ClockTime,
   sleep: ClockTime,
   amenities: z.array(z.string().min(1)).default([]),
-  /** Work rhythm (days + hours) — profile-driven, not assumed. */
-  work: WorkPattern.default({ days: [], start: "09:00", end: "17:00" }),
+  /** Fixed scheduled obligations (work, school, class…) — profile-driven. */
+  commitments: z.array(Commitment).default([]),
   /** Recurring goals/practices the user wants; uncapped. */
   goals: z.array(Goal).default([]),
   location: GeoLocation,
@@ -183,6 +221,8 @@ export const PlanBlock = z.object({
   activityType: ActivityType.default("other"),
   /** Which interest this block features, if any (for the cadence model). */
   interest: z.string().optional(),
+  /** Goal category, if this block is a goal — drives the timeline icon. */
+  category: GoalCategory.optional(),
   /** Baseline energy demand/cost ∈ [0,1] (§3 economy). */
   energyRequirement: z.number().min(0).max(1).default(0.3),
   /** Expected energy delta the planner applies for this block (§3 kernel). */
@@ -243,6 +283,8 @@ export const RecurringBlock = z.object({
   durationMin: z.number().int().min(5).max(1440),
   /** The goal label this block fulfills, if any. */
   goal: z.string().optional(),
+  /** Goal category, if this block is a goal — drives the timeline icon. */
+  category: GoalCategory.optional(),
   energyRequirement: z.number().min(0).max(1).default(0.3),
   value: z.number().min(0).max(1).default(0.5),
   recommendation: z.string().default(""),
@@ -276,6 +318,7 @@ export const OverridePatch = z
     activityType: ActivityType,
     recommendation: z.string(),
     goal: z.string(),
+    category: GoalCategory,
     energy: EnergyLevel,
     outcome: z.enum(["success", "fail"]),
   })

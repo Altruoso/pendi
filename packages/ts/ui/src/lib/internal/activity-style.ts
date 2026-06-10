@@ -1,6 +1,20 @@
 import type { Component } from 'svelte';
-import { Briefcase, Moon, Footprints, Utensils, Users, BookOpen } from '@lucide/svelte';
-import type { TimeKind, EnergyLevel } from '@pendi/types';
+import {
+	Briefcase,
+	Moon,
+	Footprints,
+	Utensils,
+	Users,
+	BookOpen,
+	Dumbbell,
+	GraduationCap,
+	Palette,
+	Gamepad2,
+	Coffee,
+	ListTodo,
+	Sparkles
+} from '@lucide/svelte';
+import type { TimeKind, EnergyLevel, GoalCategory } from '@pendi/types';
 
 /** Calm, theme-aware tints per kind of time. Static strings so Tailwind keeps them. */
 export const KIND_CLASS: Record<TimeKind, string> = {
@@ -27,4 +41,17 @@ export const KIND_ICON: Record<TimeKind, Component> = {
 	meal: Utensils,
 	connection: Users,
 	personal: BookOpen
+};
+
+/** Goal-category icon — drives the timeline glyph when a block is a goal. */
+export const GOAL_ICON: Record<GoalCategory, Component> = {
+	exercise: Dumbbell,
+	practice: GraduationCap,
+	create: Palette,
+	play: Gamepad2,
+	read: BookOpen,
+	social: Users,
+	relax: Coffee,
+	chores: ListTodo,
+	other: Sparkles
 };

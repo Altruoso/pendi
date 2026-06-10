@@ -5,6 +5,8 @@ import {
   type PlanBlock,
   type ScheduleVersion,
   type DayOverride,
+  type Goal,
+  type Commitment,
 } from "@pendi/types";
 import {
   baselineEnergy,
@@ -16,9 +18,19 @@ import {
   weekdayOf,
   spreadDays,
   buildBaseSchedule,
+  unplacedGoals,
   resolveSchedule,
   expandSchedule,
 } from "./index.js";
+
+const workCommitment: Commitment = {
+  id: "c-work",
+  type: "work",
+  label: "Work",
+  days: ["MO", "TU", "WE", "TH", "FR"],
+  start: "09:00",
+  end: "17:00",
+};
 
 const profile: OnboardingProfile = {
   name: "Sam",
@@ -27,14 +39,26 @@ const profile: OnboardingProfile = {
   wake: "07:00",
   sleep: "23:00",
   amenities: ["gym", "kitchen", "park"],
-  work: { days: ["MO", "TU", "WE", "TH", "FR"], start: "09:00", end: "17:00" },
+  commitments: [workCommitment],
   goals: [],
   location: { label: "Berlin" },
 };
 
-const DATE = "2026-06-09";
+const goal = (over: Partial<Goal> & Pick<Goal, "label">): Goal => ({
+  category: "other",
+  cadencePerWeek: 7,
+  durationMin: 45,
+  preferredWindow: "anytime",
+  ...over,
+});
+
+const DATE = "2026-06-09"; // a Tuesday
 // 30-min sample indices
 const idx = (h: number, m = 0) => (h * 60 + m) / 30;
+const minutesOf = (iso: string) => {
+  const [h, m] = iso.slice(11, 16).split(":").map(Number);
+  return h * 60 + m;
+};
 
 function block(start: string, over: Partial<PlanBlock>): PlanBlock {
   return {
@@ -153,32 +177,12 @@ describe("schedule resolution (versioned, prioritized)", () => {
   });
 });
 
-describe("base schedule + expansion (uncapped goals, profile work days)", () => {
-  const goals = [
-    {
-      label: "game",
-      activityType: "leisure" as const,
-      cadencePerWeek: 7,
-      durationMin: 45,
-    },
-    {
-      label: "piano",
-      activityType: "focus" as const,
-      cadencePerWeek: 7,
-      durationMin: 30,
-    },
-    {
-      label: "socialize",
-      activityType: "leisure" as const,
-      cadencePerWeek: 7,
-      durationMin: 60,
-    },
-    {
-      label: "art",
-      activityType: "leisure" as const,
-      cadencePerWeek: 7,
-      durationMin: 45,
-    },
+describe("base schedule + expansion (uncapped goals, profile commitments)", () => {
+  const goals: Goal[] = [
+    goal({ label: "game", category: "play", durationMin: 45 }),
+    goal({ label: "piano", category: "practice", durationMin: 30 }),
+    goal({ label: "socialize", category: "social", durationMin: 60 }),
+    goal({ label: "art", category: "create", durationMin: 45 }),
   ];
 
   it("schedules every daily goal — no 7-event cap", () => {
@@ -189,7 +193,7 @@ describe("base schedule + expansion (uncapped goals, profile work days)", () => 
     expect(plan.blocks.length).toBeGreaterThan(7); // structural + 4 goals
   });
 
-  it("places work blocks only on the profile's work days", () => {
+  it("places commitment blocks only on the profile's commitment days", () => {
     const schedule = buildBaseSchedule(profile);
     const work = schedule.filter((b) => b.kind === "work");
     expect(work.length).toBeGreaterThan(0);
@@ -269,18 +273,140 @@ describe("base schedule + expansion (uncapped goals, profile work days)", () => 
   });
 });
 
+describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
+  const goals: Goal[] = [
+    goal({ label: "cardio", category: "exercise", durationMin: 45 }),
+    goal({ label: "piano", category: "practice", durationMin: 45 }),
+    goal({ label: "read", category: "read", durationMin: 30 }),
+    goal({ label: "draw", category: "create", durationMin: 45 }),
+  ];
+  const schedule = buildBaseSchedule({ ...profile, goals });
+  const goalBlocks = schedule.filter((b) => b.goal);
+  const startOf = (label: string) => {
+    const b = goalBlocks.find((g) => g.goal === label)!;
+    return b ? minutesOf(`2026-06-09T${b.startLocal}:00Z`) : -1;
+  };
+
+  it("cardio lands in the morning gap before work, not at night", () => {
+    const s = startOf("cardio");
+    expect(s).toBeGreaterThanOrEqual(7 * 60);
+    expect(s).toBeLessThanOrEqual(9 * 60); // before the 09:00 commitment
+  });
+
+  it("exercise is never scheduled within 90 min of sleep", () => {
+    const cardio = goalBlocks.find((g) => g.goal === "cardio")!;
+    const end =
+      minutesOf(`2026-06-09T${cardio.startLocal}:00Z`) + cardio.durationMin;
+    expect(end).toBeLessThanOrEqual(23 * 60 - 90); // sleep 23:00, bar 90 min
+  });
+
+  it("reading lands in the evening half of the day", () => {
+    expect(startOf("read")).toBeGreaterThanOrEqual(15 * 60);
+  });
+
+  it("no two goals share a start time (no collisions)", () => {
+    const starts = goalBlocks.map((b) => b.startLocal);
+    expect(new Set(starts).size).toBe(starts.length);
+  });
+
+  it("a goal carries its category through to the expanded PlanBlock", () => {
+    const plan = expandSchedule(schedule, { ...profile, goals }, DATE);
+    const cardio = plan.blocks.find((b) => b.interest === "cardio");
+    expect(cardio?.category).toBe("exercise");
+  });
+
+  it("respects a goal's explicit preferred window over the default", () => {
+    const eveningRun = buildBaseSchedule({
+      ...profile,
+      goals: [
+        goal({
+          label: "cardio",
+          category: "exercise",
+          durationMin: 45,
+          preferredWindow: "evening",
+        }),
+      ],
+    });
+    const b = eveningRun.find((g) => g.goal === "cardio")!;
+    const s = minutesOf(`2026-06-09T${b.startLocal}:00Z`);
+    // still barred from the last 90 min, but pushed later than the morning default
+    expect(s).toBeGreaterThan(12 * 60);
+    expect(s + b.durationMin).toBeLessThanOrEqual(23 * 60 - 90);
+  });
+});
+
+describe("commitments shift goal placement", () => {
+  it("an evening class pushes goals off that window on its days", () => {
+    const evClass: Commitment = {
+      id: "c-class",
+      type: "class",
+      label: "Night class",
+      days: ["TU", "TH"],
+      start: "18:00",
+      end: "20:00",
+    };
+    const goals: Goal[] = [
+      goal({
+        label: "read",
+        category: "read",
+        durationMin: 30,
+        preferredWindow: "evening",
+      }),
+    ];
+    const schedule = buildBaseSchedule({
+      ...profile,
+      commitments: [workCommitment, evClass],
+      goals,
+    });
+    const read = schedule.find((b) => b.goal === "read")!;
+    // reading should not collide with the 18:00–20:00 class on Tue/Thu
+    const s = minutesOf(`2026-06-09T${read.startLocal}:00Z`);
+    const e = s + read.durationMin;
+    const classDays = ["TU", "TH"];
+    const onClassDay = classDays.some((d) => read.rrule.includes(d));
+    if (onClassDay || read.rrule.startsWith("FREQ=DAILY")) {
+      const overlaps = s < 20 * 60 && 18 * 60 < e;
+      expect(overlaps).toBe(false);
+    }
+  });
+});
+
+describe("honest overflow: unplaced goals are reported", () => {
+  it("a day packed past capacity leaves some goals unplaced", () => {
+    // Many long goals into a short waking day with a full workday.
+    const tight: OnboardingProfile = {
+      ...profile,
+      wake: "08:00",
+      sleep: "22:00",
+      goals: Array.from({ length: 12 }, (_, i) =>
+        goal({
+          label: `focus-${i}`,
+          category: "practice",
+          durationMin: 90,
+          preferredWindow: "afternoon",
+        }),
+      ),
+    };
+    const unplaced = unplacedGoals(tight);
+    expect(unplaced.length).toBeGreaterThan(0);
+  });
+
+  it("a comfortable day places everything (nothing unplaced)", () => {
+    const goals: Goal[] = [
+      goal({ label: "cardio", category: "exercise", durationMin: 30 }),
+      goal({ label: "read", category: "read", durationMin: 30 }),
+    ];
+    expect(unplacedGoals({ ...profile, goals })).toEqual([]);
+  });
+});
+
 describe("generateDayPlan", () => {
   it("returns a schema-valid GeneratedDayPlan", () => {
     const plan = generateDayPlan(
       {
         ...profile,
         goals: [
-          {
-            label: "guitar",
-            activityType: "focus",
-            cadencePerWeek: 7,
-            durationMin: 45,
-          },
+          goal({ label: "guitar", category: "practice", durationMin: 45 }),
         ],
       },
       DATE,

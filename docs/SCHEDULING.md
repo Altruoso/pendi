@@ -62,14 +62,21 @@ rows, which are immutable historical record once the day passes.
 
 ## Profile-driven, never assumed
 
-- **Work days come from the profile**, not a hard-coded Mon–Fri — "weekend" is
-  subjective (shift work, retail). `work.days` is whatever the user picks;
+- **Commitments, not just "work".** Scheduled obligations are a typed list —
+  `Commitment { type: work|school|class|appointment|other, label, days, start,
+  end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
+  assumption; "weekend" is subjective). Commitments are the day's fixed anchors;
   irregular weeks are temporary schedule versions.
-- **Work hours come from the profile** (`work.start`/`work.end`), not 9–5.
-- **Goals are uncapped.** The research-backed "~5–9 events/day" (ENERGY_MODEL §5)
-  is **advisory guidance, not a limit** — autonomy wins (SDT). If the user wants
-  to game, practice piano, socialize, and do art *every day*, all four are
-  scheduled. The energy model informs *ordering*, never a cap.
+- **Goals carry placement metadata.** Each goal has a **category** (Exercise,
+  Practice, Create, Play, Read, Social, Relax…) that sets its icon, energy demand,
+  and a research-backed default time-of-day, plus a user-overridable **preferred
+  window**. The engine places goals **around commitments** into distinct,
+  non-overlapping slots by energy + preference (ENERGY_MODEL §6) — so cardio lands
+  in the morning, reading in the evening, and nothing collides.
+- **Goals are uncapped, overflow is honest.** The "~5–9 events/day" budget
+  (ENERGY_MODEL §5) is **advisory, not a limit** (SDT autonomy). When goals exceed
+  the day's free time, the engine schedules what fits and **surfaces the rest** as
+  "didn't fit" — it never silently overlaps them.
 
 ## Endpoints
 

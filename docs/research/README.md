@@ -76,3 +76,12 @@ block scripted downloads, so click through to read. Each entry notes the model c
 | Google Calendar — recurring events | `recurringEventId` + `originalStartTime` instance/override model | 🔗 [guide](https://developers.google.com/workspace/calendar/api/guides/recurringevents) |
 | `ical.js` (Mozilla) | parse / expand (RecurExpansion) / serialize iCalendar incl. overrides | 🔗 [GitHub](https://github.com/kewisch/ical.js) |
 | `rrule` (jkbrzt) | RRULE/RRuleSet expansion (`between`, rdate/exdate) | 🔗 [GitHub](https://github.com/jkbrzt/rrule) |
+
+## Activity timing / goal placement (§6)
+
+| Paper | Grounds | File / link |
+|---|---|---|
+| Chronobiology of Exercise (2023) | exercise → morning/afternoon; benefit varies by time | 🔗 [PMC10214902](https://pmc.ncbi.nlm.nih.gov/articles/PMC10214902/) |
+| Evening exercise & sleep (review) | vigorous late exercise delays melatonin → bar exercise ~90 min pre-sleep | 🔗 [Sleep Foundation](https://www.sleepfoundation.org/physical-activity/best-time-of-day-to-exercise-for-sleep) |
+| Time-of-day effects on skill acquisition & consolidation (Sci Rep 2022) | afternoon training consolidates better → Practice window | 📄 `skill-consolidation-time-of-day-2022.pdf` |
+| Wieth & Zacks — "When the non-optimal is optimal" | insight solved better at off-peak → Create is energy-flexible | 🔗 [Sci Am](https://www.scientificamerican.com/article/your-best-creative-time-not-when-you-think/) · 🔗 [paper](https://philpapers.org/rec/WIETOD) |

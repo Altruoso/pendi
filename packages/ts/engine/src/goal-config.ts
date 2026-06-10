@@ -1,0 +1,123 @@
+/**
+ * Per-category placement science for goals — the research table behind where a
+ * goal lands in the day. Each `GoalCategory` fixes the energy demand, a default
+ * time window, an energy *bias* (does it want a high-energy slot, a low one, or
+ * is it flexible), how close to sleep it may run, the derived activity type and
+ * the warm copy. Grounded in docs/ENERGY_MODEL.md §6.
+ */
+import type {
+  GoalCategory,
+  ActivityType,
+  TimeKind,
+  TimeWindow,
+} from "@pendi/types";
+
+export interface GoalConfig {
+  /** Energy-effect type (drives the §3 kernel + colour). */
+  activityType: ActivityType;
+  /** Baseline demand ∈ [0,1] used for demand-matching. */
+  energyReq: number;
+  /** Default time-of-day when the user hasn't chosen one. */
+  defaultWindow: TimeWindow;
+  /** Wants a high-energy slot, a low-energy one, or doesn't mind. */
+  energyBias: "high" | "low" | "flex";
+  /** Don't schedule within this many minutes before sleep (e.g. exercise → 90). */
+  avoidBeforeSleepMin: number;
+  /** Block colour kind (icon is category-driven in the UI). */
+  kind: TimeKind;
+  /** Warm one-liner for the block. */
+  copy: (label: string) => string;
+}
+
+export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
+  // Exercise — morning/afternoon best; vigorous late exercise harms sleep (§6).
+  exercise: {
+    activityType: "movement",
+    energyReq: 0.55,
+    defaultWindow: "morning",
+    energyBias: "high",
+    avoidBeforeSleepMin: 90,
+    kind: "movement",
+    copy: (l) =>
+      `Get moving — ${l}. A morning lift sets the tone, and you'll sleep better for it.`,
+  },
+  // Skill practice/learning — sharper hours; consolidates with afternoon/sleep (§6).
+  practice: {
+    activityType: "focus",
+    energyReq: 0.8,
+    defaultWindow: "afternoon",
+    energyBias: "high",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) =>
+      `Focused practice on ${l} — give it your sharper hours; it sticks with sleep after.`,
+  },
+  // Create — insight comes at off-peak times, so energy-flexible (§6).
+  create: {
+    activityType: "leisure",
+    energyReq: 0.45,
+    defaultWindow: "anytime",
+    energyBias: "flex",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) =>
+      `Make something — ${l}. Loose, low-pressure time suits it; ideas arrive sideways.`,
+  },
+  play: {
+    activityType: "leisure",
+    energyReq: 0.4,
+    defaultWindow: "evening",
+    energyBias: "flex",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) =>
+      `Switch off and enjoy ${l} — play that satisfies actually restores you.`,
+  },
+  // Read/learn — evening, pre-sleep consolidation (§6).
+  read: {
+    activityType: "leisure",
+    energyReq: 0.3,
+    defaultWindow: "evening",
+    energyBias: "low",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) => `Settle in with ${l} — winding toward sleep helps it land.`,
+  },
+  social: {
+    activityType: "leisure",
+    energyReq: 0.45,
+    defaultWindow: "evening",
+    energyBias: "flex",
+    avoidBeforeSleepMin: 0,
+    kind: "connection",
+    copy: (l) => `Make time for ${l} — connection is the point, not an extra.`,
+  },
+  relax: {
+    activityType: "rest",
+    energyReq: 0.1,
+    defaultWindow: "evening",
+    energyBias: "low",
+    avoidBeforeSleepMin: 0,
+    kind: "rest",
+    copy: (l) => `Ease off with ${l} — rest is doing something, not nothing.`,
+  },
+  chores: {
+    activityType: "other",
+    energyReq: 0.3,
+    defaultWindow: "midday",
+    energyBias: "flex",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) =>
+      `Knock out ${l} while it's quick — a clear deck clears the mind.`,
+  },
+  other: {
+    activityType: "other",
+    energyReq: 0.3,
+    defaultWindow: "anytime",
+    energyBias: "flex",
+    avoidBeforeSleepMin: 0,
+    kind: "personal",
+    copy: (l) => `Make space for ${l}.`,
+  },
+};

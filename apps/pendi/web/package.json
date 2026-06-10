@@ -23,6 +23,7 @@
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
+		"@pendi/engine": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
 		"better-auth": "^1.6.15",

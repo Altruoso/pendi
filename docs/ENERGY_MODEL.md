@@ -240,7 +240,61 @@ template stands as-is; it already sits inside the band.
 
 ---
 
-## 6. Sources
+## 6. Activity timing & goal placement
+
+§1–5 say *when energy is high* and *how many* events fit. This says **where each goal goes** — the
+deterministic placement that turns a user's goals into a day. The old engine just stacked every goal
+into one evening pile (and overflowed by *colliding* them); this replaces that with energy- and
+preference-aware placement around the user's **commitments** (work, school, class, appointment…).
+
+### 6.1 What the research says about *when* to do what
+
+Each goal carries a **category** that sets a research-backed default time window and an energy *bias*
+(does it want a high-energy slot, a low one, or is it flexible). The category — never the user — also
+fixes the icon and the energy demand; the user can override the window.
+
+- **Exercise → morning/early, never late.** Exercise timing modulates cardio-metabolic benefit;
+  **vigorous evening exercise delays melatonin and degrades sleep**, while morning/afternoon training
+  is well tolerated and morning exercise also advances the clock via light exposure. → Exercise
+  defaults to **morning**, biased toward higher energy, and is **barred from the ~90 min before sleep**.
+  (Chronobiology of Exercise — PMC10214902; evening exercise & sleep — Sleep Foundation review.)
+- **Skill practice / learning → high-energy / afternoon; study before sleep.** Motor-skill *acquisition*
+  happens at any time but **afternoon training consolidates better**, and **pre-sleep study aids memory
+  consolidation** overnight. → Practice biases to a high-energy window (morning peak or second wind);
+  Read/learn defaults to **evening** (pre-sleep). (Time-of-day effects on skill acquisition &
+  consolidation — PMC8993858 / Sci Rep 2022.)
+- **Creative / insight work → off-peak is fine (even better).** Insight problems are solved *more often*
+  at a person's **non-optimal** time of day — lower focus widens associative scope. → Create is
+  **energy-flexible** (`anytime`), not forced to fight for the peak. (Wieth & Zacks, "When the
+  non-optimal is optimal".)
+- **Everything else** follows §1.4 **demand-matching**: high-demand goals into high-energy windows,
+  restorative goals (relax, read) into the dips/evening; chronotype already shifts the curve (§2).
+
+The per-category table (default window, energy bias, demand, icon, copy) lives in
+`packages/ts/engine/src/goal-config.ts` and cites this section.
+
+### 6.2 Placement algorithm (`schedule.ts buildBaseSchedule`)
+
+1. **Anchors** are laid first: commitment blocks (on their own days/hours), the gentle morning start,
+   lunch, wind-down. A **per-weekday busy map** tracks occupied intervals.
+2. A **representative energy curve** (`baselineEnergy`, circadian shape is date-independent) gives
+   predicted energy at any minute.
+3. Goals are placed **most-constrained first** (specific window, longer, more days). Each goal scans the
+   15-min-aligned starts inside its free windows **on its recurrence days** that fit its duration and
+   respect `avoidBeforeSleepMin`, scoring each by *window match* + *energy-bias fit* (`energyAt` vs the
+   goal's demand) + an earliness tiebreak. It takes the best slot **free on the most of its days**,
+   places there, and marks the lanes busy — so **no two goals share a slot** and none lands on a
+   commitment.
+4. **Overflow is honest** (§5 budget): a goal that fits fewer days drops to a lower cadence, and one
+   that fits *no* slot is left **unplaced** and surfaced to the user ("your week is full") — never
+   silently overlapped.
+
+So `cardio · daily` lands in the 07:00–09:00 gap before a 9–5, not at 22:00; `read · daily` lands in the
+evening; a Tue/Thu evening class pushes those nights' goals elsewhere.
+
+---
+
+## 7. Sources
 
 Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows; otherwise a link).
 

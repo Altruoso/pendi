@@ -22,6 +22,7 @@ export * from "./activities.js";
 export * from "./recommender.js";
 export * from "./day-structure.js";
 export * from "./schedule.js";
+export * from "./goal-config.js";
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
