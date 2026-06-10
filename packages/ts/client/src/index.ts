@@ -3,6 +3,9 @@ import {
   EnrichAmenityResponse,
   ExamPlan,
   FeedItem,
+  FriendEdge,
+  Meetup,
+  MutualFreeWindow,
   FeedRecommendation,
   FeedSubscription,
   FocusSession,
@@ -20,6 +23,7 @@ import {
   type CreateReminderRequest,
   type CreateTodoRequest,
   type MediaKind,
+  type ProposeMeetupRequest,
   type RecordFocusRequest,
   type SaveOverrideRequest,
   type ScheduleUpdateRequest,
@@ -361,6 +365,76 @@ export class PendiClient {
   ): Promise<ExamPlan> {
     return ExamPlan.parse(
       await this.post(`/exams/plans/${encodeURIComponent(id)}/confirm`, input),
+    );
+  }
+
+  // ── Social: friends, availability, meetups ───────────────────────────────
+
+  /** Friend request by email (response never reveals account existence). */
+  async sendFriendRequest(email: string): Promise<void> {
+    await this.post(`/social/requests`, { email });
+  }
+
+  async getFriends(): Promise<FriendEdge[]> {
+    return z.array(FriendEdge).parse(await this.json(`/social/friends`));
+  }
+
+  async acceptFriend(userId: string): Promise<void> {
+    await this.post(`/social/friends/${encodeURIComponent(userId)}/accept`, {});
+  }
+
+  /** Decline a pending request or unfriend. */
+  async removeFriend(userId: string): Promise<void> {
+    const res = await this.request(
+      `/social/friends/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for remove friend`);
+    }
+  }
+
+  /** Pause/resume sharing your free/busy with this friend. */
+  async setFriendSharing(userId: string, share: boolean): Promise<void> {
+    await this.json(
+      `/social/friends/${encodeURIComponent(userId)}/sharing`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ share }),
+      },
+    );
+  }
+
+  /** Windows where you're BOTH free this week (free/busy only, no titles). */
+  async getMutualAvailability(
+    userId: string,
+    days = 7,
+  ): Promise<MutualFreeWindow[]> {
+    return z
+      .array(MutualFreeWindow)
+      .parse(
+        await this.json(
+          `/social/availability/${encodeURIComponent(userId)}?days=${days}`,
+        ),
+      );
+  }
+
+  async getMeetups(): Promise<Meetup[]> {
+    return z.array(Meetup).parse(await this.json(`/social/meetups`));
+  }
+
+  async proposeMeetup(input: ProposeMeetupRequest): Promise<Meetup> {
+    return Meetup.parse(await this.post(`/social/meetups`, input));
+  }
+
+  /** Accepting writes the plan onto BOTH calendars. */
+  async respondMeetup(id: string, accept: boolean): Promise<Meetup> {
+    return Meetup.parse(
+      await this.post(
+        `/social/meetups/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`,
+        {},
+      ),
     );
   }
 }

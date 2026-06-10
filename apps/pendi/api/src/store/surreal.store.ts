@@ -15,7 +15,14 @@ import {
   FocusSession,
   ExamPlan,
 } from '@pendi/types';
-import type { AvatarData, FeedItemQuery, Store } from './store.interface';
+import type {
+  AvatarData,
+  FeedItemQuery,
+  FriendshipRow,
+  MeetupRow,
+  PublicUserRow,
+  Store,
+} from './store.interface';
 import { connectSurreal, type SurrealConnectConfig } from './surreal-connect';
 
 export type SurrealConfig = SurrealConnectConfig;
@@ -56,6 +63,8 @@ export class SurrealStore implements Store {
       DEFINE TABLE IF NOT EXISTS reminder SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS focus_session SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS exam_plan SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS friendship SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS meetup SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
       DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
       DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
@@ -70,6 +79,10 @@ export class SurrealStore implements Store {
       DEFINE INDEX IF NOT EXISTS reminder_due ON reminder FIELDS status, dueAt;
       DEFINE INDEX IF NOT EXISTS focus_user ON focus_session FIELDS user;
       DEFINE INDEX IF NOT EXISTS exam_plan_user ON exam_plan FIELDS user;
+      DEFINE INDEX IF NOT EXISTS friendship_requester ON friendship FIELDS requester;
+      DEFINE INDEX IF NOT EXISTS friendship_addressee ON friendship FIELDS addressee;
+      DEFINE INDEX IF NOT EXISTS meetup_proposer ON meetup FIELDS proposer;
+      DEFINE INDEX IF NOT EXISTS meetup_invitee ON meetup FIELDS invitee;
     `);
     // Avatar object storage is optional: it needs SurrealDB started with
     // `--allow-experimental files` and SURREAL_BUCKET_FOLDER_ALLOWLIST. Guard it
@@ -427,6 +440,107 @@ export class SurrealStore implements Store {
       { uid: userId },
     );
     return rows?.[0]?.email ?? null;
+  }
+
+  // ── Social ─────────────────────────────────────────────────────────────
+
+  async findUserByEmail(email: string): Promise<PublicUserRow | null> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT meta::id(id) AS id, name, email FROM user
+        WHERE string::lowercase(email) = string::lowercase($email) LIMIT 1;`,
+      { email },
+    );
+    const r = rows?.[0];
+    return r
+      ? {
+          id: String(r.id),
+          name: String(r.name ?? ''),
+          email: String(r.email ?? ''),
+        }
+      : null;
+  }
+
+  async getUserPublic(userId: string): Promise<PublicUserRow | null> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT meta::id(id) AS id, name, email FROM type::record('user', $uid);`,
+      { uid: userId },
+    );
+    const r = rows?.[0];
+    return r
+      ? {
+          id: String(r.id),
+          name: String(r.name ?? ''),
+          email: String(r.email ?? ''),
+        }
+      : null;
+  }
+
+  private fpair(a: string, b: string): [string, string] {
+    return [a, b].sort() as [string, string];
+  }
+
+  async getFriendship(a: string, b: string): Promise<FriendshipRow | null> {
+    const [lo, hi] = this.fpair(a, b);
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT requester, addressee, status, shareByRequester, shareByAddressee, createdAt
+         FROM type::record('friendship', [$lo, $hi]);`,
+      { lo, hi },
+    );
+    const r = rows?.[0] as FriendshipRow | undefined;
+    return r ?? null;
+  }
+
+  async saveFriendship(row: FriendshipRow): Promise<void> {
+    const [lo, hi] = this.fpair(row.requester, row.addressee);
+    await this.db.query(
+      `UPSERT type::record('friendship', [$lo, $hi]) CONTENT $data;`,
+      { lo, hi, data: row },
+    );
+  }
+
+  async deleteFriendship(a: string, b: string): Promise<void> {
+    const [lo, hi] = this.fpair(a, b);
+    await this.db.query(`DELETE type::record('friendship', [$lo, $hi]);`, {
+      lo,
+      hi,
+    });
+  }
+
+  async listFriendships(userId: string): Promise<FriendshipRow[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT requester, addressee, status, shareByRequester, shareByAddressee, createdAt
+         FROM friendship WHERE requester = $uid OR addressee = $uid;`,
+      { uid: userId },
+    );
+    return (rows ?? []) as FriendshipRow[];
+  }
+
+  async saveMeetup(row: MeetupRow): Promise<void> {
+    const { id, ...rest } = row;
+    await this.db.query(
+      `UPSERT type::record('meetup', $mid) CONTENT $data;`,
+      { mid: id, data: { ...rest, tid: id } },
+    );
+  }
+
+  async getMeetup(id: string): Promise<MeetupRow | null> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, proposer, invitee, date, startLocal, durationMin, title, status, createdAt
+         FROM type::record('meetup', $mid);`,
+      { mid: id },
+    );
+    const r = rows?.[0] as MeetupRow | undefined;
+    return r ?? null;
+  }
+
+  async listMeetups(userId: string): Promise<MeetupRow[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, proposer, invitee, date, startLocal, durationMin, title, status, createdAt
+         FROM meetup WHERE proposer = $uid OR invitee = $uid
+         ORDER BY createdAt DESC LIMIT 100;`,
+      { uid: userId },
+    );
+    return (rows ?? []) as MeetupRow[];
   }
 
   async deleteAllUserData(userId: string): Promise<void> {

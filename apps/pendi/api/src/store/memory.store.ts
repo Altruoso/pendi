@@ -13,7 +13,14 @@ import type {
   FocusSession,
   ExamPlan,
 } from '@pendi/types';
-import type { AvatarData, FeedItemQuery, Store } from './store.interface';
+import type {
+  AvatarData,
+  FeedItemQuery,
+  FriendshipRow,
+  MeetupRow,
+  PublicUserRow,
+  Store,
+} from './store.interface';
 
 /** In-memory store — for tests/CI and as a fallback when no DB is configured. */
 export class MemoryStore implements Store {
@@ -40,6 +47,9 @@ export class MemoryStore implements Store {
   private readonly reminders = new Map<string, Map<string, Reminder>>();
   private readonly focus = new Map<string, FocusSession[]>();
   private readonly examPlans = new Map<string, Map<string, ExamPlan>>();
+  // `${a}|${b}` (sorted) → friendship
+  private readonly friendships = new Map<string, FriendshipRow>();
+  private readonly meetups = new Map<string, MeetupRow>();
 
   init(): Promise<void> {
     return Promise.resolve();
@@ -386,6 +396,61 @@ export class MemoryStore implements Store {
 
   getUserEmail(): Promise<string | null> {
     return Promise.resolve(null); // no auth tables in the in-memory store
+  }
+
+  // ── Social ─────────────────────────────────────────────────────────────
+  // The in-memory store has no auth tables, so user lookup returns null —
+  // social features effectively need SurrealDB (fine for dev fallback).
+
+  findUserByEmail(): Promise<PublicUserRow | null> {
+    return Promise.resolve(null);
+  }
+
+  getUserPublic(): Promise<PublicUserRow | null> {
+    return Promise.resolve(null);
+  }
+
+  private fkey(a: string, b: string): string {
+    return [a, b].sort().join('|');
+  }
+
+  getFriendship(a: string, b: string): Promise<FriendshipRow | null> {
+    return Promise.resolve(this.friendships.get(this.fkey(a, b)) ?? null);
+  }
+
+  saveFriendship(row: FriendshipRow): Promise<void> {
+    this.friendships.set(this.fkey(row.requester, row.addressee), row);
+    return Promise.resolve();
+  }
+
+  deleteFriendship(a: string, b: string): Promise<void> {
+    this.friendships.delete(this.fkey(a, b));
+    return Promise.resolve();
+  }
+
+  listFriendships(userId: string): Promise<FriendshipRow[]> {
+    return Promise.resolve(
+      [...this.friendships.values()].filter(
+        (f) => f.requester === userId || f.addressee === userId,
+      ),
+    );
+  }
+
+  saveMeetup(row: MeetupRow): Promise<void> {
+    this.meetups.set(row.id, row);
+    return Promise.resolve();
+  }
+
+  getMeetup(id: string): Promise<MeetupRow | null> {
+    return Promise.resolve(this.meetups.get(id) ?? null);
+  }
+
+  listMeetups(userId: string): Promise<MeetupRow[]> {
+    return Promise.resolve(
+      [...this.meetups.values()]
+        .filter((m) => m.proposer === userId || m.invitee === userId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
   }
 
   deleteAllUserData(userId: string): Promise<void> {

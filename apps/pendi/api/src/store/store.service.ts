@@ -19,7 +19,14 @@ import type {
   FocusSession,
   ExamPlan,
 } from '@pendi/types';
-import type { AvatarData, FeedItemQuery, Store } from './store.interface';
+import type {
+  AvatarData,
+  FeedItemQuery,
+  FriendshipRow,
+  MeetupRow,
+  PublicUserRow,
+  Store,
+} from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
 
@@ -239,5 +246,34 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   }
   getUserEmail(userId: string): Promise<string | null> {
     return this.impl.getUserEmail(userId);
+  }
+
+  // ── Social ────────────────────────────────────────────────────────────────
+  findUserByEmail(email: string): Promise<PublicUserRow | null> {
+    return this.impl.findUserByEmail(email);
+  }
+  getUserPublic(userId: string): Promise<PublicUserRow | null> {
+    return this.impl.getUserPublic(userId);
+  }
+  getFriendship(a: string, b: string): Promise<FriendshipRow | null> {
+    return this.impl.getFriendship(a, b);
+  }
+  saveFriendship(row: FriendshipRow): Promise<void> {
+    return this.impl.saveFriendship(row);
+  }
+  deleteFriendship(a: string, b: string): Promise<void> {
+    return this.impl.deleteFriendship(a, b);
+  }
+  listFriendships(userId: string): Promise<FriendshipRow[]> {
+    return this.impl.listFriendships(userId);
+  }
+  saveMeetup(row: MeetupRow): Promise<void> {
+    return this.impl.saveMeetup(row);
+  }
+  getMeetup(id: string): Promise<MeetupRow | null> {
+    return this.impl.getMeetup(id);
+  }
+  listMeetups(userId: string): Promise<MeetupRow[]> {
+    return this.impl.listMeetups(userId);
   }
 }

@@ -21,6 +21,36 @@ export interface FeedItemQuery {
   feedId?: string;
 }
 
+/** A stored friendship row (direction = requester→addressee while pending). */
+export interface FriendshipRow {
+  requester: string;
+  addressee: string;
+  status: 'pending' | 'accepted';
+  shareByRequester: boolean;
+  shareByAddressee: boolean;
+  createdAt: string;
+}
+
+/** A stored meetup proposal. */
+export interface MeetupRow {
+  id: string;
+  proposer: string;
+  invitee: string;
+  date: string;
+  startLocal: string;
+  durationMin: number;
+  title: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+/** Minimal public account info (from the Better Auth `user` table). */
+export interface PublicUserRow {
+  id: string;
+  name: string;
+  email: string;
+}
+
 /** A stored profile avatar: raw image bytes plus the MIME type to serve it with. */
 export interface AvatarData {
   bytes: Uint8Array;
@@ -153,6 +183,20 @@ export interface Store {
 
   /** The Better Auth account email for delivery, when resolvable. */
   getUserEmail(userId: string): Promise<string | null>;
+
+  // ── Social ───────────────────────────────────────────────────────────────
+  findUserByEmail(email: string): Promise<PublicUserRow | null>;
+  getUserPublic(userId: string): Promise<PublicUserRow | null>;
+  /** The friendship row between two users (either direction), if any. */
+  getFriendship(a: string, b: string): Promise<FriendshipRow | null>;
+  saveFriendship(row: FriendshipRow): Promise<void>;
+  deleteFriendship(a: string, b: string): Promise<void>;
+  /** All friendships this user participates in (any status). */
+  listFriendships(userId: string): Promise<FriendshipRow[]>;
+  saveMeetup(row: MeetupRow): Promise<void>;
+  getMeetup(id: string): Promise<MeetupRow | null>;
+  /** Meetups this user proposed or received, newest first. */
+  listMeetups(userId: string): Promise<MeetupRow[]>;
 
   /** Erase ALL app data for a user (profile, schedules, overrides, avatar) —
    *  used on account deletion. The Better Auth account/sessions are removed

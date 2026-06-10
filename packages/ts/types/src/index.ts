@@ -582,6 +582,57 @@ export const FeedRecommendation = z.object({
 });
 export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
 
+// ── Social: friends, availability, meetups ───────────────────────────────────
+
+export const PublicUser = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+});
+export type PublicUser = z.infer<typeof PublicUser>;
+
+/** A friendship from MY perspective (other person + direction + sharing). */
+export const FriendEdge = z.object({
+  user: PublicUser,
+  status: z.enum(["pending-in", "pending-out", "accepted"]),
+  /** I share my free/busy with them. */
+  iShare: z.boolean(),
+  /** They share their free/busy with me. */
+  theyShare: z.boolean(),
+  createdAt: z.iso.datetime(),
+});
+export type FriendEdge = z.infer<typeof FriendEdge>;
+
+/** A window where both of us are free (free/busy only — never block titles). */
+export const MutualFreeWindow = z.object({
+  date: z.iso.date(),
+  start: ClockTime,
+  end: ClockTime,
+});
+export type MutualFreeWindow = z.infer<typeof MutualFreeWindow>;
+
+export const Meetup = z.object({
+  id: z.string(),
+  with: PublicUser,
+  direction: z.enum(["in", "out"]),
+  date: z.iso.date(),
+  startLocal: ClockTime,
+  durationMin: z.number().int().min(15).max(720),
+  title: z.string().min(1),
+  status: z.enum(["pending", "accepted", "declined"]),
+  createdAt: z.iso.datetime(),
+});
+export type Meetup = z.infer<typeof Meetup>;
+
+export const ProposeMeetupRequest = z.object({
+  friendUserId: z.string(),
+  date: z.iso.date(),
+  start: ClockTime,
+  durationMin: z.number().int().min(15).max(720).default(90),
+  title: z.string().min(1).max(120),
+});
+export type ProposeMeetupRequest = z.infer<typeof ProposeMeetupRequest>;
+
 // ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
 
 export const Todo = z.object({
