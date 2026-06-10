@@ -141,6 +141,8 @@ export const Commitment = z.object({
   start: ClockTime.default("09:00"),
   end: ClockTime.default("17:00"),
   location: z.string().optional(),
+  /** One-way travel time (min) reserved before & after as a commute buffer. */
+  commuteMin: z.number().int().min(0).max(240).default(0),
 });
 export type Commitment = z.infer<typeof Commitment>;
 
@@ -181,6 +183,8 @@ export const Goal = z.object({
   byDays: z.array(Weekday).optional(),
   durationMin: z.number().int().min(5).max(480).default(45),
   preferredWindow: TimeWindow.default("anytime"),
+  /** One-way travel time (min) reserved before & after (e.g. gym, studio). */
+  commuteMin: z.number().int().min(0).max(240).default(0),
 });
 export type Goal = z.infer<typeof Goal>;
 

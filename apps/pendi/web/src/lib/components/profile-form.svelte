@@ -60,7 +60,7 @@
 	</section>
 
 	<section class="space-y-4 border-t pt-6">
-		<h2 class="text-lg font-medium">Goals</h2>
+		<h2 class="text-lg font-medium">Goals &amp; hobbies</h2>
 		<GoalsEditor {form} />
 	</section>
 

@@ -3,16 +3,18 @@ import type {
   ScheduleVersion,
   DayOverride,
 } from '@pendi/types';
-import type { Store } from './store.interface';
+import type { AvatarData, Store } from './store.interface';
 
 /** In-memory store — for tests/CI and as a fallback when no DB is configured. */
 export class MemoryStore implements Store {
   readonly kind = 'in-memory';
+  readonly avatarsEnabled = true;
 
   private readonly profiles = new Map<string, OnboardingProfile>();
   private readonly schedules = new Map<string, ScheduleVersion[]>();
   // userId → (`${date}:${uid}` → override)
   private readonly overrides = new Map<string, Map<string, DayOverride>>();
+  private readonly avatars = new Map<string, AvatarData>();
 
   init(): Promise<void> {
     return Promise.resolve();
@@ -65,5 +67,19 @@ export class MemoryStore implements Store {
   ): Promise<DayOverride[]> {
     const all = [...(this.overrides.get(userId)?.values() ?? [])];
     return Promise.resolve(all.filter((o) => o.date >= from && o.date <= to));
+  }
+
+  putAvatar(userId: string, bytes: Uint8Array, mime: string): Promise<void> {
+    this.avatars.set(userId, { bytes, mime });
+    return Promise.resolve();
+  }
+
+  getAvatar(userId: string): Promise<AvatarData | null> {
+    return Promise.resolve(this.avatars.get(userId) ?? null);
+  }
+
+  deleteAvatar(userId: string): Promise<void> {
+    this.avatars.delete(userId);
+    return Promise.resolve();
   }
 }

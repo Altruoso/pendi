@@ -4,6 +4,12 @@ import type {
   DayOverride,
 } from '@pendi/types';
 
+/** A stored profile avatar: raw image bytes plus the MIME type to serve it with. */
+export interface AvatarData {
+  bytes: Uint8Array;
+  mime: string;
+}
+
 /**
  * App-domain persistence: profiles, the user's append-only **schedule versions**
  * (recurring blocks), and per-day **overrides** (standalone adjustments over the
@@ -41,4 +47,13 @@ export interface Store {
     from: string,
     to: string,
   ): Promise<DayOverride[]>;
+
+  /** Whether object storage (avatar bucket) is available on this backend. */
+  readonly avatarsEnabled: boolean;
+  /** Store/replace the user's avatar image bytes. Throws if avatars unavailable. */
+  putAvatar(userId: string, bytes: Uint8Array, mime: string): Promise<void>;
+  /** The user's avatar bytes + MIME, or null if none set. */
+  getAvatar(userId: string): Promise<AvatarData | null>;
+  /** Remove the user's avatar. */
+  deleteAvatar(userId: string): Promise<void>;
 }

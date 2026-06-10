@@ -209,7 +209,10 @@ export function buildBaseSchedule(
           : `${cap(c.label)}.`,
       });
     });
-    markBusy(c.days, cs, ce);
+    // Reserve the commute buffer around the commitment so nothing is scheduled
+    // into the time it takes to get there and back.
+    const commute = c.commuteMin ?? 0;
+    markBusy(c.days, cs - commute, ce + commute);
   });
 
   // Wind down (daily).
@@ -271,12 +274,20 @@ export function buildBaseSchedule(
       ? goal.byDays
       : spreadDays(goal.cadencePerWeek);
     const dur = goal.durationMin;
+    const commute = goal.commuteMin ?? 0;
     const latest = sleep - cfg.avoidBeforeSleepMin;
     const [wb0, wb1] = windowBand(effectiveWindow(goal));
     let best: { s: number; days: Weekday[]; score: number } | null = null;
-    for (let s = wake; s + dur <= Math.min(dayEnd, latest); s += 15) {
+    // The slot must leave room for the commute on both sides (travel there & back).
+    for (
+      let s = wake + commute;
+      s + dur + commute <= Math.min(dayEnd, latest);
+      s += 15
+    ) {
       const e = s + dur;
-      const freeDays = wantDays.filter((d) => isFree(busy[d], s, e));
+      const freeDays = wantDays.filter((d) =>
+        isFree(busy[d], s - commute, e + commute),
+      );
       if (!freeDays.length) continue;
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
@@ -299,7 +310,7 @@ export function buildBaseSchedule(
     }
     if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
     blocks.push(goalBlock(goal, best.s, best.days));
-    markBusy(best.days, best.s, best.s + dur);
+    markBusy(best.days, best.s - commute, best.s + dur + commute);
   }
 
   return blocks;

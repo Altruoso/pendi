@@ -23,7 +23,8 @@
 				category: draftCat,
 				cadencePerWeek: 7,
 				durationMin: 45,
-				preferredWindow: 'anytime'
+				preferredWindow: 'anytime',
+				commuteMin: 0
 			};
 			$formData.goals = [...$formData.goals, g];
 		}
@@ -106,7 +107,7 @@
 							<Trash2 class="size-4" />
 						</Button>
 					</div>
-					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						<div class="space-y-1">
 							<Label class="text-xs">Category</Label>
 							<Select.Root
@@ -114,7 +115,9 @@
 								value={g.category}
 								onValueChange={(v) => setCat(g.label, v as GoalCategory)}
 							>
-								<Select.Trigger class="w-full">{GOAL_LABEL[g.category]}</Select.Trigger>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">{GOAL_LABEL[g.category]}</span>
+								</Select.Trigger>
 								<Select.Content>
 									{#each GOAL_CATEGORIES as c (c.v)}
 										<Select.Item value={c.v} label={c.l} />
@@ -129,11 +132,30 @@
 								value={g.preferredWindow}
 								onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
 							>
-								<Select.Trigger class="w-full">{WINDOW_LABEL[g.preferredWindow]}</Select.Trigger>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
+								</Select.Trigger>
 								<Select.Content>
 									{#each WINDOWS as w (w.v)}
 										<Select.Item value={w.v} label={w.l} />
 									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+						<div class="space-y-1">
+							<Label class="text-xs">How often</Label>
+							<Select.Root
+								type="single"
+								value={String(g.cadencePerWeek)}
+								onValueChange={(v) => (g.cadencePerWeek = Number(v))}
+							>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">{cadenceText(g.cadencePerWeek)}</span>
+								</Select.Trigger>
+								<Select.Content>
+									<Select.Item value="7" label="daily" />
+									<Select.Item value="3" label="a few times a week" />
+									<Select.Item value="1" label="weekly" />
 								</Select.Content>
 							</Select.Root>
 						</div>
@@ -149,19 +171,15 @@
 							/>
 						</div>
 						<div class="space-y-1">
-							<Label class="text-xs">How often</Label>
-							<Select.Root
-								type="single"
-								value={String(g.cadencePerWeek)}
-								onValueChange={(v) => (g.cadencePerWeek = Number(v))}
-							>
-								<Select.Trigger class="w-full">{cadenceText(g.cadencePerWeek)}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="7" label="daily" />
-									<Select.Item value="3" label="a few times a week" />
-									<Select.Item value="1" label="weekly" />
-								</Select.Content>
-							</Select.Root>
+							<Label class="text-xs" for="commute-{g.label}">Commute (min)</Label>
+							<Input
+								id="commute-{g.label}"
+								type="number"
+								min="0"
+								max="240"
+								step="5"
+								bind:value={g.commuteMin}
+							/>
 						</div>
 					</div>
 				</li>

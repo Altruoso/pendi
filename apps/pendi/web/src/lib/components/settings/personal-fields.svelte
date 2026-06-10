@@ -5,6 +5,7 @@
 	import { Input } from '@pendi/ui/input';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
+	import AvatarField from './avatar-field.svelte';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -17,7 +18,9 @@
 	};
 </script>
 
-<div class="grid gap-4 sm:grid-cols-2">
+<AvatarField name={$formData.name} />
+
+<div class="mt-6 grid gap-4 sm:grid-cols-2">
 	<Form.Field {form} name="name">
 		<Form.Control>
 			{#snippet children({ props })}

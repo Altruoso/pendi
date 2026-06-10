@@ -24,7 +24,8 @@
 			days: ['MO', 'TU', 'WE', 'TH', 'FR'],
 			start: '09:00',
 			end: '17:00',
-			location: ''
+			location: '',
+			commuteMin: 0
 		};
 	}
 
@@ -34,7 +35,7 @@
 		open = true;
 	}
 	function openEdit(c: Commitment) {
-		draft = { ...c, days: [...c.days], location: c.location ?? '' };
+		draft = { ...c, days: [...c.days], location: c.location ?? '', commuteMin: c.commuteMin ?? 0 };
 		editingId = c.id;
 		open = true;
 	}
@@ -83,6 +84,9 @@
 								<span class="inline-flex items-center gap-0.5"
 									>· <MapPin class="size-3" />{c.location}</span
 								>
+							{/if}
+							{#if c.commuteMin}
+								· {c.commuteMin}m commute
 							{/if}
 						</p>
 					</div>
@@ -167,9 +171,22 @@
 				</div>
 			</div>
 
-			<div class="space-y-1">
-				<Label for="commit-loc">Location (optional)</Label>
-				<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
+			<div class="grid grid-cols-2 gap-3">
+				<div class="space-y-1">
+					<Label for="commit-loc">Location (optional)</Label>
+					<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
+				</div>
+				<div class="space-y-1">
+					<Label for="commit-commute">Commute (min)</Label>
+					<Input
+						id="commit-commute"
+						type="number"
+						min="0"
+						max="240"
+						step="5"
+						bind:value={draft.commuteMin}
+					/>
+				</div>
 			</div>
 
 			<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>

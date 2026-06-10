@@ -38,7 +38,7 @@
 		{
 			href: '/settings/goals',
 			icon: Dumbbell,
-			title: 'Goals',
+			title: 'Goals & hobbies',
 			desc: () => {
 				const n = ctx.profile.goals.length;
 				return n

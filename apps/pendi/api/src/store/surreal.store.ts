@@ -1,9 +1,13 @@
+import { Logger } from '@nestjs/common';
 import { RecordId, type Surreal } from 'surrealdb';
 import { OnboardingProfile, ScheduleVersion, DayOverride } from '@pendi/types';
-import type { Store } from './store.interface';
+import type { AvatarData, Store } from './store.interface';
 import { connectSurreal, type SurrealConnectConfig } from './surreal-connect';
 
 export type SurrealConfig = SurrealConnectConfig;
+
+/** Object-storage bucket for profile avatars (file backend; see docker-compose). */
+const AVATAR_BUCKET = 'avatars';
 
 /**
  * App-domain persistence on SurrealDB v3 (SDK 2.x). Profiles are keyed by the
@@ -15,6 +19,9 @@ export type SurrealConfig = SurrealConnectConfig;
 export class SurrealStore implements Store {
   readonly kind = 'surrealdb';
   private db!: Surreal;
+  private readonly logger = new Logger(SurrealStore.name);
+  /** True once the avatar bucket is defined (needs the server's `files` feature). */
+  avatarsEnabled = false;
 
   constructor(private readonly cfg: SurrealConfig) {}
 
@@ -24,9 +31,25 @@ export class SurrealStore implements Store {
       DEFINE TABLE IF NOT EXISTS profile SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS schedule SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS override SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS avatar SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
       DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     `);
+    // Avatar object storage is optional: it needs SurrealDB started with
+    // `--allow-experimental files` and SURREAL_BUCKET_FOLDER_ALLOWLIST. Guard it
+    // so a server without those flags doesn't take the whole API down.
+    try {
+      await this.db.query(
+        `DEFINE BUCKET IF NOT EXISTS ${AVATAR_BUCKET} BACKEND "file:/data/buckets/avatars";`,
+      );
+      this.avatarsEnabled = true;
+    } catch (err) {
+      this.logger.warn(
+        `Avatar bucket unavailable (${(err as Error).message}). ` +
+          `Start SurrealDB with "--allow-experimental files" and ` +
+          `SURREAL_BUCKET_FOLDER_ALLOWLIST=/data/buckets to enable profile avatars.`,
+      );
+    }
   }
 
   async close(): Promise<void> {
@@ -130,6 +153,53 @@ export class SurrealStore implements Store {
          WHERE user = type::record('user', $uid) AND date >= $from AND date <= $to;`,
       { uid: userId, from, to },
     );
+  }
+
+  async putAvatar(
+    userId: string,
+    bytes: Uint8Array,
+    mime: string,
+  ): Promise<void> {
+    if (!this.avatarsEnabled) throw new Error('Avatar storage not available');
+    const b64 = Buffer.from(bytes).toString('base64');
+    // Bytes travel as base64 and are decoded to SurrealDB `bytes` server-side, so
+    // we never depend on SDK binary-binding quirks. One file per user (key = uid).
+    await this.db.query(
+      `type::file($bucket, $key).put(encoding::base64::decode($b64));`,
+      { bucket: AVATAR_BUCKET, key: userId, b64 },
+    );
+    await this.db.query(`UPSERT type::record('avatar', $uid) CONTENT $data;`, {
+      uid: userId,
+      data: { mime, updatedAt: new Date().toISOString() },
+    });
+  }
+
+  async getAvatar(userId: string): Promise<AvatarData | null> {
+    if (!this.avatarsEnabled) return null;
+    const [meta] = await this.db.query<[{ mime?: string }[]]>(
+      `SELECT mime FROM type::record('avatar', $uid);`,
+      { uid: userId },
+    );
+    const mime = meta?.[0]?.mime;
+    if (!mime) return null;
+    const [b64] = await this.db.query<[(string | null)[]]>(
+      `RETURN encoding::base64::encode(type::file($bucket, $key).get());`,
+      { bucket: AVATAR_BUCKET, key: userId },
+    );
+    const encoded = Array.isArray(b64) ? b64[0] : (b64 as unknown as string);
+    if (!encoded) return null;
+    return { bytes: new Uint8Array(Buffer.from(encoded, 'base64')), mime };
+  }
+
+  async deleteAvatar(userId: string): Promise<void> {
+    if (!this.avatarsEnabled) return;
+    await this.db.query(`type::file($bucket, $key).delete();`, {
+      bucket: AVATAR_BUCKET,
+      key: userId,
+    });
+    await this.db.query(`DELETE type::record('avatar', $uid);`, {
+      uid: userId,
+    });
   }
 
   private async readOverrides(

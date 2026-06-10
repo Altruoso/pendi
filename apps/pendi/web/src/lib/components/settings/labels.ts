@@ -35,7 +35,7 @@ export const GOAL_LABEL: Record<GoalCategory, string> = Object.fromEntries(
 ) as Record<GoalCategory, string>;
 
 export const WINDOWS: { v: TimeWindow; l: string }[] = [
-	{ v: 'anytime', l: 'Anytime (use the default)' },
+	{ v: 'anytime', l: 'Anytime' },
 	{ v: 'morning', l: 'Morning' },
 	{ v: 'midday', l: 'Midday' },
 	{ v: 'afternoon', l: 'Afternoon' },

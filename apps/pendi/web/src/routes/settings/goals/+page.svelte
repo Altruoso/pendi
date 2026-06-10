@@ -18,7 +18,7 @@
 	const { enhance, submitting } = form;
 </script>
 
-<h1 class="mb-6 font-display text-2xl font-semibold tracking-tight">Goals</h1>
+<h1 class="mb-6 font-display text-2xl font-semibold tracking-tight">Goals &amp; hobbies</h1>
 <form method="POST" use:enhance class="space-y-6">
 	<GoalsEditor {form} />
 	<Form.Button disabled={$submitting} class="w-full sm:w-auto">

@@ -10,7 +10,7 @@ import type {
   ScheduleVersion,
   DayOverride,
 } from '@pendi/types';
-import type { Store } from './store.interface';
+import type { AvatarData, Store } from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
 
@@ -93,5 +93,17 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
     to: string,
   ): Promise<DayOverride[]> {
     return this.impl.getOverridesRange(userId, from, to);
+  }
+  get avatarsEnabled(): boolean {
+    return this.impl.avatarsEnabled;
+  }
+  putAvatar(userId: string, bytes: Uint8Array, mime: string): Promise<void> {
+    return this.impl.putAvatar(userId, bytes, mime);
+  }
+  getAvatar(userId: string): Promise<AvatarData | null> {
+    return this.impl.getAvatar(userId);
+  }
+  deleteAvatar(userId: string): Promise<void> {
+    return this.impl.deleteAvatar(userId);
   }
 }

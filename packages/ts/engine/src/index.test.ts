@@ -371,6 +371,63 @@ describe("commitments shift goal placement", () => {
   });
 });
 
+describe("commute buffers", () => {
+  it("a goal's commute reserves space so nothing lands in the travel buffer", () => {
+    const goals: Goal[] = [
+      goal({
+        label: "gym",
+        category: "exercise",
+        durationMin: 45,
+        commuteMin: 30,
+        preferredWindow: "morning",
+      }),
+      goal({ label: "stretch", category: "exercise", durationMin: 20 }),
+    ];
+    const schedule = buildBaseSchedule({ ...profile, goals });
+    const gym = schedule.find((b) => b.goal === "gym")!;
+    const stretch = schedule.find((b) => b.goal === "stretch")!;
+    const gs = minutesOf(`2026-06-09T${gym.startLocal}:00Z`);
+    const ss = minutesOf(`2026-06-09T${stretch.startLocal}:00Z`);
+    // stretch must not fall within gym's 30-min commute buffer on either side
+    const gymBufStart = gs - 30;
+    const gymBufEnd = gs + gym.durationMin + 30;
+    const overlaps = ss < gymBufEnd && gymBufStart < ss + stretch.durationMin;
+    expect(overlaps).toBe(false);
+  });
+
+  it("a commitment's commute keeps goals out of the travel window", () => {
+    const commute = 45;
+    const commit: Commitment = {
+      id: "c-work2",
+      type: "work",
+      label: "Work",
+      days: ["MO", "TU", "WE", "TH", "FR"],
+      start: "09:00",
+      end: "17:00",
+      commuteMin: commute,
+    };
+    const goals: Goal[] = [
+      goal({
+        label: "read",
+        category: "read",
+        durationMin: 30,
+        preferredWindow: "morning",
+      }),
+    ];
+    const schedule = buildBaseSchedule({
+      ...profile,
+      commitments: [commit],
+      goals,
+    });
+    const read = schedule.find((b) => b.goal === "read")!;
+    const rs = minutesOf(`2026-06-09T${read.startLocal}:00Z`);
+    // work 09:00 with 45m commute → nothing should start in [08:15, 17:45]
+    const inBuffer =
+      rs + read.durationMin > 9 * 60 - commute && rs < 17 * 60 + commute;
+    expect(inBuffer).toBe(false);
+  });
+});
+
 describe("honest overflow: unplaced goals are reported", () => {
   it("a day packed past capacity leaves some goals unplaced", () => {
     // Many long goals into a short waking day with a full workday.

@@ -68,11 +68,17 @@ services:
   surrealdb:
     container_name: pendi-surrealdb
     image: surrealdb/surrealdb:v3.1.3
+    # The `files` experimental capability + the bucket allowlist enable DEFINE
+    # BUCKET with a file backend, used for profile-avatar object storage
+    # (file::put/get). The bucket dir lives under the persisted /data volume.
     command: >
       start --log info
       --username ${SURREALDB_USER:-root}
       --password ${SURREALDB_PASS:-pendi-dev-password}
       rocksdb://data
+    environment:
+      SURREAL_CAPS_ALLOW_EXPERIMENTAL: files
+      SURREAL_BUCKET_FOLDER_ALLOWLIST: /data/buckets
     ports:
       - "8000:8000"
     volumes:
