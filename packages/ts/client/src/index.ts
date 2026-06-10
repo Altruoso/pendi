@@ -478,10 +478,19 @@ export class PendiClient {
     });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
+    // Ship the user's actual wall clock with every turn so "right now" is
+    // never a question the assistant has to ask.
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const client = {
+      localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      weekday: now.toLocaleDateString("en", { weekday: "long" }),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
     const res = await this.fetchImpl(`${this.baseUrl}/chat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, client }),
       signal,
     });
     if (!res.ok || !res.body) {

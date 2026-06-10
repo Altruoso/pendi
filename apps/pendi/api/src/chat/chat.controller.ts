@@ -16,7 +16,17 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { StoreService } from '../store/store.service';
 import { ChatService } from './chat.service';
 
-const ChatRequest = z.object({ message: z.string().min(1).max(4000) });
+const ChatRequest = z.object({
+  message: z.string().min(1).max(4000),
+  /** The browser's wall clock — so "right now" never needs asking. */
+  client: z
+    .object({
+      localTime: z.string().max(40),
+      weekday: z.string().max(20),
+      timezone: z.string().max(60),
+    })
+    .optional(),
+});
 
 @Controller('chat')
 @UseGuards(AuthGuard)
@@ -43,7 +53,12 @@ export class ChatController {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no'); // SSE through nginx-style proxies
     res.flushHeaders();
-    await this.chat.streamTurn(userId, parsed.data.message, res);
+    await this.chat.streamTurn(
+      userId,
+      parsed.data.message,
+      res,
+      parsed.data.client,
+    );
   }
 
   @Get('history')

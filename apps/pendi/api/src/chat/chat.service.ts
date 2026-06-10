@@ -13,12 +13,30 @@ import { CHAT_TOOLS, ChatToolRunner } from './chat.tools';
 const MAX_LOOPS = 8;
 const HISTORY_LIMIT = 30;
 
+/** The browser's wall clock, shipped with each turn. */
+export interface ClientClock {
+  localTime: string; // "YYYY-MM-DD HH:MM"
+  weekday: string;
+  timezone: string;
+}
+
 /** Stable persona — first system block, cacheable across every turn. */
 const PERSONA =
   `You are Pendi, a warm, calm day-planning companion. The user talks to you to ` +
   `adjust their day when life happens — a class running late, rain ruining a run, ` +
   `a new episode dropping, an exam coming up.\n\n` +
   `Principles:\n` +
+  `- The context ALWAYS includes the user's current date and local time. NEVER ask ` +
+  `what time or day it is.\n` +
+  `- "Right now" / "I'm heading out" / "starting X" means NOW: read the day, then add ` +
+  `the block starting at the current time (snap to the nearest 15 min). What the user ` +
+  `is ACTUALLY doing beats the old plan — it's fine for it to overlap or displace ` +
+  `whatever was scheduled; move or trim the collision if that helps. Do NOT hunt for ` +
+  `a polite empty slot later in the day.\n` +
+  `- Don't interrogate. Use sensible defaults instead of questions (a walk ≈ 30 min, ` +
+  `an errand ≈ 45) and mention they can say "actually it'll be an hour". At most ONE ` +
+  `short question, and only when no reasonable default exists (e.g. which of two ` +
+  `same-named blocks).\n` +
   `- The deterministic engine already built their day around their energy; you make ` +
   `surgical adjustments, not rewrites. Prefer move/remove/add on specific dates; ` +
   `touch the standing schedule only when they clearly want a permanent change.\n` +
@@ -29,9 +47,7 @@ const PERSONA =
   `- Use their amenities: rain + a VR headset with Beat Saber = cardio stays indoors. ` +
   `Releases they track are legitimate plans, not guilty pleasures.\n` +
   `- Warm, brief, concrete. No guilt, no streaks, no pressure. Confirm what you changed ` +
-  `in one or two sentences; the timeline shows the rest.\n` +
-  `- If a request is ambiguous (which day? which block?), ask one short question instead ` +
-  `of guessing.`;
+  `in one or two sentences; the timeline shows the rest.`;
 
 @Injectable()
 export class ChatService {
@@ -73,14 +89,25 @@ export class ChatService {
   private async contextBlock(
     userId: string,
     profile: OnboardingProfile,
+    clock?: ClientClock,
   ): Promise<string> {
-    const date = today();
+    // The user's wall clock beats the server's (containers run UTC). Their
+    // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
+    const date = clock?.localTime.slice(0, 10) ?? today();
     const [plan, releases, todos] = await Promise.all([
       this.plans.generateForDate(userId, date, { profile }).catch(() => null),
       this.store.getReleasesFor(userId, date, addDays(date, 7)).catch(() => []),
       this.store.getTodos(userId).catch((): Todo[] => []),
     ]);
     return JSON.stringify({
+      now: clock
+        ? {
+            date,
+            time: clock.localTime.slice(11, 16),
+            weekday: clock.weekday,
+            timezone: clock.timezone,
+          }
+        : { date, note: 'local time unknown — server date only' },
       today: date,
       profile: {
         name: profile.name,
@@ -128,6 +155,7 @@ export class ChatService {
     userId: string,
     message: string,
     res: Response,
+    clock?: ClientClock,
   ): Promise<void> {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -151,7 +179,7 @@ export class ChatService {
       }
       const [history, context] = await Promise.all([
         this.store.getChatHistory(userId, HISTORY_LIMIT),
-        this.contextBlock(userId, profile),
+        this.contextBlock(userId, profile, clock),
       ]);
 
       const messages: Anthropic.MessageParam[] = history.map((m) => ({
