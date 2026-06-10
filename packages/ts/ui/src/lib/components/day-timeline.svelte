@@ -357,8 +357,9 @@
 					style="top:{y(w.s)}px; height:{Math.max(12, (w.e - w.s) * PX_PER_MIN)}px; background: oklch(0.62 0.08 {WX_HUE[w.kind]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
 					title="{w.label} {w.startLocal}–{w.endLocal}"
 				>
+					<!-- Label sits on the left gutter — the right side belongs to blocks. -->
 					<span
-						class="text-muted-foreground absolute top-1 right-1.5 z-10 flex items-center gap-1 text-[10px]"
+						class="text-muted-foreground bg-background/70 absolute top-1 left-1.5 z-10 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] backdrop-blur-[2px]"
 					>
 						<WxIcon class="size-3" />
 						{w.label}
