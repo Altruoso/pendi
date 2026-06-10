@@ -25,6 +25,10 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/app-core/dist
   - /app/packages/ts/ui/node_modules
   - /app/packages/ts/ui/dist
+  - /app/packages/ts/engine/node_modules
+  - /app/packages/ts/engine/dist
+  - /app/packages/ts/presets/node_modules
+  - /app/packages/ts/presets/dist
 
 services:
   # NestJS API — default hosted backend (also self-hostable).
@@ -41,6 +45,9 @@ services:
       PORT: "3000"
       SURREALDB_URL: ws://surrealdb:8000/rpc
       VALKEY_URL: redis://valkey:6379
+      # pnpm's verify-deps-before-run auto-install must run non-interactively
+      # (no TTY in containers) instead of aborting into a restart loop.
+      CI: "true"
     ports:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes
@@ -58,6 +65,8 @@ services:
       dockerfile: docker/dev/Dockerfile
     command: pnpm --filter @pendi/web dev
     env_file: .env
+    environment:
+      CI: "true" # see api service — non-interactive pnpm auto-install
     ports:
       - "${WEB_PORT:-5173}:5173"
     volumes: *app-volumes

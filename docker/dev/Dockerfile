@@ -19,6 +19,8 @@ COPY packages/ts/types/package.json ./packages/ts/types/
 COPY packages/ts/client/package.json ./packages/ts/client/
 COPY packages/ts/app-core/package.json ./packages/ts/app-core/
 COPY packages/ts/ui/package.json ./packages/ts/ui/
+COPY packages/ts/engine/package.json ./packages/ts/engine/
+COPY packages/ts/presets/package.json ./packages/ts/presets/
 
 RUN pnpm install --frozen-lockfile
 
@@ -32,6 +34,8 @@ RUN pnpm exec turbo build \
 	--filter=@pendi/types \
 	--filter=@pendi/client \
 	--filter=@pendi/app-core \
-	--filter=@pendi/ui
+	--filter=@pendi/ui \
+	--filter=@pendi/engine \
+	--filter=@pendi/presets
 
 EXPOSE 3000 5173

@@ -10,5 +10,6 @@
 **/.env.*
 !**/.env.example
 db/data
+db/valkey
 *.log
 .DS_Store
