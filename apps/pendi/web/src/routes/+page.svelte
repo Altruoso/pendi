@@ -394,6 +394,7 @@
 				sleep={profile?.sleep}
 				sunrise={plan.weather?.sunrise}
 				sunset={plan.weather?.sunset}
+				weatherEvents={plan.weather?.events ?? []}
 				now
 				onEdit={openEdit}
 				onMove={commitMove}

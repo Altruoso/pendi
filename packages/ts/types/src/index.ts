@@ -308,6 +308,25 @@ export const EnergyPoint = z.object({
 export type EnergyPoint = z.infer<typeof EnergyPoint>;
 
 /** A compact summary of current weather for a day. */
+/** A notable stretch of weather within the day (from the hourly forecast). */
+export const WeatherEvent = z.object({
+  startLocal: ClockTime,
+  endLocal: ClockTime,
+  kind: z.enum([
+    "cloudy",
+    "fog",
+    "drizzle",
+    "rain",
+    "showers",
+    "snow",
+    "thunderstorm",
+    "breezy",
+    "gusty",
+  ]),
+  label: z.string(),
+});
+export type WeatherEvent = z.infer<typeof WeatherEvent>;
+
 export const WeatherSummary = z.object({
   tempC: z.number(),
   code: z.number().int(),
@@ -316,6 +335,8 @@ export const WeatherSummary = z.object({
   /** Local "HH:MM" sunrise/sunset for the day, when known. */
   sunrise: z.string().optional(),
   sunset: z.string().optional(),
+  /** Hour-resolution weather stretches, for marking on the timeline. */
+  events: z.array(WeatherEvent).optional(),
 });
 export type WeatherSummary = z.infer<typeof WeatherSummary>;
 

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { GeoLocation, WeatherSummary } from '@pendi/types';
+import type { GeoLocation, WeatherEvent, WeatherSummary } from '@pendi/types';
 
 const WMO: Record<number, string> = {
   0: 'Clear',
@@ -113,6 +113,7 @@ export class WeatherService {
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,weather_code,is_day` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
+      `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto&past_days=0`;
     const res = await fetch(url);
     if (!res.ok) return undefined;
@@ -130,7 +131,9 @@ export class WeatherService {
         sunrise?: (string | null)[];
         sunset?: (string | null)[];
       };
+      hourly?: HourlyData;
     };
+    const events = buildEvents(data.hourly);
     const c = data.current;
     const localToday = c?.time?.slice(0, 10);
     if (c && localToday === isoDate) {
@@ -141,6 +144,7 @@ export class WeatherService {
         isDaylight: c.is_day === 1,
         sunrise: hhmm(data.daily?.sunrise?.[0]),
         sunset: hhmm(data.daily?.sunset?.[0]),
+        events,
       };
     }
     // Not today at the location — use the requested date's daily aggregate.
@@ -155,6 +159,7 @@ export class WeatherService {
       label: WMO[code] ?? 'Unknown',
       sunrise: hhmm(d?.sunrise?.[0]),
       sunset: hhmm(d?.sunset?.[0]),
+      events,
     };
   }
 
@@ -172,6 +177,7 @@ export class WeatherService {
     const url =
       `${host}?latitude=${lat}&longitude=${lon}` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
+      `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
     const res = await fetch(url);
     if (!res.ok) return undefined;
@@ -183,6 +189,7 @@ export class WeatherService {
         sunrise?: (string | null)[];
         sunset?: (string | null)[];
       };
+      hourly?: HourlyData;
     };
     const d = data.daily;
     const code = d?.weather_code?.[0];
@@ -195,7 +202,87 @@ export class WeatherService {
       label: WMO[code] ?? 'Unknown',
       sunrise: hhmm(d?.sunrise?.[0]),
       sunset: hhmm(d?.sunset?.[0]),
+      events: buildEvents(data.hourly),
       // Daily data has no day/night phase; the engine treats this as neutral.
     };
   }
+}
+
+interface HourlyData {
+  time?: string[];
+  weather_code?: (number | null)[];
+  wind_speed_10m?: (number | null)[];
+  wind_gusts_10m?: (number | null)[];
+}
+
+/** WMO code → timeline event kind; null = nothing worth marking. */
+function kindOf(code: number | null | undefined): WeatherEvent['kind'] | null {
+  if (code == null) return null;
+  if (code >= 95) return 'thunderstorm';
+  if (code === 85 || code === 86) return 'snow';
+  if (code >= 80) return 'showers';
+  if (code >= 71) return 'snow';
+  if (code >= 61) return 'rain';
+  if (code >= 51) return 'drizzle';
+  if (code === 45 || code === 48) return 'fog';
+  if (code === 3) return 'cloudy';
+  return null;
+}
+
+const EVENT_LABEL: Record<WeatherEvent['kind'], string> = {
+  cloudy: 'Cloudy',
+  fog: 'Fog',
+  drizzle: 'Drizzle',
+  rain: 'Rain',
+  showers: 'Showers',
+  snow: 'Snow',
+  thunderstorm: 'Thunderstorm',
+  breezy: 'Breezy',
+  gusty: 'Gusty',
+};
+
+/**
+ * Collapse the day's hourly codes + wind into contiguous marked stretches:
+ * precipitation/sky kinds first, wind (gusty ≥ 45 km/h gusts, breezy ≥ 25 km/h
+ * sustained) where nothing else is happening; gusty precipitation gets a
+ * "· gusty" suffix on its label.
+ */
+function buildEvents(h?: HourlyData): WeatherEvent[] | undefined {
+  const times = h?.time ?? [];
+  if (!times.length) return undefined;
+  type HourMark = { kind: WeatherEvent['kind']; windy: boolean } | null;
+  const marks: HourMark[] = times.map((_, i) => {
+    const gust = h?.wind_gusts_10m?.[i] ?? 0;
+    const wind = h?.wind_speed_10m?.[i] ?? 0;
+    const sky = kindOf(h?.weather_code?.[i]);
+    if (sky) return { kind: sky, windy: gust >= 45 };
+    if (gust >= 45) return { kind: 'gusty', windy: false };
+    if (wind >= 25) return { kind: 'breezy', windy: false };
+    return null;
+  });
+  const events: WeatherEvent[] = [];
+  for (let i = 0; i < marks.length; i++) {
+    const m = marks[i];
+    if (!m) continue;
+    let j = i;
+    while (
+      j + 1 < marks.length &&
+      marks[j + 1]?.kind === m.kind &&
+      marks[j + 1]?.windy === m.windy
+    ) {
+      j++;
+    }
+    const startLocal = hhmm(times[i]);
+    const endLocal = j + 1 < times.length ? hhmm(times[j + 1]) : '23:59';
+    if (startLocal && endLocal) {
+      events.push({
+        startLocal,
+        endLocal,
+        kind: m.kind,
+        label: m.windy ? `${EVENT_LABEL[m.kind]} · gusty` : EVENT_LABEL[m.kind],
+      });
+    }
+    i = j;
+  }
+  return events.length ? events : undefined;
 }

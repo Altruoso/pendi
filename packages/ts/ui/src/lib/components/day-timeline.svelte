@@ -1,7 +1,24 @@
 <script lang="ts">
-	import type { PlanBlock, EnergyPoint } from '@pendi/types';
+	import type { PlanBlock, EnergyPoint, WeatherEvent } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
-	import { Sunrise, Sunset, Eye, EyeClosed, ChevronUp, ChevronDown, X, Plus } from '@lucide/svelte';
+	import {
+		Sunrise,
+		Sunset,
+		Eye,
+		EyeClosed,
+		ChevronUp,
+		ChevronDown,
+		X,
+		Plus,
+		Cloud,
+		CloudFog,
+		CloudDrizzle,
+		CloudRain,
+		CloudRainWind,
+		CloudSnow,
+		CloudLightning,
+		Wind
+	} from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
@@ -17,6 +34,7 @@
 		sunrise,
 		sunset,
 		now: showNow = false,
+		weatherEvents = [],
 		onEdit,
 		onMove,
 		onResize,
@@ -36,6 +54,8 @@
 		sunset?: string;
 		/** Draw the current-time line when the date is today. */
 		now?: boolean;
+		/** Hourly weather stretches (drizzle, showers, gusty…) marked as bands. */
+		weatherEvents?: WeatherEvent[];
 		/** CRUD callbacks — when present, blocks become interactive (drag/edit/add). */
 		onEdit?: (block: PlanBlock) => void;
 		onMove?: (block: PlanBlock, startMin: number) => void;
@@ -55,6 +75,43 @@
 	const snap = (m: number) => Math.round(m / STEP) * STEP;
 
 	const interactive = $derived(!!(onEdit || onMove || onResize || onAdd));
+
+	// ── Weather bands: calm tints behind the day, one per forecast stretch ────
+	const WX_HUE: Record<WeatherEvent['kind'], number> = {
+		cloudy: 260,
+		fog: 260,
+		drizzle: 235,
+		rain: 235,
+		showers: 235,
+		snow: 250,
+		thunderstorm: 300,
+		breezy: 150,
+		gusty: 150
+	};
+	const WX_ICON: Record<WeatherEvent['kind'], typeof Cloud> = {
+		cloudy: Cloud,
+		fog: CloudFog,
+		drizzle: CloudDrizzle,
+		rain: CloudRain,
+		showers: CloudRainWind,
+		snow: CloudSnow,
+		thunderstorm: CloudLightning,
+		breezy: Wind,
+		gusty: Wind
+	};
+	const clockMin = (s: string): number => {
+		const [h, m] = s.split(':').map(Number);
+		return h * 60 + m;
+	};
+	const wxSegs = $derived.by(() =>
+		weatherEvents
+			.map((w) => ({
+				...w,
+				s: Math.max(clockMin(w.startLocal), win.start),
+				e: Math.min(clockMin(w.endLocal), win.end)
+			}))
+			.filter((w) => w.e - w.s >= 15)
+	);
 
 	const startMinute = (iso: string): number => {
 		const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -291,6 +348,23 @@
 					></div>
 				{/each}
 			</div>
+
+			<!-- Weather stretches: tinted bands behind everything, label chip on top. -->
+			{#each wxSegs as w (w.kind + w.startLocal)}
+				{@const WxIcon = WX_ICON[w.kind]}
+				<div
+					class="pointer-events-none absolute inset-x-0"
+					style="top:{y(w.s)}px; height:{Math.max(12, (w.e - w.s) * PX_PER_MIN)}px; background: oklch(0.62 0.08 {WX_HUE[w.kind]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
+					title="{w.label} {w.startLocal}–{w.endLocal}"
+				>
+					<span
+						class="text-muted-foreground absolute top-1 right-1.5 z-10 flex items-center gap-1 text-[10px]"
+					>
+						<WxIcon class="size-3" />
+						{w.label}
+					</span>
+				</div>
+			{/each}
 
 			<!-- Energy rail. -->
 			<div class="relative w-9 shrink-0">
