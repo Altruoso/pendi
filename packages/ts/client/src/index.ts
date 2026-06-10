@@ -6,12 +6,11 @@ import {
   ChatStreamEvent,
   EnrichAmenityResponse,
   ExamPlan,
-  FeedItem,
+  FetchedFeed,
   FriendEdge,
   Meetup,
   MutualFreeWindow,
   FeedRecommendation,
-  FeedSubscription,
   FocusSession,
   GeneratedDayPlan,
   MediaRelease,
@@ -262,49 +261,13 @@ export class PendiClient {
     return z.array(MediaRelease).parse(await this.json(`/media/releases${qs}`));
   }
 
-  // ── Feeds & reader ───────────────────────────────────────────────────────
+  // ── Feeds (stateless proxy — subscriptions/read-state live client-side) ──
 
-  async getFeedSubscriptions(): Promise<FeedSubscription[]> {
-    return z
-      .array(FeedSubscription)
-      .parse(await this.json(`/feeds/subscriptions`));
-  }
-
-  /** Subscribe by feed URL (validated + first items ingested server-side). */
-  async subscribeFeed(url: string): Promise<FeedSubscription> {
-    return FeedSubscription.parse(
-      await this.post(`/feeds/subscriptions`, { url }),
+  /** Fetch + parse + sanitize one feed via the API proxy (Valkey-cached). */
+  async fetchFeed(url: string): Promise<FetchedFeed> {
+    return FetchedFeed.parse(
+      await this.json(`/feeds/fetch?url=${encodeURIComponent(url)}`),
     );
-  }
-
-  async unsubscribeFeed(feedId: string): Promise<void> {
-    const res = await this.request(
-      `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for unsubscribe`,
-      );
-    }
-  }
-
-  async getFeedItems(opts?: {
-    unreadOnly?: boolean;
-    feedId?: string;
-    limit?: number;
-  }): Promise<FeedItem[]> {
-    const params = new URLSearchParams();
-    if (opts?.unreadOnly) params.set("unread", "true");
-    if (opts?.feedId) params.set("feedId", opts.feedId);
-    if (opts?.limit) params.set("limit", String(opts.limit));
-    const qs = params.size ? `?${params}` : "";
-    return z.array(FeedItem).parse(await this.json(`/feeds/items${qs}`));
-  }
-
-  /** Mark specific items (or everything unread) as read. */
-  async markFeedItemsRead(guids: string[] | "all"): Promise<void> {
-    await this.post(`/feeds/items/read`, { guids });
   }
 
   /** Curated feed recommendations matched to the profile's interests. */

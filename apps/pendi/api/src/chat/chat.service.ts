@@ -3,11 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
 import type { ChatToolUse, OnboardingProfile, Todo } from '@pendi/types';
-import { StoreService } from '../store/store.service';
+import { ProfileRepository } from '../profile/profile.repository';
+import { ChatMessageRepository } from './chat.repository';
+import { MediaReleaseRepository, TrackedMediaRepository } from '../media/media.repository';
+import { OverrideRepository } from '../plans/plans.repository';
+import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
-import { FeedsService } from '../feeds/feeds.service';
 import { CHAT_TOOLS, ChatToolRunner } from './chat.tools';
 
 const MAX_LOOPS = 8;
@@ -65,21 +68,29 @@ export class ChatService {
 
   constructor(
     config: ConfigService,
-    private readonly store: StoreService,
+    private readonly profiles: ProfileRepository,
+    private readonly chatMessages: ChatMessageRepository,
+    private readonly releases: MediaReleaseRepository,
+    private readonly todos: TodoRepository,
     private readonly plans: PlansService,
     weather: WeatherService,
     releaseSync: ReleaseSyncService,
-    feeds: FeedsService,
+    overrides: OverrideRepository,
+    reminders: ReminderRepository,
+    trackedMedia: TrackedMediaRepository,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
     this.model = config.get<string>('PENDI_CHAT_MODEL') ?? 'claude-opus-4-8';
     this.runner = new ChatToolRunner(
-      store,
       plans,
       weather,
       releaseSync,
-      feeds,
+      overrides,
+      this.releases,
+      this.todos,
+      reminders,
+      trackedMedia,
     );
   }
 
@@ -102,8 +113,8 @@ export class ChatService {
     const date = clock?.localTime.slice(0, 10) ?? today();
     const [plan, releases, todos] = await Promise.all([
       this.plans.generateForDate(userId, date, { profile }).catch(() => null),
-      this.store.getReleasesFor(userId, date, addDays(date, 7)).catch(() => []),
-      this.store.getTodos(userId).catch((): Todo[] => []),
+      this.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
+      this.todos.listByUser(userId).catch((): Todo[] => []),
     ]);
     return JSON.stringify({
       now: clock
@@ -177,14 +188,14 @@ export class ChatService {
     const toolLog: ChatToolUse[] = [];
     let assistantText = '';
     try {
-      const profile = await this.store.getProfile(userId);
+      const profile = await this.profiles.get(userId);
       if (!profile) {
         send('error', { message: 'Set up your profile first — then we can plan together.' });
         send('done', {});
         return;
       }
       const [history, context] = await Promise.all([
-        this.store.getChatHistory(userId, HISTORY_LIMIT),
+        this.chatMessages.history(userId, HISTORY_LIMIT),
         this.contextBlock(userId, profile, clock),
       ]);
 
@@ -267,13 +278,13 @@ export class ChatService {
       if (mutated.size) send('plan_updated', { dates: [...mutated] });
 
       const now = new Date().toISOString();
-      await this.store.appendChatMessage(userId, {
+      await this.chatMessages.append(userId, {
         role: 'user',
         text: message,
         tools: [],
         createdAt: now,
       });
-      await this.store.appendChatMessage(userId, {
+      await this.chatMessages.append(userId, {
         role: 'assistant',
         text: assistantText.trim() || '(adjusted your plan)',
         tools: toolLog,

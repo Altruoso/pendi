@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { defineSchema } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 import { connectSurreal } from '../store/surreal-connect';
-import { StoreService } from '../store/store.service';
+import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
@@ -33,18 +33,18 @@ const AUTH_DB = Symbol('AUTH_DB');
     },
     {
       provide: BETTER_AUTH,
-      inject: [AUTH_DB, MAIL_SENDER, ConfigService, StoreService, CacheService],
+      inject: [AUTH_DB, MAIL_SENDER, ConfigService, PurgeService, CacheService],
       useFactory: (
         db: Surreal,
         mail: MailSender,
         config: ConfigService,
-        store: StoreService,
+        purge: PurgeService,
         cache: CacheService,
       ): AuthInstance =>
         createAuth({
           db,
           mail,
-          onDeleteUser: (userId) => store.deleteAllUserData(userId),
+          onDeleteUser: (userId) => purge.deleteAllUserData(userId),
           // Only hand Better Auth a session cache when a REAL Valkey/Redis is
           // connected — the in-memory fallback would silently drop sessions
           // across API restarts.

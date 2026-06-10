@@ -4,7 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { StoreModule } from './store/store.module';
+import { DbModule } from './db/db.module';
 import { CacheModule } from './cache/cache.module';
 import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
@@ -28,7 +28,7 @@ import { ChatModule } from './chat/chat.module';
     }),
     ScheduleModule.forRoot(),
     CacheModule,
-    StoreModule,
+    DbModule,
     MailModule,
     AuthModule,
     WeatherModule,

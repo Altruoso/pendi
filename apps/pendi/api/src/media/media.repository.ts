@@ -1,0 +1,117 @@
+import { Injectable } from '@nestjs/common';
+import { MediaRelease, TrackedMedia } from '@pendi/types';
+import { BaseRepository } from '../db/base.repository';
+import { DbService } from '../db/db.service';
+
+const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
+const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, addedAt`;
+
+/** Media the user tracks for releases. Normal surreal record ids. */
+@Injectable()
+export class TrackedMediaRepository extends BaseRepository {
+  protected tableName = 'tracked_media';
+  constructor(db: DbService) {
+    super(db);
+  }
+
+  private parse(rows: unknown[] | undefined): TrackedMedia[] {
+    return (rows ?? [])
+      .map((r) => TrackedMedia.safeParse(this.plain(r)))
+      .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  async track(
+    userId: string,
+    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+  ): Promise<TrackedMedia> {
+    const [existing] = await this.db.query<[unknown[]]>(
+      `SELECT ${FIELDS} FROM tracked_media
+        WHERE ${USER_WHERE} AND provider = $provider AND externalId = $eid LIMIT 1;`,
+      { uid: userId, provider: item.provider, eid: item.externalId },
+    );
+    const found = this.parse(existing)[0];
+    if (found) return found;
+    const created = await this.create({
+      ...item,
+      user: userId,
+      addedAt: new Date().toISOString(),
+    });
+    const parsed = TrackedMedia.safeParse(created);
+    if (parsed.success) return parsed.data;
+    throw new Error('Failed to track media');
+  }
+
+  async untrack(userId: string, id: string): Promise<void> {
+    await this.db.query(
+      `DELETE tracked_media WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId },
+    );
+  }
+
+  async listByUser(userId: string): Promise<TrackedMedia[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT ${FIELDS} FROM tracked_media WHERE ${USER_WHERE};`,
+      { uid: userId },
+    );
+    return this.parse(rows);
+  }
+
+  /** Every distinct tracked item across all users (release-sync work list). */
+  async listAll(): Promise<TrackedMedia[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT ${FIELDS} FROM tracked_media;`,
+    );
+    const seen = new Map<string, TrackedMedia>();
+    for (const t of this.parse(rows)) {
+      seen.set(`${t.provider}:${t.externalId}`, t);
+    }
+    return [...seen.values()];
+  }
+}
+
+/** Upcoming releases; composite NATURAL id [provider, externalId, label]. */
+@Injectable()
+export class MediaReleaseRepository extends BaseRepository {
+  protected tableName = 'media_release';
+  constructor(
+    db: DbService,
+    private readonly trackedMedia: TrackedMediaRepository,
+  ) {
+    super(db);
+  }
+
+  /** Releases in [from, to] for media THIS user tracks. */
+  async forUser(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<MediaRelease[]> {
+    const tracked = await this.trackedMedia.listByUser(userId);
+    if (!tracked.length) return [];
+    const mine = new Set(tracked.map((t) => `${t.provider}:${t.externalId}`));
+    return (await this.inRange(from, to)).filter((r) =>
+      mine.has(`${r.provider}:${r.externalId}`),
+    );
+  }
+
+  async upsertMany(releases: MediaRelease[]): Promise<void> {
+    for (const r of releases) {
+      await this.db.query(
+        `UPSERT type::record('media_release', [$provider, $eid, $label]) CONTENT $data;`,
+        { provider: r.provider, eid: r.externalId, label: r.label, data: r },
+      );
+    }
+  }
+
+  async inRange(from: string, to: string): Promise<MediaRelease[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT provider, externalId, kind, title, label, releaseAt, url, imageUrl
+         FROM media_release WHERE releaseAt >= $from AND releaseAt <= $to;`,
+      { from: `${from}T00:00:00Z`, to: `${to}T23:59:59Z` },
+    );
+    return (rows ?? [])
+      .map((r) => MediaRelease.safeParse(this.plain(r)))
+      .flatMap((p) => (p.success ? [p.data] : []))
+      .sort((a, b) => a.releaseAt.localeCompare(b.releaseAt));
+  }
+}

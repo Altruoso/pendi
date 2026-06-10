@@ -2,11 +2,15 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { recommendFeeds, inferRegion } from '@pendi/presets';
 import { TrackMediaRequest, type OnboardingProfile } from '@pendi/types';
 import { z } from 'zod';
-import { StoreService } from '../store/store.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
-import { FeedsService } from '../feeds/feeds.service';
+import { OverrideRepository } from '../plans/plans.repository';
+import {
+  MediaReleaseRepository,
+  TrackedMediaRepository,
+} from '../media/media.repository';
+import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 
 /** What a tool run hands back to the loop + the UI chips. */
 export interface ToolOutcome {
@@ -236,29 +240,22 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'recommend_feeds',
     description:
-      "Curated RSS feeds matching the user's interests. Call when they ask what to read/follow.",
+      "Curated RSS feeds matching the user's interests; the user adds them from the Reader tab. Call when they ask what to read/follow.",
     input_schema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'subscribe_feed',
-    description:
-      'Subscribe the user to an RSS/Atom feed URL (e.g. one returned by recommend_feeds, or a Steam/RoyalRoad/Webtoon per-title feed they asked for).',
-    input_schema: {
-      type: 'object',
-      properties: { url: { type: 'string' } },
-      required: ['url'],
-    },
   },
 ];
 
 /** Executes one tool call, scoped to the user. Throws → reported as tool error. */
 export class ChatToolRunner {
   constructor(
-    private readonly store: StoreService,
     private readonly plans: PlansService,
     private readonly weather: WeatherService,
     private readonly releaseSync: ReleaseSyncService,
-    private readonly feeds: FeedsService,
+    private readonly overrides: OverrideRepository,
+    private readonly releases: MediaReleaseRepository,
+    private readonly todos: TodoRepository,
+    private readonly reminders: ReminderRepository,
+    private readonly trackedMedia: TrackedMediaRepository,
   ) {}
 
   async run(
@@ -306,7 +303,7 @@ export class ChatToolRunner {
         const { days } = z
           .object({ days: z.number().int().min(1).max(30).default(7) })
           .parse(input ?? {});
-        const releases = await this.store.getReleasesFor(
+        const releases = await this.releases.forUser(
           userId,
           today(),
           addDays(today(), days),
@@ -343,7 +340,7 @@ export class ChatToolRunner {
       }
       case 'move_block': {
         const req = MoveBlock.parse(input);
-        const overrides = await this.store.getOverrides(userId, req.date);
+        const overrides = await this.overrides.byDate(userId, req.date);
         const existingAdd = overrides.find(
           (o) => o.uid === req.uid && o.op === 'add',
         );
@@ -370,7 +367,7 @@ export class ChatToolRunner {
       }
       case 'set_block_outcome': {
         const req = SetOutcome.parse(input);
-        const overrides = await this.store.getOverrides(userId, req.date);
+        const overrides = await this.overrides.byDate(userId, req.date);
         const existingAdd = overrides.find(
           (o) => o.uid === req.uid && o.op === 'add',
         );
@@ -401,7 +398,7 @@ export class ChatToolRunner {
       }
       case 'remove_block_for_day': {
         const req = RemoveBlock.parse(input);
-        const overrides = await this.store.getOverrides(userId, req.date);
+        const overrides = await this.overrides.byDate(userId, req.date);
         const isAdd = overrides.some(
           (o) => o.uid === req.uid && o.op === 'add',
         );
@@ -455,7 +452,7 @@ export class ChatToolRunner {
       }
       case 'create_todo': {
         const req = CreateTodoTool.parse(input);
-        const todo = await this.store.createTodo(userId, {
+        const todo = await this.todos.createFor(userId, {
           title: req.title,
           deadline: req.deadline,
           remindAt: req.remindAt,
@@ -463,7 +460,7 @@ export class ChatToolRunner {
           createdAt: new Date().toISOString(),
         });
         if (req.remindAt) {
-          await this.store.createReminder(userId, {
+          await this.reminders.createFor(userId, {
             message: req.title,
             dueAt: req.remindAt,
             email: false,
@@ -479,7 +476,7 @@ export class ChatToolRunner {
       }
       case 'create_reminder': {
         const req = CreateReminderTool.parse(input);
-        const r = await this.store.createReminder(userId, {
+        const r = await this.reminders.createFor(userId, {
           message: req.message,
           dueAt: req.dueAt,
           email: req.email,
@@ -493,7 +490,7 @@ export class ChatToolRunner {
       }
       case 'track_media': {
         const req = TrackMediaRequest.parse(input);
-        const tracked = await this.store.trackMedia(userId, req);
+        const tracked = await this.trackedMedia.track(userId, req);
         void this.releaseSync.syncFor([tracked]);
         return {
           result: { ok: true, id: tracked.id },
@@ -501,7 +498,7 @@ export class ChatToolRunner {
         };
       }
       case 'recommend_feeds': {
-        const subs = await this.store.getSubscriptions(userId);
+        // Subscriptions live client-side now — no exclusion list server-side.
         const recs = recommendFeeds({
           interests: [
             ...profile.goals.flatMap((g) => [g.label, g.category]),
@@ -509,19 +506,10 @@ export class ChatToolRunner {
             'news',
           ],
           region: inferRegion(profile.location),
-          exclude: subs.map((s) => s.feed.url),
         }).slice(0, 8);
         return {
           result: recs.map((r) => ({ title: r.title, url: r.url, blurb: r.blurb })),
           summary: `Found ${recs.length} feed suggestion(s)`,
-        };
-      }
-      case 'subscribe_feed': {
-        const { url } = z.object({ url: z.url() }).parse(input);
-        const sub = await this.feeds.subscribeByUrl(userId, url);
-        return {
-          result: { ok: true, title: sub.feed.title },
-          summary: `Subscribed to ${sub.feed.title}`,
         };
       }
       default:

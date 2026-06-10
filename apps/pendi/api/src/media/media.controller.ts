@@ -17,7 +17,7 @@ import {
   type TrackedMedia,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { StoreService } from '../store/store.service';
+import { MediaReleaseRepository, TrackedMediaRepository } from './media.repository';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
 
@@ -32,7 +32,8 @@ const addDays = (iso: string, n: number) =>
 export class MediaController {
   constructor(
     private readonly media: MediaService,
-    private readonly store: StoreService,
+    private readonly trackedRepo: TrackedMediaRepository,
+    private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
   ) {}
 
@@ -61,7 +62,7 @@ export class MediaController {
   ): Promise<TrackedMedia> {
     const parsed = TrackMediaRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const tracked = await this.store.trackMedia(userId, parsed.data);
+    const tracked = await this.trackedRepo.track(userId, parsed.data);
     void this.releaseSync.syncFor([tracked]);
     return tracked;
   }
@@ -71,13 +72,13 @@ export class MediaController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    await this.store.untrackMedia(userId, id);
+    await this.trackedRepo.untrack(userId, id);
     return { ok: true };
   }
 
   @Get('tracked')
   tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
-    return this.store.getTrackedMedia(userId);
+    return this.trackedRepo.listByUser(userId);
   }
 
   /** Upcoming releases for this user's tracked media (default: next 14 days). */
@@ -89,6 +90,6 @@ export class MediaController {
   ): Promise<MediaRelease[]> {
     const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : today();
     const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : addDays(f, 14);
-    return this.store.getReleasesFor(userId, f, t);
+    return this.releasesRepo.forUser(userId, f, t);
   }
 }

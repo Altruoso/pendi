@@ -14,7 +14,9 @@ import {
   expandSchedule,
 } from '@pendi/engine';
 import { WeatherService } from '../weather/weather.service';
-import { StoreService } from '../store/store.service';
+import { ProfileRepository } from '../profile/profile.repository';
+import { OverrideRepository, ScheduleRepository } from './plans.repository';
+import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 
@@ -43,7 +45,10 @@ export class PlansService {
   constructor(
     @Inject(PLAN_GENERATOR) private readonly generator: PlanGenerator,
     private readonly weather: WeatherService,
-    private readonly store: StoreService,
+    private readonly profiles: ProfileRepository,
+    private readonly schedules: ScheduleRepository,
+    private readonly overrides: OverrideRepository,
+    private readonly releases: MediaReleaseRepository,
     private readonly cache: CacheService,
   ) {}
 
@@ -95,10 +100,10 @@ export class PlansService {
     profile: OnboardingProfile,
     date: string,
   ) {
-    const versions = await this.store.getSchedules(userId);
+    const versions = await this.schedules.listByUser(userId);
     if (versions.length === 0) {
       const base = this.baseVersion(profile);
-      await this.store.appendSchedule(userId, base);
+      await this.schedules.append(userId, base);
       versions.push(base);
     }
     const resolved = resolveSchedule(versions, date);
@@ -125,17 +130,17 @@ export class PlansService {
       refresh?: boolean;
     } = {},
   ): Promise<GeneratedDayPlan> {
-    const profile = opts.profile ?? (await this.store.getProfile(userId));
+    const profile = opts.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
     const weather = await this.weather.forLocationOnDate(
       profile.location,
       date,
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
-    const overrides = await this.store.getOverrides(userId, date);
+    const overrides = await this.overrides.byDate(userId, date);
     // Tracked-media releases landing on this date get a suggested watch slot.
-    const releases = await this.store
-      .getReleasesFor(userId, date, date)
+    const releases = await this.releases
+      .forUser(userId, date, date)
       .catch(() => []);
     const plan = expandSchedule(blocks, profile, date, weather, overrides, {
       releases,
@@ -185,7 +190,7 @@ export class PlansService {
       source,
       createdAt: new Date().toISOString(),
     };
-    await this.store.saveOverride(userId, override);
+    await this.overrides.upsert(userId, override);
     return override;
   }
 
@@ -195,7 +200,7 @@ export class PlansService {
     date: string,
     uid: string,
   ): Promise<void> {
-    await this.store.deleteOverride(userId, date, uid);
+    await this.overrides.remove(userId, date, uid);
   }
 
   /** The effective recurring schedule version for a date, or null. */
@@ -203,7 +208,7 @@ export class PlansService {
     userId: string,
     date: string,
   ): Promise<ScheduleVersion | null> {
-    const versions = await this.store.getSchedules(userId);
+    const versions = await this.schedules.listByUser(userId);
     return resolveSchedule(versions, date);
   }
 
@@ -221,7 +226,7 @@ export class PlansService {
       source: req.source,
       createdAt: new Date().toISOString(),
     };
-    await this.store.appendSchedule(userId, version);
+    await this.schedules.append(userId, version);
     return version;
   }
 
@@ -231,12 +236,12 @@ export class PlansService {
    * then generates a single fresh base. Past days are untouched.
    */
   async recreate(userId: string): Promise<ScheduleVersion> {
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile to build from');
-    await this.store.clearSchedules(userId);
-    await this.store.clearOverridesFrom(userId, today());
+    await this.schedules.clearByUser(userId);
+    await this.overrides.clearFrom(userId, today());
     const base = this.baseVersion(profile);
-    await this.store.appendSchedule(userId, base);
+    await this.schedules.append(userId, base);
     return base;
   }
 }

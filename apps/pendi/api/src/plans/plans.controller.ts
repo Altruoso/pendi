@@ -21,7 +21,7 @@ import {
 } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { scheduleToICS, dayToICS } from './ics';
-import { StoreService } from '../store/store.service';
+import { OverrideRepository } from './plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PlansService, today, addDays } from './plans.service';
 
@@ -31,7 +31,7 @@ export class PlansController {
   constructor(
     private readonly plans: PlansService,
     private readonly weather: WeatherService,
-    private readonly store: StoreService,
+    private readonly overrides: OverrideRepository,
   ) {}
 
   /** Resolve + expand a single day (schedule + overrides → energy curve), then refine copy. */
@@ -119,7 +119,7 @@ export class PlansController {
   ): Promise<string> {
     const resolved = await this.plans.getSchedule(userId, today());
     if (!resolved) throw new NotFoundException('No schedule yet');
-    const overrides = await this.store.getOverridesRange(
+    const overrides = await this.overrides.byRange(
       userId,
       addDays(today(), -30),
       addDays(today(), 90),

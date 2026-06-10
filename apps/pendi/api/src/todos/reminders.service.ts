@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { StoreService } from '../store/store.service';
+import { ReminderRepository } from './todos.repository';
+import { UserRepository } from '../auth/user.repository';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 
 /**
@@ -14,7 +15,8 @@ export class RemindersService {
   private running = false;
 
   constructor(
-    private readonly store: StoreService,
+    private readonly reminders: ReminderRepository,
+    private readonly users: UserRepository,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
   ) {}
 
@@ -23,11 +25,11 @@ export class RemindersService {
     if (this.running) return;
     this.running = true;
     try {
-      const due = await this.store.getDueReminders(new Date().toISOString());
+      const due = await this.reminders.dueAcrossUsers(new Date().toISOString());
       for (const { userId, reminder } of due) {
-        await this.store.updateReminderStatus(userId, reminder.id, 'sent');
+        await this.reminders.setStatus(userId, reminder.id, 'sent');
         if (reminder.email && this.mail) {
-          const to = await this.store.getUserEmail(userId);
+          const to = await this.users.emailById(userId);
           if (to) {
             await this.mail
               .send({

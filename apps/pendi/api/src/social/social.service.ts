@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { parseClock } from '@pendi/engine';
 import type {
   FriendEdge,
@@ -12,8 +11,14 @@ import type {
   MutualFreeWindow,
   ProposeMeetupRequest,
 } from '@pendi/types';
-import type { FriendshipRow, MeetupRow } from '../store/store.interface';
-import { StoreService } from '../store/store.service';
+import {
+  FriendshipRepository,
+  MeetupRepository,
+  type FriendshipRow,
+  type MeetupRow,
+} from './social.repository';
+import { UserRepository } from '../auth/user.repository';
+import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 
 const clock = (min: number): string =>
@@ -31,7 +36,10 @@ const clock = (min: number): string =>
 @Injectable()
 export class SocialService {
   constructor(
-    private readonly store: StoreService,
+    private readonly friendships: FriendshipRepository,
+    private readonly meetupsRepo: MeetupRepository,
+    private readonly users: UserRepository,
+    private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
   ) {}
 
@@ -47,19 +55,19 @@ export class SocialService {
 
   /** Send (or auto-accept a reciprocal) friend request by email. */
   async request(userId: string, email: string): Promise<{ ok: true }> {
-    const target = await this.store.findUserByEmail(email);
+    const target = await this.users.findByEmail(email);
     // Non-revealing: same response whether or not the account exists.
     if (!target || target.id === userId) return { ok: true };
-    const existing = await this.store.getFriendship(userId, target.id);
+    const existing = await this.friendships.between(userId, target.id);
     if (existing?.status === 'accepted') return { ok: true };
     if (existing?.status === 'pending') {
       if (existing.requester === target.id) {
         // They already asked us — that's mutual intent; accept.
-        await this.store.saveFriendship({ ...existing, status: 'accepted' });
+        await this.friendships.save({ ...existing, status: 'accepted' });
       }
       return { ok: true };
     }
-    await this.store.saveFriendship({
+    await this.friendships.save({
       requester: userId,
       addressee: target.id,
       status: 'pending',
@@ -71,11 +79,11 @@ export class SocialService {
   }
 
   async friends(userId: string): Promise<FriendEdge[]> {
-    const rows = await this.store.listFriendships(userId);
+    const rows = await this.friendships.listFor(userId);
     const edges: FriendEdge[] = [];
     for (const row of rows) {
       const otherId = this.otherOf(row, userId);
-      const user = await this.store.getUserPublic(otherId);
+      const user = await this.users.publicById(otherId);
       if (!user) continue;
       edges.push({
         user,
@@ -94,17 +102,17 @@ export class SocialService {
   }
 
   async accept(userId: string, otherId: string): Promise<void> {
-    const row = await this.store.getFriendship(userId, otherId);
+    const row = await this.friendships.between(userId, otherId);
     if (!row || row.status !== 'pending' || row.addressee !== userId) {
       throw new NotFoundException('No pending request from them');
     }
-    await this.store.saveFriendship({ ...row, status: 'accepted' });
+    await this.friendships.save({ ...row, status: 'accepted' });
   }
 
   async remove(userId: string, otherId: string): Promise<void> {
-    const row = await this.store.getFriendship(userId, otherId);
+    const row = await this.friendships.between(userId, otherId);
     if (!row) return;
-    await this.store.deleteFriendship(userId, otherId);
+    await this.friendships.remove(userId, otherId);
   }
 
   async setSharing(
@@ -112,13 +120,13 @@ export class SocialService {
     otherId: string,
     share: boolean,
   ): Promise<void> {
-    const row = await this.store.getFriendship(userId, otherId);
+    const row = await this.friendships.between(userId, otherId);
     if (!row) throw new NotFoundException('Not friends');
     const patch =
       row.requester === userId
         ? { shareByRequester: share }
         : { shareByAddressee: share };
-    await this.store.saveFriendship({ ...row, ...patch });
+    await this.friendships.save({ ...row, ...patch });
   }
 
   /** Free intervals (minutes, waking window) for a user's day — busy = every block. */
@@ -126,7 +134,7 @@ export class SocialService {
     userId: string,
     date: string,
   ): Promise<[number, number][] | null> {
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (!profile) return null;
     const plan = await this.plans.generateForDate(userId, date, { profile });
     const wake = parseClock(profile.wake);
@@ -157,7 +165,7 @@ export class SocialService {
     otherId: string,
     days = 7,
   ): Promise<MutualFreeWindow[]> {
-    const row = await this.store.getFriendship(userId, otherId);
+    const row = await this.friendships.between(userId, otherId);
     if (!row || row.status !== 'accepted') {
       throw new NotFoundException('Not friends');
     }
@@ -192,7 +200,7 @@ export class SocialService {
 
   private async toWire(row: MeetupRow, userId: string): Promise<Meetup | null> {
     const otherId = row.proposer === userId ? row.invitee : row.proposer;
-    const user = await this.store.getUserPublic(otherId);
+    const user = await this.users.publicById(otherId);
     if (!user) return null;
     return {
       id: row.id,
@@ -208,12 +216,11 @@ export class SocialService {
   }
 
   async propose(userId: string, req: ProposeMeetupRequest): Promise<Meetup> {
-    const row = await this.store.getFriendship(userId, req.friendUserId);
+    const row = await this.friendships.between(userId, req.friendUserId);
     if (!row || row.status !== 'accepted') {
       throw new BadRequestException('You can only plan with accepted friends');
     }
-    const meetup: MeetupRow = {
-      id: randomUUID(),
+    const meetup = await this.meetupsRepo.createRow({
       proposer: userId,
       invitee: req.friendUserId,
       date: req.date,
@@ -222,15 +229,14 @@ export class SocialService {
       title: req.title,
       status: 'pending',
       createdAt: new Date().toISOString(),
-    };
-    await this.store.saveMeetup(meetup);
+    });
     const wire = await this.toWire(meetup, userId);
     if (!wire) throw new NotFoundException('Friend account missing');
     return wire;
   }
 
   async meetups(userId: string): Promise<Meetup[]> {
-    const rows = await this.store.listMeetups(userId);
+    const rows = await this.meetupsRepo.listFor(userId);
     const out: Meetup[] = [];
     for (const row of rows) {
       const wire = await this.toWire(row, userId);
@@ -245,17 +251,17 @@ export class SocialService {
     meetupId: string,
     accept: boolean,
   ): Promise<Meetup> {
-    const row = await this.store.getMeetup(meetupId);
+    const row = await this.meetupsRepo.byId(meetupId);
     if (!row || row.invitee !== userId || row.status !== 'pending') {
       throw new NotFoundException('No such pending invite');
     }
     const status = accept ? 'accepted' : 'declined';
-    await this.store.saveMeetup({ ...row, status });
+    await this.meetupsRepo.setStatus(meetupId, status);
     if (accept) {
       const uid = `meetup-${row.id.slice(0, 8)}`;
       for (const memberId of [row.proposer, row.invitee]) {
         const other = memberId === row.proposer ? row.invitee : row.proposer;
-        const friend = await this.store.getUserPublic(other);
+        const friend = await this.users.publicById(other);
         await this.plans.applyOverride(memberId, {
           date: row.date,
           uid,

@@ -12,7 +12,9 @@ import type {
   Goal,
   TimeWindow,
 } from '@pendi/types';
-import { StoreService } from '../store/store.service';
+import { ProfileRepository } from '../profile/profile.repository';
+import { ScheduleRepository } from '../plans/plans.repository';
+import { ExamPlanRepository, ReminderRepository } from './todos.repository';
 import { PlansService } from '../plans/plans.service';
 
 /** Map a sitting slot's start to the engine's window vocabulary. */
@@ -45,7 +47,10 @@ function nextWindowStart(months: number[]): string | null {
 @Injectable()
 export class ExamsService {
   constructor(
-    private readonly store: StoreService,
+    private readonly profiles: ProfileRepository,
+    private readonly schedules: ScheduleRepository,
+    private readonly examPlans: ExamPlanRepository,
+    private readonly reminders: ReminderRepository,
     private readonly plans: PlansService,
   ) {}
 
@@ -58,7 +63,7 @@ export class ExamsService {
   async create(userId: string, req: CreateExamPlanRequest): Promise<ExamPlan> {
     const preset = this.preset(req.examId);
     const exam = preset.exam!;
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
 
     // 1. The practice goal, pinned (tentatively) to the first typical slot.
@@ -72,15 +77,15 @@ export class ExamsService {
       commuteMin: 0,
     };
     if (!profile.goals.some((g) => g.label === goal.label)) {
-      await this.store.saveProfile(userId, {
+      await this.profiles.save(userId, {
         ...profile,
         goals: [...profile.goals, goal],
       });
       // New base schedule from today picks the goal up (same priority, newer
       // validFrom wins resolution); upcoming day edits stay intact.
-      const updated = await this.store.getProfile(userId);
+      const updated = await this.profiles.get(userId);
       if (updated) {
-        await this.store.appendSchedule(userId, this.plans.baseVersion(updated));
+        await this.schedules.append(userId, this.plans.baseVersion(updated));
       }
     }
 
@@ -93,7 +98,7 @@ export class ExamsService {
       examDate: req.examDate,
       createdAt: new Date().toISOString(),
     };
-    await this.store.saveExamPlan(userId, plan);
+    await this.examPlans.save(userId, plan);
 
     // 3. The confirm-your-slot reminder, ahead of the (typical or known) window.
     const anchor = req.examDate ?? nextWindowStart(exam.typicalMonths);
@@ -102,7 +107,7 @@ export class ExamsService {
         Date.parse(`${anchor}T09:00:00Z`) -
           exam.confirmLeadWeeks * 7 * 86400000,
       );
-      await this.store.createReminder(userId, {
+      await this.reminders.createFor(userId, {
         message: `${preset.label.replace(/ prep$/i, '')}: admit cards should be out — confirm your slot & venue so practice can lock onto the real sitting time.`,
         dueAt: (due.getTime() > Date.now()
           ? due
@@ -122,7 +127,7 @@ export class ExamsService {
     planId: string,
     req: ConfirmExamPlanRequest,
   ): Promise<ExamPlan> {
-    const plans = await this.store.getExamPlans(userId);
+    const plans = await this.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);
     if (!plan) throw new NotFoundException('No such exam plan');
     const preset = this.preset(plan.examId);
@@ -131,17 +136,17 @@ export class ExamsService {
       preset.exam!.slots[0];
 
     // Re-pin practice to the confirmed sitting time.
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (profile && slot) {
       const goals = profile.goals.map((g) =>
         g.label === preset.label
           ? { ...g, preferredWindow: windowOf(slot.start) }
           : g,
       );
-      await this.store.saveProfile(userId, { ...profile, goals });
-      const updated = await this.store.getProfile(userId);
+      await this.profiles.save(userId, { ...profile, goals });
+      const updated = await this.profiles.get(userId);
       if (updated) {
-        await this.store.appendSchedule(userId, this.plans.baseVersion(updated));
+        await this.schedules.append(userId, this.plans.baseVersion(updated));
       }
     }
 
@@ -151,14 +156,14 @@ export class ExamsService {
       slot: slot ?? undefined,
       examDate: req.examDate,
     };
-    await this.store.saveExamPlan(userId, confirmed);
+    await this.examPlans.save(userId, confirmed);
 
     // A gentle eve-of-exam note.
     const dayBefore = new Date(
       Date.parse(`${req.examDate}T13:00:00Z`) - 86400000,
     );
     if (dayBefore.getTime() > Date.now()) {
-      await this.store.createReminder(userId, {
+      await this.reminders.createFor(userId, {
         message: `${preset.label.replace(/ prep$/i, '')} is tomorrow${slot ? ` (${slot.label}, ${slot.start})` : ''}. Pack tonight, sleep well — trust the training.`,
         dueAt: dayBefore.toISOString(),
         email: true,

@@ -24,7 +24,12 @@ import {
   type Todo,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { StoreService } from '../store/store.service';
+import {
+  ExamPlanRepository,
+  FocusSessionRepository,
+  ReminderRepository,
+  TodoRepository,
+} from './todos.repository';
 import { ExamsService } from './exams.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -33,7 +38,10 @@ const today = () => new Date().toISOString().slice(0, 10);
 @UseGuards(AuthGuard)
 export class TodosController {
   constructor(
-    private readonly store: StoreService,
+    private readonly todosRepo: TodoRepository,
+    private readonly remindersRepo: ReminderRepository,
+    private readonly focus: FocusSessionRepository,
+    private readonly examPlansRepo: ExamPlanRepository,
     private readonly exams: ExamsService,
   ) {}
 
@@ -41,7 +49,7 @@ export class TodosController {
 
   @Get('todos')
   async todos(@CurrentUserId() userId: string): Promise<Todo[]> {
-    const list = await this.store.getTodos(userId);
+    const list = await this.todosRepo.listByUser(userId);
     // Open first; then nearest deadline; done items sink, newest first.
     return list.sort((a, b) => {
       if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
@@ -60,13 +68,13 @@ export class TodosController {
     const parsed = CreateTodoRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const { emailReminder, ...fields } = parsed.data;
-    const todo = await this.store.createTodo(userId, {
+    const todo = await this.todosRepo.createFor(userId, {
       ...fields,
       status: 'open',
       createdAt: new Date().toISOString(),
     });
     if (fields.remindAt) {
-      await this.store.createReminder(userId, {
+      await this.remindersRepo.createFor(userId, {
         message: fields.deadline
           ? `${fields.title} — due ${fields.deadline}.`
           : fields.title,
@@ -95,7 +103,7 @@ export class TodosController {
       patch.completedAt =
         status === 'done' ? new Date().toISOString() : undefined;
     }
-    const updated = await this.store.updateTodo(userId, id, patch);
+    const updated = await this.todosRepo.patch(userId, id, patch);
     if (!updated) throw new NotFoundException('No such todo');
     return updated;
   }
@@ -105,7 +113,7 @@ export class TodosController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    await this.store.deleteTodo(userId, id);
+    await this.todosRepo.remove(userId, id);
     return { ok: true };
   }
 
@@ -113,7 +121,7 @@ export class TodosController {
 
   @Get('reminders')
   async reminders(@CurrentUserId() userId: string): Promise<Reminder[]> {
-    const all = await this.store.getReminders(userId);
+    const all = await this.remindersRepo.listByUser(userId);
     // The bell shows delivered-but-unacknowledged + upcoming; dismissed hide.
     return all.filter((r) => r.status !== 'dismissed');
   }
@@ -125,7 +133,7 @@ export class TodosController {
   ): Promise<Reminder> {
     const parsed = CreateReminderRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.store.createReminder(userId, {
+    return this.remindersRepo.createFor(userId, {
       ...parsed.data,
       status: 'pending',
       createdAt: new Date().toISOString(),
@@ -137,7 +145,7 @@ export class TodosController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    await this.store.updateReminderStatus(userId, id, 'dismissed');
+    await this.remindersRepo.setStatus(userId, id, 'dismissed');
     return { ok: true };
   }
 
@@ -150,7 +158,7 @@ export class TodosController {
   ): Promise<FocusSession> {
     const parsed = RecordFocusRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.store.recordFocusSession(userId, parsed.data);
+    return this.focus.record(userId, parsed.data);
   }
 
   @Get('focus')
@@ -159,14 +167,14 @@ export class TodosController {
     @Query('date') date?: string,
   ): Promise<FocusSession[]> {
     const d = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today();
-    return this.store.getFocusSessions(userId, d);
+    return this.focus.forDay(userId, d);
   }
 
   // ── Exam plans ───────────────────────────────────────────────────────────
 
   @Get('exams/plans')
   examPlans(@CurrentUserId() userId: string): Promise<ExamPlan[]> {
-    return this.store.getExamPlans(userId);
+    return this.examPlansRepo.listByUser(userId);
   }
 
   @Post('exams/plans')

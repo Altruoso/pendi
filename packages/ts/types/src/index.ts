@@ -812,7 +812,22 @@ export const FeedItem = z.object({
   summary: z.string().default(""),
   content: z.string().optional(),
   imageUrl: z.string().optional(),
+  /** Direct media enclosure (podcast audio / video file), when present. */
+  videoUrl: z.string().optional(),
+  videoType: z.string().optional(),
   publishedAt: z.iso.datetime().optional(),
   read: z.boolean().default(false),
 });
 export type FeedItem = z.infer<typeof FeedItem>;
+
+/** One proxied feed fetch: meta + sanitized items. State lives client-side. */
+export const FetchedFeed = z.object({
+  feed: z.object({
+    url: z.string(),
+    title: z.string(),
+    siteUrl: z.string().optional(),
+    imageUrl: z.string().optional(),
+  }),
+  items: z.array(FeedItem).default([]),
+});
+export type FetchedFeed = z.infer<typeof FetchedFeed>;

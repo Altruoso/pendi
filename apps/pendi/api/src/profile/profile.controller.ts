@@ -19,7 +19,8 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { OnboardingProfile, type ScheduleVersion } from '@pendi/types';
 import { buildBaseSchedule } from '@pendi/engine';
-import { StoreService } from '../store/store.service';
+import { AvatarRepository, ProfileRepository } from './profile.repository';
+import { ScheduleRepository } from '../plans/plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 
 /** Avatars: small, common web image types only. */
@@ -54,11 +55,15 @@ function readRawBody(req: Request, maxBytes: number): Promise<Buffer> {
 @Controller('profile')
 @UseGuards(AuthGuard)
 export class ProfileController {
-  constructor(private readonly store: StoreService) {}
+  constructor(
+    private readonly profiles: ProfileRepository,
+    private readonly avatars: AvatarRepository,
+    private readonly schedules: ScheduleRepository,
+  ) {}
 
   @Get()
   async get(@CurrentUserId() userId: string): Promise<OnboardingProfile> {
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile for this account');
     return profile;
   }
@@ -70,7 +75,7 @@ export class ProfileController {
   ): Promise<OnboardingProfile> {
     const parsed = OnboardingProfile.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const profile = await this.store.saveProfile(userId, parsed.data);
+    const profile = await this.profiles.save(userId, parsed.data);
 
     // Append a fresh base schedule version effective from today (append-only —
     // past schedules stay immutable). docs/SCHEDULING.md.
@@ -83,7 +88,7 @@ export class ProfileController {
       source: 'profile',
       createdAt: new Date().toISOString(),
     };
-    await this.store.appendSchedule(userId, version);
+    await this.schedules.append(userId, version);
     return profile;
   }
 
@@ -96,7 +101,7 @@ export class ProfileController {
     @Req() req: Request,
     @CurrentUserId() userId: string,
   ): Promise<void> {
-    if (!this.store.avatarsEnabled) {
+    if (!this.avatars.enabled) {
       throw new ServiceUnavailableException(
         'Avatar storage is not enabled on this server',
       );
@@ -109,7 +114,7 @@ export class ProfileController {
     }
     const bytes = await readRawBody(req, MAX_AVATAR_BYTES);
     if (!bytes.length) throw new BadRequestException('Empty image');
-    await this.store.putAvatar(userId, bytes, mime);
+    await this.avatars.put(userId, bytes, mime);
   }
 
   /** Stream the account avatar bytes (or 404 when none is set). */
@@ -118,7 +123,7 @@ export class ProfileController {
     @CurrentUserId() userId: string,
     @Res() res: Response,
   ): Promise<void> {
-    const avatar = await this.store.getAvatar(userId);
+    const avatar = await this.avatars.get(userId);
     if (!avatar) throw new NotFoundException('No avatar set');
     res.setHeader('Content-Type', avatar.mime);
     res.setHeader('Cache-Control', 'private, no-cache');
@@ -129,6 +134,6 @@ export class ProfileController {
   @Delete('avatar')
   @HttpCode(204)
   async deleteAvatar(@CurrentUserId() userId: string): Promise<void> {
-    await this.store.deleteAvatar(userId);
+    await this.avatars.remove(userId);
   }
 }

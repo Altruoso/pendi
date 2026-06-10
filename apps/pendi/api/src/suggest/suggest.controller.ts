@@ -15,7 +15,7 @@ import {
   type SuggestResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { StoreService } from '../store/store.service';
+import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService } from '../plans/plans.service';
 import { SuggestService } from './suggest.service';
 
@@ -27,7 +27,7 @@ const EnrichRequest = z.object({ label: z.string().min(1).max(120) });
 export class SuggestController {
   constructor(
     private readonly suggest: SuggestService,
-    private readonly store: StoreService,
+    private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
   ) {}
 
@@ -51,7 +51,7 @@ export class SuggestController {
   ): Promise<SuggestResponse> {
     const parsed = SuggestRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const profile = await this.store.getProfile(userId);
+    const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
     return this.suggest.suggest(parsed.data.kind, profile);
   }

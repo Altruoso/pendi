@@ -13,7 +13,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import type { ChatCapabilities, ChatMessage } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { StoreService } from '../store/store.service';
+import { ChatMessageRepository } from './chat.repository';
 import { ChatService } from './chat.service';
 
 const ChatRequest = z.object({
@@ -33,7 +33,7 @@ const ChatRequest = z.object({
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
-    private readonly store: StoreService,
+    private readonly chatMessages: ChatMessageRepository,
   ) {}
 
   /** One conversational turn, streamed as SSE (text / tool_* / plan_updated / done). */
@@ -63,12 +63,12 @@ export class ChatController {
 
   @Get('history')
   history(@CurrentUserId() userId: string): Promise<ChatMessage[]> {
-    return this.store.getChatHistory(userId, 50);
+    return this.chatMessages.history(userId, 50);
   }
 
   @Delete()
   async clear(@CurrentUserId() userId: string): Promise<{ ok: true }> {
-    await this.store.clearChat(userId);
+    await this.chatMessages.clear(userId);
     return { ok: true };
   }
 
