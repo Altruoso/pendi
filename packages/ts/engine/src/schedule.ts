@@ -3,7 +3,8 @@
  * (docs/SCHEDULING.md). A user has a standing **schedule** of recurring blocks
  * (each with an RRULE saying which days it recurs); a given day is *computed* by
  * resolving the effective schedule version, expanding the blocks that occur on
- * that date, and applying that day's overrides. Pure; no I/O, no calendar deps.
+ * that date, applying that day's overrides, and resolving per-day conflicts
+ * (resolve-day.ts). Pure; no I/O, no calendar deps.
  */
 import type {
   OnboardingProfile,
@@ -13,11 +14,11 @@ import type {
   RecurringBlock,
   ScheduleVersion,
   DayOverride,
+  DayBalance,
+  MediaRelease,
   Weekday,
   Goal,
   TimeWindow,
-  EnergyLevel,
-  EnergyPoint,
 } from "@pendi/types";
 import {
   parseClock,
@@ -30,10 +31,23 @@ import {
 import { requirementFor, defaultDelta } from "./activities.js";
 import { buildIntro } from "./recommender.js";
 import { GOAL_CONFIG } from "./goal-config.js";
+import { resolveDayConflicts } from "./resolve-day.js";
+import { applyAmenitySubstitutions } from "./substitutions.js";
+import {
+  bandFor,
+  clock,
+  isFree,
+  isoAt,
+  minutesOfISO,
+  type Interval,
+} from "./time.js";
 
 const ORDER: Weekday[] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 // new Date().getUTCDay(): 0=Sun … 6=Sat
 const BY_UTC_DAY: Weekday[] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** Transition breathing room between scheduled goal blocks (minutes). */
+const GAP = 10;
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -71,14 +85,6 @@ const rruleFor = (days: Weekday[]): string =>
     ? "FREQ=DAILY"
     : `FREQ=WEEKLY;BYDAY=${days.join(",")}`;
 
-const clock = (min: number): string => {
-  const m = ((Math.round(min) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-};
-const isoAt = (date: string, min: number): string =>
-  `${date}T${clock(min)}:00Z`;
-const bandFor = (v: number): EnergyLevel =>
-  v >= 0.66 ? "high" : v >= 0.4 ? "medium" : "low";
 const slug = (s: string): string =>
   s
     .toLowerCase()
@@ -111,15 +117,16 @@ function goalBlock(
   };
 }
 
-type Interval = [number, number];
-const isFree = (ivs: Interval[], s: number, e: number): boolean =>
-  !ivs.some(([a, b]) => s < b && a < e);
-
 /**
- * Build the base recurring schedule: fixed anchors (commitments, gentle start,
- * lunch, wind-down) first, then place each goal into the best free slot across
- * its days — energy- and preference-aware, never overlapping (docs/ENERGY_MODEL §6).
- * Overflow is honest: a goal that fits no slot is left out (see `unplacedGoals`).
+ * Build the base recurring schedule: fixed anchors first (commitments, a
+ * sleep-inertia buffer + gentle start, three meals, wind-down), then place each
+ * goal into the best free slot across its days — energy- and preference-aware,
+ * never overlapping, with a 10-min transition gap (docs/ENERGY_MODEL §6).
+ * Overflow is honest: a goal that fits no slot is left out (`unplacedGoals`).
+ *
+ * Anchors here are *weekly ideals*; days where a commitment collides with one
+ * are repaired per-day by `resolveDayConflicts` (e.g. a 21:00–23:00 class
+ * pushes that day's wind-down to 23:00).
  */
 export function buildBaseSchedule(
   profile: OnboardingProfile,
@@ -145,8 +152,12 @@ export function buildBaseSchedule(
     for (const d of days.length ? days : ORDER) busy[d].push([s, e]);
   };
 
-  // Gentle start (daily).
+  // Sleep inertia: the first ~30 min after waking is grogginess, not free time
+  // (Tassi & Muzet 2000; Trotti 2017) — nothing gets scheduled into it.
   const gentleS = wake + 30;
+  markBusy(ORDER, wake, gentleS);
+
+  // Gentle start (daily).
   blocks.push({
     uid: "gentle-start",
     title: "Gentle start",
@@ -161,6 +172,24 @@ export function buildBaseSchedule(
       "Ease in with some light movement — it wakes the brain and lifts the whole morning.",
   });
   markBusy(ORDER, gentleS, gentleS + 30);
+
+  // Breakfast (daily) — eating within ~2 h of waking supports circadian
+  // alignment (St-Onge et al. 2017, AHA statement).
+  const breakfastS = wake + 60;
+  blocks.push({
+    uid: "breakfast",
+    title: "Breakfast",
+    kind: "meal",
+    activityType: "meal",
+    rrule: "FREQ=DAILY",
+    startLocal: clock(breakfastS),
+    durationMin: 30,
+    energyRequirement: requirementFor("meal"),
+    value: 0.4,
+    recommendation:
+      "A real breakfast within a couple of hours of waking — it sets the day's metabolic clock.",
+  });
+  markBusy(ORDER, breakfastS, breakfastS + 30);
 
   // Lunch (daily, midday).
   const lunchMin = Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30));
@@ -178,6 +207,27 @@ export function buildBaseSchedule(
       "A proper lunch, away from screens — it pays off this afternoon.",
   });
   markBusy(ORDER, lunchMin, lunchMin + 45);
+
+  // Dinner (daily) — finishing ≥2–3 h before bed protects sleep and metabolic
+  // health (St-Onge 2017; Gu et al. 2020 on late dinners).
+  const dinnerS = Math.min(
+    Math.max(lunchMin + 45 + 120, sleep - 180),
+    sleep - 105,
+  );
+  blocks.push({
+    uid: "dinner",
+    title: "Dinner",
+    kind: "meal",
+    activityType: "meal",
+    rrule: "FREQ=DAILY",
+    startLocal: clock(dinnerS),
+    durationMin: 45,
+    energyRequirement: requirementFor("meal"),
+    value: 0.4,
+    recommendation:
+      "Dinner with daylight between it and bed — your sleep will thank you.",
+  });
+  markBusy(ORDER, dinnerS, dinnerS + 45);
 
   // Commitments (work / school / class …) — split around lunch when they span it.
   profile.commitments.forEach((c, i) => {
@@ -215,7 +265,8 @@ export function buildBaseSchedule(
     markBusy(c.days, cs - commute, ce + commute);
   });
 
-  // Wind down (daily).
+  // Wind down (daily) — a consistent pre-sleep routine is one of the
+  // best-evidenced sleep-hygiene levers (Irish et al. 2015).
   const wdS = sleep - 60;
   blocks.push({
     uid: "wind-down",
@@ -257,6 +308,15 @@ export function buildBaseSchedule(
     }
   };
 
+  // The end of the longest obligation (≥6 h) — leisure prefers landing after it
+  // on working days (don't spend scarce pre-work minutes on optional fun).
+  const longDayEnd = profile.commitments.reduce((acc, c) => {
+    const cs = parseClock(c.start);
+    let ce = parseClock(c.end);
+    if (ce <= cs) ce += 1440;
+    return ce - cs >= 360 && c.days.length ? Math.max(acc, ce) : acc;
+  }, 0);
+
   // Place goals most-constrained first (specific window, higher demand, longer).
   const sorted = [...profile.goals].sort((a, b) => {
     const aw = effectiveWindow(a) !== "anytime" ? 1 : 0;
@@ -275,22 +335,26 @@ export function buildBaseSchedule(
       : spreadDays(goal.cadencePerWeek);
     const dur = goal.durationMin;
     const commute = goal.commuteMin ?? 0;
+    const pad = commute + GAP;
     const latest = sleep - cfg.avoidBeforeSleepMin;
-    const [wb0, wb1] = windowBand(effectiveWindow(goal));
+    const win = effectiveWindow(goal);
+    const [wb0, wb1] = windowBand(win);
+    const leisureish =
+      cfg.activityType === "leisure" || cfg.activityType === "rest";
     let best: { s: number; days: Weekday[]; score: number } | null = null;
-    // The slot must leave room for the commute on both sides (travel there & back).
+    // The slot must leave room for commute + a transition gap on both sides.
     for (
       let s = wake + commute;
       s + dur + commute <= Math.min(dayEnd, latest);
       s += 15
     ) {
       const e = s + dur;
-      const freeDays = wantDays.filter((d) =>
-        isFree(busy[d], s - commute, e + commute),
-      );
+      const freeDays = wantDays.filter((d) => isFree(busy[d], s - pad, e + pad));
       if (!freeDays.length) continue;
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
+      // Demand-matching: high-demand goals want high-energy slots, restful ones
+      // want the valleys, flexible ones sit near the middle.
       const energyScore =
         cfg.energyBias === "high"
           ? en
@@ -298,8 +362,38 @@ export function buildBaseSchedule(
             ? 1 - en
             : 1 - Math.abs(en - 0.5);
       const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
-      const earliness = (sleep - s) / (L * 100); // gentle tiebreak: earlier wins
-      const score = inWindow * 3 + energyScore + earliness;
+      // Within a chosen window, prefer its center (replaces the old
+      // earliest-wins tiebreak that crammed goals into the early morning).
+      const centerCloseness =
+        win === "anytime" || wb1 <= wb0
+          ? 0
+          : 0.5 *
+            Math.max(0, 1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2));
+      // Prefer slots that abut existing blocks — fewer awkward slivers of time.
+      const dayBusy = busy[freeDays[0]];
+      const adjacency = dayBusy.some(
+        ([a, b]) => Math.abs(s - pad - b) <= 5 || Math.abs(a - (e + pad)) <= 5,
+      )
+        ? 0.25
+        : 0;
+      // On long-obligation days, optional leisure belongs after the workday —
+      // don't spend the scarce pre-work morning on it.
+      const eveningBonus =
+        leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
+      // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
+      const dipPenalty =
+        cfg.energyBias === "high" &&
+        mid >= lunchMin + 30 &&
+        mid <= lunchMin + 150
+          ? 0.35
+          : 0;
+      const score =
+        inWindow * 3 +
+        energyScore +
+        centerCloseness +
+        adjacency +
+        eveningBonus -
+        dipPenalty;
       if (
         !best ||
         freeDays.length > best.days.length ||
@@ -310,7 +404,7 @@ export function buildBaseSchedule(
     }
     if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
     blocks.push(goalBlock(goal, best.s, best.days));
-    markBusy(best.days, best.s - commute, best.s + dur + commute);
+    markBusy(best.days, best.s - pad, best.s + dur + pad);
   }
 
   return blocks;
@@ -372,10 +466,115 @@ function toPlanBlock(
   };
 }
 
+/** Options for per-day expansion. */
+export interface ExpandOptions {
+  /** Today's tracked-media releases — at most one gets a suggested watch slot. */
+  releases?: MediaRelease[];
+}
+
+/** Where the waking day went, from the day's final blocks. */
+function computeBalance(
+  profile: OnboardingProfile,
+  blocks: PlanBlock[],
+): DayBalance {
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const waking = sleep - wake;
+  const durOf = (b: PlanBlock) => {
+    const s = minutesOfISO(b.start);
+    const e = minutesOfISO(b.end);
+    return e >= s ? e - s : e + 1440 - s;
+  };
+  const obligatedMin = blocks
+    .filter((b) => b.kind === "work")
+    .reduce((n, b) => n + durOf(b), 0);
+  const personalMin = blocks
+    .filter((b) => b.kind !== "work")
+    .reduce((n, b) => n + durOf(b), 0);
+  return {
+    sleepMin: Math.max(0, 1440 - waking),
+    obligatedMin,
+    personalMin,
+    freeMin: Math.max(0, waking - obligatedMin - personalMin),
+  };
+}
+
+/** Place at most one suggested watch block for today's releases in free evening time. */
+function placeReleaseBlock(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  effectiveSleepMin: number,
+  releases?: MediaRelease[],
+): PlanBlock | null {
+  if (!releases?.length) return null;
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const L = sleep - wake;
+  const from = wake + Math.round(L * 0.55);
+  const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // leave wind-down rim
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const busy: Interval[] = blocks
+    .map((b) => {
+      const s = unfold(minutesOfISO(b.start));
+      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+      return [s, e] as Interval;
+    })
+    .sort((a, b) => a[0] - b[0]);
+
+  let slot: Interval | null = null;
+  let cursor = from;
+  for (const [s, e] of busy) {
+    if (e <= cursor) continue;
+    if (s - cursor >= 45) {
+      slot = [cursor, Math.min(s, until)];
+      break;
+    }
+    cursor = Math.max(cursor, e);
+    if (cursor >= until) break;
+  }
+  if (!slot && until - cursor >= 45) slot = [cursor, until];
+  if (!slot || slot[1] - slot[0] < 45) return null;
+
+  const dur = Math.min(60, slot[1] - slot[0]);
+  const first = releases[0];
+  const more = releases.length - 1;
+  const title =
+    more > 0 ? "Tonight's releases" : `${first.title} — ${first.label}`;
+  const names = releases
+    .slice(0, 3)
+    .map((r) => `${r.title} ${r.label}`)
+    .join(", ");
+  return {
+    id: `${date}-release`,
+    uid: `release-${slug(`${first.provider}-${first.externalId}-${first.label}`)}`,
+    recurring: false,
+    title,
+    start: isoAt(date, slot[0]),
+    end: isoAt(date, Math.min(slot[0] + dur, slot[0] < 1440 ? 1439 : slot[0] + dur)),
+    kind: "personal",
+    energy: bandFor(energyAt(curve, slot[0] % 1440)),
+    recommendation:
+      more > 0
+        ? `Fresh today: ${names}${releases.length > 3 ? "…" : ""} — pick one and enjoy it properly.`
+        : `"${first.title}" ${first.label} is out today — this slot fits it nicely.`,
+    activityType: "leisure",
+    category: "play",
+    interest: first.title,
+    energyRequirement: 0.25,
+    expectedEnergyDelta: defaultDelta("leisure"),
+    value: 0.55,
+  };
+}
+
 /**
  * Expand a schedule's recurring blocks for one date, apply that day's overrides,
- * and compute the predicted energy curve — yielding the same `GeneratedDayPlan`
- * shape clients already consume.
+ * resolve per-day conflicts (anchors yield to that day's fixed obligations),
+ * optionally suggest a watch slot for tracked releases, apply weather/amenity
+ * substitutions, and compute the predicted energy curve.
  */
 export function expandSchedule(
   schedule: RecurringBlock[],
@@ -383,6 +582,7 @@ export function expandSchedule(
   date: string,
   weather?: WeatherSummary,
   overrides: DayOverride[] = [],
+  opts: ExpandOptions = {},
 ): GeneratedDayPlan {
   const w = weatherMultiplier(weather);
   const baseline = baselineEnergy(profile, date).map((v) => clamp01(v * w));
@@ -448,9 +648,35 @@ export function expandSchedule(
     );
   }
 
+  // Blocks the user explicitly placed/resized today stay exactly where put.
+  const pinned = new Set(
+    [...modifyByUid.entries()]
+      .filter(([, o]) => o.patch?.startLocal != null || o.patch?.durationMin != null)
+      .map(([uid]) => uid),
+  );
+
+  // Per-day conflict resolution: anchors and goals yield to the day's fixed
+  // obligations (the 21:00–23:00 class pushes wind-down to 23:00, etc.).
+  const resolution = resolveDayConflicts(blocks, profile, date, baseline, pinned);
+  blocks = resolution.blocks;
+
+  // A fresh episode/chapter/patch gets one suggested slot in free evening time.
+  const releaseBlock = placeReleaseBlock(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.releases,
+  );
+  if (releaseBlock) blocks.push(releaseBlock);
+
+  // Bad weather reroutes movement through indoor-capable amenities.
+  blocks = applyAmenitySubstitutions(blocks, weather, profile.amenities);
+
   blocks = blocks.sort((a, b) => (a.start < b.start ? -1 : 1));
   const withActivity = applyActivityEffects(baseline, blocks);
-  const energyCurve: EnergyPoint[] = withActivity.map((value, i) => ({
+  const energyCurve = withActivity.map((value, i) => ({
     minutes: i * SAMPLE_STEP,
     value,
   }));
@@ -462,5 +688,7 @@ export function expandSchedule(
     targetEvents: blocks.length,
     energyCurve,
     blocks,
+    balance: computeBalance(profile, blocks),
+    conflictNotes: resolution.conflictNotes,
   };
 }

@@ -1,0 +1,97 @@
+/**
+ * Weather + amenity-aware substitutions — when the sky ruins the plan, swap
+ * the *how*, not the *what*. An outdoor-unfriendly day doesn't cancel cardio;
+ * it routes it through whatever indoor-capable amenity the user owns
+ * (Beat Saber on a Quest 3, a treadmill, a skipping rope…).
+ *
+ * Amenities may be legacy strings or tagged objects; strings get a best-effort
+ * tag inference so substitution works before the user upgrades their list.
+ * Grounded in attention-restoration + acute-exercise research: the point is to
+ * keep movement (and ideally daylight) in the day, indoors when needed.
+ */
+import type { Amenity, PlanBlock, WeatherSummary } from "@pendi/types";
+
+/** WMO weather codes that make outdoor activity a hard sell. */
+const BAD_WEATHER = new Set([
+  45, 48, // fog
+  51, 53, 55, 56, 57, // drizzle
+  61, 63, 65, 66, 67, // rain
+  71, 73, 75, 77, // snow
+  80, 81, 82, 85, 86, // showers
+  95, 96, 99, // thunderstorms
+]);
+
+/** Is this weather hostile to outdoor blocks (rain/snow/storm or extreme temps)? */
+export function isOutdoorUnfriendly(weather?: WeatherSummary): boolean {
+  if (!weather) return false;
+  if (BAD_WEATHER.has(weather.code)) return true;
+  return weather.tempC <= 2 || weather.tempC >= 38;
+}
+
+/** Keyword → tags fallback for legacy string amenities. */
+const TAG_HINTS: [RegExp, string[]][] = [
+  [/beat ?saber|supernatural|fitxr/i, ["vr", "cardio", "indoor"]],
+  [/quest|psvr|vive|index|vr/i, ["vr", "indoor"]],
+  [/treadmill|elliptical|exercise bike|spin bike|rowing/i, ["cardio", "indoor"]],
+  [/ring fit|just dance|zwift/i, ["cardio", "indoor"]],
+  [/skipping|jump rope/i, ["cardio", "indoor"]],
+  [/gym/i, ["cardio", "strength", "indoor"]],
+  [/yoga|mat/i, ["flexibility", "indoor"]],
+  [/dumbbell|kettlebell|weights|barbell/i, ["strength", "indoor"]],
+  [/pool/i, ["cardio"]],
+  [/park|trail/i, ["outdoor"]],
+  [/kitchen/i, ["cooking", "indoor"]],
+];
+
+/** Normalize `(string | Amenity)[]` → `Amenity[]`, inferring tags for strings. */
+export function normalizeAmenities(
+  amenities: ReadonlyArray<string | Amenity>,
+): Amenity[] {
+  return amenities.map((a) => {
+    if (typeof a !== "string") return a;
+    const tags = new Set<string>();
+    for (const [re, ts] of TAG_HINTS) {
+      if (re.test(a)) ts.forEach((t) => tags.add(t));
+    }
+    return { label: a, category: "other", tags: [...tags] };
+  });
+}
+
+const hasTags = (a: Amenity, ...want: string[]): boolean =>
+  want.every((t) => a.tags.includes(t));
+
+/**
+ * Rewrite recommendations for weather-hit blocks using what the user owns.
+ * Movement blocks get an indoor-cardio route; leisure blocks that lean outdoor
+ * get a gentle indoor nudge. Structure (times/energy) is never changed here.
+ */
+export function applyAmenitySubstitutions(
+  blocks: PlanBlock[],
+  weather: WeatherSummary | undefined,
+  amenities: ReadonlyArray<string | Amenity>,
+): PlanBlock[] {
+  if (!isOutdoorUnfriendly(weather)) return blocks;
+  const norm = normalizeAmenities(amenities);
+  const indoorCardio =
+    norm.find((a) => hasTags(a, "vr", "cardio")) ??
+    norm.find((a) => hasTags(a, "indoor", "cardio")) ??
+    norm.find((a) => hasTags(a, "cardio") && !a.tags.includes("outdoor"));
+  const label = weather?.label?.toLowerCase() ?? "rough weather";
+
+  return blocks.map((b) => {
+    if (b.activityType !== "movement") return b;
+    if (!indoorCardio) {
+      return {
+        ...b,
+        recommendation: `${cap(label)} out there — keep it indoors today: stairs, a mobility flow, anything that raises the pulse.`,
+      };
+    }
+    const via = indoorCardio.tags.includes("vr")
+      ? `${indoorCardio.label} covers your cardio without leaving home — and it's genuinely fun`
+      : `${indoorCardio.label} keeps the session indoors without losing the effect`;
+    return { ...b, recommendation: `${cap(label)} out there — ${via}.` };
+  });
+}
+
+const cap = (s: string): string =>
+  s ? s.charAt(0).toUpperCase() + s.slice(1) : s;

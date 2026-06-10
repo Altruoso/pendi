@@ -15,7 +15,11 @@ import {
   weatherMultiplier,
   SAMPLE_STEP,
 } from "./energy-model.js";
-import { buildBaseSchedule, expandSchedule } from "./schedule.js";
+import {
+  buildBaseSchedule,
+  expandSchedule,
+  type ExpandOptions,
+} from "./schedule.js";
 
 export * from "./energy-model.js";
 export * from "./activities.js";
@@ -23,6 +27,8 @@ export * from "./recommender.js";
 export * from "./day-structure.js";
 export * from "./schedule.js";
 export * from "./goal-config.js";
+export * from "./resolve-day.js";
+export * from "./substitutions.js";
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -39,8 +45,16 @@ export function generateDayPlan(
   profile: OnboardingProfile,
   date: string,
   weather?: WeatherSummary,
+  opts: ExpandOptions = {},
 ): GeneratedDayPlan {
-  return expandSchedule(buildBaseSchedule(profile), profile, date, weather);
+  return expandSchedule(
+    buildBaseSchedule(profile),
+    profile,
+    date,
+    weather,
+    [],
+    opts,
+  );
 }
 
 /**

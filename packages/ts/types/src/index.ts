@@ -284,6 +284,46 @@ export const WeatherSummary = z.object({
 });
 export type WeatherSummary = z.infer<typeof WeatherSummary>;
 
+/** Where the day's 24 hours go — sleep, obligations, planned personal time, free. */
+export const DayBalance = z.object({
+  sleepMin: z.number().int().min(0),
+  /** Commitments (work/school/class) — the obligated share. */
+  obligatedMin: z.number().int().min(0),
+  /** Planned personal time: goals, meals, rest, connection. */
+  personalMin: z.number().int().min(0),
+  /** Waking time left unplanned. */
+  freeMin: z.number().int().min(0),
+});
+export type DayBalance = z.infer<typeof DayBalance>;
+
+// ── Media releases (episodes/chapters/patches the user tracks) ───────────────
+
+export const MediaKind = z.enum([
+  "anime",
+  "manga",
+  "movie",
+  "tv",
+  "game",
+  "book",
+  "webtoon",
+  "fiction",
+]);
+export type MediaKind = z.infer<typeof MediaKind>;
+
+/** An upcoming/just-out release for tracked media — drives watch-time placement. */
+export const MediaRelease = z.object({
+  provider: z.string(),
+  externalId: z.string(),
+  kind: MediaKind,
+  title: z.string(),
+  /** "Ep 5", "Ch 112", "Season finale", "Patch 7.2"… */
+  label: z.string(),
+  releaseAt: z.iso.datetime(),
+  url: z.string().optional(),
+  imageUrl: z.string().optional(),
+});
+export type MediaRelease = z.infer<typeof MediaRelease>;
+
 /** A generated day: greeting, weather, the predicted energy curve, and blocks. */
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
@@ -293,6 +333,10 @@ export const GeneratedDayPlan = z.object({
   targetEvents: z.number().int().min(1).default(7),
   energyCurve: z.array(EnergyPoint).default([]),
   blocks: z.array(PlanBlock).default([]),
+  /** How the 24h split across sleep / obligations / planned personal / free. */
+  balance: DayBalance.optional(),
+  /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
+  conflictNotes: z.array(z.string()).default([]),
 });
 export type GeneratedDayPlan = z.infer<typeof GeneratedDayPlan>;
 

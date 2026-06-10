@@ -30,7 +30,8 @@ export interface GoalConfig {
 }
 
 export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
-  // Exercise — morning/afternoon best; vigorous late exercise harms sleep (§6).
+  // Exercise — morning/afternoon best; vigorous exercise ending within ~1 h of
+  // bed disrupts sleep (Stutz et al. 2019 meta-analysis), so keep a 90-min bar.
   exercise: {
     activityType: "movement",
     energyReq: 0.55,
@@ -52,16 +53,18 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     copy: (l) =>
       `Focused practice on ${l} — give it your sharper hours; it sticks with sleep after.`,
   },
-  // Create — insight comes at off-peak times, so energy-flexible (§6).
+  // Create — insight problems are solved BETTER at off-peak hours (the
+  // synchrony effect, Wieth & Zacks 2011), and creative work wants loose,
+  // unhurried time — so it defaults to the evening, never the pre-work scramble.
   create: {
     activityType: "leisure",
     energyReq: 0.45,
-    defaultWindow: "anytime",
+    defaultWindow: "evening",
     energyBias: "flex",
     avoidBeforeSleepMin: 0,
     kind: "personal",
     copy: (l) =>
-      `Make something — ${l}. Loose, low-pressure time suits it; ideas arrive sideways.`,
+      `Make something — ${l}. Off-peak hours are when ideas arrive sideways; let it be loose.`,
   },
   play: {
     activityType: "leisure",
