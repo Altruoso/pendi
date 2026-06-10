@@ -78,6 +78,8 @@
 	// ── Watchlist state ────────────────────────────────────────────────────────
 	let tracked = $state<TrackedMedia[]>([]);
 	let releases = $state<MediaRelease[]>([]);
+	/** Already-released drops from the last 30 days (filtered against watched). */
+	let pastReleases = $state<MediaRelease[]>([]);
 	let mediaQuery = $state('');
 	let mediaKind = $state<MediaKind>('anime');
 	let mediaResults = $state<MediaSearchResult[]>([]);
@@ -116,15 +118,57 @@
 		if (t) openDetail(t);
 	}
 
+	/** "Ep 10" / "Ch 112" → 10 / 112; null for unnumbered labels (movies…). */
+	const epNumOf = (label: string): number | null => {
+		const m = /(?:ep|episode|ch|chapter)\.?\s*#?(\d+)/i.exec(label);
+		return m ? Number(m[1]) : null;
+	};
+
+	const backlog = $derived(
+		pastReleases
+			.filter((r) => {
+				const t = tracked.find(
+					(x) => x.provider === r.provider && x.externalId === r.externalId
+				);
+				if (!t || t.completedAt) return false;
+				const n = epNumOf(r.label);
+				return n === null || !t.watchedEpisodes.includes(n);
+			})
+			// Oldest first — catch-up order.
+			.sort((a, b) => a.releaseAt.localeCompare(b.releaseAt))
+	);
+
+	/** Patch a tracked row and reflect it everywhere (list + open dialog). */
+	async function patchTracked(
+		id: string,
+		input: { watchedEpisodes?: number[]; completed?: boolean }
+	) {
+		const updated = await api.updateTrackedMedia(id, input);
+		tracked = tracked.map((t) => (t.id === id ? updated : t));
+		if (detail?.tracked.id === id) detail = { ...detail, tracked: updated };
+		if (updated.completedAt) completedOpen = true;
+		return updated;
+	}
+
+	/** One-tap "watched it" on a backlog row. */
+	async function markBacklogWatched(rel: MediaRelease) {
+		const t = tracked.find(
+			(x) => x.provider === rel.provider && x.externalId === rel.externalId
+		);
+		const n = epNumOf(rel.label);
+		if (!t || n === null) return;
+		try {
+			await patchTracked(t.id, { watchedEpisodes: [...t.watchedEpisodes, n] });
+		} catch {
+			toast.error("Couldn't mark that watched.");
+		}
+	}
+
 	async function patchProgress(input: { watchedEpisodes?: number[]; completed?: boolean }) {
 		if (!detail || progressBusy) return;
 		progressBusy = true;
-		const id = detail.tracked.id;
 		try {
-			const updated = await api.updateTrackedMedia(id, input);
-			tracked = tracked.map((t) => (t.id === id ? updated : t));
-			if (detail?.tracked.id === id) detail = { ...detail, tracked: updated };
-			if (updated.completedAt) completedOpen = true;
+			await patchTracked(detail.tracked.id, input);
 		} catch {
 			toast.error("Couldn't save your progress.");
 		} finally {
@@ -235,14 +279,15 @@
 
 	async function loadWatchlist() {
 		try {
-			// Window from LOCAL midnight — the server's default "today" is UTC,
-			// which kept yesterday's drops around for anyone east of Greenwich.
-			const dayStart = new Date();
-			dayStart.setHours(0, 0, 0, 0);
-			const horizon = new Date(dayStart.getTime() + 15 * 86400000);
-			[tracked, releases] = await Promise.all([
+			// "Coming up" is strictly future; anything already aired belongs to
+			// the backlog (last 30 days, minus what's been watched).
+			const now = new Date();
+			const horizon = new Date(now.getTime() + 15 * 86400000);
+			const lookback = new Date(now.getTime() - 30 * 86400000);
+			[tracked, releases, pastReleases] = await Promise.all([
 				api.getTrackedMedia(),
-				api.getReleases(dayStart.toISOString(), horizon.toISOString())
+				api.getReleases(now.toISOString(), horizon.toISOString()),
+				api.getReleases(lookback.toISOString(), now.toISOString())
 			]);
 		} catch {
 			/* watchlist is non-critical */
@@ -563,6 +608,9 @@
 		const tomorrow = new Date(now);
 		tomorrow.setDate(now.getDate() + 1);
 		if (sameDay(d, tomorrow)) return 'tomorrow';
+		const yesterday = new Date(now);
+		yesterday.setDate(now.getDate() - 1);
+		if (sameDay(d, yesterday)) return 'yesterday';
 		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
 	};
 	const hideBrokenImg = (e: Event) =>
@@ -1096,6 +1144,53 @@
 								<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
 							</button>
 						{/each}
+					</div>
+				{/if}
+
+				{#if backlog.length}
+					<!-- Released but not yet watched — tick off straight from the list. -->
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Backlog — out now, unwatched
+						</p>
+						<ul class="space-y-2">
+							{#each backlog.slice(0, 10) as rel (rel.provider + rel.externalId + rel.label)}
+								<li class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40">
+									<button
+										type="button"
+										class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+										onclick={() => openDetailForRelease(rel)}
+									>
+										{#if rel.imageUrl}
+											<img src={rel.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
+										{:else}
+											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{rel.title}</span>
+											<span class="block text-xs text-muted-foreground">
+												{rel.label} · {releaseDay(rel.releaseAt)}
+											</span>
+										</span>
+									</button>
+									{#if epNumOf(rel.label) !== null}
+										<Button
+											variant="ghost"
+											size="sm"
+											class="h-8 shrink-0 gap-1.5 text-xs"
+											onclick={() => markBacklogWatched(rel)}
+										>
+											<CheckCheck class="size-3.5" /> Watched
+										</Button>
+									{/if}
+								</li>
+							{/each}
+							{#if backlog.length > 10}
+								<li class="px-1 text-xs text-muted-foreground">…and {backlog.length - 10} more in your shows' episode grids.</li>
+							{/if}
+						</ul>
 					</div>
 				{/if}
 
