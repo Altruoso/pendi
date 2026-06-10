@@ -7,6 +7,10 @@ import type {
   FeedSubscription,
   TrackedMedia,
   MediaRelease,
+  Todo,
+  Reminder,
+  FocusSession,
+  ExamPlan,
 } from '@pendi/types';
 
 /** Options for listing reader items. */
@@ -111,6 +115,44 @@ export interface Store {
     from: string,
     to: string,
   ): Promise<MediaRelease[]>;
+
+  // ── Todos, reminders, focus, exam plans ─────────────────────────────────
+  createTodo(userId: string, todo: Omit<Todo, 'id'>): Promise<Todo>;
+  updateTodo(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, 'id'>>,
+  ): Promise<Todo | null>;
+  deleteTodo(userId: string, id: string): Promise<void>;
+  getTodos(userId: string): Promise<Todo[]>;
+
+  createReminder(
+    userId: string,
+    reminder: Omit<Reminder, 'id'>,
+  ): Promise<Reminder>;
+  getReminders(userId: string): Promise<Reminder[]>;
+  /** Pending reminders due at/before `nowIso`, ACROSS ALL USERS (delivery cron). */
+  getDueReminders(
+    nowIso: string,
+  ): Promise<{ userId: string; reminder: Reminder }[]>;
+  updateReminderStatus(
+    userId: string,
+    id: string,
+    status: Reminder['status'],
+  ): Promise<void>;
+
+  recordFocusSession(
+    userId: string,
+    session: Omit<FocusSession, 'id'>,
+  ): Promise<FocusSession>;
+  /** Sessions whose startedAt falls on `date` (user-local ISO date prefix). */
+  getFocusSessions(userId: string, date: string): Promise<FocusSession[]>;
+
+  saveExamPlan(userId: string, plan: ExamPlan): Promise<ExamPlan>;
+  getExamPlans(userId: string): Promise<ExamPlan[]>;
+
+  /** The Better Auth account email for delivery, when resolvable. */
+  getUserEmail(userId: string): Promise<string | null>;
 
   /** Erase ALL app data for a user (profile, schedules, overrides, avatar) —
    *  used on account deletion. The Better Auth account/sessions are removed

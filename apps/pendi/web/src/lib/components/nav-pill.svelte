@@ -20,6 +20,7 @@
 	import { auth } from '$lib/auth.svelte';
 	import { api } from '$lib/api';
 	import { fetchAvatarUrl } from '$lib/avatar';
+	import RemindersBell from './reminders-bell.svelte';
 
 	let menuOpen = $state(false);
 	let confirmOpen = $state(false);
@@ -113,6 +114,8 @@
 			{#if active}<span>{t.label}</span>{/if}
 		</a>
 	{/each}
+
+	<RemindersBell />
 
 	<Popover.Root bind:open={menuOpen}>
 		<Popover.Trigger

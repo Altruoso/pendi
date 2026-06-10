@@ -8,6 +8,10 @@ import type {
   FeedSubscription,
   TrackedMedia,
   MediaRelease,
+  Todo,
+  Reminder,
+  FocusSession,
+  ExamPlan,
 } from '@pendi/types';
 import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 
@@ -32,6 +36,10 @@ export class MemoryStore implements Store {
   private readonly tracked = new Map<string, Map<string, TrackedMedia>>();
   // `${provider}:${externalId}:${label}` → release
   private readonly releases = new Map<string, MediaRelease>();
+  private readonly todos = new Map<string, Map<string, Todo>>();
+  private readonly reminders = new Map<string, Map<string, Reminder>>();
+  private readonly focus = new Map<string, FocusSession[]>();
+  private readonly examPlans = new Map<string, Map<string, ExamPlan>>();
 
   init(): Promise<void> {
     return Promise.resolve();
@@ -270,6 +278,116 @@ export class MemoryStore implements Store {
     );
   }
 
+  // ── Todos, reminders, focus, exam plans ────────────────────────────────
+
+  createTodo(userId: string, todo: Omit<Todo, 'id'>): Promise<Todo> {
+    const full: Todo = { ...todo, id: randomUUID() };
+    const m = this.todos.get(userId) ?? new Map<string, Todo>();
+    m.set(full.id, full);
+    this.todos.set(userId, m);
+    return Promise.resolve(full);
+  }
+
+  updateTodo(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, 'id'>>,
+  ): Promise<Todo | null> {
+    const m = this.todos.get(userId);
+    const t = m?.get(id);
+    if (!m || !t) return Promise.resolve(null);
+    const next = { ...t, ...patch };
+    m.set(id, next);
+    return Promise.resolve(next);
+  }
+
+  deleteTodo(userId: string, id: string): Promise<void> {
+    this.todos.get(userId)?.delete(id);
+    return Promise.resolve();
+  }
+
+  getTodos(userId: string): Promise<Todo[]> {
+    return Promise.resolve([...(this.todos.get(userId)?.values() ?? [])]);
+  }
+
+  createReminder(
+    userId: string,
+    reminder: Omit<Reminder, 'id'>,
+  ): Promise<Reminder> {
+    const full: Reminder = { ...reminder, id: randomUUID() };
+    const m = this.reminders.get(userId) ?? new Map<string, Reminder>();
+    m.set(full.id, full);
+    this.reminders.set(userId, m);
+    return Promise.resolve(full);
+  }
+
+  getReminders(userId: string): Promise<Reminder[]> {
+    return Promise.resolve(
+      [...(this.reminders.get(userId)?.values() ?? [])].sort((a, b) =>
+        a.dueAt.localeCompare(b.dueAt),
+      ),
+    );
+  }
+
+  getDueReminders(
+    nowIso: string,
+  ): Promise<{ userId: string; reminder: Reminder }[]> {
+    const due: { userId: string; reminder: Reminder }[] = [];
+    for (const [userId, m] of this.reminders) {
+      for (const r of m.values()) {
+        if (r.status === 'pending' && r.dueAt <= nowIso) {
+          due.push({ userId, reminder: r });
+        }
+      }
+    }
+    return Promise.resolve(due);
+  }
+
+  updateReminderStatus(
+    userId: string,
+    id: string,
+    status: Reminder['status'],
+  ): Promise<void> {
+    const m = this.reminders.get(userId);
+    const r = m?.get(id);
+    if (m && r) m.set(id, { ...r, status });
+    return Promise.resolve();
+  }
+
+  recordFocusSession(
+    userId: string,
+    session: Omit<FocusSession, 'id'>,
+  ): Promise<FocusSession> {
+    const full: FocusSession = { ...session, id: randomUUID() };
+    const list = this.focus.get(userId) ?? [];
+    list.push(full);
+    this.focus.set(userId, list);
+    return Promise.resolve(full);
+  }
+
+  getFocusSessions(userId: string, date: string): Promise<FocusSession[]> {
+    return Promise.resolve(
+      (this.focus.get(userId) ?? []).filter((s) =>
+        s.startedAt.startsWith(date),
+      ),
+    );
+  }
+
+  saveExamPlan(userId: string, plan: ExamPlan): Promise<ExamPlan> {
+    const m = this.examPlans.get(userId) ?? new Map<string, ExamPlan>();
+    m.set(plan.id, plan);
+    this.examPlans.set(userId, m);
+    return Promise.resolve(plan);
+  }
+
+  getExamPlans(userId: string): Promise<ExamPlan[]> {
+    return Promise.resolve([...(this.examPlans.get(userId)?.values() ?? [])]);
+  }
+
+  getUserEmail(): Promise<string | null> {
+    return Promise.resolve(null); // no auth tables in the in-memory store
+  }
+
   deleteAllUserData(userId: string): Promise<void> {
     this.profiles.delete(userId);
     this.schedules.delete(userId);
@@ -278,6 +396,10 @@ export class MemoryStore implements Store {
     this.subs.delete(userId);
     this.reads.delete(userId);
     this.tracked.delete(userId);
+    this.todos.delete(userId);
+    this.reminders.delete(userId);
+    this.focus.delete(userId);
+    this.examPlans.delete(userId);
     return Promise.resolve();
   }
 }

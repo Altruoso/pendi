@@ -10,6 +10,10 @@ import {
   FeedSubscription,
   TrackedMedia,
   MediaRelease,
+  Todo,
+  Reminder,
+  FocusSession,
+  ExamPlan,
 } from '@pendi/types';
 import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 import { connectSurreal, type SurrealConnectConfig } from './surreal-connect';
@@ -48,6 +52,10 @@ export class SurrealStore implements Store {
       DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS tracked_media SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS media_release SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS todo SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS reminder SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS focus_session SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS exam_plan SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
       DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
       DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
@@ -57,6 +65,11 @@ export class SurrealStore implements Store {
       DEFINE INDEX IF NOT EXISTS item_read_user ON item_read FIELDS user;
       DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
       DEFINE INDEX IF NOT EXISTS media_release_at ON media_release FIELDS releaseAt;
+      DEFINE INDEX IF NOT EXISTS todo_user ON todo FIELDS user;
+      DEFINE INDEX IF NOT EXISTS reminder_user ON reminder FIELDS user;
+      DEFINE INDEX IF NOT EXISTS reminder_due ON reminder FIELDS status, dueAt;
+      DEFINE INDEX IF NOT EXISTS focus_user ON focus_session FIELDS user;
+      DEFINE INDEX IF NOT EXISTS exam_plan_user ON exam_plan FIELDS user;
     `);
     // Avatar object storage is optional: it needs SurrealDB started with
     // `--allow-experimental files` and SURREAL_BUCKET_FOLDER_ALLOWLIST. Guard it
@@ -239,6 +252,183 @@ export class SurrealStore implements Store {
     });
   }
 
+  // ── Todos, reminders, focus, exam plans ────────────────────────────────
+  // Pattern: composite record id [user, uuid]; the API-facing uuid lives in
+  // the `tid` field and is selected back as `id`.
+
+  private rowsOf<T>(
+    rows: unknown[] | undefined,
+    schema: { safeParse: (v: unknown) => { success: boolean; data?: T } },
+  ): T[] {
+    return (rows ?? [])
+      .map((r) => schema.safeParse(this.stripNulls(r)))
+      .flatMap((p) => (p.success && p.data ? [p.data] : []));
+  }
+
+  async createTodo(userId: string, todo: Omit<Todo, 'id'>): Promise<Todo> {
+    const id = randomUUID();
+    await this.db.query(
+      `CREATE type::record('todo', [$uid, $tid]) CONTENT $data;`,
+      {
+        uid: userId,
+        tid: id,
+        data: { ...todo, tid: id, user: new RecordId('user', userId) },
+      },
+    );
+    return { ...todo, id };
+  }
+
+  async updateTodo(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, 'id'>>,
+  ): Promise<Todo | null> {
+    await this.db.query(
+      `UPDATE type::record('todo', [$uid, $tid]) MERGE $patch;`,
+      { uid: userId, tid: id, patch },
+    );
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, title, notes, deadline, remindAt, status, goalLabel,
+              estimatedMin, createdAt, completedAt
+         FROM type::record('todo', [$uid, $tid]);`,
+      { uid: userId, tid: id },
+    );
+    return this.rowsOf(rows, Todo)[0] ?? null;
+  }
+
+  async deleteTodo(userId: string, id: string): Promise<void> {
+    await this.db.query(`DELETE type::record('todo', [$uid, $tid]);`, {
+      uid: userId,
+      tid: id,
+    });
+  }
+
+  async getTodos(userId: string): Promise<Todo[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, title, notes, deadline, remindAt, status, goalLabel,
+              estimatedMin, createdAt, completedAt
+         FROM todo WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+    return this.rowsOf(rows, Todo);
+  }
+
+  async createReminder(
+    userId: string,
+    reminder: Omit<Reminder, 'id'>,
+  ): Promise<Reminder> {
+    const id = randomUUID();
+    await this.db.query(
+      `CREATE type::record('reminder', [$uid, $tid]) CONTENT $data;`,
+      {
+        uid: userId,
+        tid: id,
+        data: { ...reminder, tid: id, user: new RecordId('user', userId) },
+      },
+    );
+    return { ...reminder, id };
+  }
+
+  async getReminders(userId: string): Promise<Reminder[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, message, dueAt, email, status, entityRef, createdAt
+         FROM reminder WHERE user = type::record('user', $uid)
+         ORDER BY dueAt ASC;`,
+      { uid: userId },
+    );
+    return this.rowsOf(rows, Reminder);
+  }
+
+  async getDueReminders(
+    nowIso: string,
+  ): Promise<{ userId: string; reminder: Reminder }[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT tid AS id, message, dueAt, email, status, entityRef, createdAt,
+              meta::id(user) AS userId
+         FROM reminder WHERE status = 'pending' AND dueAt <= $now LIMIT 200;`,
+      { now: nowIso },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const userId = String(r.userId ?? '');
+      const parsed = Reminder.safeParse(this.stripNulls({ ...r, userId: undefined }));
+      return parsed.success && userId
+        ? [{ userId, reminder: parsed.data }]
+        : [];
+    });
+  }
+
+  async updateReminderStatus(
+    userId: string,
+    id: string,
+    status: Reminder['status'],
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('reminder', [$uid, $tid]) MERGE { status: $status };`,
+      { uid: userId, tid: id, status },
+    );
+  }
+
+  async recordFocusSession(
+    userId: string,
+    session: Omit<FocusSession, 'id'>,
+  ): Promise<FocusSession> {
+    const id = randomUUID();
+    await this.db.query(
+      `CREATE type::record('focus_session', [$uid, $tid]) CONTENT $data;`,
+      {
+        uid: userId,
+        tid: id,
+        data: { ...session, tid: id, user: new RecordId('user', userId) },
+      },
+    );
+    return { ...session, id };
+  }
+
+  async getFocusSessions(
+    userId: string,
+    date: string,
+  ): Promise<FocusSession[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, startedAt, endedAt, workMin, breakMin,
+              completedIntervals, todoId, blockUid
+         FROM focus_session
+         WHERE user = type::record('user', $uid)
+           AND string::starts_with(startedAt, $date);`,
+      { uid: userId, date },
+    );
+    return this.rowsOf(rows, FocusSession);
+  }
+
+  async saveExamPlan(userId: string, plan: ExamPlan): Promise<ExamPlan> {
+    const { id, ...rest } = plan;
+    await this.db.query(
+      `UPSERT type::record('exam_plan', [$uid, $tid]) CONTENT $data;`,
+      {
+        uid: userId,
+        tid: id,
+        data: { ...rest, tid: id, user: new RecordId('user', userId) },
+      },
+    );
+    return plan;
+  }
+
+  async getExamPlans(userId: string): Promise<ExamPlan[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, examId, label, status, slot, examDate, createdAt
+         FROM exam_plan WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+    return this.rowsOf(rows, ExamPlan);
+  }
+
+  async getUserEmail(userId: string): Promise<string | null> {
+    const [rows] = await this.db.query<[{ email?: string }[]]>(
+      `SELECT email FROM type::record('user', $uid);`,
+      { uid: userId },
+    );
+    return rows?.[0]?.email ?? null;
+  }
+
   async deleteAllUserData(userId: string): Promise<void> {
     await this.deleteAvatar(userId);
     await this.db.query(
@@ -247,7 +437,11 @@ export class SurrealStore implements Store {
        DELETE override WHERE user = type::record('user', $uid);
        DELETE subscription WHERE user = type::record('user', $uid);
        DELETE item_read WHERE user = type::record('user', $uid);
-       DELETE tracked_media WHERE user = type::record('user', $uid);`,
+       DELETE tracked_media WHERE user = type::record('user', $uid);
+       DELETE todo WHERE user = type::record('user', $uid);
+       DELETE reminder WHERE user = type::record('user', $uid);
+       DELETE focus_session WHERE user = type::record('user', $uid);
+       DELETE exam_plan WHERE user = type::record('user', $uid);`,
       { uid: userId },
     );
   }

@@ -14,6 +14,10 @@ import type {
   FeedSubscription,
   TrackedMedia,
   MediaRelease,
+  Todo,
+  Reminder,
+  FocusSession,
+  ExamPlan,
 } from '@pendi/types';
 import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 import { MemoryStore } from './memory.store';
@@ -178,5 +182,62 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
     to: string,
   ): Promise<MediaRelease[]> {
     return this.impl.getReleasesFor(userId, from, to);
+  }
+
+  // ── Todos, reminders, focus, exam plans ──────────────────────────────────
+  createTodo(userId: string, todo: Omit<Todo, 'id'>): Promise<Todo> {
+    return this.impl.createTodo(userId, todo);
+  }
+  updateTodo(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, 'id'>>,
+  ): Promise<Todo | null> {
+    return this.impl.updateTodo(userId, id, patch);
+  }
+  deleteTodo(userId: string, id: string): Promise<void> {
+    return this.impl.deleteTodo(userId, id);
+  }
+  getTodos(userId: string): Promise<Todo[]> {
+    return this.impl.getTodos(userId);
+  }
+  createReminder(
+    userId: string,
+    reminder: Omit<Reminder, 'id'>,
+  ): Promise<Reminder> {
+    return this.impl.createReminder(userId, reminder);
+  }
+  getReminders(userId: string): Promise<Reminder[]> {
+    return this.impl.getReminders(userId);
+  }
+  getDueReminders(
+    nowIso: string,
+  ): Promise<{ userId: string; reminder: Reminder }[]> {
+    return this.impl.getDueReminders(nowIso);
+  }
+  updateReminderStatus(
+    userId: string,
+    id: string,
+    status: Reminder['status'],
+  ): Promise<void> {
+    return this.impl.updateReminderStatus(userId, id, status);
+  }
+  recordFocusSession(
+    userId: string,
+    session: Omit<FocusSession, 'id'>,
+  ): Promise<FocusSession> {
+    return this.impl.recordFocusSession(userId, session);
+  }
+  getFocusSessions(userId: string, date: string): Promise<FocusSession[]> {
+    return this.impl.getFocusSessions(userId, date);
+  }
+  saveExamPlan(userId: string, plan: ExamPlan): Promise<ExamPlan> {
+    return this.impl.saveExamPlan(userId, plan);
+  }
+  getExamPlans(userId: string): Promise<ExamPlan[]> {
+    return this.impl.getExamPlans(userId);
+  }
+  getUserEmail(userId: string): Promise<string | null> {
+    return this.impl.getUserEmail(userId);
   }
 }

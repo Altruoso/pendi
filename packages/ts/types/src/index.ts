@@ -582,6 +582,112 @@ export const FeedRecommendation = z.object({
 });
 export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
 
+// ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
+
+export const Todo = z.object({
+  id: z.string(),
+  title: z.string().min(1),
+  notes: z.string().optional(),
+  /** Hard deadline (date) — sorts and badges the list. */
+  deadline: z.iso.date().optional(),
+  /** When to nudge (datetime) — creates/feeds a reminder. */
+  remindAt: z.iso.datetime().optional(),
+  status: z.enum(["open", "done"]).default("open"),
+  /** Link back to a goal this advances, if any. */
+  goalLabel: z.string().optional(),
+  estimatedMin: z.number().int().min(5).max(480).optional(),
+  createdAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().optional(),
+});
+export type Todo = z.infer<typeof Todo>;
+
+export const CreateTodoRequest = z.object({
+  title: z.string().min(1),
+  notes: z.string().optional(),
+  deadline: z.iso.date().optional(),
+  remindAt: z.iso.datetime().optional(),
+  goalLabel: z.string().optional(),
+  estimatedMin: z.number().int().min(5).max(480).optional(),
+  /** Also email the reminder (when `remindAt` set). */
+  emailReminder: z.boolean().default(false),
+});
+export type CreateTodoRequest = z.infer<typeof CreateTodoRequest>;
+
+export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
+  status: z.enum(["open", "done"]).optional(),
+});
+export type UpdateTodoRequest = z.infer<typeof UpdateTodoRequest>;
+
+export const ReminderEntityRef = z.object({
+  kind: z.enum(["todo", "exam", "meetup", "media", "other"]),
+  id: z.string(),
+});
+export type ReminderEntityRef = z.infer<typeof ReminderEntityRef>;
+
+export const Reminder = z.object({
+  id: z.string(),
+  message: z.string().min(1),
+  dueAt: z.iso.datetime(),
+  email: z.boolean().default(false),
+  status: z.enum(["pending", "sent", "dismissed"]).default("pending"),
+  entityRef: ReminderEntityRef.optional(),
+  createdAt: z.iso.datetime(),
+});
+export type Reminder = z.infer<typeof Reminder>;
+
+export const CreateReminderRequest = z.object({
+  message: z.string().min(1),
+  dueAt: z.iso.datetime(),
+  email: z.boolean().default(false),
+  entityRef: ReminderEntityRef.optional(),
+});
+export type CreateReminderRequest = z.infer<typeof CreateReminderRequest>;
+
+/** A completed Pomodoro run (recorded client-side, stored for the day stat). */
+export const FocusSession = z.object({
+  id: z.string(),
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().optional(),
+  workMin: z.number().int().min(5).max(120),
+  breakMin: z.number().int().min(0).max(60),
+  completedIntervals: z.number().int().min(0).default(0),
+  todoId: z.string().optional(),
+  blockUid: z.string().optional(),
+});
+export type FocusSession = z.infer<typeof FocusSession>;
+
+export const RecordFocusRequest = FocusSession.omit({ id: true });
+export type RecordFocusRequest = z.infer<typeof RecordFocusRequest>;
+
+/** An exam the user is preparing for (drives slot-pinned practice + reminders). */
+export const ExamPlan = z.object({
+  id: z.string(),
+  /** Preset id from @pendi/presets (e.g. "exam-cat"). */
+  examId: z.string(),
+  label: z.string(),
+  status: z.enum(["tentative", "confirmed"]).default("tentative"),
+  /** The confirmed sitting slot, once known. */
+  slot: z
+    .object({ label: z.string(), start: ClockTime, end: ClockTime })
+    .optional(),
+  examDate: z.iso.date().optional(),
+  createdAt: z.iso.datetime(),
+});
+export type ExamPlan = z.infer<typeof ExamPlan>;
+
+export const CreateExamPlanRequest = z.object({
+  examId: z.string(),
+  /** Known exam date (else reminders key off the typical window). */
+  examDate: z.iso.date().optional(),
+});
+export type CreateExamPlanRequest = z.infer<typeof CreateExamPlanRequest>;
+
+export const ConfirmExamPlanRequest = z.object({
+  examDate: z.iso.date(),
+  slotLabel: z.string(),
+});
+export type ConfirmExamPlanRequest = z.infer<typeof ConfirmExamPlanRequest>;
+
 /** One reader item; `summary`/`content` are sanitized server-side at ingest. */
 export const FeedItem = z.object({
   feedId: z.string(),

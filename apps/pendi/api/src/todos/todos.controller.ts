@@ -1,0 +1,192 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ConfirmExamPlanRequest,
+  CreateExamPlanRequest,
+  CreateReminderRequest,
+  CreateTodoRequest,
+  RecordFocusRequest,
+  UpdateTodoRequest,
+  type ExamPlan,
+  type FocusSession,
+  type Reminder,
+  type Todo,
+} from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { StoreService } from '../store/store.service';
+import { ExamsService } from './exams.service';
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+@Controller()
+@UseGuards(AuthGuard)
+export class TodosController {
+  constructor(
+    private readonly store: StoreService,
+    private readonly exams: ExamsService,
+  ) {}
+
+  // ── Todos ────────────────────────────────────────────────────────────────
+
+  @Get('todos')
+  async todos(@CurrentUserId() userId: string): Promise<Todo[]> {
+    const list = await this.store.getTodos(userId);
+    // Open first; then nearest deadline; done items sink, newest first.
+    return list.sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+      if (a.status === 'open') {
+        return (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999');
+      }
+      return (b.completedAt ?? '').localeCompare(a.completedAt ?? '');
+    });
+  }
+
+  @Post('todos')
+  async createTodo(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Todo> {
+    const parsed = CreateTodoRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { emailReminder, ...fields } = parsed.data;
+    const todo = await this.store.createTodo(userId, {
+      ...fields,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+    if (fields.remindAt) {
+      await this.store.createReminder(userId, {
+        message: fields.deadline
+          ? `${fields.title} — due ${fields.deadline}.`
+          : fields.title,
+        dueAt: fields.remindAt,
+        email: emailReminder,
+        status: 'pending',
+        entityRef: { kind: 'todo', id: todo.id },
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return todo;
+  }
+
+  @Patch('todos/:id')
+  async updateTodo(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Todo> {
+    const parsed = UpdateTodoRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { emailReminder: _ignored, status, ...rest } = parsed.data;
+    const patch: Partial<Omit<Todo, 'id'>> = { ...rest };
+    if (status) {
+      patch.status = status;
+      patch.completedAt =
+        status === 'done' ? new Date().toISOString() : undefined;
+    }
+    const updated = await this.store.updateTodo(userId, id, patch);
+    if (!updated) throw new NotFoundException('No such todo');
+    return updated;
+  }
+
+  @Delete('todos/:id')
+  async deleteTodo(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.store.deleteTodo(userId, id);
+    return { ok: true };
+  }
+
+  // ── Reminders (the bell) ─────────────────────────────────────────────────
+
+  @Get('reminders')
+  async reminders(@CurrentUserId() userId: string): Promise<Reminder[]> {
+    const all = await this.store.getReminders(userId);
+    // The bell shows delivered-but-unacknowledged + upcoming; dismissed hide.
+    return all.filter((r) => r.status !== 'dismissed');
+  }
+
+  @Post('reminders')
+  async createReminder(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Reminder> {
+    const parsed = CreateReminderRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.store.createReminder(userId, {
+      ...parsed.data,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  @Patch('reminders/:id/dismiss')
+  async dismissReminder(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.store.updateReminderStatus(userId, id, 'dismissed');
+    return { ok: true };
+  }
+
+  // ── Focus sessions (Pomodoro) ────────────────────────────────────────────
+
+  @Post('focus')
+  async recordFocus(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<FocusSession> {
+    const parsed = RecordFocusRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.store.recordFocusSession(userId, parsed.data);
+  }
+
+  @Get('focus')
+  focusForDay(
+    @CurrentUserId() userId: string,
+    @Query('date') date?: string,
+  ): Promise<FocusSession[]> {
+    const d = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today();
+    return this.store.getFocusSessions(userId, d);
+  }
+
+  // ── Exam plans ───────────────────────────────────────────────────────────
+
+  @Get('exams/plans')
+  examPlans(@CurrentUserId() userId: string): Promise<ExamPlan[]> {
+    return this.store.getExamPlans(userId);
+  }
+
+  @Post('exams/plans')
+  async createExamPlan(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ExamPlan> {
+    const parsed = CreateExamPlanRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.exams.create(userId, parsed.data);
+  }
+
+  @Post('exams/plans/:id/confirm')
+  async confirmExamPlan(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ExamPlan> {
+    const parsed = ConfirmExamPlanRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.exams.confirm(userId, id, parsed.data);
+  }
+}

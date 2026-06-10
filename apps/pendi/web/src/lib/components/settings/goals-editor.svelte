@@ -1,16 +1,19 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile, Goal, GoalCategory, TimeWindow } from '@pendi/types';
+	import type { OnboardingProfile, Goal, GoalCategory, TimeWindow, ExamPlan } from '@pendi/types';
 	import { unplacedGoals } from '@pendi/engine';
-	import { filterGoalPresets, inferRegion, type GoalPreset } from '@pendi/presets';
+	import { filterGoalPresets, inferRegion, EXAM_PRESETS, type GoalPreset } from '@pendi/presets';
 	import * as Select from '@pendi/ui/select';
 	import * as Tabs from '@pendi/ui/tabs';
+	import * as Dialog from '@pendi/ui/dialog';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { Plus, Trash2, Info, GraduationCap, Sparkles, Clock } from '@lucide/svelte';
+	import { Plus, Trash2, Info, GraduationCap, Sparkles, Clock, BadgeCheck } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
+	import { auth } from '$lib/auth.svelte';
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels';
 	import SuggestionChip from './suggestion-chip.svelte';
 
@@ -70,6 +73,70 @@
 			preferredWindow: p.preferredWindow ?? 'anytime',
 			commuteMin: 0
 		});
+	}
+
+	// ── Exam meta-flow: pick exam → slot-pinned practice + confirm reminder ───
+	let examDialog = $state<GoalPreset | null>(null);
+	let examDate = $state('');
+	let examBusy = $state(false);
+	let examPlans = $state<ExamPlan[]>([]);
+	let confirmPlan = $state<ExamPlan | null>(null);
+	let confirmDate = $state('');
+	let confirmSlot = $state('');
+
+	async function loadExamPlans() {
+		if (!auth.isLoggedIn) return;
+		try {
+			examPlans = await api.getExamPlans();
+		} catch {
+			/* optional section */
+		}
+	}
+	onMount(loadExamPlans);
+
+	async function startExamPlan() {
+		if (!examDialog) return;
+		examBusy = true;
+		try {
+			await api.createExamPlan({
+				examId: examDialog.id,
+				examDate: examDate || undefined
+			});
+			// The server added the practice goal + a fresh schedule; mirror locally.
+			addPreset(examDialog);
+			toast.success(
+				`${examDialog.label} planned — practice pinned to the exam's sitting time, and Pendi will remind you to confirm your slot.`
+			);
+			examDialog = null;
+			examDate = '';
+			await loadExamPlans();
+		} catch {
+			toast.error("Couldn't set up the exam plan.");
+		} finally {
+			examBusy = false;
+		}
+	}
+
+	function presetOf(plan: ExamPlan): GoalPreset | undefined {
+		return EXAM_PRESETS.find((p) => p.id === plan.examId);
+	}
+
+	async function confirmExam() {
+		if (!confirmPlan || !confirmDate || !confirmSlot) return;
+		examBusy = true;
+		try {
+			await api.confirmExamPlan(confirmPlan.id, {
+				examDate: confirmDate,
+				slotLabel: confirmSlot
+			});
+			toast.success('Slot confirmed — practice now trains at the real sitting time.');
+			confirmPlan = null;
+			await loadExamPlans();
+		} catch {
+			toast.error("Couldn't confirm the slot.");
+		} finally {
+			examBusy = false;
+		}
 	}
 
 	let aiItems = $state<
@@ -284,7 +351,7 @@
 								label={p.label}
 								blurb={presetBlurb(p)}
 								icon={GraduationCap}
-								onadd={() => addPreset(p)}
+								onadd={() => (examDialog = p)}
 							/>
 						{/each}
 					</div>
@@ -373,4 +440,127 @@
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
+
+	{#if examPlans.length}
+		<div class="space-y-2">
+			<Label>Exam plans</Label>
+			<ul class="space-y-2">
+				{#each examPlans as plan (plan.id)}
+					<li class="flex items-center gap-3 rounded-xl border p-3">
+						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							{#if plan.status === 'confirmed'}<BadgeCheck
+									class="size-4 text-primary"
+								/>{:else}<GraduationCap class="size-4" />{/if}
+						</span>
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-medium">{plan.label}</span>
+							<span class="block text-xs text-muted-foreground">
+								{#if plan.status === 'confirmed'}
+									{plan.examDate}{plan.slot ? ` · ${plan.slot.label} (${plan.slot.start}–${plan.slot.end})` : ''}
+								{:else}
+									Tentative — confirm your slot once admit cards are out.
+								{/if}
+							</span>
+						</span>
+						{#if plan.status === 'tentative'}
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onclick={() => {
+									confirmPlan = plan;
+									confirmDate = plan.examDate ?? '';
+									confirmSlot = presetOf(plan)?.exam?.slots[0]?.label ?? '';
+								}}
+							>
+								Confirm slot
+							</Button>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
 </div>
+
+<!-- Exam plan dialog: details + optional known date. -->
+<Dialog.Root open={examDialog !== null} onOpenChange={(v) => !v && (examDialog = null)}>
+	<Dialog.Content class="sm:max-w-md">
+		{#if examDialog?.exam}
+			<Dialog.Header>
+				<Dialog.Title>Plan for {examDialog.label.replace(/ prep$/i, '')}</Dialog.Title>
+				<Dialog.Description>{presetBlurb(examDialog)}</Dialog.Description>
+			</Dialog.Header>
+			<div class="space-y-4">
+				<div class="rounded-xl bg-muted/50 p-3 text-sm">
+					<p class="font-medium">How this works</p>
+					<p class="mt-1 text-muted-foreground">
+						Practice ({examDialog.durationMin} min, {cadenceText(examDialog.cadencePerWeek)}) gets
+						pinned to the exam's usual sitting time — training your brain for the hour it has to
+						perform. When admit cards come out, Pendi reminds you to confirm the real slot and
+						re-pins your practice.
+					</p>
+					<ul class="mt-2 space-y-0.5 text-xs text-muted-foreground">
+						{#each examDialog.exam.slots as s (s.label)}
+							<li>· {s.label}: {s.start}–{s.end}</li>
+						{/each}
+					</ul>
+				</div>
+				<div class="space-y-1">
+					<Label for="exam-date" class="text-xs">Exam date, if you already know it</Label>
+					<Input id="exam-date" type="date" bind:value={examDate} />
+				</div>
+				<div class="flex justify-end gap-2">
+					<Button type="button" variant="ghost" onclick={() => (examDialog = null)}>Cancel</Button>
+					<Button type="button" disabled={examBusy} onclick={startExamPlan}>
+						{examBusy ? 'Setting up…' : 'Start prep plan'}
+					</Button>
+				</div>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Confirm-slot dialog: lock practice to the real sitting time. -->
+<Dialog.Root open={confirmPlan !== null} onOpenChange={(v) => !v && (confirmPlan = null)}>
+	<Dialog.Content class="sm:max-w-md">
+		{#if confirmPlan}
+			{@const slots = presetOf(confirmPlan)?.exam?.slots ?? []}
+			<Dialog.Header>
+				<Dialog.Title>Confirm {confirmPlan.label.replace(/ prep$/i, '')}</Dialog.Title>
+				<Dialog.Description>
+					Practice re-pins to your actual sitting time from here on.
+				</Dialog.Description>
+			</Dialog.Header>
+			<div class="space-y-4">
+				<div class="space-y-1">
+					<Label for="confirm-date" class="text-xs">Exam date</Label>
+					<Input id="confirm-date" type="date" bind:value={confirmDate} required />
+				</div>
+				<div class="space-y-1">
+					<Label class="text-xs">Your slot</Label>
+					<Select.Root type="single" bind:value={confirmSlot}>
+						<Select.Trigger class="w-full">
+							{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}
+						</Select.Trigger>
+						<Select.Content>
+							{#each slots as s (s.label)}
+								<Select.Item value={s.label} label={`${s.label} (${s.start}–${s.end})`} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
+				<div class="flex justify-end gap-2">
+					<Button type="button" variant="ghost" onclick={() => (confirmPlan = null)}>Cancel</Button>
+					<Button
+						type="button"
+						disabled={examBusy || !confirmDate || !confirmSlot}
+						onclick={confirmExam}
+					>
+						{examBusy ? 'Confirming…' : 'Confirm'}
+					</Button>
+				</div>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

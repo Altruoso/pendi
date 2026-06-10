@@ -16,6 +16,7 @@
 	import { auth } from '$lib/auth.svelte';
 	import { loadProfile } from '$lib/profile';
 	import EventEditor from '$lib/components/event-editor.svelte';
+	import TodosCard from '$lib/components/todos-card.svelte';
 	import { moveBlock, resizeBlock, removeThisDay, fieldsOf } from '$lib/events';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
@@ -313,6 +314,9 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
+			{#if isToday}
+				<TodosCard />
+			{/if}
 			<div class="mb-3 flex justify-end">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
 					<Plus class="size-4" /> Add event

@@ -1,22 +1,32 @@
 import { z } from "zod";
 import {
   EnrichAmenityResponse,
+  ExamPlan,
   FeedItem,
   FeedRecommendation,
   FeedSubscription,
+  FocusSession,
   GeneratedDayPlan,
   MediaRelease,
   MediaSearchResponse,
   OnboardingProfile,
+  Reminder,
   SuggestResponse,
+  Todo,
   TrackedMedia,
+  type ConfirmExamPlanRequest,
   type ConnectivityMode,
+  type CreateExamPlanRequest,
+  type CreateReminderRequest,
+  type CreateTodoRequest,
   type MediaKind,
+  type RecordFocusRequest,
   type SaveOverrideRequest,
   type ScheduleUpdateRequest,
   type ScheduleVersion,
   type SuggestKind,
   type TrackMediaRequest,
+  type UpdateTodoRequest,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -279,5 +289,78 @@ export class PendiClient {
     return z
       .array(FeedRecommendation)
       .parse(await this.json(`/feeds/recommendations`));
+  }
+
+  // ── Todos, reminders, focus, exam plans ──────────────────────────────────
+
+  async getTodos(): Promise<Todo[]> {
+    return z.array(Todo).parse(await this.json(`/todos`));
+  }
+
+  async createTodo(input: CreateTodoRequest): Promise<Todo> {
+    return Todo.parse(await this.post(`/todos`, input));
+  }
+
+  async updateTodo(id: string, patch: UpdateTodoRequest): Promise<Todo> {
+    return Todo.parse(
+      await this.json(`/todos/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
+  }
+
+  async deleteTodo(id: string): Promise<void> {
+    const res = await this.request(`/todos/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete todo`);
+    }
+  }
+
+  /** Reminders for the bell (pending + delivered; dismissed are hidden). */
+  async getReminders(): Promise<Reminder[]> {
+    return z.array(Reminder).parse(await this.json(`/reminders`));
+  }
+
+  async createReminder(input: CreateReminderRequest): Promise<Reminder> {
+    return Reminder.parse(await this.post(`/reminders`, input));
+  }
+
+  async dismissReminder(id: string): Promise<void> {
+    await this.json(`/reminders/${encodeURIComponent(id)}/dismiss`, {
+      method: "PATCH",
+    });
+  }
+
+  /** Record a finished Pomodoro run. */
+  async recordFocus(input: RecordFocusRequest): Promise<FocusSession> {
+    return FocusSession.parse(await this.post(`/focus`, input));
+  }
+
+  async getFocusSessions(date?: string): Promise<FocusSession[]> {
+    const qs = date ? `?date=${date}` : "";
+    return z.array(FocusSession).parse(await this.json(`/focus${qs}`));
+  }
+
+  async getExamPlans(): Promise<ExamPlan[]> {
+    return z.array(ExamPlan).parse(await this.json(`/exams/plans`));
+  }
+
+  /** Start an exam plan: slot-pinned practice goal + confirm-slot reminder. */
+  async createExamPlan(input: CreateExamPlanRequest): Promise<ExamPlan> {
+    return ExamPlan.parse(await this.post(`/exams/plans`, input));
+  }
+
+  /** Confirm the real slot/date — practice re-pins to the actual sitting time. */
+  async confirmExamPlan(
+    id: string,
+    input: ConfirmExamPlanRequest,
+  ): Promise<ExamPlan> {
+    return ExamPlan.parse(
+      await this.post(`/exams/plans/${encodeURIComponent(id)}/confirm`, input),
+    );
   }
 }

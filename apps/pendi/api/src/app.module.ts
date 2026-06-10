@@ -13,6 +13,7 @@ import { PlansModule } from './plans/plans.module';
 import { SuggestModule } from './suggest/suggest.module';
 import { MediaModule } from './media/media.module';
 import { FeedsModule } from './feeds/feeds.module';
+import { TodosModule } from './todos/todos.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { FeedsModule } from './feeds/feeds.module';
     SuggestModule,
     MediaModule,
     FeedsModule,
+    TodosModule,
   ],
   controllers: [AppController],
   providers: [AppService],
