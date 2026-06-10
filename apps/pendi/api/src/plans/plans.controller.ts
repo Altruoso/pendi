@@ -4,7 +4,6 @@ import {
   Controller,
   Delete,
   Get,
-  Inject,
   NotFoundException,
   Param,
   Post,
@@ -13,70 +12,27 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { randomUUID } from 'node:crypto';
 import {
   GenerateDayPlanRequest,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
   type GeneratedDayPlan,
   type ScheduleVersion,
-  type DayOverride,
-  type OnboardingProfile,
 } from '@pendi/types';
-import {
-  buildBaseSchedule,
-  resolveSchedule,
-  expandSchedule,
-} from '@pendi/engine';
 import { WeatherService } from '../weather/weather.service';
 import { scheduleToICS, dayToICS } from './ics';
 import { StoreService } from '../store/store.service';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
-
-const today = () => new Date().toISOString().slice(0, 10);
-const addDays = (iso: string, n: number) =>
-  new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000)
-    .toISOString()
-    .slice(0, 10);
+import { PlansService, today, addDays } from './plans.service';
 
 @Controller('plans')
 @UseGuards(AuthGuard)
 export class PlansController {
   constructor(
-    @Inject(PLAN_GENERATOR) private readonly generator: PlanGenerator,
+    private readonly plans: PlansService,
     private readonly weather: WeatherService,
     private readonly store: StoreService,
   ) {}
-
-  /** A base schedule version from the profile (priority 0, effective from today). */
-  private baseVersion(profile: OnboardingProfile): ScheduleVersion {
-    return {
-      id: randomUUID(),
-      priority: 0,
-      validFrom: today(),
-      validUntil: null,
-      blocks: buildBaseSchedule(profile),
-      source: 'profile',
-      createdAt: new Date().toISOString(),
-    };
-  }
-
-  /** Resolve the blocks effective on `date`, persisting a base version on first use. */
-  private async resolveBlocks(
-    userId: string,
-    profile: OnboardingProfile,
-    date: string,
-  ) {
-    const versions = await this.store.getSchedules(userId);
-    if (versions.length === 0) {
-      const base = this.baseVersion(profile);
-      await this.store.appendSchedule(userId, base);
-      versions.push(base);
-    }
-    const resolved = resolveSchedule(versions, date);
-    return resolved ? resolved.blocks : buildBaseSchedule(profile);
-  }
 
   /** Resolve + expand a single day (schedule + overrides → energy curve), then refine copy. */
   @Post('generate')
@@ -87,15 +43,7 @@ export class PlansController {
     const parsed = GenerateDayPlanRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const { profile, date } = parsed.data;
-
-    const weather = await this.weather.forLocationOnDate(
-      profile.location,
-      date,
-    );
-    const blocks = await this.resolveBlocks(userId, profile, date);
-    const overrides = await this.store.getOverrides(userId, date);
-    const plan = expandSchedule(blocks, profile, date, weather, overrides);
-    return this.generator.refine(plan, profile);
+    return this.plans.generateForDate(userId, date, { profile, refine: true });
   }
 
   /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
@@ -106,13 +54,7 @@ export class PlansController {
   ): Promise<{ ok: true }> {
     const parsed = SaveOverrideRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const override: DayOverride = {
-      id: `${parsed.data.date}:${parsed.data.uid}`,
-      ...parsed.data,
-      source: 'user',
-      createdAt: new Date().toISOString(),
-    };
-    await this.store.saveOverride(userId, override);
+    await this.plans.applyOverride(userId, parsed.data);
     return { ok: true };
   }
 
@@ -126,7 +68,7 @@ export class PlansController {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new BadRequestException('Date must be YYYY-MM-DD');
     }
-    await this.store.deleteOverride(userId, date, uid);
+    await this.plans.removeOverride(userId, date, uid);
     return { ok: true };
   }
 
@@ -136,8 +78,7 @@ export class PlansController {
     @CurrentUserId() userId: string,
     @Query('date') date?: string,
   ): Promise<ScheduleVersion> {
-    const versions = await this.store.getSchedules(userId);
-    const resolved = resolveSchedule(versions, date ?? today());
+    const resolved = await this.plans.getSchedule(userId, date ?? today());
     if (!resolved) throw new NotFoundException('No schedule yet');
     return resolved;
   }
@@ -150,17 +91,7 @@ export class PlansController {
   ): Promise<ScheduleVersion> {
     const parsed = ScheduleUpdateRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const version: ScheduleVersion = {
-      id: randomUUID(),
-      priority: parsed.data.priority ?? 0,
-      validFrom: parsed.data.validFrom ?? today(),
-      validUntil: parsed.data.validUntil ?? null,
-      blocks: parsed.data.blocks,
-      source: parsed.data.source,
-      createdAt: new Date().toISOString(),
-    };
-    await this.store.appendSchedule(userId, version);
-    return version;
+    return this.plans.appendVersion(userId, parsed.data);
   }
 
   /**
@@ -173,13 +104,7 @@ export class PlansController {
   async recreateSchedule(
     @CurrentUserId() userId: string,
   ): Promise<ScheduleVersion> {
-    const profile = await this.store.getProfile(userId);
-    if (!profile) throw new NotFoundException('No profile to build from');
-    await this.store.clearSchedules(userId);
-    await this.store.clearOverridesFrom(userId, today());
-    const base = this.baseVersion(profile);
-    await this.store.appendSchedule(userId, base);
-    return base;
+    return this.plans.recreate(userId);
   }
 
   /** Subscribable recurring calendar: the standing schedule + overrides. */
@@ -188,8 +113,7 @@ export class PlansController {
     @CurrentUserId() userId: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    const versions = await this.store.getSchedules(userId);
-    const resolved = resolveSchedule(versions, today());
+    const resolved = await this.plans.getSchedule(userId, today());
     if (!resolved) throw new NotFoundException('No schedule yet');
     const overrides = await this.store.getOverridesRange(
       userId,
@@ -211,15 +135,7 @@ export class PlansController {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new BadRequestException('Date must be YYYY-MM-DD');
     }
-    const profile = await this.store.getProfile(userId);
-    if (!profile) throw new NotFoundException('No profile');
-    const weather = await this.weather.forLocationOnDate(
-      profile.location,
-      date,
-    );
-    const blocks = await this.resolveBlocks(userId, profile, date);
-    const overrides = await this.store.getOverrides(userId, date);
-    const plan = expandSchedule(blocks, profile, date, weather, overrides);
+    const plan = await this.plans.generateForDate(userId, date);
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
