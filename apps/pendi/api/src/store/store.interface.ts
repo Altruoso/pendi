@@ -1,9 +1,17 @@
-import type { OnboardingProfile, PlanHistoryEntry } from '@pendi/types';
+import type { OnboardingProfile } from '@pendi/types';
+
+/** A stored day: the plan serialized as an iCalendar (`.ics`) document. */
+export interface StoredDay {
+  /** ISO date (YYYY-MM-DD). */
+  date: string;
+  /** The day's events as a VCALENDAR document. */
+  ics: string;
+}
 
 /**
- * App-domain persistence: profiles + plan history, keyed by the Better Auth user
- * id. Implemented by SurrealDB (real) and an in-memory fallback. Accounts/sessions
- * are owned by Better Auth, not this store.
+ * App-domain persistence: profiles + the day plans (stored as ICS, one document
+ * per day). Implemented by SurrealDB (real) and an in-memory fallback.
+ * Accounts/sessions are owned by Better Auth, not this store.
  */
 export interface Store {
   /** Connect / prepare. Throws if a configured backend is unreachable. */
@@ -19,6 +27,8 @@ export interface Store {
     profile: OnboardingProfile,
   ): Promise<OnboardingProfile>;
 
-  addHistory(userId: string, entries: PlanHistoryEntry[]): Promise<void>;
-  getHistory(userId: string): Promise<PlanHistoryEntry[]>;
+  /** Upsert a day's plan as an ICS document (one row per user+date). */
+  saveDay(userId: string, date: string, ics: string): Promise<void>;
+  /** Recent days, newest first — for cadence and calendar export. */
+  getRecentDays(userId: string, limit?: number): Promise<StoredDay[]>;
 }

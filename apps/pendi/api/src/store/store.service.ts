@@ -5,8 +5,8 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { OnboardingProfile, PlanHistoryEntry } from '@pendi/types';
-import type { Store } from './store.interface';
+import type { OnboardingProfile } from '@pendi/types';
+import type { Store, StoredDay } from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
 
@@ -68,10 +68,10 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   ): Promise<OnboardingProfile> {
     return this.impl.saveProfile(userId, profile);
   }
-  addHistory(userId: string, entries: PlanHistoryEntry[]): Promise<void> {
-    return this.impl.addHistory(userId, entries);
+  saveDay(userId: string, date: string, ics: string): Promise<void> {
+    return this.impl.saveDay(userId, date, ics);
   }
-  getHistory(userId: string): Promise<PlanHistoryEntry[]> {
-    return this.impl.getHistory(userId);
+  getRecentDays(userId: string, limit?: number): Promise<StoredDay[]> {
+    return this.impl.getRecentDays(userId, limit);
   }
 }

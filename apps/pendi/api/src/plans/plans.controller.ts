@@ -6,12 +6,9 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import {
-  GenerateDayPlanRequest,
-  type GeneratedDayPlan,
-  type PlanHistoryEntry,
-} from '@pendi/types';
+import { GenerateDayPlanRequest, type GeneratedDayPlan } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
+import { dayPlanToICS, icsToHistoryEntries } from './ics';
 import { StoreService } from '../store/store.service';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
@@ -41,21 +38,15 @@ export class PlansController {
       req.date,
     );
 
-    // Merge any client-supplied history with the account's stored history.
-    const stored = await this.store.getHistory(userId);
+    // Cadence reads recent days back from their stored ICS (the day's events).
+    const recent = await this.store.getRecentDays(userId);
+    const stored = recent.flatMap((d) => icsToHistoryEntries(d.ics, d.date));
     req.history = [...req.history, ...stored];
 
     const plan = await this.generator.generate(req, weather);
 
-    // Record which interests were featured, for tomorrow's cadence.
-    const entries: PlanHistoryEntry[] = plan.blocks
-      .filter((b) => b.interest)
-      .map((b) => ({
-        date: plan.date,
-        interest: b.interest,
-        activityType: b.activityType,
-      }));
-    await this.store.addHistory(userId, entries);
+    // Persist the generated day as one ICS document (upsert per user+date).
+    await this.store.saveDay(userId, plan.date, dayPlanToICS(plan));
 
     return plan;
   }
