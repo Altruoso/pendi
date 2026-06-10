@@ -104,6 +104,13 @@ export class SurrealStore implements Store {
       .map((p) => p.data);
   }
 
+  async clearSchedules(userId: string): Promise<void> {
+    await this.db.query(
+      `DELETE schedule WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+  }
+
   async saveOverride(userId: string, override: DayOverride): Promise<void> {
     await this.db.query(
       `UPSERT type::record('override', [$uid, $date, $blockUid]) CONTENT $data;`,
@@ -132,6 +139,13 @@ export class SurrealStore implements Store {
     await this.db.query(
       `DELETE type::record('override', [$uid, $date, $blockUid]);`,
       { uid: userId, date, blockUid: uid },
+    );
+  }
+
+  async clearOverridesFrom(userId: string, fromDate: string): Promise<void> {
+    await this.db.query(
+      `DELETE override WHERE user = type::record('user', $uid) AND date >= $from;`,
+      { uid: userId, from: fromDate },
     );
   }
 

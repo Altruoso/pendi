@@ -163,6 +163,25 @@ export class PlansController {
     return version;
   }
 
+  /**
+   * Recreate the standing schedule from the current profile — a full reset.
+   * Wipes every schedule version and all upcoming (today-onward) per-day edits,
+   * then generates a single fresh base from the latest amenities / commitments /
+   * goals. Past days are untouched (their overrides remain).
+   */
+  @Post('schedule/recreate')
+  async recreateSchedule(
+    @CurrentUserId() userId: string,
+  ): Promise<ScheduleVersion> {
+    const profile = await this.store.getProfile(userId);
+    if (!profile) throw new NotFoundException('No profile to build from');
+    await this.store.clearSchedules(userId);
+    await this.store.clearOverridesFrom(userId, today());
+    const base = this.baseVersion(profile);
+    await this.store.appendSchedule(userId, base);
+    return base;
+  }
+
   /** Subscribable recurring calendar: the standing schedule + overrides. */
   @Get('calendar.ics')
   async calendar(

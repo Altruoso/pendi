@@ -43,6 +43,11 @@ export class MemoryStore implements Store {
     return Promise.resolve(this.schedules.get(userId) ?? []);
   }
 
+  clearSchedules(userId: string): Promise<void> {
+    this.schedules.delete(userId);
+    return Promise.resolve();
+  }
+
   saveOverride(userId: string, override: DayOverride): Promise<void> {
     const byKey = this.overrides.get(userId) ?? new Map<string, DayOverride>();
     byKey.set(`${override.date}:${override.uid}`, override); // upsert
@@ -52,6 +57,14 @@ export class MemoryStore implements Store {
 
   deleteOverride(userId: string, date: string, uid: string): Promise<void> {
     this.overrides.get(userId)?.delete(`${date}:${uid}`);
+    return Promise.resolve();
+  }
+
+  clearOverridesFrom(userId: string, fromDate: string): Promise<void> {
+    const byKey = this.overrides.get(userId);
+    if (byKey) {
+      for (const [key, o] of byKey) if (o.date >= fromDate) byKey.delete(key);
+    }
     return Promise.resolve();
   }
 

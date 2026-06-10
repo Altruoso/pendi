@@ -34,11 +34,15 @@ export interface Store {
   appendSchedule(userId: string, version: ScheduleVersion): Promise<void>;
   /** All of the user's schedule versions (for priority/effectivity resolution). */
   getSchedules(userId: string): Promise<ScheduleVersion[]>;
+  /** Remove ALL of the user's schedule versions (for a full schedule reset). */
+  clearSchedules(userId: string): Promise<void>;
 
   /** Upsert a per-day override (keyed by user + date + block uid). */
   saveOverride(userId: string, override: DayOverride): Promise<void>;
   /** Remove a per-day override (undo a one-time add / revert a this-day change). */
   deleteOverride(userId: string, date: string, uid: string): Promise<void>;
+  /** Remove the user's per-day overrides dated on/after `fromDate` (reset upcoming). */
+  clearOverridesFrom(userId: string, fromDate: string): Promise<void>;
   /** Overrides for a single date. */
   getOverrides(userId: string, date: string): Promise<DayOverride[]>;
   /** Overrides across a date range (inclusive) — for calendar export. */

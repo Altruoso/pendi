@@ -150,6 +150,13 @@ export class PendiClient {
     return (await this.post(`/plans/schedule`, input)) as ScheduleVersion;
   }
 
+  /** Recreate the standing schedule from the current profile — a full reset that
+   *  wipes every schedule version and upcoming per-day edits, then regenerates a
+   *  fresh base from the latest amenities / commitments / goals. */
+  async recreateSchedule(): Promise<ScheduleVersion> {
+    return (await this.post(`/plans/schedule/recreate`, {})) as ScheduleVersion;
+  }
+
   /** URL for the subscribable recurring calendar (fetch with the bearer token). */
   calendarIcsUrl(): string {
     return `${this.baseUrl}/plans/calendar.ics`;
