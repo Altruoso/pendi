@@ -188,6 +188,32 @@ export const Goal = z.object({
 });
 export type Goal = z.infer<typeof Goal>;
 
+/** What family of resource an amenity is — drives the icon + suggestion tabs. */
+export const AmenityCategory = z.enum([
+  "home",
+  "fitness",
+  "outdoor",
+  "tech",
+  "game",
+  "other",
+]);
+export type AmenityCategory = z.infer<typeof AmenityCategory>;
+
+/**
+ * Something the user has access to (kitchen, gym, Quest 3, Beat Saber…).
+ * `tags` are free-form capability markers ("indoor", "cardio", "vr"…) the
+ * engine and AI use for substitutions — e.g. a rainy day swaps an outdoor run
+ * for an amenity tagged `indoor`+`cardio`. `imageUrl` is cover/box art for
+ * media-enriched entries (games via IGDB).
+ */
+export const Amenity = z.object({
+  label: z.string().min(1),
+  category: AmenityCategory.default("other"),
+  tags: z.array(z.string()).default([]),
+  imageUrl: z.string().optional(),
+});
+export type Amenity = z.infer<typeof Amenity>;
+
 /** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
