@@ -30,6 +30,7 @@ const workCommitment: Commitment = {
   days: ["MO", "TU", "WE", "TH", "FR"],
   start: "09:00",
   end: "17:00",
+  commuteMin: 0,
 };
 
 const profile: OnboardingProfile = {
@@ -49,6 +50,7 @@ const goal = (over: Partial<Goal> & Pick<Goal, "label">): Goal => ({
   cadencePerWeek: 7,
   durationMin: 45,
   preferredWindow: "anytime",
+  commuteMin: 0,
   ...over,
 });
 
@@ -63,6 +65,8 @@ const minutesOf = (iso: string) => {
 function block(start: string, over: Partial<PlanBlock>): PlanBlock {
   return {
     id: "t",
+    uid: "t",
+    recurring: false,
     title: "t",
     start,
     end: start,
@@ -344,6 +348,7 @@ describe("commitments shift goal placement", () => {
       days: ["TU", "TH"],
       start: "18:00",
       end: "20:00",
+      commuteMin: 0,
     };
     const goals: Goal[] = [
       goal({

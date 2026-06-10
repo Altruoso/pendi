@@ -13,10 +13,34 @@
 		wake: '07:00',
 		sleep: '23:00',
 		amenities: ['gym', 'kitchen', 'park'],
-		work: { days: ['MO', 'TU', 'WE', 'TH', 'FR'], start: '09:00', end: '17:00' },
+		commitments: [
+			{
+				id: 'work',
+				type: 'work',
+				label: 'Work',
+				days: ['MO', 'TU', 'WE', 'TH', 'FR'],
+				start: '09:00',
+				end: '17:00',
+				commuteMin: 0
+			}
+		],
 		goals: [
-			{ label: 'guitar', activityType: 'focus', cadencePerWeek: 3, durationMin: 30 },
-			{ label: 'reading', activityType: 'leisure', cadencePerWeek: 7, durationMin: 30 }
+			{
+				label: 'guitar',
+				category: 'practice',
+				cadencePerWeek: 3,
+				durationMin: 30,
+				preferredWindow: 'anytime',
+				commuteMin: 0
+			},
+			{
+				label: 'reading',
+				category: 'read',
+				cadencePerWeek: 7,
+				durationMin: 30,
+				preferredWindow: 'anytime',
+				commuteMin: 0
+			}
 		],
 		location: { label: 'Local' }
 	};
