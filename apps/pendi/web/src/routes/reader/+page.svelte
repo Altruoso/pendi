@@ -77,6 +77,8 @@
 	let mediaKind = $state<MediaKind>('anime');
 	let mediaResults = $state<MediaSearchResult[]>([]);
 	let mediaSearching = $state(false);
+	/** Which providers answered the LAST search — [] means none configured. */
+	let mediaProviders = $state<string[] | null>(null);
 	let searchSeq = 0;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -389,16 +391,24 @@
 		const q = mediaQuery.trim();
 		if (q.length < 2) {
 			mediaResults = [];
+			mediaProviders = null;
 			return;
 		}
 		debounceTimer = setTimeout(async () => {
 			const mine = ++searchSeq;
 			mediaSearching = true;
 			try {
-				const { results } = await api.searchMedia(q, mediaKind);
-				if (mine === searchSeq) mediaResults = results;
+				const { results, providers } = await api.searchMedia(q, mediaKind);
+				if (mine === searchSeq) {
+					mediaResults = results;
+					mediaProviders = providers;
+				}
 			} catch {
-				if (mine === searchSeq) mediaResults = [];
+				if (mine === searchSeq) {
+					mediaResults = [];
+					mediaProviders = null;
+					toast.error("Search hiccuped — try again in a moment.");
+				}
 			} finally {
 				if (mine === searchSeq) mediaSearching = false;
 			}
@@ -938,6 +948,19 @@
 
 				{#if mediaSearching}
 					<p class="text-xs text-muted-foreground">Searching…</p>
+				{:else if mediaQuery.trim().length >= 2 && mediaProviders && !mediaResults.length}
+					<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+						{#if mediaProviders.length === 0}
+							This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet
+							— it needs a provider key ({mediaKind === 'movie' || mediaKind === 'tv'
+								? 'TMDB_API_KEY'
+								: mediaKind === 'game'
+									? 'TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET'
+									: 'see .env.example'}).
+						{:else}
+							No matches for “{mediaQuery.trim()}” — try another spelling or kind.
+						{/if}
+					</p>
 				{:else if mediaResults.length}
 					<div class="grid gap-2 sm:grid-cols-2">
 						{#each mediaResults as r (r.provider + r.externalId)}

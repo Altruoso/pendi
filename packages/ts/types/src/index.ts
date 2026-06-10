@@ -546,21 +546,25 @@ export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
 // ── Media search (IGDB / AniList / TMDB / Open Library …) ────────────────────
 
 /** One normalized media search hit, regardless of provider. */
+/** Providers sometimes answer with explicit nulls — treat them as absent. */
+const nullish = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (v === null ? undefined : v), schema.optional());
+
 export const MediaSearchResult = z.object({
   provider: z.string(),
   externalId: z.string(),
   kind: MediaKind,
   title: z.string(),
-  imageUrl: z.string().optional(),
-  year: z.number().int().optional(),
-  url: z.string().optional(),
+  imageUrl: nullish(z.string()),
+  year: nullish(z.number().int()),
+  url: nullish(z.string()),
   /** Secondary line — genres, author, studio… */
-  subtitle: z.string().optional(),
+  subtitle: nullish(z.string()),
   meta: z
     .object({
-      hltbMainHours: z.number().optional(),
-      episodes: z.number().int().optional(),
-      runtimeMin: z.number().int().optional(),
+      hltbMainHours: nullish(z.number()),
+      episodes: nullish(z.number().int()),
+      runtimeMin: nullish(z.number().int()),
     })
     .optional(),
 });

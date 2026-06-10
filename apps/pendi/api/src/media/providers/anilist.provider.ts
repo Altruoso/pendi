@@ -70,8 +70,9 @@ export class AnilistProvider {
         .filter(Boolean)
         .join(' · '),
       meta: {
-        episodes: m.episodes ?? m.chapters,
-        runtimeMin: m.duration,
+        // AniList answers null for unaired counts — emit absent, not null.
+        episodes: m.episodes ?? m.chapters ?? undefined,
+        runtimeMin: m.duration ?? undefined,
       },
     }));
   }
