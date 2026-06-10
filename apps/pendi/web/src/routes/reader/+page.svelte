@@ -1041,7 +1041,7 @@
 								device — nothing is stored on the server.
 							</p>
 						</div>
-						<div class="grid gap-2 sm:grid-cols-2">
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 							{#each recommendations as r (r.id)}
 								<button
 									type="button"
@@ -1112,7 +1112,7 @@
 						{/if}
 					</p>
 				{:else if mediaResults.length}
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each mediaResults as r (r.provider + r.externalId)}
 							<button
 								type="button"
@@ -1234,7 +1234,7 @@
 				{#if tracking.length}
 					<div class="space-y-2">
 						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Tracking</p>
-						<ul class="grid gap-2 sm:grid-cols-2">
+						<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 							{#each tracking as t (t.id)}
 								{@const eps = episodeCount(t, null)}
 								<li
@@ -1283,7 +1283,7 @@
 							Completed ({completed.length})
 						</Collapsible.Trigger>
 						<Collapsible.Content>
-							<ul class="grid gap-2 pt-2 sm:grid-cols-2">
+							<ul class="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
 								{#each completed as t (t.id)}
 									<li
 										class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"

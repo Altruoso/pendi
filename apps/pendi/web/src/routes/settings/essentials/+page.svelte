@@ -51,7 +51,7 @@
 </p>
 
 <form method="POST" use:enhance class="space-y-6">
-	<div class="grid gap-4 sm:grid-cols-3">
+	<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
 		{#each MEALS as meal (meal.key)}
 			{@const skipped = $formData.essentials[meal.skipKey] === true}
 			<div class="space-y-2.5">

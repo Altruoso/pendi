@@ -107,7 +107,7 @@
 			private, and always overridable.
 		</p>
 		{#if $formData.cycle!.enabled}
-			<div class="grid gap-4 pt-1 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
 				<Form.Field {form} name="cycle.lastPeriodStart">
 					<Form.Control>
 						{#snippet children({ props })}

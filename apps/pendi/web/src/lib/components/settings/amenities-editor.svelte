@@ -169,7 +169,7 @@
 					{#if gameSearching}
 						<p class="text-xs text-muted-foreground">Searching…</p>
 					{:else if gameResults.length}
-						<div class="grid gap-2 sm:grid-cols-2">
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 							{#each gameResults as r (r.provider + r.externalId)}
 								<SuggestionChip
 									label={r.title}
@@ -190,7 +190,7 @@
 			{/if}
 
 			{#if $formData.amenities.length}
-				<ul class="grid gap-2 sm:grid-cols-2">
+				<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					{#each $formData.amenities as a (a.label)}
 						{@const Icon = AMENITY_ICON[a.category]}
 						<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
@@ -238,7 +238,7 @@
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 						{group.l}
 					</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each group.items as p (p.id)}
 							<SuggestionChip
 								label={p.label}
@@ -256,7 +256,7 @@
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 						Ideas for you
 					</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each aiItems as s (s.label)}
 							<SuggestionChip
 								label={s.label}

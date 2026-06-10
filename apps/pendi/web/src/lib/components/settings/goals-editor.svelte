@@ -248,7 +248,7 @@
 							<Trash2 class="size-4" />
 						</Button>
 					</div>
-					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						<div class="space-y-1">
 							<Label class="text-xs">Category</Label>
 							<Select.Root
@@ -348,7 +348,7 @@
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 						Exams you could prepare for
 					</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each examPresets as p (p.id)}
 							<SuggestionChip
 								label={p.label}
@@ -368,7 +368,7 @@
 			{#if workoutPresets.length}
 				<div class="space-y-2">
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Workouts</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each workoutPresets as p (p.id)}
 							<SuggestionChip
 								label={p.label}
@@ -386,7 +386,7 @@
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 						Hobbies & life
 					</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each hobbyPresets as p (p.id)}
 							<SuggestionChip
 								label={p.label}
@@ -404,7 +404,7 @@
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 						Ideas for you
 					</p>
-					<div class="grid gap-2 sm:grid-cols-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each aiItems as s (s.label)}
 							<SuggestionChip
 								label={s.label}
