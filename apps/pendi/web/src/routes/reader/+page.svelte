@@ -235,7 +235,15 @@
 
 	async function loadWatchlist() {
 		try {
-			[tracked, releases] = await Promise.all([api.getTrackedMedia(), api.getReleases()]);
+			// Window from LOCAL midnight — the server's default "today" is UTC,
+			// which kept yesterday's drops around for anyone east of Greenwich.
+			const dayStart = new Date();
+			dayStart.setHours(0, 0, 0, 0);
+			const horizon = new Date(dayStart.getTime() + 15 * 86400000);
+			[tracked, releases] = await Promise.all([
+				api.getTrackedMedia(),
+				api.getReleases(dayStart.toISOString(), horizon.toISOString())
+			]);
 		} catch {
 			/* watchlist is non-critical */
 		}
@@ -546,11 +554,16 @@
 		return d.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	};
 	const releaseDay = (iso: string): string => {
-		const today = new Date().toISOString().slice(0, 10);
-		const d = iso.slice(0, 10);
-		if (d === today) return 'today';
-		const dt = new Date(d + 'T00:00:00');
-		return dt.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
+		// Compare LOCAL calendar days — slicing the ISO string compares UTC
+		// dates, which says "today" for yesterday's drop east of Greenwich.
+		const d = new Date(iso);
+		const now = new Date();
+		const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+		if (sameDay(d, now)) return 'today';
+		const tomorrow = new Date(now);
+		tomorrow.setDate(now.getDate() + 1);
+		if (sameDay(d, tomorrow)) return 'tomorrow';
+		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
 	};
 	const hideBrokenImg = (e: Event) =>
 		((e.currentTarget as HTMLImageElement).style.display = 'none');

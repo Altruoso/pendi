@@ -127,7 +127,12 @@ export class MediaReleaseRepository extends BaseRepository {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT provider, externalId, kind, title, label, releaseAt, url, imageUrl
          FROM media_release WHERE releaseAt >= $from AND releaseAt <= $to;`,
-      { from: `${from}T00:00:00Z`, to: `${to}T23:59:59Z` },
+      {
+        // Bare dates span the whole (UTC) day; full ISO instants pass through
+        // so clients can window from THEIR local midnight.
+        from: from.includes('T') ? from : `${from}T00:00:00Z`,
+        to: to.includes('T') ? to : `${to}T23:59:59Z`,
+      },
     );
     return (rows ?? [])
       .map((r) => MediaRelease.safeParse(this.plain(r)))

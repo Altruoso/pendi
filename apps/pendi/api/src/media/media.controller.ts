@@ -168,8 +168,10 @@ export class MediaController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ): Promise<MediaRelease[]> {
-    const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : today();
-    const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : addDays(f, 14);
+    const valid = (v?: string) =>
+      v && !Number.isNaN(Date.parse(v)) ? v : undefined;
+    const f = valid(from) ?? today();
+    const t = valid(to) ?? addDays(f.slice(0, 10), 14);
     return this.releasesRepo.forUser(userId, f, t);
   }
 }
