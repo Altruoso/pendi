@@ -84,7 +84,13 @@ export class PlansService {
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.store.getOverrides(userId, date);
-    const plan = expandSchedule(blocks, profile, date, weather, overrides);
+    // Tracked-media releases landing on this date get a suggested watch slot.
+    const releases = await this.store
+      .getReleasesFor(userId, date, date)
+      .catch(() => []);
+    const plan = expandSchedule(blocks, profile, date, weather, overrides, {
+      releases,
+    });
     return opts.refine ? this.generator.refine(plan, profile) : plan;
   }
 

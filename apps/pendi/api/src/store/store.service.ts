@@ -9,8 +9,13 @@ import type {
   OnboardingProfile,
   ScheduleVersion,
   DayOverride,
+  Feed,
+  FeedItem,
+  FeedSubscription,
+  TrackedMedia,
+  MediaRelease,
 } from '@pendi/types';
-import type { AvatarData, Store } from './store.interface';
+import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 import { MemoryStore } from './memory.store';
 import { SurrealStore } from './surreal.store';
 
@@ -114,5 +119,64 @@ export class StoreService implements Store, OnModuleInit, OnModuleDestroy {
   }
   deleteAllUserData(userId: string): Promise<void> {
     return this.impl.deleteAllUserData(userId);
+  }
+
+  // ── Feeds & reader ───────────────────────────────────────────────────────
+  upsertFeed(feed: Omit<Feed, 'id'> & { id?: string }): Promise<Feed> {
+    return this.impl.upsertFeed(feed);
+  }
+  updateFeed(feedId: string, patch: Partial<Omit<Feed, 'id'>>): Promise<void> {
+    return this.impl.updateFeed(feedId, patch);
+  }
+  listSubscribedFeeds(): Promise<Feed[]> {
+    return this.impl.listSubscribedFeeds();
+  }
+  subscribeFeed(userId: string, feedId: string): Promise<void> {
+    return this.impl.subscribeFeed(userId, feedId);
+  }
+  unsubscribeFeed(userId: string, feedId: string): Promise<void> {
+    return this.impl.unsubscribeFeed(userId, feedId);
+  }
+  getSubscriptions(userId: string): Promise<FeedSubscription[]> {
+    return this.impl.getSubscriptions(userId);
+  }
+  insertFeedItems(
+    feedId: string,
+    items: Omit<FeedItem, 'feedId' | 'feedTitle' | 'read'>[],
+  ): Promise<number> {
+    return this.impl.insertFeedItems(feedId, items);
+  }
+  getFeedItems(userId: string, query?: FeedItemQuery): Promise<FeedItem[]> {
+    return this.impl.getFeedItems(userId, query);
+  }
+  markItemsRead(userId: string, guids: string[] | 'all'): Promise<void> {
+    return this.impl.markItemsRead(userId, guids);
+  }
+
+  // ── Tracked media & releases ─────────────────────────────────────────────
+  trackMedia(
+    userId: string,
+    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+  ): Promise<TrackedMedia> {
+    return this.impl.trackMedia(userId, item);
+  }
+  untrackMedia(userId: string, id: string): Promise<void> {
+    return this.impl.untrackMedia(userId, id);
+  }
+  getTrackedMedia(userId: string): Promise<TrackedMedia[]> {
+    return this.impl.getTrackedMedia(userId);
+  }
+  listAllTrackedMedia(): Promise<TrackedMedia[]> {
+    return this.impl.listAllTrackedMedia();
+  }
+  upsertReleases(releases: MediaRelease[]): Promise<void> {
+    return this.impl.upsertReleases(releases);
+  }
+  getReleasesFor(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<MediaRelease[]> {
+    return this.impl.getReleasesFor(userId, from, to);
   }
 }

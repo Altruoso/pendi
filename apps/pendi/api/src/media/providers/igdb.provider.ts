@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { MediaSearchResult } from '@pendi/types';
+import type { MediaRelease, MediaSearchResult } from '@pendi/types';
 
 interface IgdbGame {
   id: number;
@@ -88,6 +88,58 @@ export class IgdbProvider {
       }));
     } catch (err) {
       this.logger.warn(`IGDB search failed: ${(err as Error).message}`);
+      return [];
+    }
+  }
+
+  /** Upcoming release dates for tracked games (launches, ports, DLC dates). */
+  async upcomingFor(externalIds: string[]): Promise<MediaRelease[]> {
+    if (!this.available || !externalIds.length) return [];
+    const ids = externalIds.map(Number).filter(Number.isFinite);
+    if (!ids.length) return [];
+    try {
+      const token = await this.accessToken();
+      const now = Math.floor(Date.now() / 1000);
+      const res = await fetch('https://api.igdb.com/v4/release_dates', {
+        method: 'POST',
+        headers: {
+          'Client-ID': this.clientId!,
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        body:
+          `fields date,human,game.id,game.name,game.url,game.cover.image_id; ` +
+          `where game = (${ids.join(',')}) & date >= ${now}; sort date asc; limit 50;`,
+      });
+      if (!res.ok) throw new Error(`IGDB ${res.status}`);
+      const rows = (await res.json()) as {
+        date?: number;
+        human?: string;
+        game?: { id: number; name?: string; url?: string; cover?: { image_id?: string } };
+      }[];
+      const seen = new Set<string>();
+      const out: MediaRelease[] = [];
+      for (const r of rows) {
+        if (!r.date || !r.game) continue;
+        const key = `${r.game.id}:${r.date}`;
+        if (seen.has(key)) continue; // multiple platforms, same day
+        seen.add(key);
+        out.push({
+          provider: this.id,
+          externalId: String(r.game.id),
+          kind: 'game',
+          title: r.game.name ?? `#${r.game.id}`,
+          label: r.human ? `Release (${r.human})` : 'Release',
+          releaseAt: new Date(r.date * 1000).toISOString(),
+          url: r.game.url,
+          imageUrl: r.game.cover?.image_id
+            ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${r.game.cover.image_id}.jpg`
+            : undefined,
+        });
+      }
+      return out;
+    } catch (err) {
+      this.logger.warn(`IGDB release lookup failed: ${(err as Error).message}`);
       return [];
     }
   }

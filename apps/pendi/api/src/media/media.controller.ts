@@ -1,18 +1,40 @@
 import {
   BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
+  Param,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { MediaKind, type MediaSearchResponse } from '@pendi/types';
-import { AuthGuard } from '../auth/auth.guard';
+import {
+  MediaKind,
+  TrackMediaRequest,
+  type MediaRelease,
+  type MediaSearchResponse,
+  type TrackedMedia,
+} from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { StoreService } from '../store/store.service';
 import { MediaService } from './media.service';
+import { ReleaseSyncService } from './release-sync.service';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (iso: string, n: number) =>
+  new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000)
+    .toISOString()
+    .slice(0, 10);
 
 @Controller('media')
 @UseGuards(AuthGuard)
 export class MediaController {
-  constructor(private readonly media: MediaService) {}
+  constructor(
+    private readonly media: MediaService,
+    private readonly store: StoreService,
+    private readonly releaseSync: ReleaseSyncService,
+  ) {}
 
   /** Search games/anime/movies/… across whichever providers have keys. */
   @Get('search')
@@ -29,5 +51,44 @@ export class MediaController {
       parsedKind = parsed.data;
     }
     return this.media.search(query, parsedKind);
+  }
+
+  /** Track a picked search result; releases sync immediately (best-effort). */
+  @Post('track')
+  async track(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const parsed = TrackMediaRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const tracked = await this.store.trackMedia(userId, parsed.data);
+    void this.releaseSync.syncFor([tracked]);
+    return tracked;
+  }
+
+  @Delete('track/:id')
+  async untrack(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.store.untrackMedia(userId, id);
+    return { ok: true };
+  }
+
+  @Get('tracked')
+  tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
+    return this.store.getTrackedMedia(userId);
+  }
+
+  /** Upcoming releases for this user's tracked media (default: next 14 days). */
+  @Get('releases')
+  releases(
+    @CurrentUserId() userId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<MediaRelease[]> {
+    const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : today();
+    const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : addDays(f, 14);
+    return this.store.getReleasesFor(userId, f, t);
   }
 }

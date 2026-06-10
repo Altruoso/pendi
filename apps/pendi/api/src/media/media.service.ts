@@ -6,43 +6,66 @@ import type {
 } from '@pendi/types';
 import { IgdbProvider } from './providers/igdb.provider';
 import { HltbProvider } from './providers/hltb.provider';
+import { AnilistProvider } from './providers/anilist.provider';
+import { TmdbProvider } from './providers/tmdb.provider';
+import { OpenLibraryProvider } from './providers/openlibrary.provider';
 
 /**
- * Unified media search over the free-first provider lineup. Each provider
- * self-reports availability (env keys); absent providers simply don't answer,
- * so the UI can show what's searchable without anything failing.
- *
- * Providers: IGDB (games — Twitch creds). The release-tracking workstream
- * extends this with AniList (anime/manga), TMDB (movies/TV) and Open Library
- * (books/fiction).
+ * Unified media search over the free-first provider lineup: AniList
+ * (anime/manga, keyless), TMDB (movies/TV, free key), IGDB (games, free
+ * Twitch creds, + HowLongToBeat enrichment), Open Library (books, keyless).
+ * Webtoons/serial fiction are tracked via their per-title RSS feeds instead.
+ * Each provider self-reports availability; absent keys just narrow the lineup.
  */
 @Injectable()
 export class MediaService {
   constructor(
     private readonly igdb: IgdbProvider,
     private readonly hltb: HltbProvider,
+    private readonly anilist: AnilistProvider,
+    private readonly tmdb: TmdbProvider,
+    private readonly openLibrary: OpenLibraryProvider,
   ) {}
 
   async search(query: string, kind?: MediaKind): Promise<MediaSearchResponse> {
     const providers: string[] = [];
-    const results: MediaSearchResult[] = [];
+    const jobs: Promise<MediaSearchResult[]>[] = [];
+    const want = (k: MediaKind) => !kind || kind === k;
 
-    if ((!kind || kind === 'game') && this.igdb.available) {
-      providers.push('igdb');
-      const games = await this.igdb.searchGames(query);
-      // Best-effort playtime enrichment on the top hits (decorative, parallel).
-      const enriched = await Promise.all(
-        games.map(async (g, i) => {
-          if (i >= 3) return g;
-          const hours = await this.hltb.mainHours(g.title);
-          return hours != null
-            ? { ...g, meta: { ...g.meta, hltbMainHours: hours } }
-            : g;
-        }),
+    if ((want('anime') || want('manga')) && this.anilist.available) {
+      providers.push(this.anilist.id);
+      if (want('anime')) jobs.push(this.anilist.search(query, 'anime'));
+      if (want('manga')) jobs.push(this.anilist.search(query, 'manga'));
+    }
+    if ((want('movie') || want('tv')) && this.tmdb.available) {
+      providers.push(this.tmdb.id);
+      if (want('movie')) jobs.push(this.tmdb.search(query, 'movie'));
+      if (want('tv')) jobs.push(this.tmdb.search(query, 'tv'));
+    }
+    if ((want('book') || want('fiction')) && this.openLibrary.available) {
+      providers.push(this.openLibrary.id);
+      jobs.push(this.openLibrary.search(query));
+    }
+    if (want('game') && this.igdb.available) {
+      providers.push(this.igdb.id);
+      jobs.push(
+        this.igdb.searchGames(query).then(async (games) =>
+          Promise.all(
+            games.map(async (g, i) => {
+              if (i >= 3) return g;
+              const hours = await this.hltb.mainHours(g.title);
+              return hours != null
+                ? { ...g, meta: { ...g.meta, hltbMainHours: hours } }
+                : g;
+            }),
+          ),
+        ),
       );
-      results.push(...enriched);
     }
 
-    return { results, providers };
+    const settled = await Promise.all(jobs);
+    const perJobCap = kind ? 8 : 5;
+    const results = settled.flatMap((r) => r.slice(0, perJobCap));
+    return { results, providers: [...new Set(providers)] };
   }
 }

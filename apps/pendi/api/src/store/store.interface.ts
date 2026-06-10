@@ -2,7 +2,20 @@ import type {
   OnboardingProfile,
   ScheduleVersion,
   DayOverride,
+  Feed,
+  FeedItem,
+  FeedSubscription,
+  TrackedMedia,
+  MediaRelease,
 } from '@pendi/types';
+
+/** Options for listing reader items. */
+export interface FeedItemQuery {
+  limit?: number;
+  unreadOnly?: boolean;
+  /** Only items from this feed. */
+  feedId?: string;
+}
 
 /** A stored profile avatar: raw image bytes plus the MIME type to serve it with. */
 export interface AvatarData {
@@ -60,6 +73,44 @@ export interface Store {
   getAvatar(userId: string): Promise<AvatarData | null>;
   /** Remove the user's avatar. */
   deleteAvatar(userId: string): Promise<void>;
+
+  // ── Feeds & reader ──────────────────────────────────────────────────────
+  /** Create-or-get a feed by URL (URL is the natural key). */
+  upsertFeed(feed: Omit<Feed, 'id'> & { id?: string }): Promise<Feed>;
+  /** Patch feed metadata (poll bookkeeping: title, lastPolledAt, lastError…). */
+  updateFeed(feedId: string, patch: Partial<Omit<Feed, 'id'>>): Promise<void>;
+  /** Feeds with at least one subscriber (the poller's work list). */
+  listSubscribedFeeds(): Promise<Feed[]>;
+  subscribeFeed(userId: string, feedId: string): Promise<void>;
+  unsubscribeFeed(userId: string, feedId: string): Promise<void>;
+  getSubscriptions(userId: string): Promise<FeedSubscription[]>;
+  /** Insert new items (deduped by feed+guid); returns how many were new. */
+  insertFeedItems(
+    feedId: string,
+    items: Omit<FeedItem, 'feedId' | 'feedTitle' | 'read'>[],
+  ): Promise<number>;
+  /** Reader items across the user's subscriptions, newest first, with read flags. */
+  getFeedItems(userId: string, query?: FeedItemQuery): Promise<FeedItem[]>;
+  /** Mark items read (`guids`) or everything currently unread (`all`). */
+  markItemsRead(userId: string, guids: string[] | 'all'): Promise<void>;
+
+  // ── Tracked media & releases ────────────────────────────────────────────
+  trackMedia(
+    userId: string,
+    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+  ): Promise<TrackedMedia>;
+  untrackMedia(userId: string, id: string): Promise<void>;
+  getTrackedMedia(userId: string): Promise<TrackedMedia[]>;
+  /** Every distinct tracked item across all users (release-sync work list). */
+  listAllTrackedMedia(): Promise<TrackedMedia[]>;
+  /** Upsert releases (keyed provider+externalId+label). */
+  upsertReleases(releases: MediaRelease[]): Promise<void>;
+  /** Releases in [from, to] for media THIS user tracks. */
+  getReleasesFor(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<MediaRelease[]>;
 
   /** Erase ALL app data for a user (profile, schedules, overrides, avatar) —
    *  used on account deletion. The Better Auth account/sessions are removed

@@ -1,9 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import type {
   OnboardingProfile,
   ScheduleVersion,
   DayOverride,
+  Feed,
+  FeedItem,
+  FeedSubscription,
+  TrackedMedia,
+  MediaRelease,
 } from '@pendi/types';
-import type { AvatarData, Store } from './store.interface';
+import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 
 /** In-memory store — for tests/CI and as a fallback when no DB is configured. */
 export class MemoryStore implements Store {
@@ -15,6 +21,17 @@ export class MemoryStore implements Store {
   // userId → (`${date}:${uid}` → override)
   private readonly overrides = new Map<string, Map<string, DayOverride>>();
   private readonly avatars = new Map<string, AvatarData>();
+  private readonly feeds = new Map<string, Feed>(); // feedId → feed
+  // userId → (feedId → addedAt)
+  private readonly subs = new Map<string, Map<string, string>>();
+  // feedId → (guid → item)
+  private readonly items = new Map<string, Map<string, Omit<FeedItem, 'feedTitle' | 'read'>>>();
+  // userId → set of read guids
+  private readonly reads = new Map<string, Set<string>>();
+  // userId → (id → tracked)
+  private readonly tracked = new Map<string, Map<string, TrackedMedia>>();
+  // `${provider}:${externalId}:${label}` → release
+  private readonly releases = new Map<string, MediaRelease>();
 
   init(): Promise<void> {
     return Promise.resolve();
@@ -96,11 +113,171 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
+  // ── Feeds & reader ─────────────────────────────────────────────────────
+
+  upsertFeed(feed: Omit<Feed, 'id'> & { id?: string }): Promise<Feed> {
+    const existing = [...this.feeds.values()].find((f) => f.url === feed.url);
+    if (existing) return Promise.resolve(existing);
+    const full: Feed = { ...feed, id: feed.id ?? randomUUID() };
+    this.feeds.set(full.id, full);
+    return Promise.resolve(full);
+  }
+
+  updateFeed(feedId: string, patch: Partial<Omit<Feed, 'id'>>): Promise<void> {
+    const f = this.feeds.get(feedId);
+    if (f) this.feeds.set(feedId, { ...f, ...patch });
+    return Promise.resolve();
+  }
+
+  listSubscribedFeeds(): Promise<Feed[]> {
+    const wanted = new Set<string>();
+    for (const m of this.subs.values()) for (const id of m.keys()) wanted.add(id);
+    return Promise.resolve([...wanted].flatMap((id) => this.feeds.get(id) ?? []));
+  }
+
+  subscribeFeed(userId: string, feedId: string): Promise<void> {
+    const m = this.subs.get(userId) ?? new Map<string, string>();
+    if (!m.has(feedId)) m.set(feedId, new Date().toISOString());
+    this.subs.set(userId, m);
+    return Promise.resolve();
+  }
+
+  unsubscribeFeed(userId: string, feedId: string): Promise<void> {
+    this.subs.get(userId)?.delete(feedId);
+    return Promise.resolve();
+  }
+
+  getSubscriptions(userId: string): Promise<FeedSubscription[]> {
+    const m = this.subs.get(userId) ?? new Map<string, string>();
+    return Promise.resolve(
+      [...m.entries()].flatMap(([feedId, addedAt]) => {
+        const feed = this.feeds.get(feedId);
+        return feed ? [{ feed, addedAt }] : [];
+      }),
+    );
+  }
+
+  insertFeedItems(
+    feedId: string,
+    items: Omit<FeedItem, 'feedId' | 'feedTitle' | 'read'>[],
+  ): Promise<number> {
+    const byGuid = this.items.get(feedId) ?? new Map();
+    let added = 0;
+    for (const it of items) {
+      if (byGuid.has(it.guid)) continue;
+      byGuid.set(it.guid, { ...it, feedId });
+      added++;
+    }
+    this.items.set(feedId, byGuid);
+    return Promise.resolve(added);
+  }
+
+  getFeedItems(userId: string, query: FeedItemQuery = {}): Promise<FeedItem[]> {
+    const limit = query.limit ?? 100;
+    const subIds = [...(this.subs.get(userId)?.keys() ?? [])].filter(
+      (id) => !query.feedId || id === query.feedId,
+    );
+    const read = this.reads.get(userId) ?? new Set<string>();
+    const all: FeedItem[] = subIds.flatMap((feedId) => {
+      const feed = this.feeds.get(feedId);
+      return [...(this.items.get(feedId)?.values() ?? [])].map((it) => ({
+        ...it,
+        feedTitle: feed?.title ?? '',
+        read: read.has(it.guid),
+      }));
+    });
+    return Promise.resolve(
+      all
+        .filter((it) => !query.unreadOnly || !it.read)
+        .sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
+        .slice(0, limit),
+    );
+  }
+
+  async markItemsRead(userId: string, guids: string[] | 'all'): Promise<void> {
+    const read = this.reads.get(userId) ?? new Set<string>();
+    const list =
+      guids === 'all'
+        ? (await this.getFeedItems(userId, { limit: 1000 })).map((i) => i.guid)
+        : guids;
+    for (const g of list) read.add(g);
+    this.reads.set(userId, read);
+  }
+
+  // ── Tracked media & releases ───────────────────────────────────────────
+
+  trackMedia(
+    userId: string,
+    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+  ): Promise<TrackedMedia> {
+    const m = this.tracked.get(userId) ?? new Map<string, TrackedMedia>();
+    const existing = [...m.values()].find(
+      (t) => t.provider === item.provider && t.externalId === item.externalId,
+    );
+    if (existing) return Promise.resolve(existing);
+    const full: TrackedMedia = {
+      ...item,
+      id: randomUUID(),
+      addedAt: new Date().toISOString(),
+    };
+    m.set(full.id, full);
+    this.tracked.set(userId, m);
+    return Promise.resolve(full);
+  }
+
+  untrackMedia(userId: string, id: string): Promise<void> {
+    this.tracked.get(userId)?.delete(id);
+    return Promise.resolve();
+  }
+
+  getTrackedMedia(userId: string): Promise<TrackedMedia[]> {
+    return Promise.resolve([...(this.tracked.get(userId)?.values() ?? [])]);
+  }
+
+  listAllTrackedMedia(): Promise<TrackedMedia[]> {
+    const seen = new Map<string, TrackedMedia>();
+    for (const m of this.tracked.values()) {
+      for (const t of m.values()) seen.set(`${t.provider}:${t.externalId}`, t);
+    }
+    return Promise.resolve([...seen.values()]);
+  }
+
+  upsertReleases(releases: MediaRelease[]): Promise<void> {
+    for (const r of releases) {
+      this.releases.set(`${r.provider}:${r.externalId}:${r.label}`, r);
+    }
+    return Promise.resolve();
+  }
+
+  getReleasesFor(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<MediaRelease[]> {
+    const mine = new Set(
+      [...(this.tracked.get(userId)?.values() ?? [])].map(
+        (t) => `${t.provider}:${t.externalId}`,
+      ),
+    );
+    return Promise.resolve(
+      [...this.releases.values()]
+        .filter((r) => mine.has(`${r.provider}:${r.externalId}`))
+        .filter((r) => {
+          const d = r.releaseAt.slice(0, 10);
+          return d >= from && d <= to;
+        })
+        .sort((a, b) => a.releaseAt.localeCompare(b.releaseAt)),
+    );
+  }
+
   deleteAllUserData(userId: string): Promise<void> {
     this.profiles.delete(userId);
     this.schedules.delete(userId);
     this.overrides.delete(userId);
     this.avatars.delete(userId);
+    this.subs.delete(userId);
+    this.reads.delete(userId);
+    this.tracked.delete(userId);
     return Promise.resolve();
   }
 }

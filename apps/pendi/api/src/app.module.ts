@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -11,6 +12,7 @@ import { ProfileModule } from './profile/profile.module';
 import { PlansModule } from './plans/plans.module';
 import { SuggestModule } from './suggest/suggest.module';
 import { MediaModule } from './media/media.module';
+import { FeedsModule } from './feeds/feeds.module';
 
 @Module({
   imports: [
@@ -20,6 +22,7 @@ import { MediaModule } from './media/media.module';
       isGlobal: true,
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
+    ScheduleModule.forRoot(),
     StoreModule,
     MailModule,
     AuthModule,
@@ -28,6 +31,7 @@ import { MediaModule } from './media/media.module';
     PlansModule,
     SuggestModule,
     MediaModule,
+    FeedsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

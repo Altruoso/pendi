@@ -1,15 +1,22 @@
+import { z } from "zod";
 import {
   EnrichAmenityResponse,
+  FeedItem,
+  FeedRecommendation,
+  FeedSubscription,
   GeneratedDayPlan,
+  MediaRelease,
   MediaSearchResponse,
   OnboardingProfile,
   SuggestResponse,
+  TrackedMedia,
   type ConnectivityMode,
   type MediaKind,
   type SaveOverrideRequest,
   type ScheduleUpdateRequest,
   type ScheduleVersion,
   type SuggestKind,
+  type TrackMediaRequest,
 } from "@pendi/types";
 
 export type { ConnectivityMode } from "@pendi/types";
@@ -191,5 +198,86 @@ export class PendiClient {
     return MediaSearchResponse.parse(
       await this.json(`/media/search?${params}`),
     );
+  }
+
+  // ── Tracked media & releases ─────────────────────────────────────────────
+
+  /** Track a picked search result for release notifications & watch slots. */
+  async trackMedia(input: TrackMediaRequest): Promise<TrackedMedia> {
+    return TrackedMedia.parse(await this.post(`/media/track`, input));
+  }
+
+  async untrackMedia(id: string): Promise<void> {
+    const res = await this.request(`/media/track/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for untrack`);
+    }
+  }
+
+  async getTrackedMedia(): Promise<TrackedMedia[]> {
+    return z.array(TrackedMedia).parse(await this.json(`/media/tracked`));
+  }
+
+  /** Upcoming releases for tracked media (defaults to the next two weeks). */
+  async getReleases(from?: string, to?: string): Promise<MediaRelease[]> {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.size ? `?${params}` : "";
+    return z.array(MediaRelease).parse(await this.json(`/media/releases${qs}`));
+  }
+
+  // ── Feeds & reader ───────────────────────────────────────────────────────
+
+  async getFeedSubscriptions(): Promise<FeedSubscription[]> {
+    return z
+      .array(FeedSubscription)
+      .parse(await this.json(`/feeds/subscriptions`));
+  }
+
+  /** Subscribe by feed URL (validated + first items ingested server-side). */
+  async subscribeFeed(url: string): Promise<FeedSubscription> {
+    return FeedSubscription.parse(
+      await this.post(`/feeds/subscriptions`, { url }),
+    );
+  }
+
+  async unsubscribeFeed(feedId: string): Promise<void> {
+    const res = await this.request(
+      `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for unsubscribe`,
+      );
+    }
+  }
+
+  async getFeedItems(opts?: {
+    unreadOnly?: boolean;
+    feedId?: string;
+    limit?: number;
+  }): Promise<FeedItem[]> {
+    const params = new URLSearchParams();
+    if (opts?.unreadOnly) params.set("unread", "true");
+    if (opts?.feedId) params.set("feedId", opts.feedId);
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    const qs = params.size ? `?${params}` : "";
+    return z.array(FeedItem).parse(await this.json(`/feeds/items${qs}`));
+  }
+
+  /** Mark specific items (or everything unread) as read. */
+  async markFeedItemsRead(guids: string[] | "all"): Promise<void> {
+    await this.post(`/feeds/items/read`, { guids });
+  }
+
+  /** Curated feed recommendations matched to the profile's interests. */
+  async getFeedRecommendations(): Promise<FeedRecommendation[]> {
+    return z
+      .array(FeedRecommendation)
+      .parse(await this.json(`/feeds/recommendations`));
   }
 }

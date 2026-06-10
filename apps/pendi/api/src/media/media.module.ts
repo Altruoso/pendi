@@ -1,12 +1,24 @@
 import { Module } from '@nestjs/common';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
+import { ReleaseSyncService } from './release-sync.service';
 import { IgdbProvider } from './providers/igdb.provider';
 import { HltbProvider } from './providers/hltb.provider';
+import { AnilistProvider } from './providers/anilist.provider';
+import { TmdbProvider } from './providers/tmdb.provider';
+import { OpenLibraryProvider } from './providers/openlibrary.provider';
 
 @Module({
   controllers: [MediaController],
-  providers: [MediaService, IgdbProvider, HltbProvider],
-  exports: [MediaService],
+  providers: [
+    MediaService,
+    ReleaseSyncService,
+    IgdbProvider,
+    HltbProvider,
+    AnilistProvider,
+    TmdbProvider,
+    OpenLibraryProvider,
+  ],
+  exports: [MediaService, ReleaseSyncService],
 })
 export class MediaModule {}

@@ -528,3 +528,71 @@ export const MediaSearchResponse = z.object({
   providers: z.array(z.string()).default([]),
 });
 export type MediaSearchResponse = z.infer<typeof MediaSearchResponse>;
+
+/** A media item the user tracks for releases (episodes/chapters/patches). */
+export const TrackedMedia = z.object({
+  id: z.string(),
+  kind: MediaKind,
+  provider: z.string(),
+  externalId: z.string(),
+  title: z.string(),
+  imageUrl: z.string().optional(),
+  url: z.string().optional(),
+  addedAt: z.iso.datetime(),
+});
+export type TrackedMedia = z.infer<typeof TrackedMedia>;
+
+/** Input to start tracking (usually a picked MediaSearchResult). */
+export const TrackMediaRequest = z.object({
+  kind: MediaKind,
+  provider: z.string(),
+  externalId: z.string(),
+  title: z.string().min(1),
+  imageUrl: z.string().optional(),
+  url: z.string().optional(),
+});
+export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
+
+// ── Feeds & in-app reader ────────────────────────────────────────────────────
+
+export const Feed = z.object({
+  id: z.string(),
+  url: z.string(),
+  title: z.string().default(""),
+  siteUrl: z.string().optional(),
+  imageUrl: z.string().optional(),
+  lastPolledAt: z.iso.datetime().optional(),
+  lastError: z.string().optional(),
+});
+export type Feed = z.infer<typeof Feed>;
+
+export const FeedSubscription = z.object({
+  feed: Feed,
+  addedAt: z.iso.datetime(),
+});
+export type FeedSubscription = z.infer<typeof FeedSubscription>;
+
+/** A curated/recommended feed (from @pendi/presets or AI). */
+export const FeedRecommendation = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  blurb: z.string().default(""),
+  tags: z.array(z.string()).default([]),
+});
+export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
+
+/** One reader item; `summary`/`content` are sanitized server-side at ingest. */
+export const FeedItem = z.object({
+  feedId: z.string(),
+  feedTitle: z.string().default(""),
+  guid: z.string(),
+  title: z.string().default("(untitled)"),
+  link: z.string().optional(),
+  summary: z.string().default(""),
+  content: z.string().optional(),
+  imageUrl: z.string().optional(),
+  publishedAt: z.iso.datetime().optional(),
+  read: z.boolean().default(false),
+});
+export type FeedItem = z.infer<typeof FeedItem>;

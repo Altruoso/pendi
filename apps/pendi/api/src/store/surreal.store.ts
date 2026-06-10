@@ -1,7 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { RecordId, type Surreal } from 'surrealdb';
-import { OnboardingProfile, ScheduleVersion, DayOverride } from '@pendi/types';
-import type { AvatarData, Store } from './store.interface';
+import {
+  OnboardingProfile,
+  ScheduleVersion,
+  DayOverride,
+  Feed,
+  FeedItem,
+  FeedSubscription,
+  TrackedMedia,
+  MediaRelease,
+} from '@pendi/types';
+import type { AvatarData, FeedItemQuery, Store } from './store.interface';
 import { connectSurreal, type SurrealConnectConfig } from './surreal-connect';
 
 export type SurrealConfig = SurrealConnectConfig;
@@ -32,8 +42,21 @@ export class SurrealStore implements Store {
       DEFINE TABLE IF NOT EXISTS schedule SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS override SCHEMALESS;
       DEFINE TABLE IF NOT EXISTS avatar SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS feed SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS subscription SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS feed_item SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS tracked_media SCHEMALESS;
+      DEFINE TABLE IF NOT EXISTS media_release SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
       DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
+      DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
+      DEFINE INDEX IF NOT EXISTS subscription_user ON subscription FIELDS user;
+      DEFINE INDEX IF NOT EXISTS subscription_feed ON subscription FIELDS feedId;
+      DEFINE INDEX IF NOT EXISTS feed_item_feed ON feed_item FIELDS feedId;
+      DEFINE INDEX IF NOT EXISTS item_read_user ON item_read FIELDS user;
+      DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
+      DEFINE INDEX IF NOT EXISTS media_release_at ON media_release FIELDS releaseAt;
     `);
     // Avatar object storage is optional: it needs SurrealDB started with
     // `--allow-experimental files` and SURREAL_BUCKET_FOLDER_ALLOWLIST. Guard it
@@ -221,9 +244,264 @@ export class SurrealStore implements Store {
     await this.db.query(
       `DELETE type::record('profile', $uid);
        DELETE schedule WHERE user = type::record('user', $uid);
-       DELETE override WHERE user = type::record('user', $uid);`,
+       DELETE override WHERE user = type::record('user', $uid);
+       DELETE subscription WHERE user = type::record('user', $uid);
+       DELETE item_read WHERE user = type::record('user', $uid);
+       DELETE tracked_media WHERE user = type::record('user', $uid);`,
       { uid: userId },
     );
+  }
+
+  // ── Feeds & reader ─────────────────────────────────────────────────────
+
+  private parseFeeds(rows: unknown[] | undefined): Feed[] {
+    return (rows ?? [])
+      .map((r) => Feed.safeParse(this.stripNulls(r)))
+      .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  /** SurrealDB stores absent optionals as NULL; zod optionals want undefined. */
+  private stripNulls(row: unknown): unknown {
+    if (row == null || typeof row !== 'object') return row;
+    return Object.fromEntries(
+      Object.entries(row as Record<string, unknown>).filter(
+        ([, v]) => v !== null,
+      ),
+    );
+  }
+
+  async upsertFeed(feed: Omit<Feed, 'id'> & { id?: string }): Promise<Feed> {
+    const [existing] = await this.db.query<[unknown[]]>(
+      `SELECT meta::id(id) AS id, url, title, siteUrl, imageUrl, lastPolledAt, lastError
+         FROM feed WHERE url = $url;`,
+      { url: feed.url },
+    );
+    const found = this.parseFeeds(existing);
+    if (found[0]) return found[0];
+    const id = feed.id ?? randomUUID();
+    const { id: _drop, ...data } = feed;
+    await this.db.query(`CREATE type::record('feed', $fid) CONTENT $data;`, {
+      fid: id,
+      data,
+    });
+    return { ...feed, id };
+  }
+
+  async updateFeed(
+    feedId: string,
+    patch: Partial<Omit<Feed, 'id'>>,
+  ): Promise<void> {
+    await this.db.query(`UPDATE type::record('feed', $fid) MERGE $patch;`, {
+      fid: feedId,
+      patch,
+    });
+  }
+
+  async listSubscribedFeeds(): Promise<Feed[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT meta::id(id) AS id, url, title, siteUrl, imageUrl, lastPolledAt, lastError
+         FROM feed WHERE meta::id(id) INSIDE (SELECT VALUE feedId FROM subscription);`,
+    );
+    return this.parseFeeds(rows);
+  }
+
+  async subscribeFeed(userId: string, feedId: string): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('subscription', [$uid, $fid]) CONTENT {
+         user: type::record('user', $uid), feedId: $fid, addedAt: $at };`,
+      { uid: userId, fid: feedId, at: new Date().toISOString() },
+    );
+  }
+
+  async unsubscribeFeed(userId: string, feedId: string): Promise<void> {
+    await this.db.query(
+      `DELETE type::record('subscription', [$uid, $fid]);`,
+      { uid: userId, fid: feedId },
+    );
+  }
+
+  async getSubscriptions(userId: string): Promise<FeedSubscription[]> {
+    const [subs] = await this.db.query<
+      [{ feedId: string; addedAt: string }[]]
+    >(
+      `SELECT feedId, addedAt FROM subscription WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+    if (!subs?.length) return [];
+    const [feedRows] = await this.db.query<[unknown[]]>(
+      `SELECT meta::id(id) AS id, url, title, siteUrl, imageUrl, lastPolledAt, lastError
+         FROM feed WHERE meta::id(id) INSIDE $ids;`,
+      { ids: subs.map((s) => s.feedId) },
+    );
+    const feeds = new Map(this.parseFeeds(feedRows).map((f) => [f.id, f]));
+    return subs
+      .flatMap((s) => {
+        const feed = feeds.get(s.feedId);
+        return feed ? [{ feed, addedAt: s.addedAt }] : [];
+      })
+      .sort((a, b) => a.feed.title.localeCompare(b.feed.title));
+  }
+
+  async insertFeedItems(
+    feedId: string,
+    items: Omit<FeedItem, 'feedId' | 'feedTitle' | 'read'>[],
+  ): Promise<number> {
+    if (!items.length) return 0;
+    const [existing] = await this.db.query<[{ guid: string }[]]>(
+      `SELECT guid FROM feed_item WHERE feedId = $fid AND guid INSIDE $guids;`,
+      { fid: feedId, guids: items.map((i) => i.guid) },
+    );
+    const have = new Set((existing ?? []).map((r) => r.guid));
+    const fresh = items.filter((i) => !have.has(i.guid));
+    for (const item of fresh) {
+      await this.db.query(
+        `UPSERT type::record('feed_item', [$fid, $guid]) CONTENT $data;`,
+        { fid: feedId, guid: item.guid, data: { ...item, feedId } },
+      );
+    }
+    return fresh.length;
+  }
+
+  async getFeedItems(
+    userId: string,
+    query: FeedItemQuery = {},
+  ): Promise<FeedItem[]> {
+    const limit = query.limit ?? 100;
+    const subs = await this.getSubscriptions(userId);
+    const feedIds = subs
+      .map((s) => s.feed.id)
+      .filter((id) => !query.feedId || id === query.feedId);
+    if (!feedIds.length) return [];
+    const titles = new Map(subs.map((s) => [s.feed.id, s.feed.title]));
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT feedId, guid, title, link, summary, content, imageUrl, publishedAt
+         FROM feed_item WHERE feedId INSIDE $ids
+         ORDER BY publishedAt DESC LIMIT $limit;`,
+      { ids: feedIds, limit: limit * 2 },
+    );
+    const [readRows] = await this.db.query<[{ guid: string }[]]>(
+      `SELECT guid FROM item_read WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+    const read = new Set((readRows ?? []).map((r) => r.guid));
+    return (rows ?? [])
+      .map((r) => {
+        const base = this.stripNulls(r) as Record<string, unknown>;
+        return FeedItem.safeParse({
+          ...base,
+          feedTitle: titles.get(base.feedId as string) ?? '',
+          read: read.has(base.guid as string),
+        });
+      })
+      .flatMap((p) => (p.success ? [p.data] : []))
+      .filter((it) => !query.unreadOnly || !it.read)
+      .slice(0, limit);
+  }
+
+  async markItemsRead(userId: string, guids: string[] | 'all'): Promise<void> {
+    const list =
+      guids === 'all'
+        ? (await this.getFeedItems(userId, { limit: 1000, unreadOnly: true })).map(
+            (i) => i.guid,
+          )
+        : guids;
+    const at = new Date().toISOString();
+    for (const guid of list) {
+      await this.db.query(
+        `UPSERT type::record('item_read', [$uid, $guid]) CONTENT {
+           user: type::record('user', $uid), guid: $guid, readAt: $at };`,
+        { uid: userId, guid, at },
+      );
+    }
+  }
+
+  // ── Tracked media & releases ───────────────────────────────────────────
+
+  private parseTracked(rows: unknown[] | undefined): TrackedMedia[] {
+    return (rows ?? [])
+      .map((r) => TrackedMedia.safeParse(this.stripNulls(r)))
+      .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  async trackMedia(
+    userId: string,
+    item: Omit<TrackedMedia, 'id' | 'addedAt'>,
+  ): Promise<TrackedMedia> {
+    const full: TrackedMedia = {
+      ...item,
+      id: randomUUID(),
+      addedAt: new Date().toISOString(),
+    };
+    // The record id is composite [user, provider, externalId]; the API-facing
+    // uuid lives in the `tid` field (a CONTENT `id` would clash with record id).
+    const { id: tid, ...rest } = full;
+    await this.db.query(
+      `UPSERT type::record('tracked_media', [$uid, $provider, $eid]) CONTENT $data;`,
+      {
+        uid: userId,
+        provider: item.provider,
+        eid: item.externalId,
+        data: { ...rest, tid, user: new RecordId('user', userId) },
+      },
+    );
+    return full;
+  }
+
+  async untrackMedia(userId: string, id: string): Promise<void> {
+    // `tid` is our uuid field (record ids are composite) — delete by field.
+    await this.db.query(
+      `DELETE tracked_media WHERE user = type::record('user', $uid) AND tid = $tid;`,
+      { uid: userId, tid: id },
+    );
+  }
+
+  async getTrackedMedia(userId: string): Promise<TrackedMedia[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, kind, provider, externalId, title, imageUrl, url, addedAt
+         FROM tracked_media WHERE user = type::record('user', $uid);`,
+      { uid: userId },
+    );
+    return this.parseTracked(rows);
+  }
+
+  async listAllTrackedMedia(): Promise<TrackedMedia[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT tid AS id, kind, provider, externalId, title, imageUrl, url, addedAt FROM tracked_media;`,
+    );
+    const seen = new Map<string, TrackedMedia>();
+    for (const t of this.parseTracked(rows)) {
+      seen.set(`${t.provider}:${t.externalId}`, t);
+    }
+    return [...seen.values()];
+  }
+
+  async upsertReleases(releases: MediaRelease[]): Promise<void> {
+    for (const r of releases) {
+      await this.db.query(
+        `UPSERT type::record('media_release', [$provider, $eid, $label]) CONTENT $data;`,
+        { provider: r.provider, eid: r.externalId, label: r.label, data: r },
+      );
+    }
+  }
+
+  async getReleasesFor(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<MediaRelease[]> {
+    const tracked = await this.getTrackedMedia(userId);
+    if (!tracked.length) return [];
+    const mine = new Set(tracked.map((t) => `${t.provider}:${t.externalId}`));
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT provider, externalId, kind, title, label, releaseAt, url, imageUrl
+         FROM media_release WHERE releaseAt >= $from AND releaseAt <= $to;`,
+      { from: `${from}T00:00:00Z`, to: `${to}T23:59:59Z` },
+    );
+    return (rows ?? [])
+      .map((r) => MediaRelease.safeParse(this.stripNulls(r)))
+      .flatMap((p) => (p.success ? [p.data] : []))
+      .filter((r) => mine.has(`${r.provider}:${r.externalId}`))
+      .sort((a, b) => a.releaseAt.localeCompare(b.releaseAt));
   }
 
   private async readOverrides(
