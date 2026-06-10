@@ -568,6 +568,27 @@
 			reader.subs.length ? Promise.resolve() : loadRecommendations()
 		]);
 	});
+
+	// "Coming up" is windowed from *today* server-side, so a tab that lives
+	// past midnight shows yesterday's list. Reload on day rollover — checked on
+	// a slow tick AND on focus/visibility, since timers don't fire through
+	// laptop sleep. (Separate non-async onMount: async ones can't clean up.)
+	onMount(() => {
+		let day = new Date().toDateString();
+		const refreshIfNewDay = () => {
+			if (new Date().toDateString() === day) return;
+			day = new Date().toDateString();
+			if (auth.isLoggedIn) void loadWatchlist();
+		};
+		const tick = setInterval(refreshIfNewDay, 60_000);
+		window.addEventListener('focus', refreshIfNewDay);
+		document.addEventListener('visibilitychange', refreshIfNewDay);
+		return () => {
+			clearInterval(tick);
+			window.removeEventListener('focus', refreshIfNewDay);
+			document.removeEventListener('visibilitychange', refreshIfNewDay);
+		};
+	});
 </script>
 
 {#snippet feedRow(sub: (typeof reader.subs)[number], indent: boolean)}
