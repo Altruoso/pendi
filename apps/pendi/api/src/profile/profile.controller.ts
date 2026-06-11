@@ -11,7 +11,6 @@ import {
   Post,
   Req,
   Res,
-  ServiceUnavailableException,
   UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
@@ -101,11 +100,6 @@ export class ProfileController {
     @Req() req: Request,
     @CurrentUserId() userId: string,
   ): Promise<void> {
-    if (!this.avatars.enabled) {
-      throw new ServiceUnavailableException(
-        'Avatar storage is not enabled on this server',
-      );
-    }
     const mime = (contentType ?? '').split(';')[0].trim().toLowerCase();
     if (!ALLOWED_AVATAR_MIME.has(mime)) {
       throw new UnsupportedMediaTypeException(

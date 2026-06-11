@@ -2,7 +2,7 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { defineSchema } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
-import { connectSurreal } from '../store/surreal-connect';
+import { connectSurreal } from '@pendi/data';
 import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';

@@ -1,38 +1,30 @@
-import { Global, Module } from '@nestjs/common';
-import { DbService } from './db.service';
-import { PurgeService } from './purge.service';
+import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AvatarRepository,
-  ProfileRepository,
-} from '../profile/profile.repository';
-import {
-  OverrideRepository,
-  ScheduleRepository,
-} from '../plans/plans.repository';
-import {
-  MediaReleaseRepository,
-  TrackedMediaRepository,
-} from '../media/media.repository';
-import {
+  ChatMessageRepository,
   ExamPlanRepository,
   FocusSessionRepository,
-  ReminderRepository,
-  TodoRepository,
-} from '../todos/todos.repository';
-import {
   FriendshipRepository,
+  MediaReleaseRepository,
   MeetupRepository,
-} from '../social/social.repository';
-import { ChatMessageRepository } from '../chat/chat.repository';
-import { UserRepository } from '../auth/user.repository';
+  OverrideRepository,
+  ProfileRepository,
+  ReminderRepository,
+  ScheduleRepository,
+  TodoRepository,
+  TrackedMediaRepository,
+  UserRepository,
+} from '@pendi/data';
+import { DbService } from './db.service';
+import { PurgeService } from './purge.service';
 
-const repositories = [
+/** Every repository whose constructor is just (handle: DbHandle). */
+const simpleRepos = [
   ProfileRepository,
   AvatarRepository,
   ScheduleRepository,
   OverrideRepository,
   TrackedMediaRepository,
-  MediaReleaseRepository,
   TodoRepository,
   ReminderRepository,
   FocusSessionRepository,
@@ -41,12 +33,31 @@ const repositories = [
   MeetupRepository,
   ChatMessageRepository,
   UserRepository,
+] as const;
+
+/**
+ * @pendi/data repositories carry no Nest metadata, so they are provided via
+ * factories keyed by the class itself — injection sites keep injecting by
+ * type, unchanged. DbService implements the package's DbHandle.
+ */
+const repositoryProviders: Provider[] = [
+  ...simpleRepos.map((Repo) => ({
+    provide: Repo,
+    useFactory: (db: DbService) => new Repo(db),
+    inject: [DbService],
+  })),
+  {
+    provide: MediaReleaseRepository,
+    useFactory: (db: DbService, tracked: TrackedMediaRepository) =>
+      new MediaReleaseRepository(db, tracked),
+    inject: [DbService, TrackedMediaRepository],
+  },
 ];
 
 /** The syren db pattern: one connection service + thin per-table repositories. */
 @Global()
 @Module({
-  providers: [DbService, PurgeService, ...repositories],
-  exports: [DbService, PurgeService, ...repositories],
+  providers: [DbService, PurgeService, ...repositoryProviders],
+  exports: [DbService, PurgeService, ...simpleRepos, MediaReleaseRepository],
 })
 export class DbModule {}

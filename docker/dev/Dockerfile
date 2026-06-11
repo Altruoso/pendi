@@ -21,6 +21,8 @@ COPY packages/ts/app-core/package.json ./packages/ts/app-core/
 COPY packages/ts/ui/package.json ./packages/ts/ui/
 COPY packages/ts/engine/package.json ./packages/ts/engine/
 COPY packages/ts/presets/package.json ./packages/ts/presets/
+COPY packages/ts/data/package.json ./packages/ts/data/
+COPY packages/ts/surreal-better-auth/package.json ./packages/ts/surreal-better-auth/
 
 RUN pnpm install --frozen-lockfile
 
@@ -36,6 +38,8 @@ RUN pnpm exec turbo build \
 	--filter=@pendi/app-core \
 	--filter=@pendi/ui \
 	--filter=@pendi/engine \
-	--filter=@pendi/presets
+	--filter=@pendi/presets \
+	--filter=@pendi/data \
+	--filter=@pendi/surreal-better-auth
 
 EXPOSE 3000 5173

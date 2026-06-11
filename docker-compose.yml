@@ -36,6 +36,10 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/engine/dist
   - /app/packages/ts/presets/node_modules
   - /app/packages/ts/presets/dist
+  - /app/packages/ts/data/node_modules
+  - /app/packages/ts/data/dist
+  - /app/packages/ts/surreal-better-auth/node_modules
+  - /app/packages/ts/surreal-better-auth/dist
 
 services:
   # NestJS API — default hosted backend (also self-hostable).
