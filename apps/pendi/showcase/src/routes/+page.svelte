@@ -83,6 +83,7 @@
 	let ctaBtn: HTMLElement;
 	let ctaWrap: HTMLElement;
 	let ctaSec: HTMLElement;
+	let headerCta: HTMLElement;
 
 	const TIMETABLE = [
 		['09:00', 'Meeting'],
@@ -396,6 +397,11 @@
 				onUpdate: (self) => {
 					applyDay(dayOf(22) + (1 - dayOf(22)) * self.progress);
 					ctaTl.progress(self.progress);
+					if (!desktop) {
+						const o = Math.max(0, 1 - self.progress * 2.2);
+						headerCta.style.opacity = String(o);
+						headerCta.style.pointerEvents = o < 0.3 ? 'none' : '';
+					}
 				}
 			});
 			apply(0);
@@ -463,12 +469,13 @@
 	<div class="flex items-center gap-4">
 		<span
 			bind:this={clockEl}
-			class="clock font-display text-xl font-medium sm:text-2xl"
+			class="clock font-display inline-block w-[3.6em] text-center text-xl font-medium sm:text-2xl"
 			style="color: var(--ink)"
 		>
 			05:30
 		</span>
 		<a
+			bind:this={headerCta}
 			href={APP_URL}
 			class="rounded-full px-4 py-2 text-sm font-medium backdrop-blur"
 			style="background: var(--veil); color: var(--ink)"
@@ -608,20 +615,20 @@
 			>
 				Pendi moves your run before the first drop.*
 			</h2>
-			<div class="relative mt-12 h-32 w-full max-w-xl">
+			<div class="relative mt-12 h-44 w-full max-w-xl sm:h-32">
 				<div
 					bind:this={runCard}
-					class="absolute left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
+					class="absolute left-1/2 flex w-max max-w-[88vw] -translate-x-1/2 items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-medium backdrop-blur sm:gap-3 sm:px-6 sm:py-4 sm:text-lg sm:whitespace-nowrap"
 					style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
 				>
-					🏃 Evening run <span class="text-sm line-through opacity-60">17:30</span>
+					🏃 Evening run <span class="text-xs line-through opacity-60 sm:text-sm">17:30</span>
 				</div>
 				<div
 					bind:this={saberCard}
-					class="absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
+					class="absolute top-20 left-1/2 flex w-max max-w-[88vw] -translate-x-1/2 items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-medium backdrop-blur sm:top-16 sm:gap-3 sm:px-6 sm:py-4 sm:text-lg sm:whitespace-nowrap"
 					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 				>
-					🏸 Indoor badminton — same cardio, dry <span class="text-sm opacity-70">17:30</span>
+					🏸 Indoor badminton — same cardio, dry <span class="text-xs opacity-70 sm:text-sm">17:30</span>
 				</div>
 			</div>
 		</section>
