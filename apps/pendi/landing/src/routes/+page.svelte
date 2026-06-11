@@ -156,11 +156,11 @@
 			hardness={0.15}
 		/>
 		<Spotlight
-			class="pointer-events-none absolute hidden lg:left-[calc(50%+230px)] lg:top-[145px] lg:block lg:w-[520px]"
+			class="pointer-events-none absolute hidden lg:left-[calc(50%+200px)] lg:top-[115px] lg:block lg:w-[640px]"
 			tilt={14}
 			particles={9}
 			color="oklch(0.72 0.09 300)"
-			intensity={0.26}
+			intensity={0.3}
 			hardness={0.25}
 		/>
 

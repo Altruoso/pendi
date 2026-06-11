@@ -82,7 +82,7 @@
 				delay: -(b * 12),
 				dx: (c * 2 - 1) * 3.5,
 				dy: 3 + b * 6,
-				peak: 0.45 + c * 0.45
+				peak: 0.2 + c * 0.15
 			};
 		})
 	);
@@ -168,7 +168,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.dust {
 			animation: none;
-			opacity: 0.3;
+			opacity: 0.18;
 		}
 	}
 </style>
