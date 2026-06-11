@@ -1,6 +1,16 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
+  let builder = tauri::Builder::default()
+    .plugin(tauri_plugin_store::Builder::default().build())
+    .plugin(tauri_plugin_http::init());
+
+  // Mobile-only plugins: QR scanning for device link, biometric unlock.
+  #[cfg(mobile)]
+  let builder = builder
+    .plugin(tauri_plugin_barcode_scanner::init())
+    .plugin(tauri_plugin_biometric::init());
+
+  builder
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

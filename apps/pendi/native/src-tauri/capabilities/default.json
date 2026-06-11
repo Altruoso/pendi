@@ -1,7 +1,23 @@
 {
 	"$schema": "../gen/schemas/desktop-schema.json",
 	"identifier": "default",
-	"description": "enables the default permissions",
-	"windows": ["main"],
-	"permissions": ["core:default"]
+	"description": "Store + outbound HTTP for every platform. http scopes stay broad on purpose: self-hosted Pendi instances live on arbitrary LAN/https origins.",
+	"windows": [
+		"main"
+	],
+	"permissions": [
+		"core:default",
+		"store:default",
+		{
+			"identifier": "http:default",
+			"allow": [
+				{
+					"url": "https://**"
+				},
+				{
+					"url": "http://**"
+				}
+			]
+		}
+	]
 }
