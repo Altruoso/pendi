@@ -7,6 +7,7 @@
 	import { Label } from '@pendi/ui/label';
 	import { ArrowLeft, HardDrive, KeyRound, TriangleAlert } from '@lucide/svelte';
 	import { conn } from '$lib/conn.svelte';
+	import { reconfigureApi } from '$lib/runtime';
 
 	let name = $state('');
 	let busy = $state(false);
@@ -15,6 +16,7 @@
 		busy = true;
 		try {
 			await conn.useLocal();
+			await reconfigureApi();
 			await goto(`/welcome/profile?name=${encodeURIComponent(name.trim())}`);
 		} finally {
 			busy = false;

@@ -12,11 +12,11 @@
 	import * as Form from '@pendi/ui/form';
 	import { Button } from '@pendi/ui/button';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import PersonalFields from '$lib/components/profile/personal-fields.svelte';
-	import CommitmentsEditor from '$lib/components/profile/commitments-editor.svelte';
-	import AmenitiesEditor from '$lib/components/profile/amenities-editor.svelte';
-	import GoalsEditor from '$lib/components/profile/goals-editor.svelte';
-	import { getBackend } from '$lib/backend';
+	import PersonalFields from '@pendi/app-core/components/settings/personal-fields';
+	import CommitmentsEditor from '@pendi/app-core/components/settings/commitments-editor';
+	import AmenitiesEditor from '@pendi/app-core/components/settings/amenities-editor';
+	import GoalsEditor from '@pendi/app-core/components/settings/goals-editor';
+	import { api } from '@pendi/app-core';
 	import { conn } from '$lib/conn.svelte';
 
 	const steps = ['About you', 'Commitments', 'Amenities', 'Goals & hobbies'];
@@ -62,8 +62,7 @@
 			if (!f.valid) return;
 			saveError = '';
 			try {
-				const backend = await getBackend();
-				await backend.saveProfile(f.data);
+				await api.saveProfile(f.data);
 				await goto('/');
 			} catch {
 				saveError =
@@ -80,7 +79,7 @@
 		const seeded = page.url.searchParams.get('name');
 		if (seeded) $formData.name = seeded;
 		try {
-			const existing = await (await getBackend()).getProfile();
+			const existing = await api.getProfile();
 			if (existing) $formData = { ...$formData, ...existing };
 		} catch {
 			// New profile — nothing to prefill.

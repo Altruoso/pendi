@@ -1,14 +1,20 @@
 <script lang="ts">
-	// Self-hosted fonts are bundled via layout.css (@fontsource) so they render
-	// identically and offline in the Tauri shell. See DESIGN.md.
+	// The native shell: connection store, runtime wiring for the shared app
+	// (@pendi/app-core), biometric gate, and the /welcome funnel. Pages, nav,
+	// and the api layer all come from app-core — same as the web shell.
 	import './layout.css';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { MediaQuery } from 'svelte/reactivity';
 	import favicon from '$lib/assets/favicon.svg';
+	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
+	import { auth, prefs } from '@pendi/app-core';
+	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
+	import { initNativeRuntime } from '$lib/runtime';
 	import { ensureUnlocked } from '$lib/lock';
 
 	let { children } = $props();
@@ -21,19 +27,38 @@
 
 	onMount(async () => {
 		await conn.init(DEFAULT_API_URL);
-		// Not onboarded → everything funnels into /welcome.
-		if (!conn.configured && !page.url.pathname.startsWith('/welcome')) {
-			await goto('/welcome', { replaceState: true });
-		} else if (conn.configured) {
-			// Configured devices get the biometric gate (mobile only; instant
-			// pass-through on desktop or without enrolled biometrics).
+		await initNativeRuntime();
+		prefs.init();
+		if (conn.configured) {
+			if (conn.mode !== 'local') void auth.restore();
+			// Mobile-only biometric gate; instant pass-through on desktop.
 			await unlock();
 		}
 		ready = true;
 	});
+
+	// Reactive funnel: any unconfigured state (fresh install, logout via the
+	// shared NavPill → token.clear → conn.reset) lands on /welcome.
+	const onWelcome = $derived(page.url.pathname.startsWith('/welcome'));
+	const onLink = $derived(page.url.pathname.startsWith('/link'));
+	$effect(() => {
+		if (ready && !conn.configured && !onWelcome && !onLink) {
+			void goto('/welcome', { replaceState: true });
+		}
+	});
+
+	// The shared nav, once there's something to navigate: a signed-in remote
+	// session or a local profile.
+	const showNav = $derived(
+		ready && conn.configured && !onWelcome && !onLink && (auth.isLoggedIn || conn.mode === 'local')
+	);
+
+	const wide = new MediaQuery('(min-width: 640px)');
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
+
+<Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
 
 {#if !ready}
 	<div class="grid min-h-svh place-items-center">
@@ -49,4 +74,7 @@
 	</div>
 {:else}
 	{@render children()}
+	{#if showNav}
+		<NavPill />
+	{/if}
 {/if}

@@ -11,6 +11,7 @@
 	import { conn } from '$lib/conn.svelte';
 	import { makeAuthClient } from '$lib/auth-client';
 	import { nativeFetch } from '$lib/native-fetch';
+	import { reconfigureApi } from '$lib/runtime';
 
 	let { apiUrl, mode }: { apiUrl: string; mode: 'hosted' | 'custom' } = $props();
 
@@ -64,6 +65,7 @@
 					if (mine !== session) return;
 					if (tok?.access_token) {
 						await conn.connectRemote(mode, apiUrl, tok.access_token);
+						await reconfigureApi();
 						await goto('/');
 						return;
 					}

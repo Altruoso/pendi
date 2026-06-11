@@ -16,8 +16,9 @@
 	import { makeAuthClient } from '$lib/auth-client';
 	import { nativeFetch } from '$lib/native-fetch';
 	import { IS_MOBILE } from '$lib/platform';
-	import AccountForm from '$lib/components/account-form.svelte';
+	import AccountForm from '@pendi/app-core/components/account-form';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
+	import { reconfigureApi } from '$lib/runtime';
 
 	let signup = $state(false);
 	let error = $state('');
@@ -61,6 +62,7 @@
 				const { error: err } = await auth.signIn.email(f.data);
 				if (err || !conn.token) throw new Error(err?.message ?? 'login failed');
 				await conn.connectRemote(activeMode, activeApiUrl, conn.token);
+				await reconfigureApi();
 				await goto('/');
 			} catch {
 				error = 'That email and password don’t match.';
@@ -74,6 +76,7 @@
 		const { error: err } = await auth.signUp.email(req);
 		if (err || !conn.token) throw new Error(err?.message ?? 'Could not create account');
 		await conn.connectRemote(activeMode, activeApiUrl, conn.token);
+		await reconfigureApi();
 		await goto('/');
 	}
 </script>
