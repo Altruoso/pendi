@@ -624,7 +624,7 @@ describe("per-day conflict resolution (resolve-day)", () => {
     }
   });
 
-  it("a user-placed one-off stays put; the colliding engine block moves instead", () => {
+  it("a user-placed one-off stays put; meals coexist instead of fleeing", () => {
     const sched = buildBaseSchedule(profile);
     const overrides: DayOverride[] = [
       {
@@ -632,7 +632,7 @@ describe("per-day conflict resolution (resolve-day)", () => {
         date: DATE,
         uid: "evt-meeting",
         op: "add",
-        patch: { title: "Standup", startLocal: "08:00", durationMin: 30 },
+        patch: { title: "Watch an episode", startLocal: "08:00", durationMin: 30 },
         source: "user",
         createdAt: "2026-06-08T00:00:00Z",
       },
@@ -640,12 +640,38 @@ describe("per-day conflict resolution (resolve-day)", () => {
     const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
     const meeting = plan.blocks.find((b) => b.uid === "evt-meeting")!;
     expect(meeting.start.slice(11, 16)).toBe("08:00"); // user choice untouched
+    const breakfast = plan.blocks.find((b) => b.uid === "breakfast")!;
+    // Eating while watching is a feature: the meal does NOT dodge a soft
+    // user-placed block — both render side-by-side.
+    expect(breakfast.start.slice(11, 16)).toBe("08:00");
+  });
+
+  it("meals still dodge hard obligations (work-kind adds)", () => {
+    const sched = buildBaseSchedule(profile);
+    const overrides: DayOverride[] = [
+      {
+        id: "a2",
+        date: DATE,
+        uid: "evt-standup",
+        op: "add",
+        patch: {
+          title: "Standup",
+          kind: "work",
+          startLocal: "08:00",
+          durationMin: 30,
+        },
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+    ];
+    const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
+    const standup = plan.blocks.find((b) => b.uid === "evt-standup")!;
     const breakfast = plan.blocks.find((b) => b.uid === "breakfast");
     if (breakfast) {
       const overlap =
-        minutesOf(breakfast.start) < minutesOf(meeting.end) &&
-        minutesOf(meeting.start) < minutesOf(breakfast.end);
-      expect(overlap).toBe(false); // breakfast shifted out of the way
+        minutesOf(breakfast.start) < minutesOf(standup.end) &&
+        minutesOf(standup.start) < minutesOf(breakfast.end);
+      expect(overlap).toBe(false); // a meeting is a meeting — meal moves
     }
   });
 });

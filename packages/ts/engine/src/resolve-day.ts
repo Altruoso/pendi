@@ -97,6 +97,17 @@ export function resolveDayConflicts(
     out.push(f.block);
   }
 
+  // Meals share time with chosen leisure by design — dinner alongside an
+  // episode the user placed there is a feature, not a conflict. They only
+  // dodge hard obligations (work/class/meetings) and other anchors.
+  const hardPlaced: Interval[] = fixed
+    .filter((f) => f.block.kind === "work")
+    .map((f) => [f.s, f.e]);
+  const anchorPlaced: Interval[] = [];
+  const freeForMeal = (s: number, e: number) =>
+    !hardPlaced.some(([a, b]) => overlaps(s, e, a, b)) &&
+    !anchorPlaced.some(([a, b]) => overlaps(s, e, a, b));
+
   /** Re-stamp a block at a (possibly new) start, re-banding its energy. */
   const emit = (span: Span, newStart?: number, newDur?: number): void => {
     const s = newStart ?? span.s;
@@ -147,12 +158,18 @@ export function resolveDayConflicts(
   }
 
   // ── 2. Meals + gentle start shift within their band ───────────────────────
+  // Meals use the soft collision rule (hard obligations + anchors only);
+  // the gentle start still avoids everything — easing in during a user-
+  // placed event is meaningless.
   const anchors = mobiles
     .filter((m) => ANCHOR_UIDS.has(m.block.uid))
     .sort((a, b) => a.s - b.s);
   for (const a of anchors) {
     const dur = a.e - a.s;
-    if (free(a.s, a.e)) {
+    const isMeal = a.block.uid !== "gentle-start";
+    const fits = isMeal ? freeForMeal : free;
+    if (fits(a.s, a.e)) {
+      if (isMeal) anchorPlaced.push([a.s, a.e]);
       emit(a);
       continue;
     }
@@ -160,14 +177,15 @@ export function resolveDayConflicts(
       for (let off = 0; off <= ANCHOR_BAND; off += STEP) {
         for (const s of off === 0 ? [a.s] : [a.s + off, a.s - off]) {
           if (s < wake || s + d > effectiveSleepMin) continue;
-          if (free(s, s + d)) return s;
+          if (fits(s, s + d)) return s;
         }
       }
       return null;
     };
     const slot = findSlot(dur) ?? findSlot(Math.min(dur, 20));
     if (slot !== null) {
-      const d = free(slot, slot + dur) ? dur : Math.min(dur, 20);
+      const d = fits(slot, slot + dur) ? dur : Math.min(dur, 20);
+      if (isMeal) anchorPlaced.push([slot, slot + d]);
       emit(a, slot, d);
     } else if (a.block.uid === "gentle-start") {
       notes.push("Straight into the day today — no room for a gentle start.");
