@@ -611,7 +611,7 @@
 		</section>
 
 		<!-- 16:30 — rain -->
-		<section class="panel flex flex-col items-center justify-center px-5">
+		<section class="panel flex flex-col items-center justify-center overflow-hidden px-5">
 			<h2
 				bind:this={rainH}
 				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"

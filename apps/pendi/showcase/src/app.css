@@ -25,6 +25,9 @@
 
 html {
 	background: #1b1626;
+	/* Clip at the ROOT too: an animated card poking past the edge must never
+	   grow the document's scroll width — mobile viewports rescale when it does. */
+	overflow-x: clip;
 }
 body {
 	font-family: var(--font-sans);
