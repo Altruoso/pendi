@@ -132,6 +132,30 @@ body {
 	-webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
 }
 
+/* Scroll cue: a short dash slides down a faint track, over and over. */
+@keyframes cue-drip {
+	0% {
+		transform: translateY(-4px);
+		opacity: 0;
+	}
+	25% {
+		opacity: 1;
+	}
+	100% {
+		transform: translateY(26px);
+		opacity: 0;
+	}
+}
+.cue-drip {
+	animation: cue-drip 1.7s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+	.cue-drip {
+		animation: none;
+		opacity: 0.7;
+	}
+}
+
 /* Big fixed clock. */
 .clock {
 	font-variant-numeric: tabular-nums;
