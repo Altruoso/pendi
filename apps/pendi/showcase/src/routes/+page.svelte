@@ -63,10 +63,19 @@
 	let runCard: HTMLElement;
 	let saberCard: HTMLElement;
 	let socialH: HTMLElement;
-	let youCol: HTMLElement;
-	let friendCol: HTMLElement;
+	let colA: HTMLElement;
+	let colB: HTMLElement;
+	let colC: HTMLElement;
 	let freeGlow: HTMLElement;
 	let meetChip: HTMLElement;
+
+	// Three calendars, one common free row (21:00) — squad night material.
+	const SQUAD = [
+		{ name: 'you', slots: ['19:00 busy', '20:00 busy', 'free', '22:00 busy'] },
+		{ name: 'ari', slots: ['19:00 busy', 'free', 'free', '22:00 busy'] },
+		{ name: 'sam', slots: ['busy', 'busy', 'free', 'busy'] }
+	] as const;
+	const FREE_ROW = 2;
 	let lapLeft: HTMLElement;
 	let lapRight: HTMLElement;
 	let lapCap: HTMLElement;
@@ -255,14 +264,20 @@
 				tls[4] = tl;
 			}
 
-			// social: two days meet, the shared free window ignites, plans land.
+			// social: three days meet, the row everyone's free ignites, a plan is
+			// PROPOSED — it lands when the whole squad says yes.
 			{
 				const tl = gsap.timeline({ paused: true });
 				tl.from(split(socialH), { yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.22 }, 0.08)
-					.from(youCol, { xPercent: -40, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
-					.from(friendCol, { xPercent: 40, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
-					.from(freeGlow, { scaleY: 0, autoAlpha: 0, ease: 'back.out(1.4)', duration: 0.2 }, 0.55)
-					.from(meetChip, { y: 26, autoAlpha: 0, scale: 0.9, ease: 'back.out(1.6)', duration: 0.2 }, 0.7);
+					.from(colA, { xPercent: -30, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
+					.from(colC, { xPercent: 30, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
+					.from(colB, { y: 26, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.3)
+					.from(
+						freeGlow,
+						{ scaleX: 0, transformOrigin: 'left center', autoAlpha: 0, ease: 'power3.out', duration: 0.22 },
+						0.58
+					)
+					.from(meetChip, { y: 26, autoAlpha: 0, scale: 0.9, ease: 'back.out(1.6)', duration: 0.2 }, 0.74);
 				win(tl);
 				tls[5] = tl;
 			}
@@ -620,46 +635,65 @@
 			>
 				Free at the same time. Finally.
 			</h2>
-			<div class="mt-10 flex w-full max-w-2xl items-stretch justify-center gap-6">
-				<div bind:this={youCol} class="flex flex-1 flex-col gap-2" aria-hidden="true">
-					<p class="text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">you</p>
-					{#each ['17:00 busy', '18:00 busy', 'free', '20:00 busy'] as slot, i (i)}
-						<div
-							class="rounded-xl border px-4 py-3 text-center text-sm backdrop-blur"
-							style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
-						>
-							{slot === 'free' ? '18:30 — free' : slot}
-						</div>
-					{/each}
-				</div>
-				<div class="relative flex w-10 items-center justify-center" aria-hidden="true">
-					<div
-						bind:this={freeGlow}
-						class="h-24 w-1.5 rounded-full"
-						style="background: var(--accent); box-shadow: 0 0 28px var(--accent)"
-					></div>
-				</div>
-				<div bind:this={friendCol} class="flex flex-1 flex-col gap-2" aria-hidden="true">
-					<p class="text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">mira</p>
-					{#each ['17:00 busy', 'free', 'free', '20:00 busy'] as slot, i (i)}
-						<div
-							class="rounded-xl border px-4 py-3 text-center text-sm backdrop-blur"
-							style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
-						>
-							{slot === 'free' ? 'free' : slot}
-						</div>
-					{/each}
+			<div class="relative mt-10 w-full max-w-2xl" aria-hidden="true">
+				<!-- The row ALL THREE share lights up beneath the columns. -->
+				<div
+					bind:this={freeGlow}
+					class="absolute -inset-x-2 rounded-2xl"
+					style="top: calc(1.75rem + {FREE_ROW} * (2.9rem + 0.5rem)); height: 2.9rem; background: var(--accent); opacity: 0.22; box-shadow: 0 0 36px var(--accent)"
+				></div>
+				<div class="relative grid grid-cols-3 gap-3 sm:gap-6">
+					<div bind:this={colA} class="flex flex-col gap-2">
+						<p class="h-5 text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">
+							{SQUAD[0].name}
+						</p>
+						{#each SQUAD[0].slots as slot, i (i)}
+							<div
+								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
+								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
+							>
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+							</div>
+						{/each}
+					</div>
+					<div bind:this={colB} class="flex flex-col gap-2">
+						<p class="h-5 text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">
+							{SQUAD[1].name}
+						</p>
+						{#each SQUAD[1].slots as slot, i (i)}
+							<div
+								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
+								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
+							>
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+							</div>
+						{/each}
+					</div>
+					<div bind:this={colC} class="flex flex-col gap-2">
+						<p class="h-5 text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">
+							{SQUAD[2].name}
+						</p>
+						{#each SQUAD[2].slots as slot, i (i)}
+							<div
+								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
+								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
+							>
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+							</div>
+						{/each}
+					</div>
 				</div>
 			</div>
 			<div
 				bind:this={meetChip}
-				class="mt-8 flex items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium backdrop-blur"
+				class="mt-8 flex items-center gap-3 rounded-2xl border px-6 py-4 text-base font-medium backdrop-blur sm:text-lg"
 				style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 			>
-				☕ Coffee with Mira — 18:30, on both calendars
+				🎮 Co-op night, 21:00 — proposed. It lands when all three say yes.
 			</div>
-			<p class="mt-5 text-center text-sm" style="color: var(--ink-soft)">
-				Friends see free or busy. Never what, never why.
+			<p class="mt-5 max-w-xl text-center text-sm" style="color: var(--ink-soft)">
+				Free/busy is shared only with friends you approve, for a window you choose — an evening,
+				a month, or forever. Never what you're doing. Never why.
 			</p>
 		</section>
 

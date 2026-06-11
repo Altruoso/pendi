@@ -211,15 +211,16 @@
 			<div class="min-w-0 flex-1">
 				<h3 class="font-display text-xl font-semibold">Plan with your people</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-					Add friends by email, share nothing but free/busy, and Pendi finds the windows when
-					you're <em>both</em> actually free — one tap puts the meetup on both calendars. Friends
-					never see what you're doing or why. Time together is the point, not an afterthought.
+					Add friends by email — sharing is opt-in per friend, free/busy only, for whatever window
+					you choose (an evening, a month, forever). Pendi spots when you're <em>all</em> free —
+					two of you or the whole squad — and proposes a plan. It lands on calendars only when
+					everyone says yes. Friends never see what you're doing, or why.
 				</p>
 			</div>
 			<span
 				class="shrink-0 self-start rounded-full bg-primary-soft px-3 py-1.5 text-xs font-medium text-primary sm:self-center"
 			>
-				Free together: Thu 18:30
+				🎮 All three free: Fri 21:00
 			</span>
 		</div>
 
