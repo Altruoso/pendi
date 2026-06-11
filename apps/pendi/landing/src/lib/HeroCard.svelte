@@ -35,7 +35,7 @@
 	bind:this={card}
 	onpointermove={tilt}
 	onpointerleave={rest}
-	class="hero-card relative w-full max-w-md rounded-3xl border border-border bg-card p-5 shadow-[0_24px_80px_-32px_oklch(0.3_0.05_55/0.35)]"
+	class="hero-card relative w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-[0_24px_80px_-32px_oklch(0.3_0.05_55/0.35)]"
 	style="transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))"
 	aria-hidden="true"
 >
@@ -84,7 +84,7 @@
 			{#each blocks as b (b.t)}
 				<div
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
-					style="--d: {b.d}ms; grid-row: {b.row} / span {b.span ?? 1}; border-left: 3px solid var(--kind-{b.kind})"
+					style="--d: {b.d}ms; grid-row: {b.row} / span {b.span ?? 1}; border-left: 2px solid var(--kind-{b.kind})"
 				>
 					<span class="text-[10px] tabular-nums text-muted-foreground">{b.t}</span>
 					<span class="truncate font-medium">{b.title}</span>
@@ -95,14 +95,14 @@
 			<div class="grid grid-cols-2 gap-1.5" style="grid-row: 7">
 				<div
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
-					style="--d: 1300ms; border-left: 3px solid var(--kind-meal)"
+					style="--d: 1300ms; border-left: 2px solid var(--kind-meal)"
 				>
 					<span class="text-[10px] tabular-nums text-muted-foreground">20:00</span>
 					<span class="truncate font-medium">Dinner</span>
 				</div>
 				<div
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
-					style="--d: 1420ms; border-left: 3px solid var(--kind-personal)"
+					style="--d: 1420ms; border-left: 2px solid var(--kind-personal)"
 				>
 					<span class="text-[10px] tabular-nums text-muted-foreground">20:00</span>
 					<span class="truncate font-medium">Ep 12 🍜</span>
@@ -111,7 +111,7 @@
 
 			<div
 				class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
-				style="--d: 1540ms; grid-row: 8; border-left: 3px solid var(--kind-rest)"
+				style="--d: 1540ms; grid-row: 8; border-left: 2px solid var(--kind-rest)"
 			>
 				<span class="text-[10px] tabular-nums text-muted-foreground">22:00</span>
 				<span class="truncate font-medium">Wind down</span>
@@ -120,7 +120,7 @@
 	</div>
 
 	<p class="block-in mt-4 text-center text-[11px] text-muted-foreground" style="--d: 1700ms">
-		watch while you eat — overlaps are a feature
+		watch while you eat. Overlaps are a feature.
 	</p>
 </div>
 

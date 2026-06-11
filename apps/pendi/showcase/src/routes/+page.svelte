@@ -456,7 +456,7 @@
 	<title>Pendi — every day has a shape</title>
 	<meta
 		name="description"
-		content="Scroll through a day with Pendi: dawn to night, energy peaks to rainy rescues — a planner that fits how you actually feel."
+		content="Scroll through a day with Pendi: dawn to night, energy peaks to rainy rescues, a planner that fits how you actually feel."
 	/>
 	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 	<meta property="og:title" content="Pendi — every day has a shape" />
@@ -551,7 +551,7 @@
 				Every day has a shape.
 			</h1>
 			<p class="mt-8 max-w-md text-center text-lg" style="color: var(--ink-soft)">
-				Pendi helps you shape yours — and adjusts when life does.
+				Pendi helps you shape yours and adjusts when life does.
 			</p>
 			<!-- Wordless cue: a glowing dash falls down a faint track — that way. -->
 			<div class="relative mt-14 flex h-14 w-3 justify-center overflow-hidden" aria-hidden="true">
@@ -605,7 +605,7 @@
 				<circle bind:this={peakDot} cx="10" cy="220" r="9" fill="var(--accent)" />
 			</svg>
 			<p class="mt-6 text-center text-sm" style="color: var(--ink-soft)">
-				A two-process circadian model decides — not a template.
+				A two-process circadian model decides, not a template.
 			</p>
 		</section>
 
@@ -645,7 +645,7 @@
 					class="absolute top-20 left-1/2 flex w-max max-w-[88vw] -translate-x-1/2 items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-medium backdrop-blur sm:top-16 sm:gap-3 sm:px-6 sm:py-4 sm:text-lg sm:whitespace-nowrap"
 					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 				>
-					🏸 Indoor badminton — same cardio, dry <span class="text-xs opacity-70 sm:text-sm">17:30</span>
+					🏸 Indoor badminton · same cardio, dry <span class="text-xs opacity-70 sm:text-sm">17:30</span>
 				</div>
 			</div>
 		</section>
@@ -676,7 +676,7 @@
 								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
 								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
 							>
-								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 · free' : 'free') : slot}
 							</div>
 						{/each}
 					</div>
@@ -689,7 +689,7 @@
 								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
 								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
 							>
-								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 · free' : 'free') : slot}
 							</div>
 						{/each}
 					</div>
@@ -702,7 +702,7 @@
 								class="flex h-[2.9rem] items-center justify-center rounded-xl border px-2 text-center text-xs backdrop-blur sm:text-sm"
 								style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
 							>
-								{slot === 'free' ? (i === FREE_ROW ? '21:00 — free' : 'free') : slot}
+								{slot === 'free' ? (i === FREE_ROW ? '21:00 · free' : 'free') : slot}
 							</div>
 						{/each}
 					</div>
@@ -713,10 +713,10 @@
 				class="mt-8 flex items-center gap-3 rounded-2xl border px-6 py-4 text-base font-medium backdrop-blur sm:text-lg"
 				style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 			>
-				🎮 Co-op night, 21:00 — proposed. It lands when all three say yes.
+				🎮 Co-op night, 21:00, proposed. Lands when all three say yes.
 			</div>
 			<p class="mt-5 max-w-xl text-center text-sm" style="color: var(--ink-soft)">
-				Free/busy is shared only with friends you approve, for a window you choose — an evening,
+				Free/busy is shared only with friends you approve, for a window you choose: an evening,
 				a month, or forever. Never what you're doing. Never why.
 			</p>
 		</section>
@@ -727,7 +727,7 @@
 			<div class="flex w-full max-w-3xl items-stretch justify-center gap-3">
 				<div
 					bind:this={lapLeft}
-					class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
+					class="flex-1 rounded-2xl border p-6 backdrop-blur sm:p-8"
 					style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
 				>
 					<p class="text-xs opacity-70">20:00 – 20:45</p>
@@ -735,7 +735,7 @@
 				</div>
 				<div
 					bind:this={lapRight}
-					class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
+					class="flex-1 rounded-2xl border p-6 backdrop-blur sm:p-8"
 					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 				>
 					<p class="text-xs opacity-70">20:00 – 20:24</p>
@@ -750,7 +750,7 @@
 				At the same time. On purpose.
 			</h2>
 			<p class="mt-3 text-center text-sm" style="color: var(--ink-soft)">
-				Overlaps aren’t conflicts. They’re how evenings actually work.
+				That’s how evenings actually work.
 			</p>
 		</section>
 
@@ -796,12 +796,12 @@
 		</a>
 	</div>
 	<p class="text-center text-sm" style="color: var(--ink-soft)">
-		app.pendi.io — a day actually worth living.
+		app.pendi.io. A day actually worth living.
 	</p>
 	<p class="mt-10 max-w-xl px-5 text-center text-xs leading-relaxed" style="color: var(--ink-soft)">
 		*Everyday planning is fully algorithmic and runs with your data on your device. For
-		adjustments like the rainy-day swap, Pendi can ask an AI model — local or online, your
-		choice — and it only ever does so with your approval. Recommendations and replacements
-		draw only on what you've chosen to share with Pendi — never anything else.
+		adjustments like the rainy-day swap, Pendi can ask an AI model (local or online, your
+		choice), and it only ever does so with your approval. Recommendations and replacements
+		draw only on what you've chosen to share with Pendi, never anything else.
 	</p>
 </section>

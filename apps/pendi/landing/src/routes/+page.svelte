@@ -9,49 +9,49 @@
 		{
 			icon: '〜',
 			title: 'Planned around your energy',
-			body: 'A two-process circadian model — grounded in a dozen research papers — places deep work where your mind peaks and rest where it dips. Not 9-to-5 templates. Your rhythm.',
+			body: 'A two-process circadian model, grounded in a dozen research papers, places deep work where your mind peaks and rest where it dips. It follows your rhythm, not a 9-to-5 template.',
 			cite: [1, 2]
 		},
 		{
 			icon: '💬',
 			title: 'Say it like you’d tell a friend',
-			body: '“My class runs till 11 tonight.” Pendi reads the day, moves what must move, keeps your wind-down, and shows its work — every change is a real action you can see.'
+			body: '“My class runs till 11 tonight.” Pendi reads the day, moves what must move, keeps your wind-down, and shows its work: every change is a real action you can see.'
 		},
 		{
 			icon: '🌦',
 			title: 'Weather on the timeline',
-			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests indoor cardio instead.',
+			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00, all drawn right on your day and cross-checked against several forecast models. Rainy run? Pendi quietly suggests indoor cardio instead.',
 			cite: [3]
 		},
 		{
 			icon: '📺',
 			title: 'Your shows, scheduled',
-			body: 'Track anime, TV, manga, games. Episodes land on your timeline the day they drop, your backlog is sized in real minutes — and yes, you can watch while you eat.'
+			body: 'Track anime, TV, manga, games. Episodes land on your timeline the day they drop and your backlog is sized in real minutes. And yes, you can watch while you eat.'
 		},
 		{
 			icon: '🗞',
 			title: 'A calm reader, built in',
-			body: 'RSS with folders and previews — your feeds stay on your device, the server just fetches. News without five other apps or anyone else’s algorithm.'
+			body: 'RSS with folders and previews. Your feeds stay on your device; the server just fetches. News without five other apps or anyone else’s algorithm.'
 		},
 		{
 			icon: '🫶',
 			title: 'Gentle by design',
-			body: 'No streaks. No guilt. Skipped cardio is a note, not a failure. High-contrast theme, OpenDyslexic, bionic reading — a good day should be readable by everyone.',
+			body: 'No streaks. No guilt. Skipped cardio becomes a quiet note. High-contrast theme, OpenDyslexic, bionic reading: a good day should be readable by everyone.',
 			cite: [4]
 		}
 	];
 
 	// The rest of the app, compact — everything ships today.
 	const more = [
-		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges — set them yourself or let a flow set them for you.' },
+		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges. Set them yourself or let a flow set them for you.' },
 		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.', cite: [5, 6] },
 		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [7] },
-		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times — or mark the ones you skip. The whole day re-shapes around it.' },
-		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics — Pendi plays nice with every other calendar.' },
+		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times, or mark the ones you skip. The whole day re-shapes around it.' },
+		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics, so Pendi plays nice with every other calendar.' },
 		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
-		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped — the timeline stays honest and the day’s energy curve re-predicts from what actually happened.' },
-		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast — warm by default, yours by choice.' },
-		{ icon: '🏠', title: 'Hosted, self-hosted, on-device', body: 'Run our server, your server, or nothing but your machine — the AI model included.' }
+		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped. The timeline stays honest and the day’s energy curve re-predicts from what actually happened.' },
+		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast. Warm by default, yours by choice.' },
+		{ icon: '🏠', title: 'Hosted, self-hosted, on-device', body: 'Run our server, your server, or nothing but your machine, the AI model included.' }
 	];
 
 	// The receipts — every placement rule traces to one of these.
@@ -77,7 +77,7 @@
 		{
 			n: '01',
 			title: 'Tell it about you',
-			body: 'Wake and sleep, commitments, goals, the gear you own, the meals you actually eat — and the ones you skip.'
+			body: 'Wake and sleep, commitments, goals, the gear you own, the meals you actually eat, and the ones you skip.'
 		},
 		{
 			n: '02',
@@ -103,7 +103,7 @@
 	<title>Pendi — a day actually worth living</title>
 	<meta
 		name="description"
-		content="Pendi is an AI day-planning companion that learns your energy, rhythms and life — and shapes days that fit how you actually feel. Weather-aware, show-tracking, research-grounded, gentle by design."
+		content="Pendi is an AI day-planning companion that learns your energy, rhythms and life, and shapes days that fit how you actually feel. Weather-aware, show-tracking, research-grounded, gentle by design."
 	/>
 	<link rel="canonical" href="https://pendi.app" />
 	<meta property="og:title" content="Pendi — a day actually worth living" />
@@ -159,13 +159,6 @@
 			class="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pt-14 pb-20 sm:px-8 sm:pt-20 lg:grid-cols-2 lg:gap-8"
 		>
 			<div>
-				<p
-					use:reveal
-					class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground"
-				>
-					<span class="inline-block size-1.5 rounded-full bg-primary"></span>
-					Your energy has a shape. Your day should too.
-				</p>
 				<h1
 					use:reveal={60}
 					class="font-display text-[2.6rem] leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl"
@@ -173,8 +166,8 @@
 					A day actually <span class="text-primary">worth living</span>.
 				</h1>
 				<p use:reveal={140} class="mt-5 max-w-md text-lg leading-relaxed text-muted-foreground">
-					Pendi learns your energy, your rhythms, your life — then shapes days that fit how you
-					actually feel. Not a to-do list with guilt. A companion.
+					Pendi learns your energy, your rhythms, and your life, then shapes days that fit how
+					you actually feel. A companion, not another to-do list.
 				</p>
 				<div use:reveal={220} class="mt-8 flex flex-wrap items-center gap-3">
 					<a
@@ -220,7 +213,7 @@
 				{/each}
 			</div>
 			<p class="max-w-md text-sm text-muted-foreground">
-				The chat reads your real day, makes the actual edits, and shows every action it took —
+				The chat reads your real day, makes the actual edits, and shows every action it took,
 				never just words.
 			</p>
 		</div>
@@ -229,10 +222,10 @@
 	<!-- ── Features ──────────────────────────────────────────────────────── -->
 	<section id="features" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20 sm:px-8">
 		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
-			Holistic, not hustle.
+			The whole day, not just the work hours.
 		</h2>
 		<p use:reveal={80} class="mt-3 max-w-lg text-muted-foreground">
-			Eight hours for sleep, eight for commitments, eight for you — and a planner that treats all
+			Eight hours for sleep, eight for commitments, eight for you, and a planner that treats all
 			three as equally legitimate.
 		</p>
 		<!-- The social layer leads — it's the reason most people arrive. -->
@@ -240,16 +233,19 @@
 			use:reveal={120}
 			class="mt-10 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-center sm:p-8"
 		>
-			<div class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-2xl" aria-hidden="true">
-				🤝
-			</div>
 			<div class="min-w-0 flex-1">
-				<h3 class="font-display text-xl font-semibold">Plan with your people</h3>
+				<h3 class="font-display flex items-center gap-3 text-xl font-semibold">
+					<span
+						class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-xl"
+						aria-hidden="true">🤝</span
+					>
+					Plan with your people
+				</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-					Add friends by email — sharing is opt-in per friend, free/busy only, for whatever window
-					you choose (an evening, a month, forever). Pendi spots when you're <em>all</em> free —
-					two of you or the whole squad — and proposes a plan. It lands on calendars only when
-					everyone says yes. Friends never see what you're doing, or why.
+					Add friends by email. Sharing is opt-in per friend, free/busy only, for whatever window
+					you choose: an evening, a month, forever. Pendi spots when <em>all</em> of you are
+					free, two people or the whole squad, and proposes a plan that lands on calendars only
+					when everyone says yes. Friends never see what you're doing, or why.
 				</p>
 			</div>
 			<span
@@ -265,13 +261,13 @@
 					use:reveal={(i % 3) * 90}
 					class="group rounded-2xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)]"
 				>
-					<div
-						class="mb-4 flex size-10 items-center justify-center rounded-xl bg-primary-soft text-lg"
-						aria-hidden="true"
-					>
-						{f.icon}
-					</div>
-					<h3 class="font-display text-lg font-semibold">{f.title}</h3>
+					<h3 class="font-display flex items-center gap-2.5 text-lg font-semibold">
+						<span
+							class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-base"
+							aria-hidden="true">{f.icon}</span
+						>
+						{f.title}
+					</h3>
 					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
 						{f.body}{#if 'cite' in f && f.cite}{#each f.cite as n (n)}<a
 								href="#ref-{n}"
@@ -310,22 +306,22 @@
 			use:reveal
 			class="mt-14 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-start sm:p-8"
 		>
-			<div
-				class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-2xl"
-				aria-hidden="true"
-			>
-				✨
-			</div>
 			<div class="min-w-0 flex-1">
-				<h3 class="font-display text-xl font-semibold">AI on your terms</h3>
+				<h3 class="font-display flex items-center gap-3 text-xl font-semibold">
+					<span
+						class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-xl"
+						aria-hidden="true">✨</span
+					>
+					AI on your terms
+				</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
 					The everyday engine is pure algorithm, running on what you've shared and nothing else.
-					When you want more, Pendi brings a model in — <span class="text-foreground">chat that
+					When you want more, Pendi brings a model in: <span class="text-foreground">chat that
 					makes real, visible edits</span> (“my class ran late” and the blocks actually move,
 					every action shown), <span class="text-foreground">one-tap idea sparks</span> for
 					goals, gear and feeds, and a <span class="text-foreground">quiet post-edit review</span>
 					that offers a re-tune instead of forcing one. Use our hosted model, bring your own
-					key, or run one locally — every AI touch is opt-in, every change is visible, and
+					key, or run one locally. Every AI touch is opt-in, every change is visible, and
 					nothing leaves your device without your say.
 				</p>
 			</div>
@@ -348,16 +344,16 @@
 				{/each}
 			</div>
 			<p use:reveal={200} class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground">
-				<span class="font-medium text-foreground">Grounded, not vibes:</span> placement rules cite
+				<span class="font-medium text-foreground">Grounded in evidence:</span> placement rules cite
 				sleep-inertia<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"><sup>[8]</sup></a>,
 				meal-timing<a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"><sup>[9]</sup></a><a href="#ref-10" class="text-primary no-underline" aria-label="Reference 10"><sup>[10]</sup></a>,
 				post-lunch-dip<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>
-				and creativity research<a href="#ref-11" class="text-primary no-underline" aria-label="Reference 11"><sup>[11]</sup></a><a href="#ref-12" class="text-primary no-underline" aria-label="Reference 12"><sup>[12]</sup></a> —
+				and creativity research<a href="#ref-11" class="text-primary no-underline" aria-label="Reference 11"><sup>[11]</sup></a><a href="#ref-12" class="text-primary no-underline" aria-label="Reference 12"><sup>[12]</sup></a>:
 				wind-down survives a late class<a href="#ref-13" class="text-primary no-underline" aria-label="Reference 13"><sup>[13]</sup></a>,
 				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-14" class="text-primary no-underline" aria-label="Reference 14"><sup>[14]</sup></a>,
 				demanding work avoids the afternoon trough<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>.
 				And every recommendation or substitution draws only on what you've chosen to share with
-				Pendi — your goals, your gear, your shows. Nothing else.
+				Pendi: your goals, your gear, your shows. Nothing else.
 			</p>
 
 			<!-- The actual papers, numbered — every [n] above lands here. -->
@@ -418,7 +414,7 @@
 	<div
 		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
 	>
-		<p><span class="font-display font-semibold text-foreground">Pendi</span> — made with warmth.</p>
+		<p><span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth.</p>
 		<p>Hosted, self-hosted, or fully on-device. Your day, your data.</p>
 	</div>
 </footer>
