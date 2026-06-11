@@ -9,7 +9,8 @@
 		{
 			icon: '〜',
 			title: 'Planned around your energy',
-			body: 'A two-process circadian model — grounded in a dozen research papers — places deep work where your mind peaks and rest where it dips. Not 9-to-5 templates. Your rhythm.'
+			body: 'A two-process circadian model — grounded in a dozen research papers — places deep work where your mind peaks and rest where it dips. Not 9-to-5 templates. Your rhythm.',
+			cite: [1, 2]
 		},
 		{
 			icon: '💬',
@@ -42,7 +43,7 @@
 	const more = [
 		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges — set them yourself or let a flow set them for you.' },
 		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.' },
-		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.' },
+		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [10] },
 		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times — or mark the ones you skip. The whole day re-shapes around it.' },
 		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics — Pendi plays nice with every other calendar.' },
 		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
@@ -266,7 +267,12 @@
 						{f.icon}
 					</div>
 					<h3 class="font-display text-lg font-semibold">{f.title}</h3>
-					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">{f.body}</p>
+					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
+						{f.body}{#if 'cite' in f && f.cite}{#each f.cite as n (n)}<a
+								href="#ref-{n}"
+								class="text-primary no-underline"
+								aria-label="Reference {n}"><sup>[{n}]</sup></a>{/each}{/if}
+					</p>
 				</article>
 			{/each}
 		</div>
@@ -284,7 +290,12 @@
 					<p class="text-sm font-medium">
 						<span aria-hidden="true" class="mr-1.5">{m.icon}</span>{m.title}
 					</p>
-					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{m.body}</p>
+					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+						{m.body}{#if 'cite' in m && m.cite}{#each m.cite as n (n)}<a
+								href="#ref-{n}"
+								class="text-primary no-underline"
+								aria-label="Reference {n}"><sup>[{n}]</sup></a>{/each}{/if}
+					</p>
 				</div>
 			{/each}
 		</div>
@@ -333,31 +344,39 @@
 			</div>
 			<p use:reveal={200} class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground">
 				<span class="font-medium text-foreground">Grounded, not vibes:</span> placement rules cite
-				sleep-inertia, meal-timing, post-lunch-dip and creativity research — wind-down survives a
-				late class, vigorous exercise ends ≥90 minutes before sleep, demanding work avoids the
-				afternoon trough. And every recommendation or substitution draws only on what you've
-				chosen to share with Pendi — your goals, your gear, your shows. Nothing else.
+				sleep-inertia<a href="#ref-3" class="text-primary no-underline" aria-label="Reference 3"><sup>[3]</sup></a>,
+				meal-timing<a href="#ref-5" class="text-primary no-underline" aria-label="Reference 5"><sup>[5]</sup></a><a href="#ref-6" class="text-primary no-underline" aria-label="Reference 6"><sup>[6]</sup></a>,
+				post-lunch-dip<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>
+				and creativity research<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"><sup>[8]</sup></a><a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"><sup>[9]</sup></a> —
+				wind-down survives a late class<a href="#ref-4" class="text-primary no-underline" aria-label="Reference 4"><sup>[4]</sup></a>,
+				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-7" class="text-primary no-underline" aria-label="Reference 7"><sup>[7]</sup></a>,
+				demanding work avoids the afternoon trough<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>.
+				And every recommendation or substitution draws only on what you've chosen to share with
+				Pendi — your goals, your gear, your shows. Nothing else.
 			</p>
 
-			<!-- The actual papers — claims you can chase down. -->
-			<details use:reveal={120} class="group mt-4 rounded-2xl border border-border bg-background">
-				<summary
-					class="cursor-pointer list-none px-5 py-4 text-sm font-medium transition-colors hover:text-primary"
-				>
-					<span class="mr-2 inline-block transition-transform group-open:rotate-90">›</span>
-					References — the {refs.length} papers behind the placement rules
-				</summary>
-				<ul class="grid grid-cols-1 gap-x-8 gap-y-2.5 px-5 pb-5 sm:grid-cols-2">
-					{#each refs as r (r.t)}
-						<li class="text-xs leading-relaxed text-muted-foreground">
-							<a href={r.u} rel="noopener" target="_blank" class="underline decoration-border underline-offset-2 transition-colors hover:text-foreground hover:decoration-primary">
-								{r.t}
-							</a>
-							<span class="block opacity-80">{r.w}</span>
+			<!-- The actual papers, numbered — every [n] above lands here. -->
+			<div use:reveal={120} class="mt-4 rounded-2xl border border-border bg-background p-5">
+				<h3 class="text-sm font-medium">References</h3>
+				<ol class="mt-3 grid grid-cols-1 gap-x-8 gap-y-2.5 sm:grid-cols-2">
+					{#each refs as r, i (r.t)}
+						<li id="ref-{i + 1}" class="flex scroll-mt-24 gap-2 text-xs leading-relaxed text-muted-foreground">
+							<span class="shrink-0 font-medium text-primary">[{i + 1}]</span>
+							<span>
+								<a
+									href={r.u}
+									rel="noopener"
+									target="_blank"
+									class="underline decoration-border underline-offset-2 transition-colors hover:text-foreground hover:decoration-primary"
+								>
+									{r.t} ↗
+								</a>
+								<span class="block opacity-80">{r.w}</span>
+							</span>
 						</li>
 					{/each}
-				</ul>
-			</details>
+				</ol>
+			</div>
 		</div>
 	</section>
 
