@@ -544,10 +544,13 @@
 			<p class="mt-8 max-w-md text-center text-lg" style="color: var(--ink-soft)">
 				Pendi helps you shape yours — and adjusts when life does.
 			</p>
-			<!-- Wordless cue: a dash falls down a faint track — that way. -->
-			<div class="relative mt-14 h-12 w-px overflow-hidden" aria-hidden="true">
-				<span class="absolute inset-0" style="background: var(--ink-soft); opacity: 0.25"></span>
-				<span class="cue-drip absolute top-0 h-4 w-px" style="background: var(--accent)"></span>
+			<!-- Wordless cue: a glowing dash falls down a faint track — that way. -->
+			<div class="relative mt-14 flex h-14 w-3 justify-center overflow-hidden" aria-hidden="true">
+				<span class="absolute inset-y-0 w-px" style="background: var(--ink-soft); opacity: 0.3"></span>
+				<span
+					class="cue-drip absolute top-0 h-5 w-[3px] rounded-full"
+					style="background: var(--accent); box-shadow: 0 0 10px var(--accent), 0 0 22px var(--accent)"
+				></span>
 			</div>
 		</section>
 
