@@ -112,6 +112,28 @@
 			}))
 			.filter((w) => w.e - w.s >= 15)
 	);
+	/** Worst weather hiding in a collapsed region — surfaced on the toggle. */
+	const WX_SEVERITY: WeatherEvent['kind'][] = [
+		'thunderstorm',
+		'snow',
+		'showers',
+		'rain',
+		'drizzle',
+		'fog',
+		'gusty',
+		'breezy',
+		'cloudy'
+	];
+	const hiddenWx = (lo: number, hi: number): WeatherEvent | null => {
+		const inRegion = weatherEvents.filter(
+			(w) => Math.min(clockMin(w.endLocal), hi) - Math.max(clockMin(w.startLocal), lo) >= 15
+		);
+		if (!inRegion.length) return null;
+		return inRegion.sort(
+			(a, b) => WX_SEVERITY.indexOf(a.kind) - WX_SEVERITY.indexOf(b.kind)
+		)[0];
+	};
+
 
 	const startMinute = (iso: string): number => {
 		const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -143,7 +165,8 @@
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
 			...blocks.map((b) => startMinute(b.start)),
-			...(sunriseMin != null ? [sunriseMin] : [])
+			...(sunriseMin != null ? [sunriseMin] : []),
+			...weatherEvents.map((w) => clockMin(w.startLocal))
 		];
 		return mins.length ? Math.max(0, Math.min(...mins)) : 0;
 	});
@@ -152,7 +175,8 @@
 			...energyCurve.map((p) => p.minutes),
 			...blocks.map((b) => startMinute(b.end)),
 			...(sunsetMin != null ? [sunsetMin] : []),
-			...(sleepMin != null ? [sleepMin] : [])
+			...(sleepMin != null ? [sleepMin] : []),
+			...weatherEvents.map((w) => clockMin(w.endLocal))
 		];
 		return mins.length ? Math.min(1440, Math.max(...mins)) : 1080;
 	});
@@ -172,6 +196,8 @@
 		return { start: Math.floor(lo / STEP) * STEP, end: Math.ceil(hi / STEP) * STEP };
 	});
 
+	const earlyWx = $derived(showEarly ? null : hiddenWx(0, win.start));
+	const lateWx = $derived(showLate ? null : hiddenWx(win.end, 1440));
 	const totalPx = $derived((win.end - win.start) * PX_PER_MIN);
 	const y = (min: number): number => (min - win.start) * PX_PER_MIN;
 
@@ -305,7 +331,7 @@
 	</div>
 {:else}
 	{#if canShowEarly}
-		<div class="mb-2 flex justify-center">
+		<div class="mb-2 flex items-center justify-center gap-2">
 			<Button
 				variant="ghost"
 				size="sm"
@@ -316,6 +342,15 @@
 						class="size-3.5"
 					/> Show early hours{/if}
 			</Button>
+			{#if earlyWx}
+				{@const EarlyIcon = WX_ICON[earlyWx.kind]}
+				<!-- Weather hiding before wake — visible without expanding. -->
+				<span class="text-muted-foreground flex items-center gap-1 text-[10px]">
+					<EarlyIcon class="size-3" />
+					{earlyWx.label}
+					{earlyWx.startLocal}–{earlyWx.endLocal}
+				</span>
+			{/if}
 		</div>
 	{/if}
 
@@ -542,7 +577,7 @@
 	</div>
 
 	{#if canShowLate}
-		<div class="mt-2 flex justify-center">
+		<div class="mt-2 flex items-center justify-center gap-2">
 			<Button
 				variant="ghost"
 				size="sm"
@@ -553,6 +588,15 @@
 						class="size-3.5"
 					/> Show late hours{/if}
 			</Button>
+			{#if lateWx}
+				{@const LateIcon = WX_ICON[lateWx.kind]}
+				<!-- Weather hiding after sleep — visible without expanding. -->
+				<span class="text-muted-foreground flex items-center gap-1 text-[10px]">
+					<LateIcon class="size-3" />
+					{lateWx.label}
+					{lateWx.startLocal}–{lateWx.endLocal}
+				</span>
+			{/if}
 		</div>
 	{/if}
 {/if}
