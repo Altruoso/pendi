@@ -88,6 +88,52 @@ export class WeatherService {
     return value;
   }
 
+  /**
+   * Hyperlocal rain (pre-monsoon convection, sea-breeze showers) routinely
+   * slips past any single model — best_match said "clear" through a Mohali
+   * morning that demonstrably rained while GEM had it. Pull precipitation
+   * from several models and let the wettest credible signal mark the hour.
+   */
+  private async precipConsensus(
+    lat: number,
+    lon: number,
+    isoDate: string,
+  ): Promise<{ maxPrecip: number[]; worstCode: number[] } | undefined> {
+    try {
+      const models =
+        'ecmwf_ifs025,gfs_seamless,icon_seamless,gem_seamless';
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+        `&hourly=precipitation,weather_code&models=${models}` +
+        `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
+      const res = await fetch(url);
+      if (!res.ok) return undefined;
+      const data = (await res.json()) as {
+        hourly?: Record<string, (number | null)[] | string[]>;
+      };
+      const h = data.hourly;
+      if (!h?.time) return undefined;
+      const n = (h.time as string[]).length;
+      const maxPrecip = new Array<number>(n).fill(0);
+      const worstCode = new Array<number>(n).fill(0);
+      for (const key of Object.keys(h)) {
+        const isPrecip = key.startsWith('precipitation');
+        const isCode = key.startsWith('weather_code');
+        if (!isPrecip && !isCode) continue;
+        const vals = h[key] as (number | null)[];
+        for (let i = 0; i < n; i++) {
+          const v = vals[i];
+          if (v == null) continue;
+          if (isPrecip && v > maxPrecip[i]) maxPrecip[i] = v;
+          if (isCode && v > worstCode[i]) worstCode[i] = v;
+        }
+      }
+      return { maxPrecip, worstCode };
+    } catch {
+      return undefined;
+    }
+  }
+
   private async geocode(
     label: string,
   ): Promise<{ lat: number; lon: number } | null> {
@@ -115,7 +161,10 @@ export class WeatherService {
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
       `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto&past_days=0`;
-    const res = await fetch(url);
+    const [res, consensus] = await Promise.all([
+      fetch(url),
+      this.precipConsensus(lat, lon, isoDate),
+    ]);
     if (!res.ok) return undefined;
     const data = (await res.json()) as {
       current?: {
@@ -133,7 +182,7 @@ export class WeatherService {
       };
       hourly?: HourlyData;
     };
-    const events = buildEvents(data.hourly);
+    const events = buildEvents(data.hourly, consensus);
     const c = data.current;
     const localToday = c?.time?.slice(0, 10);
     if (c && localToday === isoDate) {
@@ -179,7 +228,14 @@ export class WeatherService {
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
       `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
-    const res = await fetch(url);
+    const [res, consensus] = await Promise.all([
+      fetch(url),
+      // The archive is reanalysis (assimilated observations) — consensus is
+      // a forecast-side corrective only.
+      isPast
+        ? Promise.resolve(undefined)
+        : this.precipConsensus(lat, lon, isoDate),
+    ]);
     if (!res.ok) return undefined;
     const data = (await res.json()) as {
       daily?: {
@@ -202,7 +258,7 @@ export class WeatherService {
       label: WMO[code] ?? 'Unknown',
       sunrise: hhmm(d?.sunrise?.[0]),
       sunset: hhmm(d?.sunset?.[0]),
-      events: buildEvents(data.hourly),
+      events: buildEvents(data.hourly, consensus),
       // Daily data has no day/night phase; the engine treats this as neutral.
     };
   }
@@ -247,14 +303,32 @@ const EVENT_LABEL: Record<WeatherEvent['kind'], string> = {
  * sustained) where nothing else is happening; gusty precipitation gets a
  * "· gusty" suffix on its label.
  */
-function buildEvents(h?: HourlyData): WeatherEvent[] | undefined {
+function buildEvents(
+  h?: HourlyData,
+  consensus?: { maxPrecip: number[]; worstCode: number[] },
+): WeatherEvent[] | undefined {
   const times = h?.time ?? [];
   if (!times.length) return undefined;
   type HourMark = { kind: WeatherEvent['kind']; windy: boolean } | null;
   const marks: HourMark[] = times.map((_, i) => {
     const gust = h?.wind_gusts_10m?.[i] ?? 0;
     const wind = h?.wind_speed_10m?.[i] ?? 0;
-    const sky = kindOf(h?.weather_code?.[i]);
+    let sky = kindOf(h?.weather_code?.[i]);
+    // Cross-model rain rescue: if ANY model expects credible precipitation
+    // this hour (≥0.2 mm/h) and best_match marked nothing wet, trust the
+    // wetter signal — kind from the worst cross-model code, else by amount.
+    const wet =
+      sky === 'drizzle' ||
+      sky === 'rain' ||
+      sky === 'showers' ||
+      sky === 'snow' ||
+      sky === 'thunderstorm';
+    const mp = consensus?.maxPrecip[i] ?? 0;
+    if (!wet && mp >= 0.2) {
+      sky =
+        kindOf(consensus?.worstCode[i]) ??
+        (mp >= 2.5 ? 'showers' : mp >= 1 ? 'rain' : 'drizzle');
+    }
     if (sky) return { kind: sky, windy: gust >= 45 };
     if (gust >= 45) return { kind: 'gusty', windy: false };
     if (wind >= 25) return { kind: 'breezy', windy: false };
