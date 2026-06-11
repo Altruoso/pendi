@@ -31,6 +31,12 @@ interface CacheEntry {
   value: WeatherSummary | undefined;
 }
 
+/** Open-Meteo fetch with a hard deadline — a wedged upstream (TLS accepts,
+ *  then silence) must not stall day-plan generation. */
+function fetchBounded(url: string): Promise<Response> {
+  return fetch(url, { signal: AbortSignal.timeout(8000) });
+}
+
 /** Extract the local "HH:MM" from an Open-Meteo ISO time (e.g. 2026-06-10T06:12). */
 function hhmm(iso: string | null | undefined): string | undefined {
   const m = iso ? /T(\d{2}:\d{2})/.exec(iso) : null;
@@ -44,6 +50,8 @@ export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
   private readonly cache = new Map<string, CacheEntry>();
   private readonly ttl = 30 * 60 * 1000; // 30 min
+  /** Failed lookups retry sooner — and never overwrite a known-good value. */
+  private readonly negativeTtl = 5 * 60 * 1000;
 
   /** Weather for a specific ISO date (YYYY-MM-DD): live `current` for today, the
    *  daily forecast for upcoming days, the historical archive for past days.
@@ -58,7 +66,10 @@ export class WeatherService {
     ).toLowerCase();
     const key = `${base}@${isoDate}`;
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < this.ttl) return hit.value;
+    if (hit) {
+      const age = Date.now() - hit.at;
+      if (age < (hit.value ? this.ttl : this.negativeTtl)) return hit.value;
+    }
 
     let value: WeatherSummary | undefined;
     try {
@@ -84,6 +95,12 @@ export class WeatherService {
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
     }
+    if (value === undefined && hit?.value) {
+      // Upstream outage: serve the last-known-good summary instead of blank,
+      // and keep it alive so the next failure window does the same.
+      this.cache.set(key, { at: Date.now() - this.ttl + this.negativeTtl, value: hit.value });
+      return hit.value;
+    }
     this.cache.set(key, { at: Date.now(), value });
     return value;
   }
@@ -106,7 +123,7 @@ export class WeatherService {
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
         `&hourly=precipitation,weather_code&models=${models}` +
         `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
-      const res = await fetch(url);
+      const res = await fetchBounded(url);
       if (!res.ok) return undefined;
       const data = (await res.json()) as {
         hourly?: Record<string, (number | null)[] | string[]>;
@@ -138,7 +155,7 @@ export class WeatherService {
     label: string,
   ): Promise<{ lat: number; lon: number } | null> {
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(label)}&count=1`;
-    const res = await fetch(url);
+    const res = await fetchBounded(url);
     if (!res.ok) return null;
     const data = (await res.json()) as {
       results?: { latitude: number; longitude: number }[];
@@ -162,7 +179,7 @@ export class WeatherService {
       `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto&past_days=0`;
     const [res, consensus] = await Promise.all([
-      fetch(url),
+      fetchBounded(url),
       this.precipConsensus(lat, lon, isoDate),
     ]);
     if (!res.ok) return undefined;
@@ -229,7 +246,7 @@ export class WeatherService {
       `&hourly=weather_code,wind_speed_10m,wind_gusts_10m` +
       `&start_date=${isoDate}&end_date=${isoDate}&timezone=auto`;
     const [res, consensus] = await Promise.all([
-      fetch(url),
+      fetchBounded(url),
       // The archive is reanalysis (assimilated observations) — consensus is
       // a forecast-side corrective only.
       isPast
