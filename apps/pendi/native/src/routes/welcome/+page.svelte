@@ -81,7 +81,7 @@
 	}
 </script>
 
-<main class="grid min-h-svh place-items-center px-5 py-10">
+<main class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5 py-10">
 	<div class="w-full max-w-4xl">
 		<div
 			class="relative mx-auto grid w-full gap-10 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 {IS_MOBILE

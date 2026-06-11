@@ -138,7 +138,7 @@
 	});
 </script>
 
-<main class="mx-auto flex h-[calc(100dvh-1rem)] max-w-2xl flex-col px-5 pt-8 pb-24">
+<main class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-8 pb-28">
 	{#if view === 'auth'}
 		<!-- Session check in flight — never render a fully blank page. -->
 		<div class="flex flex-1 items-center justify-center">

@@ -61,11 +61,11 @@
 <Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
 
 {#if !ready}
-	<div class="grid min-h-svh place-items-center">
+	<div class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center">
 		<p class="font-display text-lg font-semibold text-primary">Pendi</p>
 	</div>
 {:else if locked}
-	<div class="grid min-h-svh place-items-center px-5">
+	<div class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5">
 		<div class="space-y-4 text-center">
 			<p class="font-display text-lg font-semibold text-primary">Pendi</p>
 			<p class="text-sm text-muted-foreground">Locked</p>

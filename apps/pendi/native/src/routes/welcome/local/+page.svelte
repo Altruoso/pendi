@@ -24,7 +24,7 @@
 	}
 </script>
 
-<main class="grid min-h-svh place-items-center px-5 py-10">
+<main class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5 py-10">
 	<div class="w-full max-w-md space-y-6">
 		<header class="space-y-1">
 			<p class="font-display text-lg font-semibold text-primary">Pendi</p>
