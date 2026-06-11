@@ -469,12 +469,12 @@
 <header
 	class="fixed inset-x-0 top-0 z-50 grid grid-cols-[1fr_auto_1fr] items-center px-5 py-4 sm:px-10"
 >
-	<a href="/" class="justify-self-start font-display text-xl font-semibold" style="color: var(--ink)">
+	<a href="/" class="col-start-1 justify-self-start font-display text-xl font-semibold" style="color: var(--ink)">
 		Pendi
 	</a>
 	<span
 		bind:this={clockEl}
-		class="clock font-display justify-self-center text-center text-xl font-medium sm:text-2xl"
+		class="clock font-display col-start-2 justify-self-center text-center text-xl font-medium sm:text-2xl"
 		style="color: var(--ink)"
 	>
 		05:30
@@ -482,7 +482,7 @@
 	<a
 		bind:this={headerCta}
 		href={APP_URL}
-		class="justify-self-end rounded-full px-4 py-2 text-sm font-medium backdrop-blur"
+		class="col-start-3 justify-self-end rounded-full px-4 py-2 text-sm font-medium backdrop-blur"
 		style="background: var(--veil); color: var(--ink)"
 	>
 		Open the app
