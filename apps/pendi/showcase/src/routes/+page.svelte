@@ -14,8 +14,7 @@
 		{ id: 'dip', hour: 14 },
 		{ id: 'rain', hour: 16.5 },
 		{ id: 'overlap', hour: 20 },
-		{ id: 'night', hour: 22 },
-		{ id: 'cta', hour: 23 }
+		{ id: 'night', hour: 22 }
 	] as const;
 	const N = PANELS.length;
 	const dayOf = (hour: number) => (hour - 5) / 18; // 05:00 → 0, 23:00 → 1
@@ -68,6 +67,7 @@
 	let nightSec: HTMLElement;
 	let ctaBtn: HTMLElement;
 	let ctaWrap: HTMLElement;
+	let ctaSec: HTMLElement;
 
 	const TIMETABLE = [
 		['09:00', 'Meeting'],
@@ -275,21 +275,15 @@
 				tls[6] = tl;
 			}
 
-			// cta: button pops.
-			{
-				const tl = gsap.timeline({ paused: true });
-				tl.from(ctaWrap, { opacity: 0, scale: 0.85, ease: 'back.out(1.7)', duration: 0.5 }, 0.15);
-				win(tl);
-				tls[7] = tl;
-			}
+			// cta: button pops (its own vertical trigger — see below).
+			const ctaTl = gsap.timeline({ paused: true });
+			ctaTl.from(ctaWrap, { opacity: 0, scale: 0.85, ease: 'back.out(1.7)', duration: 0.5 }, 0.2);
 
 			// ── Master progress: one number drives the world ──
 			const root = document.documentElement;
 			const curveLen = rulerCurve?.getTotalLength() ?? 0;
-			const apply = (p: number) => {
-				const day = dayAt(p);
+			const applyDay = (day: number) => {
 				scene?.setDay(day);
-				scene?.setRain(rainAt(p));
 				const t = fmtClock(day);
 				clockEl.textContent = t;
 				if (rulerTime) rulerTime.textContent = t;
@@ -308,6 +302,10 @@
 					'--veil',
 					dark ? 'oklch(0.16 0.02 70 / 0.42)' : 'oklch(0.99 0.01 80 / 0.5)'
 				);
+			};
+			const apply = (p: number) => {
+				applyDay(dayAt(p));
+				scene?.setRain(rainAt(p));
 				// Each panel's timeline tracks its own window of the master scroll.
 				const x = p * (N - 1);
 				tls.forEach((tl, i) => {
@@ -335,12 +333,25 @@
 				});
 			} else {
 				ScrollTrigger.create({
-					start: 0,
-					end: () => document.body.scrollHeight - innerHeight,
+					trigger: track,
+					start: 'top top',
+					end: 'bottom bottom',
 					scrub: 0.8,
 					onUpdate: (self) => apply(self.progress)
 				});
 			}
+			// The closing section scrolls VERTICALLY on every device; the day
+			// finishes its last hour (22:00 → 23:00) on the way down.
+			ScrollTrigger.create({
+				trigger: ctaSec,
+				start: 'top bottom',
+				end: 'bottom bottom',
+				scrub: 0.8,
+				onUpdate: (self) => {
+					applyDay(dayOf(22) + (1 - dayOf(22)) * self.progress);
+					ctaTl.progress(self.progress);
+				}
+			});
 			apply(0);
 
 			// ── Cursor + magnetic CTA ──
@@ -549,7 +560,7 @@
 				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"
 				style="color: var(--ink)"
 			>
-				Pendi moved your run before the first drop.
+				Pendi moves your run before the first drop.*
 			</h2>
 			<div class="relative mt-12 h-32 w-full max-w-xl">
 				<div
@@ -616,32 +627,39 @@
 			</p>
 		</section>
 
-		<!-- 23:00 — sleep / CTA -->
-		<section class="panel flex flex-col items-center justify-center px-5">
-			<div class="w-full overflow-hidden py-6 opacity-60" aria-hidden="true">
-				<div class="marquee-track gap-8 text-sm tracking-widest uppercase" style="color: var(--ink-soft)">
-					{#each Array(2) as _, half (half)}
-						<span class="flex shrink-0 gap-8">
-							<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
-							<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
-							<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
-						</span>
-					{/each}
-				</div>
-			</div>
-			<div bind:this={ctaWrap} class="my-10 p-10">
-				<a
-					bind:this={ctaBtn}
-					href={APP_URL}
-					class="font-display inline-block rounded-full px-12 py-6 text-2xl font-semibold sm:text-3xl"
-					style="background: var(--accent); color: oklch(0.99 0.012 75); box-shadow: 0 24px 80px -24px var(--accent)"
-				>
-					Open Pendi
-				</a>
-			</div>
-			<p class="text-center text-sm" style="color: var(--ink-soft)">
-				app.pendi.io — a day actually worth living.
-			</p>
-		</section>
 	</div>
 </main>
+
+<!-- 23:00 — the close. Vertical on every device: after the day runs out
+     left-to-right, the night settles downward. -->
+<section bind:this={ctaSec} class="relative flex min-h-[140svh] flex-col items-center justify-center px-5">
+	<div class="marquee-wrap w-full overflow-hidden py-6 opacity-60" aria-hidden="true">
+		<div class="marquee-track gap-8 text-sm tracking-widest uppercase" style="color: var(--ink-soft)">
+			{#each Array(2) as _, half (half)}
+				<span class="flex shrink-0 gap-8">
+					<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
+					<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
+					<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
+				</span>
+			{/each}
+		</div>
+	</div>
+	<div bind:this={ctaWrap} class="my-10 p-10">
+		<a
+			bind:this={ctaBtn}
+			href={APP_URL}
+			class="font-display inline-block rounded-full px-12 py-6 text-2xl font-semibold sm:text-3xl"
+			style="background: var(--accent); color: oklch(0.99 0.012 75); box-shadow: 0 24px 80px -24px var(--accent)"
+		>
+			Open Pendi
+		</a>
+	</div>
+	<p class="text-center text-sm" style="color: var(--ink-soft)">
+		app.pendi.io — a day actually worth living.
+	</p>
+	<p class="mt-10 max-w-xl px-5 text-center text-xs leading-relaxed" style="color: var(--ink-soft)">
+		*Everyday planning is fully algorithmic and runs with your data on your device. For
+		adjustments like the rainy-day swap, Pendi can ask an AI model — local or online, your
+		choice — and it only ever does so with your approval.
+	</p>
+</section>

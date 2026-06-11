@@ -94,6 +94,15 @@ body {
 		display: none;
 	}
 }
+/* The custom cursor replaces the native one — never both. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+	html,
+	body,
+	a,
+	button {
+		cursor: none;
+	}
+}
 
 /* Split-text chars (populated by JS). */
 .char {
@@ -113,6 +122,11 @@ body {
 	display: flex;
 	width: max-content;
 	animation: marquee 26s linear infinite;
+}
+/* Soft edges: the strip dissolves instead of clipping. */
+.marquee-wrap {
+	mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+	-webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
 }
 
 /* Big fixed clock. */
