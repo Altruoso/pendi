@@ -58,7 +58,10 @@
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
-<Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
+<Toaster
+	position={wide.current ? 'bottom-right' : 'top-center'}
+	mobileOffset={{ top: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}
+/>
 
 {#if !ready}
 	<div class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center">
