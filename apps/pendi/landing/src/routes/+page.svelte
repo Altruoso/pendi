@@ -38,6 +38,19 @@
 		}
 	];
 
+	// The rest of the app, compact — everything ships today.
+	const more = [
+		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges — set them yourself or let a flow set them for you.' },
+		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.' },
+		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the real slot time (CAT-ready); a reminder asks you to confirm the slot, then re-pins your training.' },
+		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times — or mark the ones you skip. The whole day re-shapes around it.' },
+		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics — Pendi plays nice with every other calendar.' },
+		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
+		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped — today stays honest and tomorrow’s energy model learns.' },
+		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast — warm by default, yours by choice.' },
+		{ icon: '🏠', title: 'Hosted, self-hosted, on-device', body: 'Run our server, your server, or nothing but your machine — the AI model included.' }
+	];
+
 	const steps = [
 		{
 			n: '01',
@@ -240,6 +253,50 @@
 					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">{f.body}</p>
 				</article>
 			{/each}
+		</div>
+
+		<!-- The long tail, compact — nothing on the timeline got left out. -->
+		<h3 use:reveal class="font-display mt-14 text-xl font-semibold tracking-tight sm:text-2xl">
+			…and the rest of a full day
+		</h3>
+		<div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+			{#each more as m, i (m.title)}
+				<div
+					use:reveal={(i % 3) * 70}
+					class="rounded-xl border border-border bg-card/70 p-4 transition-colors hover:bg-card"
+				>
+					<p class="text-sm font-medium">
+						<span aria-hidden="true" class="mr-1.5">{m.icon}</span>{m.title}
+					</p>
+					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">{m.body}</p>
+				</div>
+			{/each}
+		</div>
+
+		<!-- AI, named plainly — and on the user's terms. -->
+		<div
+			use:reveal
+			class="mt-14 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-start sm:p-8"
+		>
+			<div
+				class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-2xl"
+				aria-hidden="true"
+			>
+				✨
+			</div>
+			<div class="min-w-0 flex-1">
+				<h3 class="font-display text-xl font-semibold">AI on your terms</h3>
+				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+					The everyday engine is pure algorithm, running on what you've shared and nothing else.
+					When you want more, Pendi brings a model in — <span class="text-foreground">chat that
+					makes real, visible edits</span> (“my class ran late” and the blocks actually move,
+					every action shown), <span class="text-foreground">one-tap idea sparks</span> for
+					goals, gear and feeds, and a <span class="text-foreground">quiet post-edit review</span>
+					that offers a re-tune instead of forcing one. Use our hosted model, bring your own
+					key, or run one locally — every AI touch is opt-in, every change is visible, and
+					nothing leaves your device without your say.
+				</p>
+			</div>
 		</div>
 	</section>
 
