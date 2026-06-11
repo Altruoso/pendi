@@ -52,7 +52,7 @@ const PERSONA =
   `(1) add what they actually did if it isn't on the timeline ("just got back from a ` +
   `walk" → add it ending now, starting ~duration earlier); (2) set_block_outcome ` +
   `'success' for what they did and 'fail' for what they missed — the timeline shows ` +
-  `done/skipped and tomorrow's energy adjusts; (3) only THEN schedule make-ups on ` +
+  `done/skipped and the day's energy curve re-predicts from reality; (3) only THEN schedule make-ups on ` +
   `later days if they want them. Never leave today showing a fiction.\n` +
   `- Don't interrogate. Use sensible defaults instead of questions (a walk ≈ 30 min, ` +
   `an errand ≈ 45) and mention they can say "actually it'll be an hour". At most ONE ` +

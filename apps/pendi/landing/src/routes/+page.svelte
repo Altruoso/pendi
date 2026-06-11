@@ -46,9 +46,25 @@
 		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times — or mark the ones you skip. The whole day re-shapes around it.' },
 		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics — Pendi plays nice with every other calendar.' },
 		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
-		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped — today stays honest and tomorrow’s energy model learns.' },
+		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped — the timeline stays honest and the day’s energy curve re-predicts from what actually happened.' },
 		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast — warm by default, yours by choice.' },
 		{ icon: '🏠', title: 'Hosted, self-hosted, on-device', body: 'Run our server, your server, or nothing but your machine — the AI model included.' }
+	];
+
+	// The receipts — every placement rule traces to one of these.
+	const refs = [
+		{ t: 'Two-process model of sleep regulation (reappraisal)', w: 'Borbély et al., J Sleep Res', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9540767/' },
+		{ t: 'Sleep propensity & the post-lunch dip, modelled', w: 'PMC2647793', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2647793/' },
+		{ t: 'Sleep inertia', w: 'Tassi & Muzet 2000, Sleep Med Rev', u: 'https://doi.org/10.1053/smrv.2000.0098' },
+		{ t: 'Sleep hygiene: the evidence', w: 'Irish et al. 2015, Sleep Med Rev', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/' },
+		{ t: 'Meal timing & frequency (AHA statement)', w: 'St-Onge et al. 2017, Circulation', u: 'https://doi.org/10.1161/CIR.0000000000000476' },
+		{ t: 'Late dinners & metabolism', w: 'Gu et al. 2020, JCEM', u: 'https://doi.org/10.1210/clinem/dgaa354' },
+		{ t: 'Evening exercise & sleep (meta-analysis)', w: 'Stutz et al. 2019, Sports Medicine', u: 'https://doi.org/10.1007/s40279-018-1015-0' },
+		{ t: 'Insight peaks off-peak (synchrony effect)', w: 'Wieth & Zacks 2011, Thinking & Reasoning', u: 'https://doi.org/10.1080/13546783.2011.625663' },
+		{ t: 'Walking boosts creative ideation', w: 'Oppezzo & Schwartz 2014, JEP:LMC', u: 'https://doi.org/10.1037/a0036577' },
+		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://www.nature.com/srep/' },
+		{ t: 'The cost of interrupted work (~23 min to refocus)', w: 'Mark, Gudith & Klocke 2008, CHI', u: 'https://dl.acm.org/doi/10.1145/1357054.1357072' },
+		{ t: 'Deliberate practice & its daily limits', w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review', u: 'https://doi.org/10.1037/0033-295X.100.3.363' }
 	];
 
 	const steps = [
@@ -322,6 +338,26 @@
 				afternoon trough. And every recommendation or substitution draws only on what you've
 				chosen to share with Pendi — your goals, your gear, your shows. Nothing else.
 			</p>
+
+			<!-- The actual papers — claims you can chase down. -->
+			<details use:reveal={120} class="group mt-4 rounded-2xl border border-border bg-background">
+				<summary
+					class="cursor-pointer list-none px-5 py-4 text-sm font-medium transition-colors hover:text-primary"
+				>
+					<span class="mr-2 inline-block transition-transform group-open:rotate-90">›</span>
+					References — the {refs.length} papers behind the placement rules
+				</summary>
+				<ul class="grid grid-cols-1 gap-x-8 gap-y-2.5 px-5 pb-5 sm:grid-cols-2">
+					{#each refs as r (r.t)}
+						<li class="text-xs leading-relaxed text-muted-foreground">
+							<a href={r.u} rel="noopener" target="_blank" class="underline decoration-border underline-offset-2 transition-colors hover:text-foreground hover:decoration-primary">
+								{r.t}
+							</a>
+							<span class="block opacity-80">{r.w}</span>
+						</li>
+					{/each}
+				</ul>
+			</details>
 		</div>
 	</section>
 
