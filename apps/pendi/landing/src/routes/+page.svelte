@@ -3,7 +3,7 @@
 	import { reveal } from '$lib/reveal';
 
 	// Where the real app lives — swap when the domain is wired up.
-	const APP_URL = 'https://app.pendi.app';
+	const APP_URL = 'https://app.pendi.io';
 
 	const features = [
 		{

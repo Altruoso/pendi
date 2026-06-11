@@ -9,7 +9,7 @@ Fully prerendered SvelteKit marketing page — static files, no server.
    Vercel detects the pnpm workspace and installs from the repo root automatically.
 
 No environment variables required. Swap `APP_URL` in `src/routes/+page.svelte`
-when the app domain is live.
+when the app domain changes.
 
 ## Performance notes
 
