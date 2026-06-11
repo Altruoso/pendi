@@ -1,27 +1,5 @@
 <script lang="ts">
-	import { OnboardingProfile } from '@pendi/types';
-	import { superForm, defaults } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import * as Form from '@pendi/ui/form';
-	import PersonalFields from '$lib/components/settings/personal-fields.svelte';
-	import { getSettingsCtx } from '$lib/components/settings/context';
-
-	const ctx = getSettingsCtx();
-	const form = superForm(defaults(ctx.profile, zod4(OnboardingProfile)), {
-		SPA: true,
-		dataType: 'json',
-		validators: zod4Client(OnboardingProfile),
-		async onUpdate({ form: f }) {
-			if (f.valid) await ctx.save(f.data);
-		}
-	});
-	const { enhance, submitting } = form;
+	import SettingsProfile from '@pendi/app-core/pages/settings/profile';
 </script>
 
-<h1 class="mb-6 font-display text-2xl font-semibold tracking-tight">Personal details</h1>
-<form method="POST" use:enhance class="space-y-6">
-	<PersonalFields {form} />
-	<Form.Button disabled={$submitting} class="w-full sm:w-auto">
-		{$submitting ? 'Saving…' : 'Save changes'}
-	</Form.Button>
-</form>
+<SettingsProfile />

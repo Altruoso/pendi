@@ -1,15 +1,19 @@
 <script lang="ts">
-	// Self-hosted fonts are bundled via layout.css (@fontsource) so they render
-	// identically on every platform — web and the Tauri shell. See DESIGN.md.
+	// The web shell: theming, fonts, and the runtime config for the shared app
+	// (@pendi/app-core) — which provides every page, the nav, and the api layer.
 	import './layout.css';
 	import favicon from '$lib/assets/favicon.svg';
 	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
+	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
-	import NavPill from '$lib/components/nav-pill.svelte';
-	import { auth } from '$lib/auth.svelte';
-	import { prefs } from '$lib/prefs.svelte';
+	import { initRuntime, auth, prefs } from '@pendi/app-core';
+	import NavPill from '@pendi/app-core/components/nav-pill';
+
+	// Module scope: configured before any page mounts. The web shell is the
+	// simple case — fixed hosted API, localStorage token, window.fetch.
+	initRuntime({ apiUrl: () => PUBLIC_API_URL });
 
 	let { children } = $props();
 

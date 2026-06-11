@@ -12,9 +12,13 @@ import { getToken, setToken, clearToken } from './token.js';
  * Built lazily and cached per base URL, so shells that re-point the API at
  * runtime (native custom servers) get a fresh client automatically.
  */
-let cached: { url: string; client: ReturnType<typeof build> } | null = null;
+/** The concrete client type, named via the public entry so declaration emit
+ *  stays portable (anonymous inference references better-auth internals). */
+export type PendiAuthClient = ReturnType<typeof createAuthClient>;
 
-function build(apiUrl: string) {
+let cached: { url: string; client: PendiAuthClient } | null = null;
+
+function build(apiUrl: string): PendiAuthClient {
 	return createAuthClient({
 		baseURL: `${apiUrl}/api/auth`,
 		fetchOptions: {
@@ -31,7 +35,7 @@ function build(apiUrl: string) {
 	});
 }
 
-export function getAuthClient(): ReturnType<typeof build> {
+export function getAuthClient(): PendiAuthClient {
 	const url = runtime.apiUrl().replace(/\/+$/, '');
 	if (cached?.url !== url) cached = { url, client: build(url) };
 	return cached!.client;
