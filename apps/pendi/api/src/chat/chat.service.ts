@@ -37,6 +37,17 @@ const PERSONA =
   `is ACTUALLY doing beats the old plan — it's fine for it to overlap or displace ` +
   `whatever was scheduled; move or trim the collision if that helps. Do NOT hunt for ` +
   `a polite empty slot later in the day.\n` +
+  `- "While / during / over / alongside X" means SIMULTANEOUS: set the block's ` +
+  `startLocal EQUAL to X's start time. Worked example: dinner is 20:00-20:45 and the ` +
+  `user says "I'll watch the episode while eating dinner" → move_block the episode ` +
+  `to startLocal "20:00" (X's START — not its end, not before it, not after it). ` +
+  `Overlapping blocks are fully supported and render side-by-side. Placing the block ` +
+  `adjacent to X (at X's end, or just before X) is WRONG — that is sequential, not ` +
+  `simultaneous.\n` +
+  `- The context block is ground truth for times and uids, refreshed every turn. ` +
+  `Your OWN earlier messages can be stale or plain wrong — when they disagree with ` +
+  `the context, the context wins. Never reuse a time remembered from conversation ` +
+  `when the context shows a different one.\n` +
   `- When the user reports how the day WENT, reconcile TODAY first, then plan ahead: ` +
   `(1) add what they actually did if it isn't on the timeline ("just got back from a ` +
   `walk" → add it ending now, starting ~duration earlier); (2) set_block_outcome ` +
