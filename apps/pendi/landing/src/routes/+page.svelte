@@ -392,11 +392,11 @@
 
 	<!-- ── Closing CTA ───────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<!-- One beam, dead center: the button stands in its pool. -->
+		<!-- One beam, sized so its pool sits right under the button. -->
 		<Spotlight
-			class="pointer-events-none absolute top-0 left-1/2 w-[420px] max-w-[88vw] -translate-x-1/2"
+			class="pointer-events-none absolute top-[60px] left-[calc(50%-139px)] w-[340px] max-w-[88vw]"
 			tilt={5}
-			particles={12}
+			particles={10}
 			intensity={0.45}
 			hardness={0.18}
 			reach={0.95}
