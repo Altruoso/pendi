@@ -144,20 +144,24 @@
 <main>
 	<!-- ── Hero ──────────────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<!-- Stage lighting. Both beams hang from the upper area and aim at the
-		     content: the left pool settles under the CTA caption, the right
-		     pool just under the day card. Offsets are tuned to the lg grid
+		<!-- Stage lighting. The component anchors its pool at the box's
+		     bottom-center, so each beam is placed by where its pool should
+		     LAND: left under the CTA caption, right just under the day card
 		     (calc(50%±…) anchors to the centered max-w-6xl container). -->
 		<Spotlight
-			class="pointer-events-none absolute -top-6 left-[-70px] w-[380px] max-w-[85vw] lg:top-12 lg:left-[calc(50%-711px)] lg:w-[480px]"
-			tilt={-16}
+			class="pointer-events-none absolute top-0 left-[30%] max-w-[88vw] -translate-x-1/2 lg:top-8 lg:left-[calc(50%-326px)]"
+			width={400}
+			height={600}
+			tilt={-14}
 			particles={14}
 			intensity={0.4}
 			hardness={0.15}
 		/>
 		<Spotlight
-			class="pointer-events-none absolute hidden lg:left-[calc(50%+200px)] lg:top-[115px] lg:block lg:w-[640px]"
-			tilt={14}
+			class="pointer-events-none absolute hidden -translate-x-1/2 lg:left-[calc(50%+352px)] lg:top-[60px] lg:block"
+			width={560}
+			height={780}
+			tilt={12}
 			particles={9}
 			color="oklch(0.72 0.09 300)"
 			intensity={0.3}
@@ -392,14 +396,15 @@
 
 	<!-- ── Closing CTA ───────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<!-- One beam, sized so its pool sits right under the button. -->
+		<!-- One beam: box bottom-center under the button, head above the headline. -->
 		<Spotlight
-			class="pointer-events-none absolute top-[60px] left-[calc(50%-139px)] w-[340px] max-w-[88vw]"
-			tilt={5}
+			class="pointer-events-none absolute top-[45px] left-1/2 max-w-[88vw] -translate-x-1/2"
+			width={360}
+			height={430}
+			tilt={4}
 			particles={10}
 			intensity={0.45}
 			hardness={0.18}
-			reach={0.95}
 		/>
 		<div class="relative mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
 			<h2
