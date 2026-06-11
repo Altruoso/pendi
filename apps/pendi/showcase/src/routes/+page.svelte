@@ -101,6 +101,11 @@
 	}
 
 	onMount(() => {
+		// A scroll film must start at frame zero — a reload restored mid-day
+		// scroll positions, stranding the pinned stage in a half-told story.
+		history.scrollRestoration = 'manual';
+		scrollTo(0, 0);
+
 		let scene: DayScene | undefined;
 		let lenis: { destroy(): void } | undefined;
 		const cleanup: (() => void)[] = [];
@@ -643,8 +648,8 @@
 <section bind:this={ctaSec} class="relative flex min-h-[140svh] flex-col items-center justify-center px-5">
 	<div class="marquee-wrap w-full overflow-hidden py-6 opacity-60" aria-hidden="true">
 		<div class="marquee-track gap-8 text-sm tracking-widest uppercase" style="color: var(--ink-soft)">
-			{#each Array(2) as _, half (half)}
-				<span class="flex shrink-0 gap-8">
+			{#each Array(4) as _, rep (rep)}
+				<span class="flex shrink-0 gap-8 pr-8">
 					<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
 					<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
 					<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
