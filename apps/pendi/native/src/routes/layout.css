@@ -13,3 +13,17 @@
 @import '@fontsource/opendyslexic/700.css';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
+
+/* Native shell: with viewport-fit=cover the webview draws under the notch and
+   home indicator — pad the safe areas ourselves and drop the rubber-band
+   overscroll that made fitting pages look scrollable on iOS. */
+html,
+body {
+	overscroll-behavior: none;
+}
+body {
+	padding-top: env(safe-area-inset-top);
+	padding-right: env(safe-area-inset-right);
+	padding-bottom: env(safe-area-inset-bottom);
+	padding-left: env(safe-area-inset-left);
+}
