@@ -11,6 +11,9 @@
 	--ink: oklch(0.22 0.02 60);
 	--ink-soft: oklch(0.22 0.02 60 / 0.66);
 	--veil: oklch(0.99 0.01 80 / 0.5);
+	/* Halo behind fixed chrome text — always the ink's opposite, so the brand
+	   and clock stay legible when panel headings scroll underneath them. */
+	--ink-halo: oklch(0.99 0.01 80 / 0.55);
 	--accent: oklch(0.68 0.16 55);
 }
 
@@ -160,6 +163,13 @@ body {
 .clock {
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.04em;
+}
+/* Fixed header text floats over scrolling headings of the SAME color —
+   a soft opposite-tone halo keeps it readable everywhere. */
+.chrome-text {
+	text-shadow:
+		0 0 3px var(--ink-halo),
+		0 1px 14px var(--ink-halo);
 }
 
 @media (prefers-reduced-motion: reduce) {

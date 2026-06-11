@@ -20,7 +20,7 @@
 		{
 			icon: '🌦',
 			title: 'Weather on the timeline',
-			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests Beat Saber instead.',
+			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests indoor cardio instead.',
 			cite: [3]
 		},
 		{

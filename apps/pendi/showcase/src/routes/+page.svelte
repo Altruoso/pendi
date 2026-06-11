@@ -349,6 +349,11 @@
 					'--veil',
 					`oklch(${lerp(0.99, 0.16)} ${lerp(0.01, 0.02)} ${lerp(80, 70)} / ${lerp(0.5, 0.42)})`
 				);
+				// The chrome halo is always the ink's opposite tone.
+				root.style.setProperty(
+					'--ink-halo',
+					`oklch(${lerp(0.99, 0.12)} ${lerp(0.01, 0.02)} ${lerp(80, 70)} / ${lerp(0.55, 0.6)})`
+				);
 			};
 			const apply = (p: number) => {
 				applyDay(dayAt(p));
@@ -469,12 +474,16 @@
 <header
 	class="fixed inset-x-0 top-0 z-50 grid grid-cols-[1fr_auto_1fr] items-center px-5 py-4 sm:px-10"
 >
-	<a href="/" class="col-start-1 justify-self-start font-display text-xl font-semibold" style="color: var(--ink)">
+	<a
+		href="/"
+		class="chrome-text col-start-1 justify-self-start font-display text-xl font-semibold"
+		style="color: var(--ink)"
+	>
 		Pendi
 	</a>
 	<span
 		bind:this={clockEl}
-		class="clock font-display col-start-2 justify-self-center text-center text-xl font-medium sm:text-2xl"
+		class="clock chrome-text font-display col-start-2 justify-self-center text-center text-xl font-medium sm:text-2xl"
 		style="color: var(--ink)"
 	>
 		05:30
