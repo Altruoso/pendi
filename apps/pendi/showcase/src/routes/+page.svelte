@@ -13,6 +13,7 @@
 		{ id: 'peak', hour: 10.5 },
 		{ id: 'dip', hour: 14 },
 		{ id: 'rain', hour: 16.5 },
+		{ id: 'social', hour: 18.5 },
 		{ id: 'overlap', hour: 20 },
 		{ id: 'night', hour: 22 }
 	] as const;
@@ -61,6 +62,11 @@
 	let rainH: HTMLElement;
 	let runCard: HTMLElement;
 	let saberCard: HTMLElement;
+	let socialH: HTMLElement;
+	let youCol: HTMLElement;
+	let friendCol: HTMLElement;
+	let freeGlow: HTMLElement;
+	let meetChip: HTMLElement;
 	let lapLeft: HTMLElement;
 	let lapRight: HTMLElement;
 	let lapCap: HTMLElement;
@@ -249,6 +255,18 @@
 				tls[4] = tl;
 			}
 
+			// social: two days meet, the shared free window ignites, plans land.
+			{
+				const tl = gsap.timeline({ paused: true });
+				tl.from(split(socialH), { yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.22 }, 0.08)
+					.from(youCol, { xPercent: -40, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
+					.from(friendCol, { xPercent: 40, autoAlpha: 0, ease: 'power2.out', duration: 0.25 }, 0.25)
+					.from(freeGlow, { scaleY: 0, autoAlpha: 0, ease: 'back.out(1.4)', duration: 0.2 }, 0.55)
+					.from(meetChip, { y: 26, autoAlpha: 0, scale: 0.9, ease: 'back.out(1.6)', duration: 0.2 }, 0.7);
+				win(tl);
+				tls[5] = tl;
+			}
+
 			// overlap: dock the two blocks, then the caption.
 			{
 				const tl = gsap.timeline({ paused: true });
@@ -264,7 +282,7 @@
 					)
 					.from(lapCap, { opacity: 0, y: 30, duration: 0.2 }, 0.72);
 				win(tl);
-				tls[5] = tl;
+				tls[6] = tl;
 			}
 
 			// night: soft lines.
@@ -277,7 +295,7 @@
 					duration: 0.4
 				});
 				win(tl);
-				tls[6] = tl;
+				tls[7] = tl;
 			}
 
 			// cta: button pops (its own vertical trigger — see below).
@@ -593,6 +611,58 @@
 			</div>
 		</section>
 
+		<!-- 18:30 — the circle -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<h2
+				bind:this={socialH}
+				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"
+				style="color: var(--ink)"
+			>
+				Free at the same time. Finally.
+			</h2>
+			<div class="mt-10 flex w-full max-w-2xl items-stretch justify-center gap-6">
+				<div bind:this={youCol} class="flex flex-1 flex-col gap-2" aria-hidden="true">
+					<p class="text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">you</p>
+					{#each ['17:00 busy', '18:00 busy', 'free', '20:00 busy'] as slot, i (i)}
+						<div
+							class="rounded-xl border px-4 py-3 text-center text-sm backdrop-blur"
+							style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
+						>
+							{slot === 'free' ? '18:30 — free' : slot}
+						</div>
+					{/each}
+				</div>
+				<div class="relative flex w-10 items-center justify-center" aria-hidden="true">
+					<div
+						bind:this={freeGlow}
+						class="h-24 w-1.5 rounded-full"
+						style="background: var(--accent); box-shadow: 0 0 28px var(--accent)"
+					></div>
+				</div>
+				<div bind:this={friendCol} class="flex flex-1 flex-col gap-2" aria-hidden="true">
+					<p class="text-center text-xs tracking-widest uppercase" style="color: var(--ink-soft)">mira</p>
+					{#each ['17:00 busy', 'free', 'free', '20:00 busy'] as slot, i (i)}
+						<div
+							class="rounded-xl border px-4 py-3 text-center text-sm backdrop-blur"
+							style="border-color: {slot === 'free' ? 'var(--accent)' : 'var(--ink-soft)'}; background: var(--veil); color: var(--ink); opacity: {slot === 'free' ? 1 : 0.55}"
+						>
+							{slot === 'free' ? 'free' : slot}
+						</div>
+					{/each}
+				</div>
+			</div>
+			<div
+				bind:this={meetChip}
+				class="mt-8 flex items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium backdrop-blur"
+				style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
+			>
+				☕ Coffee with Mira — 18:30, on both calendars
+			</div>
+			<p class="mt-5 text-center text-sm" style="color: var(--ink-soft)">
+				Friends see free or busy. Never what, never why.
+			</p>
+		</section>
+
 		<!-- 20:00 — the overlap -->
 		<section class="panel flex flex-col items-center justify-center overflow-hidden px-5">
 			<p class="mb-6 text-sm tracking-[0.3em] uppercase" style="color: var(--ink-soft)">20:00</p>
@@ -673,6 +743,7 @@
 	<p class="mt-10 max-w-xl px-5 text-center text-xs leading-relaxed" style="color: var(--ink-soft)">
 		*Everyday planning is fully algorithmic and runs with your data on your device. For
 		adjustments like the rainy-day swap, Pendi can ask an AI model — local or online, your
-		choice — and it only ever does so with your approval.
+		choice — and it only ever does so with your approval. Recommendations and replacements
+		draw only on what you've chosen to share with Pendi — never anything else.
 	</p>
 </section>

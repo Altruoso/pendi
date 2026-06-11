@@ -200,7 +200,30 @@
 			Eight hours for sleep, eight for commitments, eight for you — and a planner that treats all
 			three as equally legitimate.
 		</p>
-		<div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+		<!-- The social layer leads — it's the reason most people arrive. -->
+		<div
+			use:reveal={120}
+			class="mt-10 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-center sm:p-8"
+		>
+			<div class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-2xl" aria-hidden="true">
+				🤝
+			</div>
+			<div class="min-w-0 flex-1">
+				<h3 class="font-display text-xl font-semibold">Plan with your people</h3>
+				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+					Add friends by email, share nothing but free/busy, and Pendi finds the windows when
+					you're <em>both</em> actually free — one tap puts the meetup on both calendars. Friends
+					never see what you're doing or why. Time together is the point, not an afterthought.
+				</p>
+			</div>
+			<span
+				class="shrink-0 self-start rounded-full bg-primary-soft px-3 py-1.5 text-xs font-medium text-primary sm:self-center"
+			>
+				Free together: Thu 18:30
+			</span>
+		</div>
+
+		<div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 			{#each features as f, i (f.title)}
 				<article
 					use:reveal={(i % 3) * 90}
@@ -238,7 +261,8 @@
 				<span class="font-medium text-foreground">Grounded, not vibes:</span> placement rules cite
 				sleep-inertia, meal-timing, post-lunch-dip and creativity research — wind-down survives a
 				late class, vigorous exercise ends ≥90 minutes before sleep, demanding work avoids the
-				afternoon trough.
+				afternoon trough. And every recommendation or substitution draws only on what you've
+				chosen to share with Pendi — your goals, your gear, your shows. Nothing else.
 			</p>
 		</div>
 	</section>
