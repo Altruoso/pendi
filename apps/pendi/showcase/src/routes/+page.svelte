@@ -292,15 +292,23 @@
 					rulerMarker.style.left = `${(pt.x / 1000) * 100}%`;
 					rulerMarker.style.bottom = `${18 + (120 - pt.y) * 0.45}px`;
 				}
-				const dark = day > 0.585;
-				root.style.setProperty('--ink', dark ? 'oklch(0.94 0.012 80)' : 'oklch(0.22 0.02 60)');
+				// Ink follows the light: a smooth blend across golden hour instead
+				// of a one-pixel flip — scrub-reversible because it derives from
+				// `day`, not from a CSS transition.
+				const k = Math.min(1, Math.max(0, (day - 0.54) / (0.66 - 0.54)));
+				const m = k * k * (3 - 2 * k);
+				const lerp = (a: number, b: number) => a + (b - a) * m;
+				root.style.setProperty(
+					'--ink',
+					`oklch(${lerp(0.22, 0.94)} ${lerp(0.02, 0.012)} ${lerp(60, 80)})`
+				);
 				root.style.setProperty(
 					'--ink-soft',
-					dark ? 'oklch(0.94 0.012 80 / 0.62)' : 'oklch(0.22 0.02 60 / 0.66)'
+					`oklch(${lerp(0.22, 0.94)} ${lerp(0.02, 0.012)} ${lerp(60, 80)} / ${lerp(0.66, 0.62)})`
 				);
 				root.style.setProperty(
 					'--veil',
-					dark ? 'oklch(0.16 0.02 70 / 0.42)' : 'oklch(0.99 0.01 80 / 0.5)'
+					`oklch(${lerp(0.99, 0.16)} ${lerp(0.01, 0.02)} ${lerp(80, 70)} / ${lerp(0.5, 0.42)})`
 				);
 			};
 			const apply = (p: number) => {
