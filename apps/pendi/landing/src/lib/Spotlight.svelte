@@ -43,12 +43,11 @@
 	const rad = $derived((tilt * Math.PI) / 180);
 	const span = $derived(H * clamp01(reach));
 	/** The beam rotates about the lamp head; its foot lands here on the floor. */
-	const footX = $derived(APEX_X + Math.sin(rad) * span);
+	const footX = $derived(APEX_X - Math.sin(rad) * span);
 	const footY = $derived(Math.cos(rad) * span);
 	const topHalf = $derived(BASE_HALF * Math.max(0.02, Math.min(0.6, start)));
-	/** Soft edges pull the mask's fade inward; hard edges push it out. */
-	const edge = $derived(0.42 * (1 - clamp01(hardness)) + 0.02);
-	const blur = $derived(2.4 * (1 - clamp01(hardness)) + 0.3);
+	/** Feathering: hardness 0 → heavy blur (haze), 1 → tight cone. */
+	const blur = $derived(1.5 + (1 - clamp01(hardness)) * 7);
 
 	// Semi-random, fully deterministic: golden-ratio strides per index.
 	const GOLD = 0.6180339887;
@@ -78,32 +77,19 @@
 	<defs>
 		<linearGradient id="sl-fall-{uid}" x1="0" y1="0" x2="0" y2="1">
 			<stop offset="0" stop-color={color} stop-opacity={intensity} />
-			<stop offset={clamp01(reach) * 0.7} stop-color={color} stop-opacity={intensity * 0.4} />
+			<stop offset="0.35" stop-color={color} stop-opacity={intensity * 0.55} />
+			<stop offset={clamp01(reach) * 0.75} stop-color={color} stop-opacity={intensity * 0.22} />
 			<stop offset={clamp01(reach)} stop-color={color} stop-opacity="0" />
 		</linearGradient>
-		<linearGradient id="sl-edge-{uid}" x1="0" y1="0" x2="1" y2="0">
-			<stop offset="0" stop-color="#fff" stop-opacity="0" />
-			<stop offset={edge} stop-color="#fff" stop-opacity="1" />
-			<stop offset={1 - edge} stop-color="#fff" stop-opacity="1" />
-			<stop offset="1" stop-color="#fff" stop-opacity="0" />
-		</linearGradient>
-		<mask id="sl-mask-{uid}">
-			<polygon
-				points="{APEX_X - topHalf},0 {APEX_X + topHalf},0 {APEX_X + BASE_HALF},{span} {APEX_X -
-					BASE_HALF},{span}"
-				fill="url(#sl-edge-{uid})"
-			/>
-		</mask>
-		<filter id="sl-blur-{uid}" x="-30%" y="-30%" width="160%" height="160%">
+		<filter id="sl-blur-{uid}" x="-60%" y="-40%" width="220%" height="180%">
 			<feGaussianBlur stdDeviation={blur} />
 		</filter>
+		<filter id="sl-pool-blur-{uid}" x="-60%" y="-120%" width="220%" height="340%">
+			<feGaussianBlur stdDeviation={blur * 0.45} />
+		</filter>
 		<radialGradient id="sl-pool-{uid}">
-			<stop offset="0" stop-color={color} stop-opacity={intensity * 0.85} />
-			<stop
-				offset={0.45 + clamp01(hardness) * 0.35}
-				stop-color={color}
-				stop-opacity={intensity * 0.3}
-			/>
+			<stop offset="0" stop-color={color} stop-opacity={intensity * 0.7} />
+			<stop offset="0.5" stop-color={color} stop-opacity={intensity * 0.28} />
 			<stop offset="1" stop-color={color} stop-opacity="0" />
 		</radialGradient>
 	</defs>
@@ -116,6 +102,7 @@
 		rx={BASE_HALF * 1.15}
 		ry={BASE_HALF * 0.34}
 		fill="url(#sl-pool-{uid})"
+		filter="url(#sl-pool-blur-{uid})"
 	/>
 
 	<!-- The frustum, leaning from the lamp head. -->
@@ -124,7 +111,6 @@
 			points="{APEX_X - topHalf},0 {APEX_X + topHalf},0 {APEX_X + BASE_HALF},{span} {APEX_X -
 				BASE_HALF},{span}"
 			fill="url(#sl-fall-{uid})"
-			mask="url(#sl-mask-{uid})"
 			filter="url(#sl-blur-{uid})"
 		/>
 		<!-- Dust motes: born, drift, gone — twice per loop, never in sync. -->

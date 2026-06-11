@@ -149,16 +149,16 @@
 			class="pointer-events-none absolute -top-16 left-[2%] w-[460px] max-w-[80vw]"
 			tilt={12}
 			particles={14}
-			intensity={0.42}
-			hardness={0.35}
+			intensity={0.4}
+			hardness={0.15}
 		/>
 		<Spotlight
 			class="pointer-events-none absolute -top-24 right-[4%] hidden w-[400px] lg:block"
 			tilt={-9}
 			particles={9}
 			color="oklch(0.72 0.09 300)"
-			intensity={0.3}
-			hardness={0.5}
+			intensity={0.26}
+			hardness={0.25}
 		/>
 
 		<div
@@ -394,8 +394,8 @@
 			class="pointer-events-none absolute top-0 left-1/2 w-[420px] max-w-[88vw] -translate-x-1/2"
 			tilt={5}
 			particles={12}
-			intensity={0.5}
-			hardness={0.4}
+			intensity={0.45}
+			hardness={0.18}
 			reach={0.95}
 		/>
 		<div class="relative mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
