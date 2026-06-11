@@ -30,7 +30,10 @@ export class PurgeService {
        DELETE reminder WHERE ${USER_WHERE};
        DELETE focus_session WHERE ${USER_WHERE};
        DELETE exam_plan WHERE ${USER_WHERE};
-       DELETE chat_message WHERE ${USER_WHERE};`,
+       DELETE chat_message WHERE ${USER_WHERE};
+       DELETE feed_sub WHERE ${USER_WHERE};
+       DELETE reader_folder WHERE ${USER_WHERE};
+       DELETE item_read WHERE ${USER_WHERE};`,
       { uid: userId },
     );
     await this.friendships.purgeFor(userId);

@@ -22,6 +22,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS friendship SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS meetup SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS chat_message SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS feed SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS feed_item SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS feed_sub SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS reader_folder SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -37,6 +42,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS meetup_proposer ON meetup FIELDS proposer;
     DEFINE INDEX IF NOT EXISTS meetup_invitee ON meetup FIELDS invitee;
     DEFINE INDEX IF NOT EXISTS chat_user ON chat_message FIELDS user;
+    DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
+    DEFINE INDEX IF NOT EXISTS feed_item_feed ON feed_item FIELDS feedId;
+    DEFINE INDEX IF NOT EXISTS feed_sub_user ON feed_sub FIELDS user;
+    DEFINE INDEX IF NOT EXISTS reader_folder_user ON reader_folder FIELDS user;
+    DEFINE INDEX IF NOT EXISTS item_read_user ON item_read FIELDS user;
   `);
 }
 

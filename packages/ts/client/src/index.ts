@@ -6,7 +6,10 @@ import {
   ChatStreamEvent,
   EnrichAmenityResponse,
   ExamPlan,
-  FetchedFeed,
+  FeedItem,
+  FeedSubscription,
+  ReaderFolder,
+  ReaderState,
   FriendEdge,
   Meetup,
   MutualFreeWindow,
@@ -293,13 +296,104 @@ export class PendiClient {
     return z.array(MediaRelease).parse(await this.json(`/media/releases${qs}`));
   }
 
-  // ── Feeds (stateless proxy — subscriptions/read-state live client-side) ──
+  // ── Feeds & reader (server-side state: subs/folders/read marks) ──────────
 
-  /** Fetch + parse + sanitize one feed via the API proxy (Valkey-cached). */
-  async fetchFeed(url: string): Promise<FetchedFeed> {
-    return FetchedFeed.parse(
-      await this.json(`/feeds/fetch?url=${encodeURIComponent(url)}`),
+  /** The whole reader organization: folders + subscriptions, ordered. */
+  async getReaderState(): Promise<ReaderState> {
+    return ReaderState.parse(await this.json(`/feeds/reader`));
+  }
+
+  /** Subscribe by URL — the server validates, registers, and ingests items. */
+  async subscribeFeed(
+    url: string,
+    folderId?: string,
+  ): Promise<FeedSubscription> {
+    return FeedSubscription.parse(
+      await this.post(`/feeds/subscriptions`, { url, folderId }),
     );
+  }
+
+  async unsubscribeFeed(feedId: string): Promise<void> {
+    const res = await this.request(
+      `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for unsubscribe`);
+  }
+
+  /** Move a subscription between folders / set its order. */
+  async updateSubscription(
+    feedId: string,
+    patch: { folderId?: string | null; order?: number },
+  ): Promise<void> {
+    const res = await this.request(
+      `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for subscription`);
+  }
+
+  /** Drag-and-drop: the complete ordered membership of one group. */
+  async reorderSubscriptions(
+    folderId: string | null,
+    feedIds: string[],
+  ): Promise<void> {
+    await this.post(`/feeds/subscriptions/reorder`, { folderId, feedIds });
+  }
+
+  async createFolder(name: string): Promise<ReaderFolder> {
+    return ReaderFolder.parse(await this.post(`/feeds/folders`, { name }));
+  }
+
+  async renameFolder(id: string, name: string): Promise<void> {
+    const res = await this.request(
+      `/feeds/folders/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
+  }
+
+  async deleteFolder(id: string): Promise<void> {
+    const res = await this.request(
+      `/feeds/folders/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
+  }
+
+  async reorderFolders(ids: string[]): Promise<void> {
+    await this.post(`/feeds/folders/reorder`, { ids });
+  }
+
+  /** Newest items across the user's subscriptions, with read flags. */
+  async getFeedItems(query?: {
+    feedId?: string;
+    unreadOnly?: boolean;
+    limit?: number;
+  }): Promise<FeedItem[]> {
+    const params = new URLSearchParams();
+    if (query?.feedId) params.set("feedId", query.feedId);
+    if (query?.unreadOnly) params.set("unread", "true");
+    if (query?.limit) params.set("limit", String(query.limit));
+    const qs = params.size ? `?${params}` : "";
+    return z.array(FeedItem).parse(await this.json(`/feeds/items${qs}`));
+  }
+
+  async markFeedItemsRead(guids: string[] | "all"): Promise<void> {
+    await this.post(`/feeds/items/read`, { guids });
+  }
+
+  /** Pull fresh items for the account's feeds right now. */
+  async refreshFeeds(): Promise<{ added: number }> {
+    return (await this.post(`/feeds/refresh`, {})) as { added: number };
   }
 
   /** Curated feed recommendations matched to the profile's interests. */

@@ -1,39 +1,215 @@
 import {
   BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { recommendFeeds, inferRegion } from '@pendi/presets';
-import type { FeedRecommendation, FetchedFeed } from '@pendi/types';
+import type {
+  FeedItem,
+  FeedRecommendation,
+  FeedSubscription,
+  ReaderFolder,
+  ReaderState,
+} from '@pendi/types';
+import {
+  FeedSubscriptionRepository,
+  ReaderFolderRepository,
+} from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { ProfileRepository } from '../profile/profile.repository';
 import { FeedsService } from './feeds.service';
 
-const UrlParam = z.url();
+const SubscribeRequest = z.object({
+  url: z.url(),
+  folderId: z.string().optional(),
+});
+const PatchSubRequest = z.object({
+  folderId: z.string().nullable().optional(),
+  order: z.number().int().optional(),
+});
+const ReorderSubsRequest = z.object({
+  folderId: z.string().nullable(),
+  feedIds: z.array(z.string()),
+});
+const FolderRequest = z.object({ name: z.string().trim().min(1).max(80) });
+const ReorderFoldersRequest = z.object({ ids: z.array(z.string()) });
+const MarkReadRequest = z.object({
+  guids: z.union([z.array(z.string()).min(1), z.literal('all')]),
+});
 
+/** Server-side reader: subscriptions, folders, items, and read marks follow
+ *  the account — the same reader on every device. */
 @Controller('feeds')
 @UseGuards(AuthGuard)
 export class FeedsController {
   constructor(
     private readonly feeds: FeedsService,
     private readonly profiles: ProfileRepository,
+    private readonly subs: FeedSubscriptionRepository,
+    private readonly folders: ReaderFolderRepository,
   ) {}
 
-  /**
-   * Stateless feed proxy: fetch + parse + sanitize one feed (Valkey-cached).
-   * Subscriptions/folders/read-state live in the CLIENT's local store.
-   * Auth-guarded so it isn't an open proxy.
-   */
-  @Get('fetch')
-  async fetch(@Query('url') url?: string): Promise<FetchedFeed> {
-    const parsed = UrlParam.safeParse(url);
-    if (!parsed.success) throw new BadRequestException('Invalid feed URL');
-    return this.feeds.fetch(parsed.data);
+  // ── Reader state ─────────────────────────────────────────────────────────
+
+  @Get('reader')
+  reader(@CurrentUserId() userId: string): Promise<ReaderState> {
+    return this.feeds.readerState(userId);
   }
+
+  // ── Subscriptions ────────────────────────────────────────────────────────
+
+  @Post('subscriptions')
+  async subscribe(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<FeedSubscription> {
+    const parsed = SubscribeRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid feed URL');
+    return this.feeds.subscribeByUrl(
+      userId,
+      parsed.data.url,
+      parsed.data.folderId,
+    );
+  }
+
+  @Delete('subscriptions/:feedId')
+  @HttpCode(204)
+  async unsubscribe(
+    @Param('feedId') feedId: string,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    await this.subs.remove(userId, feedId);
+  }
+
+  /** Move a feed between folders / set its order. */
+  @Patch('subscriptions/:feedId')
+  @HttpCode(204)
+  async patchSubscription(
+    @Param('feedId') feedId: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    const parsed = PatchSubRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.subs.patch(userId, feedId, parsed.data);
+  }
+
+  /** Drag-and-drop: the complete ordered membership of one group. */
+  @Post('subscriptions/reorder')
+  @HttpCode(204)
+  async reorderSubscriptions(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    const parsed = ReorderSubsRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { folderId, feedIds } = parsed.data;
+    for (let i = 0; i < feedIds.length; i++) {
+      await this.subs.patch(userId, feedIds[i], { folderId, order: i });
+    }
+  }
+
+  // ── Folders ──────────────────────────────────────────────────────────────
+
+  @Post('folders')
+  async createFolder(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ReaderFolder> {
+    const parsed = FolderRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const existing = await this.folders.listFor(userId);
+    const folder: ReaderFolder = {
+      id: randomUUID(),
+      name: parsed.data.name,
+      order: existing.length,
+    };
+    await this.folders.upsert(userId, folder);
+    return folder;
+  }
+
+  @Patch('folders/:id')
+  @HttpCode(204)
+  async renameFolder(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    const parsed = FolderRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.folders.patch(userId, id, { name: parsed.data.name });
+  }
+
+  /** Delete a folder; its feeds drop back to the top level. */
+  @Delete('folders/:id')
+  @HttpCode(204)
+  async deleteFolder(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    await this.subs.clearFolder(userId, id);
+    await this.folders.remove(userId, id);
+  }
+
+  @Post('folders/reorder')
+  @HttpCode(204)
+  async reorderFolders(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    const parsed = ReorderFoldersRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { ids } = parsed.data;
+    for (let i = 0; i < ids.length; i++) {
+      await this.folders.patch(userId, ids[i], { order: i });
+    }
+  }
+
+  // ── Items & read marks ───────────────────────────────────────────────────
+
+  @Get('items')
+  items(
+    @CurrentUserId() userId: string,
+    @Query('feedId') feedId?: string,
+    @Query('unread') unread?: string,
+    @Query('limit') limit?: string,
+  ): Promise<FeedItem[]> {
+    return this.feeds.itemsFor(userId, {
+      feedId: feedId || undefined,
+      unreadOnly: unread === 'true' || unread === '1',
+      limit: Number(limit) || undefined,
+    });
+  }
+
+  @Post('items/read')
+  @HttpCode(204)
+  async markRead(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    const parsed = MarkReadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.feeds.markRead(userId, parsed.data.guids);
+  }
+
+  /** Pull fresh items for this user's feeds right now. */
+  @Post('refresh')
+  async refresh(@CurrentUserId() userId: string): Promise<{ added: number }> {
+    return { added: await this.feeds.refreshFor(userId) };
+  }
+
+  // ── Recommendations ──────────────────────────────────────────────────────
 
   /** Curated feeds matching the user's interests (goals/hobbies/amenities). */
   @Get('recommendations')
@@ -42,6 +218,7 @@ export class FeedsController {
   ): Promise<FeedRecommendation[]> {
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
+    const state = await this.feeds.readerState(userId);
     const interests = [
       ...profile.goals.flatMap((g) => [g.label, g.category]),
       ...profile.amenities.flatMap((a) => [a.label, ...a.tags]),
@@ -50,6 +227,7 @@ export class FeedsController {
     return recommendFeeds({
       interests,
       region: inferRegion(profile.location),
+      exclude: state.subs.map((s) => s.feed.url),
     }).map((f) => ({
       id: f.id,
       title: f.title,

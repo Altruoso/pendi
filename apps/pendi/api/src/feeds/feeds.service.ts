@@ -1,7 +1,20 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import Parser from 'rss-parser';
 import sanitizeHtml from 'sanitize-html';
-import type { FeedItem, FetchedFeed } from '@pendi/types';
+import type {
+  Feed,
+  FeedItem,
+  FeedSubscription,
+  FetchedFeed,
+  ReaderState,
+} from '@pendi/types';
+import {
+  FeedItemRepository,
+  FeedRepository,
+  FeedSubscriptionRepository,
+  ItemReadRepository,
+  ReaderFolderRepository,
+} from '@pendi/data';
 import { CacheService } from '../cache/cache.service';
 
 type RawItem = {
@@ -68,14 +81,15 @@ const YT_LINK =
   /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([\w-]{6,})/;
 
 /**
- * Stateless RSS/Atom proxy: browsers can't fetch cross-origin feeds (CORS),
- * so the API fetches + parses + sanitizes on demand and the CLIENT keeps the
- * state (subscriptions, folders, read marks) in its local store — browser
- * storage on web, embedded SurrealDB on native. A short Valkey cache absorbs
- * everyone's refreshes without hammering publishers.
+ * The in-app reader's server side. Feeds are global and deduped by URL;
+ * subscriptions, folders, and read marks are PER-USER and live here on the
+ * server, so the reader follows the account across devices. Items are
+ * fetched, parsed, and sanitized at ingest (subscribe, refresh, poll cron);
+ * a short Valkey cache absorbs refresh bursts without hammering publishers.
  */
 @Injectable()
 export class FeedsService {
+  private readonly logger = new Logger(FeedsService.name);
   private readonly parser = new Parser({
     timeout: 15000,
     headers: { 'user-agent': 'Pendi/0.1 (+https://pendi.app) feed-reader' },
@@ -89,7 +103,133 @@ export class FeedsService {
     },
   });
 
-  constructor(private readonly cache: CacheService) {}
+  constructor(
+    private readonly cache: CacheService,
+    private readonly feedsRepo: FeedRepository,
+    private readonly items: FeedItemRepository,
+    private readonly subs: FeedSubscriptionRepository,
+    private readonly folders: ReaderFolderRepository,
+    private readonly reads: ItemReadRepository,
+  ) {}
+
+  // ── Server-side reader state ───────────────────────────────────────────
+
+  /** Validate + fetch a feed URL, register it, subscribe the user, ingest. */
+  async subscribeByUrl(
+    userId: string,
+    url: string,
+    folderId?: string,
+  ): Promise<FeedSubscription> {
+    const fetched = await this.fetch(url);
+    const feed = await this.feedsRepo.upsertByUrl({
+      url,
+      title: fetched.feed.title,
+      siteUrl: fetched.feed.siteUrl,
+      imageUrl: fetched.feed.imageUrl,
+    });
+    await this.subs.upsert(userId, feed.id, { folderId });
+    await this.ingest(feed.id, fetched.items);
+    return { feed, addedAt: new Date().toISOString(), folderId };
+  }
+
+  /** The user's whole reader organization in one shot. */
+  async readerState(userId: string): Promise<ReaderState> {
+    const [folders, subRows] = await Promise.all([
+      this.folders.listFor(userId),
+      this.subs.listFor(userId),
+    ]);
+    const feeds = await this.feedsRepo.byIds(subRows.map((s) => s.feedId));
+    const byId = new Map(feeds.map((f) => [f.id, f]));
+    const subs = subRows
+      .flatMap((s) => {
+        const feed = byId.get(s.feedId);
+        return feed
+          ? [{ feed, addedAt: s.addedAt, folderId: s.folderId, order: s.order }]
+          : [];
+      })
+      .sort(
+        (a, b) =>
+          (a.order ?? Number.MAX_SAFE_INTEGER) -
+            (b.order ?? Number.MAX_SAFE_INTEGER) ||
+          a.feed.title.localeCompare(b.feed.title),
+      );
+    return { folders, subs };
+  }
+
+  /** Newest items across the user's subscriptions, with read flags. */
+  async itemsFor(
+    userId: string,
+    query: { feedId?: string; unreadOnly?: boolean; limit?: number } = {},
+  ): Promise<FeedItem[]> {
+    const limit = Math.min(query.limit ?? 200, 500);
+    const state = await this.readerState(userId);
+    const feedIds = state.subs
+      .map((s) => s.feed.id)
+      .filter((id) => !query.feedId || id === query.feedId);
+    if (!feedIds.length) return [];
+    const titles = new Map(state.subs.map((s) => [s.feed.id, s.feed.title]));
+    const [rows, read] = await Promise.all([
+      this.items.latestFor(feedIds, limit * 2),
+      this.reads.guidsFor(userId),
+    ]);
+    return rows
+      .map((r) => ({
+        ...r,
+        feedTitle: titles.get(String(r.feedId)) ?? '',
+        read: read.has(String(r.guid)),
+      }))
+      .filter((it) => !query.unreadOnly || !it.read)
+      .slice(0, limit) as FeedItem[];
+  }
+
+  async markRead(userId: string, guids: string[] | 'all'): Promise<void> {
+    const list =
+      guids === 'all'
+        ? (await this.itemsFor(userId, { unreadOnly: true, limit: 500 })).map(
+            (i) => i.guid,
+          )
+        : guids;
+    await this.reads.markMany(userId, list);
+  }
+
+  /** Poll one feed: fetch (cache-busting), ingest new items, bookkeeping. */
+  async poll(feed: Feed, bustCache = false): Promise<number> {
+    try {
+      if (bustCache) await this.cache.del(`feed:fetch:v2:${feed.url}`);
+      const fetched = await this.fetch(feed.url);
+      const added = await this.ingest(feed.id, fetched.items);
+      await this.feedsRepo.patch(feed.id, {
+        title: fetched.feed.title || feed.title,
+        siteUrl: fetched.feed.siteUrl,
+        imageUrl: fetched.feed.imageUrl,
+        lastPolledAt: new Date().toISOString(),
+        lastError: undefined,
+      });
+      if (added > 0) this.logger.debug(`${feed.title}: ${added} new item(s)`);
+      return added;
+    } catch (err) {
+      await this.feedsRepo.patch(feed.id, {
+        lastPolledAt: new Date().toISOString(),
+        lastError: (err as Error).message.slice(0, 200),
+      });
+      return 0;
+    }
+  }
+
+  /** Refresh just this user's feeds now (the reader's refresh button). */
+  async refreshFor(userId: string): Promise<number> {
+    const state = await this.readerState(userId);
+    let added = 0;
+    for (const sub of state.subs) added += await this.poll(sub.feed, true);
+    return added;
+  }
+
+  private async ingest(feedId: string, items: FeedItem[]): Promise<number> {
+    return this.items.insertMany(
+      feedId,
+      items.map(({ feedId: _f, feedTitle: _t, read: _r, ...rest }) => rest),
+    );
+  }
 
   async fetch(url: string): Promise<FetchedFeed> {
     const cacheKey = `feed:fetch:v2:${url}`;

@@ -39,3 +39,10 @@ export {
   UserRepository,
   type PublicUserRow,
 } from './repositories/user.repository';
+export {
+  FeedRepository,
+  FeedItemRepository,
+  FeedSubscriptionRepository,
+  ReaderFolderRepository,
+  ItemReadRepository,
+} from './repositories/feeds.repository';

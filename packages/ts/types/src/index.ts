@@ -682,6 +682,8 @@ export type Feed = z.infer<typeof Feed>;
 export const FeedSubscription = z.object({
   feed: Feed,
   addedAt: z.iso.datetime(),
+  folderId: z.string().optional(),
+  order: z.number().int().optional(),
 });
 export type FeedSubscription = z.infer<typeof FeedSubscription>;
 
@@ -930,3 +932,18 @@ export const FetchedFeed = z.object({
   items: z.array(FeedItem).default([]),
 });
 export type FetchedFeed = z.infer<typeof FetchedFeed>;
+
+/** A reader folder (user-scoped, ordered). */
+export const ReaderFolder = z.object({
+  id: z.string(),
+  name: z.string(),
+  order: z.number().int().default(0),
+});
+export type ReaderFolder = z.infer<typeof ReaderFolder>;
+
+/** The user's whole reader organization — one GET on open. */
+export const ReaderState = z.object({
+  folders: z.array(ReaderFolder).default([]),
+  subs: z.array(FeedSubscription).default([]),
+});
+export type ReaderState = z.infer<typeof ReaderState>;

@@ -263,25 +263,38 @@
 
 	// ── Fetching ───────────────────────────────────────────────────────────────
 
+	/** Items live server-side now: one call returns everything, read flags included. */
+	async function loadItems() {
+		if (!reader.subs.length) {
+			itemsByFeed = {};
+			return;
+		}
+		const items = await api.getFeedItems({ limit: 400 }).catch(() => [] as FeedItem[]);
+		reader.seedRead(items);
+		const urlByFeedId = new Map(reader.subs.map((s) => [s.feedId, s.url]));
+		const grouped: Record<string, FeedItem[]> = {};
+		for (const item of items) {
+			const url = urlByFeedId.get(item.feedId);
+			if (!url) continue;
+			(grouped[url] ??= []).push(item);
+		}
+		itemsByFeed = grouped;
+		// Feed titles refresh server-side on poll; mirror them into the sidebar.
+		failedFeeds = reader.subs
+			.filter((sub) => !(sub.url in grouped))
+			.map((sub) => sub.url);
+	}
+
 	async function refreshAll() {
 		if (!reader.subs.length || refreshing) return;
 		refreshing = true;
-		failedFeeds = [];
-		const queue = reader.subs.map((s) => s.url);
-		const failed: string[] = [];
-		const worker = async () => {
-			for (let url = queue.shift(); url; url = queue.shift()) {
-				try {
-					const res = await api.fetchFeed(url);
-					itemsByFeed[url] = res.items;
-					reader.updateSubMeta(url, res.feed);
-				} catch {
-					failed.push(url);
-				}
-			}
-		};
-		await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
-		failedFeeds = failed;
+		try {
+			await api.refreshFeeds(); // server polls this account's feeds
+		} catch {
+			/* a failed poll still leaves the stored items below */
+		}
+		await loadItems();
+		await reader.load(true); // pick up refreshed titles/art
 		refreshing = false;
 	}
 
@@ -315,16 +328,9 @@
 		}
 		adding = true;
 		try {
-			const res = await api.fetchFeed(url);
-			reader.subscribe({
-				url,
-				title: res.feed.title,
-				siteUrl: res.feed.siteUrl,
-				imageUrl: res.feed.imageUrl,
-				folderId: folderId || undefined
-			});
-			itemsByFeed[url] = res.items;
-			toast.success(`Subscribed to ${res.feed.title}.`);
+			const sub = await reader.subscribe(url, folderId || undefined);
+			await loadItems();
+			toast.success(`Subscribed to ${sub.title}.`);
 			addUrl = '';
 			addOpen = false;
 		} catch (err) {
@@ -344,14 +350,19 @@
 		toast.success(`Unsubscribed from ${title}.`);
 	}
 
-	function saveFolder() {
+	async function saveFolder() {
 		const name = folderDialog.name.trim();
 		if (!name) return;
 		if (folderDialog.editingId) {
 			reader.renameFolder(folderDialog.editingId, name);
 		} else {
-			const folder = reader.addFolder(name);
-			openFolders[folder.id] = true;
+			try {
+				const folder = await reader.addFolder(name);
+				openFolders[folder.id] = true;
+			} catch {
+				toast.error("Couldn't create that folder.");
+				return;
+			}
 		}
 		folderDialog = { open: false, name: '', editingId: null };
 	}
@@ -635,8 +646,9 @@
 			return;
 		}
 		view = 'ready';
+		await reader.load().catch(() => {});
 		await Promise.all([
-			refreshAll(),
+			loadItems(),
 			loadWatchlist(),
 			reader.subs.length ? Promise.resolve() : loadRecommendations()
 		]);
@@ -894,7 +906,7 @@
 		<header class="mx-auto mb-6 max-w-2xl space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
 			<p class="text-sm text-muted-foreground">
-				The things you follow, without opening five other apps. Feeds stay on this device.
+				The things you follow, without opening five other apps. Your feeds follow your account.
 			</p>
 		</header>
 

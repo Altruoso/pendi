@@ -2,6 +2,11 @@ import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AvatarRepository,
   ChatMessageRepository,
+  FeedItemRepository,
+  FeedRepository,
+  FeedSubscriptionRepository,
+  ItemReadRepository,
+  ReaderFolderRepository,
   ExamPlanRepository,
   FocusSessionRepository,
   FriendshipRepository,
@@ -33,6 +38,11 @@ const simpleRepos = [
   MeetupRepository,
   ChatMessageRepository,
   UserRepository,
+  FeedRepository,
+  FeedItemRepository,
+  FeedSubscriptionRepository,
+  ReaderFolderRepository,
+  ItemReadRepository,
 ] as const;
 
 /**

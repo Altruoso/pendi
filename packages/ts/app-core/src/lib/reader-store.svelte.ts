@@ -1,11 +1,16 @@
-// Client-local reader state — subscriptions, folders, and read marks live on
-// the DEVICE, not the server (browser localStorage here; the native app will
-// keep the same shape in its embedded SurrealDB). The API is just a stateless
-// fetch/sanitize proxy (`GET /feeds/fetch?url=`).
+// Server-backed reader state — subscriptions, folders, and read marks live on
+// the ACCOUNT (the api), so the reader follows the user across devices. The
+// store keeps an optimistic in-memory mirror with the same interface the
+// reader page has always used; every mutation syncs to the server.
+import { toast } from 'svelte-sonner';
+import type { FeedItem, FeedSubscription } from '@pendi/types';
+import { api } from './api.js';
 
 export type ReaderFolder = { id: string; name: string };
 
 export type ReaderSub = {
+	/** Server feed id — what the api speaks. */
+	feedId: string;
 	url: string;
 	title: string;
 	siteUrl?: string;
@@ -14,54 +19,37 @@ export type ReaderSub = {
 	addedAt: string;
 };
 
-type ReaderState = {
-	folders: ReaderFolder[];
-	subs: ReaderSub[];
-	/** feed url → item guid → read-at iso (capped per feed). */
-	read: Record<string, Record<string, string>>;
-};
+function toSub(s: FeedSubscription): ReaderSub {
+	return {
+		feedId: s.feed.id,
+		url: s.feed.url,
+		title: s.feed.title,
+		siteUrl: s.feed.siteUrl,
+		imageUrl: s.feed.imageUrl,
+		folderId: s.folderId,
+		addedAt: s.addedAt
+	};
+}
 
-const KEY = 'pendi_reader_v1';
-const READ_CAP = 400; // per feed — old marks age out with the items themselves
-
-function load(): ReaderState {
-	if (typeof localStorage === 'undefined') return { folders: [], subs: [], read: {} };
-	try {
-		const raw = localStorage.getItem(KEY);
-		if (!raw) return { folders: [], subs: [], read: {} };
-		const p = JSON.parse(raw) as Partial<ReaderState>;
-		return {
-			folders: Array.isArray(p.folders) ? p.folders : [],
-			subs: Array.isArray(p.subs) ? p.subs : [],
-			read: p.read && typeof p.read === 'object' ? p.read : {}
-		};
-	} catch {
-		return { folders: [], subs: [], read: {} };
-	}
+/** Background sync that surfaces failures without blocking the optimistic UI. */
+function sync(p: Promise<unknown>): void {
+	void p.catch(() => toast.error("Couldn't sync that reader change."));
 }
 
 class ReaderStore {
 	folders = $state<ReaderFolder[]>([]);
 	subs = $state<ReaderSub[]>([]);
-	read = $state<Record<string, Record<string, string>>>({});
+	loaded = $state(false);
+	/** Read marks mirror — guids are global (per the server's ingest dedupe). */
+	#read = $state<Set<string>>(new Set());
 
-	constructor() {
-		const s = load();
-		this.folders = s.folders;
-		this.subs = s.subs;
-		this.read = s.read;
-	}
-
-	private persist(): void {
-		if (typeof localStorage === 'undefined') return;
-		try {
-			localStorage.setItem(
-				KEY,
-				JSON.stringify({ folders: this.folders, subs: this.subs, read: this.read })
-			);
-		} catch {
-			/* storage full / private mode — reader still works for the session */
-		}
+	/** Pull the account's reader organization. Call once per page open. */
+	async load(force = false): Promise<void> {
+		if (this.loaded && !force) return;
+		const state = await api.getReaderState();
+		this.folders = state.folders.map((f) => ({ id: f.id, name: f.name }));
+		this.subs = state.subs.map(toSub);
+		this.loaded = true;
 	}
 
 	// ── Subscriptions ──────────────────────────────────────────────────────────
@@ -70,39 +58,27 @@ class ReaderStore {
 		return this.subs.some((s) => s.url === url);
 	}
 
-	subscribe(sub: Omit<ReaderSub, 'addedAt'>): void {
-		if (this.isSubscribed(sub.url)) return;
-		this.subs = [...this.subs, { ...sub, addedAt: new Date().toISOString() }];
-		this.persist();
+	private byUrl(url: string): ReaderSub | undefined {
+		return this.subs.find((s) => s.url === url);
+	}
+
+	/** Server-validating subscribe: registers the feed and ingests its items. */
+	async subscribe(url: string, folderId?: string): Promise<ReaderSub> {
+		const created = toSub(await api.subscribeFeed(url, folderId));
+		if (!this.isSubscribed(created.url)) this.subs = [...this.subs, created];
+		return created;
 	}
 
 	unsubscribe(url: string): void {
+		const sub = this.byUrl(url);
 		this.subs = this.subs.filter((s) => s.url !== url);
-		const { [url]: _gone, ...rest } = this.read;
-		this.read = rest;
-		this.persist();
-	}
-
-	/** Refresh title/site/image from the latest fetch (feeds rename themselves). */
-	updateSubMeta(url: string, meta: { title?: string; siteUrl?: string; imageUrl?: string }): void {
-		let changed = false;
-		this.subs = this.subs.map((s) => {
-			if (s.url !== url) return s;
-			const next = {
-				...s,
-				title: meta.title ?? s.title,
-				siteUrl: meta.siteUrl ?? s.siteUrl,
-				imageUrl: meta.imageUrl ?? s.imageUrl
-			};
-			changed ||= next.title !== s.title || next.siteUrl !== s.siteUrl || next.imageUrl !== s.imageUrl;
-			return next;
-		});
-		if (changed) this.persist();
+		if (sub) sync(api.unsubscribeFeed(sub.feedId));
 	}
 
 	moveToFolder(url: string, folderId: string | undefined): void {
+		const sub = this.byUrl(url);
 		this.subs = this.subs.map((s) => (s.url === url ? { ...s, folderId } : s));
-		this.persist();
+		if (sub) sync(api.updateSubscription(sub.feedId, { folderId: folderId ?? null }));
 	}
 
 	/**
@@ -119,7 +95,12 @@ class ReaderStore {
 		});
 		const movedSet = new Set(urls);
 		this.subs = [...this.subs.filter((s) => !movedSet.has(s.url)), ...moved];
-		this.persist();
+		sync(
+			api.reorderSubscriptions(
+				folderId ?? null,
+				moved.map((s) => s.feedId)
+			)
+		);
 	}
 
 	reorderFolders(ids: string[]): void {
@@ -128,49 +109,51 @@ class ReaderStore {
 			const f = byId.get(id);
 			return f ? [f] : [];
 		});
-		this.persist();
+		sync(api.reorderFolders(ids));
 	}
 
 	// ── Folders ────────────────────────────────────────────────────────────────
 
-	addFolder(name: string): ReaderFolder {
-		const folder = { id: crypto.randomUUID(), name: name.trim() };
+	async addFolder(name: string): Promise<ReaderFolder> {
+		const created = await api.createFolder(name.trim());
+		const folder = { id: created.id, name: created.name };
 		this.folders = [...this.folders, folder];
-		this.persist();
 		return folder;
 	}
 
 	renameFolder(id: string, name: string): void {
 		this.folders = this.folders.map((f) => (f.id === id ? { ...f, name: name.trim() } : f));
-		this.persist();
+		sync(api.renameFolder(id, name.trim()));
 	}
 
 	/** Feeds inside go back to the top level; read marks are untouched. */
 	removeFolder(id: string): void {
 		this.folders = this.folders.filter((f) => f.id !== id);
 		this.subs = this.subs.map((s) => (s.folderId === id ? { ...s, folderId: undefined } : s));
-		this.persist();
+		sync(api.deleteFolder(id));
 	}
 
 	// ── Read marks ─────────────────────────────────────────────────────────────
 
-	isRead(feedUrl: string, guid: string): boolean {
-		return Boolean(this.read[feedUrl]?.[guid]);
+	/** Seed the mirror from server-flagged items (read flags ride GET /items). */
+	seedRead(items: Pick<FeedItem, 'guid' | 'read'>[]): void {
+		const next = new Set(this.#read);
+		for (const i of items) if (i.read) next.add(i.guid);
+		this.#read = next;
 	}
 
-	markRead(feedUrl: string, guids: string[]): void {
+	isRead(_feedUrl: string, guid: string): boolean {
+		return this.#read.has(guid);
+	}
+
+	markRead(_feedUrl: string, guids: string[]): void {
 		if (!guids.length) return;
-		const now = new Date().toISOString();
-		const forFeed = { ...(this.read[feedUrl] ?? {}) };
-		for (const g of guids) forFeed[g] = now;
-		// Cap: drop the oldest marks once we're well past anything a feed still serves.
-		const entries = Object.entries(forFeed);
-		const capped =
-			entries.length > READ_CAP
-				? Object.fromEntries(entries.sort((a, b) => b[1].localeCompare(a[1])).slice(0, READ_CAP))
-				: forFeed;
-		this.read = { ...this.read, [feedUrl]: capped };
-		this.persist();
+		const next = new Set(this.#read);
+		const fresh = guids.filter((g) => !next.has(g));
+		if (!fresh.length) return;
+		for (const g of fresh) next.add(g);
+		this.#read = next;
+		sync(api.markFeedItemsRead(fresh));
 	}
 }
 

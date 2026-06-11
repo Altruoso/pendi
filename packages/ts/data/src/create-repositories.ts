@@ -11,6 +11,13 @@ import {
 import { FriendshipRepository, MeetupRepository } from './repositories/social.repository';
 import { ChatMessageRepository } from './repositories/chat.repository';
 import { UserRepository } from './repositories/user.repository';
+import {
+  FeedRepository,
+  FeedItemRepository,
+  FeedSubscriptionRepository,
+  ItemReadRepository,
+  ReaderFolderRepository,
+} from './repositories/feeds.repository';
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -28,6 +35,11 @@ export interface PendiRepositories {
   meetups: MeetupRepository;
   chatMessages: ChatMessageRepository;
   users: UserRepository;
+  feeds: FeedRepository;
+  feedItems: FeedItemRepository;
+  feedSubs: FeedSubscriptionRepository;
+  readerFolders: ReaderFolderRepository;
+  itemReads: ItemReadRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -47,5 +59,10 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     meetups: new MeetupRepository(handle),
     chatMessages: new ChatMessageRepository(handle),
     users: new UserRepository(handle),
+    feeds: new FeedRepository(handle),
+    feedItems: new FeedItemRepository(handle),
+    feedSubs: new FeedSubscriptionRepository(handle),
+    readerFolders: new ReaderFolderRepository(handle),
+    itemReads: new ItemReadRepository(handle),
   };
 }
