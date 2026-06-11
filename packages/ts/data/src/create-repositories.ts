@@ -1,0 +1,51 @@
+import type { DbHandle } from './db-handle';
+import { AvatarRepository, ProfileRepository } from './repositories/profile.repository';
+import { OverrideRepository, ScheduleRepository } from './repositories/plans.repository';
+import { MediaReleaseRepository, TrackedMediaRepository } from './repositories/media.repository';
+import {
+  ExamPlanRepository,
+  FocusSessionRepository,
+  ReminderRepository,
+  TodoRepository,
+} from './repositories/todos.repository';
+import { FriendshipRepository, MeetupRepository } from './repositories/social.repository';
+import { ChatMessageRepository } from './repositories/chat.repository';
+import { UserRepository } from './repositories/user.repository';
+
+/** The full repository set over one connection. */
+export interface PendiRepositories {
+  profiles: ProfileRepository;
+  avatars: AvatarRepository;
+  schedules: ScheduleRepository;
+  overrides: OverrideRepository;
+  trackedMedia: TrackedMediaRepository;
+  mediaReleases: MediaReleaseRepository;
+  todos: TodoRepository;
+  reminders: ReminderRepository;
+  focusSessions: FocusSessionRepository;
+  examPlans: ExamPlanRepository;
+  friendships: FriendshipRepository;
+  meetups: MeetupRepository;
+  chatMessages: ChatMessageRepository;
+  users: UserRepository;
+}
+
+export function createRepositories(handle: DbHandle): PendiRepositories {
+  const trackedMedia = new TrackedMediaRepository(handle);
+  return {
+    profiles: new ProfileRepository(handle),
+    avatars: new AvatarRepository(handle),
+    schedules: new ScheduleRepository(handle),
+    overrides: new OverrideRepository(handle),
+    trackedMedia,
+    mediaReleases: new MediaReleaseRepository(handle, trackedMedia),
+    todos: new TodoRepository(handle),
+    reminders: new ReminderRepository(handle),
+    focusSessions: new FocusSessionRepository(handle),
+    examPlans: new ExamPlanRepository(handle),
+    friendships: new FriendshipRepository(handle),
+    meetups: new MeetupRepository(handle),
+    chatMessages: new ChatMessageRepository(handle),
+    users: new UserRepository(handle),
+  };
+}

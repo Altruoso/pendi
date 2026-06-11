@@ -1,0 +1,56 @@
+import type { Surreal } from 'surrealdb';
+
+/** Object-storage bucket for profile avatars (server file backend). */
+export const AVATAR_BUCKET = 'avatars';
+
+/**
+ * App-domain tables + indexes. Idempotent; safe on every boot. Everything in
+ * here runs on both the server and the embedded wasm engine.
+ */
+export async function defineCoreSchema(db: Surreal): Promise<void> {
+  await db.query(`
+    DEFINE TABLE IF NOT EXISTS profile SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS schedule SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS override SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS avatar SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS tracked_media SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS media_release SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS todo SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS reminder SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS focus_session SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS exam_plan SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS friendship SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS meetup SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS chat_message SCHEMALESS;
+    DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
+    DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
+    DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
+    DEFINE INDEX IF NOT EXISTS tracked_media_unique ON tracked_media FIELDS user, provider, externalId UNIQUE;
+    DEFINE INDEX IF NOT EXISTS media_release_at ON media_release FIELDS releaseAt;
+    DEFINE INDEX IF NOT EXISTS todo_user ON todo FIELDS user;
+    DEFINE INDEX IF NOT EXISTS reminder_user ON reminder FIELDS user;
+    DEFINE INDEX IF NOT EXISTS reminder_due ON reminder FIELDS status, dueAt;
+    DEFINE INDEX IF NOT EXISTS focus_user ON focus_session FIELDS user;
+    DEFINE INDEX IF NOT EXISTS exam_plan_user ON exam_plan FIELDS user;
+    DEFINE INDEX IF NOT EXISTS friendship_requester ON friendship FIELDS requester;
+    DEFINE INDEX IF NOT EXISTS friendship_addressee ON friendship FIELDS addressee;
+    DEFINE INDEX IF NOT EXISTS meetup_proposer ON meetup FIELDS proposer;
+    DEFINE INDEX IF NOT EXISTS meetup_invitee ON meetup FIELDS invitee;
+    DEFINE INDEX IF NOT EXISTS chat_user ON chat_message FIELDS user;
+  `);
+}
+
+/**
+ * Define the avatar file bucket. Server-only in practice (needs the
+ * experimental `files` capability); THROWS on failure so the caller decides —
+ * the API logs a warning and falls back, the embedded path just tries.
+ */
+export async function defineAvatarBucket(
+  db: Surreal,
+  opts: { backend: string; bucket?: string },
+): Promise<void> {
+  const bucket = opts.bucket ?? AVATAR_BUCKET;
+  await db.query(
+    `DEFINE BUCKET IF NOT EXISTS ${bucket} BACKEND "${opts.backend}";`,
+  );
+}
