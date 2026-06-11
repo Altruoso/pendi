@@ -125,3 +125,53 @@ body {
 	.marquee-track { animation: none; }
 	.grain { animation: none; }
 }
+
+/* ── Horizontal stage (desktop) / stacked flow (mobile) ── */
+.track {
+	display: block;
+}
+@media (min-width: 1024px) and (hover: hover) {
+	.h-mode .track {
+		display: flex;
+		width: max-content;
+	}
+	.h-mode .panel {
+		width: 100vw;
+		height: 100svh;
+		flex-shrink: 0;
+	}
+}
+.panel {
+	position: relative;
+	min-height: 100svh;
+}
+
+/* ── Bottom timeline ruler (desktop only): energy line + hours + marker ── */
+.ruler {
+	position: fixed;
+	inset-inline: 4vw;
+	bottom: 18px;
+	z-index: 45;
+	display: none;
+	pointer-events: none;
+}
+@media (min-width: 1024px) and (hover: hover) {
+	.h-mode .ruler {
+		display: block;
+	}
+	/* The header clock is redundant once the ruler carries the time. */
+	.h-mode .clock {
+		display: none;
+	}
+}
+.ruler-marker {
+	position: absolute;
+	bottom: 26px;
+	translate: -50% 0;
+	will-change: left;
+}
+
+/* Timetable rows that get shattered. */
+.tt-row {
+	will-change: transform, opacity;
+}

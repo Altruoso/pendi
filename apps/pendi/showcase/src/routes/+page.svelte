@@ -4,25 +4,64 @@
 
 	const APP_URL = 'https://app.pendi.io';
 
+	// ── One source of truth: each panel owns a time of day. Sky, clock, rain,
+	//    ruler marker and panel choreography ALL derive from master progress
+	//    through this table — nothing can drift out of sync again.
+	const PANELS = [
+		{ id: 'hero', hour: 5.5 },
+		{ id: 'timetable', hour: 8 },
+		{ id: 'peak', hour: 10.5 },
+		{ id: 'dip', hour: 14 },
+		{ id: 'rain', hour: 16.5 },
+		{ id: 'overlap', hour: 20 },
+		{ id: 'night', hour: 22 },
+		{ id: 'cta', hour: 23 }
+	] as const;
+	const N = PANELS.length;
+	const dayOf = (hour: number) => (hour - 5) / 18; // 05:00 → 0, 23:00 → 1
+
+	/** Piecewise-linear time of day for a master progress p (panel i centers at i/(N-1)). */
+	function dayAt(p: number): number {
+		const x = p * (N - 1);
+		const i = Math.max(0, Math.min(N - 2, Math.floor(x)));
+		const f = x - i;
+		return dayOf(PANELS[i].hour) + (dayOf(PANELS[i + 1].hour) - dayOf(PANELS[i].hour)) * f;
+	}
+	/** Rain pours only across the rain panel's window (ramps in, drains out). */
+	function rainAt(p: number): number {
+		const c = PANELS.findIndex((s) => s.id === 'rain') / (N - 1);
+		const up = Math.min(1, Math.max(0, (p - (c - 0.085)) / 0.05));
+		const down = Math.min(1, Math.max(0, (c + 0.085 - p) / 0.05));
+		return Math.min(up, down);
+	}
+	const fmtClock = (day: number): string => {
+		const min = Math.round((5 + day * 18) * 60);
+		return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+	};
+
+	const HOURS = [6, 9, 12, 15, 18, 21];
+	const xOf = (h: number) => dayOf(h) * 1000; // ruler svg coordinate
+
 	let skyCanvas: HTMLCanvasElement;
+	let stage: HTMLElement;
+	let track: HTMLElement;
 	let clockEl: HTMLElement;
+	let rulerMarker: HTMLElement;
+	let rulerTime: HTMLElement;
+	let rulerCurve: SVGPathElement;
 	let cursorDot: HTMLElement;
 	let cursorHalo: HTMLElement;
+
 	let heroH: HTMLElement;
-	let gridSec: HTMLElement;
-	let gridBox: HTMLElement;
-	let gridH: HTMLElement;
-	let peakSec: HTMLElement;
+	let ttBox: HTMLElement;
+	let ttH: HTMLElement;
 	let peakPath: SVGPathElement;
 	let peakDot: SVGCircleElement;
 	let peakH: HTMLElement;
-	let dipSec: HTMLElement;
 	let dipH: HTMLElement;
-	let rainSec: HTMLElement;
+	let rainH: HTMLElement;
 	let runCard: HTMLElement;
 	let saberCard: HTMLElement;
-	let rainH: HTMLElement;
-	let lapSec: HTMLElement;
 	let lapLeft: HTMLElement;
 	let lapRight: HTMLElement;
 	let lapCap: HTMLElement;
@@ -30,7 +69,17 @@
 	let ctaBtn: HTMLElement;
 	let ctaWrap: HTMLElement;
 
-	/** Wrap a heading's words/chars in spans; returns the char elements. */
+	const TIMETABLE = [
+		['09:00', 'Meeting'],
+		['10:00', 'Meeting'],
+		['11:00', 'Deep work?'],
+		['12:00', 'Meeting'],
+		['14:00', 'Important thing'],
+		['16:00', 'More meetings'],
+		['18:00', 'Gym (skipped)'],
+		['21:00', 'Life, allegedly']
+	] as const;
+
 	function split(el: HTMLElement): HTMLElement[] {
 		const words = (el.textContent ?? '').split(' ');
 		el.textContent = '';
@@ -51,16 +100,20 @@
 		return chars;
 	}
 
-	const fmtClock = (p: number): string => {
-		const min = Math.round(5 * 60 + p * 18 * 60); // 05:00 → 23:00
-		return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-	};
-
 	onMount(() => {
 		let scene: DayScene | undefined;
 		let lenis: { destroy(): void } | undefined;
-		let cleanupFns: (() => void)[] = [];
+		const cleanup: (() => void)[] = [];
 		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const desktop = matchMedia('(min-width: 1024px) and (hover: hover)').matches;
+		if (desktop) document.documentElement.classList.add('h-mode');
+
+		// Crossing the layout breakpoint mid-session re-choreographs everything —
+		// a reload is the honest move for a showcase page.
+		const bp = matchMedia('(min-width: 1024px) and (hover: hover)');
+		const onBp = () => location.reload();
+		bp.addEventListener('change', onBp);
+		cleanup.push(() => bp.removeEventListener('change', onBp));
 
 		void (async () => {
 			const [{ createScene }, gsapMod, stMod] = await Promise.all([
@@ -71,17 +124,14 @@
 			const gsap = gsapMod.gsap;
 			const ScrollTrigger = stMod.ScrollTrigger;
 			gsap.registerPlugin(ScrollTrigger);
-
 			scene = createScene(skyCanvas);
 
 			if (reduced) {
-				// A calm, still mid-morning for reduced motion; content stays static.
 				scene.setDay(0.28);
-				clockEl.textContent = '09:30';
+				clockEl.textContent = '10:00';
 				return;
 			}
 
-			// ── Butter scroll ──────────────────────────────────────────────────
 			const { default: Lenis } = await import('lenis');
 			const l = new Lenis({ lerp: 0.1 });
 			lenis = l;
@@ -89,36 +139,7 @@
 			gsap.ticker.add((t) => l.raf(t * 1000));
 			gsap.ticker.lagSmoothing(0);
 
-			// ── Master: scroll → time of day, sky, ink, rain ───────────────────
-			const root = document.documentElement;
-			ScrollTrigger.create({
-				start: 0,
-				end: () => document.body.scrollHeight - innerHeight,
-				scrub: true,
-				onUpdate(self) {
-					const p = self.progress;
-					scene?.setDay(p);
-					clockEl.textContent = fmtClock(p);
-					// Rain owns the window around the storm beat.
-					const rain =
-						Math.min(1, Math.max(0, (p - 0.5) / 0.045)) *
-						Math.min(1, Math.max(0, (0.66 - p) / 0.045));
-					scene?.setRain(Math.min(1, rain * 1.4));
-					// Ink flips to warm white past golden hour.
-					const dark = p > 0.585;
-					root.style.setProperty('--ink', dark ? 'oklch(0.94 0.012 80)' : 'oklch(0.22 0.02 60)');
-					root.style.setProperty(
-						'--ink-soft',
-						dark ? 'oklch(0.94 0.012 80 / 0.62)' : 'oklch(0.22 0.02 60 / 0.66)'
-					);
-					root.style.setProperty(
-						'--veil',
-						dark ? 'oklch(0.16 0.02 70 / 0.42)' : 'oklch(0.99 0.01 80 / 0.5)'
-					);
-				}
-			});
-
-			// ── Hero: title rises char by char at dawn ─────────────────────────
+			// ── Per-panel choreography as PAUSED timelines, driven by master progress ──
 			const heroChars = split(heroH);
 			gsap.from(heroChars, {
 				yPercent: 120,
@@ -130,95 +151,191 @@
 				delay: 0.25
 			});
 
-			// ── The grid breaks (your day isn't a spreadsheet) ─────────────────
-			const cells = Array.from(gridBox.children) as HTMLElement[];
-			gsap
-				.timeline({
-					scrollTrigger: { trigger: gridSec, start: 'top top', end: '+=130%', scrub: 0.6, pin: true }
-				})
-				.to(cells, {
-					x: () => gsap.utils.random(-360, 360),
-					y: () => gsap.utils.random(-260, 260),
-					rotation: () => gsap.utils.random(-70, 70),
-					opacity: 0,
-					stagger: { each: 0.012, from: 'random' },
-					ease: 'power2.in'
-				})
-				.from(
-					split(gridH),
-					{ yPercent: 110, opacity: 0, stagger: 0.025, ease: 'power3.out' },
-					'<35%'
-				);
+			type PanelTl = { progress(v: number): unknown; pause(): unknown };
+			const win = (tl: PanelTl) => tl.pause();
+			const tls: (PanelTl | null)[] = PANELS.map(() => null);
 
-			// ── Energy peak: the curve draws, a marker rides it ────────────────
-			const len = peakPath.getTotalLength();
-			peakPath.style.strokeDasharray = `${len}`;
-			peakPath.style.strokeDashoffset = `${len}`;
-			gsap
-				.timeline({
-					scrollTrigger: { trigger: peakSec, start: 'top top', end: '+=160%', scrub: 0.6, pin: true }
-				})
-				.to(peakPath, { strokeDashoffset: 0, ease: 'none', duration: 1 })
-				.to(
-					{ t: 0 },
+			// timetable: rigid rows shatter, headline lands.
+			{
+				const rows = Array.from(ttBox.children) as HTMLElement[];
+				const tl = gsap.timeline({ paused: true });
+				tl.to(
+					rows,
 					{
-						t: 1,
-						ease: 'none',
-						duration: 1,
-						onUpdate() {
-							const pt = peakPath.getPointAtLength(len * (this.targets()[0] as { t: number }).t);
-							peakDot.setAttribute('cx', String(pt.x));
-							peakDot.setAttribute('cy', String(pt.y));
-						}
+						x: (i) => (i % 2 ? 1 : -1) * gsap.utils.random(180, 420),
+						y: () => gsap.utils.random(-160, 220),
+						rotation: () => gsap.utils.random(-45, 45),
+						opacity: 0,
+						stagger: { each: 0.03, from: 'random' },
+						ease: 'power2.in',
+						duration: 0.5
 					},
-					'<'
-				)
-				.from(split(peakH), { yPercent: 110, opacity: 0, stagger: 0.03 }, '<25%');
+					0.12
+				).from(
+					split(ttH),
+					{ yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.3 },
+					0.3
+				);
+				win(tl);
+				tls[1] = tl;
+			}
 
-			// ── The dip: typography sags ───────────────────────────────────────
-			const dipChars = split(dipH);
-			gsap
-				.timeline({
-					scrollTrigger: { trigger: dipSec, start: 'top top', end: '+=130%', scrub: 0.6, pin: true }
-				})
-				.from(dipChars, { opacity: 0, yPercent: 60, stagger: 0.02 })
-				.to(dipChars, {
-					y: (i) => 14 + (i % 4) * 16,
-					rotation: (i) => (i % 2 ? 5 : -4),
-					fontWeight: 320,
-					opacity: 0.7,
-					stagger: { each: 0.02, from: 'center' },
-					ease: 'sine.inOut'
+			// peak: the curve draws; the marker rides it.
+			{
+				const len = peakPath.getTotalLength();
+				peakPath.style.strokeDasharray = `${len}`;
+				peakPath.style.strokeDashoffset = `${len}`;
+				const ride = { t: 0 };
+				const tl = gsap.timeline({ paused: true });
+				tl.from(split(peakH), { yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.25 }, 0.08)
+					.to(peakPath, { strokeDashoffset: 0, ease: 'none', duration: 0.55 }, 0.18)
+					.to(
+						ride,
+						{
+							t: 1,
+							ease: 'none',
+							duration: 0.55,
+							onUpdate() {
+								const pt = peakPath.getPointAtLength(len * ride.t);
+								peakDot.setAttribute('cx', String(pt.x));
+								peakDot.setAttribute('cy', String(pt.y));
+							}
+						},
+						0.18
+					);
+				win(tl);
+				tls[2] = tl;
+			}
+
+			// dip: letters arrive, then sag.
+			{
+				const chars = split(dipH);
+				const tl = gsap.timeline({ paused: true });
+				tl.from(chars, { opacity: 0, yPercent: 60, stagger: 0.015, duration: 0.25 }, 0.08).to(
+					chars,
+					{
+						y: (i) => 14 + (i % 4) * 16,
+						rotation: (i) => (i % 2 ? 5 : -4),
+						fontWeight: 320,
+						opacity: 0.72,
+						stagger: { each: 0.012, from: 'center' },
+						ease: 'sine.inOut',
+						duration: 0.4
+					},
+					0.42
+				);
+				win(tl);
+				tls[3] = tl;
+			}
+
+			// rain: heading first, THEN the run drowns, THEN the rescue —
+			// the shader pour (rainAt) peaks exactly across this window.
+			{
+				const tl = gsap.timeline({ paused: true });
+				tl.from(split(rainH), { yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.22 }, 0.05)
+					.from(runCard, { y: 40, opacity: 0, duration: 0.15 }, 0.22)
+					.to(runCard, { rotation: -7, y: 130, opacity: 0.12, ease: 'power2.in', duration: 0.2 }, 0.45)
+					.from(
+						saberCard,
+						{ y: 80, opacity: 0, scale: 0.9, ease: 'back.out(1.6)', duration: 0.2 },
+						0.6
+					);
+				win(tl);
+				tls[4] = tl;
+			}
+
+			// overlap: dock the two blocks, then the caption.
+			{
+				const tl = gsap.timeline({ paused: true });
+				tl.from(lapLeft, { xPercent: -160, rotation: -10, ease: 'power2.out', duration: 0.4 }, 0.1)
+					.from(lapRight, { xPercent: 160, rotation: 10, ease: 'power2.out', duration: 0.4 }, 0.1)
+					.from(lapCap, { opacity: 0, y: 30, duration: 0.25 }, 0.5);
+				win(tl);
+				tls[5] = tl;
+			}
+
+			// night: soft lines.
+			{
+				const tl = gsap.timeline({ paused: true });
+				tl.from(nightSec.querySelectorAll('[data-night]'), {
+					opacity: 0,
+					y: 50,
+					stagger: 0.15,
+					duration: 0.4
 				});
+				win(tl);
+				tls[6] = tl;
+			}
 
-			// ── Rain: the run gets rescued ─────────────────────────────────────
-			gsap
-				.timeline({
-					scrollTrigger: { trigger: rainSec, start: 'top top', end: '+=160%', scrub: 0.6, pin: true }
-				})
-				.from(split(rainH), { yPercent: 110, opacity: 0, stagger: 0.025 })
-				.from(runCard, { y: 40, opacity: 0 }, '<40%')
-				.to(runCard, { rotation: -7, y: 130, opacity: 0.15, ease: 'power2.in' }, '+=0.15')
-				.from(saberCard, { y: 80, opacity: 0, scale: 0.9, ease: 'back.out(1.6)' }, '<45%');
+			// cta: button pops.
+			{
+				const tl = gsap.timeline({ paused: true });
+				tl.from(ctaWrap, { opacity: 0, scale: 0.85, ease: 'back.out(1.7)', duration: 0.5 }, 0.15);
+				win(tl);
+				tls[7] = tl;
+			}
 
-			// ── The overlap: dinner docks with the episode ─────────────────────
-			gsap
-				.timeline({
-					scrollTrigger: { trigger: lapSec, start: 'top top', end: '+=150%', scrub: 0.6, pin: true }
-				})
-				.from(lapLeft, { xPercent: -160, rotation: -10, ease: 'power2.out' })
-				.from(lapRight, { xPercent: 160, rotation: 10, ease: 'power2.out' }, '<')
-				.from(lapCap, { opacity: 0, y: 30 }, '>-0.15');
+			// ── Master progress: one number drives the world ──
+			const root = document.documentElement;
+			const curveLen = rulerCurve?.getTotalLength() ?? 0;
+			const apply = (p: number) => {
+				const day = dayAt(p);
+				scene?.setDay(day);
+				scene?.setRain(rainAt(p));
+				const t = fmtClock(day);
+				clockEl.textContent = t;
+				if (rulerTime) rulerTime.textContent = t;
+				if (rulerMarker && rulerCurve) {
+					const pt = rulerCurve.getPointAtLength(curveLen * day);
+					rulerMarker.style.left = `${(pt.x / 1000) * 100}%`;
+					rulerMarker.style.bottom = `${18 + (120 - pt.y) * 0.45}px`;
+				}
+				const dark = day > 0.585;
+				root.style.setProperty('--ink', dark ? 'oklch(0.94 0.012 80)' : 'oklch(0.22 0.02 60)');
+				root.style.setProperty(
+					'--ink-soft',
+					dark ? 'oklch(0.94 0.012 80 / 0.62)' : 'oklch(0.22 0.02 60 / 0.66)'
+				);
+				root.style.setProperty(
+					'--veil',
+					dark ? 'oklch(0.16 0.02 70 / 0.42)' : 'oklch(0.99 0.01 80 / 0.5)'
+				);
+				// Each panel's timeline tracks its own window of the master scroll.
+				const x = p * (N - 1);
+				tls.forEach((tl, i) => {
+					if (!tl) return;
+					tl.progress(Math.min(1, Math.max(0, x - i + 0.85)));
+				});
+			};
 
-			// ── Night: quiet stars, soft promise ───────────────────────────────
-			gsap.from(nightSec.querySelectorAll('[data-night]'), {
-				scrollTrigger: { trigger: nightSec, start: 'top 70%', end: 'top 20%', scrub: 0.6 },
-				opacity: 0,
-				y: 50,
-				stagger: 0.12
-			});
+			if (desktop) {
+				// The day runs LEFT → RIGHT: the track translates horizontally
+				// under a pinned stage while the wheel keeps its natural feel.
+				const dist = () => track.scrollWidth - innerWidth;
+				gsap.to(track, {
+					x: () => -dist(),
+					ease: 'none',
+					scrollTrigger: {
+						trigger: stage,
+						start: 'top top',
+						end: () => `+=${dist()}`,
+						pin: true,
+						scrub: 0.8,
+						invalidateOnRefresh: true,
+						onUpdate: (self) => apply(self.progress)
+					}
+				});
+			} else {
+				ScrollTrigger.create({
+					start: 0,
+					end: () => document.body.scrollHeight - innerHeight,
+					scrub: 0.8,
+					onUpdate: (self) => apply(self.progress)
+				});
+			}
+			apply(0);
 
-			// ── Cursor + magnetic CTA ──────────────────────────────────────────
+			// ── Cursor + magnetic CTA ──
 			const haloX = gsap.quickTo(cursorHalo, 'x', { duration: 0.35, ease: 'power3' });
 			const haloY = gsap.quickTo(cursorHalo, 'y', { duration: 0.35, ease: 'power3' });
 			const onMove = (e: PointerEvent) => {
@@ -226,11 +343,13 @@
 				cursorDot.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
 				haloX(e.clientX);
 				haloY(e.clientY);
-				const overLink = (e.target as HTMLElement).closest('a, button') !== null;
-				document.body.classList.toggle('cursor-grow', overLink);
+				document.body.classList.toggle(
+					'cursor-grow',
+					(e.target as HTMLElement).closest('a, button') !== null
+				);
 			};
 			addEventListener('pointermove', onMove);
-			cleanupFns.push(() => removeEventListener('pointermove', onMove));
+			cleanup.push(() => removeEventListener('pointermove', onMove));
 
 			const magX = gsap.quickTo(ctaBtn, 'x', { duration: 0.3, ease: 'power3' });
 			const magY = gsap.quickTo(ctaBtn, 'y', { duration: 0.3, ease: 'power3' });
@@ -243,15 +362,16 @@
 				magY(within ? dy * 0.22 : 0);
 			};
 			addEventListener('pointermove', onMag);
-			cleanupFns.push(() => removeEventListener('pointermove', onMag));
+			cleanup.push(() => removeEventListener('pointermove', onMag));
 
 			ScrollTrigger.refresh();
 		})();
 
 		return () => {
-			cleanupFns.forEach((f) => f());
+			cleanup.forEach((f) => f());
 			lenis?.destroy();
 			scene?.dispose();
+			document.documentElement.classList.remove('h-mode');
 		};
 	});
 </script>
@@ -276,8 +396,12 @@
 <header class="fixed inset-x-0 top-0 z-50 flex items-center justify-between px-5 py-4 sm:px-10">
 	<a href="/" class="font-display text-xl font-semibold" style="color: var(--ink)">Pendi</a>
 	<div class="flex items-center gap-4">
-		<span bind:this={clockEl} class="clock font-display text-xl font-medium sm:text-2xl" style="color: var(--ink)">
-			05:00
+		<span
+			bind:this={clockEl}
+			class="clock font-display text-xl font-medium sm:text-2xl"
+			style="color: var(--ink)"
+		>
+			05:30
 		</span>
 		<a
 			href={APP_URL}
@@ -289,184 +413,227 @@
 	</div>
 </header>
 
-<main>
-	<!-- 05:00 — dawn -->
-	<section class="relative flex min-h-[150svh] flex-col items-center justify-start pt-[26svh]">
-		<p class="mb-5 text-sm tracking-[0.3em] uppercase" style="color: var(--ink-soft)">
-			05:00 · before the city wakes
-		</p>
-		<h1
-			bind:this={heroH}
-			class="font-display max-w-5xl px-5 text-center text-[13vw] leading-[0.95] font-semibold tracking-tight sm:text-[8vw]"
-			style="color: var(--ink)"
+<!-- Desktop timeline ruler: the whole day, the energy line, and where you are in it. -->
+<div class="ruler" aria-hidden="true">
+	<svg viewBox="0 0 1000 130" class="w-full" preserveAspectRatio="none" style="height: 86px">
+		<path
+			bind:this={rulerCurve}
+			d="M0,100 C 100,105 200,30 300,26 S 440,78 500,80 S 660,42 730,46 S 920,95 1000,105"
+			fill="none"
+			stroke="var(--accent)"
+			stroke-width="2.5"
+			opacity="0.85"
+		/>
+		<line x1="0" y1="124" x2="1000" y2="124" stroke="var(--ink-soft)" stroke-width="1" opacity="0.5" />
+		{#each HOURS as h (h)}
+			<line x1={xOf(h)} y1="118" x2={xOf(h)} y2="130" stroke="var(--ink-soft)" stroke-width="1" />
+		{/each}
+	</svg>
+	<div class="relative -mt-1 h-4 text-[10px]" style="color: var(--ink-soft)">
+		{#each HOURS as h (h)}
+			<span class="absolute -translate-x-1/2" style="left: {dayOf(h) * 100}%">
+				{String(h).padStart(2, '0')}:00
+			</span>
+		{/each}
+	</div>
+	<div bind:this={rulerMarker} class="ruler-marker" style="left: 0%">
+		<span
+			bind:this={rulerTime}
+			class="font-display block rounded-full px-2 py-0.5 text-xs font-semibold backdrop-blur"
+			style="background: var(--veil); color: var(--ink)"
 		>
-			Every day has a shape.
-		</h1>
-		<p class="mt-8 max-w-md px-5 text-center text-lg" style="color: var(--ink-soft)">
-			Scroll through one. Pendi is the planner that knows yours.
-		</p>
-		<div class="mt-14 flex flex-col items-center gap-2" style="color: var(--ink-soft)" aria-hidden="true">
-			<span class="text-xs tracking-widest uppercase">scroll</span>
-			<span class="block h-10 w-px animate-pulse" style="background: var(--ink-soft)"></span>
-		</div>
-	</section>
+			05:30
+		</span>
+		<span
+			class="mx-auto mt-1 block size-2.5 rounded-full"
+			style="background: var(--accent); box-shadow: 0 0 12px var(--accent)"
+		></span>
+	</div>
+</div>
 
-	<!-- 08:00 — the grid breaks -->
-	<section bind:this={gridSec} class="relative flex min-h-svh items-center justify-center overflow-hidden">
-		<div bind:this={gridBox} class="absolute grid grid-cols-5 gap-2 opacity-70" aria-hidden="true">
-			{#each Array(25) as _, i (i)}
-				<div
-					class="h-14 w-20 rounded-md border sm:h-16 sm:w-28"
-					style="border-color: var(--ink-soft); background: var(--veil)"
-				></div>
-			{/each}
-		</div>
-		<h2
-			bind:this={gridH}
-			class="font-display relative px-5 text-center text-[11vw] leading-none font-semibold sm:text-[6.5vw]"
-			style="color: var(--ink)"
-		>
-			Yours isn’t a grid.
-		</h2>
-	</section>
-
-	<!-- 10:00 — the peak -->
-	<section bind:this={peakSec} class="relative flex min-h-svh flex-col items-center justify-center">
-		<h2
-			bind:this={peakH}
-			class="font-display px-5 text-center text-[10vw] leading-[1.02] font-semibold sm:text-[5.5vw]"
-			style="color: var(--ink)"
-		>
-			Deep work, where your mind peaks.
-		</h2>
-		<svg viewBox="0 0 900 260" class="mt-10 w-[92vw] max-w-4xl" fill="none" aria-hidden="true">
-			<path
-				bind:this={peakPath}
-				d="M10 220 C 140 240, 180 70, 300 60 S 480 150, 580 170 S 760 90, 890 130"
-				stroke="var(--accent)"
-				stroke-width="5"
-				stroke-linecap="round"
-			/>
-			<circle bind:this={peakDot} cx="10" cy="220" r="9" fill="var(--accent)" />
-		</svg>
-		<p class="mt-6 px-5 text-center text-sm" style="color: var(--ink-soft)">
-			A two-process circadian model decides — not a template.
-		</p>
-	</section>
-
-	<!-- 14:00 — the dip -->
-	<section bind:this={dipSec} class="relative flex min-h-svh items-center justify-center">
-		<h2
-			bind:this={dipH}
-			class="font-display px-5 text-center text-[11vw] leading-none font-semibold sm:text-[7vw]"
-			style="color: var(--ink)"
-		>
-			The 2pm dip is real.
-		</h2>
-		<p class="absolute bottom-[18svh] px-5 text-center text-sm" style="color: var(--ink-soft)">
-			So nothing demanding lives there. Ever.
-		</p>
-	</section>
-
-	<!-- 16:00 — rain -->
-	<section bind:this={rainSec} class="relative flex min-h-svh flex-col items-center justify-center">
-		<h2
-			bind:this={rainH}
-			class="font-display px-5 text-center text-[10vw] leading-[1.02] font-semibold sm:text-[5.5vw]"
-			style="color: var(--ink)"
-		>
-			It moved your run before the first drop.
-		</h2>
-		<div class="relative mt-12 h-28">
-			<div
-				bind:this={runCard}
-				class="absolute left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium backdrop-blur"
-				style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
+<main bind:this={stage} class="stage">
+	<div bind:this={track} class="track">
+		<!-- 05:30 — dawn -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<p class="mb-5 text-sm tracking-[0.3em] uppercase" style="color: var(--ink-soft)">
+				05:30 · before the city wakes
+			</p>
+			<h1
+				bind:this={heroH}
+				class="font-display max-w-5xl text-center text-[13vw] leading-[0.95] font-semibold tracking-tight lg:text-[7.5vw]"
+				style="color: var(--ink)"
 			>
-				🏃 Evening run <span class="text-sm line-through opacity-60">17:30</span>
+				Every day has a shape.
+			</h1>
+			<p class="mt-8 max-w-md text-center text-lg" style="color: var(--ink-soft)">
+				Scroll through one. Pendi is the planner that knows yours.
+			</p>
+			<div class="mt-14 flex flex-col items-center gap-2" style="color: var(--ink-soft)" aria-hidden="true">
+				<span class="text-xs tracking-widest uppercase">scroll</span>
+				<span class="block h-10 w-px animate-pulse" style="background: var(--ink-soft)"></span>
 			</div>
-			<div
-				bind:this={saberCard}
-				class="absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
-				style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
-			>
-				🥽 Beat Saber — cardio, indoors <span class="text-sm opacity-70">17:30</span>
-			</div>
-		</div>
-	</section>
+		</section>
 
-	<!-- 20:00 — the overlap -->
-	<section bind:this={lapSec} class="relative flex min-h-svh flex-col items-center justify-center overflow-hidden">
-		<p class="mb-6 text-sm tracking-[0.3em] uppercase" style="color: var(--ink-soft)">20:00</p>
-		<div class="flex w-full max-w-3xl items-stretch justify-center gap-3 px-5">
-			<div
-				bind:this={lapLeft}
-				class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
-				style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
-			>
-				<p class="text-xs opacity-70">20:00 – 20:45</p>
-				<p class="font-display mt-1 text-2xl font-semibold sm:text-4xl">Dinner 🍜</p>
-			</div>
-			<div
-				bind:this={lapRight}
-				class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
-				style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
-			>
-				<p class="text-xs opacity-70">20:00 – 20:24</p>
-				<p class="font-display mt-1 text-2xl font-semibold sm:text-4xl">Episode 12 📺</p>
-			</div>
-		</div>
-		<h2
-			bind:this={lapCap}
-			class="font-display mt-10 px-5 text-center text-[8vw] leading-tight font-semibold sm:text-[4vw]"
-			style="color: var(--ink)"
-		>
-			At the same time. On purpose.
-		</h2>
-		<p class="mt-3 px-5 text-center text-sm" style="color: var(--ink-soft)">
-			Overlaps aren’t conflicts. They’re how evenings actually work.
-		</p>
-	</section>
-
-	<!-- 22:30 — night -->
-	<section bind:this={nightSec} class="relative flex min-h-[120svh] flex-col items-center justify-center">
-		<h2
-			data-night
-			class="font-display px-5 text-center text-[10vw] leading-[1.05] font-semibold sm:text-[5.5vw]"
-			style="color: var(--ink)"
-		>
-			No streaks. No guilt.
-		</h2>
-		<p data-night class="font-display mt-4 text-2xl sm:text-3xl" style="color: var(--ink-soft)">
-			Just tomorrow.
-		</p>
-	</section>
-
-	<!-- 23:00 — sleep / CTA -->
-	<section class="relative flex min-h-svh flex-col items-center justify-center">
-		<div class="w-full overflow-hidden py-6 opacity-60" aria-hidden="true">
-			<div class="marquee-track gap-8 text-sm tracking-widest uppercase" style="color: var(--ink-soft)">
-				{#each Array(2) as _, half (half)}
-					<span class="flex shrink-0 gap-8">
-						<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
-						<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
-						<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
-					</span>
+		<!-- 08:00 — the timetable breaks -->
+		<section class="panel flex items-center justify-center overflow-hidden px-5">
+			<div bind:this={ttBox} class="absolute flex flex-col gap-2 opacity-75" aria-hidden="true">
+				{#each TIMETABLE as [t, label] (t)}
+					<div
+						class="tt-row flex w-64 items-center gap-3 rounded-lg border px-4 py-2.5 text-sm sm:w-80"
+						style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
+					>
+						<span class="tabular-nums opacity-60">{t}</span>
+						<span class="font-medium">{label}</span>
+					</div>
 				{/each}
 			</div>
-		</div>
-		<div bind:this={ctaWrap} class="my-10 p-10">
-			<a
-				bind:this={ctaBtn}
-				href={APP_URL}
-				class="font-display inline-block rounded-full px-12 py-6 text-2xl font-semibold sm:text-3xl"
-				style="background: var(--accent); color: oklch(0.99 0.012 75); box-shadow: 0 24px 80px -24px var(--accent)"
+			<h2
+				bind:this={ttH}
+				class="font-display relative text-center text-[11vw] leading-[1.04] font-semibold lg:text-[5.5vw]"
+				style="color: var(--ink)"
 			>
-				Open Pendi
-			</a>
-		</div>
-		<p class="px-5 text-center text-sm" style="color: var(--ink-soft)">
-			app.pendi.io — a day actually worth living.
-		</p>
-	</section>
+				A day is not a timetable.
+			</h2>
+		</section>
+
+		<!-- 10:30 — the peak -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<h2
+				bind:this={peakH}
+				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"
+				style="color: var(--ink)"
+			>
+				Deep work, where your mind peaks.
+			</h2>
+			<svg viewBox="0 0 900 260" class="mt-10 w-[92vw] max-w-4xl" fill="none" aria-hidden="true">
+				<path
+					bind:this={peakPath}
+					d="M10 220 C 140 240, 180 70, 300 60 S 480 150, 580 170 S 760 90, 890 130"
+					stroke="var(--accent)"
+					stroke-width="5"
+					stroke-linecap="round"
+				/>
+				<circle bind:this={peakDot} cx="10" cy="220" r="9" fill="var(--accent)" />
+			</svg>
+			<p class="mt-6 text-center text-sm" style="color: var(--ink-soft)">
+				A two-process circadian model decides — not a template.
+			</p>
+		</section>
+
+		<!-- 14:00 — the dip -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<h2
+				bind:this={dipH}
+				class="font-display text-center text-[11vw] leading-none font-semibold lg:text-[6.5vw]"
+				style="color: var(--ink)"
+			>
+				The 2pm dip is real.
+			</h2>
+			<p class="mt-16 text-center text-sm" style="color: var(--ink-soft)">
+				So nothing demanding lives there. Ever.
+			</p>
+		</section>
+
+		<!-- 16:30 — rain -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<h2
+				bind:this={rainH}
+				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"
+				style="color: var(--ink)"
+			>
+				It moved your run before the first drop.
+			</h2>
+			<div class="relative mt-12 h-32 w-full max-w-xl">
+				<div
+					bind:this={runCard}
+					class="absolute left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
+					style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
+				>
+					🏃 Evening run <span class="text-sm line-through opacity-60">17:30</span>
+				</div>
+				<div
+					bind:this={saberCard}
+					class="absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
+					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
+				>
+					🥽 Beat Saber — cardio, indoors <span class="text-sm opacity-70">17:30</span>
+				</div>
+			</div>
+		</section>
+
+		<!-- 20:00 — the overlap -->
+		<section class="panel flex flex-col items-center justify-center overflow-hidden px-5">
+			<p class="mb-6 text-sm tracking-[0.3em] uppercase" style="color: var(--ink-soft)">20:00</p>
+			<div class="flex w-full max-w-3xl items-stretch justify-center gap-3">
+				<div
+					bind:this={lapLeft}
+					class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
+					style="border-color: var(--ink-soft); background: var(--veil); color: var(--ink)"
+				>
+					<p class="text-xs opacity-70">20:00 – 20:45</p>
+					<p class="font-display mt-1 text-2xl font-semibold sm:text-4xl">Dinner 🍜</p>
+				</div>
+				<div
+					bind:this={lapRight}
+					class="flex-1 rounded-3xl border p-6 backdrop-blur sm:p-8"
+					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
+				>
+					<p class="text-xs opacity-70">20:00 – 20:24</p>
+					<p class="font-display mt-1 text-2xl font-semibold sm:text-4xl">Episode 12 📺</p>
+				</div>
+			</div>
+			<h2
+				bind:this={lapCap}
+				class="font-display mt-10 text-center text-[8vw] leading-tight font-semibold lg:text-[3.5vw]"
+				style="color: var(--ink)"
+			>
+				At the same time. On purpose.
+			</h2>
+			<p class="mt-3 text-center text-sm" style="color: var(--ink-soft)">
+				Overlaps aren’t conflicts. They’re how evenings actually work.
+			</p>
+		</section>
+
+		<!-- 22:00 — night -->
+		<section bind:this={nightSec} class="panel flex flex-col items-center justify-center px-5">
+			<h2
+				data-night
+				class="font-display text-center text-[10vw] leading-[1.05] font-semibold lg:text-[5vw]"
+				style="color: var(--ink)"
+			>
+				No streaks. No guilt.
+			</h2>
+			<p data-night class="font-display mt-4 text-2xl sm:text-3xl" style="color: var(--ink-soft)">
+				Just tomorrow.
+			</p>
+		</section>
+
+		<!-- 23:00 — sleep / CTA -->
+		<section class="panel flex flex-col items-center justify-center px-5">
+			<div class="w-full overflow-hidden py-6 opacity-60" aria-hidden="true">
+				<div class="marquee-track gap-8 text-sm tracking-widest uppercase" style="color: var(--ink-soft)">
+					{#each Array(2) as _, half (half)}
+						<span class="flex shrink-0 gap-8">
+							<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
+							<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
+							<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
+						</span>
+					{/each}
+				</div>
+			</div>
+			<div bind:this={ctaWrap} class="my-10 p-10">
+				<a
+					bind:this={ctaBtn}
+					href={APP_URL}
+					class="font-display inline-block rounded-full px-12 py-6 text-2xl font-semibold sm:text-3xl"
+					style="background: var(--accent); color: oklch(0.99 0.012 75); box-shadow: 0 24px 80px -24px var(--accent)"
+				>
+					Open Pendi
+				</a>
+			</div>
+			<p class="text-center text-sm" style="color: var(--ink-soft)">
+				app.pendi.io — a day actually worth living.
+			</p>
+		</section>
+	</div>
 </main>
