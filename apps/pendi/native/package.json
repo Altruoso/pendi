@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev --port 5176 --strictPort",
-		"tauri": "tauri",
+		"tauri": "bash ./scripts/tauri.sh",
 		"tauri:dev": "tauri dev",
 		"tauri:build": "tauri build",
 		"build": "vite build",
