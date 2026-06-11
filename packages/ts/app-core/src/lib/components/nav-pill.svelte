@@ -132,7 +132,7 @@
 				<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
 			</Avatar.Root>
 		</Popover.Trigger>
-		<Popover.Content side="top" align="end" class="w-64 p-1.5">
+		<Popover.Content side="top" align="end" collisionPadding={12} class="w-64 max-w-[calc(100vw-1.5rem)] p-1.5">
 			<div class="flex items-center gap-3 px-2 py-1.5">
 				<Avatar.Root class="size-9">
 					{#if avatarUrl}
