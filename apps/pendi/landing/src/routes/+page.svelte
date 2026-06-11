@@ -20,7 +20,8 @@
 		{
 			icon: '🌦',
 			title: 'Weather on the timeline',
-			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests Beat Saber instead.'
+			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests Beat Saber instead.',
+			cite: [3]
 		},
 		{
 			icon: '📺',
@@ -35,15 +36,16 @@
 		{
 			icon: '🫶',
 			title: 'Gentle by design',
-			body: 'No streaks. No guilt. Skipped cardio is a note, not a failure. High-contrast theme, OpenDyslexic, bionic reading — a good day should be readable by everyone.'
+			body: 'No streaks. No guilt. Skipped cardio is a note, not a failure. High-contrast theme, OpenDyslexic, bionic reading — a good day should be readable by everyone.',
+			cite: [4]
 		}
 	];
 
 	// The rest of the app, compact — everything ships today.
 	const more = [
 		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges — set them yourself or let a flow set them for you.' },
-		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.' },
-		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [10] },
+		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.', cite: [5, 6] },
+		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [7] },
 		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times — or mark the ones you skip. The whole day re-shapes around it.' },
 		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics — Pendi plays nice with every other calendar.' },
 		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
@@ -56,15 +58,18 @@
 	const refs = [
 		{ t: 'Two-process model of sleep regulation (reappraisal)', w: 'Borbély et al., J Sleep Res', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9540767/' },
 		{ t: 'Sleep propensity & the post-lunch dip, modelled', w: 'PMC2647793', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2647793/' },
+		{ t: 'The effects of weather on daily mood', w: 'Denissen et al. 2008, Emotion', u: 'https://www.researchgate.net/publication/23302100_The_Effects_of_Weather_on_Daily_Mood_A_Multilevel_Approach' },
+		{ t: 'The motivational pull of video games (self-determination theory)', w: 'Ryan, Rigby & Przybylski 2006, Motivation & Emotion', u: 'https://doi.org/10.1007/s11031-006-9051-8' },
+		{ t: 'Mental recovery after a fatiguing task', w: 'Frontiers (PMC7785754)', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7785754/' },
+		{ t: 'The cost of interrupted work (~23 min to refocus)', w: 'Mark, Gudith & Klocke 2008, CHI', u: 'https://dl.acm.org/doi/10.1145/1357054.1357072' },
+		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://www.nature.com/srep/' },
 		{ t: 'Sleep inertia', w: 'Tassi & Muzet 2000, Sleep Med Rev', u: 'https://doi.org/10.1053/smrv.2000.0098' },
-		{ t: 'Sleep hygiene: the evidence', w: 'Irish et al. 2015, Sleep Med Rev', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/' },
 		{ t: 'Meal timing & frequency (AHA statement)', w: 'St-Onge et al. 2017, Circulation', u: 'https://doi.org/10.1161/CIR.0000000000000476' },
 		{ t: 'Late dinners & metabolism', w: 'Gu et al. 2020, JCEM', u: 'https://doi.org/10.1210/clinem/dgaa354' },
-		{ t: 'Evening exercise & sleep (meta-analysis)', w: 'Stutz et al. 2019, Sports Medicine', u: 'https://doi.org/10.1007/s40279-018-1015-0' },
 		{ t: 'Insight peaks off-peak (synchrony effect)', w: 'Wieth & Zacks 2011, Thinking & Reasoning', u: 'https://doi.org/10.1080/13546783.2011.625663' },
 		{ t: 'Walking boosts creative ideation', w: 'Oppezzo & Schwartz 2014, JEP:LMC', u: 'https://doi.org/10.1037/a0036577' },
-		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://www.nature.com/srep/' },
-		{ t: 'The cost of interrupted work (~23 min to refocus)', w: 'Mark, Gudith & Klocke 2008, CHI', u: 'https://dl.acm.org/doi/10.1145/1357054.1357072' },
+		{ t: 'Sleep hygiene: the evidence', w: 'Irish et al. 2015, Sleep Med Rev', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/' },
+		{ t: 'Evening exercise & sleep (meta-analysis)', w: 'Stutz et al. 2019, Sports Medicine', u: 'https://doi.org/10.1007/s40279-018-1015-0' },
 		{ t: 'Deliberate practice & its daily limits', w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review', u: 'https://doi.org/10.1037/0033-295X.100.3.363' }
 	];
 
@@ -344,12 +349,12 @@
 			</div>
 			<p use:reveal={200} class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground">
 				<span class="font-medium text-foreground">Grounded, not vibes:</span> placement rules cite
-				sleep-inertia<a href="#ref-3" class="text-primary no-underline" aria-label="Reference 3"><sup>[3]</sup></a>,
-				meal-timing<a href="#ref-5" class="text-primary no-underline" aria-label="Reference 5"><sup>[5]</sup></a><a href="#ref-6" class="text-primary no-underline" aria-label="Reference 6"><sup>[6]</sup></a>,
+				sleep-inertia<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"><sup>[8]</sup></a>,
+				meal-timing<a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"><sup>[9]</sup></a><a href="#ref-10" class="text-primary no-underline" aria-label="Reference 10"><sup>[10]</sup></a>,
 				post-lunch-dip<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>
-				and creativity research<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"><sup>[8]</sup></a><a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"><sup>[9]</sup></a> —
-				wind-down survives a late class<a href="#ref-4" class="text-primary no-underline" aria-label="Reference 4"><sup>[4]</sup></a>,
-				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-7" class="text-primary no-underline" aria-label="Reference 7"><sup>[7]</sup></a>,
+				and creativity research<a href="#ref-11" class="text-primary no-underline" aria-label="Reference 11"><sup>[11]</sup></a><a href="#ref-12" class="text-primary no-underline" aria-label="Reference 12"><sup>[12]</sup></a> —
+				wind-down survives a late class<a href="#ref-13" class="text-primary no-underline" aria-label="Reference 13"><sup>[13]</sup></a>,
+				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-14" class="text-primary no-underline" aria-label="Reference 14"><sup>[14]</sup></a>,
 				demanding work avoids the afternoon trough<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>.
 				And every recommendation or substitution draws only on what you've chosen to share with
 				Pendi — your goals, your gear, your shows. Nothing else.
