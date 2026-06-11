@@ -542,11 +542,19 @@
 				Every day has a shape.
 			</h1>
 			<p class="mt-8 max-w-md text-center text-lg" style="color: var(--ink-soft)">
-				Scroll through one. Pendi helps you shape yours — and adjusts when life does.
+				Pendi helps you shape yours — and adjusts when life does.
 			</p>
-			<div class="mt-14 flex flex-col items-center gap-2" style="color: var(--ink-soft)" aria-hidden="true">
-				<span class="text-xs tracking-widest uppercase">scroll</span>
-				<span class="block h-10 w-px animate-pulse" style="background: var(--ink-soft)"></span>
+			<!-- No instructions — a ping says "there's more" without spelling it out. -->
+			<div class="relative mt-16 flex size-10 items-center justify-center" aria-hidden="true">
+				<span
+					class="absolute inline-flex size-full animate-ping rounded-full motion-reduce:hidden"
+					style="background: var(--accent); opacity: 0.3"
+				></span>
+				<span
+					class="absolute inline-flex size-6 animate-ping rounded-full motion-reduce:hidden"
+					style="background: var(--accent); opacity: 0.25; animation-delay: 0.6s"
+				></span>
+				<span class="relative inline-flex size-2.5 rounded-full" style="background: var(--accent)"></span>
 			</div>
 		</section>
 
