@@ -1,0 +1,127 @@
+/* Pendi showcase — the maximalist cut. The sky is WebGL; everything DOM
+   floats above it and flips ink color as the day darkens. */
+@import 'tailwindcss';
+@import '@fontsource-variable/fraunces/index.css';
+@import '@fontsource-variable/inter/index.css';
+
+:root {
+	--font-display: 'Fraunces Variable', Georgia, serif;
+	--font-sans: 'Inter Variable', system-ui, sans-serif;
+	/* Ink flips from near-black to warm white as the scroll crosses dusk. */
+	--ink: oklch(0.22 0.02 60);
+	--ink-soft: oklch(0.22 0.02 60 / 0.66);
+	--veil: oklch(0.99 0.01 80 / 0.5);
+	--accent: oklch(0.68 0.16 55);
+}
+
+@theme inline {
+	--font-display: var(--font-display);
+	--font-sans: var(--font-sans);
+	--color-ink: var(--ink);
+	--color-ink-soft: var(--ink-soft);
+	--color-veil: var(--veil);
+	--color-accent: var(--accent);
+}
+
+html {
+	background: #1b1626;
+}
+body {
+	font-family: var(--font-sans);
+	color: var(--ink);
+	overflow-x: clip;
+}
+
+/* The shader canvas pins behind everything. */
+.sky {
+	position: fixed;
+	inset: 0;
+	z-index: -1;
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* Film grain above the DOM, below the cursor. */
+.grain {
+	position: fixed;
+	inset: -50%;
+	z-index: 40;
+	pointer-events: none;
+	opacity: 0.05;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+	animation: grain-shift 0.9s steps(2) infinite;
+}
+@keyframes grain-shift {
+	0% { transform: translate(0, 0); }
+	25% { transform: translate(-2%, 1%); }
+	50% { transform: translate(1%, -2%); }
+	75% { transform: translate(-1%, 2%); }
+	100% { transform: translate(2%, -1%); }
+}
+
+/* Custom cursor — a warm dot with a lagging halo (mouse only). */
+.cursor-dot,
+.cursor-halo {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: 60;
+	pointer-events: none;
+	border-radius: 9999px;
+	translate: -50% -50%;
+}
+.cursor-dot {
+	width: 8px;
+	height: 8px;
+	background: var(--accent);
+}
+.cursor-halo {
+	width: 38px;
+	height: 38px;
+	border: 1.5px solid var(--accent);
+	opacity: 0.5;
+	transition: width 0.25s ease, height 0.25s ease, opacity 0.25s ease;
+}
+.cursor-grow .cursor-halo {
+	width: 64px;
+	height: 64px;
+	opacity: 0.9;
+}
+@media (hover: none), (prefers-reduced-motion: reduce) {
+	.cursor-dot,
+	.cursor-halo {
+		display: none;
+	}
+}
+
+/* Split-text chars (populated by JS). */
+.char {
+	display: inline-block;
+	will-change: transform, opacity;
+}
+.word {
+	display: inline-block;
+	white-space: pre;
+}
+
+/* Marquee strip. */
+@keyframes marquee {
+	to { transform: translateX(-50%); }
+}
+.marquee-track {
+	display: flex;
+	width: max-content;
+	animation: marquee 26s linear infinite;
+}
+
+/* Big fixed clock. */
+.clock {
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.04em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.marquee-track { animation: none; }
+	.grain { animation: none; }
+}
