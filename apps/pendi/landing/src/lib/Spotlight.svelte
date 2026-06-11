@@ -42,12 +42,26 @@
 	const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 	const rad = $derived((tilt * Math.PI) / 180);
 	const span = $derived(H * clamp01(reach));
-	/** The beam rotates about the lamp head; its foot lands here on the floor. */
-	const footX = $derived(APEX_X - Math.sin(rad) * span);
-	const footY = $derived(Math.cos(rad) * span);
+	const sinT = $derived(Math.sin(rad));
+	const cosT = $derived(Math.cos(rad));
+	/** Where the beam's centerline meets the floor (SVG y points down). */
+	const footX = $derived(APEX_X - sinT * span);
+	const footY = $derived(cosT * span);
 	const topHalf = $derived(BASE_HALF * Math.max(0.02, Math.min(0.6, start)));
 	/** Feathering: hardness 0 → heavy blur (haze), 1 → tight cone. */
 	const blur = $derived(1.5 + (1 - clamp01(hardness)) * 7);
+
+	// Beam geometry in SCREEN space. The head edge sits perpendicular to the
+	// beam axis (a lamp opening); the base edge is the pool's horizontal
+	// major axis, so the cone visibly ends IN the circle — no angled seam.
+	const headL = $derived({ x: APEX_X - topHalf * cosT, y: -topHalf * sinT });
+	const headR = $derived({ x: APEX_X + topHalf * cosT, y: topHalf * sinT });
+	const baseL = $derived({ x: footX - BASE_HALF, y: footY });
+	const baseR = $derived({ x: footX + BASE_HALF, y: footY });
+	const lerp2 = (A: { x: number; y: number }, B: { x: number; y: number }, t: number) => ({
+		x: A.x + (B.x - A.x) * t,
+		y: A.y + (B.y - A.y) * t
+	});
 
 	// Semi-random, fully deterministic: golden-ratio strides per index.
 	const GOLD = 0.6180339887;
@@ -57,11 +71,12 @@
 			const a = frac((i + 1) * GOLD);
 			const b = frac((i + 1) * GOLD * 7.13);
 			const c = frac((i + 1) * GOLD * 3.71);
-			const y = 10 + a * (span - 18);
-			const halfAt = topHalf + (BASE_HALF - topHalf) * (y / H);
+			const along = 0.08 + a * 0.86; // distance down the beam
+			const across = 0.09 + b * 0.82; // position between the side edges
+			const pos = lerp2(lerp2(headL, baseL, along), lerp2(headR, baseR, along), across);
 			return {
-				x: APEX_X + (b * 2 - 1) * halfAt * 0.82,
-				y,
+				x: pos.x,
+				y: pos.y,
 				r: 0.45 + c * 0.85,
 				dur: 4.5 + a * 5.5,
 				delay: -(b * 12),
@@ -99,32 +114,30 @@
 	<ellipse
 		cx={footX}
 		cy={footY}
-		rx={BASE_HALF * 1.15}
-		ry={BASE_HALF * 0.34}
+		rx={BASE_HALF}
+		ry={BASE_HALF * 0.32}
 		fill="url(#sl-pool-{uid})"
 		filter="url(#sl-pool-blur-{uid})"
 	/>
 
-	<!-- The frustum, leaning from the lamp head. -->
-	<g transform="rotate({tilt} {APEX_X} 0)">
-		<polygon
-			points="{APEX_X - topHalf},0 {APEX_X + topHalf},0 {APEX_X + BASE_HALF},{span} {APEX_X -
-				BASE_HALF},{span}"
-			fill="url(#sl-fall-{uid})"
-			filter="url(#sl-blur-{uid})"
+	<!-- The cone, head to pool rim — drawn in screen space so its base edge
+	     coincides exactly with the ellipse's major axis. -->
+	<polygon
+		points="{headL.x},{headL.y} {headR.x},{headR.y} {baseR.x},{baseR.y} {baseL.x},{baseL.y}"
+		fill="url(#sl-fall-{uid})"
+		filter="url(#sl-blur-{uid})"
+	/>
+	<!-- Dust motes: born, drift, gone — twice per loop, never in sync. -->
+	{#each dust as d, i (i)}
+		<circle
+			class="dust"
+			cx={d.x}
+			cy={d.y}
+			r={d.r}
+			fill="#fff"
+			style="--dur: {d.dur}s; --del: {d.delay}s; --dx: {d.dx}px; --dy: {d.dy}px; --peak: {d.peak}"
 		/>
-		<!-- Dust motes: born, drift, gone — twice per loop, never in sync. -->
-		{#each dust as d, i (i)}
-			<circle
-				class="dust"
-				cx={d.x}
-				cy={d.y}
-				r={d.r}
-				fill="#fff"
-				style="--dur: {d.dur}s; --del: {d.delay}s; --dx: {d.dx}px; --dy: {d.dy}px; --peak: {d.peak}"
-			/>
-		{/each}
-	</g>
+	{/each}
 </svg>
 
 <style>
