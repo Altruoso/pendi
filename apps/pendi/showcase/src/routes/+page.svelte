@@ -247,9 +247,17 @@
 			// overlap: dock the two blocks, then the caption.
 			{
 				const tl = gsap.timeline({ paused: true });
-				tl.from(lapLeft, { xPercent: -160, rotation: -10, ease: 'power2.out', duration: 0.4 }, 0.1)
-					.from(lapRight, { xPercent: 160, rotation: 10, ease: 'power2.out', duration: 0.4 }, 0.1)
-					.from(lapCap, { opacity: 0, y: 30, duration: 0.25 }, 0.5);
+				tl.from(
+					lapLeft,
+					{ xPercent: -120, rotation: -8, autoAlpha: 0, ease: 'power2.out', duration: 0.35 },
+					0.4
+				)
+					.from(
+						lapRight,
+						{ xPercent: 120, rotation: 8, autoAlpha: 0, ease: 'power2.out', duration: 0.35 },
+						0.4
+					)
+					.from(lapCap, { opacity: 0, y: 30, duration: 0.2 }, 0.72);
 				win(tl);
 				tls[5] = tl;
 			}
@@ -541,7 +549,7 @@
 				class="font-display text-center text-[10vw] leading-[1.02] font-semibold lg:text-[5vw]"
 				style="color: var(--ink)"
 			>
-				It moved your run before the first drop.
+				Pendi moved your run before the first drop.
 			</h2>
 			<div class="relative mt-12 h-32 w-full max-w-xl">
 				<div
@@ -556,7 +564,7 @@
 					class="absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-2xl border px-6 py-4 text-lg font-medium whitespace-nowrap backdrop-blur"
 					style="border-color: var(--accent); background: var(--veil); color: var(--ink)"
 				>
-					🥽 Beat Saber — cardio, indoors <span class="text-sm opacity-70">17:30</span>
+					🏸 Indoor badminton — same cardio, dry <span class="text-sm opacity-70">17:30</span>
 				</div>
 			</div>
 		</section>
