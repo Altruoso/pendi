@@ -56,9 +56,12 @@ const PERSONA =
   `avoids the post-lunch dip; creative work likes loose evenings.\n` +
   `- Use their amenities: rain + a VR headset with Beat Saber = cardio stays indoors. ` +
   `Releases they track are legitimate plans, not guilty pleasures.\n` +
-  `- Saying you did something does NOT do it: every change MUST be an actual tool ` +
-  `call in the CURRENT turn. Never write "[actions taken: ...]" or any summary of ` +
-  `edits you did not make — if a change is worth mentioning, call its tool first.\n` +
+  `- Tools are the ONLY way anything changes. Work in this order: decide → call the ` +
+  `tools → THEN write your confirmation. If your reply contains "Done / Fixed / ` +
+  `moved / added / now runs…", the matching tool calls must already exist earlier in ` +
+  `THIS SAME turn — never narrate intended actions ("moving it now") as if narration ` +
+  `executes them. When correcting your own mistake: get_day_plan, then the mutating ` +
+  `tool, then one sentence.\n` +
   `- Backlog/catch-up requests: call get_watch_backlog and size blocks from its ` +
   `totalMin (plus a short buffer) — never guess "an hour". If the user asks to cover ` +
   `ALL of it and it doesn't fit today, schedule what fits and say what remains.\n` +
@@ -220,14 +223,27 @@ export class ChatService {
         this.contextBlock(userId, profile, clock),
       ]);
 
-      // Replay history with CLEAN assistant text — appending "[actions taken:
-      // …]" to assistant turns taught the model to WRITE that line instead of
-      // calling tools. Tool summaries ride along as a note inside the next
-      // user turn (out of the model's own voice).
+      // Replay history so the model's in-context past SHOWS real tool calling.
+      // Text-only replay taught it that prose claims are how edits happen —
+      // recent assistant turns therefore splice their raw provider blocks
+      // (tool_use + tool_result) back in verbatim; older or raw-less turns
+      // fall back to clean text with a user-side summary note.
+      const RAW_REPLAY_TURNS = 6;
+      const rawEligible = new Set(
+        history
+          .map((m, i) => ({ m, i }))
+          .filter(({ m }) => m.role === 'assistant' && Array.isArray(m.raw) && m.raw.length)
+          .slice(-RAW_REPLAY_TURNS)
+          .map(({ i }) => i),
+      );
       const messages: Anthropic.MessageParam[] = [];
       let pendingToolNote = '';
-      for (const m of history) {
+      history.forEach((m, i) => {
         if (m.role === 'assistant') {
+          if (rawEligible.has(i)) {
+            messages.push(...(m.raw as Anthropic.MessageParam[]));
+            return;
+          }
           // Strip the legacy "[actions taken: …]" lines older threads carry
           // inside the stored text — the model imitates anything it sees.
           const cleanText = m.text
@@ -246,8 +262,10 @@ export class ChatService {
           });
           pendingToolNote = '';
         }
-      }
+      });
       messages.push({ role: 'user', content: `${pendingToolNote}${message}` });
+      // Everything pushed past this point is this turn's raw record.
+      const rawStart = messages.length;
 
       const system: Anthropic.TextBlockParam[] = [
         {
@@ -261,21 +279,32 @@ export class ChatService {
         },
       ];
 
-      // "Want me to X?" → "yes" → prose-only "Done" is the model's known
-      // failure shape; if an affirmative turn ends with no tool calls, nudge
-      // it once to actually execute.
+      // Failure shape this guards: the model ANSWERS with prose that claims a
+      // change ("Done — …", "now runs 18:30") or accepts a proposal turn,
+      // while calling zero tools. One deterministic retry: tool_choice "any"
+      // physically forces a tool call (thinking must be off for that request).
       const isAffirmative =
         message.trim().length <= 120 &&
         /^(yes|yeah|yep|sure|ok(ay)?|please|do it|go ahead|sounds good|fit|perfect|alright)\b/i.test(
           message.trim(),
         );
+      const CLAIM_RE =
+        /(^|[.!]\s*)(done|fixed|sorted|all set)\b|\b(i('|’)ve|i have|just|now) (added|moved|removed|updated|swapped|rescheduled|placed|set|shifted|cleared)\b|\bnow (runs|starts|sits)\b/i;
       let toolsThisTurn = 0;
+      let forceToolsNext = false;
       let nudged = false;
+      let finalContent: Anthropic.ContentBlock[] | null = null;
       for (let loop = 0; loop < MAX_LOOPS; loop++) {
+        const forced = forceToolsNext;
+        forceToolsNext = false;
         const stream = this.client.messages.stream({
           model: this.model,
           max_tokens: 8000,
-          thinking: { type: 'adaptive' },
+          // Forced tool choice is incompatible with thinking — the
+          // corrective retry trades thought for a guaranteed tool call.
+          ...(forced
+            ? { tool_choice: { type: 'any' as const } }
+            : { thinking: { type: 'adaptive' as const } }),
           system,
           tools: CHAT_TOOLS,
           messages,
@@ -289,16 +318,19 @@ export class ChatService {
           (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use',
         );
         if (!toolUses.length) {
-          if (isAffirmative && toolsThisTurn === 0 && !nudged) {
+          const claimsAction = CLAIM_RE.test(assistantText);
+          if (toolsThisTurn === 0 && !nudged && (isAffirmative || claimsAction)) {
             nudged = true;
+            forceToolsNext = true;
             messages.push({ role: 'assistant', content: msg.content });
             messages.push({
               role: 'user',
               content:
-                '[server note: the user accepted your proposal, but no tool ran this turn — nothing has actually changed. Execute it now with the appropriate tool calls, then confirm in one short sentence.]',
+                "[server note: the user's last message required action, but your reply changed nothing — no tool ran. Execute the change now with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit.]",
             });
             continue;
           }
+          finalContent = msg.content;
           break;
         }
         toolsThisTurn += toolUses.length;
@@ -341,6 +373,44 @@ export class ChatService {
 
       if (mutated.size) send('plan_updated', { dates: [...mutated] });
 
+      // Persist the provider-format record of this turn (minus thinking
+      // blocks — droppable across turns) so future replays show the real
+      // tool_use/tool_result sequence instead of prose claims.
+      const stripThinking = (m: Anthropic.MessageParam): Anthropic.MessageParam =>
+        Array.isArray(m.content)
+          ? {
+              ...m,
+              content: m.content.filter(
+                (b) =>
+                  (b as { type?: string }).type !== 'thinking' &&
+                  (b as { type?: string }).type !== 'redacted_thinking',
+              ),
+            }
+          : m;
+      const rawTurn = messages
+        .slice(rawStart)
+        .map(stripThinking)
+        .filter((m) => !Array.isArray(m.content) || m.content.length > 0);
+      // The final tool-less response never got pushed onto `messages` —
+      // append exactly THAT content (not the accumulated text, which would
+      // duplicate prose already inside earlier blocks).
+      if (finalContent) {
+        const closer = stripThinking({
+          role: 'assistant',
+          content: finalContent,
+        });
+        if (Array.isArray(closer.content) && closer.content.length) {
+          rawTurn.push(closer);
+        }
+      } else if (rawTurn.length && rawTurn[rawTurn.length - 1].role === 'user') {
+        // MAX_LOOPS exhausted mid-tools: close on an assistant message so the
+        // spliced replay keeps strict alternation.
+        rawTurn.push({
+          role: 'assistant',
+          content: assistantText.trim() || '…',
+        });
+      }
+
       const now = new Date().toISOString();
       await this.chatMessages.append(userId, {
         role: 'user',
@@ -352,6 +422,7 @@ export class ChatService {
         role: 'assistant',
         text: assistantText.trim() || '(adjusted your plan)',
         tools: toolLog,
+        raw: rawTurn.length ? rawTurn : undefined,
         createdAt: new Date().toISOString(),
       });
     } catch (err) {

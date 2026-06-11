@@ -709,6 +709,13 @@ export const ChatMessage = z.object({
   role: z.enum(["user", "assistant"]),
   text: z.string(),
   tools: z.array(ChatToolUse).default([]),
+  /**
+   * The raw provider message sequence this turn appended (assistant blocks
+   * incl. tool_use, tool_result user messages). Replayed verbatim for recent
+   * turns so the model's in-context history SHOWS real tool calling instead
+   * of prose claims. Server-internal — stripped from /chat/history responses.
+   */
+  raw: z.array(z.unknown()).optional(),
   createdAt: z.iso.datetime(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;

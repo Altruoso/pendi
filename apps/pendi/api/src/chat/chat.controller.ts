@@ -62,8 +62,10 @@ export class ChatController {
   }
 
   @Get('history')
-  history(@CurrentUserId() userId: string): Promise<ChatMessage[]> {
-    return this.chatMessages.history(userId, 50);
+  async history(@CurrentUserId() userId: string): Promise<ChatMessage[]> {
+    const rows = await this.chatMessages.history(userId, 50);
+    // `raw` is the provider-format replay payload — server-internal.
+    return rows.map(({ raw: _raw, ...m }) => m);
   }
 
   @Delete()
