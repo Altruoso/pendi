@@ -850,9 +850,6 @@ importers:
       '@lucide/svelte':
         specifier: ^1.17.0
         version: 1.17.0(svelte@5.56.3(@typescript-eslint/types@8.61.0))
-      '@pendi/app-core':
-        specifier: workspace:*
-        version: link:../app-core
       '@pendi/types':
         specifier: workspace:*
         version: link:../types

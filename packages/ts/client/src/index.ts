@@ -51,8 +51,9 @@ export type TokenSource = string | (() => string | undefined);
  * requests locally instead — see docs/ARCHITECTURE.md.
  */
 export interface PendiClientOptions {
-  /** Base URL of the Pendi API (hosted or self-hosted). */
-  baseUrl: string;
+  /** Base URL of the Pendi API (hosted or self-hosted), or a getter so the
+   *  host app can re-point the client at runtime (native custom servers). */
+  baseUrl: string | (() => string);
   /** Which connectivity mode this client is operating in. */
   mode?: ConnectivityMode;
   /** Bearer token (or a getter) for authenticated requests. */
@@ -63,13 +64,13 @@ export interface PendiClientOptions {
 
 /** Minimal, typed client for the Pendi API. Responses are validated with Zod. */
 export class PendiClient {
-  private readonly baseUrl: string;
+  private readonly baseUrl: string | (() => string);
   private readonly mode: ConnectivityMode;
   private readonly token?: TokenSource;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: PendiClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.baseUrl = options.baseUrl;
     this.mode = options.mode ?? "hosted";
     this.token = options.token;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
@@ -79,12 +80,17 @@ export class PendiClient {
     return typeof this.token === "function" ? this.token() : this.token;
   }
 
+  private resolveBaseUrl(): string {
+    const v = typeof this.baseUrl === "function" ? this.baseUrl() : this.baseUrl;
+    return v.replace(/\/+$/, "");
+  }
+
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const headers = new Headers(init?.headers);
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", "application/json");
-    return this.fetchImpl(`${this.baseUrl}${path}`, { ...init, headers });
+    return this.fetchImpl(`${this.resolveBaseUrl()}${path}`, { ...init, headers });
   }
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
@@ -106,7 +112,7 @@ export class PendiClient {
   /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/`, { method: "GET" });
+      const res = await this.fetchImpl(`${this.resolveBaseUrl()}/`, { method: "GET" });
       return res.ok;
     } catch {
       return false;
@@ -114,7 +120,7 @@ export class PendiClient {
   }
 
   get baseURL(): string {
-    return this.baseUrl;
+    return this.resolveBaseUrl();
   }
 
   get connectivityMode(): ConnectivityMode {
@@ -205,7 +211,7 @@ export class PendiClient {
 
   /** URL for the subscribable recurring calendar (fetch with the bearer token). */
   calendarIcsUrl(): string {
-    return `${this.baseUrl}/plans/calendar.ics`;
+    return `${this.resolveBaseUrl()}/plans/calendar.ics`;
   }
 
   // ── Suggestions & media search ───────────────────────────────────────────
@@ -486,7 +492,7 @@ export class PendiClient {
       weekday: now.toLocaleDateString("en", { weekday: "long" }),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
-    const res = await this.fetchImpl(`${this.baseUrl}/chat`, {
+    const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,
       body: JSON.stringify({ message, client }),
