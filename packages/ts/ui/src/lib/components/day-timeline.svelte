@@ -253,10 +253,59 @@
 		return { s: s0, e: s0 + dur0 };
 	}
 
+	// Touch needs intent disambiguation: the timeline fills the screen, so an
+	// immediate drag would hijack every scroll attempt. Hold still ~350ms to
+	// pick a block up; move first and the browser keeps the gesture as a
+	// scroll; a quick tap still opens the editor. Mouse/pen drag immediately.
+	const HOLD_MS = 350;
+	const HOLD_SLOP_PX = 10;
+	let pending: null | { block: PlanBlock; mode: 'move' | 'resize'; x: number; y: number } = null;
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function clearPending() {
+		clearTimeout(holdTimer);
+		pending = null;
+		window.removeEventListener('pointermove', onPendingMove);
+		window.removeEventListener('pointerup', onPendingUp);
+		window.removeEventListener('pointercancel', clearPending);
+	}
+	function onPendingMove(e: PointerEvent) {
+		if (!pending) return;
+		// Finger travelled before the hold matured → it's a scroll. Let go.
+		if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > HOLD_SLOP_PX) clearPending();
+	}
+	function onPendingUp() {
+		// Released before the hold matured → a tap. Open the editor.
+		const tapped = pending;
+		clearPending();
+		if (tapped && tapped.mode === 'move') onEdit?.(tapped.block);
+	}
+	/** While a touch-drag is live, native scrolling must stay out of it. */
+	function blockScroll(ev: TouchEvent) {
+		if (drag) ev.preventDefault();
+	}
+
 	function startDrag(e: PointerEvent, block: PlanBlock, mode: 'move' | 'resize') {
 		if (!interactive) return;
 		if (mode === 'resize' && !onResize) return;
+		if (e.pointerType === 'touch') {
+			if (pending || drag) return;
+			pending = { block, mode, x: e.clientX, y: e.clientY };
+			window.addEventListener('pointermove', onPendingMove, { passive: true });
+			window.addEventListener('pointerup', onPendingUp);
+			window.addEventListener('pointercancel', clearPending);
+			holdTimer = setTimeout(() => {
+				const armed = pending;
+				clearPending();
+				if (armed) engage(armed.y, armed.block, armed.mode, true);
+			}, HOLD_MS);
+			return;
+		}
 		e.preventDefault();
+		engage(e.clientY, block, mode, false);
+	}
+
+	function engage(clientY: number, block: PlanBlock, mode: 'move' | 'resize', touch: boolean) {
 		const s = startMinute(block.start);
 		const dur = startMinute(block.end) - s;
 		drag = {
@@ -264,12 +313,14 @@
 			mode,
 			baseStart: s,
 			baseDur: dur,
-			pointerStartY: e.clientY,
+			pointerStartY: clientY,
 			cur: mode === 'move' ? s : dur,
 			moved: false
 		};
 		window.addEventListener('pointermove', onDragMove);
 		window.addEventListener('pointerup', onDragEnd);
+		window.addEventListener('pointercancel', onDragEnd);
+		if (touch) window.addEventListener('touchmove', blockScroll, { passive: false });
 	}
 	function onDragMove(e: PointerEvent) {
 		if (!drag) return;
@@ -285,6 +336,8 @@
 	function onDragEnd() {
 		window.removeEventListener('pointermove', onDragMove);
 		window.removeEventListener('pointerup', onDragEnd);
+		window.removeEventListener('pointercancel', onDragEnd);
+		window.removeEventListener('touchmove', blockScroll);
 		const d = drag;
 		drag = null;
 		if (!d) return;
@@ -432,9 +485,9 @@
 							ENERGY_BORDER[block.energy],
 							missed && 'opacity-55',
 							block.id === currentId && 'ring-primary ring-2 ring-inset',
-							drag?.id === block.id && 'z-20 shadow-lg',
+							drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
 							interactive &&
-								'hover:ring-primary/40 cursor-grab touch-none select-none hover:ring-1 active:cursor-grabbing'
+								'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 						)}
 						style="top:{y(sp.s)}px; height:{Math.max(
 							(sp.e - sp.s) * PX_PER_MIN - 4,
