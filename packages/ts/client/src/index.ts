@@ -112,6 +112,18 @@ export class PendiClient {
     });
   }
 
+  /** POST for endpoints that answer 204 No Content — never parses a body. */
+  private async postVoid(path: string, body: unknown): Promise<void> {
+    const res = await this.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+    }
+  }
+
   /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
@@ -342,7 +354,7 @@ export class PendiClient {
     folderId: string | null,
     feedIds: string[],
   ): Promise<void> {
-    await this.post(`/feeds/subscriptions/reorder`, { folderId, feedIds });
+    await this.postVoid(`/feeds/subscriptions/reorder`, { folderId, feedIds });
   }
 
   async createFolder(name: string): Promise<ReaderFolder> {
@@ -370,7 +382,7 @@ export class PendiClient {
   }
 
   async reorderFolders(ids: string[]): Promise<void> {
-    await this.post(`/feeds/folders/reorder`, { ids });
+    await this.postVoid(`/feeds/folders/reorder`, { ids });
   }
 
   /** Newest items across the user's subscriptions, with read flags. */
@@ -388,7 +400,7 @@ export class PendiClient {
   }
 
   async markFeedItemsRead(guids: string[] | "all"): Promise<void> {
-    await this.post(`/feeds/items/read`, { guids });
+    await this.postVoid(`/feeds/items/read`, { guids });
   }
 
   /** Pull fresh items for the account's feeds right now. */
