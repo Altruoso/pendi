@@ -26,7 +26,13 @@ const AUTH_DB = Symbol('AUTH_DB');
           username: config.get<string>('SURREALDB_USER') ?? 'root',
           password: config.get<string>('SURREALDB_PASS') ?? 'root',
         });
-        await defineSchema(db);
+        await defineSchema(db, [
+          'user',
+          'session',
+          'account',
+          'verification',
+          'deviceCode',
+        ]);
         new Logger('AuthModule').log('Better Auth connected to SurrealDB.');
         return db;
       },

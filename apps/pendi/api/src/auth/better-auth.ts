@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { bearer } from 'better-auth/plugins';
+import { bearer, deviceAuthorization } from 'better-auth/plugins';
 import { surrealAdapter } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
@@ -58,7 +58,7 @@ function emailHtml(
   </div>`;
 }
 
-/** Build the Better Auth instance (email/password + verification + reset + bearer). */
+/** Build the Better Auth instance (email/password + verification + reset + bearer + device link). */
 export function createAuth(deps: AuthDeps) {
   return betterAuth({
     database: surrealAdapter(deps.db),
@@ -114,7 +114,12 @@ export function createAuth(deps: AuthDeps) {
         });
       },
     },
-    plugins: [bearer()],
+    plugins: [
+      bearer(),
+      // QR device-link: a logged-in phone approves a code shown on the
+      // desktop; /device/token then mints a real session for the desktop.
+      deviceAuthorization({ expiresIn: '10m', interval: '5s' }),
+    ],
   });
 }
 

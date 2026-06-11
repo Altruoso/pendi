@@ -52,6 +52,10 @@ const INDEXES: Record<string, string[]> = {
   verification: [
     "DEFINE INDEX IF NOT EXISTS verification_identifier ON verification FIELDS identifier",
   ],
+  deviceCode: [
+    "DEFINE INDEX IF NOT EXISTS device_code_device ON deviceCode FIELDS deviceCode UNIQUE",
+    "DEFINE INDEX IF NOT EXISTS device_code_user ON deviceCode FIELDS userCode UNIQUE",
+  ],
 };
 
 /**
