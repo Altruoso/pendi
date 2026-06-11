@@ -149,22 +149,22 @@
 		     LAND: left under the CTA caption, right just under the day card
 		     (calc(50%±…) anchors to the centered max-w-6xl container). -->
 		<Spotlight
-			class="pointer-events-none absolute top-0 left-[30%] max-w-[88vw] -translate-x-1/2 lg:top-8 lg:left-[calc(50%-326px)]"
+			class="pointer-events-none absolute top-0 left-[30%] max-w-[88vw] -translate-x-1/2 lg:-top-6 lg:left-[calc(50%-280px)]"
 			width={400}
 			height={600}
 			tilt={-14}
 			particles={14}
-			intensity={0.4}
+			intensity={0.48}
 			hardness={0.15}
 		/>
 		<Spotlight
-			class="pointer-events-none absolute hidden -translate-x-1/2 lg:left-[calc(50%+352px)] lg:top-[60px] lg:block"
+			class="pointer-events-none absolute hidden -translate-x-1/2 lg:left-[calc(50%+320px)] lg:top-5 lg:block"
 			width={560}
-			height={780}
+			height={660}
 			tilt={12}
 			particles={9}
-			color="oklch(0.72 0.09 300)"
-			intensity={0.3}
+			color="oklch(0.76 0.11 310)"
+			intensity={0.5}
 			hardness={0.25}
 		/>
 
@@ -398,9 +398,9 @@
 	<section class="relative overflow-hidden">
 		<!-- One beam: box bottom-center under the button, head above the headline. -->
 		<Spotlight
-			class="pointer-events-none absolute top-[45px] left-1/2 max-w-[88vw] -translate-x-1/2"
+			class="pointer-events-none absolute top-2 left-1/2 max-w-[88vw] -translate-x-1/2"
 			width={360}
-			height={430}
+			height={400}
 			tilt={4}
 			particles={10}
 			intensity={0.45}
