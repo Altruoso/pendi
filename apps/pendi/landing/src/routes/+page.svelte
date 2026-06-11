@@ -144,17 +144,20 @@
 <main>
 	<!-- ── Hero ──────────────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<!-- Stage lighting: the headline and the day card each get a beam. -->
+		<!-- Stage lighting. Both beams hang from the upper area and aim at the
+		     content: the left pool settles under the CTA caption, the right
+		     pool just under the day card. Offsets are tuned to the lg grid
+		     (calc(50%±…) anchors to the centered max-w-6xl container). -->
 		<Spotlight
-			class="pointer-events-none absolute -top-16 left-[2%] w-[460px] max-w-[80vw]"
-			tilt={12}
+			class="pointer-events-none absolute -top-6 left-[-70px] w-[380px] max-w-[85vw] lg:top-12 lg:left-[calc(50%-711px)] lg:w-[480px]"
+			tilt={-16}
 			particles={14}
 			intensity={0.4}
 			hardness={0.15}
 		/>
 		<Spotlight
-			class="pointer-events-none absolute -top-24 right-[4%] hidden w-[400px] lg:block"
-			tilt={-9}
+			class="pointer-events-none absolute hidden lg:left-[calc(50%+230px)] lg:top-[145px] lg:block lg:w-[520px]"
+			tilt={14}
 			particles={9}
 			color="oklch(0.72 0.09 300)"
 			intensity={0.26}
