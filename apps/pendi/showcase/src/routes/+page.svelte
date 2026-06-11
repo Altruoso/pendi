@@ -464,25 +464,29 @@
 <div bind:this={cursorHalo} class="cursor-halo" aria-hidden="true"></div>
 
 <!-- Fixed chrome -->
-<header class="fixed inset-x-0 top-0 z-50 flex items-center justify-between px-5 py-4 sm:px-10">
-	<a href="/" class="font-display text-xl font-semibold" style="color: var(--ink)">Pendi</a>
-	<div class="flex items-center gap-4">
-		<span
-			bind:this={clockEl}
-			class="clock font-display inline-block w-[3.6em] text-center text-xl font-medium sm:text-2xl"
-			style="color: var(--ink)"
-		>
-			05:30
-		</span>
-		<a
-			bind:this={headerCta}
-			href={APP_URL}
-			class="rounded-full px-4 py-2 text-sm font-medium backdrop-blur"
-			style="background: var(--veil); color: var(--ink)"
-		>
-			Open the app
-		</a>
-	</div>
+<!-- 1fr | auto | 1fr: the clock's digit widths can breathe all they want —
+     the logo stays pinned left and the button pinned right regardless. -->
+<header
+	class="fixed inset-x-0 top-0 z-50 grid grid-cols-[1fr_auto_1fr] items-center px-5 py-4 sm:px-10"
+>
+	<a href="/" class="justify-self-start font-display text-xl font-semibold" style="color: var(--ink)">
+		Pendi
+	</a>
+	<span
+		bind:this={clockEl}
+		class="clock font-display justify-self-center text-center text-xl font-medium sm:text-2xl"
+		style="color: var(--ink)"
+	>
+		05:30
+	</span>
+	<a
+		bind:this={headerCta}
+		href={APP_URL}
+		class="justify-self-end rounded-full px-4 py-2 text-sm font-medium backdrop-blur"
+		style="background: var(--veil); color: var(--ink)"
+	>
+		Open the app
+	</a>
 </header>
 
 <!-- Desktop timeline ruler: the whole day, the energy line, and where you are in it. -->
