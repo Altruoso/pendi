@@ -1,0 +1,77 @@
+import type { ConnectivityMode } from '@pendi/types';
+import type { PendiApi } from './api.js';
+
+/**
+ * The platform seam. Everything that differs between the web shell and the
+ * native (Tauri) shell lives behind this one interface:
+ *  - web: apiUrl = build-time PUBLIC_API_URL; token in localStorage; fetch =
+ *    window.fetch; api = remote PendiClient.
+ *  - native: apiUrl = the runtime-configurable connection store; token in the
+ *    Tauri store; fetch = tauri-plugin-http; api = remote client OR the
+ *    embedded-database adapter for local profiles.
+ */
+export interface AppRuntime {
+	apiUrl(): string;
+	mode(): ConnectivityMode;
+	token: {
+		get(): string | undefined;
+		set(v: string): void;
+		clear(): void;
+	};
+	fetchImpl(): typeof fetch;
+	/** Called when a stored session turns out to be invalid. */
+	onAuthInvalid?(): void;
+	/**
+	 * Centralized api factory — THE single communications layer. Defaults to
+	 * the remote PendiClient over apiUrl/token/fetch above; the native shell
+	 * returns its embedded-store adapter for local profiles. Call resetApi()
+	 * after changing what this returns.
+	 */
+	createApi?(): PendiApi;
+}
+
+const TOKEN_KEY = 'pendi_token';
+let memToken: string | undefined =
+	typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) ?? undefined) : undefined;
+
+/** Default token store: localStorage (works in browsers and Tauri webviews). */
+const localStorageToken: AppRuntime['token'] = {
+	get: () => memToken,
+	set: (v) => {
+		memToken = v;
+		if (typeof localStorage !== 'undefined') localStorage.setItem(TOKEN_KEY, v);
+	},
+	clear: () => {
+		memToken = undefined;
+		if (typeof localStorage !== 'undefined') localStorage.removeItem(TOKEN_KEY);
+	}
+};
+
+let current: AppRuntime = {
+	apiUrl(): string {
+		throw new Error('@pendi/app-core: initRuntime() must run before any API call');
+	},
+	mode: () => 'hosted',
+	token: localStorageToken,
+	fetchImpl: () => globalThis.fetch.bind(globalThis)
+};
+
+/** Configure the runtime — call from the app shell's root layout, at module
+ *  scope or before any page mounts. Partial: unset fields keep defaults. */
+export function initRuntime(rt: Partial<AppRuntime> & Pick<AppRuntime, 'apiUrl'>): void {
+	current = { ...current, ...rt };
+}
+
+/** Late-binding facade — modules hold this, never the config object itself. */
+export const runtime = {
+	apiUrl: () => current.apiUrl(),
+	mode: () => current.mode(),
+	token: {
+		get: () => current.token.get(),
+		set: (v: string) => current.token.set(v),
+		clear: () => current.token.clear()
+	},
+	fetchImpl: () => current.fetchImpl(),
+	authInvalid: () => current.onAuthInvalid?.(),
+	createApi: (): PendiApi | undefined => current.createApi?.()
+};

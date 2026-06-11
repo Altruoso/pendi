@@ -1,0 +1,71 @@
+<script lang="ts">
+	import { ResetPasswordForm } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import * as Form from '@pendi/ui/form';
+	import { Input } from '@pendi/ui/input';
+	import { Button } from '@pendi/ui/button';
+	import { auth } from '$lib/auth.svelte.js';
+
+	// Better Auth redirects the email link here as /reset?token=… (or ?error=… if
+	// the link is invalid/expired).
+	const token = $derived(page.url.searchParams.get('token') ?? '');
+	const linkError = $derived(page.url.searchParams.get('error'));
+
+	let error = $state('');
+
+	const form = superForm(defaults(zod4(ResetPasswordForm)), {
+		SPA: true,
+		validators: zod4Client(ResetPasswordForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			error = '';
+			try {
+				await auth.resetPassword(f.data.password, token);
+				await goto('/login');
+			} catch {
+				error = 'That reset link is invalid or has expired. Request a new one.';
+			}
+		}
+	});
+	const { form: formData, enhance, submitting } = form;
+</script>
+
+<main class="mx-auto max-w-sm px-5 py-16">
+	<header class="mb-8 space-y-1">
+		<h1 class="font-display text-3xl font-semibold tracking-tight">Set a new password.</h1>
+		<p class="text-muted-foreground">Choose something you'll remember.</p>
+	</header>
+
+	{#if linkError || !token}
+		<div class="rounded-xl border border-dashed p-6 text-center">
+			<p class="font-medium">This reset link isn't valid.</p>
+			<p class="mt-1 text-sm text-muted-foreground">
+				It may have expired or already been used. Request a fresh one.
+			</p>
+			<Button class="mt-4" href="/forgot-password">Request a new link</Button>
+		</div>
+	{:else}
+		<form method="POST" use:enhance class="space-y-4">
+			<Form.Field {form} name="password">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>New password</Form.Label>
+						<Input {...props} type="password" bind:value={$formData.password} />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			{#if error}
+				<p class="text-sm text-destructive">{error}</p>
+			{/if}
+
+			<Form.Button disabled={$submitting} class="w-full">
+				{$submitting ? 'Saving…' : 'Save new password'}
+			</Form.Button>
+		</form>
+	{/if}
+</main>

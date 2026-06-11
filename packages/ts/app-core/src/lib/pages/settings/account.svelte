@@ -1,0 +1,26 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { Button } from '@pendi/ui/button';
+	import { LogOut } from '@lucide/svelte';
+	import { auth } from '$lib/auth.svelte.js';
+	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
+
+	async function logout() {
+		await auth.logout();
+		void goto('/');
+	}
+</script>
+
+<h1 class="mb-6 font-display text-2xl font-semibold tracking-tight">Account</h1>
+
+<div class="flex items-center justify-between rounded-xl border p-4">
+	<div class="min-w-0">
+		<p class="font-medium">Signed in</p>
+		<p class="truncate text-sm text-muted-foreground">{auth.user?.email}</p>
+	</div>
+	<Button variant="outline" size="sm" onclick={logout}>
+		<LogOut class="size-4" /> Log out
+	</Button>
+</div>
+
+<DeleteAccount />

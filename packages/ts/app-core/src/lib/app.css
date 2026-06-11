@@ -1,0 +1,4 @@
+/* Tailwind utility delivery for @pendi/app-core consumers: apps import this
+   (via '@pendi/app-core/styles') so their Tailwind build scans the packaged
+   components for class names — the same mechanism as @pendi/ui/styles. */
+@source "../dist";

@@ -1,22 +1,17 @@
-// Shared cross-client logic for Pendi.
-// Re-export entry points here as the package grows (stores, planning helpers, etc.).
-
-import { PendiClient, type PendiClientOptions } from '@pendi/client';
-import type { ConnectivityMode } from '@pendi/types';
-
-export { PendiClient, type PendiClientOptions, type ConnectivityMode };
-
-/** Default base URL for the company-hosted API. */
-export const DEFAULT_API_URL = 'https://api.pendi.app';
-
-/**
- * Construct a client for the active connectivity mode. Host apps (web/native)
- * call this with the user's chosen mode and endpoint.
- */
-export function createClient(
-	mode: ConnectivityMode,
-	baseUrl: string = DEFAULT_API_URL,
-	token?: string
-): PendiClient {
-	return new PendiClient({ mode, baseUrl, token });
-}
+// The shared Pendi application: stores, the centralized api layer, and (via
+// subpath exports) every page and component both shells render.
+export { initRuntime, runtime, type AppRuntime } from './runtime.js';
+export { api, createRemoteApi, resetApi, serverOnly, ServerRequiredError, type PendiApi } from './api.js';
+export { auth, type SignupInput, type LoginInput } from './auth.svelte';
+export { getAuthClient } from './auth-client.js';
+export { getToken, setToken, clearToken } from './token.js';
+export * from './prefs.svelte';
+export { loadProfile, saveProfile } from './profile.js';
+export * from './events.js';
+export { uploadAvatar, fetchAvatarUrl, deleteAvatar } from './avatar.js';
+export { bionicText, applyBionic } from './bionic.js';
+export { planSignal, bumpPlanSignal } from './plan-signal.svelte';
+export { reader, type ReaderFolder, type ReaderSub } from './reader-store.svelte';
+export { useSyncedTab } from './use-synced-tab.svelte';
+export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
+export * from './components/settings/labels.js';

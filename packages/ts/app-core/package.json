@@ -1,7 +1,7 @@
 {
 	"name": "@pendi/app-core",
 	"version": "0.0.1",
-	"description": "Shared cross-client logic for Pendi (stores, connectivity, planning helpers).",
+	"description": "The shared Pendi application \u2014 pages, components, stores, and the centralized api layer consumed by the web and native shells. See docs/ARCHITECTURE.md.",
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build && npm run prepack",
@@ -29,15 +29,43 @@
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
-			"svelte": "./dist/index.js"
+			"svelte": "./dist/index.js",
+			"default": "./dist/index.js"
+		},
+		"./styles": {
+			"default": "./dist/app.css"
+		},
+		"./pages/*": {
+			"types": "./dist/pages/*.svelte.d.ts",
+			"svelte": "./dist/pages/*.svelte",
+			"default": "./dist/pages/*.svelte"
+		},
+		"./components/*": {
+			"types": "./dist/components/*.svelte.d.ts",
+			"svelte": "./dist/components/*.svelte",
+			"default": "./dist/components/*.svelte"
 		}
 	},
 	"peerDependencies": {
-		"svelte": "^5.0.0"
+		"svelte": "^5.0.0",
+		"@sveltejs/kit": "^2.0.0"
 	},
 	"dependencies": {
+		"@internationalized/date": "^3.12.0",
+		"@lucide/svelte": "^1.17.0",
 		"@pendi/client": "workspace:*",
-		"@pendi/types": "workspace:*"
+		"@pendi/engine": "workspace:*",
+		"@pendi/presets": "workspace:*",
+		"@pendi/types": "workspace:*",
+		"@pendi/ui": "workspace:*",
+		"better-auth": "^1.6.15",
+		"clsx": "^2.1.1",
+		"dompurify": "^3.4.9",
+		"marked": "^18.0.5",
+		"svelte-sonner": "^1.1.0",
+		"sveltekit-superforms": "catalog:",
+		"tailwind-merge": "^3.3.1",
+		"zod": "catalog:"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
