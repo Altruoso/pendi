@@ -1,0 +1,5 @@
+# Xcode/CocoaPods build products — the project itself IS committed.
+build/
+DerivedData/
+Pods/
+xcuserdata/
