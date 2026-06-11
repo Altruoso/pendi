@@ -43,7 +43,7 @@
     "prettier": "catalog:",
     "surrealdb": "^2.0.3",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.2",
+    "typescript": "^6.0.2",
     "typescript-eslint": "catalog:",
     "vitest": "^4.0.18"
   }

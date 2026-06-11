@@ -1,7 +1,7 @@
 {
 	"name": "@pendi/data",
 	"version": "0.0.1",
-	"description": "Pendi's SurrealDB data layer — framework-agnostic repositories shared by the hosted API (remote SurrealDB) and the native app (embedded @surrealdb/wasm). See docs/ARCHITECTURE.md.",
+	"description": "Pendi's SurrealDB data layer \u2014 framework-agnostic repositories shared by the hosted API (remote SurrealDB) and the native app (embedded @surrealdb/wasm). See docs/ARCHITECTURE.md.",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -43,7 +43,7 @@
 		"prettier": "catalog:",
 		"surrealdb": "^2.0.3",
 		"tsup": "^8.5.1",
-		"typescript": "^5.9.2",
+		"typescript": "^6.0.2",
 		"typescript-eslint": "catalog:"
 	}
 }
