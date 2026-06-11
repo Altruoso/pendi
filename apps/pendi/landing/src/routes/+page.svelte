@@ -1,5 +1,6 @@
 <script lang="ts">
 	import HeroCard from '$lib/HeroCard.svelte';
+	import Spotlight from '$lib/Spotlight.svelte';
 	import { reveal } from '$lib/reveal';
 
 	// Where the real app lives — swap when the domain is wired up.
@@ -143,17 +144,22 @@
 <main>
 	<!-- ── Hero ──────────────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<!-- Dawn glow — pure CSS, drifting gently. -->
-		<div
-			class="drift pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[720px] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
-			style="background: radial-gradient(closest-side, oklch(0.78 0.12 60 / 0.5), transparent 70%)"
-			aria-hidden="true"
-		></div>
-		<div
-			class="drift-slow pointer-events-none absolute top-32 -right-32 h-[360px] w-[360px] rounded-full opacity-40 blur-3xl"
-			style="background: radial-gradient(closest-side, oklch(0.7 0.1 300 / 0.35), transparent 70%)"
-			aria-hidden="true"
-		></div>
+		<!-- Stage lighting: the headline and the day card each get a beam. -->
+		<Spotlight
+			class="pointer-events-none absolute -top-16 left-[2%] w-[460px] max-w-[80vw]"
+			tilt={12}
+			particles={14}
+			intensity={0.42}
+			hardness={0.35}
+		/>
+		<Spotlight
+			class="pointer-events-none absolute -top-24 right-[4%] hidden w-[400px] lg:block"
+			tilt={-9}
+			particles={9}
+			color="oklch(0.72 0.09 300)"
+			intensity={0.3}
+			hardness={0.5}
+		/>
 
 		<div
 			class="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pt-14 pb-20 sm:px-8 sm:pt-20 lg:grid-cols-2 lg:gap-8"
@@ -383,11 +389,15 @@
 
 	<!-- ── Closing CTA ───────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
-		<div
-			class="drift pointer-events-none absolute -bottom-48 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full opacity-50 blur-3xl"
-			style="background: radial-gradient(closest-side, oklch(0.78 0.12 60 / 0.45), transparent 70%)"
-			aria-hidden="true"
-		></div>
+		<!-- One beam, dead center: the button stands in its pool. -->
+		<Spotlight
+			class="pointer-events-none absolute top-0 left-1/2 w-[420px] max-w-[88vw] -translate-x-1/2"
+			tilt={5}
+			particles={12}
+			intensity={0.5}
+			hardness={0.4}
+			reach={0.95}
+		/>
 		<div class="relative mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
 			<h2
 				use:reveal
