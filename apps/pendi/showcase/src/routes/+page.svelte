@@ -485,7 +485,7 @@
 				Every day has a shape.
 			</h1>
 			<p class="mt-8 max-w-md text-center text-lg" style="color: var(--ink-soft)">
-				Scroll through one. Pendi is the planner that knows yours.
+				Scroll through one. Pendi helps you shape yours — and adjusts when life does.
 			</p>
 			<div class="mt-14 flex flex-col items-center gap-2" style="color: var(--ink-soft)" aria-hidden="true">
 				<span class="text-xs tracking-widest uppercase">scroll</span>
