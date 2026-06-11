@@ -1,0 +1,182 @@
+/* Pendi landing — the app's dawn/dusk language, self-contained (no workspace
+   deps, so Vercel can build this directory alone). Body text rides the system
+   stack for zero font cost; Fraunces (variable) carries the display voice. */
+@import 'tailwindcss';
+@import '@fontsource-variable/fraunces/index.css';
+
+:root {
+	--font-display: 'Fraunces Variable', Georgia, 'Times New Roman', serif;
+	--font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+
+	/* Dawn (light) */
+	--background: oklch(0.965 0.012 75);
+	--foreground: oklch(0.3 0.02 60);
+	--card: oklch(0.985 0.009 75);
+	--muted: oklch(0.93 0.014 72);
+	--muted-foreground: oklch(0.48 0.022 64);
+	--border: oklch(0.88 0.018 72);
+	--primary: oklch(0.68 0.16 55);
+	--primary-soft: oklch(0.68 0.16 55 / 0.12);
+	--primary-foreground: oklch(0.99 0.012 75);
+
+	--kind-work: oklch(0.62 0.11 235);
+	--kind-rest: oklch(0.64 0.08 300);
+	--kind-movement: oklch(0.66 0.12 150);
+	--kind-meal: oklch(0.7 0.12 55);
+	--kind-personal: oklch(0.66 0.09 110);
+	--wx-rain: oklch(0.62 0.11 235);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		/* Dusk */
+		--background: oklch(0.24 0.012 70);
+		--foreground: oklch(0.9 0.013 80);
+		--card: oklch(0.275 0.012 70);
+		--muted: oklch(0.31 0.012 70);
+		--muted-foreground: oklch(0.72 0.015 75);
+		--border: oklch(0.36 0.013 70);
+		--primary: oklch(0.76 0.15 60);
+		--primary-soft: oklch(0.76 0.15 60 / 0.16);
+		--primary-foreground: oklch(0.26 0.04 60);
+	}
+}
+
+@theme inline {
+	--font-display: var(--font-display);
+	--font-sans: var(--font-sans);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-border: var(--border);
+	--color-primary: var(--primary);
+	--color-primary-soft: var(--primary-soft);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-kind-work: var(--kind-work);
+	--color-kind-rest: var(--kind-rest);
+	--color-kind-movement: var(--kind-movement);
+	--color-kind-meal: var(--kind-meal);
+	--color-kind-personal: var(--kind-personal);
+	--color-wx-rain: var(--wx-rain);
+}
+
+html {
+	background-color: var(--background);
+	scroll-behavior: smooth;
+}
+body {
+	background-color: var(--background);
+	color: var(--foreground);
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+}
+
+/* ── Entrance choreography (CSS only; JS just flips a class) ── */
+.reveal {
+	opacity: 0;
+	transform: translateY(18px);
+	transition:
+		opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+		transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+	transition-delay: var(--reveal-delay, 0ms);
+}
+.reveal.is-in {
+	opacity: 1;
+	transform: none;
+}
+
+/* Hero timeline blocks build themselves in. */
+@keyframes block-in {
+	from {
+		opacity: 0;
+		transform: translateX(14px) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.block-in {
+	opacity: 0;
+	animation: block-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	animation-delay: var(--d, 0ms);
+}
+
+/* The energy curve draws itself once. */
+@keyframes draw {
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+.draw-path {
+	stroke-dasharray: 1200;
+	stroke-dashoffset: 1200;
+	animation: draw 2.4s cubic-bezier(0.45, 0, 0.2, 1) 0.3s forwards;
+}
+
+/* Soft ambient drift for the dawn glow. */
+@keyframes drift {
+	0%,
+	100% {
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+	50% {
+		transform: translate3d(0, -18px, 0) scale(1.04);
+	}
+}
+.drift {
+	animation: drift 11s ease-in-out infinite;
+}
+.drift-slow {
+	animation: drift 16s ease-in-out infinite reverse;
+}
+
+/* Chat demo: phrases rotate via keyframes. */
+@keyframes phrase {
+	0%,
+	100% {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	6%,
+	27% {
+		opacity: 1;
+		transform: none;
+	}
+	33% {
+		opacity: 0;
+		transform: translateY(-8px);
+	}
+}
+.phrase {
+	animation: phrase 12s ease-in-out infinite;
+	animation-delay: var(--p, 0s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html {
+		scroll-behavior: auto;
+	}
+	.reveal,
+	.block-in {
+		opacity: 1;
+		transform: none;
+		animation: none;
+		transition: none;
+	}
+	.draw-path {
+		stroke-dashoffset: 0;
+		animation: none;
+	}
+	.drift,
+	.drift-slow,
+	.phrase {
+		animation: none;
+	}
+	.phrase {
+		opacity: 1;
+		position: static;
+	}
+}

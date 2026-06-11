@@ -1,0 +1,282 @@
+<script lang="ts">
+	import HeroCard from '$lib/HeroCard.svelte';
+	import { reveal } from '$lib/reveal';
+
+	// Where the real app lives — swap when the domain is wired up.
+	const APP_URL = 'https://app.pendi.app';
+
+	const features = [
+		{
+			icon: '〜',
+			title: 'Planned around your energy',
+			body: 'A two-process circadian model — grounded in a dozen research papers — places deep work where your mind peaks and rest where it dips. Not 9-to-5 templates. Your rhythm.'
+		},
+		{
+			icon: '💬',
+			title: 'Say it like you’d tell a friend',
+			body: '“My class runs till 11 tonight.” Pendi reads the day, moves what must move, keeps your wind-down, and shows its work — every change is a real action you can see.'
+		},
+		{
+			icon: '🌦',
+			title: 'Weather on the timeline',
+			body: 'Drizzle bands, gusty mornings, a thunderstorm at 19:00 — drawn right on your day, cross-checked against multiple forecast models. Rainy run? It quietly suggests Beat Saber instead.'
+		},
+		{
+			icon: '📺',
+			title: 'Your shows, scheduled',
+			body: 'Track anime, TV, manga, games. Episodes land on your timeline the day they drop, your backlog is sized in real minutes — and yes, you can watch while you eat.'
+		},
+		{
+			icon: '🗞',
+			title: 'A calm reader, built in',
+			body: 'RSS with folders and previews — your feeds stay on your device, the server just fetches. News without five other apps or anyone else’s algorithm.'
+		},
+		{
+			icon: '🫶',
+			title: 'Gentle by design',
+			body: 'No streaks. No guilt. Skipped cardio is a note, not a failure. High-contrast theme, OpenDyslexic, bionic reading — a good day should be readable by everyone.'
+		}
+	];
+
+	const steps = [
+		{
+			n: '01',
+			title: 'Tell it about you',
+			body: 'Wake and sleep, commitments, goals, the gear you own, the meals you actually eat — and the ones you skip.'
+		},
+		{
+			n: '02',
+			title: 'Get a day that fits',
+			body: 'A full timeline, placed by energy and evidence: breakfast after waking, demanding work clear of the post-lunch dip, creativity in loose evenings.'
+		},
+		{
+			n: '03',
+			title: 'Life happens. It adjusts.',
+			body: 'Drag a block, ask in chat, mark how it really went. Today reconciles with reality instead of pretending the plan survived.'
+		}
+	];
+
+	const phrases = [
+		'My class runs till 11 tonight…',
+		'It’s pouring — what about my run?',
+		'I’ll watch the episode while eating dinner',
+		'Cover my whole Dr. STONE backlog today'
+	];
+</script>
+
+<svelte:head>
+	<title>Pendi — a day actually worth living</title>
+	<meta
+		name="description"
+		content="Pendi is an AI day-planning companion that learns your energy, rhythms and life — and shapes days that fit how you actually feel. Weather-aware, show-tracking, research-grounded, gentle by design."
+	/>
+	<link rel="canonical" href="https://pendi.app" />
+	<meta property="og:title" content="Pendi — a day actually worth living" />
+	<meta
+		property="og:description"
+		content="An AI day-planning companion that learns your energy, rhythms and life."
+	/>
+	<meta property="og:type" content="website" />
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</svelte:head>
+
+<!-- ── Nav ─────────────────────────────────────────────────────────────── -->
+<header class="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
+	<a href="/" class="font-display text-2xl font-semibold tracking-tight">Pendi</a>
+	<nav class="flex items-center gap-2 sm:gap-5" aria-label="Primary">
+		<a
+			href="#features"
+			class="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:block"
+		>
+			What it does
+		</a>
+		<a
+			href="#how"
+			class="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:block"
+		>
+			How it works
+		</a>
+		<a
+			href={APP_URL}
+			class="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-transform hover:scale-[1.03] active:scale-[0.98]"
+		>
+			Open the app
+		</a>
+	</nav>
+</header>
+
+<main>
+	<!-- ── Hero ──────────────────────────────────────────────────────────── -->
+	<section class="relative overflow-hidden">
+		<!-- Dawn glow — pure CSS, drifting gently. -->
+		<div
+			class="drift pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[720px] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
+			style="background: radial-gradient(closest-side, oklch(0.78 0.12 60 / 0.5), transparent 70%)"
+			aria-hidden="true"
+		></div>
+		<div
+			class="drift-slow pointer-events-none absolute top-32 -right-32 h-[360px] w-[360px] rounded-full opacity-40 blur-3xl"
+			style="background: radial-gradient(closest-side, oklch(0.7 0.1 300 / 0.35), transparent 70%)"
+			aria-hidden="true"
+		></div>
+
+		<div
+			class="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pt-14 pb-20 sm:px-8 sm:pt-20 lg:grid-cols-2 lg:gap-8"
+		>
+			<div>
+				<p
+					use:reveal
+					class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground"
+				>
+					<span class="inline-block size-1.5 rounded-full bg-primary"></span>
+					Your energy has a shape. Your day should too.
+				</p>
+				<h1
+					use:reveal={60}
+					class="font-display text-[2.6rem] leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl"
+				>
+					A day actually <span class="text-primary">worth living</span>.
+				</h1>
+				<p use:reveal={140} class="mt-5 max-w-md text-lg leading-relaxed text-muted-foreground">
+					Pendi learns your energy, your rhythms, your life — then shapes days that fit how you
+					actually feel. Not a to-do list with guilt. A companion.
+				</p>
+				<div use:reveal={220} class="mt-8 flex flex-wrap items-center gap-3">
+					<a
+						href={APP_URL}
+						class="rounded-full bg-primary px-6 py-3 font-medium text-primary-foreground shadow-[0_12px_32px_-12px_var(--primary)] transition-transform hover:scale-[1.03] active:scale-[0.98]"
+					>
+						Start your day
+					</a>
+					<a
+						href="#how"
+						class="rounded-full border border-border bg-card px-6 py-3 font-medium transition-colors hover:bg-muted"
+					>
+						See how it thinks
+					</a>
+				</div>
+				<p use:reveal={300} class="mt-6 text-xs text-muted-foreground">
+					Free & self-hostable · your feeds stay on your device · no streaks, ever
+				</p>
+			</div>
+
+			<div use:reveal={200} class="flex justify-center lg:justify-end">
+				<HeroCard />
+			</div>
+		</div>
+	</section>
+
+	<!-- ── Chat strip ────────────────────────────────────────────────────── -->
+	<section class="border-y border-border bg-card/60">
+		<div
+			class="mx-auto flex max-w-6xl flex-col items-center gap-3 px-5 py-10 text-center sm:px-8"
+		>
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				Life happened? Say it.
+			</p>
+			<div class="relative h-8 w-full max-w-xl" aria-hidden="true">
+				{#each phrases as p, i (p)}
+					<p
+						class="phrase absolute inset-0 font-display text-xl font-medium text-balance opacity-0 sm:text-2xl"
+						style="--p: {i * 3}s"
+					>
+						“{p}”
+					</p>
+				{/each}
+			</div>
+			<p class="max-w-md text-sm text-muted-foreground">
+				The chat reads your real day, makes the actual edits, and shows every action it took —
+				never just words.
+			</p>
+		</div>
+	</section>
+
+	<!-- ── Features ──────────────────────────────────────────────────────── -->
+	<section id="features" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20 sm:px-8">
+		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+			Holistic, not hustle.
+		</h2>
+		<p use:reveal={80} class="mt-3 max-w-lg text-muted-foreground">
+			Eight hours for sleep, eight for commitments, eight for you — and a planner that treats all
+			three as equally legitimate.
+		</p>
+		<div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			{#each features as f, i (f.title)}
+				<article
+					use:reveal={(i % 3) * 90}
+					class="group rounded-2xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)]"
+				>
+					<div
+						class="mb-4 flex size-10 items-center justify-center rounded-xl bg-primary-soft text-lg"
+						aria-hidden="true"
+					>
+						{f.icon}
+					</div>
+					<h3 class="font-display text-lg font-semibold">{f.title}</h3>
+					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">{f.body}</p>
+				</article>
+			{/each}
+		</div>
+	</section>
+
+	<!-- ── How it works ──────────────────────────────────────────────────── -->
+	<section id="how" class="border-t border-border bg-card/60">
+		<div class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20 sm:px-8">
+			<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+				Three steps, then it’s yours.
+			</h2>
+			<div class="mt-10 grid gap-8 md:grid-cols-3">
+				{#each steps as s, i (s.n)}
+					<div use:reveal={i * 110} class="relative">
+						<span class="font-display text-5xl font-semibold text-primary/25">{s.n}</span>
+						<h3 class="mt-2 font-display text-xl font-semibold">{s.title}</h3>
+						<p class="mt-2 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
+					</div>
+				{/each}
+			</div>
+			<p use:reveal={200} class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground">
+				<span class="font-medium text-foreground">Grounded, not vibes:</span> placement rules cite
+				sleep-inertia, meal-timing, post-lunch-dip and creativity research — wind-down survives a
+				late class, vigorous exercise ends ≥90 minutes before sleep, demanding work avoids the
+				afternoon trough.
+			</p>
+		</div>
+	</section>
+
+	<!-- ── Closing CTA ───────────────────────────────────────────────────── -->
+	<section class="relative overflow-hidden">
+		<div
+			class="drift pointer-events-none absolute -bottom-48 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full opacity-50 blur-3xl"
+			style="background: radial-gradient(closest-side, oklch(0.78 0.12 60 / 0.45), transparent 70%)"
+			aria-hidden="true"
+		></div>
+		<div class="relative mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
+			<h2
+				use:reveal
+				class="font-display mx-auto max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-5xl"
+			>
+				Tomorrow morning could feel different.
+			</h2>
+			<p use:reveal={100} class="mx-auto mt-4 max-w-md text-muted-foreground">
+				Set your rhythm once. Let the days start fitting.
+			</p>
+			<div use:reveal={180} class="mt-8">
+				<a
+					href={APP_URL}
+					class="inline-block rounded-full bg-primary px-8 py-4 font-medium text-primary-foreground shadow-[0_16px_40px_-12px_var(--primary)] transition-transform hover:scale-[1.04] active:scale-[0.98]"
+				>
+					Open Pendi
+				</a>
+			</div>
+		</div>
+	</section>
+</main>
+
+<footer class="border-t border-border">
+	<div
+		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
+	>
+		<p><span class="font-display font-semibold text-foreground">Pendi</span> — made with warmth.</p>
+		<p>Hosted, self-hosted, or fully on-device. Your day, your data.</p>
+	</div>
+</footer>
