@@ -7,6 +7,7 @@ import {
   Headers,
   HttpCode,
   NotFoundException,
+  Patch,
   PayloadTooLargeException,
   Post,
   Req,
@@ -16,7 +17,11 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { OnboardingProfile, type ScheduleVersion } from '@pendi/types';
+import {
+  OnboardingProfile,
+  ProfileQuotas,
+  type ScheduleVersion,
+} from '@pendi/types';
 import { buildBaseSchedule } from '@pendi/engine';
 import { AvatarRepository, ProfileRepository } from './profile.repository';
 import { ScheduleRepository } from '../plans/plans.repository';
@@ -89,6 +94,23 @@ export class ProfileController {
     };
     await this.schedules.append(userId, version);
     return profile;
+  }
+
+  /**
+   * Save per-cycle time quotas (Goals tab). Deliberately a focused PATCH —
+   * quotas are consumed at expansion time, so unlike the full profile upsert
+   * this never appends a schedule version (no churn from a slider tweak).
+   */
+  @Patch('quotas')
+  async saveQuotas(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<OnboardingProfile> {
+    const parsed = ProfileQuotas.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const profile = await this.profiles.get(userId);
+    if (!profile) throw new NotFoundException('No profile for this account');
+    return this.profiles.save(userId, { ...profile, quotas: parsed.data });
   }
 
   /** Upload/replace the account avatar. Body is the raw image bytes; the

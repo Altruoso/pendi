@@ -5,7 +5,7 @@ import {
   type HealthSnapshot,
   type OnboardingProfile,
 } from '@pendi/types';
-import type { PlanGenerator } from './plan-generator';
+import type { PlanGenerator, RefineExtras } from './plan-generator';
 import { healthContextFor } from './health-context';
 
 /**
@@ -27,6 +27,7 @@ export class ClaudeGenerator implements PlanGenerator {
     base: GeneratedDayPlan,
     profile: OnboardingProfile,
     health?: HealthSnapshot,
+    extras?: RefineExtras,
   ): Promise<GeneratedDayPlan> {
     try {
       const system =
@@ -36,10 +37,22 @@ export class ClaudeGenerator implements PlanGenerator {
         "the block's kind and the person's interests/amenities. When a `health` section " +
         'is present it is real data from their device — let it color the copy naturally ' +
         '(acknowledge a short night gently, celebrate a finished workout, endorse the ' +
-        'suggested nap), but never lecture, never diagnose, never shame. Return ONLY JSON.';
+        'suggested nap), but never lecture, never diagnose, never shame. When a block ' +
+        'belongs to a `pursuits` entry (a finite quest — finish a game/show/book), the ' +
+        "copy may note warmly how close the ending is — celebrate distance covered, never " +
+        'scold distance left. If `quota` shows tight you-time, the tone is pressure-relief, ' +
+        'not optimization. Return ONLY JSON.';
+      // Pursuit/quota context joins the payload only when the day actually
+      // touches it — keeps the Haiku payload lean on ordinary days.
+      const pursuitDay =
+        (extras?.pursuits?.length ?? 0) > 0 &&
+        (base.blocks.some((b) => b.uid.startsWith('pursuit-')) ||
+          extras!.pursuits!.some((p) => (p.distance ?? 1) <= 0.33));
       const payload = {
         profile,
         health: healthContextFor(health),
+        ...(pursuitDay ? { pursuits: extras?.pursuits } : {}),
+        ...(pursuitDay && base.quota ? { quota: base.quota } : {}),
         intro: base.intro,
         blocks: base.blocks.map((b) => ({
           id: b.id,

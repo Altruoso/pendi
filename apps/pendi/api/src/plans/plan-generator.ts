@@ -3,9 +3,16 @@ import type {
   HealthSnapshot,
   OnboardingProfile,
 } from '@pendi/types';
+import type { PursuitContextEntry } from '../pursuits/pursuit-context';
 
 /** DI token for the active plan generator. */
 export const PLAN_GENERATOR = Symbol('PLAN_GENERATOR');
+
+/** Optional context riding the refinement (compact, prompt-ready views). */
+export interface RefineExtras {
+  /** Active pursuits with goal distance + pace (docs/GOALS.md). */
+  pursuits?: PursuitContextEntry[] | null;
+}
 
 /**
  * Refines a deterministically-expanded day. The schedule + energy science is
@@ -21,6 +28,7 @@ export interface PlanGenerator {
     plan: GeneratedDayPlan,
     profile: OnboardingProfile,
     health?: HealthSnapshot,
+    extras?: RefineExtras,
   ): Promise<GeneratedDayPlan>;
 }
 

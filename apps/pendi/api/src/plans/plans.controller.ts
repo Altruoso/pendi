@@ -16,6 +16,7 @@ import {
   GenerateDayPlanRequest,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
+  type BalanceDay,
   type GeneratedDayPlan,
   type ScheduleVersion,
 } from '@pendi/types';
@@ -75,6 +76,20 @@ export class PlansController {
     }
     await this.plans.removeOverride(userId, date, uid);
     return { ok: true };
+  }
+
+  /** Per-cycle balance + quota adherence over a range (Goals tab charts). */
+  @Get('balance')
+  async balance(
+    @CurrentUserId() userId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<BalanceDay[]> {
+    const DATE = /^\d{4}-\d{2}-\d{2}$/;
+    if (!from || !to || !DATE.test(from) || !DATE.test(to)) {
+      throw new BadRequestException('from/to must be YYYY-MM-DD');
+    }
+    return this.plans.balanceHistory(userId, from, to);
   }
 
   /** The effective recurring schedule for a date (for editing the series). */

@@ -57,6 +57,15 @@ export class PursuitRepository extends BaseRepository {
       .flatMap((p) => (p.success ? [p.data] : []));
   }
 
+  /** Unset `completedAt` (a correction re-opened a done pursuit) — MERGE
+   *  can't remove a field, so this is an explicit UNSET-style update. */
+  async clearCompletion(userId: string, id: string): Promise<void> {
+    await this.db.query(
+      `UPDATE pursuit SET completedAt = NONE WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId },
+    );
+  }
+
   /** The pursuit promoted from a tracked media item, if one exists (dedup). */
   async byMediaId(userId: string, mediaId: string): Promise<Pursuit | null> {
     const [rows] = await this.db.query<[unknown[]]>(

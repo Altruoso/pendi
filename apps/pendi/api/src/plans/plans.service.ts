@@ -1,9 +1,11 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
+  BalanceDay,
   GeneratedDayPlan,
   HealthSnapshot,
   OnboardingProfile,
+  Pursuit,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
   ScheduleVersion,
@@ -20,6 +22,7 @@ import { ProfileRepository } from '../profile/profile.repository';
 import {
   DayCopyRepository,
   HealthSnapshotRepository,
+  PursuitRepository,
   type DayCopy,
 } from '@pendi/data';
 import { OverrideRepository, ScheduleRepository } from './plans.repository';
@@ -27,6 +30,7 @@ import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 import { healthContextFor } from './health-context';
+import { pursuitContextFor } from '../pursuits/pursuit-context';
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
@@ -66,6 +70,7 @@ export class PlansService {
     private readonly releases: MediaReleaseRepository,
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly dayCopies: DayCopyRepository,
+    private readonly pursuits: PursuitRepository,
     private readonly cache: CacheService,
   ) {}
 
@@ -82,6 +87,7 @@ export class PlansService {
     plan: GeneratedDayPlan,
     profile: OnboardingProfile,
     health?: HealthSnapshot,
+    pursuits?: Pursuit[],
   ): string {
     const basis = JSON.stringify({
       p: profile,
@@ -89,6 +95,10 @@ export class PlansService {
       // same-day refreshes, so an unchanged morning still hits the cache
       // while a new workout/nap re-keys the copy.
       h: healthContextFor(health),
+      // Pursuit context + quota report ride the refine payload the same way:
+      // logged progress or a quota change re-keys the copy naturally.
+      pc: pursuitContextFor(pursuits ?? [], date),
+      q: plan.quota ?? null,
       i: plan.intro,
       b: plan.blocks.map((b) => [
         b.id,
@@ -177,10 +187,14 @@ export class PlansService {
     const releases = await this.releases
       .forUser(userId, date, date)
       .catch(() => []);
+    // Active pursuits: a near-finish one may earn a suggested evening session;
+    // the quota report reads the profile's quotas (docs/GOALS.md).
+    const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
     const plan = expandSchedule(blocks, profile, date, weather, overrides, {
       releases,
       health,
       nextWakeOverride,
+      pursuits,
     });
 
     // The durable per-(user, date) copy — written when Claude refines a day,
@@ -204,11 +218,14 @@ export class PlansService {
     });
 
     if (!opts.refine) return saved ? applyCopy(saved) : plan;
+    const extras = { pursuits: pursuitContextFor(pursuits, date) };
     if (this.generator.kind !== 'claude') {
-      return saved ? applyCopy(saved) : this.generator.refine(plan, profile, health);
+      return saved
+        ? applyCopy(saved)
+        : this.generator.refine(plan, profile, health, extras);
     }
 
-    const key = this.copyKey(userId, date, plan, profile, health);
+    const key = this.copyKey(userId, date, plan, profile, health, pursuits);
     if (!opts.refresh) {
       const cached = await this.cache.getJson<RefinedCopy>(key);
       if (cached) return applyCopy(cached);
@@ -218,7 +235,7 @@ export class PlansService {
     if (saved?.healthAware && !healthContextFor(health)) {
       return applyCopy(saved);
     }
-    const refined = await this.generator.refine(plan, profile, health);
+    const refined = await this.generator.refine(plan, profile, health, extras);
     const copy: RefinedCopy = {
       intro: refined.intro,
       recs: Object.fromEntries(
@@ -234,6 +251,52 @@ export class PlansService {
       } satisfies DayCopy)
       .catch(() => {});
     return refined;
+  }
+
+  /**
+   * Per-cycle balance + quota adherence over a date range (≤31 days) — the
+   * Goals tab's history charts. Deterministic structure only: no weather, no
+   * copy refinement, no suggestion blocks; just how each cycle's hours land
+   * against the user's quotas.
+   */
+  async balanceHistory(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<BalanceDay[]> {
+    const profile = await this.profiles.get(userId);
+    if (!profile) throw new NotFoundException('No profile yet');
+    const span = Math.round(
+      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+        86400000,
+    );
+    if (Number.isNaN(span) || span < 0) return [];
+    const days = Math.min(span, 30) + 1;
+    const versions = await this.schedules.listByUser(userId);
+    const allOverrides = await this.overrides
+      .byRange(userId, from, addDays(from, days - 1))
+      .catch(() => [] as DayOverride[]);
+    const byDate = new Map<string, DayOverride[]>();
+    for (const o of allOverrides) {
+      byDate.set(o.date, [...(byDate.get(o.date) ?? []), o]);
+    }
+    const out: BalanceDay[] = [];
+    for (let i = 0; i < days; i++) {
+      const date = addDays(from, i);
+      const resolved = resolveSchedule(versions, date);
+      const blocks = resolved ? resolved.blocks : buildBaseSchedule(profile);
+      const plan = expandSchedule(
+        blocks,
+        profile,
+        date,
+        undefined,
+        byDate.get(date) ?? [],
+      );
+      if (plan.balance) {
+        out.push({ date, balance: plan.balance, quota: plan.quota });
+      }
+    }
+    return out;
   }
 
   /** Upsert a per-day adjustment (move/skip/add/outcome) over the schedule. */
@@ -277,8 +340,13 @@ export class PlansService {
   ): Promise<ScheduleVersion> {
     // Removing a profile-derived block "everywhere" must also remove its
     // source (commitment / goal / meal), or the next profile save would
-    // rebuild the base schedule and resurrect it.
-    await this.pruneProfileEntities(userId, req);
+    // rebuild the base schedule and resurrect it. ONLY for permanent base
+    // edits: a temporary ranged version (finish push, vacation week) merely
+    // *pauses* blocks — pruning there would permanently delete the goals it
+    // paused, turning a two-week push into a profile edit.
+    if ((req.priority ?? 0) === 0 && (req.validUntil ?? null) == null) {
+      await this.pruneProfileEntities(userId, req);
+    }
     const version: ScheduleVersion = {
       id: randomUUID(),
       priority: req.priority ?? 0,

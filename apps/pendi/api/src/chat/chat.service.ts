@@ -20,9 +20,12 @@ import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
-import { sleepGuidance } from '@pendi/engine';
+import { sleepGuidance, weekdayOf } from '@pendi/engine';
 import { CHAT_TOOLS, ChatToolRunner } from './chat.tools';
 import { healthContextFor, hhmmOfMin } from '../plans/health-context';
+import { pursuitContextFor } from '../pursuits/pursuit-context';
+import { PursuitsService } from '../pursuits/pursuits.service';
+import { GameClassifierService } from '../pursuits/game-classifier.service';
 
 const MAX_LOOPS = 8;
 const HISTORY_LIMIT = 30;
@@ -108,6 +111,29 @@ const PERSONA =
   `- Backlog/catch-up requests: call get_watch_backlog and size blocks from its ` +
   `totalMin (plus a short buffer) — never guess "an hour". If the user asks to cover ` +
   `ALL of it and it doesn't fit today, schedule what fits and say what remains.\n` +
+  `- Pursuits (context "pursuits") are finite quests — finish a game/show/book, hit a ` +
+  `milestone. Celebrate distance covered, never scold distance left. When one is ` +
+  `created from something already started, credit the existing progress first ` +
+  `(create_pursuit with current > 0) — a started thing never shows 0%.\n` +
+  `- When the user reports pursuit progress, log it with log_pursuit_progress — ` +
+  `recording beats acknowledging. Auto-detected progress (new watched episodes) is ` +
+  `only logged after the user confirms it. Pace feedback is concrete and neutral: ` +
+  `"at ~2 h a week you'd finish around Jul 5; your target date wants ~3 h a week." ` +
+  `Offer — never impose — a specific scheduled slot for a confirmed pursuit; a booked ` +
+  `pursuit slot is a fair reason to decline conflicting asks.\n` +
+  `- A finish push (plan_finish_push) is USER-INITIATED only, for the home stretch ` +
+  `(≤~25% left). Always state the daily minutes, the end date, and any paused blocks. ` +
+  `Right after a pursuit completes, don't propose the next one at push intensity — ` +
+  `let the win breathe (suggest savoring it instead).\n` +
+  `- Open-ended games are amenities, not goals: no totals, no completion talk, no ` +
+  `hour caps — a sim-rig session is recovery, not backlog. Finishable narrative games ` +
+  `are pursuits. When unsure which, classify_game_amenity.\n` +
+  `- You-time under ~2 h in a cycle (quotas.today) is a pressure problem — relieve, ` +
+  `don't optimize. Plenty of you-time is never a problem; just lean suggestions toward ` +
+  `active, social, or mastery leisure on those days.\n` +
+  `- If quotas.reviewDue is true, invite a one-line progress check-in on their ` +
+  `pursuits ("how did the week treat Silksong?") — telling someone is half the magic. ` +
+  `Accept whatever they report without judgment, and log it.\n` +
   `- Warm, brief, concrete. No guilt, no streaks, no pressure. Confirm what you changed ` +
   `in one or two sentences; the timeline shows the rest.`;
 
@@ -132,6 +158,8 @@ export class ChatService {
     reminders: ReminderRepository,
     private readonly trackedMedia: TrackedMediaRepository,
     private readonly healthSnapshots: HealthSnapshotRepository,
+    private readonly pursuitsSvc: PursuitsService,
+    gameClassifier: GameClassifierService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -146,6 +174,8 @@ export class ChatService {
       reminders,
       trackedMedia,
       profiles,
+      this.pursuitsSvc,
+      gameClassifier,
     );
   }
 
@@ -168,17 +198,19 @@ export class ChatService {
     // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
     const date = clock?.localTime.slice(0, 10) ?? today();
     const nowIso = new Date().toISOString();
-    const [plan, releases, todos, tracked, pastReleases] = await Promise.all([
-      this.plans
-        .generateForDate(userId, date, { profile, health })
-        .catch(() => null),
-      this.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
-      this.todos.listByUser(userId).catch((): Todo[] => []),
-      this.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
-      this.releases
-        .forUser(userId, new Date(Date.now() - 30 * 86400000).toISOString(), nowIso)
-        .catch((): MediaRelease[] => []),
-    ]);
+    const [plan, releases, todos, tracked, pastReleases, pursuits] =
+      await Promise.all([
+        this.plans
+          .generateForDate(userId, date, { profile, health })
+          .catch(() => null),
+        this.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
+        this.todos.listByUser(userId).catch((): Todo[] => []),
+        this.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
+        this.releases
+          .forUser(userId, new Date(Date.now() - 30 * 86400000).toISOString(), nowIso)
+          .catch((): MediaRelease[] => []),
+        this.pursuitsSvc.list(userId).catch(() => []),
+      ]);
     const backlog = computeBacklog(tracked, [...pastReleases, ...releases], nowIso);
     return JSON.stringify({
       now: clock
@@ -259,6 +291,26 @@ export class ChatService {
         .filter((t) => t.status === 'open')
         .slice(0, 10)
         .map((t) => ({ title: t.title, deadline: t.deadline })),
+      // Finite quests with goal distance + pace; list_pursuits has full ids.
+      pursuits: pursuitContextFor(pursuits, date),
+      quotas: (() => {
+        const anchor = profile.quotas?.weekAnchor ?? 'MO';
+        const loggedToday = pursuits.some((p) =>
+          p.log.some((e) => e.at.slice(0, 10) === date),
+        );
+        return {
+          ...(profile.quotas ?? {
+            note: 'none set — defaults: sleep from age band, you-time 2–5h/cycle',
+          }),
+          today: plan?.quota ?? null,
+          // The weekly review moment (fresh-start anchor): invite a one-line
+          // progress check-in — telling someone is half the magic.
+          reviewDue:
+            weekdayOf(date) === anchor &&
+            !loggedToday &&
+            pursuits.some((p) => p.status === 'active'),
+        };
+      })(),
     });
   }
 

@@ -6,7 +6,7 @@ import {
   type OnboardingProfile,
 } from '@pendi/types';
 import { z } from 'zod';
-import { sleepNeedMin } from '@pendi/engine';
+import { needMinFor } from '@pendi/engine';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
@@ -18,6 +18,9 @@ import {
 import { computeBacklog } from '../media/backlog';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { ProfileRepository } from '../profile/profile.repository';
+import { PursuitsService } from '../pursuits/pursuits.service';
+import { GameClassifierService } from '../pursuits/game-classifier.service';
+import { pursuitContextFor } from '../pursuits/pursuit-context';
 
 /** What a tool run hands back to the loop + the UI chips. */
 export interface ToolOutcome {
@@ -86,6 +89,40 @@ const CreateReminderTool = z.object({
   dueAt: z.iso.datetime(),
   email: z.boolean().default(false),
 });
+const CreatePursuitTool = z.object({
+  title: z.string().min(1).max(120),
+  kind: z.enum(['finish-game', 'finish-show', 'finish-book', 'milestone', 'one-off']),
+  unit: z
+    .enum(['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'])
+    .default('hours'),
+  total: z.number().positive().optional(),
+  current: z.number().min(0).default(0),
+  targetDate: z.string().regex(DATE).optional(),
+});
+const LogPursuitProgressTool = z
+  .object({
+    pursuitId: z.string().min(1),
+    delta: z.number().optional(),
+    current: z.number().min(0).optional(),
+    note: z.string().max(200).optional(),
+  })
+  .refine((v) => v.delta != null || v.current != null, {
+    message: 'delta or current required',
+  });
+const PlanFinishPushTool = z.object({
+  pursuitId: z.string().min(1),
+  from: z.string().regex(DATE),
+  to: z.string().regex(DATE),
+  dailyMin: z.number().int().min(30).max(240).optional(),
+});
+const CancelFinishPushTool = z.object({ pursuitId: z.string().min(1) });
+const SetQuotasTool = z.object({
+  sleepMin: z.number().int().min(360).max(720).optional(),
+  youTimeMin: z.number().int().min(60).max(480).optional(),
+  obligatedMaxMin: z.number().int().min(0).max(960).optional(),
+  weekAnchor: z.enum(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']).optional(),
+});
+const ClassifyGameTool = z.object({ title: z.string().min(1).max(200) });
 
 /** Tool schemas — descriptions are prescriptive about WHEN to call each. */
 export const CHAT_TOOLS: Anthropic.Tool[] = [
@@ -297,6 +334,103 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
       "Curated RSS feeds matching the user's interests; the user adds them from the Reader tab. Call when they ask what to read/follow.",
     input_schema: { type: 'object', properties: {} },
   },
+  {
+    name: 'list_pursuits',
+    description:
+      "The user's finite quests (finish a game/show/book, milestones) with progress, goal distance (remaining/total) and pace. Call before logging progress, discussing finishing anything, or planning a finish push — you need real pursuit ids.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'create_pursuit',
+    description:
+      'Create a pursuit — something finite the user wants to finish (a story game, a book, a milestone). Credit pre-existing progress via `current` (ask or infer it) — never start a started thing at zero. For tracked shows/games prefer promoting from the Goals tab lists, which credits watch progress automatically.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        kind: {
+          type: 'string',
+          enum: ['finish-game', 'finish-show', 'finish-book', 'milestone', 'one-off'],
+        },
+        unit: {
+          type: 'string',
+          enum: ['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'],
+        },
+        total: { type: 'number', description: 'The finish line, in units (e.g. HLTB hours)' },
+        current: { type: 'number', description: 'Progress already made, in units' },
+        targetDate: { type: 'string', description: 'YYYY-MM-DD, optional' },
+      },
+      required: ['title', 'kind'],
+    },
+  },
+  {
+    name: 'log_pursuit_progress',
+    description:
+      "ALWAYS call when the user reports pursuit progress ('played two hours of Silksong', 'finished chapter 40', 'I'm at 80% in RDR2'). Pass a signed `delta` or an absolute `current` in the pursuit's units. Auto-detected progress (new watched episodes) must be confirmed by the user before logging. Recording progress is half the magic — never just acknowledge it in words.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        pursuitId: { type: 'string' },
+        delta: { type: 'number', description: 'Signed change in units' },
+        current: { type: 'number', description: 'Absolute progress in units' },
+        note: { type: 'string' },
+      },
+      required: ['pursuitId'],
+    },
+  },
+  {
+    name: 'plan_finish_push',
+    description:
+      'Book entertainment hours across a date range to finish a near-complete pursuit (a temporary schedule layer — everything returns to normal after the end date; some discretionary blocks may pause). ONLY when the user explicitly asks for a push. Eligible when ≤~25% remains. Tell the user the daily minutes, which blocks paused, and that the range ends on `to`.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pursuitId: { type: 'string' },
+        from: { type: 'string', description: 'YYYY-MM-DD' },
+        to: { type: 'string', description: 'YYYY-MM-DD (≤14 days after from)' },
+        dailyMin: { type: 'integer', description: 'Optional minutes/day (45–120 honored)' },
+      },
+      required: ['pursuitId', 'from', 'to'],
+    },
+  },
+  {
+    name: 'cancel_finish_push',
+    description:
+      "Cancel a pursuit's active finish push — paused blocks return immediately. Call when the user changes their mind ('cancel the RDR2 push').",
+    input_schema: {
+      type: 'object',
+      properties: { pursuitId: { type: 'string' } },
+      required: ['pursuitId'],
+    },
+  },
+  {
+    name: 'set_quotas',
+    description:
+      "Set the user's per-cycle time quotas (minutes per wake→sleep cycle): sleep target, 'you time' target, optional ceiling on obligated time, and the weekly review anchor day. Call when the user states a budget ('I want 8 hours of sleep', 'cap my work at 9 hours a day'). Omitted fields keep their current value semantics — pass only what changed plus what's already set.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        sleepMin: { type: 'integer', description: 'Sleep target, minutes/cycle (360–720)' },
+        youTimeMin: { type: 'integer', description: 'You-time target, minutes/cycle (60–480)' },
+        obligatedMaxMin: { type: 'integer', description: 'Obligated ceiling, minutes/cycle' },
+        weekAnchor: {
+          type: 'string',
+          enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'],
+          description: 'Weekly review/reset landmark',
+        },
+      },
+    },
+  },
+  {
+    name: 'classify_game_amenity',
+    description:
+      'Is a game an open-ended setup (amenity — sessions forever, like Gran Turismo on a sim rig or Beat Saber) or a finishable story (pursuit — like Silksong)? Call when adding or discussing a game whose nature is unclear. Amenity games get no totals, no completion talk, no hour caps.',
+    input_schema: {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      required: ['title'],
+    },
+  },
 ];
 
 /** Executes one tool call, scoped to the user. Throws → reported as tool error. */
@@ -311,6 +445,8 @@ export class ChatToolRunner {
     private readonly reminders: ReminderRepository,
     private readonly trackedMedia: TrackedMediaRepository,
     private readonly profiles: ProfileRepository,
+    private readonly pursuits: PursuitsService,
+    private readonly gameClassifier: GameClassifierService,
   ) {}
 
   async run(
@@ -509,7 +645,7 @@ export class ChatToolRunner {
           'llm',
         );
         const [h, m] = req.wakeLocal.split(':').map(Number);
-        const bed = (h * 60 + m - sleepNeedMin(profile.age) + 1440) % 1440;
+        const bed = (h * 60 + m - needMinFor(profile) + 1440) % 1440;
         const impliedBedtime = `${String(Math.floor(bed / 60)).padStart(2, '0')}:${String(bed % 60).padStart(2, '0')}`;
         return {
           result: { ok: true, wake: req.wakeLocal, impliedBedtime },
@@ -647,6 +783,117 @@ export class ChatToolRunner {
         return {
           result: { ok: true, id: tracked.id },
           summary: `Now tracking "${req.title}"`,
+        };
+      }
+      case 'list_pursuits': {
+        const list = await this.pursuits.list(userId);
+        return {
+          result: pursuitContextFor(list, today()) ?? [],
+          summary: `Read ${list.filter((p) => p.status === 'active').length} active pursuit(s)`,
+        };
+      }
+      case 'create_pursuit': {
+        const req = CreatePursuitTool.parse(input);
+        const p = await this.pursuits.create(userId, {
+          title: req.title,
+          kind: req.kind,
+          progress: {
+            unit: req.unit,
+            current: req.current,
+            total: req.total,
+            minPerUnit: req.unit === 'hours' ? 60 : undefined,
+          },
+          targetDate: req.targetDate,
+        });
+        const endowed =
+          req.current > 0 && req.total
+            ? ` — already ${Math.round((req.current / req.total) * 100)}% there`
+            : '';
+        return {
+          result: { ok: true, id: p.id },
+          summary: `Created pursuit "${req.title}"${endowed}`,
+        };
+      }
+      case 'log_pursuit_progress': {
+        const req = LogPursuitProgressTool.parse(input);
+        const p = await this.pursuits.logProgress(
+          userId,
+          req.pursuitId,
+          { delta: req.delta, current: req.current, note: req.note },
+          'llm',
+        );
+        const pct =
+          p.progress.total != null
+            ? ` (${Math.round((p.progress.current / p.progress.total) * 100)}%)`
+            : '';
+        return {
+          result: {
+            ok: true,
+            current: p.progress.current,
+            total: p.progress.total,
+            status: p.status,
+          },
+          summary:
+            p.status === 'done'
+              ? `"${p.title}" is finished — logged and celebrated`
+              : `Logged progress on "${p.title}": ${p.progress.current}/${p.progress.total ?? '?'} ${p.progress.unit}${pct}`,
+        };
+      }
+      case 'plan_finish_push': {
+        const req = PlanFinishPushTool.parse(input);
+        const res = await this.pursuits.planFinishPush(
+          userId,
+          req.pursuitId,
+          { from: req.from, to: req.to, dailyMin: req.dailyMin },
+          'llm',
+        );
+        const paused = res.pausedUids.length
+          ? `; paused: ${res.pausedUids.join(', ')}`
+          : '';
+        return {
+          result: res,
+          summary: `Booked ~${res.perDayMin} min/day ${req.from}→${req.to}${paused}`,
+          mutatedDate: req.from,
+        };
+      }
+      case 'cancel_finish_push': {
+        const req = CancelFinishPushTool.parse(input);
+        await this.pursuits.cancelFinishPush(userId, req.pursuitId);
+        return {
+          result: { ok: true },
+          summary: 'Cancelled the finish push — paused blocks are back',
+          mutatedDate: today(),
+        };
+      }
+      case 'set_quotas': {
+        const req = SetQuotasTool.parse(input);
+        const fresh = await this.profiles.get(userId);
+        if (!fresh) throw new Error('No profile yet');
+        const quotas = {
+          weekAnchor: 'MO' as const,
+          ...(fresh.quotas ?? {}),
+          ...Object.fromEntries(
+            Object.entries(req).filter(([, v]) => v !== undefined),
+          ),
+        };
+        await this.profiles.save(userId, { ...fresh, quotas });
+        const bits = [
+          quotas.sleepMin != null && `sleep ${Math.round(quotas.sleepMin / 6) / 10}h`,
+          quotas.youTimeMin != null && `you-time ${Math.round(quotas.youTimeMin / 6) / 10}h`,
+          quotas.obligatedMaxMin != null && `obligated ≤${Math.round(quotas.obligatedMaxMin / 6) / 10}h`,
+        ].filter(Boolean);
+        return {
+          result: { ok: true, quotas },
+          summary: `Quotas set: ${bits.join(', ') || `review day ${quotas.weekAnchor}`} (per cycle)`,
+          mutatedDate: today(),
+        };
+      }
+      case 'classify_game_amenity': {
+        const req = ClassifyGameTool.parse(input);
+        const res = await this.gameClassifier.classify(req.title);
+        return {
+          result: res,
+          summary: `"${req.title}" → ${res.disposition}`,
         };
       }
       case 'recommend_feeds': {
