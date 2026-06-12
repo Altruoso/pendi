@@ -582,6 +582,15 @@ function computeBalance(
       (b) => b.natures?.includes("leisure") || b.activityType === "leisure",
     )
     .reduce((n, b) => n + durOf(b), 0);
+  // Body and brain movement — both muscles need their reps (WHO 2020;
+  // Ericsson 1993). Obligated focus counts for the mind: a workday IS
+  // thinking; rest days simply read low, which is what rest days are.
+  const movementMin = blocks
+    .filter((b) => b.kind === "movement" || b.activityType === "movement")
+    .reduce((n, b) => n + durOf(b), 0);
+  const mindMin = blocks
+    .filter((b) => b.activityType === "focus")
+    .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,
@@ -589,6 +598,8 @@ function computeBalance(
     freeMin: Math.max(0, waking - obligatedMin - personalMin),
     connectionMin,
     leisureMin,
+    movementMin,
+    mindMin,
   };
 }
 

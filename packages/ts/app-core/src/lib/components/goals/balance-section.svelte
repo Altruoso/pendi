@@ -4,6 +4,7 @@
 	import type { BalanceDay, OnboardingProfile, QuotaReport } from '@pendi/types';
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
+	import NeedsBars, { type NeedRow } from '@pendi/ui/needs-bars';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
@@ -343,11 +344,159 @@
 			src: null
 		};
 	});
-	const viewLines = $derived(
-		[sleepLine, youTimeLine, socialLine, leisureLine, obligatedLine].filter(
-			(l): l is Line => l != null
-		)
-	);
+	// Movement & mind lines — both muscles get their reps. Movement speaks
+	// from the device where measured.
+	const movementLine = $derived.by((): Line | null => {
+		const q = viewQuota?.movement;
+		if (!q || !selected) return null;
+		const actual = !isViewingFuture ? workedOutFor(selected.date) : null;
+		const v = actual ?? q.plannedMin;
+		const state = v === 0 ? 'none' : v < q.floorMin ? 'thin' : v > q.ceilMin ? 'high' : 'ok';
+		return {
+			label: 'Movement',
+			color: 'var(--kind-movement)',
+			amount:
+				actual != null
+					? `${hoursish(actual)} measured · band ${hoursish(q.floorMin)}–${hoursish(q.ceilMin)}`
+					: `${hoursish(v)} · band ${hoursish(q.floorMin)}–${hoursish(q.ceilMin)}`,
+			note:
+				state === 'none'
+					? 'the body sat this one out — a walk counts'
+					: state === 'thin'
+						? 'a little motion — more if it feels good'
+						: state === 'high'
+							? 'a big day for the body — recovery earns it'
+							: 'the body got its reps',
+			src: actual != null ? 'measured' : null
+		};
+	});
+	const mindLine = $derived.by((): Line | null => {
+		const q = viewQuota?.mind;
+		if (!q) return null;
+		return {
+			label: 'Mind',
+			color: 'var(--kind-work)',
+			amount: `${hoursish(q.plannedMin)} · band ${hoursish(q.floorMin)}–${hoursish(q.ceilMin)}`,
+			note:
+				q.state === 'none'
+					? 'no deliberate thinking on the plan — fine on a rest day'
+					: q.state === 'thin'
+						? 'a light day upstairs'
+						: q.state === 'high'
+							? 'a heavy thinking day — give the evening something soft'
+							: 'the brain got its reps',
+			src: null
+		};
+	});
+
+	// The needs bars: one bar per need, value vs its band — minutes can feed
+	// several needs at once here (the donut still shares each minute once).
+	const needRows = $derived.by((): NeedRow[] => {
+		if (!viewQuota || !viewSleep || !selected) return [];
+		// Notes stay quiet on revisits except where they carry facts.
+		const noteGate = (label: string, n: string | null | undefined): string | null =>
+			n && (isViewingToday || label === 'Sleep' || label === 'Obligations') ? n : null;
+		const srcTitle = (s: string | null): string | undefined =>
+			s === 'yours'
+				? 'A target you set — canonical.'
+				: s === 'logged'
+					? 'Hours you logged — reality over allotment.'
+					: s === 'measured'
+						? 'Measured by your device.'
+						: s === 'suggested'
+							? 'A research suggestion — set your own to make it canon.'
+							: undefined;
+		const rows: NeedRow[] = [];
+		rows.push({
+			label: 'Sleep',
+			color: 'var(--kind-rest)',
+			value: viewSleep.effective,
+			floor: viewQuota.sleep.targetMin - 60,
+			ceil: viewQuota.sleep.targetMin + 60,
+			target: viewQuota.sleep.targetMin,
+			amount: sleepLine?.amount ?? '',
+			note: noteGate('Sleep', sleepLine?.note),
+			src: viewSleep.actual != null ? 'measured' : sleepLine?.src,
+			srcTitle: srcTitle(viewSleep.actual != null ? 'measured' : (sleepLine?.src ?? null))
+		});
+		const youVal = viewActuals?.youTimeMin ?? viewQuota.youTime.plannedMin;
+		rows.push({
+			label: 'You time',
+			color: 'var(--kind-personal)',
+			value: youVal,
+			floor: youBand.min,
+			ceil: youBand.max,
+			target: youBand.target,
+			amount: youTimeLine?.amount ?? '',
+			note: noteGate('You time', youTimeLine?.note),
+			src: youTimeLine?.src,
+			srcTitle: srcTitle(youTimeLine?.src ?? null)
+		});
+		const socVal = viewActuals?.socialMin ?? viewQuota.social.plannedMin;
+		rows.push({
+			label: 'Social',
+			color: 'var(--kind-connection)',
+			value: socVal,
+			floor: socialBand.min,
+			ceil: socialBand.max,
+			target: socialBand.target,
+			amount: socialLine?.amount ?? '',
+			note: noteGate('Social', socialLine?.note),
+			src: socialLine?.src,
+			srcTitle: srcTitle(socialLine?.src ?? null)
+		});
+		if (viewQuota.leisure) {
+			rows.push({
+				label: 'Leisure',
+				color: 'var(--kind-meal)',
+				value: viewQuota.leisure.plannedMin,
+				floor: viewQuota.leisure.floorMin,
+				ceil: viewQuota.leisure.ceilMin,
+				amount: leisureLine?.amount ?? '',
+				note: noteGate('Leisure', leisureLine?.note)
+			});
+		}
+		if (viewQuota.movement) {
+			const mv =
+				(!isViewingFuture ? workedOutFor(selected.date) : null) ?? viewQuota.movement.plannedMin;
+			rows.push({
+				label: 'Movement',
+				color: 'var(--kind-movement)',
+				value: mv,
+				floor: viewQuota.movement.floorMin,
+				ceil: viewQuota.movement.ceilMin,
+				amount: movementLine?.amount ?? '',
+				note: noteGate('Movement', movementLine?.note),
+				src: movementLine?.src,
+				srcTitle: srcTitle(movementLine?.src ?? null)
+			});
+		}
+		if (viewQuota.mind) {
+			rows.push({
+				label: 'Mind',
+				color: 'var(--kind-work)',
+				value: viewQuota.mind.plannedMin,
+				floor: viewQuota.mind.floorMin,
+				ceil: viewQuota.mind.ceilMin,
+				amount: mindLine?.amount ?? '',
+				note: noteGate('Mind', mindLine?.note)
+			});
+		}
+		if (viewQuota.obligated?.loaded) {
+			rows.push({
+				label: 'Obligations',
+				color: 'var(--kind-work)',
+				value: viewQuota.obligated.plannedMin,
+				ceil: viewQuota.obligated.maxMin,
+				ceilingMode: true,
+				amount: obligatedLine?.amount ?? '',
+				note: noteGate('Obligations', obligatedLine?.note),
+				src: obligatedLine?.src,
+				srcTitle: srcTitle(obligatedLine?.src ?? null)
+			});
+		}
+		return rows;
+	});
 
 	// ── Logging what actually happened (the personality-matched invite) ──────
 	let actualOpen = $state(false);
@@ -425,6 +574,22 @@
 		max: Math.max(QUOTA_TUNING.socialCeilMin, socialTarget),
 		target: socialTarget
 	});
+
+	// Body movement: the device's measured workout minutes beat the plan
+	// (reality over allotment), same as measured sleep.
+	const workedOutFor = (date: string): number | null =>
+		health.snapshot?.workoutHistory?.find((w) => w.date === date)?.minutes ?? null;
+	const movementDays = $derived(
+		pastAndToday.map((d) => ({
+			date: d.date,
+			value: workedOutFor(d.date) ?? d.balance.movementMin ?? 0
+		}))
+	);
+	const mindDays = $derived(
+		pastAndToday.map((d) => ({ date: d.date, value: d.balance.mindMin ?? 0 }))
+	);
+	const movementBand = { min: QUOTA_TUNING.movementFloorMin, max: QUOTA_TUNING.movementCeilMin };
+	const mindBand = { min: QUOTA_TUNING.mindFloorMin, max: QUOTA_TUNING.mindCeilMin };
 
 	// Workouts per week vs the exercise hobby's cadence.
 	const exerciseGoal = $derived(profile.goals.find((g) => g.category === 'exercise'));
@@ -509,30 +674,10 @@
 					class="shrink-0"
 				/>
 				<div class="w-full min-w-0 flex-1 space-y-2">
-					{#each viewLines as line (line.label)}
-						<div class="flex items-baseline gap-2 text-sm">
-							<span
-								class="size-2 shrink-0 translate-y-px rounded-full"
-								style="background: {line.color}"
-								aria-hidden="true"
-							></span>
-							<span class="font-medium">{line.label}</span>
-							<span class="text-muted-foreground tabular-nums">{line.amount}</span>
-							{#if line.src}
-								<span
-									class="ml-auto shrink-0 rounded-full border px-1.5 text-[10px] text-muted-foreground"
-									title={line.src === 'yours'
-										? 'A target you set — canonical.'
-										: line.src === 'logged'
-											? 'Hours you logged — reality over allotment.'
-											: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
-								>
-							{/if}
-						</div>
-						{#if line.note && (isViewingToday || line.label === 'Sleep' || line.label === 'Obligations')}
-							<p class="-mt-1.5 pl-4 text-xs text-muted-foreground">{line.note}</p>
-						{/if}
-					{/each}
+					<!-- Needs, not budgets: one minute can feed several bars at once —
+					     a meal while watching anime fills upkeep, you-time, AND
+					     leisure. The ring keeps the strict 24h split. -->
+					<NeedsBars rows={needRows} />
 					<div class="flex items-baseline gap-2 text-sm">
 						<span
 							class="size-2 shrink-0 translate-y-px rounded-full"
@@ -606,8 +751,9 @@
 				</div>
 			</div>
 			<p class="mt-2 text-[10px] text-muted-foreground">
-				The dashed inner ring is the ideal shape — your targets, honored around the day's
-				obligations.
+				The ring shares each minute once (where the hours live); the bars let one minute feed
+				several needs at once (what the hours give back). Dashed inner ring = your targets, honored
+				around the day's obligations.
 			</p>
 			{#if reflection?.text}
 				<!-- The sparkle marks AI-written words; the plain line is the engine's. -->
@@ -708,6 +854,43 @@
 				Work, classes and fixed commitments — loaded days measure against the
 				{hoursish(obligatedCeiling)} ceiling ({source(profile.quotas?.obligatedMaxMin != null)});
 				free days rest as a dash. Your schedule decides which is which — not the calendar.
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				Movement — body
+			</p>
+			<CycleBandChart
+				data={movementDays}
+				band={movementBand}
+				color="var(--kind-movement)"
+				{today}
+				marked={selected?.date}
+				aboveOk
+				ariaLabel="Body-movement minutes per cycle against the WHO-derived band"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Workouts, walks, anything that moves you — measured minutes from your device where synced,
+				the plan otherwise. The band is the WHO's 150–300 weekly minutes spread per cycle; above it
+				is effort, never a problem.
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				Movement — mind
+			</p>
+			<CycleBandChart
+				data={mindDays}
+				band={mindBand}
+				color="var(--kind-work)"
+				{today}
+				marked={selected?.date}
+				ariaLabel="Deliberate thinking minutes per cycle against the deep-work band"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Deep work, study, practice — the brain's reps. A workday counts (it is thinking); rest days
+				reading low is what rest days are for. Past ~4h of truly focused work, returns thin out —
+				give the evening something soft.
 			</p>
 		</div>
 	{/if}

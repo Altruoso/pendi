@@ -266,3 +266,11 @@ kernel), `PMC7785754-mental-recovery` (fatigue/recovery kernels),
 | Leisure lens band | floor 60 min, ceiling 300 min per cycle; states none/thin/ok/high | Sharif 2021 (well-being rises to ~2 h discretionary, declines past ~5 h when passive); Vallerand 2003 (obsessive passion: rigid persistence crowds out life domains); Giurge 2020 (time poverty — a none/thin day under load is circumstance, copy never moralizes) |
 | Labels never auto-assigned | user/LLM-asks; mechanical defaults shown in forms | Vallerand 2003 (the SAME activity is harmonious for one person and obsessive for another — character is person-specific, not activity-specific; "leetcode is work for most, leisure for some") |
 
+## Body & mind movement lenses
+
+| Parameter | Value | Source |
+|---|---|---|
+| Movement lens band | floor 20 / ceiling 60 min per cycle | WHO 2020 physical-activity guidelines: 150-300 min/week moderate aerobic (~21-43 min/day; link row in README) |
+| Mind lens band | floor 30 / ceiling 240 min per cycle | Ericsson 1993 (deliberate practice sustains ~3.5-4 h/day in chunks) - ericsson-1993-deliberate-practice.pdf |
+| Reality over allotment for movement | device workout minutes beat planned movement blocks | same principle as measured sleep (docs/GOALS.md) |
+

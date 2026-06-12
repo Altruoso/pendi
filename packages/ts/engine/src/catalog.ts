@@ -251,6 +251,24 @@ export const QUOTA_TUNING = {
   leisureFloorMin: 60,
   leisureCeilMin: 300,
   /**
+   * Body-movement lens (min/cycle of movement-kind time). WHO 2020 physical
+   * activity guidelines: 150–300 min/week moderate aerobic ≈ 21–43 min/day;
+   * floor 20 / ceiling 60 keeps the band gentle (more is fine — `high` just
+   * colors the copy, never warns).
+   */
+  movementFloorMin: 20,
+  movementCeilMin: 60,
+  /**
+   * Brain-movement lens (min/cycle of focus-activity time — deep work,
+   * study, practice; obligated focus counts, a workday IS thinking).
+   * Sustained deliberate cognitive work tops out near ~4 h/day (Ericsson
+   * 1993 — docs/research/ericsson-1993-deliberate-practice.pdf); floor 30
+   * marks a day with essentially no deliberate thought — common and fine on
+   * rest days, worth a gentle word in a long pattern.
+   */
+  mindFloorMin: 30,
+  mindCeilMin: 240,
+  /**
    * Minutes a cycle spends on its own upkeep — the engine's standing anchors
    * (three meals ≈ 2h, gentle start 30m, wind-down 45m ≈ 3h). Feeds the
    * SUGGESTED obligations ceiling: waking span − you-time target − this.

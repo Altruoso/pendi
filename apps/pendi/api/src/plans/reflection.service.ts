@@ -81,6 +81,16 @@ export class ReflectionService {
               state: day.quota.leisure.state,
             }
           : null,
+        // Body and brain movement — both muscles' reps.
+        movement: day.quota?.movement
+          ? {
+              h: h(day.quota.movement.plannedMin),
+              state: day.quota.movement.state,
+            }
+          : null,
+        mind: day.quota?.mind
+          ? { h: h(day.quota.mind.plannedMin), state: day.quota.mind.state }
+          : null,
       },
       targets: day.quota
         ? {
@@ -162,6 +172,9 @@ export class ReflectionService {
           'prescribe more, and thin social on their own say-so is fine; for an extrovert, ' +
           'solo you-time is the deliberate act — honor it when it appears, and a packed ' +
           'social day is their element, not an excess. Never name the trait back to them. ' +
+          'hours.movement and hours.mind are the body/brain lenses: movement none/thin on a ' +
+          'rest day is rest; mind high on a workday is just a workday — speak to either only ' +
+          'when it adds something kind. ' +
           'hours.leisure is the leisure LENS — restorative-character time across all ' +
           'budgets (a leisure work-meetup counts). Leisure is a need and a luxury at once: ' +
           'state none on a loaded day is circumstance (time poverty is real — never ' +

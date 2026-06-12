@@ -55,6 +55,11 @@
 			"svelte": "./dist/components/energy-curve.svelte",
 			"default": "./dist/components/energy-curve.svelte"
 		},
+		"./needs-bars": {
+			"types": "./dist/components/needs-bars.svelte.d.ts",
+			"svelte": "./dist/components/needs-bars.svelte",
+			"default": "./dist/components/needs-bars.svelte"
+		},
 		"./cycle-band-chart": {
 			"types": "./dist/components/cycle-band-chart.svelte.d.ts",
 			"svelte": "./dist/components/cycle-band-chart.svelte",

@@ -452,6 +452,11 @@ export const DayBalance = z.object({
   /** Leisure-character minutes across ALL budgets (a leisure work meetup
    *  counts) — the cross-cutting "is there any play in this day?" lens. */
   leisureMin: z.number().int().min(0).optional(),
+  /** Body movement minutes (movement-kind blocks — workouts, walks). */
+  movementMin: z.number().int().min(0).optional(),
+  /** Brain movement minutes (focus-activity blocks — deep work, study,
+   *  practice; obligated focus counts: a workday IS thinking). */
+  mindMin: z.number().int().min(0).optional(),
 });
 export type DayBalance = z.infer<typeof DayBalance>;
 
@@ -485,6 +490,25 @@ export const QuotaReport = z.object({
   /** The leisure LENS — character minutes across all budgets against a soft
    *  research band. A lens, not a quota: no user target, never an alarm. */
   leisure: z
+    .object({
+      plannedMin: z.number().int().min(0),
+      floorMin: z.number().int().min(0),
+      ceilMin: z.number().int().min(0),
+      state: z.enum(["none", "thin", "ok", "high"]),
+    })
+    .optional(),
+  /** Body-movement lens (WHO 2020: 150–300 moderate min/week ≈ 21–43/day). */
+  movement: z
+    .object({
+      plannedMin: z.number().int().min(0),
+      floorMin: z.number().int().min(0),
+      ceilMin: z.number().int().min(0),
+      state: z.enum(["none", "thin", "ok", "high"]),
+    })
+    .optional(),
+  /** Brain-movement lens (deliberate cognitive work; ~4 h/day sustainable
+   *  deep-work ceiling — Ericsson 1993). */
+  mind: z
     .object({
       plannedMin: z.number().int().min(0),
       floorMin: z.number().int().min(0),

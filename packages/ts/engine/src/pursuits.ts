@@ -448,25 +448,48 @@ export function quotaReportFor(
             ? "high"
             : "ok",
     },
-    leisure: {
-      plannedMin: balance.leisureMin ?? 0,
-      floorMin: QUOTA_TUNING.leisureFloorMin,
-      ceilMin: QUOTA_TUNING.leisureCeilMin,
-      state:
-        (balance.leisureMin ?? 0) === 0
-          ? "none"
-          : (balance.leisureMin ?? 0) < QUOTA_TUNING.leisureFloorMin
-            ? "thin"
-            : (balance.leisureMin ?? 0) > QUOTA_TUNING.leisureCeilMin
-              ? "high"
-              : "ok",
-    },
+    leisure: lensOf(
+      balance.leisureMin ?? 0,
+      QUOTA_TUNING.leisureFloorMin,
+      QUOTA_TUNING.leisureCeilMin,
+    ),
+    movement: lensOf(
+      balance.movementMin ?? 0,
+      QUOTA_TUNING.movementFloorMin,
+      QUOTA_TUNING.movementCeilMin,
+    ),
+    mind: lensOf(
+      balance.mindMin ?? 0,
+      QUOTA_TUNING.mindFloorMin,
+      QUOTA_TUNING.mindCeilMin,
+    ),
     obligated: {
       plannedMin: balance.obligatedMin,
       maxMin: max,
       state: balance.obligatedMin > max ? "over" : "ok",
       loaded: balance.obligatedMin > 0,
     },
+  };
+}
+
+/** A soft lens entry: none / thin / ok / high against a research band. */
+function lensOf(
+  plannedMin: number,
+  floorMin: number,
+  ceilMin: number,
+): NonNullable<QuotaReport["leisure"]> {
+  return {
+    plannedMin,
+    floorMin,
+    ceilMin,
+    state:
+      plannedMin === 0
+        ? "none"
+        : plannedMin < floorMin
+          ? "thin"
+          : plannedMin > ceilMin
+            ? "high"
+            : "ok",
   };
 }
 

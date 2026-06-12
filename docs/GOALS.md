@@ -80,6 +80,16 @@ obsessive vs harmonious passion — Vallerand 2003). States none / thin /
 ok / high; copy stays kind at both ends and only ever names excess as a
 multi-day pattern, not a verdict.
 
+**Needs vs budgets, two views.** The cycle donut shares each minute
+exactly once (budgets — where the hours live); the needs bars beside it
+let one minute feed several needs at once (a meal while watching anime
+fills upkeep, you-time, AND leisure). Two more lenses ride along:
+**movement** (body — WHO 2020's 150–300 min/week ≈ 20–60 min/cycle band,
+device-measured workout minutes beating the plan) and **mind** (brain —
+focus-activity minutes; a workday counts, and ~4 h/day of truly
+deliberate work is the honest ceiling, Ericsson 1993). All lenses are
+observations, never alarms.
+
 The day's one suggested session is **quota-matched**: among eligible
 pursuits, the one whose budget runs furthest under its target leads, the
 gradient breaks ties, and a deadline inside the horizon outranks leisure.
