@@ -20,7 +20,7 @@
  *  - upcoming     · bedtime is still ahead — show it.
  *  - sliding      · the user is awake past the window; the recommendation
  *                   keeps moving to stay ≥30 min after "now".
- *  - past-sunrise · they've sailed through the night (a shift or an
+ *  - next-cycle · they've sailed through the night (a shift or an
  *                   intentional all-nighter) — stop recommending sleep.
  */
 import type {
@@ -189,7 +189,13 @@ export function sleepGuidance(
   let sunriseU = unfold(sunriseClock);
   if (sunriseU <= baseU) sunriseU += 1440; // the NEXT sunrise after bed
   const cutoffU = Math.min(sunriseU, baseU + G.slideCapMin);
-  if (state === "sliding" && bedU >= cutoffU) state = "past-sunrise";
+  if (state === "sliding" && bedU >= cutoffU) {
+    // Through the night: the recommendation never disappears — it rolls
+    // forward to the COMING cycle's pair (the regular bedtime tonight, and
+    // the wake that follows it).
+    state = "next-cycle";
+    bedU = baseU;
+  }
 
   // 5b · The wrapped case the clock can't express: the user skipped the
   // night entirely and is now deep into a NEW cycle (now sits hours before
@@ -202,7 +208,9 @@ export function sleepGuidance(
     !health.lastNight &&
     baseU - nowU > 600
   ) {
-    state = "past-sunrise";
+    // Same rollover, seen from the far side — and a missing sync of last
+    // night's sleep must never HIDE guidance: the base pair stands.
+    state = "next-cycle";
   }
 
   // The physiology window for display: pattern-anchored when stable (the

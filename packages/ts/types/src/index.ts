@@ -682,9 +682,10 @@ export const SleepGuidance = z.object({
   }),
   basis: z.enum(["observed", "profile"]),
   /** upcoming → normal; sliding → past the window, recommendation keeps
-   *  moving ahead of "now"; past-sunrise → an intentional all-nighter/shift,
-   *  stop recommending. */
-  state: z.enum(["upcoming", "sliding", "past-sunrise"]),
+   *  moving ahead of "now" (the implied wake moves with it); next-cycle →
+   *  the night is gone (all-nighter/shift) — the pair ROLLS FORWARD to the
+   *  coming cycle's bedtime + wake instead of disappearing. */
+  state: z.enum(["upcoming", "sliding", "next-cycle"]),
   /** Rough minutes of debt a full night at this bedtime pays back. */
   paysBackMin: z.number().min(0).optional(),
 });

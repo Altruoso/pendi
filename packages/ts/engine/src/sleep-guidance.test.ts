@@ -437,14 +437,18 @@ describe("sleep guidance", () => {
     expect(insight?.body).toContain("09:00"); // slid wake = bedtime + 8h
   });
 
-  it("gives up at sunrise — but a night-shifter is never instantly cut off", () => {
+  it("rolls to the next cycle at sunrise — but a night-shifter is never instantly cut off", () => {
     const dayG = sleepGuidance(
       dayPerson(),
       profile,
       utc(`2026-06-12T05:45:00Z`),
       "05:30",
     );
-    expect(dayG.state).toBe("past-sunrise");
+    expect(dayG.state).toBe("next-cycle");
+    // The pair never disappears: it rolls forward to the coming cycle —
+    // the regular bedtime, and the wake that follows it.
+    expect(dayG.bedtimeMin).toBeGreaterThanOrEqual(0);
+    expect(dayG.wakeMin).toBeGreaterThanOrEqual(0);
     // Night shift: base bed 06:00, sunrise 05:30 — the 8h cap protects them.
     const nightG = sleepGuidance(
       nightShift(),
@@ -468,7 +472,9 @@ describe("sleep guidance", () => {
       utc(`${DATE}T14:30:00Z`),
       "05:30",
     );
-    expect(deepIn.state).toBe("past-sunrise");
+    expect(deepIn.state).toBe("next-cycle");
+    // …and a missing last-night sync never hides guidance either.
+    expect(deepIn.bedtimeMin).toBeGreaterThanOrEqual(0);
   });
 
   it("falls back to profile times without a stable pattern", () => {
@@ -906,8 +912,9 @@ describe("rhythm-aware insights", () => {
       utc(`2026-06-12T06:00:00Z`),
       "05:30",
     );
-    expect(through.find((i) => i.kind === "bedtime")?.title).toBe(
-      "Through the night",
+    // Rolled forward: the insight now names tonight's regular bedtime.
+    expect(through.find((i) => i.kind === "bedtime")?.title).toMatch(
+      /^Aim for \d{2}:\d{2} tonight$/,
     );
   });
 });

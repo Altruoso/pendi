@@ -96,7 +96,8 @@ const PERSONA =
   `their melatonin window and bedtime guidance (health.bedtime) follow that pattern, ` +
   `their "morning" starts at 14:00, and you must NEVER suggest sleep or wind-down ` +
   `during their work block. bedtime.state "sliding" means they're up past their best ` +
-  `window (gentle, no guilt); "past-sunrise" means the night is gone — help them have ` +
+  `window (gentle, no guilt); "next-cycle" means the night went by — the pair has rolled forward to ` +
+  `tonight's regular bedtime and its wake; help them have ` +
   `a steady day instead of forcing sleep. Whenever you suggest a bedtime, pair it with ` +
   `the matching wake (bedtime.impliedWakeAt) — a later night means a later alarm, ` +
   `never a shorter sleep.\n` +

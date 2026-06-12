@@ -197,13 +197,13 @@ export function healthInsights(
     const b = guidance.bedtimeMin;
     return (b < wake ? b + 1440 : b) as number;
   })();
-  if (guidance.state === "past-sunrise") {
+  if (guidance.state === "next-cycle") {
     out.push({
       id: "bedtime",
       kind: "bedtime",
       icon: "alarm",
-      title: "Through the night",
-      body: "You've sailed through the night — no forcing sleep now. A steady day and an early night next time resets you.",
+      title: `Aim for ${fmtClock(guidance.bedtimeMin)} tonight`,
+      body: "The night went by — no forcing sleep now. The pair rolls forward: a steady day, lights out at the regular time tonight, and the wake that follows it.",
     });
   } else if (guidance.state === "sliding") {
     // The wake shifts WITH the slid bedtime — say so, or the user only

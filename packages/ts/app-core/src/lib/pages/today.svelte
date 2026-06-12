@@ -390,9 +390,9 @@
 	// re-sync the moment new sleep data arrives — a reviewable projection,
 	// not a promise.
 	const recBedtime = $derived.by(() => {
-		if (isToday) {
-			return guidance && guidance.state !== 'past-sunrise' ? fmtHM(guidance.bedtimeMin) : undefined;
-		}
+		// Never hidden: past the give-up point the engine rolls the pair
+		// forward to the coming cycle instead of going silent.
+		if (isToday) return guidance ? fmtHM(guidance.bedtimeMin) : undefined;
 		return projection ? fmtHM(projection.bedtimeMin) : undefined;
 	});
 	const recWake = $derived.by(() => {
