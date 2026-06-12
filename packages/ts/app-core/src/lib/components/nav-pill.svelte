@@ -48,6 +48,11 @@
 		{ href: '/circle', label: 'Circle', icon: Users, exact: false },
 		{ href: '/reader', label: 'Reader', icon: Newspaper, exact: false }
 	];
+	// The user sits at the center of the pill — avatar in the middle, not
+	// tucked at the side. Their own day, goals and companion to its left;
+	// the world arriving (circle, reader, the bell) to its right.
+	const leftTabs = tabs.slice(0, 3);
+	const rightTabs = tabs.slice(3);
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 
@@ -147,33 +152,35 @@
 	}
 </script>
 
+{#snippet tabLink(t: (typeof tabs)[number])}
+	{@const active = isActive(t)}
+	{@const Icon = t.icon}
+	<a
+		href={t.href}
+		aria-label={t.label}
+		title={t.label}
+		aria-current={active ? 'page' : undefined}
+		class={cn(
+			'flex min-h-11 items-center gap-2 rounded-full text-sm font-medium transition-colors',
+			active
+				? 'bg-primary/10 px-3 text-primary min-[390px]:px-4'
+				: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
+		)}
+	>
+		<Icon class="size-4" />
+		<!-- Five tabs + bell + avatar: the label hides on very narrow phones;
+		     aria-label/title above keep the name available. -->
+		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
+	</a>
+{/snippet}
+
 <nav
 	aria-label="Primary"
 	class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
 >
-	{#each tabs as t (t.href)}
-		{@const active = isActive(t)}
-		{@const Icon = t.icon}
-		<a
-			href={t.href}
-			aria-label={t.label}
-			title={t.label}
-			aria-current={active ? 'page' : undefined}
-			class={cn(
-				'flex min-h-11 items-center gap-2 rounded-full text-sm font-medium transition-colors',
-				active
-					? 'bg-primary/10 px-3 text-primary min-[390px]:px-4'
-					: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
-			)}
-		>
-			<Icon class="size-4" />
-			<!-- Five tabs + bell + avatar: the label hides on very narrow phones;
-			     aria-label/title above keep the name available. -->
-			{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
-		</a>
+	{#each leftTabs as t (t.href)}
+		{@render tabLink(t)}
 	{/each}
-
-	<RemindersBell />
 
 	<Popover.Root bind:open={menuOpen}>
 		<Popover.Trigger
@@ -192,7 +199,7 @@
 		</Popover.Trigger>
 		<Popover.Content
 			side="top"
-			align="end"
+			align="center"
 			collisionPadding={12}
 			class="w-64 max-w-[calc(100vw-1.5rem)] p-1.5"
 		>
@@ -302,6 +309,12 @@
 			</button>
 		</Popover.Content>
 	</Popover.Root>
+
+	{#each rightTabs as t (t.href)}
+		{@render tabLink(t)}
+	{/each}
+
+	<RemindersBell />
 </nav>
 
 <Dialog.Root bind:open={confirmOpen}>
