@@ -128,6 +128,39 @@ describe("health snapshot builder", () => {
   });
 });
 
+describe("workout history — the activity ledger", () => {
+  it("merges logged workouts with the step-derived floor, per local day", () => {
+    const now = utc(`${DATE}T18:00:00Z`);
+    const dayMs = 86_400_000;
+    const snap = buildHealthSnapshot(
+      {
+        workouts: [
+          // yesterday: a logged 40-min run
+          {
+            start: now - dayMs - 3_600_000,
+            end: now - dayMs - 3_600_000 + 40 * 60_000,
+            durationSec: 2400,
+          },
+        ],
+        dailySteps: [
+          // yesterday: 2 000 steps (→ 20 min) — the run wins (40 > 20)
+          { start: now - dayMs - 4 * 3_600_000, value: 2000 },
+          // today: no workout, 6 000 steps → 60 min from steps alone
+          { start: now - 4 * 3_600_000, value: 6000 },
+        ],
+      },
+      now,
+      TZ,
+    );
+    const hist = snap.workoutHistory ?? [];
+    expect(hist).toHaveLength(2);
+    expect(hist[0].sessions).toBe(1);
+    expect(hist[0].minutes).toBe(40); // max(workout 40, steps 20)
+    expect(hist[1].sessions).toBe(0);
+    expect(hist[1].minutes).toBe(60); // steps recorded themselves
+  });
+});
+
 describe("sleep debt", () => {
   const night = (date: string, asleepMin: number) => ({ date, asleepMin });
   const day = (n: number) =>

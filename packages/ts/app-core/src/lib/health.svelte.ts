@@ -20,7 +20,13 @@ const PLANNING_FRESHNESS_MS = 6 * 3_600_000;
 const DAY_MS = 86_400_000;
 
 /** What Pendi reads — the full set the energy model consumes. */
-const METRICS: HealthMetric[] = ['sleep', 'workouts', 'restingHeartRate', 'heartRateVariability'];
+const METRICS: HealthMetric[] = [
+	'sleep',
+	'workouts',
+	'steps',
+	'restingHeartRate',
+	'heartRateVariability'
+];
 
 export type HealthStatus =
 	| 'idle' // before init(), and forever on web (no bridge)
@@ -201,9 +207,20 @@ class HealthStore {
 			midnight.setHours(0, 0, 0, 0);
 			const todayStart = midnight.getTime();
 
-			const [sleep, workouts, rhr, hrv] = await Promise.all([
+			const [sleep, workouts, steps, rhr, hrv] = await Promise.all([
 				bridge.querySleep({ start: now - 15 * DAY_MS, end: now }).catch(() => null),
-				bridge.queryWorkouts({ start: todayStart - DAY_MS, end: now }).catch(() => null),
+				// A fortnight of sessions — the movement chart's recorded bars.
+				bridge.queryWorkouts({ start: todayStart - 14 * DAY_MS, end: now }).catch(() => null),
+				// Steps record themselves — the always-on activity floor, so a
+				// walk counts without anyone logging a "workout".
+				bridge
+					.queryAggregated({
+						metric: 'steps',
+						start: todayStart - 14 * DAY_MS,
+						end: now,
+						bucket: 'day'
+					})
+					.catch(() => null),
 				bridge
 					.queryAggregated({
 						metric: 'restingHeartRate',
@@ -236,7 +253,8 @@ class HealthStore {
 						})) ?? null,
 					restingHeartRate: rhr?.buckets.map((b) => ({ start: b.start, value: b.value })) ?? null,
 					heartRateVariability:
-						hrv?.buckets.map((b) => ({ start: b.start, value: b.value })) ?? null
+						hrv?.buckets.map((b) => ({ start: b.start, value: b.value })) ?? null,
+					dailySteps: steps?.buckets.map((b) => ({ start: b.start, value: b.value })) ?? null
 				},
 				now,
 				-new Date().getTimezoneOffset()

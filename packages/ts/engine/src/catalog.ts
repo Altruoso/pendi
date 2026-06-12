@@ -74,6 +74,13 @@ export const WORKOUT_TUNING = {
   lateGuardMin: 90,
   /** Ignore sessions shorter than this (noise). */
   minSessionMin: 5,
+  /**
+   * Steps→moderate-minutes floor for days without logged workouts: ~100
+   * steps/min is the canonical moderate-intensity walking cadence
+   * (Tudor-Locke 2018, BJSM). The phone counts steps with zero user action —
+   * the whole point is that activity records itself.
+   */
+  stepsPerModerateMin: 100,
 } as const;
 
 export const NAP_TUNING = {
