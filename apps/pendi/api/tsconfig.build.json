@@ -7,6 +7,11 @@
     "**/*spec.ts"
   ],
   "compilerOptions": {
-    "rootDir": "./src"
+    "rootDir": "./src",
+    // deleteOutDir wipes dist/ on every nest boot; an incremental
+    // tsbuildinfo then claims everything is already emitted and tsc writes
+    // NOTHING into the fresh dist → "Cannot find module dist/main". The two
+    // can't coexist — builds here are seconds anyway.
+    "incremental": false
   }
 }

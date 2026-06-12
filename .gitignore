@@ -22,3 +22,6 @@ target/
 s3/data/
 db/valkey
 .pnpm-store
+
+# Build artifacts — never track; a stale one breaks every nest boot (see tsconfig.build.json)
+*.tsbuildinfo
