@@ -1,11 +1,17 @@
 import type {
+	BalanceDay,
+	CreatePursuitRequest,
 	DayOverride,
+	FinishPushRequest,
 	GeneratedDayPlan,
 	HealthSnapshot,
+	LogPursuitProgressRequest,
 	OnboardingProfile,
+	ProfileQuotas,
 	SaveOverrideRequest,
 	ScheduleUpdateRequest,
-	ScheduleVersion
+	ScheduleVersion,
+	UpdatePursuitRequest
 } from '@pendi/types';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 
@@ -60,9 +66,13 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		const nextWakeOverride = engine.wakeOverrideOf(
 			await repos.overrides.byDate(LOCAL_USER, nextDay).catch(() => [])
 		);
+		// Pursuits work fully offline: suggestion blocks + quota reports come
+		// from the same engine code the server runs.
+		const pursuits = await repos.pursuits.listByUser(LOCAL_USER).catch(() => []);
 		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
 			health,
-			nextWakeOverride
+			nextWakeOverride,
+			pursuits
 		});
 	}
 
@@ -121,7 +131,11 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		proposeMeetup: () => serverOnly('Circle'),
 		respondMeetup: () => serverOnly('Circle'),
 		createExamPlan: () => serverOnly('Exam plans'),
-		confirmExamPlan: () => serverOnly('Exam plans')
+		confirmExamPlan: () => serverOnly('Exam plans'),
+		// Tracked media lives server-side, so promotion does too; suggestions
+		// degrade to a graceful empty (the Lists tab teaches the same thing).
+		promoteMediaToPursuit: () => serverOnly('Watchlist'),
+		getPursuitSuggestions: async () => ({ aiAvailable: false, suggestions: [] })
 	};
 
 	const impl = {
@@ -229,7 +243,177 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		dismissReminder: (id: string) => repos.reminders.setStatus(LOCAL_USER, id, 'dismissed'),
 		getFocusSessions: (date: string) => repos.focusSessions.forDay(LOCAL_USER, date),
 		recordFocus: (input: Record<string, unknown>) =>
-			repos.focusSessions.record(LOCAL_USER, input as never)
+			repos.focusSessions.record(LOCAL_USER, input as never),
+
+		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
+		getPursuits: () => repos.pursuits.listByUser(LOCAL_USER),
+		createPursuit: (input: CreatePursuitRequest) =>
+			repos.pursuits.createFor(LOCAL_USER, {
+				...input,
+				status: 'active',
+				log:
+					input.progress.current > 0
+						? [
+								{
+									at: nowIso(),
+									delta: input.progress.current,
+									note: 'credited at creation',
+									source: 'media-sync' as const
+								}
+							]
+						: [],
+				createdAt: nowIso()
+			}),
+		updatePursuit: async (id: string, patch: UpdatePursuitRequest) => {
+			const existing = await repos.pursuits.get(LOCAL_USER, id);
+			if (!existing) throw new Error('No such pursuit');
+			const updated = await repos.pursuits.patch(LOCAL_USER, id, {
+				...patch,
+				...(patch.status === 'done' && existing.status !== 'done'
+					? { completedAt: nowIso() }
+					: {})
+			});
+			if (!updated) throw new Error('No such pursuit');
+			if (patch.status && patch.status !== 'done' && existing.completedAt) {
+				await repos.pursuits.clearCompletion(LOCAL_USER, id);
+				return { ...updated, completedAt: undefined };
+			}
+			return updated;
+		},
+		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
+		logPursuitProgress: async (id: string, input: LogPursuitProgressRequest) => {
+			const pursuit = await repos.pursuits.get(LOCAL_USER, id);
+			if (!pursuit) throw new Error('No such pursuit');
+			const delta = input.delta ?? (input.current ?? 0) - pursuit.progress.current;
+			const next = engine.applyProgressLog(pursuit, {
+				at: nowIso(),
+				delta,
+				note: input.note,
+				source: 'user'
+			});
+			const updated = await repos.pursuits.patch(LOCAL_USER, id, {
+				progress: next.progress,
+				log: next.log,
+				status: next.status,
+				...(next.completedAt ? { completedAt: next.completedAt } : {})
+			});
+			if (!updated) throw new Error('No such pursuit');
+			if (pursuit.completedAt && !next.completedAt) {
+				await repos.pursuits.clearCompletion(LOCAL_USER, id);
+				return { ...updated, completedAt: undefined };
+			}
+			return updated;
+		},
+		// The keyword heuristic runs on-device — same engine code the server
+		// uses as its keyless floor; aiAvailable stays honest.
+		classifyGame: async (title: string) => {
+			const h = engine.classifyGameHeuristic(title);
+			return {
+				disposition: h.disposition,
+				reason:
+					h.disposition === 'amenity'
+						? 'Looks like a repeatable setup — sessions, not an ending.'
+						: '',
+				aiAvailable: false,
+				tags: h.tags
+			};
+		},
+		planFinishPush: async (id: string, input: FinishPushRequest) => {
+			const profile = await requireProfile();
+			const [pursuit, all] = await Promise.all([
+				repos.pursuits.get(LOCAL_USER, id),
+				repos.pursuits.listByUser(LOCAL_USER)
+			]);
+			if (!pursuit) throw new Error('No such pursuit');
+			if (pursuit.status !== 'active') throw new Error('Only an active pursuit can get a push.');
+			const d = engine.goalDistanceOf(pursuit);
+			if (d == null) throw new Error('Give this pursuit a measurable total first.');
+			if (d > engine.PURSUIT_TUNING.pushMaxDistance) {
+				throw new Error(
+					`A finish push is for the home stretch — you're ~${Math.round(d * 100)}% from the end.`
+				);
+			}
+			if (engine.inCompletionCooldown(all, input.from)) {
+				throw new Error('Something just got finished — let the win breathe for a few days.');
+			}
+			const version = await currentVersion(input.from);
+			const blocks = version ? version.blocks : engine.buildBaseSchedule(profile);
+			const composed = engine.composeFinishPush(
+				blocks,
+				profile,
+				pursuit,
+				{ from: input.from, to: input.to },
+				{ dailyMin: input.dailyMin }
+			);
+			if (composed.days.length === 0) throw new Error('Those days are too full for a push.');
+			const pushVersion: ScheduleVersion = {
+				id: crypto.randomUUID(),
+				priority: engine.FINISH_PUSH_PRIORITY,
+				validFrom: input.from,
+				validUntil: input.to,
+				blocks: composed.blocks,
+				source: 'user',
+				createdAt: nowIso()
+			};
+			await repos.schedules.append(LOCAL_USER, pushVersion);
+			return {
+				versionId: pushVersion.id,
+				perDayMin: composed.perDayMin,
+				days: composed.days,
+				pausedUids: composed.pausedUids,
+				note: composed.note
+			};
+		},
+		cancelFinishPush: async (id: string) => {
+			const prefix = engine.pursuitPushUid(id);
+			const versions = await repos.schedules.listByUser(LOCAL_USER);
+			const isPush = (v: ScheduleVersion) => v.blocks.some((b) => b.uid.startsWith(prefix));
+			const active = versions.filter(
+				(v) => isPush(v) && (v.validUntil == null || v.validUntil >= todayStr())
+			);
+			if (!active.length) return;
+			const until = active
+				.map((v) => v.validUntil)
+				.sort()
+				.at(-1);
+			const restored = engine.resolveSchedule(
+				versions.filter((v) => !isPush(v)),
+				todayStr()
+			);
+			if (!restored) return;
+			await repos.schedules.append(LOCAL_USER, {
+				id: crypto.randomUUID(),
+				priority: engine.FINISH_PUSH_PRIORITY,
+				validFrom: todayStr(),
+				validUntil: until ?? todayStr(),
+				blocks: restored.blocks,
+				source: 'user',
+				createdAt: nowIso()
+			});
+		},
+		saveQuotas: async (quotas: ProfileQuotas) => {
+			const profile = await requireProfile();
+			const next = { ...profile, quotas };
+			await repos.profiles.save(LOCAL_USER, next);
+			return next;
+		},
+		getBalanceHistory: async (from: string, to: string) => {
+			const profile = await requireProfile();
+			const span = Math.round(
+				(Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000
+			);
+			if (Number.isNaN(span) || span < 0) return [];
+			const days = Math.min(span, 30) + 1;
+			const out: BalanceDay[] = [];
+			for (let i = 0; i < days; i++) {
+				const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000)
+					.toISOString()
+					.slice(0, 10);
+				const plan = await planFor(profile, date);
+				if (plan.balance) out.push({ date, balance: plan.balance, quota: plan.quota });
+			}
+			return out;
+		}
 	};
 
 	return impl as unknown as PendiApi;
