@@ -16,6 +16,7 @@
 		band,
 		unit = 'h',
 		color = 'var(--kind-rest)',
+		today,
 		ariaLabel,
 		class: className
 	}: {
@@ -26,6 +27,8 @@
 		unit?: 'h' | 'min';
 		/** Any CSS color — usually a `var(--kind-*)` token. */
 		color?: string;
+		/** ISO date to mark as today — its bar reads stronger, labeled "Today". */
+		today?: string;
 		ariaLabel: string;
 		class?: string;
 	} = $props();
@@ -89,6 +92,7 @@
 					{@const x = xScale(d.date) ?? 0}
 					{@const y = yScale(d.value)}
 					{@const h = Math.max(2, height - y)}
+					{@const isToday = today != null && d.date === today}
 					{#if inBand(d.value)}
 						<rect
 							{x}
@@ -96,7 +100,7 @@
 							width={xScale.bandwidth()}
 							height={h}
 							fill={color}
-							opacity="0.85"
+							opacity={isToday ? 1 : 0.75}
 							rx="2.5"
 						/>
 					{:else}
@@ -108,19 +112,25 @@
 							height={Math.max(2, h - 1.5)}
 							fill="none"
 							stroke={color}
-							stroke-width="1.5"
-							opacity="0.55"
+							stroke-width={isToday ? 2 : 1.5}
+							opacity={isToday ? 0.9 : 0.5}
 							rx="2.5"
 						/>
 					{/if}
+					{#if isToday}
+						<!-- Today's pin — a quiet dot floating just above the bar. -->
+						<circle cx={x + xScale.bandwidth() / 2} cy={Math.max(4, y - 5)} r="1.75" fill={color} />
+					{/if}
 				{/each}
 
-				<!-- Band edges, right rail. -->
-				<text
-					x={width + 5}
-					y={yScale(band.min) + 3}
-					class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.min)}</text
-				>
+				<!-- Band edges, right rail (a floor of 0 goes without saying). -->
+				{#if band.min > 0}
+					<text
+						x={width + 5}
+						y={yScale(band.min) + 3}
+						class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.min)}</text
+					>
+				{/if}
 				{#if band.max != null}
 					<text
 						x={width + 5}
@@ -134,8 +144,15 @@
 					>{dayLabel(data[0].date)}</text
 				>
 				{#if data.length > 1}
-					<text x={width} y={height + 12} text-anchor="end" class="fill-muted-foreground text-[9px]"
-						>{dayLabel(data[data.length - 1].date)}</text
+					{@const last = data[data.length - 1]}
+					<text
+						x={width}
+						y={height + 12}
+						text-anchor="end"
+						class={last.date === today
+							? 'fill-foreground text-[9px] font-medium'
+							: 'fill-muted-foreground text-[9px]'}
+						>{last.date === today ? 'Today' : dayLabel(last.date)}</text
 					>
 				{/if}
 			</Svg>

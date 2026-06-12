@@ -218,6 +218,12 @@ export const QUOTA_TUNING = {
   youTimeDefaultMin: 210,
   /** Sleep shortfall slack before a note appears (soft target, never alarm). */
   sleepWarnSlackMin: 30,
+  /**
+   * Minutes a cycle spends on its own upkeep — the engine's standing anchors
+   * (three meals ≈ 2h, gentle start 30m, wind-down 45m ≈ 3h). Feeds the
+   * SUGGESTED obligations ceiling: waking span − you-time target − this.
+   */
+  maintenanceMin: 180,
 } as const;
 
 // ── Sleep guidance (§2c) — defends the user's target ────────────────────────

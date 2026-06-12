@@ -224,6 +224,26 @@ export function youTimeTargetFor(profile: OnboardingProfile): number {
   return profile.quotas?.youTimeMin ?? QUOTA_TUNING.youTimeDefaultMin;
 }
 
+/**
+ * The obligations ceiling: the user's own when set (canonical), else a
+ * SUGGESTED one derived from the day's own arithmetic — the waking span
+ * minus the you-time target minus the engine's maintenance anchors (meals,
+ * gentle start, wind-down). Past this line a cycle can no longer hold both
+ * its obligations and the life around them; the line suggests, never vetoes.
+ */
+export function obligatedCeilingFor(profile: OnboardingProfile): number {
+  if (profile.quotas?.obligatedMaxMin != null) {
+    return profile.quotas.obligatedMaxMin;
+  }
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const waking = sleep - wake;
+  const ceiling =
+    waking - youTimeTargetFor(profile) - QUOTA_TUNING.maintenanceMin;
+  return Math.min(780, Math.max(300, ceiling));
+}
+
 const durOf = (b: PlanBlock): number => {
   const s = minutesOfISO(b.start);
   const e = minutesOfISO(b.end);
@@ -272,14 +292,14 @@ export function quotaReportFor(
             : "ok",
     },
   };
-  const max = profile.quotas?.obligatedMaxMin;
-  if (max != null) {
-    report.obligated = {
-      plannedMin: balance.obligatedMin,
-      maxMin: max,
-      state: balance.obligatedMin > max ? "over" : "ok",
-    };
-  }
+  // Always reported: the user's ceiling when set, the suggested one
+  // otherwise — charts and the today view need the line either way.
+  const max = obligatedCeilingFor(profile);
+  report.obligated = {
+    plannedMin: balance.obligatedMin,
+    maxMin: max,
+    state: balance.obligatedMin > max ? "over" : "ok",
+  };
   return report;
 }
 
@@ -309,7 +329,12 @@ export function quotaNotes(
       `Today runs tight on you-time (~${hoursish(quota.youTime.plannedMin)}) — guard the gaps; the squeeze is the schedule, not you.`,
     );
   }
-  if (quota.obligated?.state === "over") {
+  // Only the user's OWN ceiling earns a note — the suggested one stays a
+  // quiet chart line (suggest, don't push).
+  if (
+    profile.quotas?.obligatedMaxMin != null &&
+    quota.obligated?.state === "over"
+  ) {
     notes.push(
       `Obligations run past your ${hoursish(quota.obligated.maxMin)} ceiling today — an honest day, not a failing one.`,
     );

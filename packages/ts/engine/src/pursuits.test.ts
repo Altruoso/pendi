@@ -188,13 +188,18 @@ describe("quotas", () => {
     expect(q.youTime.plannedMin).toBe(
       Math.max(0, plan.balance!.freeMin + plan.balance!.personalMin - mealMin),
     );
-    // Obligated report only exists when the user set a ceiling.
-    expect(q.obligated).toBeUndefined();
+    // Obligations always get a ceiling: suggested from the day's arithmetic
+    // (waking 16h − you-time 3.5h − maintenance 3h = 9.5h) until the user
+    // sets their own, which is canonical.
+    expect(q.obligated).toBeDefined();
+    expect(q.obligated!.maxMin).toBe(570);
+    expect(q.obligated!.state).toBe("ok"); // 8h work fits under 9.5h
     const withCeiling = expandSchedule(
       buildBaseSchedule(profile),
       { ...profile, quotas: { obligatedMaxMin: 360, weekAnchor: "MO" } },
       DATE,
     );
+    expect(withCeiling.quota!.obligated!.maxMin).toBe(360); // the user's wins
     expect(withCeiling.quota!.obligated!.state).toBe("over"); // 8h work > 6h ceiling
   });
 

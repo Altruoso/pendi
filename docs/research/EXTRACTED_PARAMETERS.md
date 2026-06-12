@@ -175,6 +175,16 @@ Engine code references: `packages/ts/engine/src/{pursuits,catalog,schedule}.ts`
   Source: Hirshkowitz et al. 2015, Sleep Health 1(1):40–43
   (doi:10.1016/j.sleh.2014.12.010).
 
+- **The suggested obligations ceiling is the model's own arithmetic, not an
+  external citation** — `obligatedCeilingFor()` = waking span − you-time
+  target − `maintenanceMin` (180: the engine's standing meal/gentle-start/
+  wind-down anchors), clamped to [5 h, 13 h]. For a 16 h waking day with the
+  3.5 h you-time default that's 9.5 h: past it, a cycle mathematically cannot
+  hold both its obligations and the life around them. A user-set
+  `quotas.obligatedMaxMin` overrides it entirely (canonical), and only the
+  user's own ceiling ever produces a day note — the suggested one stays a
+  quiet chart line.
+
 - **Temporal landmarks motivate fresh starts**
   **[vendored: dai-2014-fresh-start-effect]** — gym visits, diet searches and
   commitment contracts all spike after week/month/year/birthday boundaries;

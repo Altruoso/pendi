@@ -60,6 +60,11 @@
 			"svelte": "./dist/components/cycle-band-chart.svelte",
 			"default": "./dist/components/cycle-band-chart.svelte"
 		},
+		"./cycle-donut": {
+			"types": "./dist/components/cycle-donut.svelte.d.ts",
+			"svelte": "./dist/components/cycle-donut.svelte",
+			"default": "./dist/components/cycle-donut.svelte"
+		},
 		"./pursuit-pace": {
 			"types": "./dist/components/pursuit-pace.svelte.d.ts",
 			"svelte": "./dist/components/pursuit-pace.svelte",
