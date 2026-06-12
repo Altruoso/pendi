@@ -60,6 +60,10 @@ Engine: `buildBaseSchedule`, `resolveSchedule`, `expandSchedule`
 still picks whatever version was effective then. Day-to-day tweaks are override
 rows, which are immutable historical record once the day passes.
 
+Temporary **ranged** versions (`validFrom`/`validUntil`, `priority > 0`) layer a
+bounded stretch over the base schedule and expire by themselves — the mechanism
+behind pursuit finish pushes ([GOALS.md](GOALS.md#suggestion-vs-finish-push)).
+
 ## Profile-driven, never assumed
 
 - **Commitments, not just "work".** Scheduled obligations are a typed list —

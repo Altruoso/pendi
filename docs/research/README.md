@@ -85,3 +85,19 @@ block scripted downloads, so click through to read. Each entry notes the model c
 | Evening exercise & sleep (review) | vigorous late exercise delays melatonin → bar exercise ~90 min pre-sleep | 🔗 [Sleep Foundation](https://www.sleepfoundation.org/physical-activity/best-time-of-day-to-exercise-for-sleep) |
 | Time-of-day effects on skill acquisition & consolidation (Sci Rep 2022) | afternoon training consolidates better → Practice window | 📄 `skill-consolidation-time-of-day-2022.pdf` |
 | Wieth & Zacks — "When the non-optimal is optimal" | insight solved better at off-peak → Create is energy-flexible | 🔗 [Sci Am](https://www.scientificamerican.com/article/your-best-creative-time-not-when-you-think/) · 🔗 [paper](https://philpapers.org/rec/WIETOD) |
+
+## Pursuits, quotas & leisure ([GOALS.md](../GOALS.md))
+
+| Paper | Grounds | File / link |
+|---|---|---|
+| Kivetz, Urminsky & Zheng 2006 — goal-gradient resurrected | `d_t = remaining/total`; finish-push eligibility ≤ ~0.25; effort resets post-completion → cooldown | 📄 `kivetz-2006-goal-gradient.pdf` |
+| Nunes & Drèze 2006 — endowed progress effect | credit pre-existing progress at creation; never render a started thing at 0% | 🔗 [DOI 10.1086/500480](https://doi.org/10.1086/500480) |
+| Harkin et al. 2016 — progress-monitoring meta-analysis | tracking hub lift (d≈0.40); explicit recording > passive (0.43 vs 0.29); reporting recipient ×2.5 → weekly review chat | 📄 `harkin-2016-progress-monitoring-meta.pdf` |
+| Locke & Latham 2002 — goal-setting theory | specific targets + pace-vs-required feedback; proximal milestones for complex pursuits | 📄 `locke-latham-2002-goal-setting.pdf` |
+| Gollwitzer & Sheeran 2006 — implementation intentions | concrete slots for todos/pursuits (d=.65); shielding booked slots (d=.77) | 📄 `gollwitzer-sheeran-2006-implementation-intentions.pdf` (scan, no text layer) + 📄 `gollwitzer-sheeran-nci-implementation-intentions-summary.pdf` |
+| Dai, Milkman & Riis 2014 — fresh start effect | quota review/reset anchored at temporal landmarks (`weekAnchor`) | 📄 `dai-2014-fresh-start-effect.pdf` |
+| Sharif, Mogilner & Hershfield 2021 — discretionary time & SWB | you-time band 2–5 h/cycle, midpoint 3.5 h; <2 h → stress relief; >5 h → bias productive/social/active, never warn | 📄 `sharif-2021-discretionary-time.pdf` |
+| Hirshkowitz et al. 2015 — NSF sleep duration recommendations | default sleep quota by age band (adults 7–9 h/cycle) | 🔗 [journal](https://www.sleephealthjournal.org/article/S2352-7218(15)00015-7/fulltext) · 🔗 [PubMed 29073412](https://pubmed.ncbi.nlm.nih.gov/29073412/) |
+| Stebbins — serious leisure perspective (casual / serious / project-based) | hobby = serious leisure; amenity session = casual leisure (no terminal state); pursuit = project-based leisure | 🔗 [SLP concepts](https://www.seriousleisure.net/concepts.html) · 🔗 [1997 paper](https://doi.org/10.1080/026143697375485) · 🔗 [2005 project-based](https://doi.org/10.1080/0261436042000180832) |
+| Przybylski, Rigby & Ryan 2010 — motivational model of game engagement | game-as-amenity criterion (repeatable need satisfaction, no terminal state); harmonious vs obsessive — never hour-cap games | 📄 `przybylski-2010-video-game-engagement.pdf` |
+| Sonnentag & Fritz 2007 — recovery experience questionnaire | leisure affordances: detachment / relaxation / mastery / control; control = always offer, never lock | 📄 `sonnentag-fritz-2007-recovery-experiences.pdf` |

@@ -96,6 +96,127 @@ and `docs/ENERGY_MODEL.md`.
   Source: Kaplan 1995, *The restorative benefits of nature*, J Environ Psychol
   15(3):169–182 (doi:10.1016/0272-4944(95)90001-2).
 
+## Pursuits & you-time quotas
+
+Engine code references: `packages/ts/engine/src/{pursuits,catalog,schedule}.ts`
+(`PURSUIT_TUNING`, `QUOTA_TUNING`) and `docs/GOALS.md`.
+
+- **Goal gradient: effort accelerates with *proportional* closeness to the
+  finish line** **[vendored: kivetz-2006-goal-gradient]** — café reward cards
+  show ~20% shorter inter-purchase intervals near completion (~16% total
+  compression); the canonical distance term is `d_t = (total − current) /
+  total`, and effort *resets to baseline* after each completed goal. Engine:
+  `goalDistanceOf()` is the eligibility term everywhere; evening pursuit
+  suggestion arms at `d_t ≤ 0.33`, finish-push at `d_t ≤ 0.25`
+  (`pushMaxDistance`); `cooldownDays = 3` blocks chaining the next pursuit at
+  push intensity (also matches the warm no-pressure tone).
+  Source: Kivetz, Urminsky & Zheng 2006, JMR 43(1):39–58
+  (doi:10.1509/jmkr.43.1.39).
+
+- **Endowed progress: a credited head start raises completion.** A 12-stamp
+  card with 2 pre-stamps (same real requirement as 10) completes ~20% faster;
+  car-wash field experiment: completion 19% → 34%. Engine/UI: pursuit creation
+  backfills `progress.current` from any creditable source (watched episodes,
+  hours already played) — a started thing never renders at 0%.
+  Sources: Kivetz 2006 (illusionary-progress experiments) **[vendored]**;
+  Nunes & Drèze 2006, JCR 32(4):504–512 (doi:10.1086/500480).
+
+- **Monitoring progress raises attainment — if it's recorded, and more if
+  it's told to someone** **[vendored: harkin-2016-progress-monitoring-meta]**
+  — 138 experiments, N=19,951: attainment d+ = 0.40 (RCT-only 0.33);
+  *recording* the monitored info beats not (0.43 vs 0.29; objective outcomes
+  0.57 vs 0.23); *reporting* progress to a recipient roughly triples the
+  private effect (0.47–0.55 vs 0.19). Framing (%-done vs amount-left) is a
+  null moderator. Engine/UI: progress logging is an explicit one-tap act
+  (auto-detected progress must be user-confirmed before it's logged);
+  `quotas.weekAnchor` drives a weekly review chat moment where the user
+  *tells* Pendi how pursuits went.
+  Source: Harkin et al. 2016, Psych Bull 142(2):198–229 (doi:10.1037/bul0000025).
+
+- **Specific targets + pace feedback beat vague intentions**
+  **[vendored: locke-latham-2002-goal-setting]** — specific difficult goals
+  outperform "do your best" (d = .42–.80); goals without progress feedback
+  forfeit most of the effect; distal goals work better decomposed into
+  proximal sub-goals. Engine/UI: every pursuit has a measurable
+  `progress.total`; pace copy states both the current trajectory ("at ~2 h a
+  week you'll finish around Jul 5") and the required pace when a target date
+  exists.
+  Source: Locke & Latham 2002, Am Psychol 57(9):705–717
+  (doi:10.1037/0003-066X.57.9.705).
+
+- **Implementation intentions: a concrete when/where slot nearly doubles
+  enactment** **[vendored: gollwitzer-sheeran-2006 + NCI summary]** — if-then
+  plans add d = .65 over bare intentions (whose baseline enactment is ~53%);
+  initiation d = .61, *shielding ongoing pursuit from derailment* d = .77;
+  effects require a strong underlying intention. Engine: pursuits/todos are
+  offered concrete schedule slots; a booked finish-push slot is legitimately
+  *shielded* (conflicting discretionary blocks pause for the range); pushes
+  are only ever user-initiated (the intention-strength gate).
+  Source: Gollwitzer & Sheeran 2006, Adv Exp Soc Psychol 38:69–119
+  (doi:10.1016/S0065-2601(06)38002-1).
+
+- **Discretionary time has a sweet spot — roughly 2–5 h per day, ~3.5 h
+  midpoint** **[vendored: sharif-2021-discretionary-time]** — N=35,375 across
+  NSCW + ATUS: negative quadratic between free time and well-being; *too
+  little* hurts via stress, *too much* hurts only when spent unproductively
+  (productive/social/active use erases the penalty). Engine:
+  `QUOTA_TUNING.youTimeFloorMin = 120`, `youTimeCeilMin = 300`,
+  `youTimeDefaultMin = 210` per wake→sleep cycle; under-floor days get
+  pressure-relief notes (never guilt); over-ceiling days are *never* warned —
+  suggestion copy just leans active/social/mastery.
+  Source: Sharif, Mogilner & Hershfield 2021, JPSP 121(4):933–947
+  (doi:10.1037/pspp0000391).
+
+- **Sleep quota defaults come from the NSF age bands** — adults (18–64)
+  7–9 h, 65+ 7–8 h, teens 8–10 h per night (= per cycle here). Engine:
+  `quotas.sleepMin` defaults to the existing age-based `sleepNeedMin()`
+  (engine/health.ts), which encodes these bands; the quota is a soft target
+  with personal calibration, never an alarm.
+  Source: Hirshkowitz et al. 2015, Sleep Health 1(1):40–43
+  (doi:10.1016/j.sleh.2014.12.010).
+
+- **Temporal landmarks motivate fresh starts**
+  **[vendored: dai-2014-fresh-start-effect]** — gym visits, diet searches and
+  commitment contracts all spike after week/month/year/birthday boundaries;
+  past lapses get filed into a closed mental account. Engine:
+  `quotas.weekAnchor` (default MO) anchors the weekly quota reset + review;
+  re-engagement nudges prefer landmark days.
+  Source: Dai, Milkman & Riis 2014, Mgmt Sci 60(10):2563–2582
+  (doi:10.1287/mnsc.2014.1901).
+
+- **Hobby vs amenity vs pursuit is the serious/casual/project-based leisure
+  trichotomy.** Serious leisure = systematic practice with a "career" of
+  skill (→ recurring profile `Goal`, the settings "Hobbies"); casual leisure =
+  immediately rewarding, no special training, *no terminal state* (→ amenity
+  sessions: sim rig + Gran Turismo); project-based leisure = short-term,
+  moderately complicated, finite (→ `Pursuit`: finish Silksong, read a book).
+  Completion semantics belong to pursuits only.
+  Source: Stebbins — seriousleisure.net/concepts; 1997 Leisure Studies 16(1)
+  (doi:10.1080/026143697375485); 2005 Leisure Studies 24(1)
+  (doi:10.1080/0261436042000180832).
+
+- **Games satisfy real needs; risk lives in motivational quality, not
+  hours** **[vendored: przybylski-2010-video-game-engagement]** — enjoyment
+  and post-play mood track competence/autonomy/relatedness satisfaction;
+  obsessive (have-to) engagement — not playtime — predicts harm, and it grows
+  from need-thwarted daily life. Engine/persona: open-ended games are
+  amenities (no totals, no completion talk, no hour caps); narrative games
+  with terminal states are pursuit candidates; play after satisfied days is
+  treated as legitimate restoration.
+  Source: Przybylski, Rigby & Ryan 2010, Rev Gen Psychol 14(2):154–166
+  (doi:10.1037/a0019440).
+
+- **Recovery comes from experiences, not activities: detachment, relaxation,
+  mastery, control** **[vendored: sonnentag-fritz-2007-recovery-experiences]**
+  — four validated 4-item scales; detachment & control relate to lower
+  exhaustion/sleep problems; effortful off-domain leisure (mastery) still
+  recovers. Engine: optional `affordances` tags on amenities/pursuits;
+  suggestion copy after high-load cycles prefers detachment+relaxation,
+  moderate days may lean mastery; *control is non-negotiable* — Pendi offers
+  choices, never locks an evening.
+  Source: Sonnentag & Fritz 2007, J Occup Health Psychol 12(3):204–221
+  (doi:10.1037/1076-8998.12.3.204).
+
 ## Already-vendored corpus (pre-existing)
 
 `ericsson-1993-deliberate-practice` (≤4 h/day deliberate-practice ceiling),

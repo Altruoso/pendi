@@ -444,7 +444,9 @@ template stands as-is; it already sits inside the band.
 ## 6. Activity timing & goal placement
 
 §1–5 say *when energy is high* and *how many* events fit. This says **where each goal goes** — the
-deterministic placement that turns a user's goals into a day. The old engine just stacked every goal
+deterministic placement that turns a user's goals into a day. (Recurring goals here are the
+*practices* — settings "Hobbies". The finite, finish-line side — pursuits, time quotas, finish
+pushes — is its own document: [GOALS.md](GOALS.md).) The old engine just stacked every goal
 into one evening pile (and overflowed by *colliding* them); this replaces that with energy- and
 preference-aware placement around the user's **commitments** (work, school, class, appointment…).
 
