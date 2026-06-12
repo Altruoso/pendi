@@ -398,6 +398,49 @@
 		return out;
 	});
 
+	// The character lenses as their own folded group — leisure (banded),
+	// mind engaged (descriptive, no band by design), body moved (banded,
+	// device-measured first). Same disclosure pattern as practice streams.
+	let characterOpen = $state(false);
+	const characterRows = $derived.by((): NeedRow[] => {
+		if (!viewQuota || !selected) return [];
+		const rows: NeedRow[] = [];
+		if (viewQuota.leisure) {
+			rows.push({
+				label: 'Leisure',
+				color: 'var(--leisure)',
+				value: viewQuota.leisure.plannedMin,
+				floor: viewQuota.leisure.floorMin,
+				ceil: viewQuota.leisure.ceilMin,
+				amount: leisureLine?.amount ?? '',
+				note: isViewingToday ? (leisureLine?.note ?? null) : null
+			});
+		}
+		rows.push({
+			label: 'Mind engaged',
+			color: 'var(--mind)',
+			value: selected.balance.focusMin ?? 0,
+			amount: `${hoursish(selected.balance.focusMin ?? 0)} engaged — the workday included`,
+			note: null
+		});
+		if (viewQuota.movement) {
+			const mv =
+				(!isViewingFuture ? workedOutFor(selected.date) : null) ?? viewQuota.movement.plannedMin;
+			rows.push({
+				label: 'Body moved',
+				color: 'var(--kind-movement)',
+				value: mv,
+				floor: viewQuota.movement.floorMin,
+				ceil: viewQuota.movement.ceilMin,
+				amount: movementLine?.amount ?? '',
+				note: isViewingToday ? (movementLine?.note ?? null) : null,
+				src: movementLine?.src,
+				srcTitle: movementLine?.src === 'measured' ? 'Measured by your device.' : undefined
+			});
+		}
+		return rows;
+	});
+
 	// Deliberate practice, PER STREAM (Ericsson 1993): each practice the day
 	// holds gets its own 0.5–4h envelope — 3h piano + 2h drawing is two
 	// healthy streams, never a five-hour aggregate. They live in a quiet
@@ -486,32 +529,6 @@
 			src: socialLine?.src,
 			srcTitle: srcTitle(socialLine?.src ?? null)
 		});
-		if (viewQuota.leisure) {
-			rows.push({
-				label: 'Leisure',
-				color: 'var(--leisure)',
-				value: viewQuota.leisure.plannedMin,
-				floor: viewQuota.leisure.floorMin,
-				ceil: viewQuota.leisure.ceilMin,
-				amount: leisureLine?.amount ?? '',
-				note: noteGate('Leisure', leisureLine?.note)
-			});
-		}
-		if (viewQuota.movement) {
-			const mv =
-				(!isViewingFuture ? workedOutFor(selected.date) : null) ?? viewQuota.movement.plannedMin;
-			rows.push({
-				label: 'Movement',
-				color: 'var(--kind-movement)',
-				value: mv,
-				floor: viewQuota.movement.floorMin,
-				ceil: viewQuota.movement.ceilMin,
-				amount: movementLine?.amount ?? '',
-				note: noteGate('Movement', movementLine?.note),
-				src: movementLine?.src,
-				srcTitle: srcTitle(movementLine?.src ?? null)
-			});
-		}
 		if (viewQuota.obligated?.loaded) {
 			rows.push({
 				label: 'Obligations',
@@ -616,6 +633,13 @@
 		}))
 	);
 	const movementBand = { min: QUOTA_TUNING.movementFloorMin, max: QUOTA_TUNING.movementCeilMin };
+	const leisureDays = $derived(
+		pastAndToday.map((d) => ({ date: d.date, value: d.balance.leisureMin ?? 0 }))
+	);
+	const leisureBand = { min: QUOTA_TUNING.leisureFloorMin, max: QUOTA_TUNING.leisureCeilMin };
+	const mindDays = $derived(
+		pastAndToday.map((d) => ({ date: d.date, value: d.balance.focusMin ?? 0 }))
+	);
 
 	// Workouts per week vs the exercise hobby's cadence.
 	const exerciseGoal = $derived(profile.goals.find((g) => g.category === 'exercise'));
@@ -705,6 +729,25 @@
 					     a meal while watching anime fills upkeep, you-time, AND
 					     leisure. The ring keeps the strict 24h split. -->
 					<NeedsBars rows={needRows} />
+					{#if characterRows.length}
+						<!-- The character lenses fold away like practice streams. -->
+						<div>
+							<button
+								type="button"
+								class="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+								aria-expanded={characterOpen}
+								onclick={() => (characterOpen = !characterOpen)}
+							>
+								<ChevronRight
+									class="size-3 transition-transform {characterOpen ? 'rotate-90' : ''}"
+								/>
+								Character — leisure · mind · body
+							</button>
+							{#if characterOpen}
+								<NeedsBars rows={characterRows} class="mt-2 pl-4" />
+							{/if}
+						</div>
+					{/if}
 					{#if practiceRows.length}
 						<!-- Learning experiences fold away — each stream has its own
 						     0.5–4h envelope, so days of many practices stay tidy. -->
@@ -905,6 +948,39 @@
 				Work, classes and fixed commitments — loaded days measure against the
 				{hoursish(obligatedCeiling)} ceiling ({source(profile.quotas?.obligatedMaxMin != null)});
 				free days rest as a dash. Your schedule decides which is which — not the calendar.
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Leisure</p>
+			<CycleBandChart
+				data={leisureDays}
+				band={leisureBand}
+				color="var(--leisure)"
+				{today}
+				marked={selected?.date}
+				ariaLabel="Leisure-character minutes per cycle against the soft band"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Restorative play wherever it lives — a leisure work dinner counts. Thin on loaded days is
+				circumstance, never a failing; far past the band, day after day, quietly crowds out the rest
+				— both just context.
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Mind engaged</p>
+			<CycleBandChart
+				data={mindDays}
+				band={{ min: 0 }}
+				color="var(--mind)"
+				{today}
+				marked={selected?.date}
+				aboveOk
+				ariaLabel="Mental-engagement minutes per cycle — descriptive, no band"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Every focus-character minute, the workday included — purely descriptive, no band by design:
+				how much is right depends on the day you're living. Practice envelopes (per skill) live up
+				in the day view.
 			</p>
 		</div>
 		<div class="space-y-1.5">

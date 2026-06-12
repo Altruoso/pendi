@@ -21,9 +21,9 @@
 		 *  dashed ring just inside the real one, same colors. */
 		ideal?: { label: string; minutes: number; color: string }[];
 		/** Cross-cutting lenses (leisure, mind, movement…): minutes that live
-		 *  INSIDE the slices rather than beside them, drawn as thin solid arcs
-		 *  stepping inward from the ideal ring — each sweep is that lens's
-		 *  share of the same 24h. Order = outermost first. */
+		 *  INSIDE the slices rather than beside them, drawn END-TO-END on one
+		 *  thin circle inside the ideal ring — each sweep is that lens's share
+		 *  of the same 24h. */
 		lenses?: { label: string; minutes: number; color: string }[];
 		centerTitle?: string;
 		centerSub?: string;
@@ -67,25 +67,24 @@
 		const large = a1 - a0 > Math.PI ? 1 : 0;
 		return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
 	};
-	// Lens arcs: same 24h denominator as the slices, so each sweep is the
-	// honest share of the day carrying that character. Stepped radii keep
-	// them legible; zero-minute lenses simply don't draw.
-	const R_LENS0 = R_IDEAL - 5;
-	const LENS_STEP = 3.5;
+	// Lens arcs: same 24h denominator as the slices, drawn end-to-end around
+	// ONE thin circle — each sweep is the honest share of the day carrying
+	// that character. Zero-minute lenses simply don't draw; the rare day
+	// whose characters sum past 24h clamps at a full turn.
+	const R_LENS = R_IDEAL - 5;
+	const LENS_PAD = 0.05; // radians between adjacent lens arcs
 	const lensArcs = $derived.by(() => {
 		const total = segments.reduce((n, s) => n + s.minutes, 0) || 1;
-		const a0 = -Math.PI / 2;
-		return (lenses ?? [])
-			.map((l, i) => ({ l, i }))
-			.filter(({ l }) => l.minutes > 0)
-			.map(({ l, i }) => ({
-				...l,
-				d: arcPath(
-					a0,
-					a0 + Math.min(1, l.minutes / total) * 2 * Math.PI * 0.9999,
-					R_LENS0 - i * LENS_STEP
-				)
-			}));
+		const visible = (lenses ?? []).filter((l) => l.minutes > 0);
+		let angle = -Math.PI / 2;
+		const limit = -Math.PI / 2 + 2 * Math.PI * 0.9999;
+		return visible.map((l) => {
+			const span = Math.min(1, l.minutes / total) * 2 * Math.PI;
+			const a0 = Math.min(angle + (visible.length > 1 ? LENS_PAD / 2 : 0), limit);
+			const a1 = Math.min(angle + span - (visible.length > 1 ? LENS_PAD / 2 : 0), limit);
+			angle += span;
+			return { ...l, d: arcPath(a0, Math.max(a0 + 0.01, a1), R_LENS) };
+		});
 	});
 
 	const PAD = 0.06; // radians of breathing room between ideal slices
