@@ -170,6 +170,56 @@ export const ENTRAINMENT_TUNING = {
   daySleepZoneEndMin: 12 * 60, // …12:00 counts as day sleep
 } as const;
 
+// ── Pursuits & finish pushes (docs/GOALS.md) ─────────────────────────────────
+
+export const PURSUIT_TUNING = {
+  /**
+   * Finish-push eligibility: proportional goal distance d_t = remaining/total.
+   * Effort naturally accelerates ~20% near the end (Kivetz 2006) — the push
+   * rides the gradient that's already there, never manufactures one.
+   */
+  pushMaxDistance: 0.25,
+  /** Softer bar for the suggested (dismissable) evening session. */
+  suggestMaxDistance: 0.33,
+  /** A suggested session never exceeds this (minutes). */
+  sessionMaxMin: 60,
+  /** Push block per-day bounds (minutes) — the 120 ceiling keeps a push
+   *  harmonious rather than obsessive (Przybylski 2010 framing). */
+  pushDailyMinMin: 45,
+  pushDailyMaxMin: 120,
+  /** A push range never exceeds this many days. */
+  pushMaxRangeDays: 14,
+  /**
+   * Post-completion cooldown (days): effort resets to baseline after a
+   * finish (Kivetz 2006) — no new push or next-pursuit suggestion while the
+   * win breathes.
+   */
+  cooldownDays: 3,
+  /** Server-side cap on a pursuit's stored log tail. */
+  logCap: 100,
+} as const;
+
+/** Priority for the temporary ranged finish-push schedule version. */
+export const FINISH_PUSH_PRIORITY = 10;
+
+// ── Per-cycle time quotas (docs/GOALS.md) ────────────────────────────────────
+
+export const QUOTA_TUNING = {
+  /**
+   * Discretionary "you time" comfort band per wake→sleep cycle (Sharif 2021:
+   * well-being rises to ~2 h, peaks 2–5 h, declines past 5 h only when the
+   * time is spent passively). Under the floor → pressure-relief copy (the
+   * stress mediator); over the ceiling → never a warning, suggestions just
+   * lean active/social/mastery (the productivity mediator).
+   */
+  youTimeFloorMin: 120,
+  youTimeCeilMin: 300,
+  /** Default target: the band's 3.5 h midpoint. */
+  youTimeDefaultMin: 210,
+  /** Sleep shortfall slack before a note appears (soft target, never alarm). */
+  sleepWarnSlackMin: 30,
+} as const;
+
 // ── Sleep guidance (§2c) — defends the user's target ────────────────────────
 
 export const GUIDANCE_TUNING = {

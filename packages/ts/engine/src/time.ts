@@ -1,11 +1,67 @@
 /**
- * Small time helpers shared by schedule building (schedule.ts) and per-day
- * conflict resolution (resolve-day.ts). Minutes-domain throughout; a day's
- * waking frame may extend past 1440 when sleep crosses midnight.
+ * Small time helpers shared by schedule building (schedule.ts), per-day
+ * conflict resolution (resolve-day.ts) and pursuits (pursuits.ts).
+ * Minutes-domain throughout; a day's waking frame may extend past 1440 when
+ * sleep crosses midnight.
  */
-import type { EnergyLevel } from "@pendi/types";
+import type { EnergyLevel, Weekday } from "@pendi/types";
 
 export type Interval = [number, number];
+
+export const WEEKDAY_ORDER: Weekday[] = [
+  "MO",
+  "TU",
+  "WE",
+  "TH",
+  "FR",
+  "SA",
+  "SU",
+];
+// new Date().getUTCDay(): 0=Sun … 6=Sat
+const BY_UTC_DAY: Weekday[] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** Weekday (MO…SU) of an ISO date, computed in UTC so it's deterministic. */
+export function weekdayOf(date: string): Weekday {
+  const [y, m, d] = date.split("-").map(Number);
+  return BY_UTC_DAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
+/** Does a (simple) RRULE occur on `date`? Handles FREQ=DAILY and FREQ=WEEKLY;BYDAY. */
+export function occursOn(rrule: string, date: string): boolean {
+  const parts: Record<string, string> = {};
+  for (const kv of rrule.split(";")) {
+    const [k, v] = kv.split("=");
+    if (k) parts[k.toUpperCase()] = v ?? "";
+  }
+  if (parts.FREQ === "WEEKLY") {
+    const byday = (parts.BYDAY ?? "").split(",").filter(Boolean);
+    return byday.length === 0 || byday.includes(weekdayOf(date));
+  }
+  return true; // DAILY or unknown → treat as every day
+}
+
+/** RRULE string for a set of weekdays (everything → FREQ=DAILY). */
+export const rruleFor = (days: Weekday[]): string =>
+  days.length >= 7 || days.length === 0
+    ? "FREQ=DAILY"
+    : `FREQ=WEEKLY;BYDAY=${days.join(",")}`;
+
+/** ISO date `n` days after `date` (UTC arithmetic — deterministic). */
+export function addDaysISO(date: string, n: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + n * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Whole days from `a` to `b` (positive when `b` is later). */
+export function daysBetweenISO(a: string, b: string): number {
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  return Math.round(
+    (Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000,
+  );
+}
 
 /** Is [s, e) free of every interval in `ivs`? */
 export const isFree = (ivs: Interval[], s: number, e: number): boolean =>

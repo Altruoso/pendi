@@ -17,6 +17,7 @@ import type {
   DayBalance,
   HealthSnapshot,
   MediaRelease,
+  Pursuit,
   Weekday,
   Goal,
   TimeWindow,
@@ -48,35 +49,22 @@ import {
   isFree,
   isoAt,
   minutesOfISO,
+  occursOn,
+  rruleFor,
+  weekdayOf,
+  WEEKDAY_ORDER,
   type Interval,
 } from "./time.js";
+import { placePursuitBlock, quotaNotes, quotaReportFor } from "./pursuits.js";
 
-const ORDER: Weekday[] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-// new Date().getUTCDay(): 0=Sun … 6=Sat
-const BY_UTC_DAY: Weekday[] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+// Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
+// here so existing `from "./schedule.js"` import sites keep working.
+export { occursOn, weekdayOf } from "./time.js";
+
+const ORDER: Weekday[] = WEEKDAY_ORDER;
 
 /** Transition breathing room between scheduled goal blocks (minutes). */
 const GAP = 10;
-
-/** Weekday (MO…SU) of an ISO date, computed in UTC so it's deterministic. */
-export function weekdayOf(date: string): Weekday {
-  const [y, m, d] = date.split("-").map(Number);
-  return BY_UTC_DAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-}
-
-/** Does a (simple) RRULE occur on `date`? Handles FREQ=DAILY and FREQ=WEEKLY;BYDAY. */
-export function occursOn(rrule: string, date: string): boolean {
-  const parts: Record<string, string> = {};
-  for (const kv of rrule.split(";")) {
-    const [k, v] = kv.split("=");
-    if (k) parts[k.toUpperCase()] = v ?? "";
-  }
-  if (parts.FREQ === "WEEKLY") {
-    const byday = (parts.BYDAY ?? "").split(",").filter(Boolean);
-    return byday.length === 0 || byday.includes(weekdayOf(date));
-  }
-  return true; // DAILY or unknown → treat as every day
-}
 
 /** Spread `cadence` occurrences evenly across the week (no weekend assumptions). */
 export function spreadDays(cadence: number): Weekday[] {
@@ -86,11 +74,6 @@ export function spreadDays(cadence: number): Weekday[] {
   for (let i = 0; i < n; i++) out.add(ORDER[Math.round((i * 7) / n) % 7]);
   return [...out];
 }
-
-const rruleFor = (days: Weekday[]): string =>
-  days.length >= 7 || days.length === 0
-    ? "FREQ=DAILY"
-    : `FREQ=WEEKLY;BYDAY=${days.join(",")}`;
 
 const slug = (s: string): string =>
   s
@@ -517,6 +500,9 @@ export interface ExpandOptions {
   /** Tomorrow's one-off wake override ("HH:MM"), when one exists — echoed
    *  on the plan so tonight's bedtime can back-plan from it. */
   nextWakeOverride?: string;
+  /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
+   *  evening session; the day's quota report reads the user's quotas. */
+  pursuits?: Pursuit[];
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -1007,6 +993,19 @@ export function expandSchedule(
   const resolution = resolveDayConflicts(blocks, profile, date, baseline, pinned);
   blocks = resolution.blocks;
 
+  // A near-finish pursuit gets one suggested session in prime evening time
+  // (placed first, so a release suggestion lands in a second gap if any).
+  const pursuitBlock = placePursuitBlock(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.pursuits,
+    excluded,
+  );
+  if (pursuitBlock) blocks.push(pursuitBlock);
+
   // A fresh episode/chapter/patch gets one suggested slot in free evening time.
   const releaseBlock = placeReleaseBlock(
     blocks,
@@ -1068,6 +1067,9 @@ export function expandSchedule(
     value,
   }));
 
+  const balance = computeBalance(profile, blocks);
+  const quota = quotaReportFor(profile, balance, blocks);
+
   return {
     date,
     intro: buildIntro(profile),
@@ -1075,8 +1077,13 @@ export function expandSchedule(
     targetEvents: blocks.length,
     energyCurve,
     blocks,
-    balance: computeBalance(profile, blocks),
-    conflictNotes: [...resolution.conflictNotes, ...detected.notes],
+    balance,
+    quota,
+    conflictNotes: [
+      ...resolution.conflictNotes,
+      ...detected.notes,
+      ...quotaNotes(profile, quota),
+    ],
     wakeOverride,
     nextWakeOverride: opts.nextWakeOverride,
   };

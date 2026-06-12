@@ -1,0 +1,312 @@
+import { describe, it, expect } from "vitest";
+import type {
+  OnboardingProfile,
+  Pursuit,
+  PursuitLogEntry,
+  Commitment,
+} from "@pendi/types";
+import {
+  applyProgressLog,
+  buildBaseSchedule,
+  classifyGameHeuristic,
+  composeFinishPush,
+  expandSchedule,
+  goalDistanceOf,
+  inCompletionCooldown,
+  needMinFor,
+  paceNeededMinPerWeek,
+  projectedFinishDate,
+  pursuitPushUid,
+  pursuitRemainingMin,
+  pursuitSuggestUid,
+  quotaReportFor,
+  recentPaceMinPerWeek,
+  PURSUIT_TUNING,
+  QUOTA_TUNING,
+} from "./index.js";
+
+const workCommitment: Commitment = {
+  id: "c-work",
+  type: "work",
+  label: "Work",
+  days: ["MO", "TU", "WE", "TH", "FR"],
+  start: "09:00",
+  end: "17:00",
+  commuteMin: 0,
+};
+
+const profile: OnboardingProfile = {
+  name: "Sam",
+  age: 30,
+  sex: "female",
+  wake: "07:00",
+  sleep: "23:00",
+  amenities: [],
+  commitments: [workCommitment],
+  goals: [],
+  location: { label: "Berlin" },
+  essentials: {},
+};
+
+const rdr2 = (over: Partial<Pursuit> = {}): Pursuit => ({
+  id: "p1",
+  title: "Red Dead Redemption 2",
+  kind: "finish-game",
+  progress: { unit: "hours", current: 40, total: 50 },
+  status: "active",
+  log: [],
+  createdAt: "2026-06-01T10:00:00Z",
+  ...over,
+});
+
+const entry = (delta: number, at = "2026-06-10T20:00:00Z"): PursuitLogEntry => ({
+  at,
+  delta,
+  source: "user",
+});
+
+// A Monday, so the work commitment occurs.
+const DATE = "2026-06-08";
+
+describe("goal distance & remaining effort", () => {
+  it("d_t is proportional distance, clamped to [0,1]", () => {
+    expect(goalDistanceOf(rdr2())).toBeCloseTo(0.2);
+    expect(goalDistanceOf(rdr2({ progress: { unit: "hours", current: 0, total: 50 } }))).toBe(1);
+    expect(goalDistanceOf(rdr2({ progress: { unit: "hours", current: 60, total: 50 } }))).toBe(0);
+    expect(goalDistanceOf(rdr2({ progress: { unit: "hours", current: 1 } }))).toBeNull();
+  });
+
+  it("remaining minutes use minPerUnit (hours default to 60)", () => {
+    expect(pursuitRemainingMin(rdr2())).toBe(600);
+    const show = rdr2({
+      kind: "finish-show",
+      progress: { unit: "episodes", current: 20, total: 24, minPerUnit: 24 },
+    });
+    expect(pursuitRemainingMin(show)).toBe(96);
+    const vague = rdr2({ progress: { unit: "sessions", current: 2, total: 10 } });
+    expect(pursuitRemainingMin(vague)).toBeNull();
+  });
+
+  it("pace: needed follows the target date, observed follows the log", () => {
+    const p = rdr2({
+      targetDate: "2026-06-22", // 14 days out → 600 min / 2 weeks
+      log: [entry(2, "2026-06-03T20:00:00Z"), entry(2, "2026-06-06T20:00:00Z")],
+    });
+    expect(paceNeededMinPerWeek(p, DATE)).toBe(300);
+    expect(recentPaceMinPerWeek(p, DATE)).toBe(120); // 4h in 14d → 2h/wk
+    expect(projectedFinishDate(p, DATE)).toBe("2026-07-13"); // 600/120 → 5 wks
+    expect(projectedFinishDate(rdr2(), DATE)).toBeNull(); // no logs → no pace
+  });
+});
+
+describe("applyProgressLog", () => {
+  it("clamps to the total and auto-completes", () => {
+    const done = applyProgressLog(rdr2(), entry(15));
+    expect(done.progress.current).toBe(50);
+    expect(done.status).toBe("done");
+    expect(done.completedAt).toBe("2026-06-10T20:00:00Z");
+  });
+
+  it("negative corrections re-open a done pursuit", () => {
+    const done = applyProgressLog(rdr2(), entry(10));
+    expect(done.status).toBe("done");
+    const reopened = applyProgressLog(done, entry(-3, "2026-06-11T09:00:00Z"));
+    expect(reopened.progress.current).toBe(47);
+    expect(reopened.status).toBe("active");
+    expect(reopened.completedAt).toBeUndefined();
+  });
+
+  it("never drops below zero and caps the stored log tail", () => {
+    let p = rdr2({ progress: { unit: "hours", current: 1, total: 50 } });
+    p = applyProgressLog(p, entry(-5));
+    expect(p.progress.current).toBe(0);
+    for (let i = 0; i < PURSUIT_TUNING.logCap + 20; i++) {
+      p = applyProgressLog(p, entry(0.1, `2026-06-10T20:${String(i % 60).padStart(2, "0")}:00Z`));
+    }
+    expect(p.log.length).toBe(PURSUIT_TUNING.logCap);
+  });
+});
+
+describe("completion cooldown", () => {
+  it("holds for cooldownDays after a finish, then lifts", () => {
+    const done = rdr2({ status: "done", completedAt: "2026-06-08T22:00:00Z" });
+    expect(inCompletionCooldown([done], "2026-06-08")).toBe(true);
+    expect(inCompletionCooldown([done], "2026-06-10")).toBe(true);
+    expect(inCompletionCooldown([done], "2026-06-11")).toBe(false);
+    expect(inCompletionCooldown([rdr2()], "2026-06-08")).toBe(false);
+  });
+});
+
+describe("classifyGameHeuristic", () => {
+  it("flags open-ended setups as amenities, defers on stories", () => {
+    expect(classifyGameHeuristic("Gran Turismo 7").disposition).toBe("amenity");
+    expect(classifyGameHeuristic("Beat Saber").tags).toContain("cardio");
+    expect(classifyGameHeuristic("Fortnite").disposition).toBe("amenity");
+    // Narrative games are never auto-declared pursuits — the LLM/user decides.
+    expect(classifyGameHeuristic("Hollow Knight: Silksong").disposition).toBe("either");
+  });
+});
+
+describe("quotas", () => {
+  it("sleep target prefers the quota over the age band", () => {
+    expect(needMinFor(profile)).toBe(480);
+    expect(needMinFor({ ...profile, quotas: { sleepMin: 540, weekAnchor: "MO" } })).toBe(540);
+  });
+
+  it("reports you-time from free + personal − meals, with tone-bearing states", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    expect(plan.quota).toBeDefined();
+    const q = plan.quota!;
+    expect(q.sleep.targetMin).toBe(480);
+    const mealMin = plan.blocks
+      .filter((b) => b.kind === "meal")
+      .reduce((n, b) => {
+        const dur =
+          (Date.parse(b.end) - Date.parse(b.start)) / 60_000;
+        return n + dur;
+      }, 0);
+    expect(q.youTime.plannedMin).toBe(
+      Math.max(0, plan.balance!.freeMin + plan.balance!.personalMin - mealMin),
+    );
+    // Obligated report only exists when the user set a ceiling.
+    expect(q.obligated).toBeUndefined();
+    const withCeiling = expandSchedule(
+      buildBaseSchedule(profile),
+      { ...profile, quotas: { obligatedMaxMin: 360, weekAnchor: "MO" } },
+      DATE,
+    );
+    expect(withCeiling.quota!.obligated!.state).toBe("over"); // 8h work > 6h ceiling
+  });
+
+  it("quota notes only appear once the user set quotas — and never for high you-time", () => {
+    const silent = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+    expect(silent.conflictNotes.join(" ")).not.toMatch(/you-time|sleep target|ceiling/);
+    const sunday = "2026-06-07"; // no work — you-time will be high, still no note
+    const vocal = expandSchedule(
+      buildBaseSchedule(profile),
+      { ...profile, quotas: { youTimeMin: 240, weekAnchor: "MO" } },
+      sunday,
+    );
+    expect(vocal.quota!.youTime.state).toBe("high");
+    expect(vocal.conflictNotes.join(" ")).not.toMatch(/you-time/);
+  });
+});
+
+describe("suggested pursuit session", () => {
+  const near = rdr2({ progress: { unit: "hours", current: 45, total: 50 } });
+
+  it("places one evening session for a near-finish pursuit", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
+      pursuits: [near],
+    });
+    const block = plan.blocks.find((b) => b.uid === pursuitSuggestUid(near.id));
+    expect(block).toBeDefined();
+    expect(block!.activityType).toBe("leisure");
+    expect(block!.category).toBe("play");
+    // Evening placement: after 55% of the waking day (07:00 + ~8.8h ≈ 15:48).
+    expect(block!.start.slice(11, 16) >= "15:48").toBe(true);
+    expect(block!.recommendation).toMatch(/Only if it sounds fun/);
+  });
+
+  it("respects the per-day exclude override (dismissal sticks)", () => {
+    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [
+      {
+        id: "o1",
+        date: DATE,
+        uid: pursuitSuggestUid(near.id),
+        op: "exclude",
+        source: "user",
+        createdAt: "2026-06-08T08:00:00Z",
+      },
+    ], { pursuits: [near] });
+    expect(plan.blocks.find((b) => b.uid === pursuitSuggestUid(near.id))).toBeUndefined();
+  });
+
+  it("stays quiet far from the finish line and during the cooldown", () => {
+    const far = rdr2({ progress: { unit: "hours", current: 10, total: 50 } });
+    const farPlan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
+      pursuits: [far],
+    });
+    expect(farPlan.blocks.find((b) => b.uid.startsWith("pursuit-"))).toBeUndefined();
+
+    const justDone = rdr2({ id: "p2", status: "done", completedAt: "2026-06-07T22:00:00Z" });
+    const coolPlan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
+      pursuits: [near, justDone],
+    });
+    expect(coolPlan.blocks.find((b) => b.uid.startsWith("pursuit-"))).toBeUndefined();
+  });
+});
+
+describe("composeFinishPush", () => {
+  const hobbies = (): OnboardingProfile => ({
+    ...profile,
+    goals: [
+      { label: "guitar", category: "practice", cadencePerWeek: 7, durationMin: 45, preferredWindow: "evening", commuteMin: 0 },
+      { label: "board games", category: "play", cadencePerWeek: 7, durationMin: 60, preferredWindow: "evening", commuteMin: 0 },
+      { label: "evening run", category: "exercise", cadencePerWeek: 7, durationMin: 45, preferredWindow: "evening", commuteMin: 0 },
+    ],
+  });
+
+  it("books a recurring evening block sized to the remaining effort", () => {
+    const near = rdr2({ progress: { unit: "hours", current: 44, total: 50 } }); // 6h left
+    const base = buildBaseSchedule(profile);
+    const push = composeFinishPush(base, profile, near, {
+      from: "2026-06-08",
+      to: "2026-06-14", // 7 days → 360/7 ≈ 52 min/day
+    });
+    expect(push.perDayMin).toBeGreaterThanOrEqual(PURSUIT_TUNING.pushDailyMinMin);
+    expect(push.perDayMin).toBeLessThanOrEqual(PURSUIT_TUNING.pushDailyMaxMin);
+    const pushBlocks = push.blocks.filter((b) => b.uid.startsWith(pursuitPushUid(near.id)));
+    expect(pushBlocks.length).toBeGreaterThan(0);
+    expect(push.days.length).toBe(7);
+    expect(push.pausedUids).toEqual([]);
+    // Anchors all survive.
+    for (const uid of ["wind-down", "breakfast", "dinner"]) {
+      expect(push.blocks.some((b) => b.uid === uid)).toBe(true);
+    }
+  });
+
+  it("pauses only discretionary leisure — play before read/create, never exercise or anchors", () => {
+    const p = hobbies();
+    const base = buildBaseSchedule(p);
+    const near = rdr2({ progress: { unit: "hours", current: 38, total: 50 } }); // 12h left
+    const push = composeFinishPush(
+      base,
+      p,
+      near,
+      { from: "2026-06-08", to: "2026-06-14" },
+      { dailyMin: 120 },
+    );
+    if (push.pausedUids.length > 0) {
+      expect(push.pausedUids[0]).toBe("goal-board-games"); // play pauses first
+    }
+    expect(push.pausedUids).not.toContain("goal-evening-run"); // exercise never pauses
+    expect(push.blocks.some((b) => b.uid === "goal-evening-run")).toBe(true);
+    expect(push.blocks.some((b) => b.uid === "wind-down")).toBe(true);
+    // Paused blocks are genuinely absent from the version (they return after it).
+    for (const uid of push.pausedUids) {
+      expect(push.blocks.some((b) => b.uid === uid)).toBe(false);
+    }
+  });
+
+  it("clamps the range and the daily minutes to harmonious bounds", () => {
+    const near = rdr2({ progress: { unit: "hours", current: 10, total: 50 } }); // 40h left
+    const push = composeFinishPush(
+      buildBaseSchedule(profile),
+      profile,
+      near,
+      { from: "2026-06-08", to: "2026-09-08" }, // absurd range → capped
+      { dailyMin: 240 }, // absurd ask → capped
+    );
+    expect(push.perDayMin).toBe(PURSUIT_TUNING.pushDailyMaxMin);
+    expect(push.days.length).toBeLessThanOrEqual(PURSUIT_TUNING.pushMaxRangeDays);
+  });
+});
+
+describe("quota tuning sanity", () => {
+  it("encodes the Sharif band (2–5h, 3.5h midpoint)", () => {
+    expect(QUOTA_TUNING.youTimeFloorMin).toBe(120);
+    expect(QUOTA_TUNING.youTimeCeilMin).toBe(300);
+    expect(QUOTA_TUNING.youTimeDefaultMin).toBe(210);
+  });
+});

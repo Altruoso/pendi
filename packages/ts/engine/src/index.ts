@@ -27,6 +27,7 @@ export * from "./substitutions.js";
 export * from "./health.js";
 export * from "./health-insights.js";
 export * from "./sleep-guidance.js";
+export * from "./pursuits.js";
 
 /**
  * Generate a day for a profile with no stored schedule: build the base recurring

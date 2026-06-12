@@ -29,7 +29,8 @@ import type {
   SleepGuidance,
 } from "@pendi/types";
 import { melatoninWindow, parseClock } from "./energy-model.js";
-import { localMinutesOf, sleepNeedMin } from "./health.js";
+import { localMinutesOf } from "./health.js";
+import { needMinFor } from "./pursuits.js";
 import {
   ENTRAINMENT_TUNING as E,
   GUIDANCE_TUNING as G,
@@ -87,7 +88,7 @@ export function projectedSleepCycle(
     Math.max(0, Math.abs(gap) - (daysAhead + 1) * G.walkBackStepMin);
   const bedU =
     Math.abs(gap) <= G.walkBackStepMin ? targetU : targetU + residual;
-  const wakeU = bedU + sleepNeedMin(profile.age);
+  const wakeU = bedU + needMinFor(profile);
   const bedClock = mod(bedU);
   const daySleep =
     bedClock >= E.daySleepZoneStartMin && bedClock <= E.daySleepZoneEndMin;
@@ -165,7 +166,7 @@ export function sleepGuidance(
   if (opts.nextWakeMin != null) {
     let tomorrowWakeU = unfold(opts.nextWakeMin);
     if (tomorrowWakeU < 1440) tomorrowWakeU += 1440; // it's the NEXT cycle
-    bedU = Math.min(bedU, tomorrowWakeU - sleepNeedMin(profile.age));
+    bedU = Math.min(bedU, tomorrowWakeU - needMinFor(profile));
   }
   const baseU = bedU; // the pre-slide recommendation
 
@@ -214,7 +215,7 @@ export function sleepGuidance(
         }
       : melatoninWindow(profile);
 
-  const need = sleepNeedMin(profile.age);
+  const need = needMinFor(profile);
   const wakeU = bedU + need;
   return {
     bedtimeMin: mod(bedU),

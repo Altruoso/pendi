@@ -200,6 +200,20 @@ export const AmenityCategory = z.enum([
 export type AmenityCategory = z.infer<typeof AmenityCategory>;
 
 /**
+ * What a leisure session through this amenity/pursuit gives back — the four
+ * validated recovery experiences (Sonnentag & Fritz 2007; docs/GOALS.md).
+ * Activity doesn't recover you, the experience does: detachment from work,
+ * relaxation, mastery (effortful but off-domain), and control (your choice).
+ */
+export const RecoveryAffordance = z.enum([
+  "detachment",
+  "relaxation",
+  "mastery",
+  "control",
+]);
+export type RecoveryAffordance = z.infer<typeof RecoveryAffordance>;
+
+/**
  * Something the user has access to (kitchen, gym, Quest 3, Beat Saber…).
  * `tags` are free-form capability markers ("indoor", "cardio", "vr"…) the
  * engine and AI use for substitutions — e.g. a rainy day swaps an outdoor run
@@ -211,6 +225,11 @@ export const Amenity = z.object({
   category: AmenityCategory.default("other"),
   tags: z.array(z.string()).default([]),
   imageUrl: z.string().optional(),
+  /** Recovery experiences a session here affords (docs/GOALS.md). */
+  affordances: z.array(RecoveryAffordance).optional(),
+  /** Game amenities classified open-ended (sim rig + Gran Turismo): a
+   *  repeatable need-satisfaction setup — never gets completion semantics. */
+  openEnded: z.boolean().optional(),
 });
 export type Amenity = z.infer<typeof Amenity>;
 
@@ -234,6 +253,25 @@ export const Essentials = z.object({
   skipDinner: z.boolean().optional(),
 });
 export type Essentials = z.infer<typeof Essentials>;
+
+/**
+ * Time quotas the user tends from the Goals tab — all **per wake→sleep cycle**
+ * (the engine's native unit; calendar dates are viewports), so they stay
+ * meaningful on night-shift rhythms. Every amount is optional: blanks fall
+ * back to research defaults (sleep: age-banded need, Hirshkowitz 2015;
+ * you-time: the 2–5 h band's 3.5 h midpoint, Sharif 2021 — docs/GOALS.md).
+ */
+export const ProfileQuotas = z.object({
+  /** Target sleep per cycle, minutes. Default: age-banded sleep need. */
+  sleepMin: z.number().int().min(360).max(720).optional(),
+  /** Target discretionary "you time" per cycle, minutes. */
+  youTimeMin: z.number().int().min(60).max(480).optional(),
+  /** Soft ceiling on obligated time per cycle, minutes — a note, never a veto. */
+  obligatedMaxMin: z.number().int().min(0).max(960).optional(),
+  /** Fresh-start landmark anchoring the weekly quota review (Dai 2014). */
+  weekAnchor: Weekday.default("MO"),
+});
+export type ProfileQuotas = z.infer<typeof ProfileQuotas>;
 
 /** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 export const OnboardingProfile = z.object({
@@ -263,6 +301,8 @@ export const OnboardingProfile = z.object({
   cycle: CycleInfo.optional(),
   /** Meal-time anchors (breakfast/lunch/dinner); blanks are auto-placed. */
   essentials: Essentials.default({}),
+  /** Per-cycle time quotas (sleep / you-time / obligations) — Goals tab. */
+  quotas: ProfileQuotas.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -352,6 +392,42 @@ export const DayBalance = z.object({
 });
 export type DayBalance = z.infer<typeof DayBalance>;
 
+/**
+ * How the planned day sits against the user's per-cycle quotas
+ * (docs/GOALS.md). States carry tone, not judgment: `under` you-time is a
+ * pressure problem (relieve), `high` you-time is never a warning — it only
+ * biases suggestions toward active/social/mastery leisure (Sharif 2021).
+ */
+export const QuotaReport = z.object({
+  sleep: z.object({
+    plannedMin: z.number().int().min(0),
+    targetMin: z.number().int().min(0),
+    state: z.enum(["under", "ok"]),
+  }),
+  youTime: z.object({
+    plannedMin: z.number().int().min(0),
+    targetMin: z.number().int().min(0),
+    state: z.enum(["under", "ok", "high"]),
+  }),
+  /** Only present when the user set an obligated ceiling. */
+  obligated: z
+    .object({
+      plannedMin: z.number().int().min(0),
+      maxMin: z.number().int().min(0),
+      state: z.enum(["ok", "over"]),
+    })
+    .optional(),
+});
+export type QuotaReport = z.infer<typeof QuotaReport>;
+
+/** One expanded cycle's balance — the quota-adherence history row. */
+export const BalanceDay = z.object({
+  date: z.iso.date(),
+  balance: DayBalance,
+  quota: QuotaReport.optional(),
+});
+export type BalanceDay = z.infer<typeof BalanceDay>;
+
 // ── Device health (compact derived snapshot — never raw samples) ─────────────
 //
 // The native client reads HealthKit / Health Connect locally and reduces it
@@ -405,6 +481,14 @@ export const HealthWorkoutSummary = z.object({
   kcal: z.number().min(0).optional(),
 });
 export type HealthWorkoutSummary = z.infer<typeof HealthWorkoutSummary>;
+
+/** One day's workout aggregate — the cadence-history row (Goals tab chart). */
+export const HealthWorkoutDay = z.object({
+  date: z.iso.date(),
+  sessions: z.number().int().min(0),
+  minutes: z.number().min(0),
+});
+export type HealthWorkoutDay = z.infer<typeof HealthWorkoutDay>;
 
 /** A daytime nap (a sleep session after the main night) — boosts the curve
  *  and pays a little debt back. */
@@ -490,6 +574,8 @@ export const HealthSnapshot = z.object({
   naps: z.array(HealthNap).default([]),
   pattern: SleepPattern.optional(),
   readiness: HealthReadiness.optional(),
+  /** Per-day workout aggregates (≤14 days) — the workout-cadence chart. */
+  workoutHistory: z.array(HealthWorkoutDay).optional(),
 });
 export type HealthSnapshot = z.infer<typeof HealthSnapshot>;
 
@@ -583,6 +669,8 @@ export const GeneratedDayPlan = z.object({
   blocks: z.array(PlanBlock).default([]),
   /** How the 24h split across sleep / obligations / planned personal / free. */
   balance: DayBalance.optional(),
+  /** The day against the user's per-cycle quotas (docs/GOALS.md). */
+  quota: QuotaReport.optional(),
   /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
   conflictNotes: z.array(z.string()).default([]),
   /** A one-off wake time the user set for THIS date ("marathon at 5am") —
@@ -866,6 +954,190 @@ export const TrackMediaRequest = z.object({
     .optional(),
 });
 export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
+
+// ── Pursuits (finite, project-based leisure — the Goals tab) ─────────────────
+//
+// A Pursuit is a thing with a finish line: finish a game/show/book, hit a
+// milestone, do a one-off. Distinct from recurring profile Goals (practices —
+// settings "Hobbies") and from Amenities (open-ended setups). docs/GOALS.md.
+
+export const PursuitKind = z.enum([
+  "finish-game", // a narrative game with a terminal state (never an open-ended title)
+  "finish-show", // anime / tv / movie completion
+  "finish-book", // book / manga / webtoon / fiction
+  "milestone", // quantified non-media target (run a 10k, 20 studio sessions)
+  "one-off", // single completable act, no progress scale
+]);
+export type PursuitKind = z.infer<typeof PursuitKind>;
+
+export const PursuitUnit = z.enum([
+  "hours",
+  "percent",
+  "episodes",
+  "chapters",
+  "pages",
+  "sessions",
+]);
+export type PursuitUnit = z.infer<typeof PursuitUnit>;
+
+/**
+ * Progress toward the finish line. `total` defaults from media metadata at
+ * promote time (HLTB main-story hours, episode count) and stays editable.
+ * Goal distance is proportional — `d_t = (total − current) / total` — the
+ * term the gradient features key off (Kivetz 2006).
+ */
+export const PursuitProgress = z.object({
+  unit: PursuitUnit,
+  current: z.number().min(0).default(0),
+  total: z.number().positive().optional(),
+  /** Minutes one unit costs (60 for hours, runtimeMin for episodes…) —
+   *  sizes suggested sessions and the finish-push math. */
+  minPerUnit: z.number().positive().optional(),
+});
+export type PursuitProgress = z.infer<typeof PursuitProgress>;
+
+/** One explicit progress recording (Harkin 2016: recording beats passive). */
+export const PursuitLogEntry = z.object({
+  at: z.iso.datetime(),
+  /** Signed delta in `progress.unit` — corrections are just negative logs. */
+  delta: z.number(),
+  note: z.string().max(200).optional(),
+  /** `media-sync` = credited from the watchlist after the user confirmed. */
+  source: z.enum(["user", "llm", "media-sync"]).default("user"),
+});
+export type PursuitLogEntry = z.infer<typeof PursuitLogEntry>;
+
+export const PursuitStatus = z.enum(["active", "done", "shelved"]);
+export type PursuitStatus = z.infer<typeof PursuitStatus>;
+
+export const Pursuit = z.object({
+  id: z.string(),
+  title: z.string().min(1).max(120),
+  kind: PursuitKind,
+  /** TrackedMedia.id, when promoted from the watch/read/game lists. */
+  mediaId: z.string().optional(),
+  imageUrl: z.string().optional(),
+  progress: PursuitProgress,
+  targetDate: z.iso.date().optional(),
+  /** Recurring profile Goal (label) this pursuit advances, if any. */
+  linkedGoalLabel: z.string().optional(),
+  /** Recovery experiences a session affords (docs/GOALS.md). */
+  affordances: z.array(RecoveryAffordance).optional(),
+  status: PursuitStatus.default("active"),
+  /** Explicit recordings, oldest→newest; server caps the tail at 100. */
+  log: z.array(PursuitLogEntry).default([]),
+  createdAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().optional(),
+});
+export type Pursuit = z.infer<typeof Pursuit>;
+
+export const CreatePursuitRequest = z.object({
+  title: z.string().min(1).max(120),
+  kind: PursuitKind,
+  /** Endowed progress: pass `current > 0` whenever a start is creditable —
+   *  a started thing never renders at 0% (Kivetz 2006; Nunes & Drèze 2006). */
+  progress: PursuitProgress,
+  mediaId: z.string().optional(),
+  imageUrl: z.string().optional(),
+  targetDate: z.iso.date().optional(),
+  linkedGoalLabel: z.string().optional(),
+  affordances: z.array(RecoveryAffordance).optional(),
+});
+export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
+
+export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
+  status: PursuitStatus.optional(),
+});
+export type UpdatePursuitRequest = z.infer<typeof UpdatePursuitRequest>;
+
+/** Record progress: a signed `delta` or an absolute `current`, in `unit`s. */
+export const LogPursuitProgressRequest = z
+  .object({
+    delta: z.number().optional(),
+    current: z.number().min(0).optional(),
+    note: z.string().max(200).optional(),
+  })
+  .refine((v) => v.delta != null || v.current != null, {
+    message: "delta or current required",
+  });
+export type LogPursuitProgressRequest = z.infer<
+  typeof LogPursuitProgressRequest
+>;
+
+/** Promote a tracked media item to a pursuit (kind/unit/total derived). */
+export const PromotePursuitRequest = z.object({
+  mediaId: z.string(),
+  targetDate: z.iso.date().optional(),
+  linkedGoalLabel: z.string().optional(),
+});
+export type PromotePursuitRequest = z.infer<typeof PromotePursuitRequest>;
+
+/**
+ * Book a finish push: a temporary higher-priority schedule version that
+ * reserves entertainment time for a near-complete pursuit over [from, to],
+ * pausing discretionary blocks if needed. Everything returns after `to`.
+ */
+export const FinishPushRequest = z.object({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  /** Per-day minutes override; engine clamps to its harmonious bounds. */
+  dailyMin: z.number().int().min(30).max(240).optional(),
+});
+export type FinishPushRequest = z.infer<typeof FinishPushRequest>;
+
+export const FinishPushResponse = z.object({
+  versionId: z.string(),
+  perDayMin: z.number().int(),
+  days: z.array(Weekday).default([]),
+  /** Discretionary recurring blocks paused for the range (auto-return). */
+  pausedUids: z.array(z.string()).default([]),
+  note: z.string().default(""),
+});
+export type FinishPushResponse = z.infer<typeof FinishPushResponse>;
+
+/** A suggested pursuit (promote candidates, amenity-adjacent games…). */
+export const PursuitSuggestion = z.object({
+  title: z.string(),
+  kind: PursuitKind,
+  mediaId: z.string().optional(),
+  imageUrl: z.string().optional(),
+  progress: PursuitProgress,
+  blurb: z.string().default(""),
+});
+export type PursuitSuggestion = z.infer<typeof PursuitSuggestion>;
+
+export const PursuitSuggestionsResponse = z.object({
+  aiAvailable: z.boolean(),
+  suggestions: z.array(PursuitSuggestion).default([]),
+});
+export type PursuitSuggestionsResponse = z.infer<
+  typeof PursuitSuggestionsResponse
+>;
+
+/**
+ * Is a game an open-ended setup (amenity) or a finishable story (pursuit)?
+ * The serious-leisure criterion: amenity = repeatable need-satisfaction
+ * engine without a terminal state (docs/GOALS.md). LLM-backed with a
+ * deterministic heuristic floor — works without an API key.
+ */
+export const GameDisposition = z.enum(["amenity", "pursuit", "either"]);
+export type GameDisposition = z.infer<typeof GameDisposition>;
+
+export const ClassifyGameRequest = z.object({
+  title: z.string().min(1).max(200),
+});
+export type ClassifyGameRequest = z.infer<typeof ClassifyGameRequest>;
+
+export const ClassifyGameResponse = z.object({
+  disposition: GameDisposition,
+  reason: z.string().default(""),
+  aiAvailable: z.boolean(),
+  /** Amenity-leaning capability tags ("vr", "cardio", "sim"…). */
+  tags: z.array(z.string()).default([]),
+  /** Pursuit-leaning default total, when known. */
+  hltbMainHours: z.number().optional(),
+});
+export type ClassifyGameResponse = z.infer<typeof ClassifyGameResponse>;
 
 // ── Feeds & in-app reader ────────────────────────────────────────────────────
 
