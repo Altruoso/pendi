@@ -698,10 +698,10 @@ describe("nature tag sets — combinable, across the system", () => {
     expect(plan.quota!.leisure!.plannedMin).toBeGreaterThanOrEqual(120);
   });
 
-  it("the mind lens counts deliberate practice, never the workday", () => {
-    // A full work Monday with no practice: mind reads 0 — the workday's
-    // thinking lives in obligations (Ericsson's limit is about deliberate
-    // practice, not a cap on thinking).
+  it("practice is measured PER STREAM, never the workday, never aggregated", () => {
+    // A full work Monday with no practice: no streams — the workday's
+    // thinking lives in obligations (Ericsson's envelope is per skill,
+    // about deliberate practice, never a cap on thinking).
     const plainDay = expandSchedule(
       buildBaseSchedule(profile),
       profile,
@@ -710,23 +710,33 @@ describe("nature tag sets — combinable, across the system", () => {
       [],
       {},
     );
-    expect(plainDay.balance!.mindMin).toBe(0);
+    expect(plainDay.balance!.practice ?? []).toEqual([]);
 
-    // Add a piano practice hobby → exactly its minutes count.
+    // Two practices on one day stay two independent streams — 3h piano +
+    // 2h drawing is two healthy envelopes, not a five-hour breach.
     const practicing: OnboardingProfile = {
       ...profile,
+      commitments: [], // a free day with room for both
       goals: [
         {
           label: "piano drills",
           category: "practice",
           cadencePerWeek: 7,
-          durationMin: 45,
-          preferredWindow: "evening",
+          durationMin: 180,
+          preferredWindow: "morning",
+          commuteMin: 0,
+        },
+        {
+          label: "figure drawing",
+          category: "practice",
+          cadencePerWeek: 7,
+          durationMin: 120,
+          preferredWindow: "afternoon",
           commuteMin: 0,
         },
       ],
     };
-    const practiceDay = expandSchedule(
+    const day = expandSchedule(
       buildBaseSchedule(practicing),
       practicing,
       DATE,
@@ -734,8 +744,13 @@ describe("nature tag sets — combinable, across the system", () => {
       [],
       {},
     );
-    expect(practiceDay.balance!.mindMin).toBe(45);
-    expect(practiceDay.quota?.mind?.state).toBe("ok");
+    const streams = day.balance!.practice ?? [];
+    const piano = streams.find((s) => s.label === "piano drills");
+    const drawing = streams.find((s) => s.label === "figure drawing");
+    expect(piano?.minutes).toBe(180);
+    expect(drawing?.minutes).toBe(120);
+    // Each within its own envelope; no aggregate band exists anymore.
+    expect(streams.length).toBe(2);
   });
 
   it("a pro gamer's non-leisure gaming hobby becomes focus, not leisure", () => {

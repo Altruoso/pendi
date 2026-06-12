@@ -582,23 +582,24 @@ function computeBalance(
       (b) => b.natures?.includes("leisure") || b.activityType === "leisure",
     )
     .reduce((n, b) => n + durOf(b), 0);
-  // Body and brain movement — both muscles need their reps (WHO 2020;
-  // Ericsson 1993). The mind measure is DELIBERATE PRACTICE in Ericsson's
-  // sense: effortful, self-directed cognitive training (practice hobbies,
-  // study/prep sessions, chosen deep work) — NOT the workday. Ericsson's
-  // ~4 h/day ceiling describes sustainable deliberate practice, not a cap
-  // on thinking; commitments' focus already lives in the obligated budget.
+  // Body movement (WHO 2020 is a genuine whole-day guideline) and
+  // deliberate practice PER STREAM (Ericsson 1993): the ~0.5–4 h envelope
+  // is per skill — 3 h of piano and 2 h of drawing are two healthy streams,
+  // never one "5 h" aggregate — and the workday's focus is not practice at
+  // all, so commitments stay out entirely.
   const movementMin = blocks
     .filter((b) => b.kind === "movement" || b.activityType === "movement")
     .reduce((n, b) => n + durOf(b), 0);
-  const mindMin = blocks
-    .filter(
-      (b) =>
-        b.activityType === "focus" &&
-        !b.uid.startsWith("commit-") &&
-        !b.uid.startsWith("commute-"),
-    )
-    .reduce((n, b) => n + durOf(b), 0);
+  const practiceByStream = new Map<string, number>();
+  for (const b of blocks) {
+    if (b.activityType !== "focus") continue;
+    if (b.uid.startsWith("commit-") || b.uid.startsWith("commute-")) continue;
+    const label = b.interest ?? b.title;
+    practiceByStream.set(label, (practiceByStream.get(label) ?? 0) + durOf(b));
+  }
+  const practice = [...practiceByStream.entries()].map(
+    ([label, minutes]) => ({ label, minutes }),
+  );
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,
@@ -607,7 +608,7 @@ function computeBalance(
     connectionMin,
     leisureMin,
     movementMin,
-    mindMin,
+    ...(practice.length ? { practice } : {}),
   };
 }
 

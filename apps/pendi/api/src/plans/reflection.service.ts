@@ -81,16 +81,18 @@ export class ReflectionService {
               state: day.quota.leisure.state,
             }
           : null,
-        // Body and brain movement — both muscles' reps.
+        // Body movement, plus deliberate practice PER STREAM (never summed).
         movement: day.quota?.movement
           ? {
               h: h(day.quota.movement.plannedMin),
               state: day.quota.movement.state,
             }
           : null,
-        mind: day.quota?.mind
-          ? { h: h(day.quota.mind.plannedMin), state: day.quota.mind.state }
-          : null,
+        practice:
+          day.balance.practice?.map((p) => ({
+            label: p.label,
+            h: h(p.minutes),
+          })) ?? null,
       },
       targets: day.quota
         ? {
@@ -172,12 +174,11 @@ export class ReflectionService {
           'prescribe more, and thin social on their own say-so is fine; for an extrovert, ' +
           'solo you-time is the deliberate act — honor it when it appears, and a packed ' +
           'social day is their element, not an excess. Never name the trait back to them. ' +
-          'hours.movement and hours.mind are the body/brain lenses. hours.mind counts only ' +
-          'DELIBERATE PRACTICE the person chose (study, skill practice, deep work) — never ' +
-          'the workday, so none/thin is the norm and only worth a kind word as a long ' +
-          'pattern; high means practice past the point where quality holds — honor the ' +
-          'effort, suggest rest as part of training. Movement none/thin on a rest day is ' +
-          'rest. Speak to either only when it adds something kind. ' +
+          "hours.practice lists the day's deliberate-practice streams, EACH ITS OWN " +
+          'envelope (~0.5–4 h per skill, Ericsson) — never sum them, never compare them to ' +
+          'the workday; one stream past ~4 h may earn a warm note that rest is part of ' +
+          'training. Movement none/thin on a rest day is rest. Speak to these only when it ' +
+          'adds something kind. ' +
           'hours.leisure is the leisure LENS — restorative-character time across all ' +
           'budgets (a leisure work-meetup counts). Leisure is a need and a luxury at once: ' +
           'state none on a loaded day is circumstance (time poverty is real — never ' +

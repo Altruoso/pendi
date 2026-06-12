@@ -85,11 +85,13 @@ exactly once (budgets — where the hours live); the needs bars beside it
 let one minute feed several needs at once (a meal while watching anime
 fills upkeep, you-time, AND leisure). Two more lenses ride along:
 **movement** (body — WHO 2020's 150–300 min/week ≈ 20–60 min/cycle band,
-device-measured workout minutes beating the plan) and **mind** (brain —
-DELIBERATE PRACTICE only, in Ericsson's 1993 sense: study, skill
-practice, deep work the user chose; the workday's thinking lives in
-Obligations. The ~4 h/day ceiling is where practice quality decays —
-never a cap on thinking). All lenses are observations, never alarms.
+device-measured workout minutes beating the plan) and **deliberate
+practice, per stream** (Ericsson 1993: the ~0.5–4 h/day envelope belongs
+to ONE skill being trained — 3 h of piano and 2 h of drawing are two
+healthy streams, never a five-hour aggregate. Each practice the day
+holds gets its own bar; the workday's focus is not practice and is never
+counted; there is deliberately NO aggregate "thinking" band). All lenses
+are observations, never alarms.
 
 The day's one suggested session is **quota-matched**: among eligible
 pursuits, the one whose budget runs furthest under its target leads, the

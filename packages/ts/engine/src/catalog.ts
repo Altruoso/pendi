@@ -259,16 +259,16 @@ export const QUOTA_TUNING = {
   movementFloorMin: 20,
   movementCeilMin: 60,
   /**
-   * Brain-movement lens — DELIBERATE PRACTICE minutes in Ericsson's sense
-   * (1993): effortful, targeted, self-directed cognitive training — practice
-   * hobbies, study/exam prep, chosen deep work. Commitments are excluded:
-   * the paper's ~4 h/day limit is about sustainable deliberate practice
-   * specifically (their subjects worked full days besides), never a cap on
-   * thinking. Floor 30 marks a day with no training reps at all — common
-   * and fine; the ceiling marks where practice quality measurably decays.
+   * Deliberate-practice envelope, PER STREAM (Ericsson 1993): effortful,
+   * targeted training toward one skill sustains roughly 0.5–4 h a day —
+   * per skill, never summed across skills (3 h piano + 2 h drawing are two
+   * healthy streams, not a 5 h breach), and never the workday's focus
+   * (their subjects worked full days besides practicing). Floor marks a
+   * stream barely touched; the ceiling marks where THAT stream's practice
+   * quality measurably decays.
    */
-  mindFloorMin: 30,
-  mindCeilMin: 240,
+  practiceStreamFloorMin: 30,
+  practiceStreamCeilMin: 240,
   /**
    * Minutes a cycle spends on its own upkeep — the engine's standing anchors
    * (three meals ≈ 2h, gentle start 30m, wind-down 45m ≈ 3h). Feeds the

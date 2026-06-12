@@ -458,11 +458,6 @@ export function quotaReportFor(
       QUOTA_TUNING.movementFloorMin,
       QUOTA_TUNING.movementCeilMin,
     ),
-    mind: lensOf(
-      balance.mindMin ?? 0,
-      QUOTA_TUNING.mindFloorMin,
-      QUOTA_TUNING.mindCeilMin,
-    ),
     obligated: {
       plannedMin: balance.obligatedMin,
       maxMin: max,

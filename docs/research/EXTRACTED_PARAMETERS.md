@@ -271,6 +271,6 @@ kernel), `PMC7785754-mental-recovery` (fatigue/recovery kernels),
 | Parameter | Value | Source |
 |---|---|---|
 | Movement lens band | floor 20 / ceiling 60 min per cycle | WHO 2020 physical-activity guidelines: 150-300 min/week moderate aerobic (~21-43 min/day; link row in README) |
-| Mind lens band | floor 30 / ceiling 240 min per cycle — measured over DELIBERATE PRACTICE blocks only (practice hobbies, study/prep, chosen deep work; commitments excluded) | Ericsson 1993: the ~4 h/day limit is about sustainable deliberate practice toward a target, NOT a cap on daily thinking — applying it to workday focus would be a category error - ericsson-1993-deliberate-practice.pdf |
+| Practice envelope, PER STREAM | floor 30 / ceiling 240 min per stream per cycle — each practice (piano, drawing, CAT prep) measured separately; never aggregated across streams, never the workday | Ericsson 1993: the ~4 h/day limit is per skill being deliberately trained — 3 h piano + 2 h drawing are two healthy envelopes, not a 5 h breach; applying the limit to summed focus or workday thinking is a category error - ericsson-1993-deliberate-practice.pdf |
 | Reality over allotment for movement | device workout minutes beat planned movement blocks | same principle as measured sleep (docs/GOALS.md) |
 

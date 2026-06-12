@@ -370,24 +370,11 @@
 			src: actual != null ? 'measured' : null
 		};
 	});
-	const mindLine = $derived.by((): Line | null => {
-		const q = viewQuota?.mind;
-		if (!q) return null;
-		return {
-			label: 'Mind',
-			color: 'var(--kind-work)',
-			amount: `${hoursish(q.plannedMin)} · band ${hoursish(q.floorMin)}–${hoursish(q.ceilMin)}`,
-			note:
-				q.state === 'none'
-					? 'no deliberate thinking on the plan — fine on a rest day'
-					: q.state === 'thin'
-						? 'a light day upstairs'
-						: q.state === 'high'
-							? 'a heavy thinking day — give the evening something soft'
-							: 'the brain got its reps',
-			src: null
-		};
-	});
+	// Deliberate practice, PER STREAM (Ericsson 1993): each practice the day
+	// holds gets its own 0.5–4h envelope — 3h piano + 2h drawing is two
+	// healthy streams, never a five-hour aggregate. No streams → no rows,
+	// no nagging.
+	const practiceStreams = $derived(selected?.balance.practice ?? []);
 
 	// The needs bars: one bar per need, value vs its band — minutes can feed
 	// several needs at once here (the donut still shares each minute once).
@@ -471,15 +458,28 @@
 				srcTitle: srcTitle(movementLine?.src ?? null)
 			});
 		}
-		if (viewQuota.mind) {
+		for (const stream of practiceStreams) {
+			const state =
+				stream.minutes < QUOTA_TUNING.practiceStreamFloorMin
+					? 'thin'
+					: stream.minutes > QUOTA_TUNING.practiceStreamCeilMin
+						? 'high'
+						: 'ok';
 			rows.push({
-				label: 'Mind',
-				color: 'var(--kind-work)',
-				value: viewQuota.mind.plannedMin,
-				floor: viewQuota.mind.floorMin,
-				ceil: viewQuota.mind.ceilMin,
-				amount: mindLine?.amount ?? '',
-				note: noteGate('Mind', mindLine?.note)
+				label: stream.label,
+				color: 'var(--kind-personal)',
+				value: stream.minutes,
+				floor: QUOTA_TUNING.practiceStreamFloorMin,
+				ceil: QUOTA_TUNING.practiceStreamCeilMin,
+				amount: `${hoursish(stream.minutes)} of practice`,
+				note: noteGate(
+					stream.label,
+					state === 'high'
+						? 'past where practice stays sharp — rest is part of training'
+						: state === 'thin'
+							? 'a short touch — showing up still counts'
+							: null
+				)
 			});
 		}
 		if (viewQuota.obligated?.loaded) {
@@ -585,11 +585,7 @@
 			value: workedOutFor(d.date) ?? d.balance.movementMin ?? 0
 		}))
 	);
-	const mindDays = $derived(
-		pastAndToday.map((d) => ({ date: d.date, value: d.balance.mindMin ?? 0 }))
-	);
 	const movementBand = { min: QUOTA_TUNING.movementFloorMin, max: QUOTA_TUNING.movementCeilMin };
-	const mindBand = { min: QUOTA_TUNING.mindFloorMin, max: QUOTA_TUNING.mindCeilMin };
 
 	// Workouts per week vs the exercise hobby's cadence.
 	const exerciseGoal = $derived(profile.goals.find((g) => g.category === 'exercise'));
@@ -873,24 +869,6 @@
 				Workouts, walks, anything that moves you — measured minutes from your device where synced,
 				the plan otherwise. The band is the WHO's 150–300 weekly minutes spread per cycle; above it
 				is effort, never a problem.
-			</p>
-		</div>
-		<div class="space-y-1.5">
-			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				Movement — mind
-			</p>
-			<CycleBandChart
-				data={mindDays}
-				band={mindBand}
-				color="var(--kind-work)"
-				{today}
-				marked={selected?.date}
-				ariaLabel="Deliberate thinking minutes per cycle against the deep-work band"
-			/>
-			<p class="text-xs text-muted-foreground">
-				Deliberate practice only — study sessions, skill practice, deep work you chose. Your
-				workday's thinking lives in Obligations, not here. The ~4h ceiling is where practice
-				quality measurably decays (Ericsson) — never a cap on thinking.
 			</p>
 		</div>
 	{/if}
