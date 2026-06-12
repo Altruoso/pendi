@@ -41,6 +41,8 @@ import {
   type LogPursuitProgressRequest,
   type MediaKind,
   type ProfileQuotas,
+  CycleActuals,
+  type LogCycleActualsRequest,
   type PromotePursuitRequest,
   type ReorderPursuitsRequest,
   type ProposeMeetupRequest,
@@ -565,6 +567,12 @@ export class PendiClient {
     if (!res.ok) {
       throw new Error(`Pendi API ${res.status} for delete pursuit`);
     }
+  }
+
+  /** Log what actually happened in a cycle (social / you-time hours) —
+   *  reality the plan can't see; the balance views speak from it. */
+  async logCycleActuals(input: LogCycleActualsRequest): Promise<CycleActuals> {
+    return CycleActuals.parse(await this.post(`/plans/balance/log`, input));
   }
 
   /** Persist a drag-to-reorder: the shelf's ids in their new order. */

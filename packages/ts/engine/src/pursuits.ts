@@ -87,6 +87,10 @@ export function sortPursuits(list: Pursuit[]): Pursuit[] {
 /** Proportional distance to the finish line: `d_t = (total − current)/total`.
  *  `null` when the pursuit has no measurable total. */
 export function goalDistanceOf(p: Pursuit): number | null {
+  // An eternal practice ("perfect the piano") has no finish line by
+  // definition — no distance, so nothing downstream (session suggestions,
+  // finish pushes, completion talk) ever treats it as finishable.
+  if (p.kind === "eternal") return null;
   const { current, total } = p.progress;
   if (total == null || total <= 0) return null;
   return Math.min(1, Math.max(0, (total - current) / total));
@@ -166,7 +170,10 @@ const STRUCTURAL_UNITS: ReadonlySet<Pursuit["progress"]["unit"]> = new Set([
  */
 export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
   const total = p.progress.total;
-  const structural = STRUCTURAL_UNITS.has(p.progress.unit);
+  // Eternal practices only accumulate: no clamp, no auto-completion — even
+  // if a total sneaks onto one, it is a marker, never a finish line.
+  const structural =
+    p.kind !== "eternal" && STRUCTURAL_UNITS.has(p.progress.unit);
   const raw = p.progress.current + entry.delta;
   const current =
     structural && total != null
@@ -443,6 +450,9 @@ const CATEGORY_FOR_KIND: Record<Pursuit["kind"], GoalCategory> = {
   "finish-book": "read",
   milestone: "other",
   "one-off": "other",
+  // Never reached for placement (no goal distance → never eligible), but a
+  // practice maps to practice if anything ever needs the category.
+  eternal: "practice",
 };
 
 /**

@@ -24,6 +24,7 @@ import {
 import { ChatMessageRepository } from "./repositories/chat.repository";
 import { HealthSnapshotRepository } from "./repositories/health.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
+import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
 import {
@@ -47,6 +48,7 @@ export interface PendiRepositories {
   focusSessions: FocusSessionRepository;
   examPlans: ExamPlanRepository;
   pursuits: PursuitRepository;
+  cycleLogs: CycleLogRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
   chatMessages: ChatMessageRepository;
@@ -74,6 +76,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     focusSessions: new FocusSessionRepository(handle),
     examPlans: new ExamPlanRepository(handle),
     pursuits: new PursuitRepository(handle),
+    cycleLogs: new CycleLogRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
     chatMessages: new ChatMessageRepository(handle),

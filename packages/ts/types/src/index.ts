@@ -276,6 +276,12 @@ export const ProfileQuotas = z.object({
 export type ProfileQuotas = z.infer<typeof ProfileQuotas>;
 
 /** Everything captured at onboarding. Lives server-side (web) or locally (native). */
+/** Where the social battery drains: people time (introvert) or alone time
+ *  (extrovert). A modifier, never a box — it only decides which hours Pendi
+ *  invites the user to log, and how reflections weigh them. */
+export const Personality = z.enum(["introvert", "extrovert"]);
+export type Personality = z.infer<typeof Personality>;
+
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
   age: z.number().int().min(13).max(120),
@@ -309,6 +315,10 @@ export const OnboardingProfile = z.object({
    *  grandkids", "running my own studio") — context the AI reads so its
    *  reflections fit the person's actual situation. Never judged. */
   bio: z.string().max(500).optional(),
+  /** Social battery: which hours cost energy and deserve the explicit log —
+   *  introverts log social time (their deliberate spend), extroverts log
+   *  you-time (theirs). Unset = in between / unsaid; nothing is asked. */
+  personality: Personality.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -439,10 +449,28 @@ export const QuotaReport = z.object({
 export type QuotaReport = z.infer<typeof QuotaReport>;
 
 /** One expanded cycle's balance — the quota-adherence history row. */
+/** User-logged reality for one cycle — hours the plan can't see. The
+ *  personality modifier decides which one Pendi invites (introverts log
+ *  social, extroverts log you-time); both are welcome from anyone. */
+export const CycleActuals = z.object({
+  date: z.iso.date(),
+  socialMin: z.number().int().min(0).max(1440).optional(),
+  youTimeMin: z.number().int().min(0).max(1440).optional(),
+});
+export type CycleActuals = z.infer<typeof CycleActuals>;
+
+export const LogCycleActualsRequest = CycleActuals.refine(
+  (v) => v.socialMin != null || v.youTimeMin != null,
+  { message: "log at least one of socialMin / youTimeMin" },
+);
+export type LogCycleActualsRequest = z.infer<typeof LogCycleActualsRequest>;
+
 export const BalanceDay = z.object({
   date: z.iso.date(),
   balance: DayBalance,
   quota: QuotaReport.optional(),
+  /** What the user said actually happened (reality over allotment). */
+  actuals: CycleActuals.omit({ date: true }).optional(),
 });
 export type BalanceDay = z.infer<typeof BalanceDay>;
 
@@ -1003,6 +1031,7 @@ export const PursuitKind = z.enum([
   "finish-book", // book / manga / webtoon / fiction
   "milestone", // quantified non-media target (run a 10k, 20 studio sessions)
   "one-off", // single completable act, no progress scale
+  "eternal", // a lifelong practice ("perfect the piano") — no finish line, ever
 ]);
 export type PursuitKind = z.infer<typeof PursuitKind>;
 

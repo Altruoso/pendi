@@ -69,6 +69,11 @@ export class ReflectionService {
         freeDay: day.quota?.obligated?.loaded === false,
         youTimeSolo: h(youTime),
         social: h(social),
+        // User-logged reality (reality over allotment, like measured sleep).
+        socialLogged:
+          day.actuals?.socialMin != null ? h(day.actuals.socialMin) : null,
+        youTimeLogged:
+          day.actuals?.youTimeMin != null ? h(day.actuals.youTimeMin) : null,
       },
       targets: day.quota
         ? {
@@ -101,6 +106,7 @@ export class ReflectionService {
         : undefined,
       age: profile.age,
       bio: profile.bio ?? null,
+      personality: profile.personality ?? null,
     };
 
     const fallback = this.heuristic(day.quota, sleptActual, tense);
@@ -142,7 +148,14 @@ export class ReflectionService {
           'calendars. Social time is its own category (never part of you-time): humans need ' +
           'connection regardless of introversion — very little across days can isolate; a ' +
           'great deal can crowd out the quiet needed to hear oneself; a user social target ' +
-          'of 0 is a choice to respect in silence. sleepMeasured, when present, is what the ' +
+          'of 0 is a choice to respect in silence. socialLogged / youTimeLogged, when ' +
+          'present, are hours the person explicitly recorded — like sleepMeasured, they beat ' +
+          'the planned figures. personality, when set, weighs them: for an introvert, social ' +
+          'hours are energy deliberately spent — acknowledge the effort warmly, never ' +
+          'prescribe more, and thin social on their own say-so is fine; for an extrovert, ' +
+          'solo you-time is the deliberate act — honor it when it appears, and a packed ' +
+          'social day is their element, not an excess. Never name the trait back to them. ' +
+          'sleepMeasured, when present, is what the ' +
           'device actually recorded — speak to it, not the planned figure. Sleep under ' +
           'target gets care, not blame. Plenty of you-time is never a problem. For past ' +
           'cycles the numbers reflect what actually happened (overrides applied); for ' +

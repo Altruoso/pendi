@@ -5,6 +5,7 @@ import type {
 	FinishPushRequest,
 	GeneratedDayPlan,
 	HealthSnapshot,
+	LogCycleActualsRequest,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
 	ProfileQuotas,
@@ -245,6 +246,8 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			repos.focusSessions.record(LOCAL_USER, input as never),
 
 		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
+		logCycleActuals: (input: LogCycleActualsRequest) =>
+			repos.cycleLogs.upsertFor(LOCAL_USER, input),
 		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
 		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
 			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));
@@ -449,12 +452,20 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			if (Number.isNaN(span) || span < 0) return [];
 			const days = Math.min(span, 30) + 1;
 			const out: BalanceDay[] = [];
+			const actuals = await repos.cycleLogs.byRange(LOCAL_USER, from, to).catch(() => []);
 			for (let i = 0; i < days; i++) {
 				const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000)
 					.toISOString()
 					.slice(0, 10);
 				const plan = await planFor(profile, date);
-				if (plan.balance) out.push({ date, balance: plan.balance, quota: plan.quota });
+				const logged = actuals.find((a) => a.date === date);
+				if (plan.balance)
+					out.push({
+						date,
+						balance: plan.balance,
+						quota: plan.quota,
+						...(logged ? { actuals: logged } : {})
+					});
 			}
 			return out;
 		}

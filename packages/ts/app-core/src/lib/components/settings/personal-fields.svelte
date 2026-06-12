@@ -17,6 +17,17 @@
 		other: 'Other',
 		prefer_not_to_say: 'Prefer not to say'
 	};
+
+	// Social battery — a modifier, never a box. 'between' stores nothing.
+	const PERSONALITY_LABEL: Record<string, string> = {
+		introvert: 'Introvert — people time costs energy',
+		between: 'Somewhere in between',
+		extrovert: 'Extrovert — alone time costs energy'
+	};
+	const personalityValue = $derived($formData.personality ?? 'between');
+	function setPersonality(v: string) {
+		$formData.personality = v === 'introvert' || v === 'extrovert' ? v : undefined;
+	}
 </script>
 
 <AvatarField name={$formData.name} />
@@ -86,6 +97,34 @@
 				<Input {...props} type="time" bind:value={$formData.sleep} />
 			{/snippet}
 		</Form.Control>
+		<Form.FieldErrors />
+	</Form.Field>
+
+	<Form.Field {form} name="personality" class="sm:col-span-2">
+		<Form.Control>
+			{#snippet children({ props })}
+				<Form.Label>Social battery <span class="text-muted-foreground">(optional)</span></Form.Label
+				>
+				<Select.Root
+					type="single"
+					value={personalityValue}
+					onValueChange={setPersonality}
+					name={props.name}
+				>
+					<Select.Trigger {...props}>{PERSONALITY_LABEL[personalityValue]}</Select.Trigger>
+					<Select.Content>
+						{#each Object.entries(PERSONALITY_LABEL) as [value, label] (value)}
+							<Select.Item {value} {label} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+			{/snippet}
+		</Form.Control>
+		<Form.Description>
+			Decides which hours Pendi invites you to log on the Balance page: introverts log the social
+			time they spent (the deliberate effort), extroverts log the solo time they carved out. Either
+			way, nothing is judged.
+		</Form.Description>
 		<Form.FieldErrors />
 	</Form.Field>
 

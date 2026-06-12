@@ -80,6 +80,34 @@
 		}
 	}
 
+	/** Explicit deletion — yours to clear, open or done. */
+	async function removeTodo(t: Todo) {
+		try {
+			await api.deleteTodo(t.id);
+			todos = (todos ?? []).filter((x) => x.id !== t.id);
+		} catch {
+			toast.error("Couldn't delete that.");
+		}
+	}
+
+	let clearing = $state(false);
+	/** Sweep everything in "Done lately" away in one go. */
+	async function clearDone() {
+		if (clearing) return;
+		clearing = true;
+		const finished = (todos ?? []).filter((t) => t.status === 'done');
+		try {
+			await Promise.all(finished.map((t) => api.deleteTodo(t.id)));
+			todos = (todos ?? []).filter((t) => t.status !== 'done');
+		} catch {
+			// Partial sweeps happen — refetch the truth rather than guess.
+			todos = await api.getTodos().catch(() => todos);
+			toast.error("Couldn't clear all of them.");
+		} finally {
+			clearing = false;
+		}
+	}
+
 	async function dismissReminder(r: Reminder) {
 		try {
 			await api.dismissReminder(r.id);
@@ -143,6 +171,14 @@
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 		{/if}
+		<button
+			type="button"
+			class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+			aria-label="Delete to-do"
+			onclick={() => removeTodo(t)}
+		>
+			<X class="size-3.5" />
+		</button>
 	</li>
 {/snippet}
 
@@ -227,12 +263,32 @@
 
 		{#if doneRecent.length}
 			<div class="space-y-1.5">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Done lately</p>
+				<div class="flex items-center justify-between">
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Done lately
+					</p>
+					<button
+						type="button"
+						class="text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+						disabled={clearing}
+						onclick={() => void clearDone()}
+					>
+						Clear all
+					</button>
+				</div>
 				<ul class="space-y-1">
 					{#each doneRecent as t (t.id)}
 						<li class="flex items-center gap-2 px-1 text-sm text-muted-foreground">
 							<Checkbox checked onCheckedChange={() => setDone(t, false)} aria-label="Reopen" />
-							<span class="truncate line-through">{t.title}</span>
+							<span class="min-w-0 flex-1 truncate line-through">{t.title}</span>
+							<button
+								type="button"
+								class="shrink-0 rounded-md p-1 transition-colors hover:bg-muted hover:text-foreground"
+								aria-label="Delete to-do"
+								onclick={() => removeTodo(t)}
+							>
+								<X class="size-3" />
+							</button>
 						</li>
 					{/each}
 				</ul>

@@ -101,6 +101,13 @@ export class PursuitsService {
 
   async create(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
     let progress = req.progress;
+    let targetDate = req.targetDate;
+    // An eternal practice has no finish line by definition — a total or a
+    // target date on one is a contradiction; strip them quietly.
+    if (req.kind === 'eternal') {
+      progress = { ...progress, total: undefined };
+      targetDate = undefined;
+    }
     // Endowed progress: a pursuit promoted from tracked media never starts at
     // zero when watch progress already exists (Kivetz 2006; Nunes & Drèze).
     if (req.mediaId && progress.current === 0) {
@@ -121,7 +128,7 @@ export class PursuitsService {
       progress,
       mediaId: req.mediaId,
       imageUrl: req.imageUrl,
-      targetDate: req.targetDate,
+      targetDate,
       linkedGoalLabel: req.linkedGoalLabel,
       affordances: req.affordances,
       status: 'active',
@@ -355,7 +362,9 @@ export class PursuitsService {
     const d = goalDistanceOf(pursuit);
     if (d == null) {
       throw new BadRequestException(
-        'Give this pursuit a measurable total first — a push needs to know how much is left.',
+        pursuit.kind === 'eternal'
+          ? 'An eternal practice has no finish line to push toward — that is the point of it.'
+          : 'Give this pursuit a measurable total first — a push needs to know how much is left.',
       );
     }
     if (d > PURSUIT_TUNING.pushMaxDistance) {

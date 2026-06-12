@@ -31,11 +31,19 @@ that grows from need-thwarted days, not from games. The LLM classifier
 ## Pursuits
 
 ```
-Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone | one-off,
+Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone | one-off | eternal,
             mediaId? (TrackedMedia link), progress { unit, current, total?, minPerUnit? },
-            targetDate?, linkedGoalLabel?, affordances?, status: active | done | shelved,
+            targetDate?, linkedGoalLabel?, affordances?, sortOrder?, status: active | done | shelved,
             log: PursuitLogEntry[], createdAt, completedAt? }
 ```
+
+An **eternal** pursuit ("perfect the piano") is a lifelong practice: no
+`total`, no `targetDate`, no goal distance — ever. It only accumulates;
+`applyProgressLog` never clamps or auto-completes it, no session suggestion
+or finish push can target it, and the AI speaks to accumulation and craft
+("240 hours into the piano"), never to remaining or "almost done". The
+*scheduling* of a recurring practice stays with hobbies (`profile.goals`);
+the eternal pursuit is its lifetime ledger.
 
 - **Goal distance** is proportional, not absolute (Kivetz 2006):
   `d_t = (total − current) / total`. People naturally accelerate ~20% as `d_t`
@@ -112,7 +120,8 @@ weekAnchor }`, all interpreted **per wake→sleep cycle** — the engine's nativ
 unit (`DayBalance` is computed per cycle; calendar dates are just viewports,
 which keeps quotas meaningful for night-shift rhythms). Two principles bind
 every consumer: **reality over allotment** (where the device measured
-something — sleep — the measured number speaks, not the plan) and **the
+something — sleep — or the user logged it — social / you-time `CycleActuals`
+— that number speaks, not the plan) and **the
 user's definitions are canonical** (their targets widen any suggested band so
 their own number can never read as out-of-bounds; their schedule alone
 defines a *free day* — `obligated.loaded: false` — never the calendar, which
@@ -159,6 +168,27 @@ means nothing to a retail worker's Saturday or a cram student's Sunday).
   sort for a bio that blurs the work-life line (retired, self-employed,
   caregiving, sabbatical). Keyless deployments get a deterministic state
   line; the sparkle marks AI-written words.
+
+### The social-battery modifier (`profile.personality`)
+
+Introvert / extrovert / unset — a *modifier, never a box*. It changes no
+target and no band; it only decides which reality Pendi invites the user to
+log on the Balance page, and how the words weigh it:
+
+- **Introverts log social hours** — time with people is energy deliberately
+  spent, so the explicit recording (Harkin 2016, same principle as pursuit
+  logging) goes where the effort is. Thin social on their own say-so is
+  logged, not judged; a big social day earns "guard some quiet to recharge".
+- **Extroverts log you-time hours** — solo time is their deliberate act;
+  carving it gets honored ("counts double"), and a packed social day is
+  their element, never an excess.
+- **Unset** invites neither; whatever the user volunteers (in chat, via
+  `log_cycle_actuals`) is still honored.
+
+Logged actuals ride `BalanceDay.actuals`, pin their donut slice (deltas flow
+into you-time exactly as measured sleep does), repaint the fortnight charts,
+and reach the reflection model as `socialLogged` / `youTimeLogged` facts. The
+AI never names the trait back to the user.
 
 ## LLM seams (the science stays deterministic)
 

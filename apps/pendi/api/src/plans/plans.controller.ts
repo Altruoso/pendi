@@ -14,9 +14,11 @@ import {
 import type { Response } from 'express';
 import {
   GenerateDayPlanRequest,
+  LogCycleActualsRequest,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
   type BalanceDay,
+  type CycleActuals,
   type BalanceReflectionResponse,
   type GeneratedDayPlan,
   type ScheduleVersion,
@@ -112,6 +114,19 @@ export class PlansController {
       throw new BadRequestException('from/to must be YYYY-MM-DD');
     }
     return this.plans.balanceHistory(userId, from, to);
+  }
+
+  /** Log a cycle's actual social / you-time hours (reality over allotment).
+   *  Which one the UI invites depends on the personality modifier; the API
+   *  accepts either from anyone. */
+  @Post('balance/log')
+  async logBalanceActuals(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<CycleActuals> {
+    const parsed = LogCycleActualsRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.plans.logCycleActuals(userId, parsed.data);
   }
 
   /** The effective recurring schedule for a date (for editing the series). */

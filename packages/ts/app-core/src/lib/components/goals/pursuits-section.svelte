@@ -10,7 +10,7 @@
 	} from '@pendi/types';
 	import { inCompletionCooldown, sortPursuits } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
-	import { Flag, PartyPopper, Plus } from '@lucide/svelte';
+	import { Flag, PartyPopper, Plus, X } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
@@ -132,6 +132,16 @@
 		if (i < 0 || j < 0 || j >= ids.length) return;
 		[ids[i], ids[j]] = [ids[j], ids[i]];
 		void commitOrder(ids);
+	}
+
+	/** Explicit clearing — a finished pursuit shouldn't be stuck forever. */
+	async function removePursuit(p: Pursuit) {
+		try {
+			await api.deletePursuit(p.id);
+			pursuits = pursuits.filter((x) => x.id !== p.id);
+		} catch {
+			toast.error("Couldn't remove that.");
+		}
 	}
 
 	async function commitOrder(ids: string[]) {
@@ -348,6 +358,15 @@
 									>{p.completedAt.slice(0, 10)}</span
 								>
 							{/if}
+							<button
+								type="button"
+								class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+								aria-label="Remove from finished"
+								title="Remove — the win was real, the row doesn't have to stay"
+								onclick={() => removePursuit(p)}
+							>
+								<X class="size-3.5" />
+							</button>
 						</li>
 					{/each}
 				</ul>

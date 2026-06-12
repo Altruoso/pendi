@@ -28,6 +28,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS reader_folder SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS pursuit SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS cycle_log SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -50,6 +51,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS item_read_user ON item_read FIELDS user;
     DEFINE INDEX IF NOT EXISTS pursuit_user ON pursuit FIELDS user;
     DEFINE INDEX IF NOT EXISTS pursuit_user_media ON pursuit FIELDS user, mediaId;
+    DEFINE INDEX IF NOT EXISTS cycle_log_user_date ON cycle_log FIELDS user, date;
   `);
 }
 

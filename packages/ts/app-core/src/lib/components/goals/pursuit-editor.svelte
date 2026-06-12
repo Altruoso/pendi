@@ -40,7 +40,8 @@
 		{ v: 'finish-show', l: 'Finish a show' },
 		{ v: 'finish-book', l: 'Finish a book' },
 		{ v: 'milestone', l: 'Reach a milestone' },
-		{ v: 'one-off', l: 'One-off' }
+		{ v: 'one-off', l: 'One-off' },
+		{ v: 'eternal', l: 'Eternal — no finish line' }
 	];
 	const UNITS: { v: PursuitUnit; l: string }[] = [
 		{ v: 'hours', l: 'Hours' },
@@ -69,10 +70,20 @@
 		resetForm: false,
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
+			// An eternal practice carries no finish line or target date — strip
+			// anything left over from a kind switch mid-edit.
+			const data =
+				f.data.kind === 'eternal'
+					? {
+							...f.data,
+							progress: { ...f.data.progress, total: undefined },
+							targetDate: undefined
+						}
+					: f.data;
 			try {
 				const saved = pursuit
-					? await api.updatePursuit(pursuit.id, f.data)
-					: await api.createPursuit(f.data);
+					? await api.updatePursuit(pursuit.id, data)
+					: await api.createPursuit(data);
 				open = false;
 				onSaved(saved);
 				toast.success(pursuit ? 'Saved.' : `"${saved.title}" is a pursuit now.`);
@@ -154,27 +165,33 @@
 			</div>
 
 			<div class="grid grid-cols-2 gap-3">
-				<Form.Field {form} name="progress.total">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>The finish line</Form.Label>
-							<Input
-								{...props}
-								type="number"
-								min="0"
-								step="any"
-								bind:value={$formData.progress.total}
-								placeholder={$formData.progress.unit === 'hours' ? 'e.g. 50' : 'total'}
-							/>
-						{/snippet}
-					</Form.Control>
-					{#if prefill?.progress?.total && $formData.progress.total === prefill.progress.total && $formData.kind === 'finish-game'}
-						<Form.Description>HowLongToBeat estimate — adjust to taste.</Form.Description>
-					{/if}
-					<Form.FieldErrors />
-				</Form.Field>
+				{#if $formData.kind !== 'eternal'}
+					<Form.Field {form} name="progress.total">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>The finish line</Form.Label>
+								<Input
+									{...props}
+									type="number"
+									min="0"
+									step="any"
+									bind:value={$formData.progress.total}
+									placeholder={$formData.progress.unit === 'hours' ? 'e.g. 50' : 'total'}
+								/>
+							{/snippet}
+						</Form.Control>
+						{#if prefill?.progress?.total && $formData.progress.total === prefill.progress.total && $formData.kind === 'finish-game'}
+							<Form.Description>HowLongToBeat estimate — adjust to taste.</Form.Description>
+						{/if}
+						<Form.FieldErrors />
+					</Form.Field>
+				{/if}
 
-				<Form.Field {form} name="progress.current">
+				<Form.Field
+					{form}
+					name="progress.current"
+					class={$formData.kind === 'eternal' ? 'col-span-2' : ''}
+				>
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label>Where are you already?</Form.Label>
@@ -200,16 +217,23 @@
 				</div>
 			{/if}
 
-			<Form.Field {form} name="targetDate">
-				<Form.Control>
-					{#snippet children({ props })}
-						<Form.Label
-							>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
-						>
-						<Input {...props} type="date" bind:value={$formData.targetDate} />
-					{/snippet}
-				</Form.Control>
-			</Form.Field>
+			{#if $formData.kind === 'eternal'}
+				<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+					A lifelong practice — log time, watch it grow. No finish line, no target date, ever.
+					That's the point.
+				</p>
+			{:else}
+				<Form.Field {form} name="targetDate">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label
+								>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
+							>
+							<Input {...props} type="date" bind:value={$formData.targetDate} />
+						{/snippet}
+					</Form.Control>
+				</Form.Field>
+			{/if}
 
 			{#if goals.length}
 				<Form.Field {form} name="linkedGoalLabel">

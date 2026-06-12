@@ -41,6 +41,7 @@ export {
 export { ChatMessageRepository } from "./repositories/chat.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
+export { CycleLogRepository } from "./repositories/cycle-log.repository";
 export {
   DayCopyRepository,
   type DayCopy,

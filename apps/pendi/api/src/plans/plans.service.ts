@@ -2,10 +2,12 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   BalanceDay,
+  CycleActuals,
   GeneratedDayPlan,
   HealthSnapshot,
   OnboardingProfile,
   Pursuit,
+  LogCycleActualsRequest,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
   ScheduleVersion,
@@ -20,6 +22,7 @@ import {
 import { WeatherService } from '../weather/weather.service';
 import { ProfileRepository } from '../profile/profile.repository';
 import {
+  CycleLogRepository,
   DayCopyRepository,
   HealthSnapshotRepository,
   PursuitRepository,
@@ -71,6 +74,7 @@ export class PlansService {
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly dayCopies: DayCopyRepository,
     private readonly pursuits: PursuitRepository,
+    private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
   ) {}
 
@@ -276,6 +280,15 @@ export class PlansService {
     const allOverrides = await this.overrides
       .byRange(userId, from, addDays(from, days - 1))
       .catch(() => [] as DayOverride[]);
+    // User-logged actuals (social / you-time) ride along — reality over
+    // allotment, same as measured sleep.
+    const actualsByDate = new Map(
+      (
+        await this.cycleLogs
+          .byRange(userId, from, addDays(from, days - 1))
+          .catch(() => [] as CycleActuals[])
+      ).map((a) => [a.date, a] as const),
+    );
     const byDate = new Map<string, DayOverride[]>();
     for (const o of allOverrides) {
       byDate.set(o.date, [...(byDate.get(o.date) ?? []), o]);
@@ -293,10 +306,36 @@ export class PlansService {
         byDate.get(date) ?? [],
       );
       if (plan.balance) {
-        out.push({ date, balance: plan.balance, quota: plan.quota });
+        const logged = actualsByDate.get(date);
+        out.push({
+          date,
+          balance: plan.balance,
+          quota: plan.quota,
+          ...(logged != null
+            ? {
+                actuals: {
+                  ...(logged.socialMin != null
+                    ? { socialMin: logged.socialMin }
+                    : {}),
+                  ...(logged.youTimeMin != null
+                    ? { youTimeMin: logged.youTimeMin }
+                    : {}),
+                },
+              }
+            : {}),
+        });
       }
     }
     return out;
+  }
+
+  /** Log what actually happened in a cycle (social / you-time minutes) —
+   *  merge-upsert per date; the balance views speak from it. */
+  async logCycleActuals(
+    userId: string,
+    req: LogCycleActualsRequest,
+  ): Promise<CycleActuals> {
+    return this.cycleLogs.upsertFor(userId, req);
   }
 
   /** Upsert a per-day adjustment (move/skip/add/outcome) over the schedule. */

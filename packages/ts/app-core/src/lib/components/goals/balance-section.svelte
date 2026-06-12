@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import type { BalanceDay, OnboardingProfile, QuotaReport } from '@pendi/types';
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
-	import { ChevronLeft, ChevronRight, Sparkles, SlidersHorizontal } from '@lucide/svelte';
+	import { Input } from '@pendi/ui/input';
+	import * as Popover from '@pendi/ui/popover';
+	import { ChevronLeft, ChevronRight, PenLine, Sparkles, SlidersHorizontal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
@@ -79,17 +82,34 @@
 		return { planned, actual, effective: actual ?? planned };
 	});
 
+	// What the user explicitly logged for this cycle (reality over allotment —
+	// the same standing measured sleep has). Which one we INVITE depends on
+	// the social-battery modifier; both are honored from anyone.
+	const viewActuals = $derived(selected?.actuals ?? null);
+	const logInvite = $derived(
+		profile.personality === 'introvert'
+			? ('social' as const)
+			: profile.personality === 'extrovert'
+				? ('youTime' as const)
+				: null
+	);
+
 	const donutSegments = $derived.by(() => {
 		if (!selected || !viewSleep) return [];
 		const sleep = viewSleep.effective;
 		const obligated = selected.balance.obligatedMin;
-		const social = viewQuota?.social.plannedMin ?? selected.balance.connectionMin ?? 0;
+		const socialPlanned = viewQuota?.social.plannedMin ?? selected.balance.connectionMin ?? 0;
+		const social = viewActuals?.socialMin ?? socialPlanned;
 		const youTimePlanned =
 			viewQuota?.youTime.plannedMin ??
-			Math.max(0, selected.balance.freeMin + selected.balance.personalMin - social);
+			Math.max(0, selected.balance.freeMin + selected.balance.personalMin - socialPlanned);
 		// Sleeping less than planned hands the difference back to the waking
-		// day as unplanned time (and oversleeping borrows from it).
-		const youTime = Math.max(0, youTimePlanned + (viewSleep.planned - sleep));
+		// day as unplanned time (and oversleeping borrows from it); a logged
+		// social delta flows the same way — unless you-time was itself logged,
+		// in which case reality pins it outright.
+		const youTime =
+			viewActuals?.youTimeMin ??
+			Math.max(0, youTimePlanned + (viewSleep.planned - sleep) + (socialPlanned - social));
 		const upkeep = Math.max(0, 1440 - sleep - obligated - youTime - social);
 		return [
 			{ label: 'Sleep', minutes: sleep, color: 'var(--kind-rest)' },
@@ -198,6 +218,29 @@
 	const youTimeLine = $derived.by((): Line | null => {
 		if (!viewQuota) return null;
 		const q = viewQuota.youTime;
+		const actual = viewActuals?.youTimeMin ?? null;
+		if (actual != null) {
+			// Reality over allotment — and for an extrovert this is the
+			// deliberate act, so the words honor the carving, never audit it.
+			const state = actual < youBand.min ? 'under' : actual > youBand.max ? 'high' : 'ok';
+			const extro = profile.personality === 'extrovert';
+			return {
+				label: 'You time',
+				color: 'var(--kind-personal)',
+				amount: `${hoursish(actual)} actually · target ${hoursish(q.targetMin)}`,
+				note:
+					state === 'under'
+						? extro
+							? 'thin on your own time — carving it is the deliberate act'
+							: 'ran squeezed — logged, not judged'
+						: state === 'high'
+							? 'plenty — spend some on something alive'
+							: extro
+								? 'time truly yours, carved on purpose — that counts double'
+								: 'in a good place',
+				src: 'logged'
+			};
+		}
 		return {
 			label: 'You time',
 			color: 'var(--kind-personal)',
@@ -215,6 +258,32 @@
 		if (!viewQuota) return null;
 		const q = viewQuota.social;
 		const zeroByChoice = profile.quotas?.socialMin === 0;
+		const actual = viewActuals?.socialMin ?? null;
+		if (actual != null) {
+			// For an introvert these are hours deliberately spent — the note
+			// acknowledges the effort; thin connection is never a debt.
+			const state = actual < socialBand.min ? 'under' : actual > socialBand.max ? 'high' : 'ok';
+			const intro = profile.personality === 'introvert';
+			return {
+				label: 'Social',
+				color: 'var(--kind-connection)',
+				amount: `${hoursish(actual)} actually · target ${hoursish(q.targetMin)}`,
+				note: zeroByChoice
+					? null
+					: state === 'under'
+						? intro
+							? 'a quiet one — logged, not judged'
+							: 'connection ran thin — even a short call counts'
+						: state === 'high'
+							? intro
+								? 'a big social spend — guard some quiet to recharge'
+								: 'a full social day — keep a little quiet for yourself'
+							: intro
+								? 'real connection, deliberately spent — that counts double'
+								: 'a good thread of connection',
+				src: 'logged'
+			};
+		}
 		return {
 			label: 'Social',
 			color: 'var(--kind-connection)',
@@ -254,6 +323,46 @@
 		[sleepLine, youTimeLine, socialLine, obligatedLine].filter((l): l is Line => l != null)
 	);
 
+	// ── Logging what actually happened (the personality-matched invite) ──────
+	let actualOpen = $state(false);
+	let actualValue = $state('');
+	function openActualLog() {
+		if (!logInvite) return;
+		const existing = logInvite === 'social' ? viewActuals?.socialMin : viewActuals?.youTimeMin;
+		actualValue = existing != null ? String(Math.round(existing / 30) / 2) : '';
+		actualOpen = true;
+	}
+	async function saveActual() {
+		if (!selected || !logInvite) return;
+		const h = Number(actualValue);
+		if (!Number.isFinite(h) || h < 0 || h > 24) {
+			toast.error('Hours between 0 and 24, halves are fine.');
+			return;
+		}
+		const min = Math.round(h * 60);
+		try {
+			const saved = await api.logCycleActuals({
+				date: selected.date,
+				...(logInvite === 'social' ? { socialMin: min } : { youTimeMin: min })
+			});
+			history = (history ?? []).map((d) =>
+				d.date === saved.date
+					? {
+							...d,
+							actuals: {
+								...d.actuals,
+								...(saved.socialMin != null ? { socialMin: saved.socialMin } : {}),
+								...(saved.youTimeMin != null ? { youTimeMin: saved.youTimeMin } : {})
+							}
+						}
+					: d
+			);
+			actualOpen = false;
+		} catch {
+			toast.error("Couldn't log that.");
+		}
+	}
+
 	// ── The fortnight charts ─────────────────────────────────────────────────
 	// Sleep actuals come from the phone-synced health snapshot (≤14 nights).
 	const sleepNights = $derived(
@@ -264,6 +373,7 @@
 		pastAndToday.map((d) => ({
 			date: d.date,
 			value:
+				d.actuals?.youTimeMin ??
 				d.quota?.youTime.plannedMin ??
 				Math.max(0, d.balance.freeMin + d.balance.personalMin - (d.balance.connectionMin ?? 0))
 		}))
@@ -271,7 +381,7 @@
 	const socialDays = $derived(
 		pastAndToday.map((d) => ({
 			date: d.date,
-			value: d.quota?.social.plannedMin ?? d.balance.connectionMin ?? 0
+			value: d.actuals?.socialMin ?? d.quota?.social.plannedMin ?? d.balance.connectionMin ?? 0
 		}))
 	);
 	const obligatedDays = $derived(
@@ -387,7 +497,9 @@
 									class="ml-auto shrink-0 rounded-full border px-1.5 text-[10px] text-muted-foreground"
 									title={line.src === 'yours'
 										? 'A target you set — canonical.'
-										: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
+										: line.src === 'logged'
+											? 'Hours you logged — reality over allotment.'
+											: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
 								>
 							{/if}
 						</div>
@@ -410,6 +522,60 @@
 						<p class="text-[10px] text-muted-foreground">
 							Sleep here is the plan — measured nights take over once your phone syncs.
 						</p>
+					{/if}
+					{#if logInvite && !isViewingFuture && selected}
+						<!-- The social-battery invite: introverts log the social hours they
+						     spent, extroverts the solo hours they carved. Reality over
+						     allotment — the donut and charts speak from it. -->
+						<Popover.Root bind:open={actualOpen}>
+							<Popover.Trigger
+								class="flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+								onclick={openActualLog}
+							>
+								<PenLine class="size-3" />
+								{#if logInvite === 'social'}
+									{viewActuals?.socialMin != null
+										? `social logged: ${hoursish(viewActuals.socialMin)} — adjust`
+										: isViewingToday
+											? 'log the social time that actually happened'
+											: 'log what social time really happened'}
+								{:else}
+									{viewActuals?.youTimeMin != null
+										? `you-time logged: ${hoursish(viewActuals.youTimeMin)} — adjust`
+										: isViewingToday
+											? 'log the time that was actually yours'
+											: 'log what time was really yours'}
+								{/if}
+							</Popover.Trigger>
+							<Popover.Content class="w-72 space-y-2.5" align="start">
+								<div>
+									<p class="text-sm font-medium">
+										{logInvite === 'social' ? 'Social time' : 'You time'} — what really happened
+									</p>
+									<p class="text-xs text-muted-foreground">
+										{centerSub} · in hours, halves are fine. Logged, never judged.
+									</p>
+								</div>
+								<form
+									class="flex gap-2"
+									onsubmit={(e) => {
+										e.preventDefault();
+										void saveActual();
+									}}
+								>
+									<Input
+										type="number"
+										min="0"
+										max="24"
+										step="0.5"
+										bind:value={actualValue}
+										placeholder="e.g. 1.5"
+										class="flex-1"
+									/>
+									<Button type="submit" size="sm">Log</Button>
+								</form>
+							</Popover.Content>
+						</Popover.Root>
 					{/if}
 				</div>
 			</div>

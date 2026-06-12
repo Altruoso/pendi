@@ -494,6 +494,48 @@ describe("composeFinishPush", () => {
   });
 });
 
+describe("eternal pursuits — no finish line, ever", () => {
+  const piano = (over: Partial<Pursuit> = {}): Pursuit =>
+    rdr2({
+      id: "piano",
+      title: "Perfect the piano",
+      kind: "eternal",
+      progress: { unit: "hours", current: 240 },
+      ...over,
+    });
+
+  it("has no goal distance even when a total sneaks on", () => {
+    expect(goalDistanceOf(piano())).toBeNull();
+    expect(
+      goalDistanceOf(
+        piano({ progress: { unit: "hours", current: 9, total: 10 } }),
+      ),
+    ).toBeNull();
+  });
+
+  it("accumulates without clamping or auto-completing", () => {
+    const withTotal = piano({
+      progress: { unit: "sessions", current: 95, total: 100 },
+    });
+    const next = applyProgressLog(withTotal, entry(20));
+    expect(next.progress.current).toBe(115); // structural clamp skipped
+    expect(next.status).toBe("active"); // never flips to done on its own
+    expect(next.completedAt).toBeUndefined();
+  });
+
+  it("never gets a suggested session block (no distance, no gradient)", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      { pursuits: [piano()] },
+    );
+    expect(plan.blocks.some((b) => b.uid?.startsWith("pursuit-"))).toBe(false);
+  });
+});
+
 describe("sortPursuits — the canonical shelf order", () => {
   it("ranks active before shelved before done", () => {
     const sorted = sortPursuits([

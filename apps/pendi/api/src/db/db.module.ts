@@ -2,6 +2,7 @@ import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AvatarRepository,
   ChatMessageRepository,
+  CycleLogRepository,
   DayCopyRepository,
   FeedItemRepository,
   FeedRepository,
@@ -35,6 +36,7 @@ const simpleRepos = [
   OverrideRepository,
   TrackedMediaRepository,
   TodoRepository,
+  CycleLogRepository,
   ReminderRepository,
   FocusSessionRepository,
   ExamPlanRepository,

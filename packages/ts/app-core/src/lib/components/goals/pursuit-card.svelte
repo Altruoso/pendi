@@ -76,6 +76,7 @@
 	// comic still publishing. A game (or plain book) without a total is never
 	// "ongoing"; it just doesn't have an estimate yet.
 	const openTag = $derived.by(() => {
+		if (pursuit.kind === 'eternal') return ' · eternal'; // no finish line, by design
 		if (pursuit.progress.total != null || !pursuit.mediaId) return '';
 		if (pursuit.kind === 'finish-game') return ' · no estimate yet';
 		if (pursuit.kind === 'finish-show') return ' · ongoing';
