@@ -111,7 +111,11 @@
 		<Dialog.Header>
 			<Dialog.Title>{pursuit ? 'Edit pursuit' : 'New pursuit'}</Dialog.Title>
 			<Dialog.Description>
-				Something finite you want to finish — Pendi paces it with you, never at you.
+				{#if $formData.kind === 'eternal'}
+					A practice you'll never be done with — Pendi keeps the lifetime ledger, no finish line.
+				{:else}
+					Something finite you want to finish — Pendi paces it with you, never at you.
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -120,7 +124,13 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Title</Form.Label>
-						<Input {...props} bind:value={$formData.title} placeholder="Red Dead Redemption 2" />
+						<Input
+							{...props}
+							bind:value={$formData.title}
+							placeholder={$formData.kind === 'eternal'
+								? 'Perfect the piano'
+								: 'Red Dead Redemption 2'}
+						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
@@ -194,7 +204,11 @@
 				>
 					<Form.Control>
 						{#snippet children({ props })}
-							<Form.Label>Where are you already?</Form.Label>
+							<Form.Label>
+								{$formData.kind === 'eternal'
+									? 'How much is already behind you?'
+									: 'Where are you already?'}
+							</Form.Label>
 							<Input
 								{...props}
 								type="number"
