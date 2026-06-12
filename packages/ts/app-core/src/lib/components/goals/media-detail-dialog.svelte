@@ -86,9 +86,15 @@
 		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book' ? 'Ch' : 'Ep';
 	/** No finish line *yet* still makes a pursuit: an ongoing show promotes
 	 *  with an open total — progress logs from day one, and the finish line
-	 *  arrives whenever the show's does (or the user sets a catch-up target). */
+	 *  arrives whenever the show's does (or the user sets a catch-up target).
+	 *  Strictly a serialized-media state — only kinds that *publish over time*
+	 *  can be ongoing. A game or book without a total just lacks an estimate. */
+	const SERIAL_KINDS = new Set<MediaKind>(['anime', 'tv', 'manga', 'webtoon', 'fiction']);
 	const ongoing = (x: TrackedMedia): boolean =>
-		x.meta?.episodes == null && x.meta?.hltbMainHours == null && x.kind !== 'movie';
+		SERIAL_KINDS.has(x.kind) && x.meta?.episodes == null;
+	/** A game HLTB doesn't know (yet) — promotes fine, the finish line is yours. */
+	const unsizedGame = (x: TrackedMedia): boolean =>
+		x.kind === 'game' && x.meta?.hltbMainHours == null;
 </script>
 
 <Dialog.Root open={item !== null} onOpenChange={(v) => !v && (item = null)}>
@@ -235,6 +241,8 @@
 							{#if ongoing(t)}
 								It's still going — log the journey now, set the finish line when it gets one (or
 								pick a catch-up target).
+							{:else if unsizedGame(t)}
+								No playtime estimate yet — log hours now, set your own finish line.
 							{:else}
 								Track the journey to the ending — progress, pace, a finish line.
 							{/if}

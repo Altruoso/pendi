@@ -19,6 +19,6 @@ import { OpenLibraryProvider } from './providers/openlibrary.provider';
     TmdbProvider,
     OpenLibraryProvider,
   ],
-  exports: [MediaService, ReleaseSyncService],
+  exports: [MediaService, ReleaseSyncService, HltbProvider],
 })
 export class MediaModule {}

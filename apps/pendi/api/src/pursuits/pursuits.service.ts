@@ -30,6 +30,7 @@ import {
 } from '@pendi/engine';
 import { PursuitRepository } from './pursuits.repository';
 import { TrackedMediaRepository } from '../media/media.repository';
+import { HltbProvider } from '../media/providers/hltb.provider';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
@@ -38,6 +39,15 @@ import { PlansService, addDays, today } from '../plans/plans.service';
 const EPISODE_FALLBACK_MIN = 24;
 const CHAPTER_MIN = 8;
 const PAGE_MIN = 2;
+
+/** Kinds that publish over time — the only ones "still airing" can describe. */
+const SERIAL_KINDS = new Set<TrackedMedia['kind']>([
+  'anime',
+  'tv',
+  'manga',
+  'webtoon',
+  'fiction',
+]);
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -53,7 +63,37 @@ export class PursuitsService {
     private readonly schedules: ScheduleRepository,
     private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
+    private readonly hltb: HltbProvider,
   ) {}
+
+  /**
+   * Games tracked while HLTB's endpoint was broken (or before the pace map
+   * existed) carry no hours — fetch them now and persist onto the tracked
+   * row so finish lines, chips and the AI pace map all light up. Best-effort:
+   * a miss just leaves the game unsized.
+   */
+  private async healGameHoursFor(
+    userId: string,
+    media: TrackedMedia,
+  ): Promise<TrackedMedia> {
+    if (media.kind !== 'game' || media.meta?.hltbMainHours != null) {
+      return media;
+    }
+    const stats = await this.hltb.stats(media.title).catch(() => null);
+    if (!stats?.mainHours) return media;
+    const meta = {
+      ...media.meta,
+      hltbMainHours: stats.mainHours,
+      ...(stats.mainExtraHours != null
+        ? { hltbMainExtraHours: stats.mainExtraHours }
+        : {}),
+      ...(stats.completionistHours != null
+        ? { hltbCompletionistHours: stats.completionistHours }
+        : {}),
+    };
+    await this.trackedMedia.setMeta(userId, media.id, meta).catch(() => {});
+    return { ...media, meta };
+  }
 
   list(userId: string): Promise<Pursuit[]> {
     return this.pursuits.listByUser(userId);
@@ -172,10 +212,11 @@ export class PursuitsService {
   ): Promise<Pursuit> {
     const existing = await this.pursuits.byMediaId(userId, req.mediaId);
     if (existing) return existing;
-    const media = (await this.trackedMedia.listByUser(userId)).find(
+    let media = (await this.trackedMedia.listByUser(userId)).find(
       (m) => m.id === req.mediaId,
     );
     if (!media) throw new NotFoundException('No such tracked item');
+    media = await this.healGameHoursFor(userId, media);
     return this.create(userId, {
       title: media.title,
       kind: kindOf(media),
@@ -197,17 +238,30 @@ export class PursuitsService {
     userId: string,
     aiAvailable: boolean,
   ): Promise<PursuitSuggestionsResponse> {
-    const [tracked, pursuits, profile] = await Promise.all([
+    const [trackedRaw, pursuits, profile] = await Promise.all([
       this.trackedMedia.listByUser(userId).catch(() => [] as TrackedMedia[]),
       this.pursuits.listByUser(userId),
       this.profiles.get(userId),
     ]);
+    // Games tracked without HLTB hours get a backfill attempt (a few per
+    // visit — best-effort, the rest catch up next time).
+    let heals = 0;
+    const tracked = await Promise.all(
+      trackedRaw.map(async (m) => {
+        if (m.kind !== 'game' || m.meta?.hltbMainHours != null || heals >= 3) {
+          return m;
+        }
+        heals += 1;
+        return this.healGameHoursFor(userId, m);
+      }),
+    );
     const taken = new Set(
       pursuits.map((p) => p.mediaId).filter((v): v is string => v != null),
     );
-    // Finite items always qualify; ongoing ones (no known total yet) qualify
-    // once the user is actually watching them — the pursuit logs the journey
-    // with an open finish line that arrives whenever the show's does.
+    // Finite items always qualify. "Ongoing" is a serialized-media state —
+    // a show or comic still publishing qualifies once the user is actually
+    // watching it (open finish line that arrives whenever the show's does).
+    // A game is NEVER ongoing: no HLTB hours just means no estimate yet.
     const finite = (m: TrackedMedia) =>
       m.meta?.episodes != null || m.meta?.hltbMainHours != null;
     const suggestions: PursuitSuggestion[] = tracked
@@ -215,7 +269,9 @@ export class PursuitsService {
         (m) =>
           !m.completedAt &&
           !taken.has(m.id) &&
-          (finite(m) || m.watchedEpisodes.length > 0),
+          (finite(m) ||
+            m.kind === 'game' ||
+            (m.kind !== 'movie' && m.watchedEpisodes.length > 0)),
       )
       // Real finish lines lead; open-ended journeys follow.
       .sort((a, b) => Number(finite(b)) - Number(finite(a)))
@@ -226,7 +282,11 @@ export class PursuitsService {
         imageUrl: m.imageUrl,
         progress: derivedProgress(m),
         blurb: !finite(m)
-          ? `Still airing and you're with it — keep the journey logged?`
+          ? m.kind === 'game'
+            ? `No playtime estimate yet — set your own finish line and pace it.`
+            : SERIAL_KINDS.has(m.kind)
+              ? `Still airing and you're with it — keep the journey logged?`
+              : `You're already partway in — make finishing it official?`
           : m.watchedEpisodes.length > 0
             ? `You're already partway in — make finishing it official?`
             : `It has a real ending — track the journey there?`,

@@ -59,6 +59,20 @@ export class TrackedMediaRepository extends BaseRepository {
     return this.parse(rows)[0] ?? null;
   }
 
+  /** Merge refreshed provider metadata onto a tracked row (HLTB backfill
+   *  for games tracked while the endpoint was broken, etc.). */
+  async setMeta(
+    userId: string,
+    id: string,
+    meta: TrackedMedia["meta"],
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE tracked_media MERGE { meta: $meta }
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, meta },
+    );
+  }
+
   async untrack(userId: string, id: string): Promise<void> {
     await this.db.query(
       `DELETE tracked_media WHERE meta::id(id) = $tid AND ${USER_WHERE};`,

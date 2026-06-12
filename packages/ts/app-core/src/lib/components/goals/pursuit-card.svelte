@@ -64,6 +64,17 @@
 		pursuit.status === 'active' && !comfort && d != null && d <= PURSUIT_TUNING.pushMaxDistance
 	);
 
+	// Open-finish-line tag. "Ongoing" is a serialized-media state — a show or
+	// comic still publishing. A game (or plain book) without a total is never
+	// "ongoing"; it just doesn't have an estimate yet.
+	const openTag = $derived.by(() => {
+		if (pursuit.progress.total != null || !pursuit.mediaId) return '';
+		if (pursuit.kind === 'finish-game') return ' · no estimate yet';
+		if (pursuit.kind === 'finish-show') return ' · ongoing';
+		const k = linkedMedia?.kind;
+		return k === 'manga' || k === 'webtoon' || k === 'fiction' ? ' · ongoing' : '';
+	});
+
 	// HLTB ambitions for game pursuits — tap to re-aim the finish line.
 	const hltbChips = $derived.by(() => {
 		if (pursuit.kind !== 'finish-game' || pursuit.progress.unit !== 'hours') return [];
@@ -254,10 +265,10 @@
 					{pursuit.progress.current}/{pursuit.progress.total}
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}
 				{:else}
-					<!-- Open finish line (an ongoing show, an unsized book) — the
+					<!-- Open finish line (an airing show, an unsized game/book) — the
 					     journey logs all the same; edit to set a target anytime. -->
 					{pursuit.progress.current}
-					{pursuit.progress.unit} so far{pursuit.mediaId ? ' · ongoing' : ''}
+					{pursuit.progress.unit} so far{openTag}
 				{/if}
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
 			</p>
