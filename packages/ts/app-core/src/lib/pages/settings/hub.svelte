@@ -3,7 +3,7 @@
 	import { Button } from '@pendi/ui/button';
 	import {
 		User,
-		Dumbbell,
+		Guitar,
 		CalendarClock,
 		HeartPulse,
 		Home,
@@ -65,13 +65,13 @@
 		},
 		{
 			href: '/settings/goals',
-			icon: Dumbbell,
-			title: 'Goals & hobbies',
+			icon: Guitar,
+			title: 'Hobbies',
 			desc: () => {
 				const n = ctx.profile.goals.length;
 				return n
-					? `${n} ${n === 1 ? 'goal' : 'goals'}, placed by energy & preference.`
-					: 'What you want in your days.';
+					? `${n} recurring ${n === 1 ? 'practice' : 'practices'}, placed by energy & preference.`
+					: 'Recurring practices — cadence, length, preferred time.';
 			}
 		},
 		{

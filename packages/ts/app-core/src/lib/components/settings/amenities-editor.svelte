@@ -79,11 +79,17 @@
 			}
 		}, 350);
 	}
+	/** One quiet cross-suggestion after adding a game: track it in the
+	 *  gamelist too (releases/patches → timeline; finite ones → pursuits). */
+	let trackSuggestion = $state<MediaSearchResult | null>(null);
+
 	function addGame(r: MediaSearchResult) {
 		push({ label: r.title, category: 'game', tags: ['gaming', 'indoor'], imageUrl: r.imageUrl });
 		gameQuery = '';
 		gameResults = [];
-		// Let the AI/heuristics figure out what the game is *for* (cardio, relax…).
+		trackSuggestion = r;
+		// Let the AI/heuristics figure out what the game is *for* (cardio,
+		// relax…) — and whether it's open-ended (a setup, never a finish line).
 		void api
 			.enrichAmenity(r.title)
 			.then(({ tags }) => {
@@ -92,6 +98,35 @@
 				);
 			})
 			.catch(() => {});
+		void api
+			.classifyGame(r.title)
+			.then(({ disposition }) => {
+				if (disposition !== 'amenity') return;
+				$formData.amenities = $formData.amenities.map((a) =>
+					a.label === r.title ? { ...a, openEnded: true } : a
+				);
+			})
+			.catch(() => {});
+	}
+
+	async function trackSuggested() {
+		const r = trackSuggestion;
+		if (!r) return;
+		trackSuggestion = null;
+		try {
+			await api.trackMedia({
+				kind: r.kind,
+				provider: r.provider,
+				externalId: r.externalId,
+				title: r.title,
+				imageUrl: r.imageUrl,
+				url: r.url,
+				meta: r.meta
+			});
+			toast.success(`Tracking "${r.title}" — it's in your Goals lists now.`);
+		} catch {
+			toast.error("Couldn't track that.");
+		}
 	}
 
 	// ── Suggestions: curated presets + optional AI "more ideas" ───────────────
@@ -184,6 +219,30 @@
 									onadd={() => addGame(r)}
 								/>
 							{/each}
+						</div>
+					{/if}
+					{#if trackSuggestion}
+						<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
+							<span class="min-w-0 flex-1 text-xs text-muted-foreground">
+								Track <span class="font-medium text-foreground">{trackSuggestion.title}</span> in
+								your gamelist too? Releases land on your timeline — and if it has an ending, it
+								can become a pursuit.
+							</span>
+							<button
+								type="button"
+								class="shrink-0 rounded-md border px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+								onclick={trackSuggested}
+							>
+								Track it
+							</button>
+							<button
+								type="button"
+								class="shrink-0 text-muted-foreground hover:text-foreground"
+								aria-label="Dismiss"
+								onclick={() => (trackSuggestion = null)}
+							>
+								<X class="size-4" />
+							</button>
 						</div>
 					{/if}
 				</div>

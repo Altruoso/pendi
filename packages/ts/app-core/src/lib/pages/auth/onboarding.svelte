@@ -17,7 +17,7 @@
 	import { saveProfile } from '$lib/profile.js';
 
 	// One gentle step at a time so the setup never feels like a wall of fields.
-	const steps = ['Account', 'About you', 'Commitments', 'Amenities', 'Goals & hobbies'];
+	const steps = ['Account', 'About you', 'Commitments', 'Amenities', 'Hobbies'];
 	const TOTAL = steps.length;
 	let step = $state(1);
 

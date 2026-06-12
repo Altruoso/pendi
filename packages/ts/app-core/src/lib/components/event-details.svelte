@@ -2,10 +2,13 @@
 	// Read-first event view: tapping a block opens THIS (full title, times,
 	// the whole recommendation — nothing clipped like on the timeline), and
 	// editing is an explicit second step.
-	import type { PlanBlock } from '@pendi/types';
-	import { Clock, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import type { PlanBlock, Pursuit } from '@pendi/types';
+	import { minPerUnitOf } from '@pendi/engine';
+	import { Clock, Flag, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
+	import { api } from '$lib/api.js';
 
 	let {
 		open = $bindable(false),
@@ -22,6 +25,58 @@
 	const hm = (iso: string) => iso.slice(11, 16);
 	// Detected workouts are device facts — viewable, never editable.
 	const isFact = $derived(block?.uid.startsWith('workout-') ?? false);
+
+	// ── Pursuit sessions: an explicit one-tap log (Harkin 2016) ───────────────
+	// A `pursuit-<id>` / `pursuit-push-<id>` block can credit its minutes to
+	// the pursuit right from here — recording beats acknowledging.
+	const pursuitId = $derived.by(() => {
+		const uid = block?.uid ?? '';
+		if (uid.startsWith('pursuit-push-')) return uid.slice('pursuit-push-'.length).replace(/-\d+$/, '');
+		if (uid.startsWith('pursuit-')) return uid.slice('pursuit-'.length);
+		return null;
+	});
+	let pursuit = $state<Pursuit | null>(null);
+	let logBusy = $state(false);
+	let logged = $state(false);
+	$effect(() => {
+		const id = open ? pursuitId : null;
+		pursuit = null;
+		logged = false;
+		if (!id) return;
+		void api
+			.getPursuits()
+			.then((list) => {
+				if (pursuitId === id) pursuit = list.find((p) => p.id === id && p.status === 'active') ?? null;
+			})
+			.catch(() => {});
+	});
+	const sessionDelta = $derived.by(() => {
+		if (!pursuit) return null;
+		const per = minPerUnitOf(pursuit);
+		if (per == null) return null;
+		const units = durationMin / per;
+		return Math.round(units * 2) / 2 || null; // half-unit grain, never 0
+	});
+	async function logSession() {
+		if (!pursuit || sessionDelta == null || logBusy) return;
+		logBusy = true;
+		try {
+			const updated = await api.logPursuitProgress(pursuit.id, {
+				delta: sessionDelta,
+				note: 'from a scheduled session'
+			});
+			logged = true;
+			toast.success(
+				updated.status === 'done'
+					? `"${updated.title}" — finished. Savor it.`
+					: `Logged toward "${updated.title}".`
+			);
+		} catch {
+			toast.error("Couldn't log that.");
+		} finally {
+			logBusy = false;
+		}
+	}
 	const durationMin = $derived.by(() => {
 		if (!block) return 0;
 		const toMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
@@ -76,6 +131,23 @@
 			{/if}
 			{#if block.notes}
 				<p class="text-muted-foreground text-sm leading-relaxed">{block.notes}</p>
+			{/if}
+
+			{#if pursuit && sessionDelta != null && !logged}
+				<button
+					type="button"
+					class="group flex w-full items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+					disabled={logBusy}
+					onclick={logSession}
+				>
+					<Flag class="size-4 shrink-0 text-primary" />
+					<span class="min-w-0 flex-1 text-sm">
+						Log this session toward <span class="font-medium">{pursuit.title}</span>
+						<span class="text-muted-foreground">
+							(+{sessionDelta} {pursuit.progress.unit})</span
+						>
+					</span>
+				</button>
 			{/if}
 
 			{#if isFact}

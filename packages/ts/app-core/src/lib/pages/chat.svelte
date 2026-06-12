@@ -15,6 +15,8 @@
 		Check,
 		CalendarCheck
 	} from '@lucide/svelte';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
@@ -114,6 +116,14 @@
 	}
 
 	onMount(async () => {
+		// Deep links may pre-fill the composer (?draft=… from the Goals tab —
+		// "find a slot", "plan a finish push"). Never auto-send: the user reads,
+		// edits, and decides.
+		const prefill = page.url.searchParams.get('draft');
+		if (prefill) {
+			draft = prefill;
+			void goto(page.url.pathname, { replaceState: true, keepFocus: true });
+		}
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';

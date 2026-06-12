@@ -20,6 +20,7 @@
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
+	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import { moveBlock, resizeBlock, removeThisDay, fieldsOf, ENGINE_SUGGESTED } from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
@@ -522,6 +523,7 @@
 		{:else if view === 'ready' && plan}
 			{#if isToday}
 				<TodosCard />
+				<PursuitNudge />
 			{/if}
 			<div class="mb-3 flex justify-end">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>

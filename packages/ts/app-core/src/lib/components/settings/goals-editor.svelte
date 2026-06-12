@@ -241,7 +241,7 @@
 
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
-			<Tabs.Trigger value="yours">Your goals</Tabs.Trigger>
+			<Tabs.Trigger value="yours">Your hobbies</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
 		</Tabs.List>
 
@@ -251,7 +251,7 @@
 		<Input
 			class="min-w-40 flex-1"
 			bind:value={draft}
-			placeholder="Add a goal — e.g. cardio, piano, read"
+			placeholder="Add a hobby — e.g. cardio, piano, read"
 			onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
 		/>
 		<Select.Root type="single" bind:value={draftCat}>

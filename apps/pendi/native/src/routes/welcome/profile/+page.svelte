@@ -19,7 +19,7 @@
 	import { api } from '@pendi/app-core';
 	import { conn } from '$lib/conn.svelte';
 
-	const steps = ['About you', 'Commitments', 'Amenities', 'Goals & hobbies'];
+	const steps = ['About you', 'Commitments', 'Amenities', 'Hobbies'];
 	const TOTAL = steps.length;
 	let step = $state(1);
 	let saveError = $state('');
