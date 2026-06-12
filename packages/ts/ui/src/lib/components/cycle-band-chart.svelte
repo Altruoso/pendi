@@ -20,6 +20,8 @@
 		marked,
 		mode = 'band',
 		aboveOk = false,
+		dots,
+		dotLabel = 'planned',
 		onSelect,
 		ariaLabel,
 		class: className
@@ -42,6 +44,13 @@
 		/** Values above the band still render solid (you-time: above is never
 		 *  a problem, only an invitation). */
 		aboveOk?: boolean;
+		/** A second, dot-rendered series on the same scale (movement: the plan's
+		 *  committed minutes while the bars carry what the device recorded).
+		 *  Each dot sits exactly at its value — above, under, or inside the
+		 *  band; the reading belongs to the user. */
+		dots?: { date: string; value: number }[];
+		/** Tooltip word for the dot series. */
+		dotLabel?: string;
 		/** Tapping a column hands back its date — the page opens the "how this
 		 *  day holds it" detail. Omit and columns stay inert. */
 		onSelect?: (date: string) => void;
@@ -52,6 +61,7 @@
 	const yMax = $derived(
 		Math.max(
 			(max(data, (d) => d.value) ?? 0) * 1.1,
+			(max(dots ?? [], (d) => d.value) ?? 0) * 1.1,
 			(band.max ?? band.target ?? band.min) * 1.2,
 			60
 		)
@@ -191,6 +201,27 @@
 				{/each}
 
 				<!-- Band edges, right rail (a floor of 0 goes without saying). -->
+				{#if dots}
+					{#each dots as d (d.date)}
+						{@const dx = xScale(d.date)}
+						{#if dx != null && d.value > 0}
+							<!-- The committed value, as a quiet hollow dot at exactly its
+							     height — above, under, or inside the zone; no verdict. -->
+							<circle
+								cx={dx + xScale.bandwidth() / 2}
+								cy={yScale(d.value)}
+								r="2.4"
+								class="fill-background"
+								stroke={color}
+								stroke-width="1.5"
+								opacity="0.95"
+							>
+								<title>{dotLabel}: {fmt(d.value)}</title>
+							</circle>
+						{/if}
+					{/each}
+				{/if}
+
 				{#if band.min > 0}
 					<text
 						x={width + 5}

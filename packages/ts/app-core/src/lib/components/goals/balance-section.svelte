@@ -690,11 +690,14 @@
 	// (reality over allotment), same as measured sleep.
 	const workedOutFor = (date: string): number | null =>
 		health.snapshot?.workoutHistory?.find((w) => w.date === date)?.minutes ?? null;
-	const movementDays = $derived(
-		pastAndToday.map((d) => ({
-			date: d.date,
-			value: workedOutFor(d.date) ?? d.balance.movementMin ?? 0
-		}))
+	// Movement is the two-source chart: bars carry what the device RECORDED
+	// (nothing recorded → the resting dash), dots carry what the plan
+	// COMMITTED — each at its own height, no verdict drawn between them.
+	const movementRecorded = $derived(
+		pastAndToday.map((d) => ({ date: d.date, value: workedOutFor(d.date) ?? 0 }))
+	);
+	const movementCommitted = $derived(
+		pastAndToday.map((d) => ({ date: d.date, value: d.balance.movementMin ?? 0 }))
 	);
 	const movementBand = { min: QUOTA_TUNING.movementFloorMin, max: QUOTA_TUNING.movementCeilMin };
 	const leisureDays = $derived(
@@ -1058,19 +1061,21 @@
 				Movement — body
 			</p>
 			<CycleBandChart
-				data={movementDays}
+				data={movementRecorded}
+				dots={movementCommitted}
+				dotLabel="committed"
 				band={movementBand}
 				color="var(--kind-movement)"
 				{today}
 				marked={selected?.date}
 				aboveOk
 				onSelect={openQuota('movement')}
-				ariaLabel="Body-movement minutes per cycle against the WHO-derived band"
+				ariaLabel="Body movement per cycle: recorded activity as bars, the plan's committed minutes as dots, against the WHO-derived band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Workouts, walks, anything that moves you — measured minutes from your device where synced,
-				the plan otherwise. The band is the WHO's 150–300 weekly minutes spread per cycle; above it
-				is effort, never a problem.
+				Two sources, no verdict: bars are what your device recorded; each hollow dot is what the
+				plan committed that day — above, under, or inside the WHO zone. How they meet is yours to
+				read.
 			</p>
 		</div>
 	{/if}
