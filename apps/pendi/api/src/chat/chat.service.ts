@@ -119,8 +119,15 @@ const PERSONA =
   `created from something already started, credit the existing progress first ` +
   `(create_pursuit with current > 0) — a started thing never shows 0%.\n` +
   `- When the user reports pursuit progress, log it with log_pursuit_progress — ` +
-  `recording beats acknowledging. Auto-detected progress (new watched episodes) is ` +
-  `only logged after the user confirms it. Pace feedback is concrete and neutral: ` +
+  `recording beats acknowledging. Game pursuits carry an hltb pace map (main / ` +
+  `extras / 100% hours): when the user names a STORY position ("I just hit act 3 ` +
+  `of BG3"), convert it to hours yourself — what you know of the game's shape ` +
+  `against its hltb totals (act 3 of a ~116h extras run ≈ the hours typically ` +
+  `played by then) — log the absolute current, and say the conversion aloud so ` +
+  `they can correct it. If they name a different ambition ("going for 100%"), ` +
+  `re-aim total to the matching hltb figure in the same call. Auto-detected ` +
+  `progress (new watched episodes) is only logged after the user confirms it. ` +
+  `Pace feedback is concrete and neutral: ` +
   `"at ~2 h a week you'd finish around Jul 5; your target date wants ~3 h a week." ` +
   `Offer — never impose — a specific scheduled slot for a confirmed pursuit; a booked ` +
   `pursuit slot is a fair reason to decline conflicting asks.\n` +
@@ -310,7 +317,25 @@ export class ChatService {
         .slice(0, 10)
         .map((t) => ({ title: t.title, deadline: t.deadline })),
       // Finite quests with goal distance + pace; list_pursuits has full ids.
-      pursuits: pursuitContextFor(pursuits, date),
+      // Game pursuits carry their HLTB pace map (main/extras/100% hours) so
+      // story positions can be converted into hours against the finish line.
+      pursuits: pursuitContextFor(pursuits, date)?.map((entry) => {
+        const media = tracked.find(
+          (t) => t.id === pursuits.find((p) => p.id === entry.id)?.mediaId,
+        );
+        const hltb =
+          media?.meta &&
+          (media.meta.hltbMainHours != null ||
+            media.meta.hltbMainExtraHours != null ||
+            media.meta.hltbCompletionistHours != null)
+            ? {
+                mainH: media.meta.hltbMainHours ?? undefined,
+                mainExtraH: media.meta.hltbMainExtraHours ?? undefined,
+                completionistH: media.meta.hltbCompletionistHours ?? undefined,
+              }
+            : undefined;
+        return hltb ? { ...entry, hltb } : entry;
+      }),
       quotas: (() => {
         const anchor = profile.quotas?.weekAnchor ?? 'MO';
         const loggedToday = pursuits.some((p) =>

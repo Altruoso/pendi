@@ -31,6 +31,7 @@
 	} = $props();
 
 	let suggestions = $state<PursuitSuggestion[]>([]);
+	let allSuggestions = $state(false);
 	let editorOpen = $state(false);
 	let editing = $state<Pursuit | null>(null);
 	let prefill = $state<Partial<CreatePursuitRequest> | null>(null);
@@ -103,7 +104,7 @@
 		// during the post-completion cooldown.
 		try {
 			const res = await api.getPursuitSuggestions();
-			suggestions = res.suggestions.slice(0, 4);
+			suggestions = res.suggestions;
 		} catch (err) {
 			if (!(err instanceof ServerRequiredError)) suggestions = [];
 		}
@@ -171,7 +172,12 @@
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Already on your lists
 				</p>
-				{#each suggestions as s (s.title)}
+				<p class="text-xs text-muted-foreground">
+					Things you track in <a href="/goals?tab=lists" class="underline-offset-2 hover:underline"
+						>Lists</a
+					> that could become pursuits — anything there promotes from its detail view too.
+				</p>
+				{#each allSuggestions ? suggestions : suggestions.slice(0, 4) as s (s.title)}
 					<SuggestionChip
 						label={s.title}
 						blurb={s.blurb}
@@ -180,6 +186,15 @@
 						onadd={() => promote(s)}
 					/>
 				{/each}
+				{#if suggestions.length > 4}
+					<button
+						type="button"
+						class="w-full rounded-lg border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted"
+						onclick={() => (allSuggestions = !allSuggestions)}
+					>
+						{allSuggestions ? 'Show fewer' : `Show all ${suggestions.length}`}
+					</button>
+				{/if}
 			</div>
 		{/if}
 

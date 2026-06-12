@@ -34,6 +34,8 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/ui/dist
   - /app/packages/ts/engine/node_modules
   - /app/packages/ts/engine/dist
+  - /app/packages/ts/hltb/node_modules
+  - /app/packages/ts/hltb/dist
   - /app/packages/ts/presets/node_modules
   - /app/packages/ts/presets/dist
   - /app/packages/ts/data/node_modules

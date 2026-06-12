@@ -69,9 +69,20 @@ export class MediaService {
           Promise.all(
             games.map(async (g, i) => {
               if (i >= 3) return g;
-              const hours = await this.hltb.mainHours(g.title);
-              return hours != null
-                ? { ...g, meta: { ...g.meta, hltbMainHours: hours } }
+              // Full HLTB pace map (main / extras / 100%) — the AI uses it
+              // to convert story positions into hours against a finish line.
+              const stats = await this.hltb.stats(g.title);
+              return stats
+                ? {
+                    ...g,
+                    meta: {
+                      ...g.meta,
+                      hltbMainHours: stats.mainHours ?? undefined,
+                      hltbMainExtraHours: stats.mainExtraHours ?? undefined,
+                      hltbCompletionistHours:
+                        stats.completionistHours ?? undefined,
+                    },
+                  }
                 : g;
             }),
           ),

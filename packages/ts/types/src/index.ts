@@ -903,6 +903,8 @@ export const MediaSearchResult = z.object({
   meta: z
     .object({
       hltbMainHours: nullish(z.number()),
+      hltbMainExtraHours: nullish(z.number()),
+      hltbCompletionistHours: nullish(z.number()),
       episodes: nullish(z.number().int()),
       runtimeMin: nullish(z.number().int()),
     })
@@ -930,6 +932,8 @@ export const TrackedMedia = z.object({
   meta: z
     .object({
       hltbMainHours: nullish(z.number()),
+      hltbMainExtraHours: nullish(z.number()),
+      hltbCompletionistHours: nullish(z.number()),
       episodes: nullish(z.number().int()),
       runtimeMin: nullish(z.number().int()),
     })
@@ -978,6 +982,8 @@ export const TrackMediaRequest = z.object({
   meta: z
     .object({
       hltbMainHours: nullish(z.number()),
+      hltbMainExtraHours: nullish(z.number()),
+      hltbCompletionistHours: nullish(z.number()),
       episodes: nullish(z.number().int()),
       runtimeMin: nullish(z.number().int()),
     })
@@ -1080,11 +1086,14 @@ export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
 });
 export type UpdatePursuitRequest = z.infer<typeof UpdatePursuitRequest>;
 
-/** Record progress: a signed `delta` or an absolute `current`, in `unit`s. */
+/** Record progress: a signed `delta` or an absolute `current`, in `unit`s.
+ *  `total` optionally re-aims the finish line in the same breath ("going
+ *  for 100% — that's 120h"). */
 export const LogPursuitProgressRequest = z
   .object({
     delta: z.number().optional(),
     current: z.number().min(0).optional(),
+    total: z.number().positive().optional(),
     note: z.string().max(200).optional(),
   })
   .refine((v) => v.delta != null || v.current != null, {

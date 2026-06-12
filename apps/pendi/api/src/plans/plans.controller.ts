@@ -81,16 +81,23 @@ export class PlansController {
     return { ok: true };
   }
 
-  /** One warm sentence about how a cycle's hours landed (the donut caption). */
+  /** One warm sentence about how a cycle's hours landed (the donut caption).
+   *  `today` (optional) is the client's local date — it anchors the tense. */
   @Get('balance/reflection')
   async balanceReflection(
     @CurrentUserId() userId: string,
     @Query('date') date?: string,
+    @Query('today') clientToday?: string,
   ): Promise<BalanceReflectionResponse> {
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const DATE = /^\d{4}-\d{2}-\d{2}$/;
+    if (!date || !DATE.test(date)) {
       throw new BadRequestException('date must be YYYY-MM-DD');
     }
-    return this.reflection.reflect(userId, date);
+    return this.reflection.reflect(
+      userId,
+      date,
+      clientToday && DATE.test(clientToday) ? clientToday : undefined,
+    );
   }
 
   /** Per-cycle balance + quota adherence over a range (Goals tab charts). */

@@ -398,21 +398,41 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			return next;
 		},
 		// Local reflections: the deterministic state line (no LLM on-device yet).
-		getBalanceReflection: async (date: string) => {
+		getBalanceReflection: async (date: string, clientToday?: string) => {
 			const profile = await requireProfile();
 			const plan = await planFor(profile, date);
 			const q = plan.quota;
-			const text = !q
-				? ''
-				: q.sleep.state === 'under'
-					? 'Short on sleep this cycle — be gentle with the evening.'
-					: q.youTime.state === 'under'
-						? 'You-time ran tight — guard a gap where you can.'
-						: q.social.state === 'under' && q.social.targetMin > 0
-							? 'Connection ran thin — even a short call counts.'
+			const anchor = clientToday ?? todayStr();
+			const tense = date < anchor ? 'past' : date > anchor ? 'future' : 'today';
+			let text = '';
+			if (q) {
+				if (tense === 'future') {
+					text =
+						q.sleep.state === 'under'
+							? 'The plan ahead would run short on sleep — there is still time to soften it.'
 							: q.obligated?.state === 'over'
-								? 'A heavy load this cycle — an honest day, not a failing one.'
+								? 'The plan ahead runs heavy — it can still be thinned.'
+								: 'The plan ahead holds its shape — rest, work and your own time all have room.';
+				} else if (tense === 'past') {
+					text =
+						q.sleep.state === 'under'
+							? 'Sleep ran short that cycle.'
+							: q.youTime.state === 'under'
+								? 'You-time ran tight that day.'
 								: 'A well-shaped cycle — rest, work, company and your own time all found room.';
+				} else {
+					text =
+						q.sleep.state === 'under'
+							? 'Sleep is running short this cycle — the evening can still give it back.'
+							: q.youTime.state === 'under'
+								? 'You-time is running tight — guard a gap where you can.'
+								: q.social.state === 'under' && q.social.targetMin > 0
+									? 'Connection is running thin today — even a short call counts.'
+									: q.obligated?.state === 'over'
+										? 'Today is carrying a heavy load — an honest day, not a failing one.'
+										: 'Today is holding its shape — rest, work, company and your own time all have room.';
+				}
+			}
 			return { date, text, aiAvailable: false };
 		},
 		getBalanceHistory: async (from: string, to: string) => {

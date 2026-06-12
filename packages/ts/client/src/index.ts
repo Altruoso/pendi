@@ -636,9 +636,15 @@ export class PendiClient {
       .parse(await this.json(`/plans/balance?${params}`));
   }
 
-  /** One warm sentence about how a cycle's hours landed (donut caption). */
-  async getBalanceReflection(date: string): Promise<BalanceReflectionResponse> {
+  /** One warm sentence about how a cycle's hours landed (donut caption).
+   *  `today` is the CLIENT's local date — it anchors the tense (present
+   *  continuous for today, past for revisits, plan-speak for days ahead). */
+  async getBalanceReflection(
+    date: string,
+    today?: string,
+  ): Promise<BalanceReflectionResponse> {
     const params = new URLSearchParams({ date });
+    if (today) params.set("today", today);
     return BalanceReflectionResponse.parse(
       await this.json(`/plans/balance/reflection?${params}`),
     );

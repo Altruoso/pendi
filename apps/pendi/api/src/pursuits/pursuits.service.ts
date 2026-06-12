@@ -131,8 +131,16 @@ export class PursuitsService {
     req: LogPursuitProgressRequest,
     source: PursuitLogEntry['source'] = 'user',
   ): Promise<Pursuit> {
-    const pursuit = await this.pursuits.get(userId, id);
+    let pursuit = await this.pursuits.get(userId, id);
     if (!pursuit) throw new NotFoundException('No such pursuit');
+    // The finish line can move in the same breath ("going for 100% — 181h"):
+    // re-aim total before applying the log so clamping uses the new line.
+    if (req.total != null && req.total !== pursuit.progress.total) {
+      pursuit = {
+        ...pursuit,
+        progress: { ...pursuit.progress, total: req.total },
+      };
+    }
     const delta = req.delta ?? (req.current ?? 0) - pursuit.progress.current;
     const next = applyProgressLog(pursuit, {
       at: new Date().toISOString(),

@@ -31,6 +31,7 @@
     "@nestjs/schedule": "^6.1.3",
     "@pendi/data": "workspace:*",
     "@pendi/engine": "workspace:*",
+    "@pendi/hltb": "workspace:*",
     "@pendi/presets": "workspace:*",
     "@pendi/surreal-better-auth": "workspace:*",
     "@pendi/types": "workspace:*",

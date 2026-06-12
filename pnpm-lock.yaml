@@ -102,6 +102,9 @@ importers:
       '@pendi/engine':
         specifier: workspace:*
         version: link:../../../packages/ts/engine
+      '@pendi/hltb':
+        specifier: workspace:*
+        version: link:../../../packages/ts/hltb
       '@pendi/presets':
         specifier: workspace:*
         version: link:../../../packages/ts/presets
@@ -797,6 +800,33 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.3.6
+    devDependencies:
+      '@eslint/js':
+        specifier: 'catalog:'
+        version: 9.36.0
+      eslint:
+        specifier: 'catalog:'
+        version: 9.36.0(jiti@2.7.0)
+      eslint-config-prettier:
+        specifier: 'catalog:'
+        version: 10.1.8(eslint@9.36.0(jiti@2.7.0))
+      prettier:
+        specifier: 'catalog:'
+        version: 3.6.2
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.15)(typescript@5.9.3)(yaml@2.9.0)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      typescript-eslint:
+        specifier: 'catalog:'
+        version: 8.44.1(eslint@9.36.0(jiti@2.7.0))(typescript@5.9.3)
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.8(@types/node@24.13.1)(happy-dom@20.10.2)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))
+
+  packages/ts/hltb:
     devDependencies:
       '@eslint/js':
         specifier: 'catalog:'

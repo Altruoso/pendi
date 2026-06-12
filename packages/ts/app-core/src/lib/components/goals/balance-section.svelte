@@ -35,7 +35,9 @@
 
 	onMount(async () => {
 		try {
-			history = await api.getBalanceHistory(addDays(today, -13), today);
+			// A fortnight back and a week ahead: past cycles carry overrides
+			// (what actually happened); future ones are the plan as it stands.
+			history = await api.getBalanceHistory(addDays(today, -13), addDays(today, 7));
 		} catch {
 			history = [];
 		}
@@ -59,10 +61,13 @@
 	let viewIdx = $state<number | null>(null);
 	const selected = $derived.by(() => {
 		if (!history?.length) return null;
-		const idx = Math.max(0, Math.min(viewIdx ?? history.length - 1, history.length - 1));
+		const todayIdx = history.findIndex((d) => d.date === today);
+		const fallback = todayIdx >= 0 ? todayIdx : history.length - 1;
+		const idx = Math.max(0, Math.min(viewIdx ?? fallback, history.length - 1));
 		return { ...history[idx], idx };
 	});
 	const isViewingToday = $derived(selected?.date === today);
+	const isViewingFuture = $derived(selected != null && selected.date > today);
 	const viewQuota = $derived<QuotaReport | null>(selected?.quota ?? null);
 
 	// Reality over allotment: measured sleep replaces the planned figure, and
@@ -119,7 +124,7 @@
 		const date = selected?.date;
 		if (!date || reflections[date] !== undefined) return;
 		void api
-			.getBalanceReflection(date)
+			.getBalanceReflection(date, today)
 			.then((r) => (reflections[date] = { text: r.text, aiAvailable: r.aiAvailable }))
 			.catch(() => (reflections[date] = { text: '', aiAvailable: false }));
 	});
@@ -160,7 +165,12 @@
 			label: 'Sleep',
 			color: 'var(--kind-rest)',
 			amount: `${hoursish(viewSleep.planned)} planned of ${hoursish(target)}`,
-			note: viewQuota.sleep.state === 'under' ? 'the plan runs short of the target' : null,
+			note:
+				viewQuota.sleep.state === 'under'
+					? isViewingFuture
+						? 'the plan would run short — there is still time to soften it'
+						: 'the plan runs short of the target'
+					: null,
 			src: source(profile.quotas?.sleepMin != null)
 		};
 	});
@@ -228,8 +238,9 @@
 	const sleepNights = $derived(
 		(health.snapshot?.nights ?? []).map((n) => ({ date: n.date, value: n.asleepMin }))
 	);
+	const pastAndToday = $derived((history ?? []).filter((d) => d.date <= today));
 	const youTimeDays = $derived(
-		(history ?? []).map((d) => ({
+		pastAndToday.map((d) => ({
 			date: d.date,
 			value:
 				d.quota?.youTime.plannedMin ??
@@ -237,13 +248,13 @@
 		}))
 	);
 	const socialDays = $derived(
-		(history ?? []).map((d) => ({
+		pastAndToday.map((d) => ({
 			date: d.date,
 			value: d.quota?.social.plannedMin ?? d.balance.connectionMin ?? 0
 		}))
 	);
 	const obligatedDays = $derived(
-		(history ?? []).map((d) => ({ date: d.date, value: d.balance.obligatedMin }))
+		pastAndToday.map((d) => ({ date: d.date, value: d.balance.obligatedMin }))
 	);
 
 	// User-canonical bands: a target outside the suggested band widens it.
@@ -315,7 +326,11 @@
 					<ChevronLeft class="size-4" />
 				</button>
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					{isViewingToday ? 'Today, up close' : 'A cycle, revisited'}
+					{isViewingToday
+						? 'Today, up close'
+						: isViewingFuture
+							? 'A cycle ahead — the plan'
+							: 'A cycle, revisited'}
 				</p>
 				<button
 					type="button"

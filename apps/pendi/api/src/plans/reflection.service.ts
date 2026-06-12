@@ -38,7 +38,13 @@ export class ReflectionService {
   async reflect(
     userId: string,
     date: string,
+    clientToday?: string,
   ): Promise<BalanceReflectionResponse> {
+    // Tense anchors on the CLIENT's local date when given (containers run
+    // UTC; the user's today is what matters).
+    const anchor = clientToday ?? new Date().toISOString().slice(0, 10);
+    const tense: 'past' | 'today' | 'future' =
+      date < anchor ? 'past' : date > anchor ? 'future' : 'today';
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
     const [day] = await this.plans.balanceHistory(userId, date, date);
@@ -55,6 +61,7 @@ export class ReflectionService {
       snapshot?.nights.find((n) => n.date === date)?.asleepMin ?? null;
     const facts = {
       date,
+      tense,
       hours: {
         sleepPlanned: h(day.balance.sleepMin),
         sleepMeasured: sleptActual != null ? h(sleptActual) : null,
@@ -96,14 +103,14 @@ export class ReflectionService {
       bio: profile.bio ?? null,
     };
 
-    const fallback = this.heuristic(day.quota, sleptActual);
+    const fallback = this.heuristic(day.quota, sleptActual, tense);
     if (!this.client) return { date, text: fallback, aiAvailable: false };
 
     const hash = createHash('sha256')
       .update(JSON.stringify(facts))
       .digest('hex')
       .slice(0, 20);
-    const cacheKey = `balance:reflect:v1:${userId}:${date}:${hash}`;
+    const cacheKey = `balance:reflect:v2:${userId}:${date}:${hash}`;
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { date, text: cached, aiAvailable: true };
 
@@ -114,7 +121,13 @@ export class ReflectionService {
         system:
           'You are Pendi, a warm, calm day-planning companion. Given one cycle of hours ' +
           '(sleep, obligations, you-time, social) against soft targets, write ONE sentence ' +
-          '(under 30 words) reflecting on how the day is shaped. Rules: observe, never ' +
+          '(under 30 words) reflecting on how the day is shaped. THE FIRST RULE IS TENSE — ' +
+          'the user message starts with TENSE=…, and the sentence MUST be written in it: ' +
+          'TENSE=today → present continuous, the day is STILL UNFOLDING ("Your day is ' +
+          'holding steady obligations…", "You\'re carrying…") — past tense here is an ' +
+          'error; TENSE=past → simple past ("Your day held…"); TENSE=future → it is only ' +
+          'a plan, not a fact — conditional/plan-speak ("The plan ahead would hold…", ' +
+          '"Tuesday is set to carry…"). Then: observe, never ' +
           'prescribe or diagnose; suggest at most, never push; no exclamation marks; no ' +
           "praise-speak. Targets marked source:'user' are the person's own and canonical; " +
           "'suggested' ones are research defaults — treat them as gentle context only. Read " +
@@ -131,9 +144,16 @@ export class ReflectionService {
           'great deal can crowd out the quiet needed to hear oneself; a user social target ' +
           'of 0 is a choice to respect in silence. sleepMeasured, when present, is what the ' +
           'device actually recorded — speak to it, not the planned figure. Sleep under ' +
-          'target gets care, not blame. Plenty of you-time is never a problem. If the date ' +
-          'is in the past, use past tense. Return ONLY the sentence, no quotes.',
-        messages: [{ role: 'user', content: JSON.stringify(facts) }],
+          'target gets care, not blame. Plenty of you-time is never a problem. For past ' +
+          'cycles the numbers reflect what actually happened (overrides applied); for ' +
+          'future cycles every number is intention, not fact. ' +
+          'Return ONLY the sentence, no quotes.',
+        messages: [
+          {
+            role: 'user',
+            content: `TENSE=${tense}\n${JSON.stringify(facts)}`,
+          },
+        ],
       });
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))
@@ -151,23 +171,49 @@ export class ReflectionService {
   }
 
   /** Keyless floor: one deterministic line from the engine's states. */
-  private heuristic(quota?: QuotaReport, sleptActual?: number | null): string {
+  private heuristic(
+    quota?: QuotaReport,
+    sleptActual?: number | null,
+    tense: 'past' | 'today' | 'future' = 'today',
+  ): string {
     if (!quota) return '';
+    if (tense === 'future') {
+      if (quota.sleep.state === 'under')
+        return 'The plan ahead would run short on sleep — there is still time to soften it.';
+      if (quota.youTime.state === 'under')
+        return 'The plan ahead squeezes your you-time — a gap could still be guarded.';
+      if (quota.obligated?.state === 'over')
+        return 'The plan ahead runs heavy — it can still be thinned.';
+      return 'The plan ahead holds its shape — rest, work and your own time all have room.';
+    }
+    const past = tense === 'past';
     if (sleptActual != null && sleptActual < quota.sleep.targetMin - 30) {
-      return 'The night ran short — be gentle with the evening.';
+      return past
+        ? 'That night ran short on sleep.'
+        : 'Last night ran short — tonight can be gentle.';
     }
     if (quota.sleep.state === 'under') {
-      return 'Short on sleep this cycle — be gentle with the evening.';
+      return past
+        ? 'Sleep ran short that cycle.'
+        : 'Sleep is running short this cycle — the evening can still give it back.';
     }
     if (quota.youTime.state === 'under') {
-      return 'You-time ran tight — guard a gap where you can.';
+      return past
+        ? 'You-time ran tight that day.'
+        : 'You-time is running tight — guard a gap where you can.';
     }
     if (quota.social.state === 'under' && quota.social.targetMin > 0) {
-      return 'Connection ran thin — even a short call counts.';
+      return past
+        ? 'Connection ran thin that day.'
+        : 'Connection is running thin today — even a short call counts.';
     }
     if (quota.obligated?.state === 'over') {
-      return 'A heavy load this cycle — an honest day, not a failing one.';
+      return past
+        ? 'That was a heavy cycle — an honest one, not a failing one.'
+        : 'Today is carrying a heavy load — an honest day, not a failing one.';
     }
-    return 'A well-shaped cycle — rest, work, company and your own time all found room.';
+    return past
+      ? 'A well-shaped cycle — rest, work, company and your own time all found room.'
+      : 'Today is holding its shape — rest, work, company and your own time all have room.';
   }
 }

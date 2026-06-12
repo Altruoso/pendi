@@ -108,6 +108,7 @@ const LogPursuitProgressTool = z
     pursuitId: z.string().min(1),
     delta: z.number().optional(),
     current: z.number().min(0).optional(),
+    total: z.number().positive().optional(),
     note: z.string().max(200).optional(),
   })
   .refine((v) => v.delta != null || v.current != null, {
@@ -399,7 +400,7 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'log_pursuit_progress',
     description:
-      "ALWAYS call when the user reports pursuit progress ('played two hours of Silksong', 'finished chapter 40', 'I'm at 80% in RDR2'). Pass a signed `delta` or an absolute `current` in the pursuit's units. Auto-detected progress (new watched episodes) must be confirmed by the user before logging. Recording progress is half the magic — never just acknowledge it in words.",
+      "ALWAYS call when the user reports pursuit progress ('played two hours of Silksong', 'finished chapter 40', 'I'm at 80% in RDR2', 'I just reached act 3'). Pass a signed `delta` or an absolute `current` in the pursuit's units; `total` re-aims the finish line in the same call ('going for 100%' → the completionist hours). For STORY positions on games, convert to hours yourself using the pursuit's hltb pace map + what you know of the game (act 3 of a 116h run ≈ the hours typically played by then), log the absolute `current`, and say the conversion out loud so the user can correct it. Auto-detected progress (new watched episodes) must be confirmed by the user before logging. Recording progress is half the magic — never just acknowledge it in words.",
     input_schema: {
       type: 'object',
       properties: {
@@ -873,7 +874,12 @@ export class ChatToolRunner {
         const p = await this.pursuits.logProgress(
           userId,
           req.pursuitId,
-          { delta: req.delta, current: req.current, note: req.note },
+          {
+            delta: req.delta,
+            current: req.current,
+            total: req.total,
+            note: req.note,
+          },
           'llm',
         );
         const pct =

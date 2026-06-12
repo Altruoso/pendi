@@ -53,6 +53,14 @@ Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone
 - **Pace feedback** (Locke & Latham 2002): copy states the current trajectory
   ("at ~2 h a week you'll finish around Jul 5") and, when a target date exists,
   the required pace. Informational, never red, never a streak.
+- **The HLTB pace map** (`@pendi/hltb`, shared wrapper over HowLongToBeat's
+  search): game search enriches media with main / extras / completionist
+  hours; promotion prefills the main-story total; and chat carries the full
+  map on game pursuits so a STORY position converts to hours — "I just hit
+  act 3 of BG3" → the model estimates the hours typically played by then
+  against the ~116 h extras run, logs the absolute current, and says the
+  conversion aloud for correction. "Going for 100%" re-aims `total` to the
+  completionist figure in the same call.
 
 ## Suggestion vs finish push
 
@@ -135,10 +143,15 @@ means nothing to a retail worker's Saturday or a cram student's Sunday).
 - The engine reports adherence per expanded day as `GeneratedDayPlan.quota`
   (`quotaReportFor`), which the Goals tab charts across the last ~14 cycles.
 - **The donut & its reflection**: each cycle also renders as a wheel (sleep /
-  obligations / you-time / social / upkeep), browsable back through history.
-  Measured sleep replaces the planned slice when the phone has synced that
-  night, with the freed (or borrowed) minutes flowing through the unplanned
-  share — the wheel shows the day that happened, not the day on paper. One sentence beneath it
+  obligations / you-time / social / upkeep), browsable a fortnight back and a
+  week ahead. Past cycles carry their overrides (what actually happened);
+  future cycles are the plan as it stands. Measured sleep replaces the
+  planned slice when the phone has synced that night, with the freed (or
+  borrowed) minutes flowing through the unplanned share — the wheel shows the
+  day that happened, not the day on paper. The reflection's tense is strict
+  and anchored on the CLIENT's local date: present continuous for today (the
+  day is still unfolding), simple past for revisits, plan-speak
+  ("would hold") for days ahead. One sentence beneath it
   comes from the reflection seam: the engine supplies the numbers and
   states, the AI finds the human angle using `profile.bio` and age — a
   light-obligations day may gently note that structure has its own comfort
