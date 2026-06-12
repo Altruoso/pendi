@@ -39,6 +39,7 @@ Warm, calm, and quietly capable. The feeling of a sunlit kitchen table, a good n
 4. **Calm and uncluttered.** Spacious, warm, legible. Power arrives progressively, not as a wall of controls. Nothing renders that has nothing to do.
 5. **Comfort without an account.** Themes, density, and preferences work fully logged-out, persist in the browser/device, and carry over if someone signs up. You shouldn't need an account — or a connection — to make Pendi feel like home.
 6. **Holistic, not just productive.** Rest, movement, meals, and connection are first-class kinds of time, visually as legitimate as work. A good day is balanced, not maximally packed.
+7. **AI is a feature, never a gate.** Every capability has sensible defaults and a manual form path; the LLM is an optional accelerator that fills the same forms faster — talking to it is never the only way to do something. Prefilled data (exam catalogs, suggestions, classifications) only ever prefills an editable form; the user's edit wins and stays editable later. The product must be complete and useful with zero AI keys configured.
 
 ## Accessibility & Inclusion
 

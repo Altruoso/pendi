@@ -1,0 +1,77 @@
+/**
+ * The LLM tool registry — one tool per *.llm.tool.ts (AI.md: "AI Is a
+ * Feature, Never a Gate"): each accepts the structured fields of the manual
+ * form it mirrors. Order is stable (prompt-cache friendly); new tools go
+ * at the end.
+ */
+import type Anthropic from '@anthropic-ai/sdk';
+import type { LlmTool, ToolCtx, ToolOutcome } from './types';
+import { getDayPlanTool } from './get-day-plan.llm.tool';
+import { getWeatherTool } from './get-weather.llm.tool';
+import { listUpcomingReleasesTool } from './list-upcoming-releases.llm.tool';
+import { addEventTool } from './add-event.llm.tool';
+import { moveBlockTool } from './move-block.llm.tool';
+import { removeBlockForDayTool } from './remove-block-for-day.llm.tool';
+import { setBlockOutcomeTool } from './set-block-outcome.llm.tool';
+import { updateRecurringBlockTool } from './update-recurring-block.llm.tool';
+import { setWakeTimeTool } from './set-wake-time.llm.tool';
+import { clearWakeTimeTool } from './clear-wake-time.llm.tool';
+import { getWatchBacklogTool } from './get-watch-backlog.llm.tool';
+import { removeRecurringBlockTool } from './remove-recurring-block.llm.tool';
+import { createTodoTool } from './create-todo.llm.tool';
+import { createReminderTool } from './create-reminder.llm.tool';
+import { trackMediaTool } from './track-media.llm.tool';
+import { recommendFeedsTool } from './recommend-feeds.llm.tool';
+import { listPursuitsTool } from './list-pursuits.llm.tool';
+import { createPursuitTool } from './create-pursuit.llm.tool';
+import { logPursuitProgressTool } from './log-pursuit-progress.llm.tool';
+import { planFinishPushTool } from './plan-finish-push.llm.tool';
+import { cancelFinishPushTool } from './cancel-finish-push.llm.tool';
+import { setQuotasTool } from './set-quotas.llm.tool';
+import { logCycleActualsTool } from './log-cycle-actuals.llm.tool';
+import { classifyGameAmenityTool } from './classify-game-amenity.llm.tool';
+import { planExamPrepTool } from './plan-exam-prep.llm.tool';
+
+export type { LlmTool, ToolCtx, ToolOutcome } from './types';
+
+export const LLM_TOOLS: LlmTool[] = [
+  getDayPlanTool,
+  getWeatherTool,
+  listUpcomingReleasesTool,
+  addEventTool,
+  moveBlockTool,
+  removeBlockForDayTool,
+  setBlockOutcomeTool,
+  updateRecurringBlockTool,
+  setWakeTimeTool,
+  clearWakeTimeTool,
+  getWatchBacklogTool,
+  removeRecurringBlockTool,
+  createTodoTool,
+  createReminderTool,
+  trackMediaTool,
+  recommendFeedsTool,
+  listPursuitsTool,
+  createPursuitTool,
+  logPursuitProgressTool,
+  planFinishPushTool,
+  cancelFinishPushTool,
+  setQuotasTool,
+  logCycleActualsTool,
+  classifyGameAmenityTool,
+  planExamPrepTool,
+];
+
+export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);
+
+const byName = new Map(LLM_TOOLS.map((t) => [t.declaration.name, t]));
+
+export async function runLlmTool(
+  name: string,
+  ctx: ToolCtx,
+  input: unknown,
+): Promise<ToolOutcome> {
+  const tool = byName.get(name);
+  if (!tool) throw new Error(`Unknown tool: ${name}`);
+  return tool.run(ctx, input);
+}

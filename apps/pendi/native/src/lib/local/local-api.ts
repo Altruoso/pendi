@@ -131,6 +131,7 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		proposeMeetup: () => serverOnly('Circle'),
 		respondMeetup: () => serverOnly('Circle'),
 		createExamPlan: () => serverOnly('Exam plans'),
+		updateExamPlan: () => serverOnly('Exam plans'),
 		confirmExamPlan: () => serverOnly('Exam plans'),
 		// Tracked media lives server-side, so promotion does too; suggestions
 		// degrade to a graceful empty (the Lists tab teaches the same thing).

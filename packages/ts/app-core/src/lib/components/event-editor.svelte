@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { z } from 'zod';
-	import { TimeKind, ActivityType, ClockTime, type PlanBlock } from '@pendi/types';
+	import { TimeKind, ActivityType, ClockTime, type NatureTag, type PlanBlock } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -45,8 +45,34 @@
 		goal: z.string().optional()
 	});
 
-	const KINDS: TimeKind[] = ['work', 'rest', 'movement', 'meal', 'connection', 'personal'];
-	const ACTS: ActivityType[] = ['movement', 'focus', 'leisure', 'rest', 'meal', 'other'];
+	// Warm labels over enum dumps (DESIGN.md → Forms): the select speaks
+	// Pendi, the value stays the engine's.
+	const KINDS: { v: TimeKind; l: string }[] = [
+		{ v: 'work', l: 'Work & obligations' },
+		{ v: 'personal', l: 'Personal time' },
+		{ v: 'connection', l: 'With people' },
+		{ v: 'movement', l: 'Movement' },
+		{ v: 'rest', l: 'Rest' },
+		{ v: 'meal', l: 'Meal' }
+	];
+	const ACTS: { v: ActivityType; l: string }[] = [
+		{ v: 'focus', l: 'Deep focus — the mind at work' },
+		{ v: 'movement', l: 'Physical — the body at work' },
+		{ v: 'leisure', l: 'Leisure — restorative play' },
+		{ v: 'rest', l: 'Rest — winding down' },
+		{ v: 'meal', l: 'Meal' },
+		{ v: 'other', l: 'Other' }
+	];
+	const NATURES: { v: NatureTag; l: string; d: string }[] = [
+		{ v: 'personal', l: 'For me', d: 'your own time' },
+		{ v: 'social', l: 'With people', d: 'counts as social time' },
+		{ v: 'obligation', l: 'An obligation', d: 'owed — under your ceiling' },
+		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
+	];
+	let natures = $state<NatureTag[]>([]);
+	function toggleNature(tag: NatureTag) {
+		natures = natures.includes(tag) ? natures.filter((t) => t !== tag) : [...natures, tag];
+	}
 	const WEEKDAYS: { v: Weekday; l: string }[] = [
 		{ v: 'MO', l: 'Mon' },
 		{ v: 'TU', l: 'Tue' },
@@ -76,7 +102,8 @@
 				activityType: f.data.activityType,
 				start: f.data.start,
 				durationMin: Number(f.data.durationMin),
-				goal: f.data.goal || undefined
+				goal: f.data.goal || undefined,
+				natures: natures.length ? natures : undefined
 			};
 			busy = true;
 			try {
@@ -119,6 +146,7 @@
 		$formData.start = f.start;
 		$formData.durationMin = f.durationMin;
 		$formData.goal = f.goal ?? '';
+		natures = f.natures ?? [];
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -196,27 +224,57 @@
 
 			<div class="grid grid-cols-2 gap-3">
 				<div class="space-y-1">
-					<Label>Kind</Label>
+					<Label>Counts as</Label>
 					<Select.Root type="single" bind:value={$formData.kind}>
-						<Select.Trigger class="w-full capitalize">{$formData.kind}</Select.Trigger>
+						<Select.Trigger class="w-full">
+							{KINDS.find((k) => k.v === $formData.kind)?.l}
+						</Select.Trigger>
 						<Select.Content>
-							{#each KINDS as k (k)}
-								<Select.Item value={k} label={k} class="capitalize" />
+							{#each KINDS as k (k.v)}
+								<Select.Item value={k.v} label={k.l} />
 							{/each}
 						</Select.Content>
 					</Select.Root>
 				</div>
 				<div class="space-y-1">
-					<Label>Activity</Label>
+					<Label>Its character</Label>
 					<Select.Root type="single" bind:value={$formData.activityType}>
-						<Select.Trigger class="w-full capitalize">{$formData.activityType}</Select.Trigger>
+						<Select.Trigger class="w-full">
+							{ACTS.find((a) => a.v === $formData.activityType)?.l}
+						</Select.Trigger>
 						<Select.Content>
-							{#each ACTS as a (a)}
-								<Select.Item value={a} label={a} class="capitalize" />
+							{#each ACTS as a (a.v)}
+								<Select.Item value={a.v} label={a.l} />
 							{/each}
 						</Select.Content>
 					</Select.Root>
 				</div>
+			</div>
+
+			<div class="space-y-1">
+				<Label>
+					Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
+				</Label>
+				<div class="flex flex-wrap gap-1.5">
+					{#each NATURES as n (n.v)}
+						{@const on = natures.includes(n.v)}
+						<button
+							type="button"
+							title={n.d}
+							aria-pressed={on}
+							class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+								? 'border-primary/50 bg-primary/10 font-medium'
+								: 'text-muted-foreground hover:bg-muted'}"
+							onclick={() => toggleNature(n.v)}
+						>
+							{n.l}
+						</button>
+					{/each}
+				</div>
+				<p class="text-xs text-muted-foreground">
+					A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
+					read these.
+				</p>
 			</div>
 
 			<div class="space-y-1">

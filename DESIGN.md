@@ -135,6 +135,26 @@ the same approach as the sibling project hazyquill.
   loud fill), block chips are truncated with the kind's tint, a legend explains the
   colors. Past/missed blocks are muted, not alarming.
 
+## Forms (every mutating surface)
+
+AI is a feature, never a gate (PRODUCT.md principle 7): anything the
+assistant can do has a manual form doing the same thing with the same
+fields. Forms are first-class UI, not an afterthought —
+
+- **Structured and complete**: a form exposes every field its LLM tool
+  accepts (the tool and the form share one request type), with sensible
+  defaults prefilled so the quick path is "open → glance → save".
+- **Presets prefill, never commit**: tapping a suggestion/preset opens the
+  form filled in, editable before save — and the created thing stays
+  editable after (catalog data goes stale; the user's correction wins).
+- **Warm labels over enum dumps**: selects speak Pendi ("Deep focus — the
+  mind at work", "With people"), never raw `activityType` values.
+- **Nature tags everywhere time is declared**: events, hobbies,
+  commitments, pursuits all offer the same four-chip row (for me / with
+  people / an obligation / leisure).
+- **Reality is one tap away**: done / didn't-happen / skip-today live on
+  the event itself; logging actuals never requires the assistant.
+
 ## Components
 
 shadcn-svelte vocabulary, consistent across the app. Add via the CLI

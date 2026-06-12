@@ -29,6 +29,7 @@ import { healthContextFor, hhmmOfMin } from '../plans/health-context';
 import { pursuitContextFor } from '../pursuits/pursuit-context';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
+import { ExamsService } from '../todos/exams.service';
 
 const MAX_LOOPS = 8;
 const HISTORY_LIMIT = 30;
@@ -153,7 +154,8 @@ const PERSONA =
   `The leisure tag is CHARACTER, not budget — restorative play wherever it lives. ` +
   `Obligation-tagged sessions are NEVER scheduled out of you-time or dressed as ` +
   `leisure (it breaks the detachment that makes rest work); exams are ALWAYS ` +
-  `obligation pursuits, never hobbies.\n` +
+  `obligation pursuits, never hobbies — plan_exam_prep sets one up (ASK for the exam ` +
+  `name, date, sitting window; never guess — catalogs go stale, the user's answer wins).\n` +
   `- NEVER auto-label an activity's nature or character: leetcode is work for most ` +
   `and genuine leisure for some. When creating or relabeling anything ambiguous, ASK ` +
   `— one short question — unless the profile/bio settles it (a professional gamer's ` +
@@ -215,6 +217,7 @@ export class ChatService {
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly pursuitsSvc: PursuitsService,
     gameClassifier: GameClassifierService,
+    exams: ExamsService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -231,6 +234,7 @@ export class ChatService {
       profiles,
       this.pursuitsSvc,
       gameClassifier,
+      exams,
     );
   }
 

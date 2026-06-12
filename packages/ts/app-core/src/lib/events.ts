@@ -1,7 +1,14 @@
 // Maps day-timeline CRUD intents onto the @pendi/client schedule/override API.
 // "This day" edits use per-day overrides; "all upcoming" edits append a new
 // schedule version (docs/SCHEDULING.md). One-time events are `add` overrides.
-import type { PlanBlock, RecurringBlock, TimeKind, ActivityType, GoalCategory } from '@pendi/types';
+import type {
+	PlanBlock,
+	RecurringBlock,
+	TimeKind,
+	ActivityType,
+	GoalCategory,
+	NatureTag
+} from '@pendi/types';
 import { api } from './api.js';
 
 export type Weekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
@@ -14,6 +21,9 @@ export interface EventFields {
 	durationMin: number;
 	goal?: string;
 	category?: GoalCategory;
+	/** Nature tags — the balance lenses read these (a funeral is
+	 *  social+obligation; a watch party adds leisure). */
+	natures?: NatureTag[];
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -41,7 +51,8 @@ export function fieldsOf(block: PlanBlock): EventFields {
 		start: hhmm(s),
 		durationMin: startMinute(block.end) - s,
 		goal: block.interest,
-		category: block.category
+		category: block.category,
+		natures: block.natures
 	};
 }
 
@@ -52,7 +63,8 @@ const patchOf = (f: EventFields) => ({
 	startLocal: f.start,
 	durationMin: f.durationMin,
 	goal: f.goal,
-	category: f.category
+	category: f.category,
+	natures: f.natures
 });
 
 // ── Add ──────────────────────────────────────────────────────────────────────
@@ -68,6 +80,7 @@ export async function addRecurring(date: string, f: EventFields, days: Weekday[]
 		title: f.title,
 		kind: f.kind,
 		activityType: f.activityType,
+		natures: f.natures,
 		rrule: rruleFor(days),
 		startLocal: f.start,
 		durationMin: f.durationMin,
@@ -111,6 +124,7 @@ export async function editAll(
 					title: f.title,
 					kind: f.kind,
 					activityType: f.activityType,
+					natures: f.natures,
 					startLocal: f.start,
 					durationMin: f.durationMin,
 					goal: f.goal,

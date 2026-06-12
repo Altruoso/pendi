@@ -206,6 +206,25 @@
 	const hhmmOf = (min: number) =>
 		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
+	/** Mark how a block actually went — the manual path (chat mirrors it). */
+	async function commitOutcome(block: PlanBlock, outcome: 'success' | 'fail') {
+		try {
+			await api.saveOverride({
+				date: dateStr,
+				uid: block.uid,
+				op: 'modify',
+				patch: { outcome }
+			});
+			await afterEdit(
+				outcome === 'success'
+					? `Marked "${block.title}" done`
+					: `Marked "${block.title}" as didn't-happen`
+			);
+		} catch {
+			toast.error("Couldn't record that.");
+		}
+	}
+
 	async function commitMove(block: PlanBlock, start: number) {
 		try {
 			await moveBlock(dateStr, block, start);
@@ -563,6 +582,7 @@
 				block={detailsBlock}
 				onEdit={openEdit}
 				onRemove={commitRemove}
+				onOutcome={commitOutcome}
 			/>
 			<EventEditor
 				bind:open={editorOpen}

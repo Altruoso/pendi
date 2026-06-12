@@ -14,12 +14,16 @@
 		open = $bindable(false),
 		block,
 		onEdit,
-		onRemove
+		onRemove,
+		onOutcome
 	}: {
 		open?: boolean;
 		block: PlanBlock | null;
 		onEdit?: (block: PlanBlock) => void;
 		onRemove?: (block: PlanBlock) => void;
+		/** Mark reality by hand — done / didn't happen. AI can do this too,
+		 *  but never ONLY the AI (PRODUCT.md principle 7). */
+		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail') => void;
 	} = $props();
 
 	const hm = (iso: string) => iso.slice(11, 16);
@@ -172,18 +176,45 @@
 					{:else}
 						<span></span>
 					{/if}
-					{#if onEdit}
-						<Button
-							type="button"
-							size="sm"
-							onclick={() => {
-								open = false;
-								onEdit?.(block!);
-							}}
-						>
-							<Pencil class="size-4" /> Edit
-						</Button>
-					{/if}
+					<div class="flex items-center gap-2">
+						{#if onOutcome && !isFact}
+							<!-- Reality, one tap away: no assistant required. -->
+							<Button
+								type="button"
+								size="sm"
+								variant={block.outcome === 'success' ? 'default' : 'outline'}
+								onclick={() => {
+									open = false;
+									onOutcome?.(block!, 'success');
+								}}
+							>
+								<CircleCheck class="size-4" /> Done
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant={block.outcome === 'fail' ? 'default' : 'outline'}
+								onclick={() => {
+									open = false;
+									onOutcome?.(block!, 'fail');
+								}}
+							>
+								<CircleX class="size-4" /> Didn't happen
+							</Button>
+						{/if}
+						{#if onEdit}
+							<Button
+								type="button"
+								size="sm"
+								onclick={() => {
+									open = false;
+									onEdit?.(block!);
+								}}
+							>
+								<Pencil class="size-4" /> Edit
+							</Button>
+						{/if}
+					</div>
 				</div>
 			{/if}
 		{/if}

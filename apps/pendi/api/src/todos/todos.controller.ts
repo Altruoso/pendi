@@ -14,6 +14,7 @@ import {
 import {
   ConfirmExamPlanRequest,
   CreateExamPlanRequest,
+  UpdateExamPlanRequest,
   CreateReminderRequest,
   CreateTodoRequest,
   RecordFocusRequest,
@@ -185,6 +186,18 @@ export class TodosController {
     const parsed = CreateExamPlanRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.exams.create(userId, parsed.data);
+  }
+
+  /** Everything stays editable after creation (presets only seed). */
+  @Patch('exams/plans/:id')
+  async updateExamPlan(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ExamPlan> {
+    const parsed = UpdateExamPlanRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.exams.update(userId, id, parsed.data);
   }
 
   @Post('exams/plans/:id/confirm')

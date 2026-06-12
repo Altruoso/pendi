@@ -45,6 +45,28 @@ professional. Follow them for any UI change. In short:
   sibling project hazyquill's approach.
 - Warm, encouraging tone — no streaks-as-pressure, guilt, or manufactured urgency.
 
+## AI Is a Feature, Never a Gate (required)
+
+**No feature may be locked behind the LLM layer.** Every capability must have
+sensible defaults and a manual form/UI path; AI is an accelerator on top —
+an optional way to fill the same form faster — never the only door. The rule,
+concretely:
+
+- Every LLM tool performs an operation the user could perform by hand through
+  a form or button. If a tool exists with no manual equivalent, that is a bug:
+  build the form.
+- Prefilled/preset data (exam catalogs, suggestions, classifications) is a
+  convenience that PREFILLS an editable form — never a final answer. Presets
+  go stale; users correct them; the user's edit always wins and remains
+  editable later.
+- Deterministic behavior (engine, defaults, quotas, placement) must be
+  complete and useful with zero AI keys configured. AI refines copy, converts
+  natural language to structured input, and suggests — it never owns a
+  capability.
+- LLM tools live one-per-file as `*.llm.tool.ts`, accepting structured input
+  that maps 1:1 to the manual form's fields, so the two paths can never
+  drift apart.
+
 ## Commits & AI Attribution (required)
 
 **AI is never to be attributed in commits.** Do not add `Co-Authored-By` lines for

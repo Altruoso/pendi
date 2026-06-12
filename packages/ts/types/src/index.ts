@@ -882,6 +882,10 @@ export const OverridePatch = z
     category: GoalCategory,
     energy: EnergyLevel,
     outcome: z.enum(["success", "fail"]),
+    /** Nature tags for one-off adds / relabels — the balance lenses read
+     *  these (a funeral add is social+obligation; a watch party adds
+     *  leisure). */
+    natures: z.array(NatureTag),
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;
@@ -1528,16 +1532,55 @@ export const ExamPlan = z.object({
   examDate: z.iso.date().optional(),
   /** The obligation pursuit this plan tracks (exams are pursuits, not hobbies). */
   pursuitId: z.string().optional(),
+  /** The plan's own practice config — preset values only SEED this; the
+   *  user's edits live here and win (catalog data goes stale). */
+  config: z
+    .object({
+      slots: z.array(
+        z.object({ label: z.string(), start: ClockTime, end: ClockTime }),
+      ),
+      durationMin: z.number().int().min(15).max(480),
+      cadencePerWeek: z.number().int().min(1).max(7),
+    })
+    .optional(),
   createdAt: z.iso.datetime(),
 });
 export type ExamPlan = z.infer<typeof ExamPlan>;
 
-export const CreateExamPlanRequest = z.object({
-  examId: z.string(),
-  /** Known exam date (else reminders key off the typical window). */
-  examDate: z.iso.date().optional(),
-});
+/** Create an exam/deadline plan. Two doors, one shape: pass `examId` to
+ *  seed from a preset (still overridable field-by-field), or skip it and
+ *  describe the exam yourself — the manual form and the LLM tool both
+ *  speak exactly this. */
+export const CreateExamPlanRequest = z
+  .object({
+    /** Preset to seed from (optional — custom exams skip it). */
+    examId: z.string().optional(),
+    /** Exam name ("CAT", "AWS SAA") — required without a preset. */
+    label: z.string().min(1).max(80).optional(),
+    /** Known exam date (else reminders key off the typical window). */
+    examDate: z.iso.date().optional(),
+    /** Sitting window practice pins to (e.g. 09:00–12:00). */
+    slotStart: ClockTime.optional(),
+    slotEnd: ClockTime.optional(),
+    /** Practice session length + cadence; preset/defaults fill the gaps. */
+    durationMin: z.number().int().min(15).max(480).optional(),
+    cadencePerWeek: z.number().int().min(1).max(7).optional(),
+  })
+  .refine((v) => v.examId != null || v.label != null, {
+    message: "pass examId or describe the exam (label)",
+  });
 export type CreateExamPlanRequest = z.infer<typeof CreateExamPlanRequest>;
+
+/** Patch an existing plan — everything stays editable after creation. */
+export const UpdateExamPlanRequest = z.object({
+  label: z.string().min(1).max(80).optional(),
+  examDate: z.iso.date().optional(),
+  slotStart: ClockTime.optional(),
+  slotEnd: ClockTime.optional(),
+  durationMin: z.number().int().min(15).max(480).optional(),
+  cadencePerWeek: z.number().int().min(1).max(7).optional(),
+});
+export type UpdateExamPlanRequest = z.infer<typeof UpdateExamPlanRequest>;
 
 export const ConfirmExamPlanRequest = z.object({
   examDate: z.iso.date(),

@@ -33,6 +33,7 @@ import {
   type ConfirmExamPlanRequest,
   type ConnectivityMode,
   type CreateExamPlanRequest,
+  type UpdateExamPlanRequest,
   type CreatePursuitRequest,
   type CreateReminderRequest,
   type CreateTodoRequest,
@@ -525,6 +526,20 @@ export class PendiClient {
   /** Start an exam plan: slot-pinned practice goal + confirm-slot reminder. */
   async createExamPlan(input: CreateExamPlanRequest): Promise<ExamPlan> {
     return ExamPlan.parse(await this.post(`/exams/plans`, input));
+  }
+
+  /** Patch an exam plan — label, date, sitting window, cadence, length. */
+  async updateExamPlan(
+    id: string,
+    patch: UpdateExamPlanRequest,
+  ): Promise<ExamPlan> {
+    return ExamPlan.parse(
+      await this.json(`/exams/plans/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
   }
 
   /** Confirm the real slot/date — practice re-pins to the actual sitting time. */

@@ -10,5 +10,6 @@ import { ExamsService } from './exams.service';
   imports: [MailModule, PlansModule, PursuitsModule],
   controllers: [TodosController],
   providers: [RemindersService, ExamsService],
+  exports: [ExamsService],
 })
 export class TodosModule {}

@@ -1024,6 +1024,7 @@ export function expandSchedule(
             recommendation: mod.recommendation ?? rb.recommendation,
             goal: mod.goal ?? rb.goal,
             category: mod.category ?? rb.category,
+            natures: mod.natures ?? rb.natures,
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -1051,6 +1052,7 @@ export function expandSchedule(
         durationMin: o.patch.durationMin ?? 45,
         goal: o.patch.goal,
         category: o.patch.category,
+        natures: o.patch.natures,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: o.patch.recommendation ?? "",
