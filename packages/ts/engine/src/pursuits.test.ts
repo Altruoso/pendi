@@ -21,6 +21,7 @@ import {
   pursuitSuggestUid,
   isComfortGame,
   recentPaceMinPerWeek,
+  sortPursuits,
   PURSUIT_TUNING,
   QUOTA_TUNING,
 } from "./index.js";
@@ -490,6 +491,45 @@ describe("composeFinishPush", () => {
     expect(push.days.length).toBeLessThanOrEqual(
       PURSUIT_TUNING.pushMaxRangeDays,
     );
+  });
+});
+
+describe("sortPursuits — the canonical shelf order", () => {
+  it("ranks active before shelved before done", () => {
+    const sorted = sortPursuits([
+      rdr2({ id: "d", status: "done", completedAt: "2026-06-01T10:00:00Z" }),
+      rdr2({ id: "s", status: "shelved" }),
+      rdr2({ id: "a" }),
+    ]);
+    expect(sorted.map((p) => p.id)).toEqual(["a", "s", "d"]);
+  });
+
+  it("user drag order wins within a status; unordered cards sink", () => {
+    const sorted = sortPursuits([
+      rdr2({ id: "later", sortOrder: 2 }),
+      rdr2({ id: "unset", targetDate: "2026-01-01" }),
+      rdr2({ id: "first", sortOrder: 0 }),
+    ]);
+    // An urgent target date never outranks an explicit position.
+    expect(sorted.map((p) => p.id)).toEqual(["first", "later", "unset"]);
+  });
+
+  it("target date breaks ties among unordered cards", () => {
+    const sorted = sortPursuits([
+      rdr2({ id: "someday" }),
+      rdr2({ id: "soon", targetDate: "2026-07-01" }),
+    ]);
+    expect(sorted.map((p) => p.id)).toEqual(["soon", "someday"]);
+  });
+
+  it("finished pursuits read newest-first and input is untouched", () => {
+    const input = [
+      rdr2({ id: "old", status: "done", completedAt: "2026-05-01T10:00:00Z" }),
+      rdr2({ id: "new", status: "done", completedAt: "2026-06-01T10:00:00Z" }),
+    ];
+    const sorted = sortPursuits(input);
+    expect(sorted.map((p) => p.id)).toEqual(["new", "old"]);
+    expect(input.map((p) => p.id)).toEqual(["old", "new"]);
   });
 });
 

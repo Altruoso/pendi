@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { flip } from 'svelte/animate';
 	import { toast } from 'svelte-sonner';
 	import type {
 		CreatePursuitRequest,
@@ -7,7 +8,7 @@
 		Pursuit,
 		PursuitSuggestion
 	} from '@pendi/types';
-	import { inCompletionCooldown } from '@pendi/engine';
+	import { inCompletionCooldown, sortPursuits } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
 	import { Flag, PartyPopper, Plus } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
@@ -40,9 +41,12 @@
 	let celebrationDismissed = $state(false);
 
 	const today = (): string => new Date().toISOString().slice(0, 10);
-	const active = $derived(pursuits.filter((p) => p.status === 'active'));
-	const shelved = $derived(pursuits.filter((p) => p.status === 'shelved'));
-	const done = $derived(pursuits.filter((p) => p.status === 'done'));
+	// Canonical shelf order (drag order wins) — same comparator the server
+	// and local mode use, so optimistic reorders never disagree with a fetch.
+	const ordered = $derived(sortPursuits(pursuits));
+	const active = $derived(ordered.filter((p) => p.status === 'active'));
+	const shelved = $derived(ordered.filter((p) => p.status === 'shelved'));
+	const done = $derived(ordered.filter((p) => p.status === 'done'));
 	const cooling = $derived(inCompletionCooldown(pursuits, today()));
 	const justFinished = $derived(
 		[...done].sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))[0] ?? null
@@ -50,6 +54,100 @@
 
 	const mediaFor = (p: Pursuit) =>
 		p.mediaId ? (media.tracked.find((t) => t.id === p.mediaId) ?? null) : null;
+
+	// ── Drag-to-reorder (the active shelf) ──────────────────────────────────
+	// Grip-initiated, like picking a block up on the day timeline — but a
+	// dedicated handle never fights scrolling, so every pointer type drags
+	// immediately. While dragging, the list live-shuffles (flip animates the
+	// gap); the drop persists each id's position as its sortOrder.
+	let listEl = $state<HTMLElement | null>(null);
+	let dragId = $state<string | null>(null);
+	let viewIds = $state<string[] | null>(null);
+
+	const activeView = $derived.by(() => {
+		if (!viewIds) return active;
+		const by = new Map(active.map((p) => [p.id, p] as const));
+		return viewIds.flatMap((id) => {
+			const p = by.get(id);
+			return p ? [p] : [];
+		});
+	});
+
+	function gripDown(e: PointerEvent, p: Pursuit) {
+		if (dragId || active.length < 2) return;
+		e.preventDefault();
+		dragId = p.id;
+		viewIds = active.map((x) => x.id);
+		window.addEventListener('pointermove', onDragMove);
+		window.addEventListener('pointerup', onDragEnd);
+		window.addEventListener('pointercancel', onDragEnd);
+	}
+
+	function onDragMove(e: PointerEvent) {
+		if (!dragId || !viewIds || !listEl) return;
+		const kids = [...listEl.children] as HTMLElement[];
+		if (!kids.length) return;
+		// offset* is transform-immune — stable while flip animations run.
+		const y = e.clientY - listEl.getBoundingClientRect().top;
+		const topOf = (el: HTMLElement) => el.offsetTop - (listEl?.offsetTop ?? 0);
+		const from = viewIds.indexOf(dragId);
+		let to = from;
+		kids.forEach((el, i) => {
+			const top = topOf(el);
+			if (y >= top && y <= top + el.offsetHeight) to = i;
+		});
+		if (y < topOf(kids[0])) to = 0;
+		const last = kids[kids.length - 1];
+		if (y > topOf(last) + last.offsetHeight) to = kids.length - 1;
+		if (to !== from) {
+			const next = [...viewIds];
+			next.splice(from, 1);
+			next.splice(to, 0, dragId);
+			viewIds = next;
+		}
+		// Long shelves: ease the page along when the pointer rides an edge.
+		if (e.clientY < 80) window.scrollBy(0, -10);
+		else if (e.clientY > window.innerHeight - 80) window.scrollBy(0, 10);
+	}
+
+	function onDragEnd() {
+		window.removeEventListener('pointermove', onDragMove);
+		window.removeEventListener('pointerup', onDragEnd);
+		window.removeEventListener('pointercancel', onDragEnd);
+		const ids = viewIds;
+		dragId = null;
+		if (!ids) return;
+		if (ids.join('\n') === active.map((p) => p.id).join('\n')) {
+			viewIds = null;
+			return;
+		}
+		void commitOrder(ids);
+	}
+
+	/** Keyboard path for the same gesture: move a card one slot. */
+	function nudge(p: Pursuit, dir: -1 | 1) {
+		const ids = active.map((x) => x.id);
+		const i = ids.indexOf(p.id);
+		const j = i + dir;
+		if (i < 0 || j < 0 || j >= ids.length) return;
+		[ids[i], ids[j]] = [ids[j], ids[i]];
+		void commitOrder(ids);
+	}
+
+	async function commitOrder(ids: string[]) {
+		// Optimistic: stamp positions locally (ordered/active re-derive), then
+		// drop the drag view in the same beat — no flash, order is identical.
+		pursuits = pursuits.map((p) => {
+			const i = ids.indexOf(p.id);
+			return i === -1 ? p : { ...p, sortOrder: i };
+		});
+		viewIds = null;
+		try {
+			pursuits = await api.reorderPursuits({ ids });
+		} catch {
+			toast.error("Couldn't save that order — it may not stick.");
+		}
+	}
 
 	function onChanged(updated: Pursuit) {
 		if (updated.id.startsWith('deleted-')) {
@@ -146,15 +244,24 @@
 		</div>
 
 		{#if active.length}
-			<div class="space-y-2.5">
-				{#each active as p (p.id)}
-					<PursuitCard
-						pursuit={p}
-						linkedMedia={mediaFor(p)}
-						{onChanged}
-						onEdit={openEdit}
-						onFinishPush={openPush}
-					/>
+			<div bind:this={listEl} class="space-y-2.5">
+				{#each activeView as p (p.id)}
+					<div
+						animate:flip={{ duration: 150 }}
+						class="rounded-xl transition-shadow {dragId === p.id
+							? 'shadow-lg ring-2 ring-primary/40'
+							: ''} {dragId ? 'select-none' : ''}"
+					>
+						<PursuitCard
+							pursuit={p}
+							linkedMedia={mediaFor(p)}
+							{onChanged}
+							onEdit={openEdit}
+							onFinishPush={openPush}
+							onGrip={active.length > 1 ? (e) => gripDown(e, p) : undefined}
+							onNudge={active.length > 1 ? (dir) => nudge(p, dir) : undefined}
+						/>
+					</div>
 				{/each}
 			</div>
 		{:else}

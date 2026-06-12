@@ -42,6 +42,7 @@ import {
   type MediaKind,
   type ProfileQuotas,
   type PromotePursuitRequest,
+  type ReorderPursuitsRequest,
   type ProposeMeetupRequest,
   type RecordFocusRequest,
   type SaveOverrideRequest,
@@ -564,6 +565,11 @@ export class PendiClient {
     if (!res.ok) {
       throw new Error(`Pendi API ${res.status} for delete pursuit`);
     }
+  }
+
+  /** Persist a drag-to-reorder: the shelf's ids in their new order. */
+  async reorderPursuits(input: ReorderPursuitsRequest): Promise<Pursuit[]> {
+    return z.array(Pursuit).parse(await this.post(`/pursuits/reorder`, input));
   }
 
   /** Record progress — the explicit act (a delta or an absolute current). */

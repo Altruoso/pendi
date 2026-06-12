@@ -61,6 +61,27 @@ export const pursuitSuggestUid = (id: string): string =>
 export const pursuitPushUid = (id: string): string =>
   `pursuit-push-${sanitize(id)}`;
 
+/**
+ * The canonical shelf order, shared by server, local mode, and the UI:
+ * active → shelved → done; within active/shelved the user's drag order
+ * (`sortOrder`) wins, target date breaks ties, unordered cards sink;
+ * finished pursuits read newest-first. Pure and stable.
+ */
+export function sortPursuits(list: Pursuit[]): Pursuit[] {
+  const rank = (s: Pursuit["status"]): number =>
+    s === "active" ? 0 : s === "shelved" ? 1 : 2;
+  return [...list].sort((a, b) => {
+    if (a.status !== b.status) return rank(a.status) - rank(b.status);
+    if (a.status === "done") {
+      return (b.completedAt ?? "").localeCompare(a.completedAt ?? "");
+    }
+    const sa = a.sortOrder ?? Number.POSITIVE_INFINITY;
+    const sb = b.sortOrder ?? Number.POSITIVE_INFINITY;
+    if (sa !== sb) return sa - sb;
+    return (a.targetDate ?? "9999").localeCompare(b.targetDate ?? "9999");
+  });
+}
+
 // ── Goal distance & pace (Kivetz 2006; Locke & Latham 2002) ─────────────────
 
 /** Proportional distance to the finish line: `d_t = (total − current)/total`.

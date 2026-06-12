@@ -8,6 +8,7 @@ import type {
 	LogPursuitProgressRequest,
 	OnboardingProfile,
 	ProfileQuotas,
+	ReorderPursuitsRequest,
 	SaveOverrideRequest,
 	ScheduleUpdateRequest,
 	ScheduleVersion,
@@ -60,9 +61,7 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			await repos.schedules.append(LOCAL_USER, version);
 		}
 		const overrides = await repos.overrides.byDate(LOCAL_USER, date);
-		const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000)
-			.toISOString()
-			.slice(0, 10);
+		const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 		const nextWakeOverride = engine.wakeOverrideOf(
 			await repos.overrides.byDate(LOCAL_USER, nextDay).catch(() => [])
 		);
@@ -246,7 +245,16 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			repos.focusSessions.record(LOCAL_USER, input as never),
 
 		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
-		getPursuits: () => repos.pursuits.listByUser(LOCAL_USER),
+		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
+		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
+			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));
+			await Promise.all(
+				ids
+					.filter((id) => owned.has(id))
+					.map((id, i) => repos.pursuits.patch(LOCAL_USER, id, { sortOrder: i }))
+			);
+			return engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER));
+		},
 		createPursuit: (input: CreatePursuitRequest) =>
 			repos.pursuits.createFor(LOCAL_USER, {
 				...input,
@@ -269,9 +277,7 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			if (!existing) throw new Error('No such pursuit');
 			const updated = await repos.pursuits.patch(LOCAL_USER, id, {
 				...patch,
-				...(patch.status === 'done' && existing.status !== 'done'
-					? { completedAt: nowIso() }
-					: {})
+				...(patch.status === 'done' && existing.status !== 'done' ? { completedAt: nowIso() } : {})
 			});
 			if (!updated) throw new Error('No such pursuit');
 			if (patch.status && patch.status !== 'done' && existing.completedAt) {

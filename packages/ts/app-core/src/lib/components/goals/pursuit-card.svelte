@@ -20,6 +20,7 @@
 		Archive,
 		Armchair,
 		Flag,
+		GripVertical,
 		MoreHorizontal,
 		Pencil,
 		Plus,
@@ -37,7 +38,9 @@
 		linkedMedia = null,
 		onChanged,
 		onEdit,
-		onFinishPush
+		onFinishPush,
+		onGrip,
+		onNudge
 	}: {
 		pursuit: Pursuit;
 		/** The tracked media row this pursuit was promoted from, if any. */
@@ -45,6 +48,11 @@
 		onChanged: (p: Pursuit) => void;
 		onEdit: (p: Pursuit) => void;
 		onFinishPush: (p: Pursuit) => void;
+		/** Reorder grip: pointerdown starts the list drag (section owns it).
+		 *  Absent → no grip renders (shelved/done cards, single-card shelves). */
+		onGrip?: (e: PointerEvent) => void;
+		/** Keyboard fallback for the same affordance: move one slot up/down. */
+		onNudge?: (dir: -1 | 1) => void;
 	} = $props();
 
 	const today = (): string => new Date().toISOString().slice(0, 10);
@@ -273,6 +281,23 @@
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
 			</p>
 		</div>
+		{#if onGrip}
+			<!-- Reorder handle: drag (any pointer — it's a dedicated target, so no
+			     hold-to-disambiguate needed), or focus + arrow keys. -->
+			<button
+				type="button"
+				class="shrink-0 cursor-grab touch-none rounded-md p-1.5 text-muted-foreground/60 transition-colors select-none [-webkit-touch-callout:none] hover:bg-muted hover:text-muted-foreground active:cursor-grabbing"
+				aria-label="Reorder — drag, or move with the arrow keys"
+				onpointerdown={onGrip}
+				onkeydown={(e) => {
+					if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+					e.preventDefault();
+					onNudge?.(e.key === 'ArrowUp' ? -1 : 1);
+				}}
+			>
+				<GripVertical class="size-4" />
+			</button>
+		{/if}
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger
 				class="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted"

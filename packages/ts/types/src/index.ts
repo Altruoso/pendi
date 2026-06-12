@@ -1059,6 +1059,8 @@ export const Pursuit = z.object({
   linkedGoalLabel: z.string().optional(),
   /** Recovery experiences a session affords (docs/GOALS.md). */
   affordances: z.array(RecoveryAffordance).optional(),
+  /** Manual shelf position (drag to reorder) — lower first, unset sinks. */
+  sortOrder: z.number().int().min(0).optional(),
   status: PursuitStatus.default("active"),
   /** Explicit recordings, oldest→newest; server caps the tail at 100. */
   log: z.array(PursuitLogEntry).default([]),
@@ -1085,6 +1087,13 @@ export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
   status: PursuitStatus.optional(),
 });
 export type UpdatePursuitRequest = z.infer<typeof UpdatePursuitRequest>;
+
+/** Drag-to-reorder: the shelf's ids in their new order — each pursuit's
+ *  `sortOrder` becomes its index. Ids you don't own are ignored. */
+export const ReorderPursuitsRequest = z.object({
+  ids: z.array(z.string()).min(1).max(200),
+});
+export type ReorderPursuitsRequest = z.infer<typeof ReorderPursuitsRequest>;
 
 /** Record progress: a signed `delta` or an absolute `current`, in `unit`s.
  *  `total` optionally re-aims the finish line in the same breath ("going

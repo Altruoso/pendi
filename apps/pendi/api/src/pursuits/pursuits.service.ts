@@ -204,6 +204,21 @@ export class PursuitsService {
     return updated;
   }
 
+  /** Persist a drag-to-reorder: each owned id's position becomes its
+   *  `sortOrder`. Unknown/foreign ids are ignored (a card deleted mid-drag
+   *  must not fail the drop). */
+  async reorder(userId: string, ids: string[]): Promise<Pursuit[]> {
+    const owned = new Set(
+      (await this.pursuits.listByUser(userId)).map((p) => p.id),
+    );
+    await Promise.all(
+      ids
+        .filter((id) => owned.has(id))
+        .map((id, i) => this.pursuits.patch(userId, id, { sortOrder: i })),
+    );
+    return this.pursuits.listByUser(userId);
+  }
+
   /** Promote a tracked media item — kind/unit/total derived from its
    *  metadata, existing watch progress credited. Idempotent per item. */
   async promoteFromMedia(

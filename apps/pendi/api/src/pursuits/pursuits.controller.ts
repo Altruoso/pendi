@@ -15,12 +15,14 @@ import {
   FinishPushRequest,
   LogPursuitProgressRequest,
   PromotePursuitRequest,
+  ReorderPursuitsRequest,
   UpdatePursuitRequest,
   type ClassifyGameResponse,
   type FinishPushResponse,
   type Pursuit,
   type PursuitSuggestionsResponse,
 } from '@pendi/types';
+import { sortPursuits } from '@pendi/engine';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PursuitsService } from './pursuits.service';
 import { GameClassifierService } from './game-classifier.service';
@@ -35,19 +37,19 @@ export class PursuitsController {
 
   @Get()
   async list(@CurrentUserId() userId: string): Promise<Pursuit[]> {
-    const list = await this.pursuits.list(userId);
-    // Active first, closest target date first; finished sink, newest first.
-    return list.sort((a, b) => {
-      if (a.status !== b.status) {
-        const rank = (s: Pursuit['status']) =>
-          s === 'active' ? 0 : s === 'shelved' ? 1 : 2;
-        return rank(a.status) - rank(b.status);
-      }
-      if (a.status === 'done') {
-        return (b.completedAt ?? '').localeCompare(a.completedAt ?? '');
-      }
-      return (a.targetDate ?? '9999').localeCompare(b.targetDate ?? '9999');
-    });
+    // Canonical shelf order — the user's drag order wins (@pendi/engine).
+    return sortPursuits(await this.pursuits.list(userId));
+  }
+
+  /** Drag-to-reorder: positions in `ids` become each pursuit's sortOrder. */
+  @Post('reorder')
+  async reorder(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Pursuit[]> {
+    const parsed = ReorderPursuitsRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return sortPursuits(await this.pursuits.reorder(userId, parsed.data.ids));
   }
 
   @Post()
