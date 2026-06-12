@@ -540,11 +540,16 @@ function computeBalance(
   const personalMin = blocks
     .filter((b) => b.kind !== "work")
     .reduce((n, b) => n + durOf(b), 0);
+  // The social share (subset of personal) — the balance donut breaks it out.
+  const connectionMin = blocks
+    .filter((b) => b.kind === "connection")
+    .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,
     personalMin,
     freeMin: Math.max(0, waking - obligatedMin - personalMin),
+    connectionMin,
   };
 }
 

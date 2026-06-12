@@ -303,6 +303,10 @@ export const OnboardingProfile = z.object({
   essentials: Essentials.default({}),
   /** Per-cycle time quotas (sleep / you-time / obligations) — Goals tab. */
   quotas: ProfileQuotas.optional(),
+  /** A line about life right now ("final-year student", "retired, two
+   *  grandkids", "running my own studio") — context the AI reads so its
+   *  reflections fit the person's actual situation. Never judged. */
+  bio: z.string().max(500).optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -389,6 +393,8 @@ export const DayBalance = z.object({
   personalMin: z.number().int().min(0),
   /** Waking time left unplanned. */
   freeMin: z.number().int().min(0),
+  /** Connection-kind blocks (subset of personal) — the social share. */
+  connectionMin: z.number().int().min(0).optional(),
 });
 export type DayBalance = z.infer<typeof DayBalance>;
 
@@ -427,6 +433,18 @@ export const BalanceDay = z.object({
   quota: QuotaReport.optional(),
 });
 export type BalanceDay = z.infer<typeof BalanceDay>;
+
+/** One warm sentence about how a cycle's hours landed (Goals tab donut) —
+ *  AI-written when configured, a deterministic state line otherwise. */
+export const BalanceReflectionResponse = z.object({
+  date: z.iso.date(),
+  text: z.string().default(""),
+  /** True when the sentence came from (or could come from) the AI seam. */
+  aiAvailable: z.boolean(),
+});
+export type BalanceReflectionResponse = z.infer<
+  typeof BalanceReflectionResponse
+>;
 
 // ── Device health (compact derived snapshot — never raw samples) ─────────────
 //

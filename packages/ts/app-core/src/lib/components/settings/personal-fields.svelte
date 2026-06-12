@@ -3,6 +3,7 @@
 	import type { OnboardingProfile, Sex } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Textarea } from '@pendi/ui/textarea';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import AvatarField from './avatar-field.svelte';
@@ -85,6 +86,29 @@
 				<Input {...props} type="time" bind:value={$formData.sleep} />
 			{/snippet}
 		</Form.Control>
+		<Form.FieldErrors />
+	</Form.Field>
+
+	<Form.Field {form} name="bio" class="sm:col-span-2">
+		<Form.Control>
+			{#snippet children({ props })}
+				<Form.Label
+					>About your life right now <span class="text-muted-foreground">(optional)</span
+					></Form.Label
+				>
+				<Textarea
+					{...props}
+					bind:value={$formData.bio}
+					rows={2}
+					maxlength={500}
+					placeholder="Final-year med student · retired, two grandkids · running my own studio…"
+				/>
+			{/snippet}
+		</Form.Control>
+		<Form.Description>
+			A line of context the AI reads so its reflections fit your situation — a light workday means
+			something different to a student than to someone retired. Never judged, easy to clear.
+		</Form.Description>
 		<Form.FieldErrors />
 	</Form.Field>
 </div>

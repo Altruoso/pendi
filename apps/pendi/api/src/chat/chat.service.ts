@@ -236,6 +236,8 @@ export class ChatService {
       profile: {
         name: profile.name,
         age: profile.age,
+        // Their own words about life right now — context, never judgment.
+        bio: profile.bio ?? undefined,
         wake: profile.wake,
         sleep: profile.sleep,
         location: profile.location.label,

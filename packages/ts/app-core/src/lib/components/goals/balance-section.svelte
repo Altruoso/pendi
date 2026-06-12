@@ -6,7 +6,7 @@
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
-	import { SlidersHorizontal } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Sparkles, SlidersHorizontal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
@@ -49,21 +49,32 @@
 	/** "yours" = the user set it (canonical); "suggested" = research default. */
 	const source = (set: boolean): string => (set ? 'yours' : 'suggested');
 
-	// ── Today, up close ────────────────────────────────────────────────────
-	const todayEntry = $derived((history ?? []).find((d) => d.date === today) ?? null);
-	const todayQuota = $derived<QuotaReport | null>(todayEntry?.quota ?? null);
+	// ── The cycle up close — today by default, the donut walks back too ─────
+	let viewIdx = $state<number | null>(null);
+	const selected = $derived.by(() => {
+		if (!history?.length) return null;
+		const idx = Math.max(0, Math.min(viewIdx ?? history.length - 1, history.length - 1));
+		return { ...history[idx], idx };
+	});
+	const isViewingToday = $derived(selected?.date === today);
+	const viewQuota = $derived<QuotaReport | null>(selected?.quota ?? null);
 	const donutSegments = $derived.by(() => {
-		if (!todayEntry) return [];
-		const sleep = todayEntry.balance.sleepMin;
-		const obligated = todayEntry.balance.obligatedMin;
-		const youTime =
-			todayQuota?.youTime.plannedMin ??
-			Math.max(0, todayEntry.balance.freeMin + todayEntry.balance.personalMin);
-		const upkeep = Math.max(0, 1440 - sleep - obligated - youTime);
+		if (!selected) return [];
+		const sleep = selected.balance.sleepMin;
+		const obligated = selected.balance.obligatedMin;
+		const youTimeAll =
+			viewQuota?.youTime.plannedMin ??
+			Math.max(0, selected.balance.freeMin + selected.balance.personalMin);
+		// Social is carved out of you-time for the wheel — humans need both
+		// the company and the quiet; the donut shows each getting its share.
+		const social = Math.min(selected.balance.connectionMin ?? 0, youTimeAll);
+		const youTime = Math.max(0, youTimeAll - social);
+		const upkeep = Math.max(0, 1440 - sleep - obligated - youTimeAll);
 		return [
 			{ label: 'Sleep', minutes: sleep, color: 'var(--kind-rest)' },
 			{ label: 'Obligations', minutes: obligated, color: 'var(--kind-work)' },
 			{ label: 'You time', minutes: youTime, color: 'var(--kind-personal)' },
+			{ label: 'Social', minutes: social, color: 'var(--kind-connection)' },
 			{ label: 'Meals & easing', minutes: upkeep, color: 'var(--kind-meal)' }
 		];
 	});
@@ -72,12 +83,36 @@
 		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
 		{ month: 'short', day: 'numeric', timeZone: 'UTC' }
 	);
-	const todayLabel = dayFmt.format(new Date(`${today}T00:00:00Z`));
+	const weekdayFmt = new Intl.DateTimeFormat(
+		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
+		{ weekday: 'short', timeZone: 'UTC' }
+	);
+	const centerTitle = $derived(
+		!selected
+			? ''
+			: isViewingToday
+				? 'Today'
+				: weekdayFmt.format(new Date(`${selected.date}T00:00:00Z`))
+	);
+	const centerSub = $derived(selected ? dayFmt.format(new Date(`${selected.date}T00:00:00Z`)) : '');
+
+	// One warm sentence per viewed cycle — AI when the server has a key,
+	// the engine's state line otherwise. Cached per date for the session.
+	let reflections = $state<Record<string, { text: string; aiAvailable: boolean }>>({});
+	$effect(() => {
+		const date = selected?.date;
+		if (!date || reflections[date] !== undefined) return;
+		void api
+			.getBalanceReflection(date)
+			.then((r) => (reflections[date] = { text: r.text, aiAvailable: r.aiAvailable }))
+			.catch(() => (reflections[date] = { text: '', aiAvailable: false }));
+	});
+	const reflection = $derived(selected ? reflections[selected.date] : undefined);
 
 	// Suggest-tone readings per requirement — never red, never a verdict.
 	const sleepLine = $derived.by(() => {
-		if (!todayQuota) return null;
-		const q = todayQuota.sleep;
+		if (!viewQuota) return null;
+		const q = viewQuota.sleep;
 		return {
 			label: 'Sleep',
 			color: 'var(--kind-rest)',
@@ -87,8 +122,8 @@
 		};
 	});
 	const youTimeLine = $derived.by(() => {
-		if (!todayQuota) return null;
-		const q = todayQuota.youTime;
+		if (!viewQuota) return null;
+		const q = viewQuota.youTime;
 		return {
 			label: 'You time',
 			color: 'var(--kind-personal)',
@@ -103,8 +138,8 @@
 		};
 	});
 	const obligatedLine = $derived.by(() => {
-		if (!todayQuota?.obligated) return null;
-		const q = todayQuota.obligated;
+		if (!viewQuota?.obligated) return null;
+		const q = viewQuota.obligated;
 		return {
 			label: 'Obligations',
 			color: 'var(--kind-work)',
@@ -177,17 +212,40 @@
 		</Button>
 	</div>
 
-	<!-- ── Today, up close ─────────────────────────────────────────────────── -->
+	<!-- ── The cycle, up close — today by default; the arrows walk back ─────── -->
 	{#if history == null}
 		<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
-	{:else if todayEntry}
+	{:else if selected}
 		<div class="rounded-xl border p-4">
+			<div class="mb-2 flex items-center justify-between">
+				<button
+					type="button"
+					class="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-30"
+					aria-label="Earlier cycle"
+					disabled={selected.idx === 0}
+					onclick={() => (viewIdx = selected!.idx - 1)}
+				>
+					<ChevronLeft class="size-4" />
+				</button>
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+					{isViewingToday ? 'Today, up close' : 'A cycle, revisited'}
+				</p>
+				<button
+					type="button"
+					class="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-30"
+					aria-label="Later cycle"
+					disabled={selected.idx >= (history?.length ?? 1) - 1}
+					onclick={() => (viewIdx = selected!.idx + 1)}
+				>
+					<ChevronRight class="size-4" />
+				</button>
+			</div>
 			<div class="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
 				<CycleDonut
 					segments={donutSegments}
-					centerTitle="Today"
-					centerSub={todayLabel}
-					ariaLabel="How today's 24 hours are shaped: sleep, obligations, you-time, and upkeep"
+					{centerTitle}
+					{centerSub}
+					ariaLabel="How this cycle's 24 hours are shaped: sleep, obligations, you-time, social, and upkeep"
 					class="shrink-0"
 				/>
 				<div class="w-full min-w-0 flex-1 space-y-2">
@@ -207,8 +265,24 @@
 									: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
 							>
 						</div>
-						<p class="-mt-1.5 pl-4 text-xs text-muted-foreground">{line.note}</p>
+						{#if isViewingToday}
+							<p class="-mt-1.5 pl-4 text-xs text-muted-foreground">{line.note}</p>
+						{/if}
 					{/each}
+					<div class="flex items-baseline gap-2 text-sm">
+						<span
+							class="size-2 shrink-0 translate-y-px rounded-full"
+							style="background: var(--kind-connection)"
+							aria-hidden="true"
+						></span>
+						<span class="text-muted-foreground">Social</span>
+						<span class="text-muted-foreground tabular-nums">
+							{hoursish(donutSegments.find((s) => s.label === 'Social')?.minutes ?? 0)}
+						</span>
+						<span class="ml-auto shrink-0 text-[10px] text-muted-foreground"
+							>counts toward you-time</span
+						>
+					</div>
 					<div class="flex items-baseline gap-2 text-sm">
 						<span
 							class="size-2 shrink-0 translate-y-px rounded-full"
@@ -222,6 +296,17 @@
 					</div>
 				</div>
 			</div>
+			{#if reflection?.text}
+				<!-- The sparkle marks AI-written words; the plain line is the engine's. -->
+				<p
+					class="mt-3 flex items-start gap-1.5 border-t pt-3 text-xs leading-relaxed text-muted-foreground"
+				>
+					{#if reflection.aiAvailable}
+						<Sparkles class="mt-0.5 size-3 shrink-0" />
+					{/if}
+					<span>{reflection.text}</span>
+				</p>
+			{/if}
 		</div>
 	{/if}
 

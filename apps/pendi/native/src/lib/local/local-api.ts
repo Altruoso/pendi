@@ -397,6 +397,22 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			await repos.profiles.save(LOCAL_USER, next);
 			return next;
 		},
+		// Local reflections: the deterministic state line (no LLM on-device yet).
+		getBalanceReflection: async (date: string) => {
+			const profile = await requireProfile();
+			const plan = await planFor(profile, date);
+			const q = plan.quota;
+			const text = !q
+				? ''
+				: q.sleep.state === 'under'
+					? 'Short on sleep this cycle — be gentle with the evening.'
+					: q.youTime.state === 'under'
+						? 'You-time ran tight — guard a gap where you can.'
+						: q.obligated?.state === 'over'
+							? 'A heavy load this cycle — an honest day, not a failing one.'
+							: 'A well-shaped cycle — sleep, obligations and you-time all found room.';
+			return { date, text, aiAvailable: false };
+		},
 		getBalanceHistory: async (from: string, to: string) => {
 			const profile = await requireProfile();
 			const span = Math.round(

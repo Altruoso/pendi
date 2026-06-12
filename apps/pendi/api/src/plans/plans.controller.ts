@@ -17,6 +17,7 @@ import {
   SaveOverrideRequest,
   ScheduleUpdateRequest,
   type BalanceDay,
+  type BalanceReflectionResponse,
   type GeneratedDayPlan,
   type ScheduleVersion,
 } from '@pendi/types';
@@ -25,6 +26,7 @@ import { scheduleToICS, dayToICS } from './ics';
 import { OverrideRepository } from './plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PlansService, today, addDays } from './plans.service';
+import { ReflectionService } from './reflection.service';
 
 @Controller('plans')
 @UseGuards(AuthGuard)
@@ -33,6 +35,7 @@ export class PlansController {
     private readonly plans: PlansService,
     private readonly weather: WeatherService,
     private readonly overrides: OverrideRepository,
+    private readonly reflection: ReflectionService,
   ) {}
 
   /** Resolve + expand a single day (schedule + overrides → energy curve), then refine copy. */
@@ -76,6 +79,18 @@ export class PlansController {
     }
     await this.plans.removeOverride(userId, date, uid);
     return { ok: true };
+  }
+
+  /** One warm sentence about how a cycle's hours landed (the donut caption). */
+  @Get('balance/reflection')
+  async balanceReflection(
+    @CurrentUserId() userId: string,
+    @Query('date') date?: string,
+  ): Promise<BalanceReflectionResponse> {
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new BadRequestException('date must be YYYY-MM-DD');
+    }
+    return this.reflection.reflect(userId, date);
   }
 
   /** Per-cycle balance + quota adherence over a range (Goals tab charts). */

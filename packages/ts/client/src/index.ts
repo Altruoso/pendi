@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AssessPlanResponse,
   BalanceDay,
+  BalanceReflectionResponse,
   ChatCapabilities,
   ChatMessage,
   ChatStreamEvent,
@@ -633,6 +634,14 @@ export class PendiClient {
     return z
       .array(BalanceDay)
       .parse(await this.json(`/plans/balance?${params}`));
+  }
+
+  /** One warm sentence about how a cycle's hours landed (donut caption). */
+  async getBalanceReflection(date: string): Promise<BalanceReflectionResponse> {
+    const params = new URLSearchParams({ date });
+    return BalanceReflectionResponse.parse(
+      await this.json(`/plans/balance/reflection?${params}`),
+    );
   }
 
   // ── Social: friends, availability, meetups ───────────────────────────────

@@ -119,6 +119,17 @@ keeps quotas meaningful for night-shift rhythms).
   an honest conflict note, not a veto.
 - The engine reports adherence per expanded day as `GeneratedDayPlan.quota`
   (`quotaReportFor`), which the Goals tab charts across the last ~14 cycles.
+- **The donut & its reflection**: each cycle also renders as a wheel (sleep /
+  obligations / you-time / social / upkeep — social is `connectionMin`,
+  carved out of you-time for display because connection and solitude each
+  need their share), browsable back through history. One sentence beneath it
+  comes from the reflection seam: the engine supplies the numbers and
+  states, the AI finds the human angle using `profile.bio` and age — a
+  light-obligations day may gently note that structure has its own comfort
+  for someone with a conventional job or studies, and says nothing of the
+  sort for a bio that blurs the work-life line (retired, self-employed,
+  caregiving, sabbatical). Keyless deployments get a deterministic state
+  line; the sparkle marks AI-written words.
 
 ## LLM seams (the science stays deterministic)
 
