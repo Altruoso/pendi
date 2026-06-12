@@ -8,6 +8,7 @@
 		HeartPulse,
 		Home,
 		CalendarDays,
+		Info,
 		Palette,
 		ShieldAlert,
 		UtensilsCrossed,
@@ -89,6 +90,12 @@
 				health.status === 'connected'
 					? 'Connected · sleep, workouts & heart shape your energy.'
 					: 'Use your sleep & activity to shape your day.'
+		},
+		{
+			href: '/settings/about',
+			icon: Info,
+			title: 'About & credits',
+			desc: 'How Pendi plans, the science, and the data it stands on.'
 		},
 		{
 			href: '/settings/account',

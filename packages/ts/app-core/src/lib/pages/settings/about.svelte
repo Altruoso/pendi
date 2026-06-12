@@ -1,0 +1,277 @@
+<script lang="ts">
+	// About & credits: what Pendi is, how it plans, the research it stands on,
+	// and the data sources it owes attribution to. The TMDB notice and logo
+	// follow their API terms (logo subordinate to our own branding, with the
+	// required non-endorsement statement) — an obligation, not decoration.
+	const science: { group: string; items: { cite: string; grounds: string; url: string }[] }[] = [
+		{
+			group: "The day's shape",
+			items: [
+				{
+					cite: 'Borbély et al. (2016) — the two-process model of sleep regulation',
+					grounds: 'the energy curve: circadian drive minus sleep pressure',
+					url: 'https://doi.org/10.1111/jsr.12371'
+				},
+				{
+					cite: 'Hirshkowitz et al. (2015) — NSF sleep duration recommendations',
+					grounds: 'age-banded sleep targets',
+					url: 'https://doi.org/10.1016/j.sleh.2014.12.010'
+				},
+				{
+					cite: 'Tassi & Muzet (2000) — sleep inertia',
+					grounds: 'the gentle start; nothing lands right after waking',
+					url: 'https://doi.org/10.1053/smrv.2000.0098'
+				},
+				{
+					cite: 'St-Onge et al. (2017) — meal timing and frequency (AHA)',
+					grounds: 'breakfast/dinner anchors around the circadian day',
+					url: 'https://doi.org/10.1161/CIR.0000000000000476'
+				},
+				{
+					cite: 'Stutz, Eiholzer & Spengler (2019) — evening exercise and sleep',
+					grounds: 'why workouts end well before bed',
+					url: 'https://doi.org/10.1007/s40279-018-1015-0'
+				},
+				{
+					cite: 'Wieth & Zacks (2011) — insight at non-optimal times of day',
+					grounds: 'creative work in loose evenings',
+					url: 'https://doi.org/10.1080/13546783.2011.625663'
+				},
+				{
+					cite: 'Oppezzo & Schwartz (2014) — walking boosts creative ideation',
+					grounds: 'movement placed before creative blocks',
+					url: 'https://doi.org/10.1037/a0036577'
+				}
+			]
+		},
+		{
+			group: 'Goals & leisure',
+			items: [
+				{
+					cite: 'Kivetz, Urminsky & Zheng (2006) — the goal-gradient hypothesis',
+					grounds: 'finish pushes arm on the home stretch; wins get to breathe',
+					url: 'https://doi.org/10.1509/jmkr.43.1.39'
+				},
+				{
+					cite: 'Harkin et al. (2016) — does monitoring goal progress help?',
+					grounds: 'explicit one-tap progress logging',
+					url: 'https://doi.org/10.1037/bul0000025'
+				},
+				{
+					cite: 'Locke & Latham (2002) — goal-setting theory',
+					grounds: 'specific finish lines with pace feedback',
+					url: 'https://doi.org/10.1037/0003-066X.57.9.705'
+				},
+				{
+					cite: 'Gollwitzer & Sheeran (2006) — implementation intentions',
+					grounds: 'goals get concrete scheduled slots, and those slots are protected',
+					url: 'https://doi.org/10.1016/S0065-2601(06)38002-1'
+				},
+				{
+					cite: 'Sharif, Mogilner & Hershfield (2021) — discretionary time and well-being',
+					grounds: 'the 2–5 hour "you time" band',
+					url: 'https://doi.org/10.1037/pspp0000391'
+				},
+				{
+					cite: 'Przybylski, Rigby & Ryan (2010) — a motivational model of video game engagement',
+					grounds: 'why open-ended games are amenities, never backlog',
+					url: 'https://doi.org/10.1037/a0019440'
+				},
+				{
+					cite: 'Sonnentag & Fritz (2007) — the recovery experience questionnaire',
+					grounds: 'leisure that actually restores after demanding days',
+					url: 'https://doi.org/10.1037/1076-8998.12.3.204'
+				},
+				{
+					cite: 'Stebbins — the serious leisure perspective',
+					grounds: 'the hobby / amenity / pursuit distinction itself',
+					url: 'https://www.seriousleisure.net/concepts.html'
+				}
+			]
+		}
+	];
+
+	const sources: { name: string; url: string; provides: string }[] = [
+		{
+			name: 'IGDB',
+			url: 'https://www.igdb.com',
+			provides: 'Game search, release dates and cover art.'
+		},
+		{
+			name: 'AniList',
+			url: 'https://anilist.co',
+			provides: 'Anime and manga data, episodes and airing schedules.'
+		},
+		{
+			name: 'Open Library',
+			url: 'https://openlibrary.org',
+			provides: 'Book search and metadata, from the Internet Archive.'
+		},
+		{
+			name: 'HowLongToBeat',
+			url: 'https://howlongtobeat.com',
+			provides: 'Playtime estimates that size game pursuits honestly.'
+		},
+		{
+			name: 'Open-Meteo',
+			url: 'https://open-meteo.com',
+			provides: 'Weather data (CC BY 4.0) — the forecasts your days plan around.'
+		}
+	];
+
+	const stack: { name: string; url: string }[] = [
+		{ name: 'Svelte & SvelteKit', url: 'https://svelte.dev' },
+		{ name: 'Tauri', url: 'https://tauri.app' },
+		{ name: 'NestJS', url: 'https://nestjs.com' },
+		{ name: 'SurrealDB', url: 'https://surrealdb.com' },
+		{ name: 'shadcn-svelte', url: 'https://shadcn-svelte.com' },
+		{ name: 'Bits UI', url: 'https://bits-ui.com' },
+		{ name: 'Lucide', url: 'https://lucide.dev' },
+		{ name: 'LayerCake', url: 'https://layercake.graphics' },
+		{ name: 'D3', url: 'https://d3js.org' },
+		{ name: 'Tailwind CSS', url: 'https://tailwindcss.com' },
+		{ name: 'Better Auth', url: 'https://better-auth.com' },
+		{ name: "Anthropic's Claude", url: 'https://anthropic.com' }
+	];
+</script>
+
+<h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
+<p class="mb-8 text-sm text-muted-foreground">
+	A day-planning companion that learns your energy and rhythms and builds a day actually worth
+	living — credits and honest mechanics included.
+</p>
+
+<div class="space-y-8">
+	<!-- ── How it plans ──────────────────────────────────────────────────── -->
+	<section class="space-y-3">
+		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</p>
+		<div class="space-y-3 text-sm leading-relaxed">
+			<p>
+				The schedule itself comes from a <span class="font-medium">deterministic engine</span> — a circadian
+				energy model (sleep pressure against your internal clock) places your commitments, hobbies and
+				meals where your energy actually is. Same inputs, same day, every time; nothing about its shape
+				is decided by an AI.
+			</p>
+			<p>
+				When an AI key is configured, Claude does exactly two jobs: it rewords the day's copy in a
+				warmer voice, and it powers the chat that adjusts plans when life happens. It can never
+				rewrite the science underneath.
+			</p>
+			<p>
+				Pendi thinks in <span class="font-medium">wake-to-sleep cycles, not calendar days</span> — night-shift
+				rhythms are first-class. Health data is reduced to a compact summary on your device; raw sleep
+				and workout history never leaves it.
+			</p>
+		</div>
+	</section>
+
+	<!-- ── The science ───────────────────────────────────────────────────── -->
+	<section class="space-y-3">
+		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+			The science it stands on
+		</p>
+		<p class="text-sm text-muted-foreground">
+			The engine's constants trace to published research — these are the load-bearing papers.
+		</p>
+		{#each science as group (group.group)}
+			<div class="space-y-1.5">
+				<p class="pt-1 text-xs font-medium text-muted-foreground">{group.group}</p>
+				<ul class="space-y-1.5">
+					{#each group.items as item (item.url)}
+						<li class="rounded-lg border px-3 py-2 text-sm">
+							<a
+								href={item.url}
+								target="_blank"
+								rel="noreferrer"
+								class="font-medium underline-offset-2 hover:underline">{item.cite}</a
+							>
+							<span class="block text-xs text-muted-foreground">{item.grounds}</span>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/each}
+	</section>
+
+	<!-- ── Data sources & attribution ────────────────────────────────────── -->
+	<section class="space-y-3">
+		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Data sources</p>
+
+		<!-- TMDB first: their API terms require the logo + this exact notice. -->
+		<div class="space-y-2.5 rounded-xl border p-4">
+			<a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" aria-label="TMDB">
+				<svg
+					viewBox="0 0 273.42 35.52"
+					role="img"
+					aria-label="TMDB logo"
+					class="h-3.5 w-auto"
+					xmlns="http://www.w3.org/2000/svg"
+				>
+					<defs>
+						<linearGradient
+							id="tmdb-grad"
+							y1="17.76"
+							x2="273.42"
+							y2="17.76"
+							gradientUnits="userSpaceOnUse"
+						>
+							<stop offset="0" stop-color="#90cea1" />
+							<stop offset="0.56" stop-color="#3cbec9" />
+							<stop offset="1" stop-color="#00b3e5" />
+						</linearGradient>
+					</defs>
+					<path
+						fill="url(#tmdb-grad)"
+						d="M191.85,35.37h63.9A17.67,17.67,0,0,0,273.42,17.7h0A17.67,17.67,0,0,0,255.75,0h-63.9A17.67,17.67,0,0,0,174.18,17.7h0A17.67,17.67,0,0,0,191.85,35.37ZM10.1,35.42h7.8V6.92H28V0H0v6.9H10.1Zm28.1,0H46V8.25h.1L55.05,35.4h6L70.3,8.25h.1V35.4h7.8V0H66.45l-8.2,23.1h-.1L50,0H38.2ZM89.14.12h11.7a33.56,33.56,0,0,1,8.08,1,18.52,18.52,0,0,1,6.67,3.08,15.09,15.09,0,0,1,4.53,5.52,18.5,18.5,0,0,1,1.67,8.25,16.91,16.91,0,0,1-1.62,7.58,16.3,16.3,0,0,1-4.38,5.5,19.24,19.24,0,0,1-6.35,3.37,24.53,24.53,0,0,1-7.55,1.15H89.14Zm7.8,28.2h4a21.66,21.66,0,0,0,5-.55A10.58,10.58,0,0,0,110,26a8.73,8.73,0,0,0,2.68-3.35,11.9,11.9,0,0,0,1-5.08,9.87,9.87,0,0,0-1-4.52,9.17,9.17,0,0,0-2.63-3.18A11.61,11.61,0,0,0,106.22,8a17.06,17.06,0,0,0-4.68-.63h-4.6ZM133.09.12h13.2a32.87,32.87,0,0,1,4.63.33,12.66,12.66,0,0,1,4.17,1.3,7.94,7.94,0,0,1,3,2.72,8.34,8.34,0,0,1,1.15,4.65,7.48,7.48,0,0,1-1.67,5,9.13,9.13,0,0,1-4.43,2.82V17a10.28,10.28,0,0,1,3.18,1,8.51,8.51,0,0,1,2.45,1.85,7.79,7.79,0,0,1,1.57,2.62,9.16,9.16,0,0,1,.55,3.2,8.52,8.52,0,0,1-1.2,4.68,9.32,9.32,0,0,1-3.1,3A13.38,13.38,0,0,1,152.32,35a22.5,22.5,0,0,1-4.73.5h-14.5Zm7.8,14.15h5.65a7.65,7.65,0,0,0,1.78-.2,4.78,4.78,0,0,0,1.57-.65,3.43,3.43,0,0,0,1.13-1.2,3.63,3.63,0,0,0,.42-1.8A3.3,3.3,0,0,0,151,8.6a3.42,3.42,0,0,0-1.23-1.13A6.07,6.07,0,0,0,148,6.9a9.9,9.9,0,0,0-1.85-.18h-5.3Zm0,14.65h7a8.27,8.27,0,0,0,1.83-.2,4.67,4.67,0,0,0,1.67-.7,3.93,3.93,0,0,0,1.23-1.3,3.8,3.8,0,0,0,.47-1.95,3.16,3.16,0,0,0-.62-2,4,4,0,0,0-1.58-1.18,8.23,8.23,0,0,0-2-.55,15.12,15.12,0,0,0-2.05-.15h-5.9Z"
+					/>
+				</svg>
+			</a>
+			<p class="text-sm leading-relaxed">
+				This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise
+				approved by TMDB.
+			</p>
+			<p class="text-xs text-muted-foreground">
+				Movie and TV search, release dates and poster art in your watch lists come from
+				<a
+					href="https://www.themoviedb.org"
+					target="_blank"
+					rel="noreferrer"
+					class="underline-offset-2 hover:underline">themoviedb.org</a
+				>. The TMDB logo above identifies that use and implies no endorsement.
+			</p>
+		</div>
+
+		<ul class="space-y-1.5">
+			{#each sources as s (s.name)}
+				<li class="rounded-lg border px-3 py-2 text-sm">
+					<a
+						href={s.url}
+						target="_blank"
+						rel="noreferrer"
+						class="font-medium underline-offset-2 hover:underline">{s.name}</a
+					>
+					<span class="block text-xs text-muted-foreground">{s.provides}</span>
+				</li>
+			{/each}
+		</ul>
+	</section>
+
+	<!-- ── Built with ────────────────────────────────────────────────────── -->
+	<section class="space-y-3">
+		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Built with</p>
+		<p class="flex flex-wrap gap-x-1.5 gap-y-1 text-sm leading-relaxed">
+			{#each stack as tool, i (tool.name)}
+				<a
+					href={tool.url}
+					target="_blank"
+					rel="noreferrer"
+					class="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+					>{tool.name}</a
+				>{#if i < stack.length - 1}<span class="text-muted-foreground/50">·</span>{/if}
+			{/each}
+		</p>
+		<p class="text-xs text-muted-foreground">
+			Thank you to everyone who builds and maintains these — Pendi stands on a lot of generous work.
+		</p>
+	</section>
+</div>
