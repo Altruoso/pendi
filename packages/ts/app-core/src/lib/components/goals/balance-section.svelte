@@ -14,6 +14,7 @@
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
+	import QuotaDayDialog, { type QuotaMetric } from './quota-day-dialog.svelte';
 
 	// A cycle up close (donut + readings + a reflection), then the last ~two
 	// weeks as charts. Two principles run through everything here:
@@ -585,6 +586,69 @@
 		}
 	}
 
+	// ── Tap a column → how that day holds the quota ──────────────────────────
+	let quotaDialog = $state<{ metric: QuotaMetric; date: string } | null>(null);
+	const openQuota = (metric: QuotaMetric) => (date: string) => {
+		quotaDialog = { metric, date };
+	};
+	const quotaDay = $derived(
+		quotaDialog ? (history?.find((d) => d.date === quotaDialog!.date) ?? null) : null
+	);
+	/** The same effective value + band text the page already shows. */
+	const quotaSummary = $derived.by(() => {
+		const q = quotaDialog;
+		if (!q) return null;
+		const d = quotaDay;
+		const bal = d?.balance;
+		switch (q.metric) {
+			case 'sleep': {
+				const measured = sleptFor(q.date);
+				return {
+					value: measured ?? bal?.sleepMin ?? 0,
+					bandText: `target ${hoursish(sleepTarget)}`,
+					stateNote: measured != null ? 'measured by your device' : null
+				};
+			}
+			case 'youTime':
+				return {
+					value: d?.actuals?.youTimeMin ?? d?.quota?.youTime.plannedMin ?? 0,
+					bandText: `band ${hoursish(youBand.min)}–${hoursish(youBand.max)} · target ${hoursish(youBand.target)}`,
+					stateNote: null
+				};
+			case 'social':
+				return {
+					value: d?.actuals?.socialMin ?? d?.quota?.social.plannedMin ?? 0,
+					bandText: `band ${hoursish(socialBand.min)}–${hoursish(socialBand.max)} · target ${hoursish(socialBand.target)}`,
+					stateNote: null
+				};
+			case 'obligated':
+				return {
+					value: bal?.obligatedMin ?? 0,
+					bandText: `ceiling ${hoursish(obligatedCeiling)}`,
+					stateNote:
+						d?.quota?.obligated?.loaded === false ? 'a free day, by your own schedule' : null
+				};
+			case 'leisure':
+				return {
+					value: bal?.leisureMin ?? 0,
+					bandText: `band ${hoursish(leisureBand.min)}–${hoursish(leisureBand.max)}`,
+					stateNote: null
+				};
+			case 'mind':
+				return {
+					value: bal?.focusMin ?? 0,
+					bandText: 'descriptive — no band, by design',
+					stateNote: null
+				};
+			case 'movement':
+				return {
+					value: workedOutFor(q.date) ?? bal?.movementMin ?? 0,
+					bandText: `band ${hoursish(movementBand.min)}–${hoursish(movementBand.max)}`,
+					stateNote: workedOutFor(q.date) != null ? 'measured by your device' : null
+				};
+		}
+	});
+
 	// ── The fortnight charts ─────────────────────────────────────────────────
 	// Sleep actuals come from the phone-synced health snapshot (≤14 nights).
 	const sleepNights = $derived(
@@ -714,7 +778,7 @@
 					<ChevronRight class="size-4" />
 				</button>
 			</div>
-			<div class="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+			<div class="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
 				<CycleDonut
 					segments={donutSegments}
 					ideal={idealSegments}
@@ -882,6 +946,7 @@
 				color="var(--kind-rest)"
 				{today}
 				marked={selected?.date}
+				onSelect={openQuota('sleep')}
 				ariaLabel="Sleep per night against your target band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -909,6 +974,7 @@
 				{today}
 				marked={selected?.date}
 				aboveOk
+				onSelect={openQuota('youTime')}
 				ariaLabel="Solo you-time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -925,6 +991,7 @@
 				color="var(--kind-connection)"
 				{today}
 				marked={selected?.date}
+				onSelect={openQuota('social')}
 				ariaLabel="Social time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -942,6 +1009,7 @@
 				{today}
 				marked={selected?.date}
 				mode="ceiling"
+				onSelect={openQuota('obligated')}
 				ariaLabel="Obligated time per cycle against the ceiling"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -958,6 +1026,7 @@
 				color="var(--leisure)"
 				{today}
 				marked={selected?.date}
+				onSelect={openQuota('leisure')}
 				ariaLabel="Leisure-character minutes per cycle against the soft band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -975,6 +1044,7 @@
 				{today}
 				marked={selected?.date}
 				aboveOk
+				onSelect={openQuota('mind')}
 				ariaLabel="Mental-engagement minutes per cycle — descriptive, no band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -994,6 +1064,7 @@
 				{today}
 				marked={selected?.date}
 				aboveOk
+				onSelect={openQuota('movement')}
 				ariaLabel="Body-movement minutes per cycle against the WHO-derived band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -1016,3 +1087,16 @@
 </div>
 
 <QuotasForm bind:open={quotasOpen} {profile} onSaved={onProfileSaved} />
+
+{#if quotaDialog && quotaSummary}
+	<QuotaDayDialog
+		bind:open={() => quotaDialog !== null, (v) => !v && (quotaDialog = null)}
+		metric={quotaDialog.metric}
+		date={quotaDialog.date}
+		day={quotaDay}
+		{profile}
+		value={quotaSummary.value}
+		bandText={quotaSummary.bandText}
+		stateNote={quotaSummary.stateNote}
+	/>
+{/if}

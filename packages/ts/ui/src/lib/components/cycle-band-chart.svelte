@@ -20,6 +20,7 @@
 		marked,
 		mode = 'band',
 		aboveOk = false,
+		onSelect,
 		ariaLabel,
 		class: className
 	}: {
@@ -41,6 +42,9 @@
 		/** Values above the band still render solid (you-time: above is never
 		 *  a problem, only an invitation). */
 		aboveOk?: boolean;
+		/** Tapping a column hands back its date — the page opens the "how this
+		 *  day holds it" detail. Omit and columns stay inert. */
+		onSelect?: (date: string) => void;
 		ariaLabel: string;
 		class?: string;
 	} = $props();
@@ -162,6 +166,27 @@
 					{#if isToday}
 						<!-- Today's pin — a quiet dot floating just above the bar. -->
 						<circle cx={x + xScale.bandwidth() / 2} cy={Math.max(4, y - 5)} r="1.75" fill={color} />
+					{/if}
+					{#if onSelect}
+						<!-- Full-height hit target: columns are easy to tap, bars stay slim. -->
+						<rect
+							{x}
+							y="0"
+							width={xScale.bandwidth()}
+							{height}
+							fill="transparent"
+							role="button"
+							tabindex="0"
+							aria-label="{dayLabel(d.date)}: {fmt(d.value)} — open the day's detail"
+							class="cursor-pointer focus:outline-none"
+							onclick={() => onSelect?.(d.date)}
+							onkeydown={(e) => {
+								if (e.key === 'Enter' || e.key === ' ') {
+									e.preventDefault();
+									onSelect?.(d.date);
+								}
+							}}
+						/>
 					{/if}
 				{/each}
 

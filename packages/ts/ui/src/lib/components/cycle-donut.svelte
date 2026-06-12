@@ -72,7 +72,9 @@
 	// that character. Zero-minute lenses simply don't draw; the rare day
 	// whose characters sum past 24h clamps at a full turn.
 	const R_LENS = R_IDEAL - 5;
-	const LENS_PAD = 0.05; // radians between adjacent lens arcs
+	// Round caps extend stroke-width/2 beyond each arc end — the pad must
+	// clear both caps AND leave visible air (~3px at this radius).
+	const LENS_PAD = 0.16; // radians between adjacent lens arcs
 	const lensArcs = $derived.by(() => {
 		const total = segments.reduce((n, s) => n + s.minutes, 0) || 1;
 		const visible = (lenses ?? []).filter((l) => l.minutes > 0);
