@@ -10,6 +10,12 @@ packages:
 catalog:
   zod: 4.3.6
   sveltekit-superforms: 2.30.0
+  # Charts (Goals tab adherence/pace views) — LayerCake scales + d3 math.
+  layercake: 10.0.2
+  d3-scale: 4.0.2
+  d3-array: 3.2.4
+  "@types/d3-scale": 4.0.9
+  "@types/d3-array": 3.2.2
   prettier: 3.6.2
   prettier-plugin-svelte: 3.4.0
   prettier-plugin-tailwindcss: 0.6.14
