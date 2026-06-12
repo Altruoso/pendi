@@ -86,9 +86,10 @@ let one minute feed several needs at once (a meal while watching anime
 fills upkeep, you-time, AND leisure). Two more lenses ride along:
 **movement** (body — WHO 2020's 150–300 min/week ≈ 20–60 min/cycle band,
 device-measured workout minutes beating the plan) and **mind** (brain —
-focus-activity minutes; a workday counts, and ~4 h/day of truly
-deliberate work is the honest ceiling, Ericsson 1993). All lenses are
-observations, never alarms.
+DELIBERATE PRACTICE only, in Ericsson's 1993 sense: study, skill
+practice, deep work the user chose; the workday's thinking lives in
+Obligations. The ~4 h/day ceiling is where practice quality decays —
+never a cap on thinking). All lenses are observations, never alarms.
 
 The day's one suggested session is **quota-matched**: among eligible
 pursuits, the one whose budget runs furthest under its target leads, the

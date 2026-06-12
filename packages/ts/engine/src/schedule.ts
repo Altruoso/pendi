@@ -583,13 +583,21 @@ function computeBalance(
     )
     .reduce((n, b) => n + durOf(b), 0);
   // Body and brain movement — both muscles need their reps (WHO 2020;
-  // Ericsson 1993). Obligated focus counts for the mind: a workday IS
-  // thinking; rest days simply read low, which is what rest days are.
+  // Ericsson 1993). The mind measure is DELIBERATE PRACTICE in Ericsson's
+  // sense: effortful, self-directed cognitive training (practice hobbies,
+  // study/prep sessions, chosen deep work) — NOT the workday. Ericsson's
+  // ~4 h/day ceiling describes sustainable deliberate practice, not a cap
+  // on thinking; commitments' focus already lives in the obligated budget.
   const movementMin = blocks
     .filter((b) => b.kind === "movement" || b.activityType === "movement")
     .reduce((n, b) => n + durOf(b), 0);
   const mindMin = blocks
-    .filter((b) => b.activityType === "focus")
+    .filter(
+      (b) =>
+        b.activityType === "focus" &&
+        !b.uid.startsWith("commit-") &&
+        !b.uid.startsWith("commute-"),
+    )
     .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),

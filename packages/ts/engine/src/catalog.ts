@@ -259,12 +259,13 @@ export const QUOTA_TUNING = {
   movementFloorMin: 20,
   movementCeilMin: 60,
   /**
-   * Brain-movement lens (min/cycle of focus-activity time — deep work,
-   * study, practice; obligated focus counts, a workday IS thinking).
-   * Sustained deliberate cognitive work tops out near ~4 h/day (Ericsson
-   * 1993 — docs/research/ericsson-1993-deliberate-practice.pdf); floor 30
-   * marks a day with essentially no deliberate thought — common and fine on
-   * rest days, worth a gentle word in a long pattern.
+   * Brain-movement lens — DELIBERATE PRACTICE minutes in Ericsson's sense
+   * (1993): effortful, targeted, self-directed cognitive training — practice
+   * hobbies, study/exam prep, chosen deep work. Commitments are excluded:
+   * the paper's ~4 h/day limit is about sustainable deliberate practice
+   * specifically (their subjects worked full days besides), never a cap on
+   * thinking. Floor 30 marks a day with no training reps at all — common
+   * and fine; the ceiling marks where practice quality measurably decays.
    */
   mindFloorMin: 30,
   mindCeilMin: 240,

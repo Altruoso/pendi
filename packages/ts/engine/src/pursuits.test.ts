@@ -698,6 +698,46 @@ describe("nature tag sets — combinable, across the system", () => {
     expect(plan.quota!.leisure!.plannedMin).toBeGreaterThanOrEqual(120);
   });
 
+  it("the mind lens counts deliberate practice, never the workday", () => {
+    // A full work Monday with no practice: mind reads 0 — the workday's
+    // thinking lives in obligations (Ericsson's limit is about deliberate
+    // practice, not a cap on thinking).
+    const plainDay = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      {},
+    );
+    expect(plainDay.balance!.mindMin).toBe(0);
+
+    // Add a piano practice hobby → exactly its minutes count.
+    const practicing: OnboardingProfile = {
+      ...profile,
+      goals: [
+        {
+          label: "piano drills",
+          category: "practice",
+          cadencePerWeek: 7,
+          durationMin: 45,
+          preferredWindow: "evening",
+          commuteMin: 0,
+        },
+      ],
+    };
+    const practiceDay = expandSchedule(
+      buildBaseSchedule(practicing),
+      practicing,
+      DATE,
+      undefined,
+      [],
+      {},
+    );
+    expect(practiceDay.balance!.mindMin).toBe(45);
+    expect(practiceDay.quota?.mind?.state).toBe("ok");
+  });
+
   it("a pro gamer's non-leisure gaming hobby becomes focus, not leisure", () => {
     const pro: OnboardingProfile = {
       ...profile,

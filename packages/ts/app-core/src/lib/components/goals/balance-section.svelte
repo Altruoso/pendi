@@ -888,9 +888,9 @@
 				ariaLabel="Deliberate thinking minutes per cycle against the deep-work band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Deep work, study, practice — the brain's reps. A workday counts (it is thinking); rest days
-				reading low is what rest days are for. Past ~4h of truly focused work, returns thin out —
-				give the evening something soft.
+				Deliberate practice only — study sessions, skill practice, deep work you chose. Your
+				workday's thinking lives in Obligations, not here. The ~4h ceiling is where practice
+				quality measurably decays (Ericsson) — never a cap on thinking.
 			</p>
 		</div>
 	{/if}
