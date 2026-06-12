@@ -454,6 +454,10 @@ export const DayBalance = z.object({
   leisureMin: z.number().int().min(0).optional(),
   /** Body movement minutes (movement-kind blocks — workouts, walks). */
   movementMin: z.number().int().min(0).optional(),
+  /** Mental-engagement minutes — focus-character blocks wherever they live
+   *  (a workday IS engagement). Purely descriptive: no band, no state —
+   *  the per-skill practice envelope lives in `practice` instead. */
+  focusMin: z.number().int().min(0).optional(),
   /** Deliberate-practice streams (Ericsson 1993): per-stream minutes for
    *  practice-shaped blocks the user chose (piano drills, CAT prep, deep
    *  work) — NEVER aggregated across streams, because the ~4 h/day practice

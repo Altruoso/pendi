@@ -370,6 +370,34 @@
 			src: actual != null ? 'measured' : null
 		};
 	});
+	// The donut's character arcs — shares of the same 24h that carry each
+	// lens, wherever they live (descriptive only; the practice ENVELOPES
+	// stay per-stream below). Movement speaks from the device when synced.
+	const donutLenses = $derived.by(() => {
+		if (!selected) return [];
+		const out: { label: string; minutes: number; color: string }[] = [];
+		const leis = viewQuota?.leisure?.plannedMin ?? selected.balance.leisureMin ?? 0;
+		out.push({
+			label: `Leisure — ${hoursish(leis)} across all budgets`,
+			minutes: leis,
+			color: 'var(--leisure)'
+		});
+		const mind = selected.balance.focusMin ?? 0;
+		out.push({
+			label: `Mind engaged — ${hoursish(mind)}, the workday included`,
+			minutes: mind,
+			color: 'var(--mind)'
+		});
+		const move =
+			(!isViewingFuture ? workedOutFor(selected.date) : null) ?? selected.balance.movementMin ?? 0;
+		out.push({
+			label: `Body moved — ${hoursish(move)}`,
+			minutes: move,
+			color: 'var(--kind-movement)'
+		});
+		return out;
+	});
+
 	// Deliberate practice, PER STREAM (Ericsson 1993): each practice the day
 	// holds gets its own 0.5–4h envelope — 3h piano + 2h drawing is two
 	// healthy streams, never a five-hour aggregate. They live in a quiet
@@ -666,13 +694,7 @@
 				<CycleDonut
 					segments={donutSegments}
 					ideal={idealSegments}
-					lens={viewQuota?.leisure
-						? {
-								label: `Leisure — ${hoursish(viewQuota.leisure.plannedMin)} across all budgets`,
-								minutes: viewQuota.leisure.plannedMin,
-								color: 'var(--leisure)'
-							}
-						: undefined}
+					lenses={donutLenses}
 					{centerTitle}
 					{centerSub}
 					ariaLabel="How this cycle's 24 hours are shaped: sleep, obligations, you-time, social, and upkeep — the dashed inner ring is the shape your targets describe"
@@ -778,9 +800,11 @@
 			</div>
 			<p class="mt-2 text-[10px] text-muted-foreground">
 				The ring shares each minute once (where the hours live); the bars let one minute feed
-				several needs at once (what the hours give back). Dashed inner ring = your targets; the thin <span
-					style="color: var(--leisure)">orchid arc</span
-				> = the share of the day with leisure in it, whichever budget it lives in.
+				several needs at once (what the hours give back). Dashed inner ring = your targets. The thin
+				arcs are character shares of the same day, whichever budget they live in:
+				<span style="color: var(--leisure)">leisure</span>,
+				<span style="color: var(--mind)">mind engaged</span>,
+				<span style="color: var(--kind-movement)">body moved</span>.
 			</p>
 			{#if reflection?.text}
 				<!-- The sparkle marks AI-written words; the plain line is the engine's. -->

@@ -37,9 +37,10 @@
 	--kind-meal: oklch(0.7 0.12 55);
 	--kind-connection: oklch(0.68 0.13 20);
 	--kind-personal: oklch(0.66 0.09 110);
-	/* The leisure LENS (cross-budget character, not a kind of time) — its own
-	   playful orchid, deliberately unlike every --kind-* hue. */
+	/* Cross-budget LENSES (character, not kinds of time) — hues deliberately
+	   unlike every --kind-*: orchid leisure, teal mind. */
 	--leisure: oklch(0.68 0.12 330);
+	--mind: oklch(0.68 0.1 195);
 
 	/* charts / sidebar tokens, defined once to satisfy @theme inline */
 	--chart-1: var(--primary);
@@ -268,6 +269,7 @@
 	--color-kind-connection: var(--kind-connection);
 	--color-kind-personal: var(--kind-personal);
 	--color-leisure: var(--leisure);
+	--color-mind: var(--mind);
 
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);

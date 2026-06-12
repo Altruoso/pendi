@@ -590,6 +590,11 @@ function computeBalance(
   const movementMin = blocks
     .filter((b) => b.kind === "movement" || b.activityType === "movement")
     .reduce((n, b) => n + durOf(b), 0);
+  // Mental engagement (descriptive share, not a judged envelope): every
+  // focus-character minute counts, the workday included.
+  const focusMin = blocks
+    .filter((b) => b.activityType === "focus")
+    .reduce((n, b) => n + durOf(b), 0);
   const practiceByStream = new Map<string, number>();
   for (const b of blocks) {
     if (b.activityType !== "focus") continue;
@@ -608,6 +613,7 @@ function computeBalance(
     connectionMin,
     leisureMin,
     movementMin,
+    focusMin,
     ...(practice.length ? { practice } : {}),
   };
 }
