@@ -74,6 +74,13 @@ export class ReflectionService {
           day.actuals?.socialMin != null ? h(day.actuals.socialMin) : null,
         youTimeLogged:
           day.actuals?.youTimeMin != null ? h(day.actuals.youTimeMin) : null,
+        // The leisure lens: restorative-character hours across all budgets.
+        leisure: day.quota?.leisure
+          ? {
+              h: h(day.quota.leisure.plannedMin),
+              state: day.quota.leisure.state,
+            }
+          : null,
       },
       targets: day.quota
         ? {
@@ -155,6 +162,11 @@ export class ReflectionService {
           'prescribe more, and thin social on their own say-so is fine; for an extrovert, ' +
           'solo you-time is the deliberate act — honor it when it appears, and a packed ' +
           'social day is their element, not an excess. Never name the trait back to them. ' +
+          'hours.leisure is the leisure LENS — restorative-character time across all ' +
+          'budgets (a leisure work-meetup counts). Leisure is a need and a luxury at once: ' +
+          'state none on a loaded day is circumstance (time poverty is real — never ' +
+          'moralize it); state high is only worth a word as a soft pattern, never a ' +
+          'verdict. ' +
           'sleepMeasured, when present, is what the ' +
           'device actually recorded — speak to it, not the planned figure. Sleep under ' +
           'target gets care, not blame. Plenty of you-time is never a problem. For past ' +

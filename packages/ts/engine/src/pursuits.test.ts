@@ -5,8 +5,10 @@ import type {
   PursuitLogEntry,
   Commitment,
 } from "@pendi/types";
+import { Pursuit as PursuitSchema } from "@pendi/types";
 import {
   applyProgressLog,
+  kindForNatures,
   buildBaseSchedule,
   classifyGameHeuristic,
   composeFinishPush,
@@ -53,7 +55,7 @@ const rdr2 = (over: Partial<Pursuit> = {}): Pursuit => ({
   id: "p1",
   title: "Red Dead Redemption 2",
   kind: "finish-game",
-  nature: "personal",
+  nature: ["personal", "leisure"],
   progress: { unit: "hours", current: 40, total: 50 },
   status: "active",
   log: [],
@@ -120,7 +122,7 @@ const show = (over: Partial<Pursuit> = {}): Pursuit => ({
   id: "s1",
   title: "Frieren",
   kind: "finish-show",
-  nature: "personal",
+  nature: ["personal", "leisure"],
   progress: { unit: "episodes", current: 20, total: 28, minPerUnit: 24 },
   status: "active",
   log: [],
@@ -548,7 +550,7 @@ describe("pursuit nature — quota-matched placement", () => {
       id: "cat",
       title: "CAT",
       kind: "milestone",
-      nature: "obligation",
+      nature: ["obligation"],
       progress: { unit: "sessions", current: 4 },
       targetDate: "2026-07-15",
     });
@@ -564,7 +566,7 @@ describe("pursuit nature — quota-matched placement", () => {
       id: "campaign",
       title: "The Sunday campaign",
       kind: "milestone",
-      nature: "social",
+      nature: ["social", "leisure"],
       progress: { unit: "sessions", current: 8, total: 10 },
     });
     const personal = rdr2({ id: "solo" }); // 40/50 h, d = 0.2 — closer to done
@@ -582,7 +584,7 @@ describe("pursuit nature — quota-matched placement", () => {
       id: "cat",
       title: "CAT",
       kind: "milestone",
-      nature: "obligation",
+      nature: ["obligation"],
       progress: { unit: "sessions", current: 4 },
       targetDate: "2026-07-15",
     });
@@ -612,12 +614,109 @@ describe("pursuit nature — quota-matched placement", () => {
       id: "gre",
       title: "GRE",
       kind: "milestone",
-      nature: "obligation",
+      nature: ["obligation"],
       progress: { unit: "sessions", current: 0 },
       targetDate: "2027-06-01", // ~a year out — no urgency yet
     });
     const plan = place([someday]);
     expect(plan.blocks.some((b) => b.uid === "pursuit-gre")).toBe(false);
+  });
+});
+
+describe("nature tag sets — combinable, across the system", () => {
+  it("legacy single-string nature still parses (→ one-tag array)", () => {
+    const parsed = PursuitSchema.parse({
+      ...rdr2(),
+      nature: "obligation",
+    });
+    expect(parsed.nature).toEqual(["obligation"]);
+  });
+
+  it("kindForNatures: obligation pins the budget even when social (funeral)", () => {
+    expect(kindForNatures(["social", "obligation"])).toBe("work");
+    expect(kindForNatures(["social", "leisure"])).toBe("connection");
+    expect(kindForNatures(["personal", "leisure"])).toBe("personal");
+    expect(kindForNatures(["leisure"], "personal")).toBe("personal");
+  });
+
+  it("a social+obligation commitment counts toward BOTH obligated and connection", () => {
+    const funeralProfile: OnboardingProfile = {
+      ...profile,
+      commitments: [
+        {
+          id: "c-service",
+          type: "other",
+          label: "Community service",
+          days: ["MO"],
+          start: "10:00",
+          end: "12:00",
+          commuteMin: 0,
+          natures: ["obligation", "social"],
+        },
+      ],
+    };
+    const plan = expandSchedule(
+      buildBaseSchedule(funeralProfile),
+      funeralProfile,
+      DATE,
+      undefined,
+      [],
+      {},
+    );
+    const svc = plan.blocks.find((b) => b.uid.startsWith("commit-community"));
+    expect(svc?.kind).toBe("work"); // owed time, under the ceiling
+    expect(svc?.natures).toContain("social");
+    // …and the balance lens counts it as connection too.
+    expect(plan.balance!.connectionMin ?? 0).toBeGreaterThanOrEqual(120);
+  });
+
+  it("the leisure lens sums leisure-character minutes across budgets", () => {
+    const meetupProfile: OnboardingProfile = {
+      ...profile,
+      commitments: [
+        {
+          ...workCommitment,
+          id: "c-meetup",
+          label: "Team meetup",
+          days: ["MO"],
+          start: "18:00",
+          end: "20:00",
+          natures: ["obligation", "social", "leisure"],
+        },
+      ],
+    };
+    const plan = expandSchedule(
+      buildBaseSchedule(meetupProfile),
+      meetupProfile,
+      DATE,
+      undefined,
+      [],
+      {},
+    );
+    expect(plan.quota?.leisure).toBeDefined();
+    // The 2h leisure work meetup counts into the lens.
+    expect(plan.quota!.leisure!.plannedMin).toBeGreaterThanOrEqual(120);
+  });
+
+  it("a pro gamer's non-leisure gaming hobby becomes focus, not leisure", () => {
+    const pro: OnboardingProfile = {
+      ...profile,
+      goals: [
+        {
+          label: "ranked grind",
+          category: "play",
+          cadencePerWeek: 5,
+          durationMin: 60,
+          preferredWindow: "evening",
+          commuteMin: 0,
+          natures: ["personal"], // explicitly NOT leisure — their job-shaped play
+        },
+      ],
+    };
+    const base = buildBaseSchedule(pro);
+    const block = base.find((b) => b.uid === "goal-ranked-grind");
+    expect(block?.activityType).toBe("focus");
+    expect(block?.natures).toEqual(["personal"]);
   });
 });
 

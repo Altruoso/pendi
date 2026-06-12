@@ -97,7 +97,9 @@ const CreatePursuitTool = z.object({
     'one-off',
     'eternal',
   ]),
-  nature: z.enum(['personal', 'social', 'obligation']).optional(),
+  nature: z
+    .array(z.enum(['personal', 'social', 'obligation', 'leisure']))
+    .optional(),
   unit: z
     .enum(['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'])
     .default('hours'),
@@ -386,10 +388,13 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
           ],
         },
         nature: {
-          type: 'string',
-          enum: ['personal', 'social', 'obligation'],
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['personal', 'social', 'obligation', 'leisure'],
+          },
           description:
-            "Which time budget it draws from. Exams/career/duty → 'obligation'; shared with people → 'social'; default 'personal'.",
+            "COMBINABLE nature tags: a funeral is ['social','obligation']; community service ['social','obligation']; a work meetup ['social','obligation','leisure']; anime with friends ['personal','social','leisure']; the CAT exam ['obligation']. 'leisure' marks restorative-play CHARACTER, the others pick the time budget (obligation wins, then social). NEVER assume an activity's character — leetcode is work for most and leisure for some; when ambiguous ASK the user (their profile/bio may settle it: a pro gamer's ranked grind is personal, NOT leisure).",
         },
         unit: {
           type: 'string',

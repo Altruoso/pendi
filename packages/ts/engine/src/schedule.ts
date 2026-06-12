@@ -20,6 +20,7 @@ import type {
   Pursuit,
   Weekday,
   Goal,
+  NatureTag,
   TimeWindow,
 } from "@pendi/types";
 import {
@@ -54,7 +55,13 @@ import {
   WEEKDAY_ORDER,
   type Interval,
 } from "./time.js";
-import { placePursuitBlock, quotaNotes, quotaReportFor } from "./pursuits.js";
+import {
+  kindForNatures,
+  natureDefaultsForCategory,
+  placePursuitBlock,
+  quotaNotes,
+  quotaReportFor,
+} from "./pursuits.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
 // here so existing `from "./schedule.js"` import sites keep working.
@@ -90,11 +97,22 @@ function goalBlock(
   days: Weekday[],
 ): RecurringBlock {
   const cfg = GOAL_CONFIG[goal.category];
+  // The user's nature tags are canonical (never auto-labelled); unset falls
+  // back to the category's mechanical default. Explicit tags can re-bucket
+  // a hobby (pro gamer: gaming personal, NOT leisure → focus) and re-kind
+  // it (chores tagged social+obligation stay obligated but count social).
+  const natures = goal.natures?.length
+    ? [...new Set(goal.natures)]
+    : natureDefaultsForCategory(goal.category);
   return {
     uid: `goal-${slug(goal.label)}`,
     title: cap(goal.label),
-    kind: cfg.kind,
-    activityType: cfg.activityType,
+    kind: kindForNatures(natures, cfg.kind),
+    activityType: natures.includes("leisure")
+      ? "leisure"
+      : cfg.activityType === "leisure"
+        ? "focus"
+        : cfg.activityType,
     rrule: rruleFor(days),
     startLocal: clock(startMin),
     durationMin: goal.durationMin,
@@ -103,6 +121,7 @@ function goalBlock(
     energyRequirement: cfg.energyReq,
     value: 0.6,
     recommendation: cfg.copy(goal.label),
+    natures,
   };
 }
 
@@ -264,20 +283,29 @@ export function buildBaseSchedule(
             [lunchMin + 45, ce],
           ]
         : [[cs, ce]];
+    // A commitment is obligated by definition, but its tags can add social
+    // and/or leisure (the team dinner, community service) — the balance lens
+    // counts those without moving the minutes out of the obligated budget.
+    const cNatures: NatureTag[] = c.natures?.length
+      ? [...new Set(["obligation" as const, ...c.natures])]
+      : ["obligation"];
     segs.forEach(([s, e], j) => {
       blocks.push({
         uid: segs.length > 1 ? `${baseUid}-${j}` : baseUid,
         title: cap(c.label),
         kind: "work",
-        activityType: "focus",
+        activityType: cNatures.includes("leisure") ? "leisure" : "focus",
         rrule: rruleFor(c.days),
         startLocal: clock(s),
         durationMin: Math.max(15, e - s),
-        energyRequirement: requirementFor("focus"),
+        energyRequirement: requirementFor(
+          cNatures.includes("leisure") ? "leisure" : "focus",
+        ),
         value: 0.7,
         recommendation: c.location
           ? `${cap(c.label)} — at ${c.location}.`
           : `${cap(c.label)}.`,
+        natures: cNatures,
       });
     });
     // Reserve the commute buffer around the commitment so nothing is scheduled
@@ -488,6 +516,7 @@ function toPlanBlock(
     energyRequirement: rb.energyRequirement,
     expectedEnergyDelta: defaultDelta(rb.activityType),
     value: rb.value,
+    ...(rb.natures?.length ? { natures: rb.natures } : {}),
   };
 }
 
@@ -540,9 +569,18 @@ function computeBalance(
   const personalMin = blocks
     .filter((b) => b.kind !== "work")
     .reduce((n, b) => n + durOf(b), 0);
-  // The social share (subset of personal) — the balance donut breaks it out.
+  // The social share: connection-kind blocks PLUS social-tagged blocks in
+  // other budgets — a funeral or community service is obligated time that
+  // still carries (and costs) connection.
   const connectionMin = blocks
-    .filter((b) => b.kind === "connection")
+    .filter((b) => b.kind === "connection" || b.natures?.includes("social"))
+    .reduce((n, b) => n + durOf(b), 0);
+  // The leisure lens: restorative-character minutes wherever they live —
+  // a leisure-tagged work meetup counts; a pro gamer's focus grind doesn't.
+  const leisureMin = blocks
+    .filter(
+      (b) => b.natures?.includes("leisure") || b.activityType === "leisure",
+    )
     .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),
@@ -550,6 +588,7 @@ function computeBalance(
     personalMin,
     freeMin: Math.max(0, waking - obligatedMin - personalMin),
     connectionMin,
+    leisureMin,
   };
 }
 

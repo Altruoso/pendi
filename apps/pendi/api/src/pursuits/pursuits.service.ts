@@ -23,6 +23,7 @@ import {
   goalDistanceOf,
   inCompletionCooldown,
   isComfortGame,
+  natureDefaultsForKind,
   pursuitPushUid,
   resolveSchedule,
   FINISH_PUSH_PRIORITY,
@@ -125,9 +126,10 @@ export class PursuitsService {
     return this.pursuits.createFor(userId, {
       title: req.title,
       kind: req.kind,
-      // Media-promoted pursuits are leisure by definition; anything else
-      // defaults personal unless told otherwise (exams arrive as obligation).
-      nature: req.nature ?? 'personal',
+      // The user's tags are canonical; unset falls back to the kind's
+      // mechanical preset (story media/practices read personal+leisure,
+      // milestones plain personal). Exams arrive tagged obligation.
+      nature: req.nature?.length ? req.nature : natureDefaultsForKind(req.kind),
       progress,
       mediaId: req.mediaId,
       imageUrl: req.imageUrl,
@@ -245,6 +247,9 @@ export class PursuitsService {
     return this.create(userId, {
       title: media.title,
       kind: kindOf(media),
+      // Watching/playing/reading tracked media is restorative play unless
+      // the user says otherwise (the pro gamer edits the card).
+      nature: ['personal', 'leisure'],
       progress: derivedProgress(media),
       mediaId: media.id,
       imageUrl: media.imageUrl,

@@ -56,6 +56,36 @@ export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM");
 export const Weekday = z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
 export type Weekday = z.infer<typeof Weekday>;
 
+/**
+ * The nature of a stretch of time, as a COMBINABLE tag set — a funeral is
+ * social + obligation; community service is social + obligation; a work
+ * meetup is social + obligation + leisure; anime with friends is personal +
+ * social + leisure. Three budget tags say WHOSE time it is (self-concordance,
+ * Sheldon & Elliot 1999; want-to/have-to, Milyavskaya et al. 2015); the
+ * leisure tag says what CHARACTER it has — restorative play vs effortful
+ * work (harmonious vs obsessive engagement, Vallerand 2003; leisure as both
+ * a need and a luxury, Giurge 2020; Sharif 2021's too-little/too-much arc).
+ * Labels are the USER's call (or the LLM asking, profile in hand) — never
+ * auto-assigned: leetcode is work for most and leisure for some.
+ */
+export const NatureTag = z.enum([
+  "personal", // for me (you-time budget when no stronger tag)
+  "social", // with people (social budget; counts toward connection either way)
+  "obligation", // owed — to self, career, family (obligated budget, under the ceiling)
+  "leisure", // restorative play, whatever budget it lives in
+]);
+export type NatureTag = z.infer<typeof NatureTag>;
+
+/** Accepts the legacy single string or an array; normalizes to a deduped,
+ *  non-empty tag set (empty → personal). */
+const NatureTags = z
+  .union([NatureTag, z.array(NatureTag)])
+  .transform((v): NatureTag[] => {
+    const arr = Array.isArray(v) ? [...new Set(v)] : [v];
+    return arr.length ? arr : ["personal"];
+  });
+
+
 // ── Accounts & auth (web is account-required) ─────────────────────────────────
 
 /** A public user account (never includes the password hash). */
@@ -143,6 +173,10 @@ export const Commitment = z.object({
   location: z.string().optional(),
   /** One-way travel time (min) reserved before & after as a commute buffer. */
   commuteMin: z.number().int().min(0).max(240).default(0),
+  /** Nature tags — a commitment is an obligation by definition, but it can
+   *  also be social and/or leisure (the weekly team dinner, community
+   *  service, a standing volunteer shift). Unset → ["obligation"]. */
+  natures: z.array(NatureTag).optional(),
 });
 export type Commitment = z.infer<typeof Commitment>;
 
@@ -185,6 +219,10 @@ export const Goal = z.object({
   preferredWindow: TimeWindow.default("anytime"),
   /** One-way travel time (min) reserved before & after (e.g. gym, studio). */
   commuteMin: z.number().int().min(0).max(240).default(0),
+  /** Nature tags — the user's reading of this practice (never assumed:
+   *  leetcode is work for most, leisure for some madlads). Unset → a
+   *  mechanical default from the category, shown in the form. */
+  natures: z.array(NatureTag).optional(),
 });
 export type Goal = z.infer<typeof Goal>;
 
@@ -353,6 +391,9 @@ export const PlanBlock = z.object({
   /** User feedback on how it went; drives adaptive re-prediction. */
   outcome: z.enum(["success", "fail"]).optional(),
   notes: z.string().optional(),
+  /** Nature tags carried from the seeding entity — the balance lens reads
+   *  these; `kind` stays the budget the minutes land in. */
+  natures: z.array(NatureTag).optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
 
@@ -405,8 +446,12 @@ export const DayBalance = z.object({
   personalMin: z.number().int().min(0),
   /** Waking time left unplanned. */
   freeMin: z.number().int().min(0),
-  /** Connection-kind blocks (subset of personal) — the social share. */
+  /** The social share: connection-kind blocks PLUS social-tagged blocks in
+   *  other budgets (a funeral, community service, the team dinner). */
   connectionMin: z.number().int().min(0).optional(),
+  /** Leisure-character minutes across ALL budgets (a leisure work meetup
+   *  counts) — the cross-cutting "is there any play in this day?" lens. */
+  leisureMin: z.number().int().min(0).optional(),
 });
 export type DayBalance = z.infer<typeof DayBalance>;
 
@@ -437,6 +482,16 @@ export const QuotaReport = z.object({
   /** The user's ceiling when set, the suggested one otherwise. `loaded`
    *  is false on the user's own free days (no obligations scheduled) —
    *  free days are defined by THEIR schedule, never by the calendar. */
+  /** The leisure LENS — character minutes across all budgets against a soft
+   *  research band. A lens, not a quota: no user target, never an alarm. */
+  leisure: z
+    .object({
+      plannedMin: z.number().int().min(0),
+      floorMin: z.number().int().min(0),
+      ceilMin: z.number().int().min(0),
+      state: z.enum(["none", "thin", "ok", "high"]),
+    })
+    .optional(),
   obligated: z
     .object({
       plannedMin: z.number().int().min(0),
@@ -762,6 +817,9 @@ export const RecurringBlock = z.object({
   energyRequirement: z.number().min(0).max(1).default(0.3),
   value: z.number().min(0).max(1).default(0.5),
   recommendation: z.string().default(""),
+  /** Nature tags carried from whatever seeded this block (commitment, goal,
+   *  pursuit) — the balance lens reads these, the kind stays the budget. */
+  natures: z.array(NatureTag).optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1025,21 +1083,6 @@ export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
 // milestone, do a one-off. Distinct from recurring profile Goals (practices —
 // settings "Hobbies") and from Amenities (open-ended setups). docs/GOALS.md.
 
-/**
- * Who the pursuit serves — which waking-time budget its sessions draw from.
- * Self-concordance (Sheldon & Elliot 1999) and want-to/have-to motivation
- * (Milyavskaya et al. 2015) say these are different animals: want-to goals
- * ride desire and meet fewer obstacles; have-to goals (the CAT exam — an
- * obligation to self, parents, career) need structure and protected slots,
- * and must never quietly eat the leisure that keeps a person whole.
- */
-export const PursuitNature = z.enum([
-  "personal", // for me — play, craft, rest (you-time budget)
-  "social", // with people — shared quests (social budget)
-  "obligation", // owed — exams, career, duty (obligated budget, under the ceiling)
-]);
-export type PursuitNature = z.infer<typeof PursuitNature>;
-
 export const PursuitKind = z.enum([
   "finish-game", // a narrative game with a terminal state (never an open-ended title)
   "finish-show", // anime / tv / movie completion
@@ -1103,8 +1146,8 @@ export const Pursuit = z.object({
   linkedGoalLabel: z.string().optional(),
   /** Recovery experiences a session affords (docs/GOALS.md). */
   affordances: z.array(RecoveryAffordance).optional(),
-  /** Which waking-time budget this draws from (see PursuitNature). */
-  nature: PursuitNature.default("personal"),
+  /** Combinable nature tags (see NatureTag) — whose time, what character. */
+  nature: NatureTags.default(["personal"]),
   /** Manual shelf position (drag to reorder) — lower first, unset sinks. */
   sortOrder: z.number().int().min(0).optional(),
   status: PursuitStatus.default("active"),
@@ -1126,7 +1169,7 @@ export const CreatePursuitRequest = z.object({
   targetDate: z.iso.date().optional(),
   linkedGoalLabel: z.string().optional(),
   affordances: z.array(RecoveryAffordance).optional(),
-  nature: PursuitNature.optional(),
+  nature: z.array(NatureTag).optional(),
 });
 export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
 

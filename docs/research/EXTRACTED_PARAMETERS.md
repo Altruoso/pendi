@@ -257,3 +257,12 @@ kernel), `PMC7785754-mental-recovery` (fatigue/recovery kernels),
 | Obligation sessions are `work`-kind focus blocks under the ceiling | never placed as leisure | Sonnentag & Fritz 2007 (psychological detachment — obligated work inside leisure time blocks the recovery experience) |
 | Quota-matched suggestion ordering | bucket deficit → gradient → target date | Sharif 2021 (you-time band) + QUOTA_TUNING social band — fill what runs under, never top up what's already at target |
 
+## The leisure lens & nature tags
+
+| Parameter | Value | Source |
+|---|---|---|
+| Nature tags are combinable (funeral = social+obligation; work meetup adds leisure) | `NatureTag[]` on pursuits/goals/commitments/blocks | Sheldon & Elliot 1999 + Milyavskaya 2015 (budget axes) · Vallerand 2003 (character axis: harmonious vs obsessive engagement in the same activity) |
+| Budget priority from tags | obligation → work; else social → connection; else personal | Sonnentag & Fritz 2007 (obligated work inside leisure time blocks detachment — so obligation pins the budget even when social) |
+| Leisure lens band | floor 60 min, ceiling 300 min per cycle; states none/thin/ok/high | Sharif 2021 (well-being rises to ~2 h discretionary, declines past ~5 h when passive); Vallerand 2003 (obsessive passion: rigid persistence crowds out life domains); Giurge 2020 (time poverty — a none/thin day under load is circumstance, copy never moralizes) |
+| Labels never auto-assigned | user/LLM-asks; mechanical defaults shown in forms | Vallerand 2003 (the SAME activity is harmonious for one person and obsessive for another — character is person-specific, not activity-specific; "leetcode is work for most, leisure for some") |
+

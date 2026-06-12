@@ -42,6 +42,17 @@
 	function toggleDay(d: Weekday) {
 		draft.days = draft.days.includes(d) ? draft.days.filter((x) => x !== d) : [...draft.days, d];
 	}
+	// Extra nature tags — a commitment is obligated by definition, but the
+	// weekly team dinner is also social+leisure, community service social.
+	// The tags color the balance lens; the minutes stay under the ceiling.
+	const EXTRA_NATURES: { v: 'social' | 'leisure'; l: string; d: string }[] = [
+		{ v: 'social', l: 'With people', d: 'counts toward connection too' },
+		{ v: 'leisure', l: 'Leisure', d: 'restorative, not a grind' }
+	];
+	function toggleNature(tag: 'social' | 'leisure') {
+		const cur = draft.natures ?? ['obligation'];
+		draft.natures = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
+	}
 	function save() {
 		const c: Commitment = { ...draft, location: draft.location?.trim() || undefined };
 		const list = $formData.commitments;
@@ -187,6 +198,32 @@
 						bind:value={draft.commuteMin}
 					/>
 				</div>
+			</div>
+
+			<div class="space-y-1">
+				<Label class="text-xs">
+					Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
+				</Label>
+				<div class="flex flex-wrap gap-1.5">
+					{#each EXTRA_NATURES as n (n.v)}
+						{@const on = (draft.natures ?? []).includes(n.v)}
+						<button
+							type="button"
+							title={n.d}
+							aria-pressed={on}
+							class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+								? 'border-primary/50 bg-primary/10 font-medium'
+								: 'text-muted-foreground hover:bg-muted'}"
+							onclick={() => toggleNature(n.v)}
+						>
+							{n.l}
+						</button>
+					{/each}
+				</div>
+				<p class="text-xs text-muted-foreground">
+					Obligated either way — but a team dinner or volunteer shift can feed your social and
+					leisure needs too, and the balance view will see it.
+				</p>
 			</div>
 
 			<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>

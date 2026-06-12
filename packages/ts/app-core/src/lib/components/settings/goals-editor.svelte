@@ -1,7 +1,14 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile, Goal, GoalCategory, TimeWindow, Weekday } from '@pendi/types';
-	import { unplacedGoals } from '@pendi/engine';
+	import type {
+		OnboardingProfile,
+		Goal,
+		GoalCategory,
+		NatureTag,
+		TimeWindow,
+		Weekday
+	} from '@pendi/types';
+	import { natureDefaultsForCategory, unplacedGoals } from '@pendi/engine';
 	import { filterGoalPresets, inferRegion, type GoalPreset } from '@pendi/presets';
 	import * as Select from '@pendi/ui/select';
 	import * as Tabs from '@pendi/ui/tabs';
@@ -56,6 +63,22 @@
 	);
 	const workoutPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('workout-')));
 	const hobbyPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('hobby-')));
+
+	// Nature tags — the user's reading of each practice; combinable (a board
+	// game night is social+leisure; volunteering social+obligation).
+	const NATURE_CHIPS: { v: NatureTag; l: string; d: string }[] = [
+		{ v: 'personal', l: 'For me', d: 'your own time' },
+		{ v: 'social', l: 'With people', d: 'counts as social time' },
+		{ v: 'obligation', l: 'An obligation', d: 'owed — under your ceiling' },
+		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
+	];
+	function toggleNature(g: Goal, tag: NatureTag) {
+		const eff = g.natures ?? natureDefaultsForCategory(g.category);
+		const next = eff.includes(tag) ? eff.filter((t) => t !== tag) : [...eff, tag];
+		$formData.goals = $formData.goals.map((x) =>
+			x.label === g.label ? { ...x, natures: next } : x
+		);
+	}
 
 	function addPreset(p: GoalPreset) {
 		pushGoal({
@@ -292,6 +315,33 @@
 										step="5"
 										bind:value={g.commuteMin}
 									/>
+								</div>
+							</div>
+							<div class="space-y-1">
+								<Label class="text-xs">
+									What kind of time
+									<span class="text-muted-foreground font-normal">
+										{g.natures?.length ? '· yours' : '· default — your call to change'}
+									</span>
+								</Label>
+								<!-- Never auto-labelled: leetcode is work for most, leisure for
+								     some. Unset shows the category's mechanical default. -->
+								<div class="flex flex-wrap gap-1.5">
+									{#each NATURE_CHIPS as n (n.v)}
+										{@const eff = g.natures ?? natureDefaultsForCategory(g.category)}
+										{@const on = eff.includes(n.v)}
+										<button
+											type="button"
+											title={n.d}
+											aria-pressed={on}
+											class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+												? 'border-primary/50 bg-primary/10 font-medium'
+												: 'text-muted-foreground hover:bg-muted'}"
+											onclick={() => toggleNature(g, n.v)}
+										>
+											{n.l}
+										</button>
+									{/each}
 								</div>
 							</div>
 							{#if g.cadencePerWeek < 7 || g.byDays?.length}

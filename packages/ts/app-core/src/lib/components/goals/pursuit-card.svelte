@@ -77,13 +77,13 @@
 	// "ongoing"; it just doesn't have an estimate yet.
 	// Nature tag: which time budget the sessions draw from (silent for
 	// personal — it's the default and the common case).
-	const natureTag = $derived(
-		pursuit.nature === 'obligation'
-			? ' · obligation'
-			: pursuit.nature === 'social'
-				? ' · with people'
-				: ''
-	);
+	const natureTag = $derived.by(() => {
+		const bits = [
+			pursuit.nature.includes('obligation') ? 'obligation' : null,
+			pursuit.nature.includes('social') ? 'with people' : null
+		].filter(Boolean);
+		return bits.length ? ` · ${bits.join(' · ')}` : '';
+	});
 	const openTag = $derived.by(() => {
 		if (pursuit.kind === 'eternal') return ' · eternal'; // no finish line, by design
 		if (pursuit.progress.total != null || !pursuit.mediaId) return '';

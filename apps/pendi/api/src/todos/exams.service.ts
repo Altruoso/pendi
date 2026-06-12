@@ -105,7 +105,7 @@ export class ExamsService {
       (await this.pursuits.create(userId, {
         title,
         kind: 'milestone',
-        nature: 'obligation',
+        nature: ['obligation'],
         progress: {
           unit: 'sessions',
           current: 0,

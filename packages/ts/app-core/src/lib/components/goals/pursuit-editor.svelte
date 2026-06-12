@@ -3,10 +3,12 @@
 	import {
 		CreatePursuitRequest,
 		type Goal,
+		type NatureTag,
 		type Pursuit,
 		type PursuitKind,
 		type PursuitUnit
 	} from '@pendi/types';
+	import { natureDefaultsForKind } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -35,11 +37,18 @@
 		onSaved: (p: Pursuit) => void;
 	} = $props();
 
-	const NATURES: { v: NonNullable<CreatePursuitRequest['nature']>; l: string; d: string }[] = [
-		{ v: 'personal', l: 'For me', d: 'play, craft, rest — your own time' },
-		{ v: 'social', l: 'With people', d: 'a shared quest — counts as social time' },
-		{ v: 'obligation', l: 'An obligation', d: 'exam, career, duty — counted under your ceiling' }
+	// Combinable nature tags — a funeral is social+obligation; a work meetup
+	// adds leisure on top. The user's labels, never assumed.
+	const NATURES: { v: NatureTag; l: string; d: string }[] = [
+		{ v: 'personal', l: 'For me', d: 'your own time' },
+		{ v: 'social', l: 'With people', d: 'counts as social time' },
+		{ v: 'obligation', l: 'An obligation', d: 'owed — under your ceiling' },
+		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
+	function toggleNature(tag: NatureTag) {
+		const cur = $formData.nature ?? [];
+		$formData.nature = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
+	}
 
 	const KINDS: { v: PursuitKind; l: string }[] = [
 		{ v: 'finish-game', l: 'Finish a game' },
@@ -58,10 +67,11 @@
 		{ v: 'sessions', l: 'Sessions' }
 	];
 
+	const kindSeed = (): PursuitKind => pursuit?.kind ?? prefill?.kind ?? 'finish-game';
 	const seed = (): CreatePursuitRequest => ({
 		title: pursuit?.title ?? prefill?.title ?? '',
-		kind: pursuit?.kind ?? prefill?.kind ?? 'finish-game',
-		nature: pursuit?.nature ?? prefill?.nature ?? 'personal',
+		kind: kindSeed(),
+		nature: pursuit?.nature ?? prefill?.nature ?? natureDefaultsForKind(kindSeed()),
 		progress: pursuit?.progress ??
 			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
@@ -184,37 +194,35 @@
 			<Form.Field {form} name="nature">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Whose time is it?</Form.Label>
-						<Select.Root
-							type="single"
-							bind:value={
-								() => $formData.nature ?? 'personal',
-								(v) => ($formData.nature = (v || 'personal') as CreatePursuitRequest['nature'])
-							}
-							name={props.name}
-						>
-							<Select.Trigger {...props} class="w-full">
-								{NATURES.find((n) => n.v === ($formData.nature ?? 'personal'))?.l}
-							</Select.Trigger>
-							<Select.Content>
-								{#each NATURES as n (n.v)}
-									<Select.Item value={n.v} label={n.l}>
-										<span class="flex flex-col">
-											<span>{n.l}</span>
-											<span class="text-xs text-muted-foreground">{n.d}</span>
-										</span>
-									</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
+						<Form.Label>What kind of time is it?</Form.Label>
+						<div class="flex flex-wrap gap-1.5" {...props}>
+							{#each NATURES as n (n.v)}
+								{@const on = ($formData.nature ?? []).includes(n.v)}
+								<button
+									type="button"
+									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+										? 'border-primary/50 bg-primary/10 font-medium'
+										: 'text-muted-foreground hover:bg-muted'}"
+									aria-pressed={on}
+									title={n.d}
+									onclick={() => toggleNature(n.v)}
+								>
+									{n.l}
+								</button>
+							{/each}
+						</div>
 					{/snippet}
 				</Form.Control>
-				{#if $formData.nature === 'obligation'}
-					<Form.Description>
-						Owed to yourself, your career, or your people — sessions count toward your obligations
-						ceiling, never out of your own time.
-					</Form.Description>
-				{/if}
+				<Form.Description>
+					{#if ($formData.nature ?? []).includes('obligation')}
+						Owed — to yourself, your career, your people. Sessions count under your obligations
+						ceiling{($formData.nature ?? []).includes('social') ? ', and as connection too' : ''},
+						never out of your own time.
+					{:else}
+						Tags combine — a watch party is "for me + with people + leisure". Your call entirely:
+						leetcode is work for most and leisure for some.
+					{/if}
+				</Form.Description>
 				<Form.FieldErrors />
 			</Form.Field>
 

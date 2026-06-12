@@ -17,12 +17,14 @@ import type {
   DayBalance,
   GameDisposition,
   GoalCategory,
+  NatureTag,
   OnboardingProfile,
   PlanBlock,
   Pursuit,
   PursuitLogEntry,
   QuotaReport,
   RecurringBlock,
+  TimeKind,
   Weekday,
 } from "@pendi/types";
 import {
@@ -67,13 +69,59 @@ export const pursuitPushUid = (id: string): string =>
 export const pursuitStudyUid = (id: string): string =>
   `pursuit-study-${sanitize(id)}`;
 
+/**
+ * Budget priority for a nature-tag set: obligation pins the minutes under
+ * the ceiling (a funeral or community service is owed time even though it's
+ * social); otherwise social → connection; otherwise personal. The non-budget
+ * `leisure` tag never moves minutes — it only colors them.
+ */
+export function kindForNatures(
+  natures: readonly NatureTag[],
+  fallback: TimeKind = "personal",
+): TimeKind {
+  if (natures.includes("obligation")) return "work";
+  if (natures.includes("social")) return "connection";
+  if (natures.includes("personal")) return "personal";
+  return fallback;
+}
+
+/** Mechanical nature defaults by goal category — shown in the form, never
+ *  silently authoritative: the user's own tags always win (leetcode is work
+ *  for most and leisure for some). */
+export function natureDefaultsForCategory(
+  category: GoalCategory,
+): NatureTag[] {
+  switch (category) {
+    case "social":
+      return ["social", "leisure"];
+    case "play":
+    case "read":
+    case "relax":
+      return ["personal", "leisure"];
+    case "chores":
+      return ["obligation"];
+    default:
+      return ["personal"];
+  }
+}
+
+/** Mechanical nature defaults by pursuit kind — the form preset; the user
+ *  (or the LLM, asking) overrides freely. */
+export function natureDefaultsForKind(kind: Pursuit["kind"]): NatureTag[] {
+  return kind === "milestone" || kind === "one-off"
+    ? ["personal"]
+    : ["personal", "leisure"]; // finish-game/show/book + eternal practice
+}
+
+const hasTag = (p: Pursuit, t: NatureTag): boolean => p.nature.includes(t);
+
 /** Which per-cycle waking budget a pursuit's sessions draw from. */
 export function pursuitQuotaBucketOf(
   p: Pursuit,
 ): "youTime" | "social" | "obligated" {
-  return p.nature === "obligation"
+  return hasTag(p, "obligation")
     ? "obligated"
-    : p.nature === "social"
+    : hasTag(p, "social")
       ? "social"
       : "youTime";
 }
@@ -400,6 +448,19 @@ export function quotaReportFor(
             ? "high"
             : "ok",
     },
+    leisure: {
+      plannedMin: balance.leisureMin ?? 0,
+      floorMin: QUOTA_TUNING.leisureFloorMin,
+      ceilMin: QUOTA_TUNING.leisureCeilMin,
+      state:
+        (balance.leisureMin ?? 0) === 0
+          ? "none"
+          : (balance.leisureMin ?? 0) < QUOTA_TUNING.leisureFloorMin
+            ? "thin"
+            : (balance.leisureMin ?? 0) > QUOTA_TUNING.leisureCeilMin
+              ? "high"
+              : "ok",
+    },
     obligated: {
       plannedMin: balance.obligatedMin,
       maxMin: max,
@@ -527,7 +588,7 @@ export function placePursuitBlock(
   const obligationCandidates = eligible
     .filter(
       (p) =>
-        p.nature === "obligation" &&
+        hasTag(p, "obligation") &&
         p.targetDate != null &&
         daysBetweenISO(date, p.targetDate) >= 0 &&
         daysBetweenISO(date, p.targetDate) <= 90 &&
@@ -539,7 +600,7 @@ export function placePursuitBlock(
     );
 
   const leisureCandidates = eligible
-    .filter((p) => p.nature !== "obligation")
+    .filter((p) => !hasTag(p, "obligation"))
     .map((p) => ({ p, d: goalDistanceOf(p) }))
     .filter(
       (c): c is { p: Pursuit; d: number } =>
@@ -569,7 +630,7 @@ export function placePursuitBlock(
         : null;
   if (!chosen) return null;
   const { p, d } = chosen;
-  const obligation = p.nature === "obligation";
+  const obligation = hasTag(p, "obligation");
 
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
@@ -619,9 +680,13 @@ export function placePursuitBlock(
   // The session's shape follows the pursuit's nature — its minutes land in
   // the budget they belong to (work for obligations, connection for social),
   // so the balance donut and the ceiling read true.
+  const social = hasTag(p, "social");
+  const leisurely = p.nature.includes("leisure");
   const recommendation = obligation
-    ? `Steady prep for ${p.title}${p.targetDate ? ` — ${p.targetDate} is on the calendar` : ""}. Spaced sessions beat cramming, and this one fits inside your ceiling.`
-    : p.nature === "social"
+    ? social
+      ? `${p.title} — owed and shared at once${p.targetDate ? `; ${p.targetDate} is on the calendar` : ""}. Showing up is the whole assignment.`
+      : `Steady prep for ${p.title}${p.targetDate ? ` — ${p.targetDate} is on the calendar` : ""}. Spaced sessions beat cramming, and this one fits inside your ceiling.`
+    : social
       ? `You're ~${pct}% through ${p.title} — good company makes it count twice. Only if it sounds fun.`
       : `You're ~${pct}% through ${p.title} — a relaxed session here and ${closing}. Only if it sounds fun.`;
   return {
@@ -631,23 +696,22 @@ export function placePursuitBlock(
     title: p.title,
     start: isoAt(date, slot[0]),
     end: isoAt(date, slot[0] + dur),
-    kind: obligation
-      ? "work"
-      : p.nature === "social"
-        ? "connection"
-        : "personal",
+    kind: kindForNatures(p.nature),
     energy: bandFor(energyAt(curve, slot[0] % 1440)),
     recommendation,
-    activityType: obligation ? "focus" : "leisure",
+    activityType: leisurely ? "leisure" : obligation ? "focus" : "leisure",
     category: obligation
       ? "practice"
-      : p.nature === "social"
+      : social
         ? "social"
         : CATEGORY_FOR_KIND[p.kind],
     interest: p.title,
-    energyRequirement: obligation ? 0.6 : 0.25,
-    expectedEnergyDelta: defaultDelta(obligation ? "focus" : "leisure"),
+    energyRequirement: obligation && !leisurely ? 0.6 : 0.25,
+    expectedEnergyDelta: defaultDelta(
+      leisurely ? "leisure" : obligation ? "focus" : "leisure",
+    ),
     value: obligation ? 0.7 : 0.6,
+    natures: p.nature,
   };
 }
 
@@ -781,18 +845,26 @@ export function composeFinishPush(
           ? pursuitPushUid(pursuit.id)
           : `${pursuitPushUid(pursuit.id)}-${i + 1}`,
       title: `Finish: ${pursuit.title}`,
-      // The push inherits the pursuit's budget: an obligation's final stretch
-      // is obligated focus time, never disguised leisure.
-      kind: pursuit.nature === "obligation" ? "work" : "personal",
-      activityType: pursuit.nature === "obligation" ? "focus" : "leisure",
+      // The push inherits the pursuit's budget and character: an obligation's
+      // final stretch is obligated focus time, never disguised leisure.
+      kind: kindForNatures(pursuit.nature),
+      activityType: pursuit.nature.includes("leisure")
+        ? "leisure"
+        : hasTag(pursuit, "obligation")
+          ? "focus"
+          : "leisure",
       rrule: rruleFor(days.length === weekdays.length ? [] : days),
       startLocal: clock(startMin),
       durationMin: perDayMin,
       goal: pursuit.title,
       category,
-      energyRequirement: pursuit.nature === "obligation" ? 0.6 : 0.35,
+      energyRequirement:
+        hasTag(pursuit, "obligation") && !pursuit.nature.includes("leisure")
+          ? 0.6
+          : 0.35,
       value: 0.65,
       recommendation: `This slot is spoken for — it's how the ending of ${pursuit.title} happens. Everything else comes back after ${range.to}.`,
+      natures: pursuit.nature,
     }),
   );
 

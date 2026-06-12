@@ -37,32 +37,56 @@ Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone
             log: PursuitLogEntry[], createdAt, completedAt? }
 ```
 
-Every pursuit has a **nature** — whose time its sessions draw from
-(`personal` | `social` | `obligation`), grounded in the self-concordance
-model (Sheldon & Elliot 1999: goals pursued for autonomous vs controlled
-reasons behave differently) and want-to/have-to motivation (Milyavskaya,
-Inzlicht, Hope & Koestner 2015: want-to goals meet fewer temptations and
-obstacles and are likelier to be attained; have-to goals need structure):
+Every pursuit, hobby, and commitment carries **nature tags** — a
+combinable set, never a single box: a funeral is `social + obligation`;
+community service is `social + obligation`; a work meetup is `social +
+obligation + leisure`; anime with friends is `personal + social +
+leisure`; the CAT exam is `obligation`. Three budget tags say *whose time
+it is* (self-concordance, Sheldon & Elliot 1999; want-to/have-to
+motivation, Milyavskaya et al. 2015: want-to goals meet fewer temptations
+and obstacles and are likelier to be attained; have-to goals need
+scheduled structure). The fourth — `leisure` — is the time's *character*:
+restorative play rather than effortful work, wherever it lives
+(harmonious vs obsessive engagement, Vallerand 2003).
 
-- **personal** (default) — want-to leisure; sessions are you-time, placed
-  in relaxed evening slots, riding the goal gradient.
-- **social** — a shared quest; sessions are connection time (kind
-  `connection`), and when the social budget runs under target a social
-  pursuit *outranks* a personal one for the day's suggested slot.
-- **obligation** — owed to self, parents, or career: the CAT exam, a
-  certification, a thesis. Have-to goals are deadline-driven, not
-  gradient-driven: a target date within ~90 days earns a steady *daytime
-  focus* session (kind `work`) that counts toward the obligations ceiling
-  and never displaces leisure — have-to work dressed as "you time"
-  undermines the psychological detachment that makes leisure restorative
-  (Sonnentag & Fritz 2007). Days already carrying the pursuit's standing
-  practice block (`pursuit-study-<id>`) are left alone.
+**Labels are the user's call, never auto-assigned** — leetcode is work
+for most and genuine leisure for some. Forms show a mechanical default
+(category/kind-derived) the user can flip; the LLM asks one short
+question when ambiguous, unless the profile/bio settles it (a pro
+gamer's ranked grind is `personal`, *not* leisure).
+
+Budget resolution from a tag set, in priority order:
+
+1. `obligation` present → kind `work`: the minutes are owed and live
+   under the obligations ceiling, even when the time is social (the
+   funeral) — have-to work dressed as "you time" undermines the
+   detachment that makes leisure restorative (Sonnentag & Fritz 2007).
+2. else `social` → kind `connection` (the social budget);
+3. else → `personal` (you-time).
+
+The `leisure` tag never moves minutes; it colors them. The balance layer
+reads tags cross-cuttingly: `connectionMin` counts connection-kind blocks
+PLUS social-tagged blocks in other budgets (the funeral still carries
+connection), and `leisureMin` sums leisure-character minutes everywhere.
+
+**The leisure lens** (`QuotaReport.leisure`, band 1–5 h/cycle): a lens,
+never a quota. Leisure is simultaneously a *need* (recovery — Sonnentag
+2007; well-being rises with discretionary time to ~2 h — Sharif 2021), a
+*luxury* not every day can afford (time poverty — Giurge, Whillans &
+West 2020: thin leisure on a loaded day is circumstance, never a
+failing), and in persistent excess a quiet thief of health, wealth, and
+responsibility (Sharif 2021's decline past ~5 h when spent passively;
+obsessive vs harmonious passion — Vallerand 2003). States none / thin /
+ok / high; copy stays kind at both ends and only ever names excess as a
+multi-day pattern, not a verdict.
 
 The day's one suggested session is **quota-matched**: among eligible
 pursuits, the one whose budget runs furthest under its target leads, the
 gradient breaks ties, and a deadline inside the horizon outranks leisure.
-Generic hobby blocks (the standing schedule) remain the fallback when no
-pursuit fits.
+Obligation-tagged pursuits are deadline-driven (target date ≤ ~90 days →
+a daytime focus session inside the ceiling; days already carrying the
+standing `pursuit-study-<id>` block are left alone). Generic hobby blocks
+(the standing schedule) remain the fallback when no pursuit fits.
 
 **Exams are pursuits, never hobbies.** The exam meta-flow (sitting-time
 pinned practice, confirm-your-slot reminders) lives on the Goals tab: it

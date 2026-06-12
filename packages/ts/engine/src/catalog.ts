@@ -238,6 +238,19 @@ export const QUOTA_TUNING = {
   /** Sleep shortfall slack before a note appears (soft target, never alarm). */
   sleepWarnSlackMin: 30,
   /**
+   * The LEISURE LENS band (min/cycle of leisure-CHARACTER time across all
+   * budgets — a leisure-tagged work meetup counts). A lens, never a quota:
+   * leisure is both a need (recovery — Sonnentag 2007; well-being rises to
+   * ~2 h discretionary — Sharif 2021) and a luxury that not every day can
+   * afford (time poverty — Giurge 2020: thin leisure on a loaded day is
+   * circumstance, not failing), and in excess it crowds out health, wealth,
+   * and responsibility (Sharif 2021's decline past ~5 h when passive;
+   * obsessive vs harmonious engagement — Vallerand 2003). States: none /
+   * thin (< floor) / ok / high (> ceiling) — copy stays kind at both ends.
+   */
+  leisureFloorMin: 60,
+  leisureCeilMin: 300,
+  /**
    * Minutes a cycle spends on its own upkeep — the engine's standing anchors
    * (three meals ≈ 2h, gentle start 30m, wind-down 45m ≈ 3h). Feeds the
    * SUGGESTED obligations ceiling: waking span − you-time target − this.

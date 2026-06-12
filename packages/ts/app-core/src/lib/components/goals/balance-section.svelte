@@ -319,8 +319,34 @@
 			src: source(profile.quotas?.obligatedMaxMin != null)
 		};
 	});
+	// The leisure LENS — restorative-character minutes across all budgets
+	// (a leisure work meetup counts). A lens, never a quota: leisure is a
+	// need and a luxury at once, so a thin reading on a loaded day stays
+	// gentle, and a high one is an observation, not a verdict.
+	const leisureLine = $derived.by((): Line | null => {
+		const q = viewQuota?.leisure;
+		if (!q) return null;
+		return {
+			label: 'Leisure',
+			color: 'var(--kind-meal)',
+			amount: `${hoursish(q.plannedMin)} across the day`,
+			note:
+				q.state === 'none'
+					? viewQuota?.obligated?.loaded
+						? 'none in the plan — heavy days happen; even twenty minutes counts'
+						: 'none in the plan — worth a small something'
+					: q.state === 'thin'
+						? 'a thin slice — guard it'
+						: q.state === 'high'
+							? 'a generous share — lovely if it leaves room for the rest'
+							: 'a healthy thread of play',
+			src: null
+		};
+	});
 	const viewLines = $derived(
-		[sleepLine, youTimeLine, socialLine, obligatedLine].filter((l): l is Line => l != null)
+		[sleepLine, youTimeLine, socialLine, leisureLine, obligatedLine].filter(
+			(l): l is Line => l != null
+		)
 	);
 
 	// ── Logging what actually happened (the personality-matched invite) ──────
