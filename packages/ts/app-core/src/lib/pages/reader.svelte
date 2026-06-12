@@ -2,16 +2,7 @@
 	import { onMount } from 'svelte';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import type {
-		FeedItem,
-		FeedRecommendation,
-		MediaDetail,
-		MediaKind,
-		MediaRelease,
-		MediaSearchResult,
-		TrackedMedia
-	} from '@pendi/types';
-	import * as Tabs from '@pendi/ui/tabs';
+	import type { FeedItem, FeedRecommendation } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
@@ -24,11 +15,8 @@
 	import {
 		Plus,
 		Rss,
-		X,
 		ExternalLink,
 		CheckCheck,
-		Search,
-		CalendarClock,
 		Sparkles,
 		ChevronRight,
 		Folder,
@@ -40,15 +28,13 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { reader } from '$lib/reader-store.svelte.js';
-	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { applyBionic, bionicText } from '$lib/bionic.js';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
-
-	// Tabs sync with ?tab=… so reloads and deep links land on the right pane.
-	const tab = useSyncedTab(['articles', 'watchlist'] as const, 'articles');
 
 	// ── Articles state ─────────────────────────────────────────────────────────
 	// Subscriptions/folders/read marks live in the local reader store; the API
@@ -74,143 +60,6 @@
 		name: '',
 		editingId: null
 	});
-
-	// ── Watchlist state ────────────────────────────────────────────────────────
-	let tracked = $state<TrackedMedia[]>([]);
-	let releases = $state<MediaRelease[]>([]);
-	/** Already-released drops from the last 30 days (filtered against watched). */
-	let pastReleases = $state<MediaRelease[]>([]);
-	let mediaQuery = $state('');
-	let mediaKind = $state<MediaKind>('anime');
-	let mediaResults = $state<MediaSearchResult[]>([]);
-	let mediaSearching = $state(false);
-	/** Which providers answered the LAST search — [] means none configured. */
-	let mediaProviders = $state<string[] | null>(null);
-	let searchSeq = 0;
-	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-
-	// ── Detail dialog (episodes, description, completion) ─────────────────────
-	let detail = $state<{ tracked: TrackedMedia; rich: MediaDetail | null; loading: boolean } | null>(
-		null
-	);
-	let progressBusy = $state(false);
-	let completedOpen = $state(false);
-
-	const tracking = $derived(tracked.filter((t) => !t.completedAt));
-	const completed = $derived(tracked.filter((t) => t.completedAt));
-
-	function openDetail(t: TrackedMedia) {
-		detail = { tracked: t, rich: null, loading: true };
-		void api
-			.getMediaDetail(t.provider, t.externalId, t.kind)
-			.then((rich) => {
-				if (detail?.tracked.id === t.id) detail = { ...detail, rich, loading: false };
-			})
-			.catch(() => {
-				if (detail?.tracked.id === t.id) detail = { ...detail, loading: false };
-			});
-	}
-
-	function openDetailForRelease(rel: MediaRelease) {
-		const t = tracked.find(
-			(x) => x.provider === rel.provider && x.externalId === rel.externalId
-		);
-		if (t) openDetail(t);
-	}
-
-	/** "Ep 10" / "Ch 112" → 10 / 112; null for unnumbered labels (movies…). */
-	const epNumOf = (label: string): number | null => {
-		const m = /(?:ep|episode|ch|chapter)\.?\s*#?(\d+)/i.exec(label);
-		return m ? Number(m[1]) : null;
-	};
-
-	/**
-	 * Per-series catch-up: every aired-but-unwatched episode. "Aired" is
-	 * inferred from the next upcoming release (next − 1), else the highest
-	 * past release we synced, else the full count (finished shows).
-	 */
-	const backlogSeries = $derived.by(() => {
-		const numsFor = (list: MediaRelease[], t: TrackedMedia) =>
-			list
-				.filter((r) => r.provider === t.provider && r.externalId === t.externalId)
-				.map((r) => epNumOf(r.label))
-				.filter((n): n is number => n !== null);
-		const out: { t: TrackedMedia; aired: number; unwatched: number[] }[] = [];
-		for (const t of tracked) {
-			if (t.completedAt) continue;
-			const epCount = t.meta?.episodes ?? null;
-			const future = numsFor(releases, t);
-			const past = numsFor(pastReleases, t);
-			let aired: number;
-			if (future.length) aired = Math.min(...future) - 1;
-			else if (past.length) aired = Math.max(...past);
-			else if (epCount) aired = epCount; // no schedule info → assume it's all out
-			else aired = 0; // ongoing, unknown count, nothing synced yet
-			if (epCount) aired = Math.min(aired, epCount);
-			const watched = new Set(t.watchedEpisodes);
-			const unwatched: number[] = [];
-			for (let n = 1; n <= aired; n++) if (!watched.has(n)) unwatched.push(n);
-			if (unwatched.length) out.push({ t, aired, unwatched });
-		}
-		return out.sort((a, b) => a.t.title.localeCompare(b.t.title));
-	});
-
-	/** Patch a tracked row and reflect it everywhere (list + open dialog). */
-	async function patchTracked(
-		id: string,
-		input: { watchedEpisodes?: number[]; completed?: boolean }
-	) {
-		const updated = await api.updateTrackedMedia(id, input);
-		tracked = tracked.map((t) => (t.id === id ? updated : t));
-		if (detail?.tracked.id === id) detail = { ...detail, tracked: updated };
-		if (updated.completedAt) completedOpen = true;
-		return updated;
-	}
-
-	/** One-tap "watched it" for a single episode chip in the backlog. */
-	async function markEpisodeWatched(t: TrackedMedia, n: number) {
-		try {
-			await patchTracked(t.id, { watchedEpisodes: [...t.watchedEpisodes, n] });
-		} catch {
-			toast.error("Couldn't mark that watched.");
-		}
-	}
-
-	async function patchProgress(input: { watchedEpisodes?: number[]; completed?: boolean }) {
-		if (!detail || progressBusy) return;
-		progressBusy = true;
-		try {
-			await patchTracked(detail.tracked.id, input);
-		} catch {
-			toast.error("Couldn't save your progress.");
-		} finally {
-			progressBusy = false;
-		}
-	}
-
-	function toggleEpisode(n: number) {
-		if (!detail) return;
-		const cur = new Set(detail.tracked.watchedEpisodes);
-		if (cur.has(n)) cur.delete(n);
-		else cur.add(n);
-		void patchProgress({ watchedEpisodes: [...cur] });
-	}
-
-	const episodeCount = (t: TrackedMedia, rich: MediaDetail | null): number =>
-		rich?.episodes ?? t.meta?.episodes ?? 0;
-	const unitOf = (kind: MediaKind): string =>
-		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book'
-			? 'Ch'
-			: 'Ep';
-
-	const KINDS: { v: MediaKind; l: string }[] = [
-		{ v: 'anime', l: 'Anime' },
-		{ v: 'manga', l: 'Manga' },
-		{ v: 'tv', l: 'TV show' },
-		{ v: 'movie', l: 'Movie' },
-		{ v: 'game', l: 'Game' },
-		{ v: 'book', l: 'Book' }
-	];
 
 	// ── Derived reader views ───────────────────────────────────────────────────
 
@@ -300,23 +149,6 @@
 
 	async function loadRecommendations() {
 		recommendations = await api.getFeedRecommendations().catch(() => []);
-	}
-
-	async function loadWatchlist() {
-		try {
-			// "Coming up" is strictly future; anything already aired belongs to
-			// the backlog (last 30 days, minus what's been watched).
-			const now = new Date();
-			const horizon = new Date(now.getTime() + 15 * 86400000);
-			const lookback = new Date(now.getTime() - 30 * 86400000);
-			[tracked, releases, pastReleases] = await Promise.all([
-				api.getTrackedMedia(),
-				api.getReleases(now.toISOString(), horizon.toISOString()),
-				api.getReleases(lookback.toISOString(), now.toISOString())
-			]);
-		} catch {
-			/* watchlist is non-critical */
-		}
 	}
 
 	// ── Subscriptions / folders ────────────────────────────────────────────────
@@ -525,66 +357,6 @@
 		sidebarOpen = false;
 	}
 
-	// ── Watchlist (server-side tracked media, unchanged) ───────────────────────
-
-	function onMediaQuery() {
-		clearTimeout(debounceTimer);
-		const q = mediaQuery.trim();
-		if (q.length < 2) {
-			mediaResults = [];
-			mediaProviders = null;
-			return;
-		}
-		debounceTimer = setTimeout(async () => {
-			const mine = ++searchSeq;
-			mediaSearching = true;
-			try {
-				const { results, providers } = await api.searchMedia(q, mediaKind);
-				if (mine === searchSeq) {
-					mediaResults = results;
-					mediaProviders = providers;
-				}
-			} catch {
-				if (mine === searchSeq) {
-					mediaResults = [];
-					mediaProviders = null;
-					toast.error("Search hiccuped — try again in a moment.");
-				}
-			} finally {
-				if (mine === searchSeq) mediaSearching = false;
-			}
-		}, 350);
-	}
-
-	async function track(r: MediaSearchResult) {
-		try {
-			await api.trackMedia({
-				kind: r.kind,
-				provider: r.provider,
-				externalId: r.externalId,
-				title: r.title,
-				imageUrl: r.imageUrl,
-				url: r.url,
-				meta: r.meta
-			});
-			mediaQuery = '';
-			mediaResults = [];
-			toast.success(`Tracking "${r.title}" — releases will land on your timeline.`);
-			await loadWatchlist();
-		} catch {
-			toast.error("Couldn't track that.");
-		}
-	}
-
-	async function untrack(t: TrackedMedia) {
-		try {
-			await api.untrackMedia(t.id);
-			await loadWatchlist();
-		} catch {
-			toast.error("Couldn't remove that.");
-		}
-	}
-
 	// ── Helpers ────────────────────────────────────────────────────────────────
 
 	const stripHtml = (html: string): string => {
@@ -621,25 +393,15 @@
 		if (same(d, yesterday)) return 'Yesterday';
 		return d.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	};
-	const releaseDay = (iso: string): string => {
-		// Compare LOCAL calendar days — slicing the ISO string compares UTC
-		// dates, which says "today" for yesterday's drop east of Greenwich.
-		const d = new Date(iso);
-		const now = new Date();
-		const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-		if (sameDay(d, now)) return 'today';
-		const tomorrow = new Date(now);
-		tomorrow.setDate(now.getDate() + 1);
-		if (sameDay(d, tomorrow)) return 'tomorrow';
-		const yesterday = new Date(now);
-		yesterday.setDate(now.getDate() - 1);
-		if (sameDay(d, yesterday)) return 'yesterday';
-		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
-	};
 	const hideBrokenImg = (e: Event) =>
 		((e.currentTarget as HTMLImageElement).style.display = 'none');
 
 	onMount(async () => {
+		// The show tracker moved to the Goals tab — honor old deep links.
+		if (page.url.searchParams.get('tab') === 'watchlist') {
+			void goto('/goals?tab=lists', { replaceState: true });
+			return;
+		}
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
@@ -649,31 +411,10 @@
 		await reader.load().catch(() => {});
 		await Promise.all([
 			loadItems(),
-			loadWatchlist(),
 			reader.subs.length ? Promise.resolve() : loadRecommendations()
 		]);
 	});
 
-	// "Coming up" is windowed from *today* server-side, so a tab that lives
-	// past midnight shows yesterday's list. Reload on day rollover — checked on
-	// a slow tick AND on focus/visibility, since timers don't fire through
-	// laptop sleep. (Separate non-async onMount: async ones can't clean up.)
-	onMount(() => {
-		let day = new Date().toDateString();
-		const refreshIfNewDay = () => {
-			if (new Date().toDateString() === day) return;
-			day = new Date().toDateString();
-			if (auth.isLoggedIn) void loadWatchlist();
-		};
-		const tick = setInterval(refreshIfNewDay, 60_000);
-		window.addEventListener('focus', refreshIfNewDay);
-		document.addEventListener('visibilitychange', refreshIfNewDay);
-		return () => {
-			clearInterval(tick);
-			window.removeEventListener('focus', refreshIfNewDay);
-			document.removeEventListener('visibilitychange', refreshIfNewDay);
-		};
-	});
 </script>
 
 {#snippet feedRow(sub: (typeof reader.subs)[number], indent: boolean)}
@@ -896,7 +637,7 @@
 			<Rss class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your reader</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				News and releases from the things you care about, inside Pendi.
+				News from the things you care about, inside Pendi — your shows and games live in Goals.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
@@ -910,18 +651,7 @@
 			</p>
 		</header>
 
-		<Tabs.Root bind:value={tab.value} class="w-full">
-			<Tabs.List class="mx-auto grid w-full max-w-2xl grid-cols-2">
-				<Tabs.Trigger value="articles">
-					Articles{#if unreadTotal}&nbsp;<span class="text-xs text-muted-foreground"
-							>({unreadTotal})</span
-						>{/if}
-				</Tabs.Trigger>
-				<Tabs.Trigger value="watchlist">Watchlist</Tabs.Trigger>
-			</Tabs.List>
-
-			<!-- ── Articles ─────────────────────────────────────────────────────── -->
-			<Tabs.Content value="articles" class="pt-4">
+		<div class="pt-1">
 				{#if reader.subs.length}
 					<div class="flex gap-6">
 						<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
@@ -1090,279 +820,7 @@
 						</Button>
 					</div>
 				{/if}
-			</Tabs.Content>
-
-			<!-- ── Watchlist ────────────────────────────────────────────────────── -->
-			<!-- w-full matters: Tabs.Root is a flex column, and mx-auto alone would
-			     shrink-wrap this pane to its content instead of the 2xl column. -->
-			<Tabs.Content value="watchlist" class="mx-auto w-full max-w-2xl space-y-4 pt-4">
-				<div class="flex gap-2">
-					<Select.Root type="single" bind:value={mediaKind}>
-						<Select.Trigger class="h-10 w-36 shrink-0">
-							{KINDS.find((k) => k.v === mediaKind)?.l}
-						</Select.Trigger>
-						<Select.Content>
-							{#each KINDS as k (k.v)}
-								<Select.Item value={k.v} label={k.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-					<div class="relative flex-1">
-						<Search
-							class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-						/>
-						<Input
-							class="h-10 pl-9"
-							bind:value={mediaQuery}
-							oninput={onMediaQuery}
-							placeholder="Track something — Frieren, Dune, Baldur's Gate…"
-						/>
-					</div>
-				</div>
-
-				{#if mediaSearching}
-					<p class="text-xs text-muted-foreground">Searching…</p>
-				{:else if mediaQuery.trim().length >= 2 && mediaProviders && !mediaResults.length}
-					<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-						{#if mediaProviders.length === 0}
-							This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet
-							— it needs a provider key ({mediaKind === 'movie' || mediaKind === 'tv'
-								? 'TMDB_API_KEY'
-								: mediaKind === 'game'
-									? 'TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET'
-									: 'see .env.example'}).
-						{:else}
-							No matches for “{mediaQuery.trim()}” — try another spelling or kind.
-						{/if}
-					</p>
-				{:else if mediaResults.length}
-					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-						{#each mediaResults as r (r.provider + r.externalId)}
-							<button
-								type="button"
-								class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-								onclick={() => track(r)}
-							>
-								{#if r.imageUrl}
-									<img
-										src={r.imageUrl}
-										alt=""
-										class="h-14 w-10 shrink-0 rounded-md object-cover"
-										loading="lazy"
-									/>
-								{:else}
-									<span
-										class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted"
-									>
-										<Search class="size-4" />
-									</span>
-								{/if}
-								<span class="min-w-0 flex-1">
-									<span class="block truncate text-sm font-medium">{r.title}</span>
-									<span class="block truncate text-xs text-muted-foreground">
-										{[r.year, r.subtitle, r.meta?.hltbMainHours ? `~${r.meta.hltbMainHours}h` : null]
-											.filter(Boolean)
-											.join(' · ')}
-									</span>
-								</span>
-								<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-							</button>
-						{/each}
-					</div>
-				{/if}
-
-				{#if releases.length}
-					<div class="space-y-2">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							Coming up
-						</p>
-						<ul class="space-y-2">
-							{#each releases.slice(0, 8) as rel (rel.provider + rel.externalId + rel.label)}
-								<li>
-									<button
-										type="button"
-										class="flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-										onclick={() => openDetailForRelease(rel)}
-									>
-										{#if rel.imageUrl}
-											<img
-												src={rel.imageUrl}
-												alt=""
-												class="h-12 w-9 shrink-0 rounded-md object-cover"
-												loading="lazy"
-											/>
-										{:else}
-											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-												<CalendarClock class="size-4" />
-											</span>
-										{/if}
-										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm font-medium">{rel.title}</span>
-											<span class="block text-xs text-muted-foreground">{rel.label}</span>
-										</span>
-										<span class="shrink-0 text-xs font-medium text-primary">{releaseDay(rel.releaseAt)}</span>
-									</button>
-								</li>
-							{/each}
-						</ul>
-					</div>
-				{/if}
-
-				{#if tracking.length}
-					<div class="space-y-2">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Tracking</p>
-						<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-							{#each tracking as t (t.id)}
-								{@const eps = episodeCount(t, null)}
-								<li
-									class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40"
-								>
-									<button
-										type="button"
-										class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-										onclick={() => openDetail(t)}
-									>
-										{#if t.imageUrl}
-											<img src={t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
-										{:else}
-											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-												<CalendarClock class="size-4" />
-											</span>
-										{/if}
-										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm font-medium">{t.title}</span>
-											<span class="block text-xs text-muted-foreground capitalize">
-												{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes.length}/{eps}{/if}
-											</span>
-										</span>
-									</button>
-									<button
-										type="button"
-										class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
-										aria-label="Stop tracking {t.title}"
-										onclick={() => untrack(t)}
-									>
-										<X class="size-4" />
-									</button>
-								</li>
-							{/each}
-						</ul>
-					</div>
-				{/if}
-
-				{#if backlogSeries.length}
-					<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
-					<div class="space-y-2">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							Backlog — out now, unwatched
-						</p>
-						<ul class="space-y-2">
-							{#each backlogSeries as item (item.t.id)}
-								{@const unit = unitOf(item.t.kind)}
-								<li class="space-y-2 rounded-xl border p-2.5">
-									<button
-										type="button"
-										class="flex w-full items-center gap-2.5 text-left"
-										onclick={() => openDetail(item.t)}
-									>
-										{#if item.t.imageUrl}
-											<img src={item.t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
-										{:else}
-											<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-												<CalendarClock class="size-4" />
-											</span>
-										{/if}
-										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm font-medium">{item.t.title}</span>
-											<span class="block text-xs text-muted-foreground">
-												{item.unwatched.length} to catch up · next {unit} {item.unwatched[0]}
-											</span>
-										</span>
-									</button>
-									<!-- Tap an episode to mark it watched; the rest live in the grid. -->
-									<div class="flex flex-wrap gap-1.5">
-										{#each item.unwatched.slice(0, 24) as n (n)}
-											<button
-												type="button"
-												class="min-w-9 rounded-md border px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-												title="Mark {unit} {n} watched"
-												onclick={() => markEpisodeWatched(item.t, n)}
-											>
-												{n}
-											</button>
-										{/each}
-										{#if item.unwatched.length > 24}
-											<button
-												type="button"
-												class="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
-												onclick={() => openDetail(item.t)}
-											>
-												+{item.unwatched.length - 24} more
-											</button>
-										{/if}
-									</div>
-								</li>
-							{/each}
-						</ul>
-					</div>
-				{/if}
-
-				{#if completed.length}
-					<!-- Finished things fold away instead of cluttering the tracking grid. -->
-					<Collapsible.Root bind:open={completedOpen}>
-						<Collapsible.Trigger
-							class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
-						>
-							<ChevronRight class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`} />
-							Completed ({completed.length})
-						</Collapsible.Trigger>
-						<Collapsible.Content>
-							<ul class="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
-								{#each completed as t (t.id)}
-									<li
-										class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"
-									>
-										<button
-											type="button"
-											class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-											onclick={() => openDetail(t)}
-										>
-											{#if t.imageUrl}
-												<img src={t.imageUrl} alt="" class="h-12 w-9 shrink-0 rounded-md object-cover" loading="lazy" />
-											{:else}
-												<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-													<CheckCheck class="size-4" />
-												</span>
-											{/if}
-											<span class="min-w-0 flex-1">
-												<span class="block truncate text-sm font-medium">{t.title}</span>
-												<span class="block text-xs text-muted-foreground capitalize">{t.kind} · finished</span>
-											</span>
-										</button>
-										<button
-											type="button"
-											class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
-											aria-label="Remove {t.title}"
-											onclick={() => untrack(t)}
-										>
-											<X class="size-4" />
-										</button>
-									</li>
-								{/each}
-							</ul>
-						</Collapsible.Content>
-					</Collapsible.Root>
-				{/if}
-
-				{#if !tracked.length && !mediaResults.length}
-					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-						Track shows, manga, games or books — new episodes and chapters get a slot on your
-						timeline the day they drop. Webtoons & web serials work via their RSS feeds in
-						Articles.
-					</p>
-				{/if}
-			</Tabs.Content>
-		</Tabs.Root>
+		</div>
 	{/if}
 </main>
 
@@ -1491,158 +949,6 @@
 					</Button>
 				</div>
 			{/if}
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
-
-<!-- Media detail: metadata + per-episode progress -->
-<Dialog.Root open={detail !== null} onOpenChange={(v) => !v && (detail = null)}>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-		{#if detail}
-			{@const t = detail.tracked}
-			{@const rich = detail.rich}
-			{@const eps = episodeCount(t, rich)}
-			{@const unit = unitOf(t.kind)}
-			{@const watched = new Set(t.watchedEpisodes)}
-			<Dialog.Header>
-				<Dialog.Title class="pr-6 leading-snug">{rich?.title ?? t.title}</Dialog.Title>
-				<Dialog.Description class="capitalize">
-					{[
-						t.kind,
-						rich?.year,
-						rich?.status,
-						eps ? `${eps} ${unit === 'Ch' ? 'chapters' : 'episodes'}` : null,
-						rich?.runtimeMin ? `${rich.runtimeMin} min` : null
-					]
-						.filter(Boolean)
-						.join(' · ')}
-				</Dialog.Description>
-			</Dialog.Header>
-
-			<div class="flex gap-4">
-				{#if rich?.imageUrl ?? t.imageUrl}
-					<img
-						src={rich?.imageUrl ?? t.imageUrl}
-						alt=""
-						class="h-36 w-24 shrink-0 rounded-lg object-cover"
-					/>
-				{/if}
-				<div class="min-w-0 flex-1 space-y-2">
-					{#if rich?.genres?.length}
-						<div class="flex flex-wrap gap-1.5">
-							{#each rich.genres.slice(0, 6) as g (g)}
-								<span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">{g}</span>
-							{/each}
-						</div>
-					{/if}
-					{#if detail.loading}
-						<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
-					{:else if rich?.description}
-						<p class="line-clamp-6 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
-							{rich.description}
-						</p>
-					{:else}
-						<p class="text-sm text-muted-foreground">No description available.</p>
-					{/if}
-				</div>
-			</div>
-
-			{#if eps}
-				<div class="space-y-2">
-					<div class="flex items-center justify-between">
-						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							{unit === 'Ch' ? 'Chapters' : 'Episodes'} — tap to mark watched
-						</p>
-						<span class="text-xs tabular-nums text-muted-foreground">
-							{t.watchedEpisodes.length}/{eps}
-						</span>
-					</div>
-					<!-- Progress so far, at a glance. -->
-					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
-						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
-					</div>
-					<div class="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pt-1">
-						{#each Array(eps) as _, idx (idx)}
-							{@const n = idx + 1}
-							<button
-								type="button"
-								disabled={progressBusy}
-								aria-pressed={watched.has(n)}
-								class={`min-w-9 rounded-md border px-2 py-1.5 text-xs tabular-nums transition-colors ${watched.has(n) ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-								onclick={() => toggleEpisode(n)}
-							>
-								{n}
-							</button>
-						{/each}
-					</div>
-					<div class="flex justify-end gap-2 pt-1">
-						{#if t.watchedEpisodes.length < eps}
-							<Button
-								variant="ghost"
-								size="sm"
-								disabled={progressBusy}
-								onclick={() =>
-									patchProgress({ watchedEpisodes: Array.from({ length: eps }, (_, k) => k + 1) })}
-							>
-								Mark all watched
-							</Button>
-						{:else}
-							<Button
-								variant="ghost"
-								size="sm"
-								disabled={progressBusy}
-								onclick={() => patchProgress({ watchedEpisodes: [], completed: false })}
-							>
-								Reset progress
-							</Button>
-						{/if}
-					</div>
-				</div>
-			{:else}
-				<!-- No episode count (movies, games, books without data): one switch. -->
-				<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-					<div class="space-y-0.5">
-						<Label for="media-completed" class="text-sm font-medium">
-							{t.completedAt ? 'Completed' : 'Mark as completed'}
-						</Label>
-						<p class="text-xs text-muted-foreground">Finished items fold into Completed below.</p>
-					</div>
-					<Switch
-						id="media-completed"
-						checked={Boolean(t.completedAt)}
-						disabled={progressBusy}
-						onCheckedChange={(v) => patchProgress({ completed: v })}
-					/>
-				</div>
-			{/if}
-
-			<div class="flex items-center justify-between">
-				{#if rich?.url ?? t.url}
-					<Button
-						variant="outline"
-						size="sm"
-						class="gap-1.5"
-						href={rich?.url ?? t.url}
-						target="_blank"
-					>
-						<ExternalLink class="size-3.5" /> Open on {t.provider}
-					</Button>
-				{:else}
-					<span></span>
-				{/if}
-				<Button
-					variant="ghost"
-					size="sm"
-					class="text-muted-foreground hover:text-destructive"
-					onclick={() => {
-						const gone = t;
-						detail = null;
-						void untrack(gone);
-					}}
-				>
-					Stop tracking
-				</Button>
-			</div>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

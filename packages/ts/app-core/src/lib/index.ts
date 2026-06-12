@@ -14,6 +14,7 @@ export { uploadAvatar, fetchAvatarUrl, deleteAvatar } from './avatar.js';
 export { bionicText, applyBionic } from './bionic.js';
 export { planSignal, bumpPlanSignal } from './plan-signal.svelte';
 export { reader, type ReaderFolder, type ReaderSub } from './reader-store.svelte';
+export { media } from './media-store.svelte';
 export { useSyncedTab } from './use-synced-tab.svelte';
 export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
 export * from './components/settings/labels.js';

@@ -7,6 +7,7 @@
 		Activity,
 		AlarmClock,
 		ChevronRight,
+		Goal,
 		HeartPulse,
 		House,
 		Moon,
@@ -42,6 +43,7 @@
 	// The active tab keeps its label; the rest collapse to icons (fits phones).
 	const tabs = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
+		{ href: '/goals', label: 'Goals', icon: Goal, exact: false },
 		{ href: '/chat', label: 'Chat', icon: MessageCircle, exact: false },
 		{ href: '/circle', label: 'Circle', icon: Users, exact: false },
 		{ href: '/reader', label: 'Reader', icon: Newspaper, exact: false }
@@ -159,11 +161,15 @@
 			aria-current={active ? 'page' : undefined}
 			class={cn(
 				'flex min-h-11 items-center gap-2 rounded-full text-sm font-medium transition-colors',
-				active ? 'bg-primary/10 px-4 text-primary' : 'px-3 text-muted-foreground hover:bg-muted'
+				active
+					? 'bg-primary/10 px-3 text-primary min-[390px]:px-4'
+					: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
 			)}
 		>
 			<Icon class="size-4" />
-			{#if active}<span>{t.label}</span>{/if}
+			<!-- Five tabs + bell + avatar: the label hides on very narrow phones;
+			     aria-label/title above keep the name available. -->
+			{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
 		</a>
 	{/each}
 

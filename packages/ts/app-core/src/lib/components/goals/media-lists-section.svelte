@@ -1,0 +1,589 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import type {
+		MediaKind,
+		MediaRelease,
+		MediaSearchResult,
+		OnboardingProfile,
+		TrackedMedia
+	} from '@pendi/types';
+	import * as Select from '@pendi/ui/select';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import { Input } from '@pendi/ui/input';
+	import { CalendarClock, CheckCheck, ChevronRight, Plus, Search, X } from '@lucide/svelte';
+	import { api } from '$lib/api.js';
+	import { auth } from '$lib/auth.svelte.js';
+	import { media } from '$lib/media-store.svelte.js';
+	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import MediaDetailDialog from './media-detail-dialog.svelte';
+
+	// The watch/read/game lists — the show tracker, moved here from the Reader
+	// tab (releases still land on the timeline the day they drop). New here:
+	// kind-group pills, "make it a pursuit" on finite items, and the quiet
+	// game↔amenity cross-suggestion.
+	let {
+		pursuitMediaIds = new Set<string>(),
+		onPromote
+	}: {
+		/** TrackedMedia ids that already have a pursuit (hides promote). */
+		pursuitMediaIds?: Set<string>;
+		onPromote?: (t: TrackedMedia) => void;
+	} = $props();
+
+	let mediaQuery = $state('');
+	let mediaKind = $state<MediaKind>('anime');
+	let mediaResults = $state<MediaSearchResult[]>([]);
+	let mediaSearching = $state(false);
+	/** Which providers answered the LAST search — [] means none configured. */
+	let mediaProviders = $state<string[] | null>(null);
+	let searchSeq = 0;
+	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+	let detailItem = $state<TrackedMedia | null>(null);
+	let completedOpen = $state(false);
+
+	// All · Watch · Read · Play — the lists, grouped how people think of them.
+	type Group = 'all' | 'watch' | 'read' | 'play';
+	let group = $state<Group>('all');
+	const GROUPS: { v: Group; l: string }[] = [
+		{ v: 'all', l: 'All' },
+		{ v: 'watch', l: 'Watch' },
+		{ v: 'read', l: 'Read' },
+		{ v: 'play', l: 'Play' }
+	];
+	const GROUP_KINDS: Record<Exclude<Group, 'all'>, MediaKind[]> = {
+		watch: ['anime', 'tv', 'movie'],
+		read: ['manga', 'book', 'webtoon', 'fiction'],
+		play: ['game']
+	};
+	const inGroup = (t: { kind: MediaKind }): boolean =>
+		group === 'all' || GROUP_KINDS[group].includes(t.kind);
+
+	const tracking = $derived(media.tracked.filter((t) => !t.completedAt && inGroup(t)));
+	const completed = $derived(media.tracked.filter((t) => t.completedAt && inGroup(t)));
+	const releases = $derived(
+		media.releases.filter((r) => group === 'all' || GROUP_KINDS[group].includes(r.kind))
+	);
+
+	// ── Game↔amenity cross-suggestion (one quiet chip, dismiss leaves no trace) ─
+	let amenitySuggestion = $state<{ title: string; tags: string[]; imageUrl?: string } | null>(null);
+
+	async function maybeSuggestAmenity(r: MediaSearchResult) {
+		if (r.kind !== 'game') return;
+		try {
+			const res = await api.classifyGame(r.title);
+			if (res.disposition !== 'amenity') return;
+			const profile = await loadProfile();
+			const has = profile?.amenities.some(
+				(a) => a.label.toLowerCase().trim() === r.title.toLowerCase().trim()
+			);
+			if (!has) amenitySuggestion = { title: r.title, tags: res.tags, imageUrl: r.imageUrl };
+		} catch {
+			/* classification is a nicety, never an error */
+		}
+	}
+
+	async function addAsAmenity() {
+		const s = amenitySuggestion;
+		if (!s) return;
+		amenitySuggestion = null;
+		try {
+			const profile = await loadProfile();
+			if (!profile) return;
+			await saveProfile({
+				...profile,
+				amenities: [
+					...profile.amenities,
+					{ label: s.title, category: 'game', tags: s.tags, imageUrl: s.imageUrl, openEnded: true }
+				]
+			});
+			toast.success(`${s.title} is an amenity now — Pendi can plan sessions around it.`);
+		} catch {
+			toast.error("Couldn't add that amenity.");
+		}
+	}
+
+	// ── Search + track (verbatim from the Reader's watchlist) ──────────────────
+	function onMediaQuery() {
+		clearTimeout(debounceTimer);
+		const q = mediaQuery.trim();
+		if (q.length < 2) {
+			mediaResults = [];
+			mediaProviders = null;
+			return;
+		}
+		debounceTimer = setTimeout(async () => {
+			const mine = ++searchSeq;
+			mediaSearching = true;
+			try {
+				const { results, providers } = await api.searchMedia(q, mediaKind);
+				if (mine === searchSeq) {
+					mediaResults = results;
+					mediaProviders = providers;
+				}
+			} catch {
+				if (mine === searchSeq) {
+					mediaResults = [];
+					mediaProviders = null;
+					toast.error('Search hiccuped — try again in a moment.');
+				}
+			} finally {
+				if (mine === searchSeq) mediaSearching = false;
+			}
+		}, 350);
+	}
+
+	async function track(r: MediaSearchResult) {
+		try {
+			await media.track(r);
+			mediaQuery = '';
+			mediaResults = [];
+			toast.success(`Tracking "${r.title}" — releases will land on your timeline.`);
+			void maybeSuggestAmenity(r);
+		} catch {
+			toast.error("Couldn't track that.");
+		}
+	}
+
+	async function untrack(t: TrackedMedia) {
+		try {
+			await media.untrack(t);
+		} catch {
+			toast.error("Couldn't remove that.");
+		}
+	}
+
+	function openDetailForRelease(rel: MediaRelease) {
+		const t = media.tracked.find(
+			(x) => x.provider === rel.provider && x.externalId === rel.externalId
+		);
+		if (t) detailItem = t;
+	}
+
+	// ── Backlog (aired-but-unwatched, per series) ──────────────────────────────
+	/** "Ep 10" / "Ch 112" → 10 / 112; null for unnumbered labels (movies…). */
+	const epNumOf = (label: string): number | null => {
+		const m = /(?:ep|episode|ch|chapter)\.?\s*#?(\d+)/i.exec(label);
+		return m ? Number(m[1]) : null;
+	};
+
+	const backlogSeries = $derived.by(() => {
+		const numsFor = (list: MediaRelease[], t: TrackedMedia) =>
+			list
+				.filter((r) => r.provider === t.provider && r.externalId === t.externalId)
+				.map((r) => epNumOf(r.label))
+				.filter((n): n is number => n !== null);
+		const out: { t: TrackedMedia; aired: number; unwatched: number[] }[] = [];
+		for (const t of media.tracked) {
+			if (t.completedAt || !inGroup(t)) continue;
+			const epCount = t.meta?.episodes ?? null;
+			const future = numsFor(media.releases, t);
+			const past = numsFor(media.pastReleases, t);
+			let aired: number;
+			if (future.length) aired = Math.min(...future) - 1;
+			else if (past.length) aired = Math.max(...past);
+			else if (epCount) aired = epCount; // no schedule info → assume it's all out
+			else aired = 0; // ongoing, unknown count, nothing synced yet
+			if (epCount) aired = Math.min(aired, epCount);
+			const watched = new Set(t.watchedEpisodes);
+			const unwatched: number[] = [];
+			for (let n = 1; n <= aired; n++) if (!watched.has(n)) unwatched.push(n);
+			if (unwatched.length) out.push({ t, aired, unwatched });
+		}
+		return out.sort((a, b) => a.t.title.localeCompare(b.t.title));
+	});
+
+	async function markEpisodeWatched(t: TrackedMedia, n: number) {
+		try {
+			const updated = await media.patch(t.id, { watchedEpisodes: [...t.watchedEpisodes, n] });
+			if (updated.completedAt) completedOpen = true;
+		} catch {
+			toast.error("Couldn't mark that watched.");
+		}
+	}
+
+	const episodesOf = (t: TrackedMedia): number => t.meta?.episodes ?? 0;
+	const unitOf = (kind: MediaKind): string =>
+		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book' ? 'Ch' : 'Ep';
+
+	const KINDS: { v: MediaKind; l: string }[] = [
+		{ v: 'anime', l: 'Anime' },
+		{ v: 'manga', l: 'Manga' },
+		{ v: 'tv', l: 'TV show' },
+		{ v: 'movie', l: 'Movie' },
+		{ v: 'game', l: 'Game' },
+		{ v: 'book', l: 'Book' }
+	];
+
+	const releaseDay = (iso: string): string => {
+		// Compare LOCAL calendar days — slicing the ISO string compares UTC
+		// dates, which says "today" for yesterday's drop east of Greenwich.
+		const d = new Date(iso);
+		const now = new Date();
+		const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+		if (sameDay(d, now)) return 'today';
+		const tomorrow = new Date(now);
+		tomorrow.setDate(now.getDate() + 1);
+		if (sameDay(d, tomorrow)) return 'tomorrow';
+		const yesterday = new Date(now);
+		yesterday.setDate(now.getDate() - 1);
+		if (sameDay(d, yesterday)) return 'yesterday';
+		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
+	};
+
+	onMount(() => {
+		void media.load();
+		// "Coming up" is windowed from *today* server-side, so a tab that lives
+		// past midnight shows yesterday's list. Reload on day rollover — checked
+		// on a slow tick AND on focus/visibility (timers sleep with the laptop).
+		let day = new Date().toDateString();
+		const refreshIfNewDay = () => {
+			if (new Date().toDateString() === day) return;
+			day = new Date().toDateString();
+			if (auth.isLoggedIn) void media.load(true);
+		};
+		const tick = setInterval(refreshIfNewDay, 60_000);
+		window.addEventListener('focus', refreshIfNewDay);
+		document.addEventListener('visibilitychange', refreshIfNewDay);
+		return () => {
+			clearInterval(tick);
+			window.removeEventListener('focus', refreshIfNewDay);
+			document.removeEventListener('visibilitychange', refreshIfNewDay);
+		};
+	});
+</script>
+
+{#if media.unavailable}
+	<!-- Local/on-device mode: tracking is server-bound; teach, don't error. -->
+	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+		Tracking shows, games and books lives on a Pendi server — link one from Settings → Account and
+		your lists will appear here. Pursuits, quotas and to-dos all work right on this device.
+	</p>
+{:else}
+	<div class="space-y-4">
+		<div class="flex gap-2">
+			<Select.Root type="single" bind:value={mediaKind}>
+				<Select.Trigger class="h-10 w-36 shrink-0">
+					{KINDS.find((k) => k.v === mediaKind)?.l}
+				</Select.Trigger>
+				<Select.Content>
+					{#each KINDS as k (k.v)}
+						<Select.Item value={k.v} label={k.l} />
+					{/each}
+				</Select.Content>
+			</Select.Root>
+			<div class="relative flex-1">
+				<Search
+					class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+				/>
+				<Input
+					class="h-10 pl-9"
+					bind:value={mediaQuery}
+					oninput={onMediaQuery}
+					placeholder="Track something — Frieren, Dune, Baldur's Gate…"
+				/>
+			</div>
+		</div>
+
+		{#if mediaSearching}
+			<p class="text-xs text-muted-foreground">Searching…</p>
+		{:else if mediaQuery.trim().length >= 2 && mediaProviders && !mediaResults.length}
+			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+				{#if mediaProviders.length === 0}
+					This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet — it
+					needs a provider key ({mediaKind === 'movie' || mediaKind === 'tv'
+						? 'TMDB_API_KEY'
+						: mediaKind === 'game'
+							? 'TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET'
+							: 'see .env.example'}).
+				{:else}
+					No matches for “{mediaQuery.trim()}” — try another spelling or kind.
+				{/if}
+			</p>
+		{:else if mediaResults.length}
+			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+				{#each mediaResults as r (r.provider + r.externalId)}
+					<button
+						type="button"
+						class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+						onclick={() => track(r)}
+					>
+						{#if r.imageUrl}
+							<img
+								src={r.imageUrl}
+								alt=""
+								class="h-14 w-10 shrink-0 rounded-md object-cover"
+								loading="lazy"
+							/>
+						{:else}
+							<span class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted">
+								<Search class="size-4" />
+							</span>
+						{/if}
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-medium">{r.title}</span>
+							<span class="block truncate text-xs text-muted-foreground">
+								{[r.year, r.subtitle, r.meta?.hltbMainHours ? `~${r.meta.hltbMainHours}h` : null]
+									.filter(Boolean)
+									.join(' · ')}
+							</span>
+						</span>
+						<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		{#if amenitySuggestion}
+			<!-- Sim rigs, sandboxes, party games: sessions forever, no finish line —
+			     amenities, so the planner can route days through them. -->
+			<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
+				<span class="min-w-0 flex-1 text-xs text-muted-foreground">
+					<span class="font-medium text-foreground">{amenitySuggestion.title}</span> looks open-ended —
+					add it as an amenity so Pendi can plan sessions around it (no finish line, no pressure)?
+				</span>
+				<button
+					type="button"
+					class="shrink-0 rounded-md border px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+					onclick={addAsAmenity}
+				>
+					Add amenity
+				</button>
+				<button
+					type="button"
+					class="shrink-0 text-muted-foreground hover:text-foreground"
+					aria-label="Dismiss"
+					onclick={() => (amenitySuggestion = null)}
+				>
+					<X class="size-4" />
+				</button>
+			</div>
+		{/if}
+
+		{#if media.tracked.length}
+			<div class="flex items-center gap-1">
+				{#each GROUPS as g (g.v)}
+					<button
+						type="button"
+						class={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${group === g.v ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+						aria-pressed={group === g.v}
+						onclick={() => (group = g.v)}
+					>
+						{g.l}
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		{#if releases.length}
+			<div class="space-y-2">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Coming up</p>
+				<ul class="space-y-2">
+					{#each releases.slice(0, 8) as rel (rel.provider + rel.externalId + rel.label)}
+						<li>
+							<button
+								type="button"
+								class="flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+								onclick={() => openDetailForRelease(rel)}
+							>
+								{#if rel.imageUrl}
+									<img
+										src={rel.imageUrl}
+										alt=""
+										class="h-12 w-9 shrink-0 rounded-md object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<CalendarClock class="size-4" />
+									</span>
+								{/if}
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium">{rel.title}</span>
+									<span class="block text-xs text-muted-foreground">{rel.label}</span>
+								</span>
+								<span class="shrink-0 text-xs font-medium text-primary">{releaseDay(rel.releaseAt)}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+
+		{#if tracking.length}
+			<div class="space-y-2">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Tracking</p>
+				<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+					{#each tracking as t (t.id)}
+						{@const eps = episodesOf(t)}
+						<li
+							class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40"
+						>
+							<button
+								type="button"
+								class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+								onclick={() => (detailItem = t)}
+							>
+								{#if t.imageUrl}
+									<img
+										src={t.imageUrl}
+										alt=""
+										class="h-12 w-9 shrink-0 rounded-md object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<CalendarClock class="size-4" />
+									</span>
+								{/if}
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium">{t.title}</span>
+									<span class="block text-xs text-muted-foreground capitalize">
+										{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes.length}/{eps}{/if}{#if pursuitMediaIds.has(t.id)}&nbsp;·
+											<span class="text-primary">pursuit</span>{/if}
+									</span>
+								</span>
+							</button>
+							<button
+								type="button"
+								class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+								aria-label="Stop tracking {t.title}"
+								onclick={() => untrack(t)}
+							>
+								<X class="size-4" />
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+
+		{#if backlogSeries.length}
+			<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
+			<div class="space-y-2">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+					Backlog — out now, unwatched
+				</p>
+				<ul class="space-y-2">
+					{#each backlogSeries as item (item.t.id)}
+						{@const unit = unitOf(item.t.kind)}
+						<li class="space-y-2 rounded-xl border p-2.5">
+							<button
+								type="button"
+								class="flex w-full items-center gap-2.5 text-left"
+								onclick={() => (detailItem = item.t)}
+							>
+								{#if item.t.imageUrl}
+									<img
+										src={item.t.imageUrl}
+										alt=""
+										class="h-12 w-9 shrink-0 rounded-md object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<CalendarClock class="size-4" />
+									</span>
+								{/if}
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium">{item.t.title}</span>
+									<span class="block text-xs text-muted-foreground">
+										{item.unwatched.length} to catch up · next {unit} {item.unwatched[0]}
+									</span>
+								</span>
+							</button>
+							<!-- Tap an episode to mark it watched; the rest live in the grid. -->
+							<div class="flex flex-wrap gap-1.5">
+								{#each item.unwatched.slice(0, 24) as n (n)}
+									<button
+										type="button"
+										class="min-w-9 rounded-md border px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+										title="Mark {unit} {n} watched"
+										onclick={() => markEpisodeWatched(item.t, n)}
+									>
+										{n}
+									</button>
+								{/each}
+								{#if item.unwatched.length > 24}
+									<button
+										type="button"
+										class="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
+										onclick={() => (detailItem = item.t)}
+									>
+										+{item.unwatched.length - 24} more
+									</button>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+
+		{#if completed.length}
+			<!-- Finished things fold away instead of cluttering the tracking grid. -->
+			<Collapsible.Root bind:open={completedOpen}>
+				<Collapsible.Trigger
+					class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+				>
+					<ChevronRight class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`} />
+					Completed ({completed.length})
+				</Collapsible.Trigger>
+				<Collapsible.Content>
+					<ul class="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
+						{#each completed as t (t.id)}
+							<li
+								class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"
+							>
+								<button
+									type="button"
+									class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+									onclick={() => (detailItem = t)}
+								>
+									{#if t.imageUrl}
+										<img
+											src={t.imageUrl}
+											alt=""
+											class="h-12 w-9 shrink-0 rounded-md object-cover"
+											loading="lazy"
+										/>
+									{:else}
+										<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+											<CheckCheck class="size-4" />
+										</span>
+									{/if}
+									<span class="min-w-0 flex-1">
+										<span class="block truncate text-sm font-medium">{t.title}</span>
+										<span class="block text-xs text-muted-foreground capitalize">{t.kind} · finished</span>
+									</span>
+								</button>
+								<button
+									type="button"
+									class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+									aria-label="Remove {t.title}"
+									onclick={() => untrack(t)}
+								>
+									<X class="size-4" />
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</Collapsible.Content>
+			</Collapsible.Root>
+		{/if}
+
+		{#if !media.tracked.length && !mediaResults.length}
+			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+				Track shows, manga, games or books — new episodes and chapters get a slot on your timeline
+				the day they drop, and anything with an ending can become a pursuit.
+			</p>
+		{/if}
+	</div>
+{/if}
+
+<MediaDetailDialog
+	bind:item={detailItem}
+	isPursuit={(t) => pursuitMediaIds.has(t.id)}
+	{onPromote}
+/>
