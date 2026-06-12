@@ -4,11 +4,13 @@ pub fn run() {
     .plugin(tauri_plugin_store::Builder::default().build())
     .plugin(tauri_plugin_http::init());
 
-  // Mobile-only plugins: QR scanning for device link, biometric unlock.
+  // Mobile-only plugins: QR scanning for device link, biometric unlock,
+  // health data (HealthKit / Health Connect) for the energy model.
   #[cfg(mobile)]
   let builder = builder
     .plugin(tauri_plugin_barcode_scanner::init())
-    .plugin(tauri_plugin_biometric::init());
+    .plugin(tauri_plugin_biometric::init())
+    .plugin(tauri_plugin_health::init());
 
   builder
     .setup(|app| {

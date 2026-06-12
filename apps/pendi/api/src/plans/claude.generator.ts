@@ -1,7 +1,12 @@
 import { Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
-import { GeneratedDayPlan, type OnboardingProfile } from '@pendi/types';
+import {
+  GeneratedDayPlan,
+  type HealthSnapshot,
+  type OnboardingProfile,
+} from '@pendi/types';
 import type { PlanGenerator } from './plan-generator';
+import { healthContextFor } from './health-context';
 
 /**
  * Claude refines the deterministically-expanded day: it rewrites the
@@ -21,15 +26,20 @@ export class ClaudeGenerator implements PlanGenerator {
   async refine(
     base: GeneratedDayPlan,
     profile: OnboardingProfile,
+    health?: HealthSnapshot,
   ): Promise<GeneratedDayPlan> {
     try {
       const system =
         "You are Pendi, a warm, calm day-planning companion. Rewrite each block's " +
         'recommendation and the intro greeting to feel personal and encouraging — never ' +
         'pushy, never guilt or streaks. Keep each recommendation to 1–2 sentences. Honor ' +
-        "the block's kind and the person's interests/amenities. Return ONLY JSON.";
+        "the block's kind and the person's interests/amenities. When a `health` section " +
+        'is present it is real data from their device — let it color the copy naturally ' +
+        '(acknowledge a short night gently, celebrate a finished workout, endorse the ' +
+        'suggested nap), but never lecture, never diagnose, never shame. Return ONLY JSON.';
       const payload = {
         profile,
+        health: healthContextFor(health),
         intro: base.intro,
         blocks: base.blocks.map((b) => ({
           id: b.id,

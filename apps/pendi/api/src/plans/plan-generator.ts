@@ -1,4 +1,8 @@
-import type { GeneratedDayPlan, OnboardingProfile } from '@pendi/types';
+import type {
+  GeneratedDayPlan,
+  HealthSnapshot,
+  OnboardingProfile,
+} from '@pendi/types';
 
 /** DI token for the active plan generator. */
 export const PLAN_GENERATOR = Symbol('PLAN_GENERATOR');
@@ -6,7 +10,9 @@ export const PLAN_GENERATOR = Symbol('PLAN_GENERATOR');
 /**
  * Refines a deterministically-expanded day. The schedule + energy science is
  * already computed (engine `expandSchedule`); implementations differ only in how
- * the *copy* (intro + per-block recommendations) is written.
+ * the *copy* (intro + per-block recommendations) is written. The optional
+ * health snapshot lets the copy acknowledge reality (a short night, a good
+ * run) — it never changes the science.
  */
 export interface PlanGenerator {
   /** Whether refining costs money ("claude") or is a free no-op ("heuristic"). */
@@ -14,6 +20,7 @@ export interface PlanGenerator {
   refine(
     plan: GeneratedDayPlan,
     profile: OnboardingProfile,
+    health?: HealthSnapshot,
   ): Promise<GeneratedDayPlan>;
 }
 

@@ -35,6 +35,11 @@ export {
   type MeetupRow,
 } from './repositories/social.repository';
 export { ChatMessageRepository } from './repositories/chat.repository';
+export { HealthSnapshotRepository } from './repositories/health.repository';
+export {
+  DayCopyRepository,
+  type DayCopy,
+} from './repositories/day-copy.repository';
 export {
   UserRepository,
   type PublicUserRow,

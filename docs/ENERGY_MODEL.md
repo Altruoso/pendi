@@ -91,6 +91,207 @@ E(t) = clamp( normalize(C(t) − S(t)) · m_cycle · w_weather , 0, 1 )   sample
 
 ---
 
+## 2b. Sleep, recovery & device signals
+
+Two of these are **universal chronobiology** and apply for everyone from the profile's wake/sleep
+times alone; device health data (HealthKit / Health Connect via the native app, opt-in, read-only)
+*calibrates* them and adds the rest. The client reduces raw readings to a compact `HealthSnapshot`
+(sleep totals, debt, workout times/intensity, resting-HR/HRV vs own baseline — **never raw
+samples**); in hosted mode it rides the plan request and is request-scoped, never persisted. A
+snapshot only applies to the local day it was captured on.
+
+### Post-wake dip — grogginess (always on)
+
+Sleep inertia is a real, measurable performance deficit right after waking — most of it dissipates
+within 15–60 min, longer after restriction (Tassi & Muzet 2000; Hilditch & McHill 2019). The curve
+now mirrors §6.1b's sleep-inertia buffer block:
+
+```
+E'(t) = E(t) · (1 − D·exp(−(t − wake_eff)/τ))      D = 0.35, τ = 18 min (defaults)
+```
+
+With device data: `wake_eff` is the *actual* wake (clamped ±3 h of habitual — a logged nap must
+not re-anchor the day), and a short night (<6 h) or high debt deepens/extends the dip up to
+`D = 0.55, τ = 30`.
+
+### Wind-down ramp — the melatonin window (always on)
+
+Melatonin onset sits ≈2 h before habitual sleep; alertness then declines decisively rather than
+following the bare cosine (Åkerstedt & Folkard's three-process *W*; Irish 2015 on the pre-sleep
+routine). Over `[sleep−120, sleep]` the curve multiplies down by a smoothstep from 1 → **0.55**.
+The ramp starts *after* the early-evening secondary peak, so that survives. `winddownWindow()`
+exposes the window to the UI and the insights.
+
+### m_sleep — actual sleep & sleep debt (device data)
+
+Restriction has a cumulative dose-response (Van Dongen 2003): two weeks of 6 h nights ≈ a night of
+total deprivation. Nightly totals come from stage-summed sessions (a session belongs to the day it
+**ends**; phone-vs-watch duplicates resolve to the richest source, never summed):
+
+```
+need(age)   = 540 min (<18) | 480 (18–64) | 450 (≥65)
+debt        = Σ max(0, need − slept_i) · 0.5^(i/5)      i = nights ago, ≤14 nights
+debtIndex   = clamp(debt_h / 10, 0, 1)
+m_sleep     = clamp(1 − 0.12·debtIndex − 0.08·max(0,(need−lastNight)/need) + bonus, 0.80, 1.03)
+```
+
+(`bonus = +0.03` on a well-rested streak. Trend = recent-7 vs prior-7 mean shortfall, ±15 min.)
+
+### m_readiness — recovery strain (device data)
+
+Morning resting HR ≥ baseline+4 bpm **or** HRV ≤ 0.8·baseline → ×0.95; both → ×0.92. Baselines are
+the median of ≤14 prior days **on the same device** — HRV is SDNN on iOS and RMSSD on Android, so
+only baseline-relative deviations are meaningful, never absolute values.
+
+### Observed workouts (device data)
+
+An actual logged workout injects a kernel at its **end** (acute exercise boosts alertness for
+~1–2 h): kcal/min < 5 → +0.05, 5–9 → +0.10, ≥9 → +0.12 (duration fallback when kcal is missing);
+decay 90 min; >75 min vigorous → halved (depletion); ending within 90 min of habitual sleep → no
+boost (sleep-protective, §6.1). A planned movement block the workout already covers (≥50% overlap)
+has its *expected* kernel suppressed — observed beats predicted, never double-counted.
+
+### Observed naps & the suggested power nap (device data)
+
+A sleep session that **starts after the main night ends** is a nap. Effects:
+
+- **Curve**: a kernel at the nap's end (10 min → +0.07, 20 → +0.10, cap +0.12; decay 120 min —
+  brief naps restore alertness for hours). Naps >45 min halve the boost (post-nap inertia), and
+  naps within 4 h of habitual sleep get none (sleep-protective).
+- **m_sleep**: a nap pays **half its minutes** against the day's shortfall.
+- **Placement**: real debt (`index ≥ 0.5`) and no nap yet earns a suggested 20-min **Power nap**
+  block in the lowest-energy free gap inside `[wake+4h, 15:00]` that's also ≥6 h before bed —
+  usually the post-lunch dip. Dismissable (an `exclude` override keeps it away); never placed
+  over anything else.
+- **Insights**: the nap suggestion goes quiet the moment the device logs one.
+
+### Full composition
+
+```
+E(t) = clamp( normalize(C−S) · m_cycle · w_weather · m_sleep · m_readiness
+              → wake dip → wind-down ramp → block kernels + workout kernels , 0, 1 )
+```
+
+---
+
+## 2c. Observed rhythm & sleep guidance
+
+The wall clock is not the user's clock. A consistent device-sleep history defines an **observed
+rhythm**, and the physiology follows it — which is what makes Pendi useful to a night-shift worker
+instead of telling them to sleep at their job.
+
+### The observed pattern (circular statistics)
+
+Each local day's *main* session (most asleep minutes) yields an onset and a wake clock. Clock times
+wrap — 23:30 and 00:30 must center on 00:00 — so the center is computed circularly: circular mean
+via `atan2(Σsin θ, Σcos θ)` (θ = 2π·min/1440) to find the neighborhood, then every sample is
+re-centered to ±720 min around it and the **plain median** of the re-centered values maps back mod
+1440 (outlier-robust). Spread = median absolute deviation. **`stable` = ≥5 nights with ≤90 min
+spread** on both onset and wake.
+
+### The anchor policy
+
+One resolver (`sleepAnchors`) decides what "wake" and "bedtime" mean for a date: the **stable
+observed pattern wins for the physiology** — grogginess anchor (the ±3 h device-wake sanity clamp
+is measured against the *pattern* wake, so a consistent 14:00 waker is honored), melatonin window,
+wind-down ramp, late-workout/nap guards, the power-nap window (now `[wake+4h, wake+8h]`, their
+"early afternoon" wherever it falls), and bedtime guidance. The **schedule skeleton stays on the
+profile clock** (meals, blocks, curve normalization) — re-anchoring it silently would fight the
+schedule the user configured. When the stable pattern drifts >90 min from the profile, a `rhythm`
+insight nudges a one-tap profile update instead. (Shift workers' circadian phase tracks a
+*consistent* worked schedule, partially — Folkard 2008; the window is an estimate, never a
+measurement.)
+
+### Grogginess after any wake
+
+Sleep inertia follows **every** sleep end, not just the morning: naps over 30 min wake from deeper
+stages and pay a pronounced, brief dip *before* their lift — a negative kernel at nap end, depth
+`min(0.3, 0.20 + (asleepMin−30)·0.004)`, decay τ = 20 min, composed with the slower positive nap
+kernel so the net curve sags ~20–30 min then rises. ≤30 min naps skip the dip entirely (Brooks &
+Lack 2006: brief naps benefit without inertia; Hilditch 2016).
+
+### Recommended bedtime (`sleepGuidance` — live, never cached)
+
+The recommendation **defends the user's stated target** (`profile.sleep`/`wake`); it never chases
+recent behavior. Computed from `nowMs` each minute on the client and at turn time in the chat:
+
+```
+observed = pattern onset median (≥3 nights — robust to any single bad night), else target
+gap      = observed − target
+base     = |gap| ≤ 30 ?  target                       the target holds
+         : gap > 30   ?  observed − 30                chronic drift walks BACK ≤30 min/night
+         :               observed + 30                (drifted early: walk forward)
+         − min(30, 30·debtIndex)                      debt pulls modestly earlier…
+         floored at max(target − 45, observed − 60)   …regularity beats heroics; the
+                                                      forbidden zone is real (Lavie 1986)
+         + 30 if a ≥30-min nap ended within 6 h of it
+state    = upcoming                                   while now < base − 15, and ALWAYS
+                                                      within 2 h of the last wake (the
+                                                      night is done — never "sliding"
+                                                      the morning after)
+         | sliding                                    once due and still awake: ceil15(now+30)
+         | past-sunrise                               slide crosses min(next sunrise after
+                                                      base, base + 8 h) — or the wrapped
+                                                      skipped-night case
+wake     = bed + need(age)                            a later night always means a later
+                                                      alarm, never a shorter sleep
+```
+
+Why: after **one** late night the guidance is "keep your regular bedtime" — sleeping in (or
+recommending a 4 am bedtime!) is self-inflicted jet lag. **Chronic** drift corrects at the
+practical phase-advance rate of ~15–30 min/day, so the recommendation always sits between the
+observed median and the target — realistic *and* converging. The recommendation frame anchors on
+the profile day; the observed pattern keeps anchoring the *physiology display* (melatonin band,
+grogginess) and the rhythm nudge handles big divergences. The 8 h slide cap exists because a
+night-shifter's bedtime ≈ sunrise — the sunrise rule alone would cut them off the moment their
+evening starts.
+
+### On the timeline
+
+The **melatonin window** renders as a wavy-stripe lavender band (the first texture idiom in
+@pendi/ui) over the weather tints, wrapping midnight when it must; the **recommended bedtime** and
+the implied **next-day wake** are dashed suggested-markers in the rest color. All three follow the
+observed rhythm.
+
+---
+
+## 2d. Partial circadian entrainment (shift work)
+
+A behaviorally shifted schedule does **not** mean a shifted body clock: only ~3% of permanent
+night workers fully entrain, ~25% partially (Folkard 2008) — daylight on commutes and days off
+keeps dragging the clock back toward solar time. Treating a stable 06:00–14:00 sleeper as a
+time-shifted day person overestimates their energy in the wall-clock night and hides why their day
+sleep runs short. The model now splits the phase shift:
+
+```
+chrono = circular(midSleep − 03:00)                  the mid-sleep distance from reference
+|chrono| ≤ 3.5 h  →  passes whole                    natural chronotype (owls are entrained owls)
+beyond that       →  3.5 h + λ·excess                the work-imposed part only partly moves the clock
+
+λ = clamp(0.25 + 0.45·stability·(nights/14) − 0.2·flipping, 0.15, 0.85)
+    stability = 1 − spread/90 — a tight long-running pattern entrains further;
+    flipping  = bimodal onsets (shift nights vs days off, clusters ≥3 h apart) — the
+                clock never settles when the schedule alternates.
+```
+
+The behavioral mid-sleep comes from the stable observed pattern (else the profile); with no data
+λ stays at the conservative base. Consequences the curve now gets right: the endogenous trough
+still lands **mid-shift** (around solar ~04:00) rather than conveniently inside their sleep, and
+the morning-type peak structure only partially follows the schedule. Projections additionally
+expect **day sleep to run ~75 min short** (bedtime in the 04:00–12:00 solar zone — the circadian
+alerting signal cuts it), and a flipping schedule earns the **anchor-sleep insight**: keep a fixed
+~4 h core sleep block at the same clock time every day, work or off, so λ can climb instead of
+oscillating (Smith & Eastman's compromise phase position).
+
+(This pass also fixed a latent `midSleep` bug: past-midnight onsets — an owl sleeping 01:00→09:00
+— centered at 17:00 instead of 05:00, mis-phasing their whole curve.)
+
+Deterministic insights (`healthInsights`) turn the same snapshot into ≤3 warm lines for the avatar
+menu — sleep-debt summary, recovery day, post-workout lift, slow start, nap window, wind-down —
+each time-gated, never guilt-framed.
+
+---
+
 ## 3. Activity-effects layer (the curve is reactive)
 
 The baseline is the prediction for a *neutral* day. Real energy is perturbed by **what you do**:
@@ -287,7 +488,8 @@ Three meals and two rims are first-class anchors, not leftovers:
 
 - **Sleep-inertia buffer.** The first **~30 min after waking** is grogginess, not free time — nothing is
   scheduled into `[wake, wake+30]`; the *gentle start* fills `[wake+30, wake+60]` (Tassi & Muzet 2000;
-  Hilditch & McHill 2019, doi:10.2147/NSS.S188911).
+  Hilditch & McHill 2019, doi:10.2147/NSS.S188911). The energy curve mirrors this buffer with the
+  post-wake dip (§2b) — calibrated by actual sleep when device data is connected.
 - **Breakfast at `wake + 60`** (30 min) — eating within the first ~2 h of waking supports circadian
   alignment and regular-pattern benefits (St-Onge et al. 2017 AHA statement,
   doi:10.1161/CIR.0000000000000476 — vendored).
@@ -354,6 +556,27 @@ Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows
 **Modulators**
 - Menstrual cycle — [PLOS One meta-analysis](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0318576), [PMC12384028](https://pmc.ncbi.nlm.nih.gov/articles/PMC12384028/), [PubMed 18413151](https://pubmed.ncbi.nlm.nih.gov/18413151/).
 - Weather/sunlight/temperature — [weather & daily mood](https://www.researchgate.net/publication/23302100_The_Effects_of_Weather_on_Daily_Mood_A_Multilevel_Approach), [temperature ≈ 21°C](https://link.springer.com/article/10.1007/BF01044907).
+
+**Sleep, recovery & device signals (§2b)**
+- Sleep inertia magnitude & time-course — Tassi & Muzet 2000, *Sleep Med Rev* — [doi:10.1053/smrv.2000.0098](https://doi.org/10.1053/smrv.2000.0098); dissipation ~15–60 min — Hilditch & McHill 2019 — [doi:10.2147/NSS.S188911](https://doi.org/10.2147/NSS.S188911).
+- Cumulative dose-response of sleep restriction (debt) — Van Dongen et al. 2003, *Sleep* 26(2):117–126 — [doi:10.1093/sleep/26.2.117](https://doi.org/10.1093/sleep/26.2.117).
+- Three-process alertness model (post-wake *W*, pre-sleep decline) — Åkerstedt & Folkard 1997 — [doi:10.3109/07420529709001149](https://doi.org/10.3109/07420529709001149).
+- Acute exercise → transient alertness/arousal boost — [PMC5928534](https://pmc.ncbi.nlm.nih.gov/articles/PMC5928534/) (also §3).
+- Pre-sleep wind-down / sleep hygiene — Irish et al. 2015 — [PMC4400203](https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/) (also §6).
+
+**Observed rhythm & sleep guidance (§2c)**
+- DLMO tracks the habitual sleep schedule — Burgess & Eastman 2005, *Neurosci Lett* — [doi:10.1016/j.neulet.2005.03.038](https://doi.org/10.1016/j.neulet.2005.03.038).
+- The "forbidden zone" / wake-maintenance zone before DLMO — Lavie 1986 — [doi:10.1016/0013-4694(86)90123-9](https://doi.org/10.1016/0013-4694(86)90123-9).
+- Nap length vs benefit & inertia (brief naps win) — Brooks & Lack 2006, *Sleep* 29(6):831–840 — [doi:10.1093/sleep/29.6.831](https://doi.org/10.1093/sleep/29.6.831); Hilditch et al. 2016 — [doi:10.1016/j.sleep.2016.12.016](https://doi.org/10.1016/j.sleep.2016.12.016).
+- Circadian adjustment in (consistent) shift schedules is partial — Folkard 2008, *Chronobiol Int* 25(2) — [doi:10.1080/07420520802106835](https://doi.org/10.1080/07420520802106835).
+- Practical phase-advance rate ~15–30 min/day; larger jumps fail outside the lab — chronotherapy practice ([overview](https://en.wikipedia.org/wiki/Chronotherapy_(sleep_phase))); advancing rhythms gradually pre-shift — Eastman & Burgess — [PMC1249488](https://pmc.ncbi.nlm.nih.gov/articles/PMC1249488/), [PMC3841985](https://pmc.ncbi.nlm.nih.gov/articles/PMC3841985/).
+- After a single bad night: keep the regular schedule, don't chase it ("sleeping in is self-inflicted jet lag") — [Cleveland Clinic](https://newsroom.clevelandclinic.org/2025/01/17/how-to-bounce-back-from-a-bad-nights-sleep), [Henry Ford Health](https://www.henryford.com/blog/2025/03/how-to-recover-from-a-bad-nights-sleep); ~2 nights of natural recovery — sleep-recovery literature.
+
+**Partial entrainment (§2d)**
+- Complete circadian adjustment in permanent night work is rare (~3% full, ~25% partial) — Folkard 2008, *Chronobiol Int* 25(2) — [doi:10.1080/07420520802106835](https://doi.org/10.1080/07420520802106835).
+- Compromise phase position / anchor sleep for night workers — Smith & Eastman 2008, *Sleep* 31(12) — [doi:10.1093/sleep/31.12.1639](https://doi.org/10.1093/sleep/31.12.1639).
+- Day sleep is shortened by the circadian alerting signal — Åkerstedt 2003 shift-work sleepiness review — [doi:10.1093/occmed/kqg046](https://doi.org/10.1093/occmed/kqg046).
+- Chronotype distribution (mid-sleep ~01:30–06:30 spans natural variation) — Roenneberg et al., MCTQ literature — [doi:10.1177/0748730402239679](https://doi.org/10.1177/0748730402239679).
 
 **Activity-effects layer**
 - Acute exercise → cognition/arousal — [PMC5928534](https://pmc.ncbi.nlm.nih.gov/articles/PMC5928534/), [PMC11519892](https://pmc.ncbi.nlm.nih.gov/articles/PMC11519892/).

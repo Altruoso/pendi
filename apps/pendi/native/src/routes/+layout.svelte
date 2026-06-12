@@ -10,7 +10,7 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
-	import { auth, prefs } from '@pendi/app-core';
+	import { auth, health, prefs } from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -29,6 +29,7 @@
 		await conn.init(DEFAULT_API_URL);
 		await initNativeRuntime();
 		prefs.init();
+		void health.init(); // non-blocking; inert off mobile
 		if (conn.configured) {
 			if (conn.mode !== 'local') void auth.restore();
 			// Mobile-only biometric gate; instant pass-through on desktop.

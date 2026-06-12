@@ -1,6 +1,7 @@
 import type {
 	DayOverride,
 	GeneratedDayPlan,
+	HealthSnapshot,
 	OnboardingProfile,
 	SaveOverrideRequest,
 	ScheduleUpdateRequest,
@@ -34,7 +35,11 @@ export async function makeLocalApi(): Promise<PendiApi> {
 	}
 
 	/** Resolve (or lazily create) the schedule and expand one day, like the server. */
-	async function planFor(profile: OnboardingProfile, date: string): Promise<GeneratedDayPlan> {
+	async function planFor(
+		profile: OnboardingProfile,
+		date: string,
+		health?: HealthSnapshot
+	): Promise<GeneratedDayPlan> {
 		let version = await currentVersion(date);
 		if (!version) {
 			version = {
@@ -49,7 +54,16 @@ export async function makeLocalApi(): Promise<PendiApi> {
 			await repos.schedules.append(LOCAL_USER, version);
 		}
 		const overrides = await repos.overrides.byDate(LOCAL_USER, date);
-		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides);
+		const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000)
+			.toISOString()
+			.slice(0, 10);
+		const nextWakeOverride = engine.wakeOverrideOf(
+			await repos.overrides.byDate(LOCAL_USER, nextDay).catch(() => [])
+		);
+		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
+			health,
+			nextWakeOverride
+		});
 	}
 
 	async function requireProfile(): Promise<OnboardingProfile> {
@@ -65,6 +79,11 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		ping: async () => true,
 		getChatCapabilities: async () => ({ available: false, model: null }),
 		getChatHistory: async () => [],
+		// Local mode is single-device: the health bridge reads directly, so
+		// there is no server to mirror the snapshot to (and nothing to fetch).
+		saveHealthSnapshot: async () => {},
+		getHealthSnapshot: async () => null,
+		deleteHealthSnapshot: async () => {},
 		getReleases: async () => [],
 		getTrackedMedia: async () => [],
 		getExamPlans: async () => [],
@@ -116,8 +135,11 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		},
 
 		// ── Day planning (the on-device core) ───────────────────────────────
-		generateDayPlan: async (profile: OnboardingProfile, date: string) =>
-			planFor(profile, date),
+		generateDayPlan: async (
+			profile: OnboardingProfile,
+			date: string,
+			opts?: { refresh?: boolean; refine?: boolean; health?: HealthSnapshot }
+		) => planFor(profile, date, opts?.health),
 
 		getSchedule: async (date?: string) => {
 			const d = date ?? todayStr();

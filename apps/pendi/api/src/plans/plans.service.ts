@@ -2,6 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   GeneratedDayPlan,
+  HealthSnapshot,
   OnboardingProfile,
   SaveOverrideRequest,
   ScheduleUpdateRequest,
@@ -12,13 +13,20 @@ import {
   buildBaseSchedule,
   resolveSchedule,
   expandSchedule,
+  wakeOverrideOf,
 } from '@pendi/engine';
 import { WeatherService } from '../weather/weather.service';
 import { ProfileRepository } from '../profile/profile.repository';
+import {
+  DayCopyRepository,
+  HealthSnapshotRepository,
+  type DayCopy,
+} from '@pendi/data';
 import { OverrideRepository, ScheduleRepository } from './plans.repository';
 import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
+import { healthContextFor } from './health-context';
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
@@ -56,6 +64,8 @@ export class PlansService {
     private readonly schedules: ScheduleRepository,
     private readonly overrides: OverrideRepository,
     private readonly releases: MediaReleaseRepository,
+    private readonly healthSnapshots: HealthSnapshotRepository,
+    private readonly dayCopies: DayCopyRepository,
     private readonly cache: CacheService,
   ) {}
 
@@ -71,9 +81,14 @@ export class PlansService {
     date: string,
     plan: GeneratedDayPlan,
     profile: OnboardingProfile,
+    health?: HealthSnapshot,
   ): string {
     const basis = JSON.stringify({
       p: profile,
+      // The compact health view Claude actually sees — stable across
+      // same-day refreshes, so an unchanged morning still hits the cache
+      // while a new workout/nap re-keys the copy.
+      h: healthContextFor(health),
       i: plan.intro,
       b: plan.blocks.map((b) => [
         b.id,
@@ -135,53 +150,89 @@ export class PlansService {
       profile?: OnboardingProfile;
       refine?: boolean;
       refresh?: boolean;
+      /** Device-health summary; falls back to the user's synced snapshot. */
+      health?: HealthSnapshot;
     } = {},
   ): Promise<GeneratedDayPlan> {
     const profile = opts.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
+    // No snapshot on the request (web, chat without a fresh one) → the one
+    // the native app last synced. The engine's same-day gate makes a stale
+    // snapshot harmlessly inert for other dates.
+    const health =
+      opts.health ??
+      (await this.healthSnapshots.get(userId).catch(() => null)) ??
+      undefined;
     const weather = await this.weather.forLocationOnDate(
       profile.location,
       date,
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.overrides.byDate(userId, date);
+    // Tomorrow's explicit wake (if any) lets tonight's bedtime back-plan.
+    const nextWakeOverride = wakeOverrideOf(
+      await this.overrides.byDate(userId, addDays(date, 1)).catch(() => []),
+    );
     // Tracked-media releases landing on this date get a suggested watch slot.
     const releases = await this.releases
       .forUser(userId, date, date)
       .catch(() => []);
     const plan = expandSchedule(blocks, profile, date, weather, overrides, {
       releases,
+      health,
+      nextWakeOverride,
     });
-    if (!opts.refine) return plan;
+
+    // The durable per-(user, date) copy — written when Claude refines a day,
+    // read back on EVERY later request for it: quiet `refine: false`
+    // refreshes keep the warm words instead of regressing to deterministic
+    // copy, and the web shows the same intro the phone's health-aware
+    // generation produced even when this request has no snapshot.
+    const saved = opts.refresh
+      ? null
+      : await this.dayCopies.get(userId, date).catch(() => null);
+    const applyCopy = (copy: {
+      intro: string;
+      recs: Record<string, string>;
+    }): GeneratedDayPlan => ({
+      ...plan,
+      intro: copy.intro || plan.intro,
+      blocks: plan.blocks.map((b) => ({
+        ...b,
+        recommendation: copy.recs[b.id] ?? b.recommendation,
+      })),
+    });
+
+    if (!opts.refine) return saved ? applyCopy(saved) : plan;
     if (this.generator.kind !== 'claude') {
-      return this.generator.refine(plan, profile);
+      return saved ? applyCopy(saved) : this.generator.refine(plan, profile, health);
     }
 
-    const key = this.copyKey(userId, date, plan, profile);
+    const key = this.copyKey(userId, date, plan, profile, health);
     if (!opts.refresh) {
       const cached = await this.cache.getJson<RefinedCopy>(key);
-      if (cached) {
-        return {
-          ...plan,
-          intro: cached.intro || plan.intro,
-          blocks: plan.blocks.map((b) => ({
-            ...b,
-            recommendation: cached.recs[b.id] ?? b.recommendation,
-          })),
-        };
-      }
+      if (cached) return applyCopy(cached);
     }
-    const refined = await this.generator.refine(plan, profile);
-    await this.cache.setJson(
-      key,
-      {
-        intro: refined.intro,
-        recs: Object.fromEntries(
-          refined.blocks.map((b) => [b.id, b.recommendation]),
-        ),
-      } satisfies RefinedCopy,
-      COPY_TTL_SEC,
-    );
+    // No health context on THIS request but a health-aware copy already
+    // exists for the day → it beats regenerating blander words.
+    if (saved?.healthAware && !healthContextFor(health)) {
+      return applyCopy(saved);
+    }
+    const refined = await this.generator.refine(plan, profile, health);
+    const copy: RefinedCopy = {
+      intro: refined.intro,
+      recs: Object.fromEntries(
+        refined.blocks.map((b) => [b.id, b.recommendation]),
+      ),
+    };
+    await this.cache.setJson(key, copy, COPY_TTL_SEC);
+    await this.dayCopies
+      .save(userId, date, {
+        ...copy,
+        healthAware: healthContextFor(health) != null,
+        createdAt: new Date().toISOString(),
+      } satisfies DayCopy)
+      .catch(() => {});
     return refined;
   }
 

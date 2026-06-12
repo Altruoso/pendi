@@ -139,8 +139,13 @@ export function resizeBlock(
 
 // ── Delete ───────────────────────────────────────────────────────────────────
 
+/** Engine-suggested blocks (nap, release slots) exist only inside the
+ *  expansion — there's no `add` override to delete, so dismissing them means
+ *  saving an `exclude` the engine respects on the next expand. */
+export const ENGINE_SUGGESTED = /^(nap$|release-)/;
+
 export function removeThisDay(date: string, block: PlanBlock): Promise<void> {
-	return block.recurring
+	return block.recurring || ENGINE_SUGGESTED.test(block.uid)
 		? api.saveOverride({ date, uid: block.uid, op: 'exclude' })
 		: api.deleteOverride(date, block.uid);
 }

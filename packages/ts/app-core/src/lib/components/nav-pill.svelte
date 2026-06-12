@@ -4,14 +4,22 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import {
+		Activity,
+		AlarmClock,
+		ChevronRight,
+		HeartPulse,
 		House,
+		Moon,
 		Settings,
+		Sparkles,
+		Sunrise,
 		RefreshCw,
 		LogOut,
 		MessageCircle,
 		Users,
 		Newspaper
 	} from '@lucide/svelte';
+	import type { HealthInsight, OnboardingProfile } from '@pendi/types';
 	import { cn } from '@pendi/ui';
 	import * as Popover from '@pendi/ui/popover';
 	import * as Avatar from '@pendi/ui/avatar';
@@ -20,6 +28,8 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
 	import { fetchAvatarUrl } from '$lib/avatar.js';
+	import { health } from '$lib/health.svelte.js';
+	import { loadProfile } from '$lib/profile.js';
 	import RemindersBell from './reminders-bell.svelte';
 
 	let menuOpen = $state(false);
@@ -62,6 +72,48 @@
 	$effect(() => {
 		if (menuOpen) void loadAvatar();
 	});
+
+	// ── Health insights (native mobile only — health.visible gates it) ──────
+	let insightProfile = $state<OnboardingProfile | null>(null);
+	let insights = $state<HealthInsight[]>([]);
+	const insightIcons = {
+		moon: Moon,
+		sunrise: Sunrise,
+		activity: Activity,
+		heart: HeartPulse,
+		sparkles: Sparkles,
+		alarm: AlarmClock
+	} as const;
+
+	// Recompute on every open: the rules are time-gated (morning slow-start,
+	// evening wind-down), so a stale list from hours ago would mislead.
+	$effect(() => {
+		if (!menuOpen || health.status !== 'connected') return;
+		void (async () => {
+			void health.refresh(); // throttled inside the store
+			try {
+				insightProfile ??= await loadProfile();
+			} catch {
+				/* offline — debt line still renders from the cached snapshot */
+			}
+			insights = insightProfile ? health.insightsFor(insightProfile) : [];
+		})();
+	});
+
+	let connectingHealth = $state(false);
+	async function connectHealth() {
+		connectingHealth = true;
+		try {
+			const ok = await health.connect();
+			if (ok) toast.success('Health connected — your days will tune to your sleep.');
+		} finally {
+			connectingHealth = false;
+		}
+	}
+	function openHealthSettings() {
+		menuOpen = false;
+		void goto('/settings/health');
+	}
 
 	function openSettings() {
 		menuOpen = false;
@@ -147,6 +199,71 @@
 			</div>
 
 			<div class="my-1 border-t"></div>
+
+			{#if health.visible}
+				{#if health.status === 'available'}
+					<!-- One warm invitation; declining leaves no trace. -->
+					<button
+						type="button"
+						onclick={connectHealth}
+						disabled={connectingHealth}
+						class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+					>
+						<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
+						<span class="min-w-0">
+							{connectingHealth ? 'Connecting…' : 'Connect health data'}
+							<span class="block text-xs text-muted-foreground">
+								Shape days around your sleep
+							</span>
+						</span>
+					</button>
+					<div class="my-1 border-t"></div>
+				{:else if health.status === 'setup-required'}
+					<button
+						type="button"
+						onclick={openHealthSettings}
+						class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+					>
+						<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
+						<span class="min-w-0">
+							Set up health data
+							<span class="block text-xs text-muted-foreground">
+								Health Connect needs a quick step
+							</span>
+						</span>
+					</button>
+					<div class="my-1 border-t"></div>
+				{:else if health.status === 'connected' && insights.length}
+					<!-- Sleep debt + up to two time-aware nudges, computed on-device. -->
+					<div class="space-y-1.5 px-2 py-1.5">
+						{#each insights as insight, i (insight.id)}
+							{@const Icon = insightIcons[insight.icon]}
+							{#if i === 0}
+								<div class="flex items-start gap-2.5 text-sm">
+									<Icon class="mt-0.5 size-4 shrink-0" style="color: var(--kind-rest)" />
+									<div class="min-w-0">
+										<p class="font-medium">{insight.title}</p>
+										<p class="text-xs leading-snug text-muted-foreground">{insight.body}</p>
+									</div>
+								</div>
+							{:else}
+								<div class="flex items-start gap-2.5 text-xs text-muted-foreground">
+									<Icon class="mt-0.5 size-3.5 shrink-0" />
+									<p class="min-w-0 leading-snug">{insight.body}</p>
+								</div>
+							{/if}
+						{/each}
+					</div>
+					<button
+						type="button"
+						onclick={openHealthSettings}
+						class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
+					>
+						Health details <ChevronRight class="size-3.5" />
+					</button>
+					<div class="my-1 border-t"></div>
+				{/if}
+			{/if}
 
 			<button
 				type="button"

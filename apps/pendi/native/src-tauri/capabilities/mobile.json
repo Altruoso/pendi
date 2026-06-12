@@ -1,7 +1,7 @@
 {
 	"$schema": "../gen/schemas/mobile-schema.json",
 	"identifier": "mobile",
-	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve.",
+	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve, health data for the energy model.",
 	"platforms": [
 		"android",
 		"iOS"
@@ -14,6 +14,7 @@
 		"barcode-scanner:allow-cancel",
 		"barcode-scanner:allow-check-permissions",
 		"barcode-scanner:allow-request-permissions",
-		"biometric:default"
+		"biometric:default",
+		"health:default"
 	]
 }

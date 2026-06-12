@@ -1,0 +1,203 @@
+/**
+ * THE single source of truth for the engine's science metadata and tunables.
+ * Every constant that shapes the energy curve, the activity economy, or the
+ * sleep guidance lives here — modules consume this catalog, never their own
+ * magic numbers. docs/ENERGY_MODEL.md documents each value with sources.
+ */
+import type { ActivityType } from "@pendi/types";
+
+// ── Activity economy (§3) ────────────────────────────────────────────────────
+
+export interface ActivityMeta {
+  /** Baseline energy demand/cost ∈ [0,1] (deep focus high, rest ≈ 0). */
+  requirement: number;
+  /** Expected energy delta the kernel applies (±, before outcome). */
+  expectedDelta: number;
+  /** Why — keeps the science reviewable next to the number. */
+  about: string;
+}
+
+export const ACTIVITY_META: Record<ActivityType, ActivityMeta> = {
+  movement: {
+    requirement: 0.5,
+    expectedDelta: 0.1,
+    about: "transient acute-exercise alertness boost (PMC5928534)",
+  },
+  focus: {
+    requirement: 0.8,
+    expectedDelta: -0.08,
+    about: "mental-fatigue after-effect of sustained demand (PMC7785754)",
+  },
+  leisure: {
+    requirement: 0.4,
+    expectedDelta: 0.05,
+    about: "mildly need-satisfying by default; outcome refines it (SDT)",
+  },
+  rest: {
+    requirement: 0.05,
+    expectedDelta: 0.12,
+    about: "restorative recovery (Attention Restoration Theory)",
+  },
+  meal: {
+    requirement: 0.2,
+    expectedDelta: 0.03,
+    about: "small comfort lift; the post-lunch dip is circadian, not the food",
+  },
+  other: {
+    requirement: 0.3,
+    expectedDelta: 0,
+    about: "neutral default",
+  },
+};
+
+/** Coefficient for the success/failure outcome offset (Δ ≈ ±c·req·value). */
+export const OUTCOME_C = 0.18;
+
+/** Activity kernels decay with this half-life-ish constant (minutes). */
+export const BLOCK_KERNEL_DECAY_MIN = 75;
+
+// ── Observed workouts & naps (§2b) ──────────────────────────────────────────
+
+export const WORKOUT_TUNING = {
+  /** kcal/min bands → kernel magnitude. */
+  lightMaxKcalPerMin: 5,
+  moderateMaxKcalPerMin: 9,
+  deltaLight: 0.05,
+  deltaModerate: 0.1,
+  deltaVigorous: 0.12,
+  /** Vigorous sessions past this length halve the boost (depletion). */
+  longVigorousMin: 75,
+  /** Duration fallback when kcal is missing: ≥ this counts moderate. */
+  moderateFallbackMin: 20,
+  decayMin: 90,
+  /** No boost within this window before the anchor bedtime. */
+  lateGuardMin: 90,
+  /** Ignore sessions shorter than this (noise). */
+  minSessionMin: 5,
+} as const;
+
+export const NAP_TUNING = {
+  /** Boost: min(capDelta, base + asleepMin·perMin). */
+  boostBase: 0.035,
+  boostPerMin: 0.0035,
+  boostCap: 0.12,
+  /** Naps past this length halve the boost (inertia tax)… */
+  longNapMin: 45,
+  boostDecayMin: 120,
+  /** …and past THIS length earn an explicit inertia dip first. */
+  inertiaThresholdMin: 30,
+  inertiaBase: 0.2,
+  inertiaPerMin: 0.004,
+  inertiaCap: 0.3,
+  inertiaDecayMin: 20,
+  /** No boost within this window before the anchor bedtime. */
+  lateGuardMin: 240,
+  /** Visible "easing awake" window after a long nap (minutes). */
+  groggyWindowMin: 30,
+} as const;
+
+// ── Wake dip & wind-down ramp (§2b) ─────────────────────────────────────────
+
+export const DIP_TUNING = {
+  depth: 0.35,
+  depthMax: 0.55,
+  tauMin: 18,
+  tauMaxMin: 30,
+  /** A night under this (asleep minutes) deepens the dip. */
+  shortNightMin: 360,
+  /** Visible grogginess window: base + severity stretch (minutes). */
+  windowBaseMin: 45,
+  windowStretchMin: 30,
+} as const;
+
+export const RAMP_TUNING = {
+  /** Melatonin window length before the anchor onset (DLMO ≈ 2 h). */
+  leadMin: 120,
+  /** Curve multiplier at lights-out. */
+  floor: 0.55,
+} as const;
+
+// ── Sleep quality & readiness multipliers (§2b) ──────────────────────────────
+
+export const SLEEP_TUNING = {
+  mMin: 0.8,
+  mMax: 1.03,
+  debtWeight: 0.12,
+  shortfallWeight: 0.08,
+  wellRestedBonus: 0.03,
+  /** A nap pays this fraction of its minutes against the shortfall. */
+  napCredit: 0.5,
+} as const;
+
+export const READINESS_TUNING = {
+  rhrStrainBpm: 4,
+  hrvStrainRatio: 0.8,
+  oneSignal: 0.95,
+  bothSignals: 0.92,
+} as const;
+
+// ── Circadian entrainment (§2d) — shift work is rarely fully entrained ──────
+
+export const ENTRAINMENT_TUNING = {
+  /**
+   * Natural chronotype spans roughly mid-sleep 01:30–06:30 — within ±3.5 h
+   * of the 03:00 reference the phase shift is genuine biology and is fully
+   * honored (owls are entrained owls, not "partially adjusted").
+   */
+  chronoMaxMin: 210,
+  /**
+   * The fraction of the WORK-IMPOSED excess shift the internal clock is
+   * assumed to follow. Only ~3% of permanent night workers fully entrain,
+   * ~25% partially (Folkard 2008); consistency raises λ, schedule flipping
+   * (day sleep on days off) drags it down.
+   */
+  lambdaBase: 0.25,
+  lambdaStability: 0.45,
+  lambdaFlipPenalty: 0.2,
+  lambdaMin: 0.15,
+  lambdaMax: 0.85,
+  /** λ inputs need at least this many nights to mean anything. */
+  minNights: 5,
+  /** Onset clusters this far apart (min), each with ≥2 nights → flipping. */
+  flipGapMin: 180,
+  /**
+   * Sleeping against the solar day runs short (circadian alerting cuts day
+   * sleep by 1–2 h) — projections expect this much less when the bedtime
+   * lands in the solar-day zone.
+   */
+  daySleepPenaltyMin: 75,
+  daySleepZoneStartMin: 4 * 60, // bedtime clock 04:00…
+  daySleepZoneEndMin: 12 * 60, // …12:00 counts as day sleep
+} as const;
+
+// ── Sleep guidance (§2c) — defends the user's target ────────────────────────
+
+export const GUIDANCE_TUNING = {
+  /**
+   * Chronic drift walks back toward the profile target at most this many
+   * minutes per night (practical phase-advance rate is 15–30 min/day —
+   * chronotherapy practice; Eastman & Burgess). One late night never moves
+   * the recommendation: the observed value is a multi-night median.
+   */
+  walkBackStepMin: 30,
+  /** Debt pulls bedtime earlier by up to this much… */
+  debtAdvanceMaxMin: 30,
+  /** …but never below target − this (regularity beats heroics). */
+  earlyFloorMin: 45,
+  /** And never below observed − this (the forbidden zone is real). */
+  forbiddenZoneFloorMin: 60,
+  /** A ≥30-min nap ending within 6 h of bed pushes it later by this. */
+  lateNapDelayMin: 30,
+  lateNapWindowMin: 360,
+  lateNapMinLengthMin: 30,
+  /** Sliding: trigger lead and the next-recommendation buffer. */
+  slideTriggerLeadMin: 15,
+  slideBufferMin: 30,
+  /** Sliding gives up at min(next sunrise, base + this). */
+  slideCapMin: 8 * 60,
+  /** Never slide within this window after the last sleep ended (just woke —
+   *  the night is done; tonight's recommendation is the base one). */
+  justWokeGuardMin: 120,
+  /** The observed median is consulted from this many nights. */
+  minNightsForObserved: 3,
+} as const;

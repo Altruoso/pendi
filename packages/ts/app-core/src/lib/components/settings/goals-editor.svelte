@@ -1,7 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile, Goal, GoalCategory, TimeWindow, ExamPlan } from '@pendi/types';
+	import type {
+		OnboardingProfile,
+		Goal,
+		GoalCategory,
+		TimeWindow,
+		ExamPlan,
+		Weekday
+	} from '@pendi/types';
 	import { unplacedGoals } from '@pendi/engine';
 	import { filterGoalPresets, inferRegion, EXAM_PRESETS, type GoalPreset } from '@pendi/presets';
 	import * as Select from '@pendi/ui/select';
@@ -176,6 +183,38 @@
 		);
 	}
 
+	// ── Preferred days: pin a goal to exact weekdays (else Pendi spreads the
+	// cadence evenly — the engine honors byDays outright when set). ──────────
+	const WEEK: { v: Weekday; l: string; full: string }[] = [
+		{ v: 'MO', l: 'M', full: 'Monday' },
+		{ v: 'TU', l: 'T', full: 'Tuesday' },
+		{ v: 'WE', l: 'W', full: 'Wednesday' },
+		{ v: 'TH', l: 'T', full: 'Thursday' },
+		{ v: 'FR', l: 'F', full: 'Friday' },
+		{ v: 'SA', l: 'S', full: 'Saturday' },
+		{ v: 'SU', l: 'S', full: 'Sunday' }
+	];
+	const weekOrder = (d: Weekday) => WEEK.findIndex((w) => w.v === d);
+	function toggleDay(label: string, day: Weekday) {
+		$formData.goals = $formData.goals.map((g) => {
+			if (g.label !== label) return g;
+			const cur = g.byDays ?? [];
+			const next = cur.includes(day)
+				? cur.filter((d) => d !== day)
+				: [...cur, day].sort((a, b) => weekOrder(a) - weekOrder(b));
+			// Picked days ARE the cadence; clearing them returns to auto-spread.
+			return next.length
+				? { ...g, byDays: next, cadencePerWeek: next.length }
+				: { ...g, byDays: undefined };
+		});
+	}
+	function setCadence(label: string, n: number) {
+		// Choosing a frequency means "let Pendi spread it" — explicit days clear.
+		$formData.goals = $formData.goals.map((g) =>
+			g.label === label ? { ...g, cadencePerWeek: n, byDays: undefined } : g
+		);
+	}
+
 	const catIcon = (c: GoalCategory) =>
 		GOAL_CATEGORIES.find((x) => x.v === c)?.icon ?? GOAL_CATEGORIES[0].icon;
 
@@ -288,10 +327,14 @@
 							<Select.Root
 								type="single"
 								value={String(g.cadencePerWeek)}
-								onValueChange={(v) => (g.cadencePerWeek = Number(v))}
+								onValueChange={(v) => setCadence(g.label, Number(v))}
 							>
 								<Select.Trigger class="w-full min-w-0">
-									<span class="truncate">{cadenceText(g.cadencePerWeek)}</span>
+									<span class="truncate">
+										{g.byDays?.length
+											? g.byDays.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3)).join(', ')
+											: cadenceText(g.cadencePerWeek)}
+									</span>
 								</Select.Trigger>
 								<Select.Content>
 									<Select.Item value="7" label="daily" />
@@ -323,6 +366,33 @@
 							/>
 						</div>
 					</div>
+					{#if g.cadencePerWeek < 7 || g.byDays?.length}
+						<div class="space-y-1">
+							<Label class="text-xs">
+								Preferred days
+								<span class="text-muted-foreground font-normal">
+									{g.byDays?.length ? '· pinned' : '· auto — Pendi spreads them'}
+								</span>
+							</Label>
+							<div class="flex gap-1">
+								{#each WEEK as d (d.v)}
+									{@const on = g.byDays?.includes(d.v) ?? false}
+									<button
+										type="button"
+										title={d.full}
+										aria-label="{d.full}{on ? ' — on' : ''}"
+										aria-pressed={on}
+										class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
+											? 'border-primary bg-primary/15 text-primary'
+											: 'text-muted-foreground hover:bg-muted'}"
+										onclick={() => toggleDay(g.label, d.v)}
+									>
+										{d.l}
+									</button>
+								{/each}
+							</div>
+						</div>
+					{/if}
 				</li>
 			{/each}
 		</ul>

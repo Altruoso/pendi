@@ -17,6 +17,7 @@ import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { SocialModule } from './social/social.module';
 import { ChatModule } from './chat/chat.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { ChatModule } from './chat/chat.module';
     TodosModule,
     SocialModule,
     ChatModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],

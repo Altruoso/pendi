@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
-	import { initRuntime, auth, prefs } from '@pendi/app-core';
+	import { initRuntime, auth, health, prefs } from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 
 	// Module scope: configured before any page mounts. The web shell is the
@@ -19,7 +19,9 @@
 
 	onMount(() => {
 		prefs.init();
-		void auth.restore();
+		// Health is read-only on the web — the phone syncs its snapshot, the
+		// fetch needs the session, so init after the auth restore settles.
+		void auth.restore().then(() => health.init());
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.

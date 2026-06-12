@@ -10,6 +10,8 @@ import {
 } from './repositories/todos.repository';
 import { FriendshipRepository, MeetupRepository } from './repositories/social.repository';
 import { ChatMessageRepository } from './repositories/chat.repository';
+import { HealthSnapshotRepository } from './repositories/health.repository';
+import { DayCopyRepository } from './repositories/day-copy.repository';
 import { UserRepository } from './repositories/user.repository';
 import {
   FeedRepository,
@@ -34,6 +36,8 @@ export interface PendiRepositories {
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
   chatMessages: ChatMessageRepository;
+  healthSnapshots: HealthSnapshotRepository;
+  dayCopies: DayCopyRepository;
   users: UserRepository;
   feeds: FeedRepository;
   feedItems: FeedItemRepository;
@@ -58,6 +62,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
     chatMessages: new ChatMessageRepository(handle),
+    healthSnapshots: new HealthSnapshotRepository(handle),
+    dayCopies: new DayCopyRepository(handle),
     users: new UserRepository(handle),
     feeds: new FeedRepository(handle),
     feedItems: new FeedItemRepository(handle),

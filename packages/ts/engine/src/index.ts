@@ -7,14 +7,9 @@ import type {
   OnboardingProfile,
   WeatherSummary,
   GeneratedDayPlan,
-  EnergyPoint,
+  HealthSnapshot,
 } from "@pendi/types";
-import {
-  baselineEnergy,
-  applyActivityEffects,
-  weatherMultiplier,
-  SAMPLE_STEP,
-} from "./energy-model.js";
+import { predictEnergy } from "./energy-model.js";
 import {
   buildBaseSchedule,
   expandSchedule,
@@ -29,12 +24,9 @@ export * from "./schedule.js";
 export * from "./goal-config.js";
 export * from "./resolve-day.js";
 export * from "./substitutions.js";
-
-const clamp = (x: number) => Math.max(0, Math.min(1, x));
-
-function toCurve(values: number[]): EnergyPoint[] {
-  return values.map((value, i) => ({ minutes: i * SAMPLE_STEP, value }));
-}
+export * from "./health.js";
+export * from "./health-insights.js";
+export * from "./sleep-guidance.js";
 
 /**
  * Generate a day for a profile with no stored schedule: build the base recurring
@@ -59,15 +51,20 @@ export function generateDayPlan(
 
 /**
  * Re-predict the rest of the day after the user logs how blocks actually went
- * (each block's `outcome`). Same profile + blocks, fresh activity effects.
+ * (each block's `outcome`). Same profile + blocks, fresh activity effects —
+ * the one §2 curve pipeline (energy-model.ts `predictEnergy`).
  */
 export function repredict(
   profile: OnboardingProfile,
   plan: GeneratedDayPlan,
   weather?: WeatherSummary,
+  health?: HealthSnapshot,
 ): GeneratedDayPlan {
-  const w = weatherMultiplier(weather);
-  const base = baselineEnergy(profile, plan.date).map((v) => clamp(v * w));
-  const withActivity = applyActivityEffects(base, plan.blocks);
-  return { ...plan, energyCurve: toCurve(withActivity) };
+  return {
+    ...plan,
+    energyCurve: predictEnergy(profile, plan.date, plan.blocks, {
+      weather,
+      health,
+    }),
+  };
 }

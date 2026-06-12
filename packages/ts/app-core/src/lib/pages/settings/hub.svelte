@@ -5,6 +5,7 @@
 		User,
 		Dumbbell,
 		CalendarClock,
+		HeartPulse,
 		Home,
 		CalendarDays,
 		Palette,
@@ -14,6 +15,7 @@
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
+	import { health } from '$lib/health.svelte.js';
 	import { getSettingsCtx } from '$lib/components/settings/context.js';
 
 	const ctx = getSettingsCtx();
@@ -79,6 +81,16 @@
 			desc: 'Theme, accent, typeface, bionic reading.'
 		},
 		{
+			// Native mobile only — filtered out below when no health bridge.
+			href: '/settings/health',
+			icon: HeartPulse,
+			title: 'Health',
+			desc: () =>
+				health.status === 'connected'
+					? 'Connected · sleep, workouts & heart shape your energy.'
+					: 'Use your sleep & activity to shape your day.'
+		},
+		{
 			href: '/settings/account',
 			icon: ShieldAlert,
 			title: 'Account',
@@ -87,6 +99,9 @@
 	];
 
 	const text = (d: string | (() => string)) => (typeof d === 'function' ? d() : d);
+	const visibleSections = $derived(
+		sections.filter((s) => s.href !== '/settings/health' || health.visible)
+	);
 
 	async function logout() {
 		await auth.logout();
@@ -103,7 +118,7 @@
 </header>
 
 <div class="space-y-3">
-	{#each sections as s (s.href)}
+	{#each visibleSections as s (s.href)}
 		<button
 			type="button"
 			onclick={() => goto(s.href)}

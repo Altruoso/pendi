@@ -2,6 +2,7 @@ import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AvatarRepository,
   ChatMessageRepository,
+  DayCopyRepository,
   FeedItemRepository,
   FeedRepository,
   FeedSubscriptionRepository,
@@ -10,6 +11,7 @@ import {
   ExamPlanRepository,
   FocusSessionRepository,
   FriendshipRepository,
+  HealthSnapshotRepository,
   MediaReleaseRepository,
   MeetupRepository,
   OverrideRepository,
@@ -27,6 +29,7 @@ import { PurgeService } from './purge.service';
 const simpleRepos = [
   ProfileRepository,
   AvatarRepository,
+  DayCopyRepository,
   ScheduleRepository,
   OverrideRepository,
   TrackedMediaRepository,
@@ -35,6 +38,7 @@ const simpleRepos = [
   FocusSessionRepository,
   ExamPlanRepository,
   FriendshipRepository,
+  HealthSnapshotRepository,
   MeetupRepository,
   ChatMessageRepository,
   UserRepository,

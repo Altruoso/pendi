@@ -29,6 +29,7 @@ import {
   type CreateExamPlanRequest,
   type CreateReminderRequest,
   type CreateTodoRequest,
+  HealthSnapshot,
   type MediaKind,
   type ProposeMeetupRequest,
   type RecordFocusRequest,
@@ -165,11 +166,13 @@ export class PendiClient {
 
   /** Resolve + expand a day (schedule + overrides → energy curve + blocks).
    *  `refine: false` → deterministic plan only (fast, zero AI credits);
-   *  `refresh: true` forces a fresh AI copy-rewrite (bypasses the server cache). */
+   *  `refresh: true` forces a fresh AI copy-rewrite (bypasses the server cache).
+   *  `health` is the compact device summary (native mobile) — request-scoped,
+   *  shapes the curve, never persisted server-side. */
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
-    opts?: { refresh?: boolean; refine?: boolean },
+    opts?: { refresh?: boolean; refine?: boolean; health?: HealthSnapshot },
   ): Promise<GeneratedDayPlan> {
     return GeneratedDayPlan.parse(
       await this.post(`/plans/generate`, {
@@ -177,8 +180,37 @@ export class PendiClient {
         date,
         refresh: opts?.refresh ?? false,
         refine: opts?.refine ?? true,
+        ...(opts?.health ? { health: opts.health } : {}),
       }),
     );
+  }
+
+  /** Sync this device's compact health snapshot so other devices (web) see
+   *  the same sleep guidance and the server plans health-aware days. */
+  async saveHealthSnapshot(snapshot: HealthSnapshot): Promise<void> {
+    await this.json(`/health/snapshot`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(snapshot),
+    });
+  }
+
+  /** The last-synced health snapshot (null when never synced). */
+  async getHealthSnapshot(): Promise<HealthSnapshot | null> {
+    const res = (await this.json(`/health/snapshot`)) as {
+      snapshot: unknown;
+    };
+    if (!res?.snapshot) return null;
+    const parsed = HealthSnapshot.safeParse(res.snapshot);
+    return parsed.success ? parsed.data : null;
+  }
+
+  /** Stop syncing — removes the server copy of the snapshot. */
+  async deleteHealthSnapshot(): Promise<void> {
+    const res = await this.request(`/health/snapshot`, { method: "DELETE" });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete health snapshot`);
+    }
   }
 
   /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.) */
@@ -577,11 +609,13 @@ export class PendiClient {
   /**
    * One conversational turn, streamed. Yields typed events: `text` deltas,
    * `tool_start`/`tool_result` activity, `plan_updated` (refresh the day!),
-   * `error`, and a final `done`.
+   * `error`, and a final `done`. `health` is the compact device summary
+   * (native mobile) so the assistant plans with real sleep/workout data.
    */
   async *chatStream(
     message: string,
     signal?: AbortSignal,
+    health?: HealthSnapshot,
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -601,7 +635,7 @@ export class PendiClient {
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ message, client }),
+      body: JSON.stringify({ message, client, ...(health ? { health } : {}) }),
       signal,
     });
     if (!res.ok || !res.body) {

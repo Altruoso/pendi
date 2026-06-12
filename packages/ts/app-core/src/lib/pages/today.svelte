@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { GeneratedDayPlan, OnboardingProfile, PlanBlock } from '@pendi/types';
+	import { groggyWindows, projectedSleepCycle, sleepGuidance } from '@pendi/engine';
 	import { onMount } from 'svelte';
 	import {
 		getLocalTimeZone,
@@ -14,10 +15,12 @@
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
+	import EventDetails from '$lib/components/event-details.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
-	import { moveBlock, resizeBlock, removeThisDay, fieldsOf } from '$lib/events.js';
+	import { moveBlock, resizeBlock, removeThisDay, fieldsOf, ENGINE_SUGGESTED } from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
@@ -78,6 +81,8 @@
 	async function buildDay() {
 		const mine = ++reqId;
 		view = 'loading';
+		// Fresh device data (throttled) so the curve reflects last night.
+		void health.refresh();
 		let loaded;
 		try {
 			loaded = await loadProfile();
@@ -92,7 +97,9 @@
 		}
 		profile = loaded;
 		try {
-			const result = await api.generateDayPlan(loaded, dateStr);
+			const result = await api.generateDayPlan(loaded, dateStr, {
+				health: health.snapshotForPlanning()
+			});
 			if (mine !== reqId) return;
 			plan = result;
 			view = 'ready';
@@ -107,7 +114,10 @@
 		if (!profile) return buildDay();
 		const mine = ++reqId;
 		try {
-			const result = await api.generateDayPlan(profile, dateStr, { refine });
+			const result = await api.generateDayPlan(profile, dateStr, {
+				refine,
+				health: health.snapshotForPlanning()
+			});
 			if (mine !== reqId) return;
 			plan = result;
 			view = 'ready';
@@ -178,6 +188,14 @@
 		editorBlock = block;
 		editorOpen = true;
 	}
+	// Tap = read first: the details dialog shows the full text the timeline
+	// clips; Edit is its explicit second step.
+	let detailsOpen = $state(false);
+	let detailsBlock = $state<PlanBlock | null>(null);
+	function openDetails(block: PlanBlock) {
+		detailsBlock = block;
+		detailsOpen = true;
+	}
 	const hhmmOf = (min: number) =>
 		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
@@ -204,7 +222,9 @@
 	async function commitRemove(block: PlanBlock) {
 		const date = dateStr;
 		const fields = fieldsOf(block);
-		const wasRecurring = block.recurring;
+		// Engine suggestions (nap/release) are dismissed via an exclude
+		// override, so undo = delete that override — same as recurring.
+		const wasRecurring = block.recurring || ENGINE_SUGGESTED.test(block.uid);
 		try {
 			await removeThisDay(date, block);
 			await refreshQuiet(false);
@@ -274,6 +294,128 @@
 		if (v !== handledPlanVersion) {
 			handledPlanVersion = v;
 			if (started) void refreshQuiet(false);
+		}
+	});
+
+	// Fresh device-health data landed (a workout/nap was just logged, or the
+	// first read finished after the plan rendered) — quietly re-predict the
+	// day so the curve and any nap suggestion reflect reality on their own.
+	let handledHealthRevision = health.revision;
+	$effect(() => {
+		const v = health.revision;
+		if (v !== handledHealthRevision) {
+			handledHealthRevision = v;
+			if (started && isToday) void refreshQuiet(false);
+		}
+	});
+
+	// ── Sleep guidance: live bedtime/melatonin markers from the observed
+	// rhythm — re-evaluated every minute so the recommendation keeps sliding
+	// ahead of "now" if the user stays up (and gives up past sunrise).
+	let minuteTick = $state(0);
+	$effect(() => {
+		const t = setInterval(() => (minuteTick += 1), 60_000);
+		return () => clearInterval(t);
+	});
+	const fmtHM = (m: number) =>
+		`${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+	const toMinOf = (hm?: string) => {
+		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
+		return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
+	};
+	const guidance = $derived.by(() => {
+		void minuteTick;
+		if (!profile) return null;
+		try {
+			// Falls back to profile times without device data — the windows are
+			// universal chronobiology; the snapshot just calibrates them. An
+			// explicit wake set for tomorrow back-plans tonight's bedtime.
+			return sleepGuidance(
+				health.snapshot ?? undefined,
+				profile,
+				Date.now(),
+				plan?.weather?.sunrise,
+				{ nextWakeMin: toMinOf(plan?.nextWakeOverride) }
+			);
+		} catch {
+			return null;
+		}
+	});
+	// Future days project the recovery path: each viewed day shows ITS night's
+	// bedtime (walking ≤30 min back toward the target), the morning wake from
+	// the previous projected night, and that night's melatonin window — so
+	// paging forward shows the pattern converging, not one frozen suggestion.
+	const dayDiff = $derived(selectedDate.compare(todayDate));
+	const projection = $derived.by(() => {
+		if (dayDiff <= 0 || !profile) return null;
+		try {
+			return projectedSleepCycle(health.snapshot ?? undefined, profile, dayDiff);
+		} catch {
+			return null;
+		}
+	});
+	// Each viewed date shows one full CYCLE as a pair: its bedtime AND the
+	// wake that follows (today: 23:32 → 07:32 both marked here; tomorrow:
+	// its readjusted pair). The calendar date is just the viewport — a night
+	// worker's 06:00 bedtime and 14:00 wake pair the same way. Future pairs
+	// re-sync the moment new sleep data arrives — a reviewable projection,
+	// not a promise.
+	const recBedtime = $derived.by(() => {
+		if (isToday) {
+			return guidance && guidance.state !== 'past-sunrise'
+				? fmtHM(guidance.bedtimeMin)
+				: undefined;
+		}
+		return projection ? fmtHM(projection.bedtimeMin) : undefined;
+	});
+	const recWake = $derived.by(() => {
+		// An explicit wake set for the viewed day IS the wake — the set
+		// marker (via the wake prop) shows it; no duplicate suggestion.
+		if (plan?.wakeOverride) return undefined;
+		if (!recBedtime) return undefined;
+		if (isToday) return guidance ? fmtHM(guidance.wakeMin) : undefined;
+		return projection ? fmtHM(projection.wakeMin) : undefined;
+	});
+	// The same pairing inlined on the bedtime marker, so the link is explicit
+	// even when the two markers sit far apart on the axis.
+	const recWakeHint = $derived(recWake);
+	const melatonin = $derived.by(() => {
+		if (isToday) {
+			return guidance
+				? { start: fmtHM(guidance.melatonin.startMin), end: fmtHM(guidance.melatonin.endMin) }
+				: undefined;
+		}
+		return projection
+			? {
+					start: fmtHM(projection.melatonin.startMin),
+					end: fmtHM(projection.melatonin.endMin)
+				}
+			: undefined;
+	});
+	// Grogginess windows: device-calibrated today; anchored to the day-cycle's
+	// projected wake on future days; engine default otherwise.
+	const groggy = $derived.by(() => {
+		if (!profile) return [];
+		// An explicit wake for the viewed day anchors its grogginess window.
+		const ov = toMinOf(plan?.wakeOverride);
+		if (ov != null) {
+			return [{ start: fmtHM(ov), end: fmtHM((ov + 45) % 1440) }];
+		}
+		if (dayDiff > 0 && projection) {
+			return [
+				{
+					start: fmtHM(projection.wakeMin),
+					end: fmtHM((projection.wakeMin + 45) % 1440)
+				}
+			];
+		}
+		try {
+			return groggyWindows(profile, health.snapshot ?? undefined, dateStr).map((w) => ({
+				start: fmtHM(w.startMin),
+				end: fmtHM(w.endMin)
+			}));
+		} catch {
+			return [];
 		}
 	});
 </script>
@@ -390,16 +532,27 @@
 				blocks={plan.blocks}
 				energyCurve={plan.energyCurve}
 				date={dateStr}
-				wake={profile?.wake}
+				wake={plan.wakeOverride ?? profile?.wake}
 				sleep={profile?.sleep}
 				sunrise={plan.weather?.sunrise}
 				sunset={plan.weather?.sunset}
 				weatherEvents={plan.weather?.events ?? []}
+				{melatonin}
+				{groggy}
+				{recBedtime}
+				{recWake}
+				{recWakeHint}
 				now
-				onEdit={openEdit}
+				onEdit={openDetails}
 				onMove={commitMove}
 				onResize={commitResize}
 				onAdd={openAdd}
+				onRemove={commitRemove}
+			/>
+			<EventDetails
+				bind:open={detailsOpen}
+				block={detailsBlock}
+				onEdit={openEdit}
 				onRemove={commitRemove}
 			/>
 			<EventEditor

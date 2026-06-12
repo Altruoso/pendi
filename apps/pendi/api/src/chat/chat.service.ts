@@ -2,8 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
-import type { ChatToolUse, MediaRelease, OnboardingProfile, Todo, TrackedMedia } from '@pendi/types';
+import type {
+  ChatToolUse,
+  HealthSnapshot,
+  MediaRelease,
+  OnboardingProfile,
+  Todo,
+  TrackedMedia,
+} from '@pendi/types';
 import { ProfileRepository } from '../profile/profile.repository';
+import { HealthSnapshotRepository } from '@pendi/data';
 import { ChatMessageRepository } from './chat.repository';
 import { MediaReleaseRepository, TrackedMediaRepository } from '../media/media.repository';
 import { computeBacklog } from '../media/backlog';
@@ -12,7 +20,9 @@ import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
+import { sleepGuidance } from '@pendi/engine';
 import { CHAT_TOOLS, ChatToolRunner } from './chat.tools';
+import { healthContextFor, hhmmOfMin } from '../plans/health-context';
 
 const MAX_LOOPS = 8;
 const HISTORY_LIMIT = 30;
@@ -67,6 +77,28 @@ const PERSONA =
   `avoids the post-lunch dip; creative work likes loose evenings.\n` +
   `- Use their amenities: rain + a VR headset with Beat Saber = cardio stays indoors. ` +
   `Releases they track are legitimate plans, not guilty pleasures.\n` +
+  `- When the context has a "health" section it is real, fresh data from their device ` +
+  `(sleep, naps, workouts, recovery) and the energy curve already accounts for it. Plan ` +
+  `WITH it: a short night means front-load lighter work and protect the wind-down; a ` +
+  `finished workout means the next ~90 min are a genuine high; if a "Power nap" block ` +
+  `was suggested, treat it as legitimate. Acknowledge health naturally and warmly — ` +
+  `never lecture, never diagnose, never guilt. If asked "how did I sleep?", answer ` +
+  `from the health section.\n` +
+  `- The user's OBSERVED rhythm (health.pattern) defines their "night" — never assume ` +
+  `wall-clock night. A stable pattern of sleeping 06:00–14:00 means a shift worker: ` +
+  `their melatonin window and bedtime guidance (health.bedtime) follow that pattern, ` +
+  `their "morning" starts at 14:00, and you must NEVER suggest sleep or wind-down ` +
+  `during their work block. bedtime.state "sliding" means they're up past their best ` +
+  `window (gentle, no guilt); "past-sunrise" means the night is gone — help them have ` +
+  `a steady day instead of forcing sleep. Whenever you suggest a bedtime, pair it with ` +
+  `the matching wake (bedtime.impliedWakeAt) — a later night means a later alarm, ` +
+  `never a shorter sleep.\n` +
+  `- "I need to wake at X tomorrow" / "my flight/marathon/exam is at Y" → set_wake_time ` +
+  `for that date (wake comfortably before Y when they give an event time — ~2h for a ` +
+  `flight, ~1.5h for a race, adjust to context). Tell them the impliedBedtime the tool ` +
+  `returns, then check that evening with get_day_plan and offer to move anything that ` +
+  `now runs past it. clear_wake_time undoes it ("marathon's off"). One-off only — the ` +
+  `standing schedule is untouched.\n` +
   `- Tools are the ONLY way anything changes. Work in this order: decide → call the ` +
   `tools → THEN write your confirmation. If your reply contains "Done / Fixed / ` +
   `moved / added / now runs…", the matching tool calls must already exist earlier in ` +
@@ -99,6 +131,7 @@ export class ChatService {
     overrides: OverrideRepository,
     reminders: ReminderRepository,
     private readonly trackedMedia: TrackedMediaRepository,
+    private readonly healthSnapshots: HealthSnapshotRepository,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -112,6 +145,7 @@ export class ChatService {
       this.todos,
       reminders,
       trackedMedia,
+      profiles,
     );
   }
 
@@ -128,13 +162,16 @@ export class ChatService {
     userId: string,
     profile: OnboardingProfile,
     clock?: ClientClock,
+    health?: HealthSnapshot,
   ): Promise<string> {
     // The user's wall clock beats the server's (containers run UTC). Their
     // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
     const date = clock?.localTime.slice(0, 10) ?? today();
     const nowIso = new Date().toISOString();
     const [plan, releases, todos, tracked, pastReleases] = await Promise.all([
-      this.plans.generateForDate(userId, date, { profile }).catch(() => null),
+      this.plans
+        .generateForDate(userId, date, { profile, health })
+        .catch(() => null),
       this.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
       this.todos.listByUser(userId).catch((): Todo[] => []),
       this.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
@@ -168,6 +205,33 @@ export class ChatService {
           (c) => `${c.label} ${c.days.join(',')} ${c.start}-${c.end}`,
         ),
       },
+      // Real device data (sleep, naps, workouts, recovery) — the energy
+      // curve behind todayPlan already accounts for it. `bedtime` is the
+      // live recommendation at the user's clock (slides if they stay up).
+      health: (() => {
+        const ctx = healthContextFor(health);
+        if (!ctx || !health || !clock || !profile) return ctx;
+        try {
+          // The client's wall clock, as an epoch the snapshot's tz maps back
+          // to the same local minutes the engine reasons in.
+          const nowMs =
+            Date.parse(`${clock.localTime.replace(' ', 'T')}:00.000Z`) -
+            health.tzOffsetMin * 60_000;
+          const g = sleepGuidance(health, profile, nowMs, plan?.weather?.sunrise);
+          return {
+            ...ctx,
+            bedtime: {
+              recommendedAt: hhmmOfMin(g.bedtimeMin),
+              impliedWakeAt: hhmmOfMin(g.wakeMin),
+              state: g.state,
+              melatoninWindow: `${hhmmOfMin(g.melatonin.startMin)}–${hhmmOfMin(g.melatonin.endMin)}`,
+              basis: g.basis,
+            },
+          };
+        } catch {
+          return ctx;
+        }
+      })(),
       todayPlan: plan
         ? {
             weather: plan.weather,
@@ -208,6 +272,7 @@ export class ChatService {
     message: string,
     res: Response,
     clock?: ClientClock,
+    health?: HealthSnapshot,
   ): Promise<void> {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -229,9 +294,14 @@ export class ChatService {
         send('done', {});
         return;
       }
+      // Web turns carry no snapshot — fall back to the synced one.
+      health =
+        health ??
+        (await this.healthSnapshots.get(userId).catch(() => null)) ??
+        undefined;
       const [history, context] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
-        this.contextBlock(userId, profile, clock),
+        this.contextBlock(userId, profile, clock, health),
       ]);
 
       // Replay history so the model's in-context past SHOWS real tool calling.
@@ -356,6 +426,7 @@ export class ChatService {
               profile,
               tu.name,
               tu.input,
+              health,
             );
             toolLog.push({ name: tu.name, summary: outcome.summary });
             if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);

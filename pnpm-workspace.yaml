@@ -1,6 +1,10 @@
 packages:
   - "apps/**/*"
   - "packages/ts/*"
+  # Tauri plugin submodule — its guest-js package (tauri-plugin-health-api)
+  # is consumed by the native shell; the exact (non-recursive) glob keeps
+  # the plugin's own examples/ out of this workspace.
+  - "packages/tauri-plugin-health"
 # Rust packages live under packages/rust/ but are managed by Cargo, not pnpm.
 
 catalog:

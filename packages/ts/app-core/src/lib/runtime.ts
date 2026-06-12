@@ -1,5 +1,6 @@
 import type { ConnectivityMode } from '@pendi/types';
 import type { PendiApi } from './api.js';
+import type { HealthBridge } from './health-bridge.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -28,6 +29,11 @@ export interface AppRuntime {
 	 * after changing what this returns.
 	 */
 	createApi?(): PendiApi;
+	/**
+	 * Native-only health-data bridge (HealthKit / Health Connect). Provided by
+	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
+	 */
+	health?: HealthBridge;
 }
 
 const TOKEN_KEY = 'pendi_token';
@@ -73,5 +79,6 @@ export const runtime = {
 	},
 	fetchImpl: () => current.fetchImpl(),
 	authInvalid: () => current.onAuthInvalid?.(),
-	createApi: (): PendiApi | undefined => current.createApi?.()
+	createApi: (): PendiApi | undefined => current.createApi?.(),
+	health: (): HealthBridge | undefined => current.health
 };

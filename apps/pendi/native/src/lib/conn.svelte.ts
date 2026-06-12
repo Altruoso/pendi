@@ -53,6 +53,19 @@ class ConnStore {
 				// Corrupt dev state — start fresh.
 			}
 		}
+		// Cloudflare quick tunnels are single-session: a persisted
+		// *.trycloudflare.com URL from a previous `tauri dev` run is dead by
+		// definition. Re-point at this build's PUBLIC_API_URL (the live
+		// tunnel) and heal the store — the token stays valid, since it's the
+		// same API behind a new hostname.
+		if (
+			/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(this.apiUrl) &&
+			defaultApiUrl &&
+			this.apiUrl !== defaultApiUrl
+		) {
+			this.apiUrl = defaultApiUrl;
+			await this.#persist();
+		}
 		if (!this.apiUrl) this.apiUrl = defaultApiUrl;
 		this.loaded = true;
 	}

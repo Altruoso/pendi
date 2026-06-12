@@ -18,6 +18,7 @@
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
+	import { health } from '$lib/health.svelte.js';
 
 	type Bubble = {
 		role: 'user' | 'assistant';
@@ -66,7 +67,7 @@
 			bubbles = bubbles.map((b, i) => (i === bubbles.length - 1 ? fn(b) : b));
 		};
 		try {
-			for await (const ev of api.chatStream(message, abort.signal)) {
+			for await (const ev of api.chatStream(message, abort.signal, health.snapshotForPlanning())) {
 				if (ev.type === 'text') {
 					patch((b) => ({ ...b, text: b.text + ev.delta }));
 					void scrollDown();

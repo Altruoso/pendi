@@ -1,7 +1,12 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { recommendFeeds, inferRegion } from '@pendi/presets';
-import { TrackMediaRequest, type OnboardingProfile } from '@pendi/types';
+import {
+  TrackMediaRequest,
+  type HealthSnapshot,
+  type OnboardingProfile,
+} from '@pendi/types';
 import { z } from 'zod';
+import { sleepNeedMin } from '@pendi/engine';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
@@ -12,6 +17,7 @@ import {
 } from '../media/media.repository';
 import { computeBacklog } from '../media/backlog';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
+import { ProfileRepository } from '../profile/profile.repository';
 
 /** What a tool run hands back to the loop + the UI chips. */
 export interface ToolOutcome {
@@ -65,6 +71,11 @@ const UpdateRecurring = z.object({
 const RemoveRecurring = z.object({
   uid: z.string().min(1),
 });
+const SetWakeTime = z.object({
+  date: z.string().regex(DATE),
+  wakeLocal: z.string().regex(CLOCK),
+});
+const ClearWakeTime = z.object({ date: z.string().regex(DATE) });
 const CreateTodoTool = z.object({
   title: z.string().min(1).max(200),
   deadline: z.string().regex(DATE).optional(),
@@ -196,6 +207,29 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'set_wake_time',
+    description:
+      "Set a ONE-OFF wake time for a date — 'I need to be up at 05:00 tomorrow, marathon/flight/early meeting'. The day's energy curve, grogginess window and wake marker re-anchor to it, and the PREVIOUS night's recommended bedtime automatically back-plans to wake − sleep need. The result includes impliedBedtime: tell the user, and offer to move any late-evening blocks that now collide with it. This does NOT change the standing schedule.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'YYYY-MM-DD the user wakes up' },
+        wakeLocal: { type: 'string', description: 'HH:MM 24h' },
+      },
+      required: ['date', 'wakeLocal'],
+    },
+  },
+  {
+    name: 'clear_wake_time',
+    description:
+      "Remove a previously set one-off wake time for a date (the plan returns to the profile wake). Call when the user cancels the early start ('marathon's off').",
+    input_schema: {
+      type: 'object',
+      properties: { date: { type: 'string', description: 'YYYY-MM-DD' } },
+      required: ['date'],
+    },
+  },
+  {
     name: 'get_watch_backlog',
     description:
       "Aired-but-unwatched episodes per tracked series, with per-episode and total minutes. ALWAYS call this before scheduling catch-up/backlog watching — size the block from totalMin (plus a small buffer), never guess. If totalMin exceeds the free time today, schedule what fits and say what's left.",
@@ -276,6 +310,7 @@ export class ChatToolRunner {
     private readonly todos: TodoRepository,
     private readonly reminders: ReminderRepository,
     private readonly trackedMedia: TrackedMediaRepository,
+    private readonly profiles: ProfileRepository,
   ) {}
 
   async run(
@@ -283,6 +318,7 @@ export class ChatToolRunner {
     profile: OnboardingProfile,
     name: string,
     input: unknown,
+    health?: HealthSnapshot,
   ): Promise<ToolOutcome> {
     switch (name) {
       case 'get_day_plan': {
@@ -291,6 +327,7 @@ export class ChatToolRunner {
           .parse(input);
         const plan = await this.plans.generateForDate(userId, date, {
           profile,
+          health,
         });
         return {
           result: {
@@ -459,6 +496,38 @@ export class ChatToolRunner {
           mutatedDate: req.date,
         };
       }
+      case 'set_wake_time': {
+        const req = SetWakeTime.parse(input);
+        await this.plans.applyOverride(
+          userId,
+          {
+            date: req.date,
+            uid: 'wake',
+            op: 'modify',
+            patch: { startLocal: req.wakeLocal },
+          },
+          'llm',
+        );
+        const [h, m] = req.wakeLocal.split(':').map(Number);
+        const bed = (h * 60 + m - sleepNeedMin(profile.age) + 1440) % 1440;
+        const impliedBedtime = `${String(Math.floor(bed / 60)).padStart(2, '0')}:${String(bed % 60).padStart(2, '0')}`;
+        return {
+          result: { ok: true, wake: req.wakeLocal, impliedBedtime },
+          summary: `Wake set to ${req.wakeLocal} on ${req.date} (lights out ~${impliedBedtime} the night before)`,
+          mutatedDate: req.date,
+        };
+      }
+
+      case 'clear_wake_time': {
+        const req = ClearWakeTime.parse(input);
+        await this.plans.removeOverride(userId, req.date, 'wake');
+        return {
+          result: { ok: true },
+          summary: `Cleared the one-off wake time on ${req.date}`,
+          mutatedDate: req.date,
+        };
+      }
+
       case 'update_recurring_block': {
         const req = UpdateRecurring.parse(input);
         const version = await this.plans.getSchedule(userId, today());
@@ -486,6 +555,28 @@ export class ChatToolRunner {
           validUntil: null,
           source: 'llm',
         });
+        // Day changes on a goal block also belong on the profile goal —
+        // otherwise the next "recreate schedule" would forget them.
+        if (req.days?.length && req.uid.startsWith('goal-')) {
+          const stem = req.uid.slice('goal-'.length);
+          const slugify = (x: string) =>
+            x.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const fresh = await this.profiles.get(userId).catch(() => null);
+          if (fresh) {
+            const goals = fresh.goals.map((g) =>
+              slugify(g.label) === stem
+                ? {
+                    ...g,
+                    byDays: req.days!.length >= 7 ? undefined : req.days,
+                    cadencePerWeek: req.days!.length,
+                  }
+                : g,
+            );
+            await this.profiles
+              .save(userId, { ...fresh, goals })
+              .catch(() => {});
+          }
+        }
         return {
           result: { ok: true },
           summary: `Updated the standing schedule for ${req.uid}`,

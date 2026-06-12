@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import type { ChatCapabilities, ChatMessage } from '@pendi/types';
+import {
+  HealthSnapshot,
+  type ChatCapabilities,
+  type ChatMessage,
+} from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { ChatMessageRepository } from './chat.repository';
 import { ChatService } from './chat.service';
@@ -26,6 +30,9 @@ const ChatRequest = z.object({
       timezone: z.string().max(60),
     })
     .optional(),
+  /** Compact device-health summary (native mobile) — request-scoped, lets
+   *  the assistant see sleep/workouts and plan health-aware days. */
+  health: HealthSnapshot.optional(),
 });
 
 @Controller('chat')
@@ -58,6 +65,7 @@ export class ChatController {
       parsed.data.message,
       res,
       parsed.data.client,
+      parsed.data.health,
     );
   }
 

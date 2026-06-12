@@ -1,6 +1,7 @@
 import { initRuntime, createRemoteApi, resetApi, type PendiApi } from '@pendi/app-core';
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
+import { nativeHealthBridge } from './health-bridge';
 import { DEFAULT_API_URL } from './api';
 
 let localApi: PendiApi | null = null;
@@ -8,10 +9,12 @@ let localApi: PendiApi | null = null;
 /**
  * Wire the shared app (@pendi/app-core) to this shell: runtime-configurable
  * API URL, token in the Tauri-persisted connection store, plugin-http fetch,
- * and — the native specialty — the embedded-database api for local profiles.
+ * the mobile health bridge, and — the native specialty — the
+ * embedded-database api for local profiles.
  */
 export async function initNativeRuntime(): Promise<void> {
 	const f = await nativeFetch(); // resolve the async plugin import once
+	const healthBridge = await nativeHealthBridge(); // undefined off mobile
 
 	initRuntime({
 		apiUrl: () => conn.apiUrl || DEFAULT_API_URL,
@@ -25,6 +28,7 @@ export async function initNativeRuntime(): Promise<void> {
 			clear: () => void conn.reset()
 		},
 		fetchImpl: () => f,
+		health: healthBridge,
 		createApi: () => {
 			if (conn.mode === 'local') {
 				throw new Error('local api must be set before use'); // replaced below
@@ -47,6 +51,7 @@ export async function initNativeRuntime(): Promise<void> {
 				clear: () => void conn.reset()
 			},
 			fetchImpl: () => f,
+			health: healthBridge,
 			createApi: () => localApi!
 		});
 	}

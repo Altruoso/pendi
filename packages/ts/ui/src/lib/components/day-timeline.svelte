@@ -2,12 +2,15 @@
 	import type { PlanBlock, EnergyPoint, WeatherEvent } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
 	import {
+		AlarmClock,
 		Sunrise,
 		Sunset,
 		Eye,
 		EyeClosed,
 		ChevronUp,
 		ChevronDown,
+		Moon,
+		MoonStar,
 		X,
 		Plus,
 		Cloud,
@@ -35,6 +38,11 @@
 		sunset,
 		now: showNow = false,
 		weatherEvents = [],
+		melatonin,
+		groggy = [],
+		recBedtime,
+		recWake,
+		recWakeHint,
 		onEdit,
 		onMove,
 		onResize,
@@ -56,6 +64,20 @@
 		now?: boolean;
 		/** Hourly weather stretches (drizzle, showers, gusty…) marked as bands. */
 		weatherEvents?: WeatherEvent[];
+		/** Melatonin window "HH:MM"→"HH:MM" (may wrap midnight) — a wavy
+		 *  lavender band over the weather tints, from the observed rhythm. */
+		melatonin?: { start: string; end: string };
+		/** Grogginess windows (after the main wake and after long naps) —
+		 *  wavy amber bands while sleep inertia clears. */
+		groggy?: { start: string; end: string }[];
+		/** Suggested bedtime "HH:MM" — dashed rest-colored marker. */
+		recBedtime?: string;
+		/** Suggested wake "HH:MM" (usually shown on the next day's view). */
+		recWake?: string;
+		/** The wake implied by `recBedtime`, shown inline on its marker — the
+		 *  wake suggestion is visible where the bedtime decision happens, even
+		 *  when the wake itself lands on tomorrow's timeline. */
+		recWakeHint?: string;
 		/** CRUD callbacks — when present, blocks become interactive (drag/edit/add). */
 		onEdit?: (block: PlanBlock) => void;
 		onMove?: (block: PlanBlock, startMin: number) => void;
@@ -148,12 +170,46 @@
 
 	const tz = getLocalTimeZone();
 	const isToday = $derived(today(tz).toString() === date);
-	const nowMin = $derived(isToday && showNow ? now(tz).hour * 60 + now(tz).minute : -1);
+	// The clock ticks: the now-line and time-anchored guidance stay live.
+	let clockTick = $state(0);
+	$effect(() => {
+		const t = setInterval(() => (clockTick += 1), 60_000);
+		return () => clearInterval(t);
+	});
+	const nowMin = $derived.by(() => {
+		void clockTick;
+		return isToday && showNow ? now(tz).hour * 60 + now(tz).minute : -1;
+	});
 
 	const wakeMin = $derived(toMin(wake));
 	const sleepMin = $derived(toMin(sleep));
 	const sunriseMin = $derived(toMin(sunrise));
 	const sunsetMin = $derived(toMin(sunset));
+	const recBedMin = $derived(toMin(recBedtime));
+	const recWakeMin = $derived(toMin(recWake));
+
+	// A clock window → visible segments; a wrap (e.g. 23:10→01:10) splits
+	// at midnight. Shared by the melatonin and grogginess bands.
+	const windowSegs = (start: string, end: string) => {
+		const s = clockMin(start);
+		const e = clockMin(end);
+		const raw: [number, number][] =
+			s <= e
+				? [[s, e]]
+				: [
+						[s, 1440],
+						[0, e]
+					];
+		return raw
+			.map(([a, b]) => ({ s: Math.max(a, win.start), e: Math.min(b, win.end) }))
+			.filter((seg) => seg.e - seg.s >= 15);
+	};
+	const melSegs = $derived(melatonin ? windowSegs(melatonin.start, melatonin.end) : []);
+	const groggySegs = $derived(
+		groggy.flatMap((g, i) =>
+			windowSegs(g.start, g.end).map((seg, j) => ({ ...seg, chip: j === 0, key: `${i}-${seg.s}` }))
+		)
+	);
 
 	const firstBlock = $derived(
 		blocks.length ? Math.min(...blocks.map((b) => startMinute(b.start))) : 360
@@ -166,6 +222,8 @@
 			...energyCurve.map((p) => p.minutes),
 			...blocks.map((b) => startMinute(b.start)),
 			...(sunriseMin != null ? [sunriseMin] : []),
+			...(recBedMin != null ? [recBedMin] : []),
+			...(recWakeMin != null ? [recWakeMin] : []),
 			...weatherEvents.map((w) => clockMin(w.startLocal))
 		];
 		return mins.length ? Math.max(0, Math.min(...mins)) : 0;
@@ -176,16 +234,32 @@
 			...blocks.map((b) => startMinute(b.end)),
 			...(sunsetMin != null ? [sunsetMin] : []),
 			...(sleepMin != null ? [sleepMin] : []),
+			...(recBedMin != null ? [recBedMin] : []),
+			...(recWakeMin != null ? [recWakeMin] : []),
 			...weatherEvents.map((w) => clockMin(w.endLocal))
 		];
 		return mins.length ? Math.min(1440, Math.max(...mins)) : 1080;
 	});
-	const collapsedLo = $derived(
-		wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30)
-	);
-	const collapsedHi = $derived(
-		sleepMin != null ? Math.max(sleepMin, lastBlock) : Math.min(1440, lastBlock + 30)
-	);
+	// Suggested markers must survive the default collapse: a recommended
+	// bedtime later than the profile sleep (or a wake earlier than the
+	// profile wake) extends the collapsed window instead of hiding behind
+	// "Show late/early hours".
+	const collapsedLo = $derived.by(() => {
+		const base =
+			wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30);
+		const early = [recBedMin, recWakeMin].filter(
+			(m): m is number => m != null && wakeMin != null && m < wakeMin && wakeMin - m <= 180
+		);
+		return early.length ? Math.min(base, ...early) : base;
+	});
+	const collapsedHi = $derived.by(() => {
+		const base =
+			sleepMin != null ? Math.max(sleepMin, lastBlock) : Math.min(1440, lastBlock + 30);
+		const late = [recBedMin, recWakeMin].filter(
+			(m): m is number => m != null && wakeMin != null && m >= wakeMin
+		);
+		return late.length ? Math.max(base, ...late) : base;
+	});
 	const canShowEarly = $derived(dataStart < collapsedLo);
 	const canShowLate = $derived(dataEnd > collapsedHi);
 
@@ -207,7 +281,16 @@
 		return out;
 	});
 
-	type Mark = { min: number; Icon: typeof Sunrise; label: string; sun: boolean };
+	type Mark = {
+		min: number;
+		Icon: typeof Sunrise;
+		label: string;
+		sun: boolean;
+		/** Rest-colored suggested marker (recommended bedtime/wake). */
+		rest?: boolean;
+		/** Extra inline suggestion (the bedtime marker's implied wake). */
+		hint?: string;
+	};
 	const marks = $derived.by(() => {
 		const all: Mark[] = [];
 		if (sunriseMin != null)
@@ -215,7 +298,84 @@
 		if (wakeMin != null) all.push({ min: wakeMin, Icon: Eye, label: 'Wake', sun: false });
 		if (sunsetMin != null) all.push({ min: sunsetMin, Icon: Sunset, label: 'Sunset', sun: true });
 		if (sleepMin != null) all.push({ min: sleepMin, Icon: EyeClosed, label: 'Sleep', sun: false });
+		if (recBedMin != null)
+			all.push({
+				min: recBedMin,
+				Icon: MoonStar,
+				label: 'Bedtime',
+				sun: false,
+				rest: true,
+				hint: recWakeHint ? `→ up ${recWakeHint}` : undefined
+			});
+		if (recWakeMin != null)
+			all.push({ min: recWakeMin, Icon: AlarmClock, label: 'Wake', sun: false, rest: true });
 		return all.filter((m) => m.min >= win.start && m.min <= win.end);
+	});
+	// ── Unified label layer ───────────────────────────────────────────────
+	// Every chip (weather, melatonin, easing-awake, markers) flows through ONE
+	// collision-aware layout: same-minute labels share a row, and rows that
+	// would touch get pushed down — labels can never cover each other. Bands
+	// and dashed lines stay at their exact positions; only the chips flow.
+	type TimelineLabel = {
+		min: number;
+		Icon: typeof Sunrise;
+		text: string;
+		cls?: string;
+		style?: string;
+	};
+	const LABEL_ROW_H = 20;
+	const labelRows = $derived.by(() => {
+		const all: TimelineLabel[] = [];
+		for (const w of wxSegs) {
+			all.push({
+				min: w.s,
+				Icon: WX_ICON[w.kind],
+				text: w.label,
+				cls: 'text-muted-foreground'
+			});
+		}
+		if (melSegs.length) {
+			all.push({
+				min: melSegs[0].s,
+				Icon: Moon,
+				text: 'Melatonin window',
+				style: 'color: var(--kind-rest)'
+			});
+		}
+		for (const g of groggySegs) {
+			if (!g.chip) continue;
+			all.push({
+				min: g.s,
+				Icon: Sunrise,
+				text: 'Easing awake',
+				cls: 'text-amber-600 dark:text-amber-400'
+			});
+		}
+		for (const m of marks) {
+			all.push({
+				min: m.min,
+				Icon: m.Icon,
+				text: `${m.label} ${hhmm(m.min)}${m.hint ? ` ${m.hint}` : ''}${m.rest ? ' · suggested' : ''}`,
+				cls: m.sun ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
+				style: m.rest ? 'color: var(--kind-rest)' : undefined
+			});
+		}
+		all.sort((a, b) => a.min - b.min);
+
+		// Cluster near-simultaneous labels into rows (≤3 across), then pack
+		// the rows vertically so none can overlap the previous one.
+		const rows: { min: number; items: TimelineLabel[] }[] = [];
+		for (const l of all) {
+			const last = rows[rows.length - 1];
+			if (last && l.min - last.min <= 10 && last.items.length < 3) last.items.push(l);
+			else rows.push({ min: l.min, items: [l] });
+		}
+		let prevBottom = -Infinity;
+		return rows.map((r, i) => {
+			const top = Math.max(y(r.min) - 10, prevBottom + 2);
+			prevBottom = top + LABEL_ROW_H;
+			return { ...r, top, key: `lr${i}-${r.min}` };
+		});
 	});
 
 	const currentId = $derived.by(() => {
@@ -439,19 +599,60 @@
 
 			<!-- Weather stretches: tinted bands behind everything, label chip on top. -->
 			{#each wxSegs as w (w.kind + w.startLocal)}
-				{@const WxIcon = WX_ICON[w.kind]}
 				<div
 					class="pointer-events-none absolute inset-x-0"
 					style="top:{y(w.s)}px; height:{Math.max(12, (w.e - w.s) * PX_PER_MIN)}px; background: oklch(0.62 0.08 {WX_HUE[w.kind]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
 					title="{w.label} {w.startLocal}–{w.endLocal}"
+				></div>
+			{/each}
+
+			<!-- Melatonin window: a drowsy wavy-stripe band over the weather tints
+			     (from the observed sleep rhythm; wraps midnight when it must). -->
+			{#if melSegs.length || groggySegs.length}
+				<svg width="0" height="0" class="absolute" aria-hidden="true">
+					<defs>
+						<pattern id="melatonin-waves" width="24" height="12" patternUnits="userSpaceOnUse">
+							<path
+								d="M0 6 Q6 1 12 6 T24 6"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+							/>
+						</pattern>
+					</defs>
+				</svg>
+			{/if}
+			{#each melSegs as seg (seg.s)}
+				<div
+					class="pointer-events-none absolute inset-x-0"
+					style="top:{y(seg.s)}px; height:{Math.max(12, (seg.e - seg.s) * PX_PER_MIN)}px; background: oklch(0.64 0.08 300 / 0.05); border-left: 2px solid color-mix(in oklch, var(--kind-rest) 45%, transparent)"
+					title="Melatonin window {melatonin?.start}–{melatonin?.end}"
 				>
-					<!-- Label sits on the left gutter — the right side belongs to blocks. -->
-					<span
-						class="text-muted-foreground bg-background/70 absolute top-1 left-1.5 z-10 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] backdrop-blur-[2px]"
+					<svg
+						class="absolute inset-0 size-full opacity-25"
+						style="color: var(--kind-rest)"
+						aria-hidden="true"
 					>
-						<WxIcon class="size-3" />
-						{w.label}
-					</span>
+						<rect width="100%" height="100%" fill="url(#melatonin-waves)" />
+					</svg>
+				</div>
+			{/each}
+
+			<!-- Grogginess: wavy amber bands while sleep inertia clears — after
+			     the main wake and after long naps. -->
+			{#each groggySegs as seg (seg.key)}
+				<div
+					class="pointer-events-none absolute inset-x-0"
+					style="top:{y(seg.s)}px; height:{Math.max(12, (seg.e - seg.s) * PX_PER_MIN)}px; background: oklch(0.75 0.09 75 / 0.06); border-left: 2px solid oklch(0.72 0.12 75 / 0.45)"
+					title="Easing awake {hhmm(seg.s)}–{hhmm(seg.e)}"
+				>
+					<svg
+						class="absolute inset-0 size-full text-amber-500 opacity-25 dark:text-amber-400"
+						aria-hidden="true"
+					>
+						<rect width="100%" height="100%" fill="url(#melatonin-waves)" />
+					</svg>
 				</div>
 			{/each}
 
@@ -479,6 +680,7 @@
 					{@const sp = span(block)}
 					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
 					{@const missed = block.outcome === 'fail'}
+					{@const fact = block.uid.startsWith('workout-')}
 					<article
 						class={cn(
 							'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
@@ -487,6 +689,7 @@
 							block.id === currentId && 'ring-primary ring-2 ring-inset',
 							drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
 							interactive &&
+								!fact &&
 								'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 						)}
 						style="top:{y(sp.s)}px; height:{Math.max(
@@ -494,7 +697,9 @@
 							32
 						)}px; left:calc({(lane.col * 100) / lane.cols}% + 1px); width:calc({100 /
 							lane.cols}% - 2px)"
-						onpointerdown={(e) => startDrag(e, block, 'move')}
+						onpointerdown={(e) => {
+							if (!fact) startDrag(e, block, 'move');
+						}}
 					>
 						<div class="flex items-center gap-2">
 							<span
@@ -531,7 +736,7 @@
 										{block.interest}
 									</span>
 								{/if}
-								{#if onRemove}
+								{#if onRemove && !fact}
 									<button
 										type="button"
 										class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:opacity-100 flex size-5 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
@@ -553,7 +758,7 @@
 								{block.recommendation}
 							</p>
 						{/if}
-						{#if interactive && onResize}
+						{#if interactive && onResize && !fact}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div
 								class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
@@ -593,26 +798,39 @@
 				{/if}
 			</div>
 
-			<!-- Sunrise/sunset + wake/sleep markers. -->
-			{#each marks as m (m.label)}
-				{@const Icon = m.Icon}
+			<!-- Sunrise/sunset + wake/sleep + suggested bedtime/wake markers:
+			     dashed lines per mark; labels clustered per row so markers at
+			     the same minute sit side by side instead of overlapping. -->
+			{#each marks as m (`${m.label}-${m.rest ? 'rec' : 'set'}`)}
 				<div
 					class={cn(
-						'pointer-events-none absolute inset-x-0 z-[5] border-t border-dashed',
-						m.sun ? 'border-amber-400/60' : 'border-foreground/30'
+						'pointer-events-none absolute inset-x-0 border-t border-dashed',
+						m.sun ? 'border-amber-400/60' : m.rest ? '' : 'border-foreground/30'
 					)}
-					style="top:{y(m.min)}px"
+					style="top:{y(m.min)}px{m.rest
+						? '; border-color: color-mix(in oklch, var(--kind-rest) 55%, transparent)'
+						: ''}"
+				></div>
+			{/each}
+			<!-- The one label layer: collision-free rows, above the blocks. -->
+			{#each labelRows as row (row.key)}
+				<div
+					class="pointer-events-none absolute left-0 z-10 flex items-center gap-1"
+					style="top:{row.top}px"
 				>
-					<span
-						class={cn(
-							'bg-background absolute -top-2.5 left-0 flex items-center gap-1 rounded px-1 text-[10px] font-medium',
-							m.sun ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'
-						)}
-					>
-						<Icon class="size-3" />
-						{m.label}
-						{hhmm(m.min)}
-					</span>
+					{#each row.items as l, i (`${row.key}-${i}`)}
+						{@const Icon = l.Icon}
+						<span
+							class={cn(
+								'bg-background/85 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
+								l.cls
+							)}
+							style={l.style ?? ''}
+						>
+							<Icon class="size-3" />
+							{l.text}
+						</span>
+					{/each}
 				</div>
 			{/each}
 

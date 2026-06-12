@@ -15,6 +15,7 @@ import type {
   ScheduleVersion,
   DayOverride,
   DayBalance,
+  HealthSnapshot,
   MediaRelease,
   Weekday,
   Goal,
@@ -24,11 +25,19 @@ import {
   parseClock,
   baselineEnergy,
   applyActivityEffects,
-  weatherMultiplier,
+  applyWorkoutBoosts,
+  healthAdjustedBaseline,
+  healthAppliesOn,
+  napBoosts,
+  napInertiaDips,
+  sleepAnchors,
+  suppressedBlockIds,
+  workoutBoosts,
   energyAt,
   SAMPLE_STEP,
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
+import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
 import { GOAL_CONFIG } from "./goal-config.js";
 import { resolveDayConflicts } from "./resolve-day.js";
@@ -48,8 +57,6 @@ const BY_UTC_DAY: Weekday[] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
 /** Transition breathing room between scheduled goal blocks (minutes). */
 const GAP = 10;
-
-const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
 /** Weekday (MO…SU) of an ISO date, computed in UTC so it's deterministic. */
 export function weekdayOf(date: string): Weekday {
@@ -501,6 +508,26 @@ function toPlanBlock(
 export interface ExpandOptions {
   /** Today's tracked-media releases — at most one gets a suggested watch slot. */
   releases?: MediaRelease[];
+  /**
+   * Compact device-health summary (docs/ENERGY_MODEL.md §2b) — calibrates
+   * the curve (grogginess, sleep/readiness multipliers, observed workouts).
+   * Request-scoped; only applies to the local day it was captured on.
+   */
+  health?: HealthSnapshot;
+  /** Tomorrow's one-off wake override ("HH:MM"), when one exists — echoed
+   *  on the plan so tonight's bedtime can back-plan from it. */
+  nextWakeOverride?: string;
+}
+
+/** The per-date wake override rides the override system as uid `wake`. */
+export const WAKE_OVERRIDE_UID = "wake";
+
+/** Extract the one-off wake time ("HH:MM") from a day's overrides. */
+export function wakeOverrideOf(overrides: DayOverride[]): string | undefined {
+  const o = overrides.find(
+    (x) => x.uid === WAKE_OVERRIDE_UID && x.op === "modify",
+  );
+  return o?.patch?.startLocal ?? undefined;
 }
 
 /** Where the waking day went, from the day's final blocks. */
@@ -602,6 +629,288 @@ function placeReleaseBlock(
 }
 
 /**
+ * Suggest one 20-minute power nap when the device shows real sleep debt:
+ * index ≥ 0.5, no nap taken yet, and a free slot exists 4–8 h after the
+ * user's *anchor* wake (their "early afternoon", whatever the wall clock
+ * says — a night-shift waker at 14:00 gets 18:00–22:00) that's also ≥6 h
+ * before their anchor bedtime — the lowest-energy free start wins.
+ * Dismissable: an `exclude` override on uid `nap` keeps it away for the day.
+ */
+function placeNapBlock(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  health: HealthSnapshot | undefined,
+  excluded: Set<string>,
+): PlanBlock | null {
+  if (!healthAppliesOn(health, date) || excluded.has("nap")) return null;
+  if ((health.sleepDebt?.index ?? 0) < 0.5) return null;
+  if (health.naps?.length) return null; // already napped today
+  const anchors = sleepAnchors(profile, health, date);
+  const wake = anchors.wakeMin;
+  let sleep = anchors.sleepMin;
+  if (sleep <= wake) sleep += 1440;
+  const from = wake + 240;
+  const until = Math.min(wake + 480, sleep - 360); // 4–8h after wake, ≥6h before bed
+  if (until - from < 20) return null;
+
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const busy: Interval[] = blocks
+    .map((b) => {
+      const s = unfold(minutesOfISO(b.start));
+      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+      return [s, e] as Interval;
+    })
+    .sort((a, b) => a[0] - b[0]);
+
+  let best: number | null = null;
+  let bestEnergy = Infinity;
+  for (let t = Math.ceil(from / 15) * 15; t + 20 <= until; t += 15) {
+    if (busy.some(([s, e]) => t < e && t + 20 > s)) continue;
+    const e = energyAt(curve, t % 1440);
+    if (e < bestEnergy) {
+      bestEnergy = e;
+      best = t;
+    }
+  }
+  if (best == null) return null;
+
+  return {
+    id: `${date}-nap`,
+    uid: "nap",
+    recurring: false,
+    title: "Power nap",
+    start: isoAt(date, best),
+    end: isoAt(date, best + 20),
+    kind: "rest",
+    energy: bandFor(bestEnergy),
+    recommendation:
+      "You're carrying some sleep debt — 20 light minutes here pays a bit back. Set an alarm so it stays a nap.",
+    activityType: "rest",
+    energyRequirement: 0.05,
+    expectedEnergyDelta: defaultDelta("rest"),
+    value: 0.5,
+  };
+}
+
+/** Pretty label for a detected workout's activity type. */
+function workoutLabel(activityType: string): string {
+  if (activityType === "other") return "Workout";
+  if (activityType === "hiit") return "HIIT";
+  return activityType.charAt(0).toUpperCase() + activityType.slice(1);
+}
+
+/** Noun for notes ("your run ran through it"). */
+function workoutNoun(activityType: string): string {
+  const nouns: Record<string, string> = {
+    running: "run",
+    walking: "walk",
+    cycling: "ride",
+    swimming: "swim",
+    hiking: "hike",
+    rowing: "row",
+    hiit: "HIIT session",
+    yoga: "yoga session",
+    strength: "strength session",
+  };
+  return nouns[activityType] ?? "workout";
+}
+
+/**
+ * Fold the day's DETECTED workouts (device facts) into the plan:
+ *  - a workout covering a planned movement block ≥50% means that block
+ *    HAPPENED — it's marked done;
+ *  - any other workout becomes a read-only "· detected" block so the
+ *    timeline shows when the user actually trained (its energy effect comes
+ *    from the workout kernel — the block itself carries none);
+ *  - a non-movement block the workout ran over clearly DIDN'T happen: it
+ *    relocates to the nearest free slot later today, or — when the day's
+ *    full — gets an honest "let it go" note and a skipped mark;
+ *  - a standalone workout ALSO credits the day's planned movement goal even
+ *    when it happened at a completely different time (a 13:25 run satisfies
+ *    the 19:00 Cardio block) — provided it's at least half the planned
+ *    length, so a 5-minute stroll doesn't complete a training goal.
+ */
+function applyDetectedWorkouts(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  health: HealthSnapshot | undefined,
+): { blocks: PlanBlock[]; notes: string[] } {
+  if (!healthAppliesOn(health, date)) return { blocks, notes: [] };
+  const tz = health.tzOffsetMin;
+  const workouts = (health.workouts ?? []).filter(
+    (w) =>
+      localDateOf(w.end, tz) === date &&
+      (w.durationSec || (w.end - w.start) / 1000) / 60 >= 5,
+  );
+  if (!workouts.length) return { blocks, notes: [] };
+
+  const notes: string[] = [];
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const spanOf = (b: PlanBlock): Interval => {
+    const s = unfold(minutesOfISO(b.start));
+    return [s, Math.max(s + 5, unfold(minutesOfISO(b.end)))];
+  };
+  const wSpans = workouts.map(
+    (w) =>
+      [unfold(localMinutesOf(w.start, tz)), unfold(localMinutesOf(w.end, tz))] as Interval,
+  );
+  const coverage = (b: PlanBlock): number => {
+    const [bs, be] = spanOf(b);
+    let covered = 0;
+    for (const [ws, we] of wSpans) {
+      covered = Math.max(covered, Math.min(be, we) - Math.max(bs, ws));
+    }
+    return be > bs ? covered / (be - bs) : 0;
+  };
+
+  // 1 · Movement blocks the workout covered → done; everything else covered
+  //     ≥50% → displaced (it can't have happened mid-workout).
+  const displaced: PlanBlock[] = [];
+  let out = blocks.map((b) => {
+    if (coverage(b) < 0.5) return b;
+    if (b.activityType === "movement") {
+      return b.outcome ? b : { ...b, outcome: "success" as const };
+    }
+    // Meals and work survive a workout (people eat around it; commitments
+    // aren't ours to contradict).
+    if (b.kind === "meal" || b.kind === "work") return b;
+    displaced.push(b);
+    return b;
+  });
+
+  // 2 · Read-only fact blocks for workouts that no planned block covers.
+  const factBlocks: PlanBlock[] = workouts
+    .filter((_, i) => {
+      const [ws, we] = wSpans[i];
+      return !out.some((b) => {
+        if (b.activityType !== "movement") return false;
+        const [bs, be] = spanOf(b);
+        const cov = Math.min(be, we) - Math.max(bs, ws);
+        return be > bs && cov / (be - bs) >= 0.5;
+      });
+    })
+    .map((w, i) => {
+      const startMin = localMinutesOf(w.start, tz);
+      const endMin = localMinutesOf(w.end, tz);
+      return {
+        id: `${date}-workout-${i}`,
+        uid: `workout-${w.end}`,
+        recurring: false,
+        title: `${workoutLabel(w.activityType)} · detected`,
+        start: isoAt(date, startMin),
+        end: isoAt(date, endMin > startMin ? endMin : startMin + 15),
+        kind: "movement" as const,
+        energy: bandFor(energyAt(curve, startMin % 1440)),
+        recommendation: "Logged from your health data — nice work.",
+        activityType: "movement" as const,
+        energyRequirement: requirementFor("movement"),
+        // The energy lift comes from the observed workout kernel — the fact
+        // block itself must not double-count.
+        expectedEnergyDelta: 0,
+        value: 0,
+        outcome: "success" as const,
+      };
+    });
+  out = [...out, ...factBlocks];
+
+  // 2b · Off-schedule credit: each standalone workout can satisfy ONE
+  //      still-open planned movement block anywhere in the day, when it's
+  //      at least half the planned length. The done-chip lands on the goal,
+  //      the note explains why, and the fact block keeps the real time.
+  const creditable = workouts
+    .map((w, i) => ({
+      w,
+      i,
+      durMin: (w.durationSec || (w.end - w.start) / 1000) / 60,
+    }))
+    .filter(({ i }) =>
+      factBlocks.some((f) => f.uid === `workout-${workouts[i].end}`),
+    )
+    .sort((a, b) => b.durMin - a.durMin);
+  const used = new Set<number>();
+  out = out.map((b) => {
+    if (
+      b.activityType !== "movement" ||
+      b.outcome ||
+      b.uid.startsWith("workout-")
+    ) {
+      return b;
+    }
+    // Only real workout intentions earn the credit: goal-derived blocks
+    // (they carry a category) and one-off user-added sessions — never
+    // routine anchors like the gentle start.
+    if (b.category == null && b.recurring) return b;
+    const [bs, be] = spanOf(b);
+    const match = creditable.find(
+      ({ i, durMin }) => !used.has(i) && durMin >= (be - bs) * 0.5,
+    );
+    if (!match) return b;
+    used.add(match.i);
+    notes.push(
+      `“${b.title}” is covered — your ${clock(localMinutesOf(match.w.start, tz) % 1440)} ${workoutNoun(match.w.activityType)} took care of it.`,
+    );
+    return { ...b, outcome: "success" as const };
+  });
+
+  // 3 · Relocate the displaced — nearest free 15-min slot after the workout
+  //     (and the original start), else the honest let-go.
+  for (const block of displaced) {
+    const [bs, be] = spanOf(block);
+    const dur = be - bs;
+    const wEnd = Math.max(
+      ...wSpans.filter(([ws, we]) => Math.min(be, we) > Math.max(bs, ws)).map(([, we]) => we),
+    );
+    const busy: Interval[] = out
+      .filter((b) => b.id !== block.id)
+      .map(spanOf)
+      .sort((a, b) => a[0] - b[0]);
+    const from = Math.ceil(Math.max(wEnd, bs) / 15) * 15;
+    const until = sleep - 15; // leave the wind-down rim alone
+    let slot: number | null = null;
+    for (let t = from; t + dur <= until; t += 15) {
+      if (!busy.some(([s, e]) => t < e && t + dur > s)) {
+        slot = t;
+        break;
+      }
+    }
+    const noun = workoutNoun(
+      workouts[
+        wSpans.findIndex(([ws, we]) => Math.min(be, we) > Math.max(bs, ws))
+      ]?.activityType ?? "other",
+    );
+    if (slot != null) {
+      out = out.map((b) =>
+        b.id === block.id
+          ? {
+              ...b,
+              start: isoAt(date, slot % 1440),
+              end: isoAt(date, (slot + dur) % 1440 || 1439),
+            }
+          : b,
+      );
+      notes.push(
+        `Moved “${block.title}” to ${clock(slot % 1440)} — your ${noun} ran through it.`,
+      );
+    } else {
+      out = out.map((b) =>
+        b.id === block.id ? { ...b, outcome: "fail" as const } : b,
+      );
+      notes.push(
+        `“${block.title}” collided with your ${noun} and today's full — let it go; it'll come around again.`,
+      );
+    }
+  }
+  return { blocks: out, notes };
+}
+
+/**
  * Expand a schedule's recurring blocks for one date, apply that day's overrides,
  * resolve per-day conflicts (anchors yield to that day's fixed obligations),
  * optionally suggest a watch slot for tracked releases, apply weather/amenity
@@ -615,8 +924,14 @@ export function expandSchedule(
   overrides: DayOverride[] = [],
   opts: ExpandOptions = {},
 ): GeneratedDayPlan {
-  const w = weatherMultiplier(weather);
-  const baseline = baselineEnergy(profile, date).map((v) => clamp01(v * w));
+  // §2 composition: normalize → ·m_cycle → ·w_weather → ·m_sleep →
+  // ·m_readiness → wake dip → wind-down ramp (energy-model.ts §2b).
+  const wakeOverride = wakeOverrideOf(overrides);
+  const baseline = healthAdjustedBaseline(profile, date, {
+    weather,
+    health: opts.health,
+    wakeOverrideMin: wakeOverride != null ? parseClock(wakeOverride) : undefined,
+  });
 
   const excluded = new Set(
     overrides.filter((o) => o.op === "exclude").map((o) => o.uid),
@@ -701,13 +1016,53 @@ export function expandSchedule(
     resolution.effectiveSleepMin,
     opts.releases,
   );
-  if (releaseBlock) blocks.push(releaseBlock);
+  if (releaseBlock && !excluded.has(releaseBlock.uid)) {
+    blocks.push(releaseBlock);
+  }
+
+  // Real sleep debt earns a suggested power nap in the lowest-energy gap.
+  const napBlock = placeNapBlock(
+    blocks,
+    profile,
+    date,
+    baseline,
+    opts.health,
+    excluded,
+  );
+  if (napBlock) blocks.push(napBlock);
+
+  // Detected workouts: facts on the timeline, planned movement marked done,
+  // run-over blocks honestly relocated (or let go).
+  const detected = applyDetectedWorkouts(
+    blocks,
+    profile,
+    date,
+    baseline,
+    opts.health,
+  );
+  blocks = detected.blocks;
 
   // Bad weather reroutes movement through indoor-capable amenities.
   blocks = applyAmenitySubstitutions(blocks, weather, profile.amenities);
 
   blocks = blocks.sort((a, b) => (a.start < b.start ? -1 : 1));
-  const withActivity = applyActivityEffects(baseline, blocks);
+  // Observed workouts replace the expected kernel of any planned movement
+  // block they already cover (≥50% overlap) — no double-counted boost; naps
+  // contribute their own recovery kernels.
+  const suppressed = suppressedBlockIds(blocks, opts.health, date);
+  const effectiveBlocks = suppressed.size
+    ? blocks.map((b) =>
+        suppressed.has(b.id) ? { ...b, expectedEnergyDelta: 0 } : b,
+      )
+    : blocks;
+  const withActivity = applyWorkoutBoosts(
+    applyActivityEffects(baseline, effectiveBlocks),
+    [
+      ...workoutBoosts(opts.health, profile, date),
+      ...napBoosts(opts.health, profile, date),
+      ...napInertiaDips(opts.health, profile, date),
+    ],
+  );
   const energyCurve = withActivity.map((value, i) => ({
     minutes: i * SAMPLE_STEP,
     value,
@@ -721,6 +1076,8 @@ export function expandSchedule(
     energyCurve,
     blocks,
     balance: computeBalance(profile, blocks),
-    conflictNotes: resolution.conflictNotes,
+    conflictNotes: [...resolution.conflictNotes, ...detected.notes],
+    wakeOverride,
+    nextWakeOverride: opts.nextWakeOverride,
   };
 }
