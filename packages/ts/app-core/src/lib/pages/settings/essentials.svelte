@@ -11,6 +11,9 @@
 	const ctx = getSettingsCtx();
 	const form = superForm(defaults(ctx.profile, zod4(OnboardingProfile)), {
 		SPA: true,
+		// Keep what the user typed — never snap back to the seed, even on a
+		// failed save (superforms SPA resets to defaults otherwise).
+		resetForm: false,
 		dataType: 'json',
 		validators: zod4Client(OnboardingProfile),
 		async onUpdate({ form: f }) {

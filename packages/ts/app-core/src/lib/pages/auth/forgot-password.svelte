@@ -11,6 +11,9 @@
 
 	const form = superForm(defaults(zod4(ForgotPasswordRequest)), {
 		SPA: true,
+		// Keep what the user typed — never snap back to the seed, even on a
+		// failed save (superforms SPA resets to defaults otherwise).
+		resetForm: false,
 		validators: zod4Client(ForgotPasswordRequest),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;

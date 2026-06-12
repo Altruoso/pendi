@@ -19,6 +19,9 @@
 
 	const form = superForm(defaults(zod4(DeleteForm)), {
 		SPA: true,
+		// Keep what the user typed — never snap back to the seed, even on a
+		// failed save (superforms SPA resets to defaults otherwise).
+		resetForm: false,
 		validators: zod4Client(DeleteForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
