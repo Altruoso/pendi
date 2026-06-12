@@ -219,9 +219,15 @@ export function needMinFor(profile: OnboardingProfile): number {
   return profile.quotas?.sleepMin ?? sleepNeedMin(profile.age);
 }
 
-/** The user's you-time target: their quota, else the 3.5 h midpoint. */
+/** The user's you-time target: their quota, else the 3.5 h midpoint.
+ *  You-time is SOLO discretionary time — social is its own category. */
 export function youTimeTargetFor(profile: OnboardingProfile): number {
   return profile.quotas?.youTimeMin ?? QUOTA_TUNING.youTimeDefaultMin;
+}
+
+/** The user's social target: their quota (0 is a valid choice), else 1 h. */
+export function socialTargetFor(profile: OnboardingProfile): number {
+  return profile.quotas?.socialMin ?? QUOTA_TUNING.socialDefaultMin;
 }
 
 /**
@@ -251,28 +257,42 @@ const durOf = (b: PlanBlock): number => {
 };
 
 /**
- * The planned day against the per-cycle quotas. "You time" follows Sharif
- * 2021's discretionary-time definition — leisure, hobbies, socializing,
- * exercise, plus unplanned waking time; meals and obligations are
+ * The planned day against the per-cycle quotas. "You time" is SOLO
+ * discretionary time — leisure, hobbies, unplanned waking hours; social
+ * (connection blocks) is its own category, and meals/obligations are
  * maintenance, not discretion. States carry tone: `under` you-time is a
- * pressure signal, `high` is never a warning.
+ * pressure signal, `high` is never a warning. A user-set target outside a
+ * suggested band WIDENS the band — their definition is canonical, so their
+ * own number can never read as out-of-bounds.
  */
 export function quotaReportFor(
   profile: OnboardingProfile,
   balance: DayBalance,
   blocks: PlanBlock[],
 ): QuotaReport {
-  const mealMin = blocks
-    .filter((b) => b.kind === "meal")
-    .reduce((n, b) => n + durOf(b), 0);
+  const sum = (kind: string) =>
+    blocks.filter((b) => b.kind === kind).reduce((n, b) => n + durOf(b), 0);
+  const mealMin = sum("meal");
+  const socialPlanned = balance.connectionMin ?? sum("connection");
   const sleepTarget = needMinFor(profile);
   const youTimeTarget = youTimeTargetFor(profile);
+  const socialTarget = socialTargetFor(profile);
   const youTimePlanned = Math.max(
     0,
-    balance.freeMin + balance.personalMin - mealMin,
+    balance.freeMin + balance.personalMin - mealMin - socialPlanned,
   );
 
-  const report: QuotaReport = {
+  // Bands stretch to embrace a user-set target (canonical by definition).
+  const youFloor = Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget);
+  const youCeil = Math.max(QUOTA_TUNING.youTimeCeilMin, youTimeTarget);
+  const socFloor = Math.min(QUOTA_TUNING.socialFloorMin, socialTarget);
+  const socCeil = Math.max(QUOTA_TUNING.socialCeilMin, socialTarget);
+
+  // Always reported: the user's ceiling when set, the suggested one
+  // otherwise. `loaded: false` marks the user's own free days (nothing
+  // obligated on their schedule) — never a calendar assumption.
+  const max = obligatedCeilingFor(profile);
+  return {
     sleep: {
       plannedMin: balance.sleepMin,
       targetMin: sleepTarget,
@@ -285,22 +305,29 @@ export function quotaReportFor(
       plannedMin: youTimePlanned,
       targetMin: youTimeTarget,
       state:
-        youTimePlanned < QUOTA_TUNING.youTimeFloorMin
+        youTimePlanned < youFloor
           ? "under"
-          : youTimePlanned > QUOTA_TUNING.youTimeCeilMin
+          : youTimePlanned > youCeil
             ? "high"
             : "ok",
     },
+    social: {
+      plannedMin: socialPlanned,
+      targetMin: socialTarget,
+      state:
+        socialPlanned < socFloor
+          ? "under"
+          : socialPlanned > socCeil
+            ? "high"
+            : "ok",
+    },
+    obligated: {
+      plannedMin: balance.obligatedMin,
+      maxMin: max,
+      state: balance.obligatedMin > max ? "over" : "ok",
+      loaded: balance.obligatedMin > 0,
+    },
   };
-  // Always reported: the user's ceiling when set, the suggested one
-  // otherwise — charts and the today view need the line either way.
-  const max = obligatedCeilingFor(profile);
-  report.obligated = {
-    plannedMin: balance.obligatedMin,
-    maxMin: max,
-    state: balance.obligatedMin > max ? "over" : "ok",
-  };
-  return report;
 }
 
 const hoursish = (min: number): string => {
@@ -327,6 +354,17 @@ export function quotaNotes(
   if (quota.youTime.state === "under") {
     notes.push(
       `Today runs tight on you-time (~${hoursish(quota.youTime.plannedMin)}) — guard the gaps; the squeeze is the schedule, not you.`,
+    );
+  }
+  // Social notes only when the user set their OWN target (0 included —
+  // someone who chose 0 never hears about thin connection).
+  if (
+    profile.quotas?.socialMin != null &&
+    profile.quotas.socialMin > 0 &&
+    quota.social.state === "under"
+  ) {
+    notes.push(
+      `Connection runs thin today (~${hoursish(quota.social.plannedMin)} of your ${hoursish(quota.social.targetMin)}) — even a short call counts.`,
     );
   }
   // Only the user's OWN ceiling earns a note — the suggested one stays a

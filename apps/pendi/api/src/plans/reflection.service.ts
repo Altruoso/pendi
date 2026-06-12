@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import { createHash } from 'node:crypto';
 import type { BalanceReflectionResponse, QuotaReport } from '@pendi/types';
+import { HealthSnapshotRepository } from '@pendi/data';
 import { ProfileRepository } from '../profile/profile.repository';
 import { CacheService } from '../cache/cache.service';
 import { PlansService } from './plans.service';
@@ -25,6 +26,7 @@ export class ReflectionService {
     config: ConfigService,
     private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
+    private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly cache: CacheService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
@@ -44,13 +46,21 @@ export class ReflectionService {
 
     const h = (min: number) => Math.round(min / 6) / 10;
     const youTime = day.quota?.youTime.plannedMin ?? 0;
-    const social = day.balance.connectionMin ?? 0;
+    const social =
+      day.quota?.social.plannedMin ?? day.balance.connectionMin ?? 0;
+    // Reality over allotment: where the phone measured the night, the
+    // measured number speaks — the plan is only the fallback.
+    const snapshot = await this.healthSnapshots.get(userId).catch(() => null);
+    const sleptActual =
+      snapshot?.nights.find((n) => n.date === date)?.asleepMin ?? null;
     const facts = {
       date,
       hours: {
-        sleep: h(day.balance.sleepMin),
+        sleepPlanned: h(day.balance.sleepMin),
+        sleepMeasured: sleptActual != null ? h(sleptActual) : null,
         obligations: h(day.balance.obligatedMin),
-        youTime: h(youTime),
+        freeDay: day.quota?.obligated?.loaded === false,
+        youTimeSolo: h(youTime),
         social: h(social),
       },
       targets: day.quota
@@ -64,6 +74,11 @@ export class ReflectionService {
               h: h(day.quota.youTime.targetMin),
               state: day.quota.youTime.state,
               source: profile.quotas?.youTimeMin != null ? 'user' : 'suggested',
+            },
+            social: {
+              h: h(day.quota.social.targetMin),
+              state: day.quota.social.state,
+              source: profile.quotas?.socialMin != null ? 'user' : 'suggested',
             },
             obligationsMax: day.quota.obligated
               ? {
@@ -81,7 +96,7 @@ export class ReflectionService {
       bio: profile.bio ?? null,
     };
 
-    const fallback = this.heuristic(day.quota);
+    const fallback = this.heuristic(day.quota, sleptActual);
     if (!this.client) return { date, text: fallback, aiAvailable: false };
 
     const hash = createHash('sha256')
@@ -108,11 +123,16 @@ export class ReflectionService {
           'that structure has its own comfort — long stretches without it can leave a person ' +
           'feeling adrift. But if the bio suggests retirement, running their own business, ' +
           'freelancing, caregiving, a sabbatical, or anything that blurs the work-life line, ' +
-          'do NOT moralize about light obligations — their shape is theirs. Social time: ' +
-          'humans need connection regardless of introversion — very little of it across days ' +
-          'can isolate; a great deal can crowd out the quiet needed to hear oneself. Sleep ' +
-          'under target gets care, not blame. Plenty of you-time is never a problem. If the ' +
-          'date is in the past, use past tense. Return ONLY the sentence, no quotes.',
+          'do NOT moralize about light obligations — their shape is theirs. freeDay:true ' +
+          "means the person's OWN schedule holds nothing obligated that cycle — free days " +
+          'are defined by their commitments alone; never say "weekend" or assume societal ' +
+          'calendars. Social time is its own category (never part of you-time): humans need ' +
+          'connection regardless of introversion — very little across days can isolate; a ' +
+          'great deal can crowd out the quiet needed to hear oneself; a user social target ' +
+          'of 0 is a choice to respect in silence. sleepMeasured, when present, is what the ' +
+          'device actually recorded — speak to it, not the planned figure. Sleep under ' +
+          'target gets care, not blame. Plenty of you-time is never a problem. If the date ' +
+          'is in the past, use past tense. Return ONLY the sentence, no quotes.',
         messages: [{ role: 'user', content: JSON.stringify(facts) }],
       });
       const text = msg.content
@@ -131,17 +151,23 @@ export class ReflectionService {
   }
 
   /** Keyless floor: one deterministic line from the engine's states. */
-  private heuristic(quota?: QuotaReport): string {
+  private heuristic(quota?: QuotaReport, sleptActual?: number | null): string {
     if (!quota) return '';
+    if (sleptActual != null && sleptActual < quota.sleep.targetMin - 30) {
+      return 'The night ran short — be gentle with the evening.';
+    }
     if (quota.sleep.state === 'under') {
       return 'Short on sleep this cycle — be gentle with the evening.';
     }
     if (quota.youTime.state === 'under') {
       return 'You-time ran tight — guard a gap where you can.';
     }
+    if (quota.social.state === 'under' && quota.social.targetMin > 0) {
+      return 'Connection ran thin — even a short call counts.';
+    }
     if (quota.obligated?.state === 'over') {
       return 'A heavy load this cycle — an honest day, not a failing one.';
     }
-    return 'A well-shaped cycle — sleep, obligations and you-time all found room.';
+    return 'A well-shaped cycle — rest, work, company and your own time all found room.';
   }
 }

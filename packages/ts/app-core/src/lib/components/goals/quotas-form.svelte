@@ -68,6 +68,7 @@
 
 	const sleepDefaultH = sleepNeedMin(profile.age) / 60;
 	const youTimeDefaultH = QUOTA_TUNING.youTimeDefaultMin / 60;
+	const socialDefaultH = QUOTA_TUNING.socialDefaultMin / 60;
 </script>
 
 <Dialog.Root bind:open>
@@ -121,6 +122,30 @@
 				</Form.Control>
 				<Form.Description>
 					Under ~2h a day reads as pressure; plenty is never a problem.
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="socialMin">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Social time (hours per cycle)</Form.Label>
+						<Input
+							{...props}
+							type="number"
+							step="0.5"
+							min="0"
+							max="8"
+							bind:value={
+								() => hoursOf($formData.socialMin), (v) => ($formData.socialMin = minOf(String(v)))
+							}
+							placeholder={`${socialDefaultH} — even a short call counts`}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
+					Connection is its own thing, never folded into you-time. 0 is a valid choice — yours is
+					the number that counts.
 				</Form.Description>
 				<Form.FieldErrors />
 			</Form.Field>

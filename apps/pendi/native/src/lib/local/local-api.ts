@@ -408,9 +408,11 @@ export async function makeLocalApi(): Promise<PendiApi> {
 					? 'Short on sleep this cycle — be gentle with the evening.'
 					: q.youTime.state === 'under'
 						? 'You-time ran tight — guard a gap where you can.'
-						: q.obligated?.state === 'over'
-							? 'A heavy load this cycle — an honest day, not a failing one.'
-							: 'A well-shaped cycle — sleep, obligations and you-time all found room.';
+						: q.social.state === 'under' && q.social.targetMin > 0
+							? 'Connection ran thin — even a short call counts.'
+							: q.obligated?.state === 'over'
+								? 'A heavy load this cycle — an honest day, not a failing one.'
+								: 'A well-shaped cycle — rest, work, company and your own time all found room.';
 			return { date, text, aiAvailable: false };
 		},
 		getBalanceHistory: async (from: string, to: string) => {

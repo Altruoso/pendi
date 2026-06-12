@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { BalanceDay, OnboardingProfile, QuotaReport } from '@pendi/types';
-	import { obligatedCeilingFor, sleepNeedMin, QUOTA_TUNING } from '@pendi/engine';
+	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import CadenceDots from '@pendi/ui/cadence-dots';
@@ -11,12 +11,13 @@
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
 
-	// Today as a donut (where the 24h go, against the targets), then the last
-	// ~two weeks of cycles as band charts: sleep (device-actual where synced),
-	// you-time, obligations, and workout cadence vs the exercise hobby. Bands
-	// are soft homes; out-of-band renders hollow, never red. Targets come from
-	// the research until the user sets their own — theirs are canon, ours are
-	// suggestions (docs/GOALS.md).
+	// A cycle up close (donut + readings + a reflection), then the last ~two
+	// weeks as charts. Two principles run through everything here:
+	// 1. Reality over allotment — where the device measured something (sleep),
+	//    the measured number speaks, not the plan.
+	// 2. The user's definitions are canonical — their targets widen the bands,
+	//    their schedule defines what a "free day" is (never the calendar), and
+	//    social is its own category, never folded into you-time.
 	let {
 		profile,
 		onProfileSaved
@@ -42,12 +43,17 @@
 
 	const sleepTarget = $derived(profile.quotas?.sleepMin ?? sleepNeedMin(profile.age));
 	const youTimeTarget = $derived(profile.quotas?.youTimeMin ?? QUOTA_TUNING.youTimeDefaultMin);
+	const socialTarget = $derived(socialTargetFor(profile));
 	// The user's ceiling when set; otherwise the suggested one the engine
 	// derives from the day's own arithmetic (waking − you-time − upkeep).
 	const obligatedCeiling = $derived(obligatedCeilingFor(profile));
 
 	/** "yours" = the user set it (canonical); "suggested" = research default. */
 	const source = (set: boolean): string => (set ? 'yours' : 'suggested');
+
+	/** Device-measured sleep for a date, when the phone has synced it. */
+	const sleptFor = (date: string): number | null =>
+		health.snapshot?.nights.find((n) => n.date === date)?.asleepMin ?? null;
 
 	// ── The cycle up close — today by default, the donut walks back too ─────
 	let viewIdx = $state<number | null>(null);
@@ -58,18 +64,28 @@
 	});
 	const isViewingToday = $derived(selected?.date === today);
 	const viewQuota = $derived<QuotaReport | null>(selected?.quota ?? null);
+
+	// Reality over allotment: measured sleep replaces the planned figure, and
+	// the minutes it freed (or ate) flow into the unplanned/you-time share.
+	const viewSleep = $derived.by(() => {
+		if (!selected) return null;
+		const planned = selected.balance.sleepMin;
+		const actual = sleptFor(selected.date);
+		return { planned, actual, effective: actual ?? planned };
+	});
+
 	const donutSegments = $derived.by(() => {
-		if (!selected) return [];
-		const sleep = selected.balance.sleepMin;
+		if (!selected || !viewSleep) return [];
+		const sleep = viewSleep.effective;
 		const obligated = selected.balance.obligatedMin;
-		const youTimeAll =
+		const social = viewQuota?.social.plannedMin ?? selected.balance.connectionMin ?? 0;
+		const youTimePlanned =
 			viewQuota?.youTime.plannedMin ??
-			Math.max(0, selected.balance.freeMin + selected.balance.personalMin);
-		// Social is carved out of you-time for the wheel — humans need both
-		// the company and the quiet; the donut shows each getting its share.
-		const social = Math.min(selected.balance.connectionMin ?? 0, youTimeAll);
-		const youTime = Math.max(0, youTimeAll - social);
-		const upkeep = Math.max(0, 1440 - sleep - obligated - youTimeAll);
+			Math.max(0, selected.balance.freeMin + selected.balance.personalMin - social);
+		// Sleeping less than planned hands the difference back to the waking
+		// day as unplanned time (and oversleeping borrows from it).
+		const youTime = Math.max(0, youTimePlanned + (viewSleep.planned - sleep));
+		const upkeep = Math.max(0, 1440 - sleep - obligated - youTime - social);
 		return [
 			{ label: 'Sleep', minutes: sleep, color: 'var(--kind-rest)' },
 			{ label: 'Obligations', minutes: obligated, color: 'var(--kind-work)' },
@@ -109,50 +125,105 @@
 	});
 	const reflection = $derived(selected ? reflections[selected.date] : undefined);
 
-	// Suggest-tone readings per requirement — never red, never a verdict.
-	const sleepLine = $derived.by(() => {
-		if (!viewQuota) return null;
-		const q = viewQuota.sleep;
+	const hoursish = (min: number): string => {
+		const h = Math.round(min / 30) / 2;
+		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
+	};
+
+	// Readings, suggest-tone — never red, never a verdict. Sleep speaks from
+	// the device where measured; the others from the plan.
+	type Line = {
+		label: string;
+		color: string;
+		amount: string;
+		note: string | null;
+		src: string | null;
+	};
+	const sleepLine = $derived.by((): Line | null => {
+		if (!viewQuota || !viewSleep) return null;
+		const target = viewQuota.sleep.targetMin;
+		if (viewSleep.actual != null) {
+			const under = viewSleep.actual < target - 30;
+			return {
+				label: 'Sleep',
+				color: 'var(--kind-rest)',
+				amount: `slept ${hoursish(viewSleep.actual)} of ${hoursish(target)}`,
+				note: under
+					? isViewingToday
+						? 'short last night — tonight can give it back'
+						: 'ran short that night'
+					: 'rested',
+				src: source(profile.quotas?.sleepMin != null)
+			};
+		}
 		return {
 			label: 'Sleep',
 			color: 'var(--kind-rest)',
-			amount: `${hoursish(q.plannedMin)} of ${hoursish(q.targetMin)}`,
-			note: q.state === 'under' ? 'a touch under — tonight can give it back' : 'on track',
+			amount: `${hoursish(viewSleep.planned)} planned of ${hoursish(target)}`,
+			note: viewQuota.sleep.state === 'under' ? 'the plan runs short of the target' : null,
 			src: source(profile.quotas?.sleepMin != null)
 		};
 	});
-	const youTimeLine = $derived.by(() => {
+	const youTimeLine = $derived.by((): Line | null => {
 		if (!viewQuota) return null;
 		const q = viewQuota.youTime;
 		return {
 			label: 'You time',
 			color: 'var(--kind-personal)',
-			amount: `${hoursish(q.plannedMin)} of ${hoursish(q.targetMin)}`,
+			amount: `${hoursish(q.plannedMin)} · target ${hoursish(q.targetMin)}`,
 			note:
 				q.state === 'under'
-					? 'squeezed today — guard a gap if you can'
+					? 'squeezed — guard a gap if you can'
 					: q.state === 'high'
 						? 'plenty — spend some on something alive'
-						: 'in the good band',
+						: 'in a good place',
 			src: source(profile.quotas?.youTimeMin != null)
 		};
 	});
-	const obligatedLine = $derived.by(() => {
+	const socialLine = $derived.by((): Line | null => {
+		if (!viewQuota) return null;
+		const q = viewQuota.social;
+		const zeroByChoice = profile.quotas?.socialMin === 0;
+		return {
+			label: 'Social',
+			color: 'var(--kind-connection)',
+			amount: `${hoursish(q.plannedMin)} · target ${hoursish(q.targetMin)}`,
+			note: zeroByChoice
+				? null
+				: q.state === 'under'
+					? 'connection runs thin — even a short call counts'
+					: q.state === 'high'
+						? 'a full social day — keep a little quiet for yourself'
+						: 'a good thread of connection',
+			src: source(profile.quotas?.socialMin != null)
+		};
+	});
+	const obligatedLine = $derived.by((): Line | null => {
 		if (!viewQuota?.obligated) return null;
 		const q = viewQuota.obligated;
+		if (!q.loaded) {
+			return {
+				label: 'Obligations',
+				color: 'var(--kind-work)',
+				amount: 'a free day',
+				note: 'by your own schedule — the ceiling has nothing to say',
+				src: null
+			};
+		}
 		return {
 			label: 'Obligations',
 			color: 'var(--kind-work)',
-			amount: `${hoursish(q.plannedMin)} under ${hoursish(q.maxMin)}`,
+			amount: `${hoursish(q.plannedMin)} · ceiling ${hoursish(q.maxMin)}`,
 			note:
 				q.state === 'over' ? 'past the ceiling — an honest day, not a failing one' : 'fits the day',
 			src: source(profile.quotas?.obligatedMaxMin != null)
 		};
 	});
-	const todayLines = $derived(
-		[sleepLine, youTimeLine, obligatedLine].filter((l): l is NonNullable<typeof l> => l != null)
+	const viewLines = $derived(
+		[sleepLine, youTimeLine, socialLine, obligatedLine].filter((l): l is Line => l != null)
 	);
 
+	// ── The fortnight charts ─────────────────────────────────────────────────
 	// Sleep actuals come from the phone-synced health snapshot (≤14 nights).
 	const sleepNights = $derived(
 		(health.snapshot?.nights ?? []).map((n) => ({ date: n.date, value: n.asleepMin }))
@@ -160,12 +231,32 @@
 	const youTimeDays = $derived(
 		(history ?? []).map((d) => ({
 			date: d.date,
-			value: d.quota?.youTime.plannedMin ?? Math.max(0, d.balance.freeMin + d.balance.personalMin)
+			value:
+				d.quota?.youTime.plannedMin ??
+				Math.max(0, d.balance.freeMin + d.balance.personalMin - (d.balance.connectionMin ?? 0))
+		}))
+	);
+	const socialDays = $derived(
+		(history ?? []).map((d) => ({
+			date: d.date,
+			value: d.quota?.social.plannedMin ?? d.balance.connectionMin ?? 0
 		}))
 	);
 	const obligatedDays = $derived(
 		(history ?? []).map((d) => ({ date: d.date, value: d.balance.obligatedMin }))
 	);
+
+	// User-canonical bands: a target outside the suggested band widens it.
+	const youBand = $derived({
+		min: Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget),
+		max: Math.max(QUOTA_TUNING.youTimeCeilMin, youTimeTarget),
+		target: youTimeTarget
+	});
+	const socialBand = $derived({
+		min: Math.min(QUOTA_TUNING.socialFloorMin, socialTarget),
+		max: Math.max(QUOTA_TUNING.socialCeilMin, socialTarget),
+		target: socialTarget
+	});
 
 	// Workouts per week vs the exercise hobby's cadence.
 	const exerciseGoal = $derived(profile.goals.find((g) => g.category === 'exercise'));
@@ -185,11 +276,6 @@
 			.slice(-3)
 			.map(([start, count]) => ({ label: `wk ${start.slice(5).replace('-', '/')}`, count }));
 	});
-
-	const hoursish = (min: number): string => {
-		const h = Math.round(min / 30) / 2;
-		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
-	};
 </script>
 
 <div class="space-y-5">
@@ -198,6 +284,7 @@
 			<p class="text-sm">
 				Sleep <span class="font-medium">{hoursish(sleepTarget)}</span>
 				· you-time <span class="font-medium">{hoursish(youTimeTarget)}</span>
+				· social <span class="font-medium">{hoursish(socialTarget)}</span>
 				· obligations ≤ <span class="font-medium">{hoursish(obligatedCeiling)}</span>
 				<span class="text-muted-foreground"> per cycle</span>
 			</p>
@@ -249,7 +336,7 @@
 					class="shrink-0"
 				/>
 				<div class="w-full min-w-0 flex-1 space-y-2">
-					{#each todayLines as line (line.label)}
+					{#each viewLines as line (line.label)}
 						<div class="flex items-baseline gap-2 text-sm">
 							<span
 								class="size-2 shrink-0 translate-y-px rounded-full"
@@ -258,31 +345,19 @@
 							></span>
 							<span class="font-medium">{line.label}</span>
 							<span class="text-muted-foreground tabular-nums">{line.amount}</span>
-							<span
-								class="ml-auto shrink-0 rounded-full border px-1.5 text-[10px] text-muted-foreground"
-								title={line.src === 'yours'
-									? 'A target you set — canonical.'
-									: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
-							>
+							{#if line.src}
+								<span
+									class="ml-auto shrink-0 rounded-full border px-1.5 text-[10px] text-muted-foreground"
+									title={line.src === 'yours'
+										? 'A target you set — canonical.'
+										: 'A research suggestion — set your own to make it canon.'}>{line.src}</span
+								>
+							{/if}
 						</div>
-						{#if isViewingToday}
+						{#if line.note && (isViewingToday || line.label === 'Sleep' || line.label === 'Obligations')}
 							<p class="-mt-1.5 pl-4 text-xs text-muted-foreground">{line.note}</p>
 						{/if}
 					{/each}
-					<div class="flex items-baseline gap-2 text-sm">
-						<span
-							class="size-2 shrink-0 translate-y-px rounded-full"
-							style="background: var(--kind-connection)"
-							aria-hidden="true"
-						></span>
-						<span class="text-muted-foreground">Social</span>
-						<span class="text-muted-foreground tabular-nums">
-							{hoursish(donutSegments.find((s) => s.label === 'Social')?.minutes ?? 0)}
-						</span>
-						<span class="ml-auto shrink-0 text-[10px] text-muted-foreground"
-							>counts toward you-time</span
-						>
-					</div>
 					<div class="flex items-baseline gap-2 text-sm">
 						<span
 							class="size-2 shrink-0 translate-y-px rounded-full"
@@ -294,6 +369,11 @@
 							{hoursish(donutSegments.find((s) => s.label === 'Meals & easing')?.minutes ?? 0)}
 						</span>
 					</div>
+					{#if viewSleep?.actual == null}
+						<p class="text-[10px] text-muted-foreground">
+							Sleep here is the plan — measured nights take over once your phone syncs.
+						</p>
+					{/if}
 				</div>
 			</div>
 			{#if reflection?.text}
@@ -313,8 +393,9 @@
 	<!-- ── The last two weeks ──────────────────────────────────────────────── -->
 	{#if history?.length || sleepNights.length}
 		<p class="text-xs text-muted-foreground">
-			Below: the last ~14 cycles. Solid bars sit inside the comfort band, hollow ones drifted out —
-			context, not judgment. The dotted line is the target; the dot marks today.
+			Below: the last ~14 cycles. Solid bars sit inside a comfort band, hollow ones drifted out —
+			context, not judgment. Dotted lines are targets, the dot marks today, and a thin dash at the
+			floor is a free day by your own schedule.
 		</p>
 	{/if}
 
@@ -330,7 +411,7 @@
 				ariaLabel="Sleep per night against your target band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Nights from your phone, against the {hoursish(sleepTarget)} target ({source(
+				Nights measured by your phone, against the {hoursish(sleepTarget)} target ({source(
 					profile.quotas?.sleepMin != null
 				)}) ± an hour of grace.
 			</p>
@@ -341,7 +422,7 @@
 		{/if}
 	</div>
 
-	<!-- You-time + obligations, from the planned cycles. -->
+	<!-- You-time, social & obligations, from the planned cycles. -->
 	{#if history == null}
 		<div class="h-28 animate-pulse rounded-xl bg-muted"></div>
 	{:else if history.length}
@@ -349,19 +430,31 @@
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">You time</p>
 			<CycleBandChart
 				data={youTimeDays}
-				band={{
-					min: QUOTA_TUNING.youTimeFloorMin,
-					max: QUOTA_TUNING.youTimeCeilMin,
-					target: youTimeTarget
-				}}
+				band={youBand}
 				color="var(--kind-personal)"
 				{today}
-				ariaLabel="Discretionary you-time per cycle against the 2–5 hour band"
+				aboveOk
+				ariaLabel="Solo you-time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Free + personal time each cycle. Most people thrive between 2–5h; your target is
-				{hoursish(youTimeTarget)} ({source(profile.quotas?.youTimeMin != null)}). Above the band is
-				never a problem — just an invitation.
+				Time that's yours alone — social lives on its own chart below. Your target is
+				{hoursish(youTimeTarget)} ({source(profile.quotas?.youTimeMin != null)}); above the band is
+				never a problem, so tall days stay solid.
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Social</p>
+			<CycleBandChart
+				data={socialDays}
+				band={socialBand}
+				color="var(--kind-connection)"
+				{today}
+				ariaLabel="Social time per cycle against the comfort band"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Connection each cycle — its own thing, not a slice of you-time. Target
+				{hoursish(socialTarget)} ({source(profile.quotas?.socialMin != null)}): too little isolates,
+				too much crowds out the quiet — both just context.
 			</p>
 		</div>
 		<div class="space-y-1.5">
@@ -371,13 +464,13 @@
 				band={{ min: 0, max: obligatedCeiling }}
 				color="var(--kind-work)"
 				{today}
+				mode="ceiling"
 				ariaLabel="Obligated time per cycle against the ceiling"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Work, classes and fixed commitments per cycle. The {hoursish(obligatedCeiling)} ceiling ({source(
-					profile.quotas?.obligatedMaxMin != null
-				)}) is what the day can hold and still fit your you-time and meals — a suggestion line, not
-				a verdict.
+				Work, classes and fixed commitments — loaded days measure against the
+				{hoursish(obligatedCeiling)} ceiling ({source(profile.quotas?.obligatedMaxMin != null)});
+				free days rest as a dash. Your schedule decides which is which — not the calendar.
 			</p>
 		</div>
 	{/if}

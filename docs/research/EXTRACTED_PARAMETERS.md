@@ -175,6 +175,15 @@ Engine code references: `packages/ts/engine/src/{pursuits,catalog,schedule}.ts`
   Source: Hirshkowitz et al. 2015, Sleep Health 1(1):40–43
   (doi:10.1016/j.sleh.2014.12.010).
 
+- **Social time is its own category with a soft, honest default** —
+  `socialDefaultMin 60`, floor 30, ceiling 240 per cycle. Connection-kind
+  blocks are reported beside you-time, never inside it. The default leans on
+  weaker evidence than the sleep bands (BLS American Time Use Survey averages
+  ~40 min/day socializing & communicating; Holt-Lunstad et al. 2010,
+  doi:10.1371/journal.pmed.1000316, grounds the connection–health link), so
+  the user's own target dominates: it widens the band when outside it, 0 is a
+  respected choice, and notes fire only on user-set targets.
+
 - **The suggested obligations ceiling is the model's own arithmetic, not an
   external citation** — `obligatedCeilingFor()` = waking span − you-time
   target − `maintenanceMin` (180: the engine's standing meal/gentle-start/

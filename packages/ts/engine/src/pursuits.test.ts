@@ -174,19 +174,42 @@ describe("quotas", () => {
     ).toBe(540);
   });
 
-  it("reports you-time from free + personal − meals, with tone-bearing states", () => {
-    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
+  it("you-time is solo time: free + personal − meals − social, with tone-bearing states", () => {
+    const social: OnboardingProfile = {
+      ...profile,
+      goals: [
+        {
+          label: "coffee with friends",
+          category: "social",
+          cadencePerWeek: 7,
+          durationMin: 60,
+          preferredWindow: "evening",
+          commuteMin: 0,
+        },
+      ],
+    };
+    const plan = expandSchedule(buildBaseSchedule(social), social, DATE);
     expect(plan.quota).toBeDefined();
     const q = plan.quota!;
     expect(q.sleep.targetMin).toBe(480);
+    const durOf = (b: { start: string; end: string }) =>
+      (Date.parse(b.end) - Date.parse(b.start)) / 60_000;
     const mealMin = plan.blocks
       .filter((b) => b.kind === "meal")
-      .reduce((n, b) => {
-        const dur = (Date.parse(b.end) - Date.parse(b.start)) / 60_000;
-        return n + dur;
-      }, 0);
+      .reduce((n, b) => n + durOf(b), 0);
+    // Social is its own category — carved OUT of you-time, reported beside it.
+    expect(plan.balance!.connectionMin).toBeGreaterThanOrEqual(60);
+    expect(q.social.plannedMin).toBe(plan.balance!.connectionMin);
+    expect(q.social.targetMin).toBe(60); // suggested default, 1h
+    expect(q.social.state).toBe("ok");
     expect(q.youTime.plannedMin).toBe(
-      Math.max(0, plan.balance!.freeMin + plan.balance!.personalMin - mealMin),
+      Math.max(
+        0,
+        plan.balance!.freeMin +
+          plan.balance!.personalMin -
+          mealMin -
+          plan.balance!.connectionMin!,
+      ),
     );
     // Obligations always get a ceiling: suggested from the day's arithmetic
     // (waking 16h − you-time 3.5h − maintenance 3h = 9.5h) until the user
@@ -194,6 +217,15 @@ describe("quotas", () => {
     expect(q.obligated).toBeDefined();
     expect(q.obligated!.maxMin).toBe(570);
     expect(q.obligated!.state).toBe("ok"); // 8h work fits under 9.5h
+    expect(q.obligated!.loaded).toBe(true); // a loaded day, per THEIR schedule
+    // A day with nothing obligated is a free day — defined by the user's
+    // own commitments, never the calendar (a Sunday means nothing here).
+    const free = expandSchedule(
+      buildBaseSchedule(social),
+      social,
+      "2026-06-07",
+    );
+    expect(free.quota!.obligated!.loaded).toBe(false);
     const withCeiling = expandSchedule(
       buildBaseSchedule(profile),
       { ...profile, quotas: { obligatedMaxMin: 360, weekAnchor: "MO" } },

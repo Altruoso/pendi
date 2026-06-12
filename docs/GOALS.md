@@ -99,30 +99,46 @@ state the range; this is accepted v1 behavior, documented here on purpose.
 
 ## Quotas — per cycle, not per calendar day
 
-`profile.quotas = { sleepMin?, youTimeMin?, obligatedMaxMin?, weekAnchor }`,
-all interpreted **per wake→sleep cycle** — the engine's native unit
-(`DayBalance` is computed per cycle; calendar dates are just viewports, which
-keeps quotas meaningful for night-shift rhythms).
+`profile.quotas = { sleepMin?, youTimeMin?, socialMin?, obligatedMaxMin?,
+weekAnchor }`, all interpreted **per wake→sleep cycle** — the engine's native
+unit (`DayBalance` is computed per cycle; calendar dates are just viewports,
+which keeps quotas meaningful for night-shift rhythms). Two principles bind
+every consumer: **reality over allotment** (where the device measured
+something — sleep — the measured number speaks, not the plan) and **the
+user's definitions are canonical** (their targets widen any suggested band so
+their own number can never read as out-of-bounds; their schedule alone
+defines a *free day* — `obligated.loaded: false` — never the calendar, which
+means nothing to a retail worker's Saturday or a cram student's Sunday).
 
 - **Sleep**: default = the age-banded `sleepNeedMin()` already in
   `engine/health.ts` (NSF bands: adults 7–9 h). A soft target with a 30-min
   slack before any note appears — never an alarm.
-- **You-time**: floor 120 min, ceiling 300 min, default target 210 min
-  (Sharif 2021's 2–5 h band and 3.5 h midpoint). Under the floor, the day note
-  is **pressure relief** ("the squeeze is the schedule, not you") because the
+- **You-time**: SOLO discretionary time — social is its own category, never
+  folded in. Floor 120 min, ceiling 300 min, default target 210 min (Sharif
+  2021's 2–5 h band and 3.5 h midpoint). Under the floor, the day note is
+  **pressure relief** ("the squeeze is the schedule, not you") because the
   too-little side is mediated by stress. Over the ceiling there is **no
   warning** — excess discretionary time only dents well-being when spent
   passively, so suggestion copy simply leans active / social / mastery
   (Sonnentag & Fritz's recovery affordances: detachment, relaxation, mastery,
   control — and control means Pendi offers, never locks).
+- **Social**: connection-kind time, reported beside you-time (not inside it).
+  Default target 60 min/cycle with a 30 min floor and 240 min ceiling — a
+  pragmatic default (US time-use averages hover near ~40 min/day of
+  socializing; the connection–health literature grounds "too little
+  isolates"), evidentially softer than the sleep bands, so the user's own
+  number matters more than usual. A user target of **0 is a valid choice**
+  and is respected in silence — no thin-connection notes, ever. Day notes
+  fire only on a user-set target.
 - **Obligated max**: a soft ceiling on per-cycle obligation; `over` surfaces as
   an honest conflict note, not a veto.
 - The engine reports adherence per expanded day as `GeneratedDayPlan.quota`
   (`quotaReportFor`), which the Goals tab charts across the last ~14 cycles.
 - **The donut & its reflection**: each cycle also renders as a wheel (sleep /
-  obligations / you-time / social / upkeep — social is `connectionMin`,
-  carved out of you-time for display because connection and solitude each
-  need their share), browsable back through history. One sentence beneath it
+  obligations / you-time / social / upkeep), browsable back through history.
+  Measured sleep replaces the planned slice when the phone has synced that
+  night, with the freed (or borrowed) minutes flowing through the unplanned
+  share — the wheel shows the day that happened, not the day on paper. One sentence beneath it
   comes from the reflection seam: the engine supplies the numbers and
   states, the AI finds the human angle using `profile.bio` and age — a
   light-obligations day may gently note that structure has its own comfort

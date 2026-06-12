@@ -264,8 +264,10 @@ export type Essentials = z.infer<typeof Essentials>;
 export const ProfileQuotas = z.object({
   /** Target sleep per cycle, minutes. Default: age-banded sleep need. */
   sleepMin: z.number().int().min(360).max(720).optional(),
-  /** Target discretionary "you time" per cycle, minutes. */
+  /** Target solo "you time" per cycle, minutes (social is its own thing). */
   youTimeMin: z.number().int().min(60).max(480).optional(),
+  /** Target social/connection time per cycle, minutes. 0 is a valid choice. */
+  socialMin: z.number().int().min(0).max(480).optional(),
   /** Soft ceiling on obligated time per cycle, minutes — a note, never a veto. */
   obligatedMaxMin: z.number().int().min(0).max(960).optional(),
   /** Fresh-start landmark anchoring the weekly quota review (Dai 2014). */
@@ -410,17 +412,27 @@ export const QuotaReport = z.object({
     targetMin: z.number().int().min(0),
     state: z.enum(["under", "ok"]),
   }),
+  /** Solo discretionary time — social is reported separately below. */
   youTime: z.object({
     plannedMin: z.number().int().min(0),
     targetMin: z.number().int().min(0),
     state: z.enum(["under", "ok", "high"]),
   }),
-  /** Only present when the user set an obligated ceiling. */
+  /** Connection time — its own category, never folded into you-time. */
+  social: z.object({
+    plannedMin: z.number().int().min(0),
+    targetMin: z.number().int().min(0),
+    state: z.enum(["under", "ok", "high"]),
+  }),
+  /** The user's ceiling when set, the suggested one otherwise. `loaded`
+   *  is false on the user's own free days (no obligations scheduled) —
+   *  free days are defined by THEIR schedule, never by the calendar. */
   obligated: z
     .object({
       plannedMin: z.number().int().min(0),
       maxMin: z.number().int().min(0),
       state: z.enum(["ok", "over"]),
+      loaded: z.boolean().default(true),
     })
     .optional(),
 });

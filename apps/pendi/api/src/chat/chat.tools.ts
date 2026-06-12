@@ -123,6 +123,7 @@ const CancelFinishPushTool = z.object({ pursuitId: z.string().min(1) });
 const SetQuotasTool = z.object({
   sleepMin: z.number().int().min(360).max(720).optional(),
   youTimeMin: z.number().int().min(60).max(480).optional(),
+  socialMin: z.number().int().min(0).max(480).optional(),
   obligatedMaxMin: z.number().int().min(0).max(960).optional(),
   weekAnchor: z.enum(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']).optional(),
 });
@@ -451,7 +452,13 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
         },
         youTimeMin: {
           type: 'integer',
-          description: 'You-time target, minutes/cycle (60–480)',
+          description:
+            'Solo you-time target, minutes/cycle (60–480) — social is its own field',
+        },
+        socialMin: {
+          type: 'integer',
+          description:
+            'Social/connection target, minutes/cycle (0–480; 0 is a valid choice)',
         },
         obligatedMaxMin: {
           type: 'integer',
@@ -929,6 +936,8 @@ export class ChatToolRunner {
             `sleep ${Math.round(quotas.sleepMin / 6) / 10}h`,
           quotas.youTimeMin != null &&
             `you-time ${Math.round(quotas.youTimeMin / 6) / 10}h`,
+          quotas.socialMin != null &&
+            `social ${Math.round(quotas.socialMin / 6) / 10}h`,
           quotas.obligatedMaxMin != null &&
             `obligated ≤${Math.round(quotas.obligatedMaxMin / 6) / 10}h`,
         ].filter(Boolean);

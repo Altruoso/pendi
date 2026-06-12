@@ -216,6 +216,18 @@ export const QUOTA_TUNING = {
   youTimeCeilMin: 300,
   /** Default target: the band's 3.5 h midpoint. */
   youTimeDefaultMin: 210,
+  /**
+   * Social/connection time per cycle — its own category, never folded into
+   * you-time. The default is a pragmatic 1 h (US time-use averages sit
+   * around ~40 min/day of socializing; the connection–health literature
+   * grounds "too little isolates"); evidence here is softer than the sleep
+   * bands, so the user's own number matters more than usual. Floor/ceiling
+   * shape the chart band; a user target outside them widens the band —
+   * their definition is canonical.
+   */
+  socialDefaultMin: 60,
+  socialFloorMin: 30,
+  socialCeilMin: 240,
   /** Sleep shortfall slack before a note appears (soft target, never alarm). */
   sleepWarnSlackMin: 30,
   /**

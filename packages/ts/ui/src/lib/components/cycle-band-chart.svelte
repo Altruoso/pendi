@@ -17,6 +17,8 @@
 		unit = 'h',
 		color = 'var(--kind-rest)',
 		today,
+		mode = 'band',
+		aboveOk = false,
 		ariaLabel,
 		class: className
 	}: {
@@ -29,6 +31,12 @@
 		color?: string;
 		/** ISO date to mark as today — its bar reads stronger, labeled "Today". */
 		today?: string;
+		/** 'band' = a shaded comfort zone; 'ceiling' = just a dashed max line
+		 *  (for obligations — under it is simply fine, no zone to be "in"). */
+		mode?: 'band' | 'ceiling';
+		/** Values above the band still render solid (you-time: above is never
+		 *  a problem, only an invitation). */
+		aboveOk?: boolean;
 		ariaLabel: string;
 		class?: string;
 	} = $props();
@@ -40,7 +48,12 @@
 			60
 		)
 	);
-	const inBand = (v: number): boolean => v >= band.min && (band.max == null || v <= band.max);
+	const inBand = (v: number): boolean => {
+		if (mode === 'ceiling') return band.max == null || v <= band.max;
+		if (v < band.min) return false;
+		if (band.max != null && v > band.max && !aboveOk) return false;
+		return true;
+	};
 	const fmt = (m: number): string => (unit === 'h' ? `${Math.round(m / 30) / 2}h` : `${m}m`);
 
 	const dayFmt = new DateFormatter(
@@ -65,16 +78,30 @@
 			let:height
 		>
 			<Svg label={ariaLabel}>
-				<!-- The comfort band — a soft home, not a rule. -->
-				<rect
-					x="0"
-					width={Math.max(0, width)}
-					y={yScale(band.max ?? yMax)}
-					height={Math.max(0, yScale(band.min) - yScale(band.max ?? yMax))}
-					fill={color}
-					opacity="0.1"
-					rx="3"
-				/>
+				{#if mode === 'band'}
+					<!-- The comfort band — a soft home, not a rule. -->
+					<rect
+						x="0"
+						width={Math.max(0, width)}
+						y={yScale(band.max ?? yMax)}
+						height={Math.max(0, yScale(band.min) - yScale(band.max ?? yMax))}
+						fill={color}
+						opacity="0.1"
+						rx="3"
+					/>
+				{:else if band.max != null}
+					<!-- Ceiling mode: just the line — under it is simply fine. -->
+					<line
+						x1="0"
+						x2={width}
+						y1={yScale(band.max)}
+						y2={yScale(band.max)}
+						stroke={color}
+						stroke-width="1"
+						stroke-dasharray="4 4"
+						opacity="0.45"
+					/>
+				{/if}
 				{#if band.target != null}
 					<line
 						x1="0"
@@ -93,7 +120,18 @@
 					{@const y = yScale(d.value)}
 					{@const h = Math.max(2, height - y)}
 					{@const isToday = today != null && d.date === today}
-					{#if inBand(d.value)}
+					{#if d.value <= 0}
+						<!-- A free day, by the user's own schedule — it just rests. -->
+						<rect
+							{x}
+							y={height - 2}
+							width={xScale.bandwidth()}
+							height="2"
+							rx="1"
+							fill={color}
+							opacity={isToday ? 0.55 : 0.3}
+						/>
+					{:else if inBand(d.value)}
 						<rect
 							{x}
 							{y}
