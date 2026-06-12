@@ -36,6 +36,7 @@ export {
 } from './repositories/social.repository';
 export { ChatMessageRepository } from './repositories/chat.repository';
 export { HealthSnapshotRepository } from './repositories/health.repository';
+export { PursuitRepository } from './repositories/pursuits.repository';
 export {
   DayCopyRepository,
   type DayCopy,

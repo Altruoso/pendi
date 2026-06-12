@@ -1,11 +1,16 @@
 import { z } from "zod";
 import {
   AssessPlanResponse,
+  BalanceDay,
   ChatCapabilities,
   ChatMessage,
   ChatStreamEvent,
+  ClassifyGameResponse,
   EnrichAmenityResponse,
   ExamPlan,
+  FinishPushResponse,
+  Pursuit,
+  PursuitSuggestionsResponse,
   FeedItem,
   FeedSubscription,
   ReaderFolder,
@@ -27,10 +32,15 @@ import {
   type ConfirmExamPlanRequest,
   type ConnectivityMode,
   type CreateExamPlanRequest,
+  type CreatePursuitRequest,
   type CreateReminderRequest,
   type CreateTodoRequest,
+  type FinishPushRequest,
   HealthSnapshot,
+  type LogPursuitProgressRequest,
   type MediaKind,
+  type ProfileQuotas,
+  type PromotePursuitRequest,
   type ProposeMeetupRequest,
   type RecordFocusRequest,
   type SaveOverrideRequest,
@@ -38,6 +48,7 @@ import {
   type ScheduleVersion,
   type SuggestKind,
   type TrackMediaRequest,
+  type UpdatePursuitRequest,
   type UpdateTodoRequest,
   type UpdateTrackedRequest,
 } from "@pendi/types";
@@ -517,6 +528,108 @@ export class PendiClient {
   ): Promise<ExamPlan> {
     return ExamPlan.parse(
       await this.post(`/exams/plans/${encodeURIComponent(id)}/confirm`, input),
+    );
+  }
+
+  // ── Pursuits & quotas (the Goals tab — docs/GOALS.md) ────────────────────
+
+  async getPursuits(): Promise<Pursuit[]> {
+    return z.array(Pursuit).parse(await this.json(`/pursuits`));
+  }
+
+  async createPursuit(input: CreatePursuitRequest): Promise<Pursuit> {
+    return Pursuit.parse(await this.post(`/pursuits`, input));
+  }
+
+  async updatePursuit(
+    id: string,
+    patch: UpdatePursuitRequest,
+  ): Promise<Pursuit> {
+    return Pursuit.parse(
+      await this.json(`/pursuits/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
+  }
+
+  async deletePursuit(id: string): Promise<void> {
+    const res = await this.request(`/pursuits/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete pursuit`);
+    }
+  }
+
+  /** Record progress — the explicit act (a delta or an absolute current). */
+  async logPursuitProgress(
+    id: string,
+    input: LogPursuitProgressRequest,
+  ): Promise<Pursuit> {
+    return Pursuit.parse(
+      await this.post(`/pursuits/${encodeURIComponent(id)}/log`, input),
+    );
+  }
+
+  /** Promote a tracked media item to a pursuit (kind/unit/total derived;
+   *  existing watch progress is credited — never starts at 0%). */
+  async promoteMediaToPursuit(input: PromotePursuitRequest): Promise<Pursuit> {
+    return Pursuit.parse(await this.post(`/pursuits/from-media`, input));
+  }
+
+  /** Promote candidates from the lists (+ optional AI polish). */
+  async getPursuitSuggestions(): Promise<PursuitSuggestionsResponse> {
+    return PursuitSuggestionsResponse.parse(
+      await this.post(`/pursuits/suggest`, {}),
+    );
+  }
+
+  /** Book a finish push: temporary ranged schedule version reserving
+   *  entertainment time; discretionary blocks pause and return after. */
+  async planFinishPush(
+    id: string,
+    input: FinishPushRequest,
+  ): Promise<FinishPushResponse> {
+    return FinishPushResponse.parse(
+      await this.post(`/pursuits/${encodeURIComponent(id)}/finish-push`, input),
+    );
+  }
+
+  async cancelFinishPush(id: string): Promise<void> {
+    const res = await this.request(
+      `/pursuits/${encodeURIComponent(id)}/finish-push`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for cancel finish push`);
+    }
+  }
+
+  /** Open-ended setup (amenity) or finishable story (pursuit)? */
+  async classifyGame(title: string): Promise<ClassifyGameResponse> {
+    return ClassifyGameResponse.parse(
+      await this.post(`/pursuits/classify`, { title }),
+    );
+  }
+
+  /** Save per-cycle time quotas (focused PATCH — no schedule churn). */
+  async saveQuotas(quotas: ProfileQuotas): Promise<OnboardingProfile> {
+    return OnboardingProfile.parse(
+      await this.json(`/profile/quotas`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(quotas),
+      }),
+    );
+  }
+
+  /** Per-cycle balance + quota adherence over a date range (≤31 days). */
+  async getBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
+    const params = new URLSearchParams({ from, to });
+    return z.array(BalanceDay).parse(
+      await this.json(`/plans/balance?${params}`),
     );
   }
 
