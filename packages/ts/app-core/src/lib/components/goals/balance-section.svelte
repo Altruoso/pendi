@@ -329,7 +329,7 @@
 		if (!q) return null;
 		return {
 			label: 'Leisure',
-			color: 'var(--kind-meal)',
+			color: 'var(--leisure)',
 			amount: `${hoursish(q.plannedMin)} across the day`,
 			note:
 				q.state === 'none'
@@ -372,9 +372,35 @@
 	});
 	// Deliberate practice, PER STREAM (Ericsson 1993): each practice the day
 	// holds gets its own 0.5–4h envelope — 3h piano + 2h drawing is two
-	// healthy streams, never a five-hour aggregate. No streams → no rows,
-	// no nagging.
+	// healthy streams, never a five-hour aggregate. They live in a quiet
+	// disclosure so a day of many practices doesn't crowd the needs view.
 	const practiceStreams = $derived(selected?.balance.practice ?? []);
+	let practiceOpen = $state(false);
+	const practiceRows = $derived.by((): NeedRow[] =>
+		practiceStreams.map((stream) => {
+			const state =
+				stream.minutes < QUOTA_TUNING.practiceStreamFloorMin
+					? 'thin'
+					: stream.minutes > QUOTA_TUNING.practiceStreamCeilMin
+						? 'high'
+						: 'ok';
+			return {
+				label: stream.label,
+				color: 'var(--kind-personal)',
+				value: stream.minutes,
+				floor: QUOTA_TUNING.practiceStreamFloorMin,
+				ceil: QUOTA_TUNING.practiceStreamCeilMin,
+				amount: `${hoursish(stream.minutes)} of practice`,
+				note: isViewingToday
+					? state === 'high'
+						? 'past where practice stays sharp — rest is part of training'
+						: state === 'thin'
+							? 'a short touch — showing up still counts'
+							: null
+					: null
+			};
+		})
+	);
 
 	// The needs bars: one bar per need, value vs its band — minutes can feed
 	// several needs at once here (the donut still shares each minute once).
@@ -435,7 +461,7 @@
 		if (viewQuota.leisure) {
 			rows.push({
 				label: 'Leisure',
-				color: 'var(--kind-meal)',
+				color: 'var(--leisure)',
 				value: viewQuota.leisure.plannedMin,
 				floor: viewQuota.leisure.floorMin,
 				ceil: viewQuota.leisure.ceilMin,
@@ -456,30 +482,6 @@
 				note: noteGate('Movement', movementLine?.note),
 				src: movementLine?.src,
 				srcTitle: srcTitle(movementLine?.src ?? null)
-			});
-		}
-		for (const stream of practiceStreams) {
-			const state =
-				stream.minutes < QUOTA_TUNING.practiceStreamFloorMin
-					? 'thin'
-					: stream.minutes > QUOTA_TUNING.practiceStreamCeilMin
-						? 'high'
-						: 'ok';
-			rows.push({
-				label: stream.label,
-				color: 'var(--kind-personal)',
-				value: stream.minutes,
-				floor: QUOTA_TUNING.practiceStreamFloorMin,
-				ceil: QUOTA_TUNING.practiceStreamCeilMin,
-				amount: `${hoursish(stream.minutes)} of practice`,
-				note: noteGate(
-					stream.label,
-					state === 'high'
-						? 'past where practice stays sharp — rest is part of training'
-						: state === 'thin'
-							? 'a short touch — showing up still counts'
-							: null
-				)
 			});
 		}
 		if (viewQuota.obligated?.loaded) {
@@ -664,6 +666,13 @@
 				<CycleDonut
 					segments={donutSegments}
 					ideal={idealSegments}
+					lens={viewQuota?.leisure
+						? {
+								label: `Leisure — ${hoursish(viewQuota.leisure.plannedMin)} across all budgets`,
+								minutes: viewQuota.leisure.plannedMin,
+								color: 'var(--leisure)'
+							}
+						: undefined}
 					{centerTitle}
 					{centerSub}
 					ariaLabel="How this cycle's 24 hours are shaped: sleep, obligations, you-time, social, and upkeep — the dashed inner ring is the shape your targets describe"
@@ -674,6 +683,27 @@
 					     a meal while watching anime fills upkeep, you-time, AND
 					     leisure. The ring keeps the strict 24h split. -->
 					<NeedsBars rows={needRows} />
+					{#if practiceRows.length}
+						<!-- Learning experiences fold away — each stream has its own
+						     0.5–4h envelope, so days of many practices stay tidy. -->
+						<div>
+							<button
+								type="button"
+								class="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+								aria-expanded={practiceOpen}
+								onclick={() => (practiceOpen = !practiceOpen)}
+							>
+								<ChevronRight
+									class="size-3 transition-transform {practiceOpen ? 'rotate-90' : ''}"
+								/>
+								Practice — {practiceRows.length}
+								{practiceRows.length === 1 ? 'stream' : 'streams'}
+							</button>
+							{#if practiceOpen}
+								<NeedsBars rows={practiceRows} class="mt-2 pl-4" />
+							{/if}
+						</div>
+					{/if}
 					<div class="flex items-baseline gap-2 text-sm">
 						<span
 							class="size-2 shrink-0 translate-y-px rounded-full"
@@ -748,8 +778,9 @@
 			</div>
 			<p class="mt-2 text-[10px] text-muted-foreground">
 				The ring shares each minute once (where the hours live); the bars let one minute feed
-				several needs at once (what the hours give back). Dashed inner ring = your targets, honored
-				around the day's obligations.
+				several needs at once (what the hours give back). Dashed inner ring = your targets; the thin <span
+					style="color: var(--leisure)">orchid arc</span
+				> = the share of the day with leisure in it, whichever budget it lives in.
 			</p>
 			{#if reflection?.text}
 				<!-- The sparkle marks AI-written words; the plain line is the engine's. -->

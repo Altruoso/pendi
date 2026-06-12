@@ -9,6 +9,7 @@
 	let {
 		segments,
 		ideal,
+		lens,
 		centerTitle = '',
 		centerSub = '',
 		ariaLabel,
@@ -19,6 +20,10 @@
 		/** Optional reference distribution (the targets' shape) — rendered as a
 		 *  dashed ring just inside the real one, same colors. */
 		ideal?: { label: string; minutes: number; color: string }[];
+		/** A cross-cutting lens (leisure): minutes that live INSIDE the slices
+		 *  rather than beside them, drawn as a thin solid arc within the ideal
+		 *  ring — its length is the share of the same 24h. */
+		lens?: { label: string; minutes: number; color: string };
 		centerTitle?: string;
 		centerSub?: string;
 		ariaLabel: string;
@@ -61,6 +66,17 @@
 		const large = a1 - a0 > Math.PI ? 1 : 0;
 		return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
 	};
+	// The lens arc: same 24h denominator as the slices, so its sweep is the
+	// honest share of the day that carries the lens character.
+	const R_LENS = R_IDEAL - 5;
+	const lensArc = $derived.by(() => {
+		if (!lens || lens.minutes <= 0) return null;
+		const total = segments.reduce((n, s) => n + s.minutes, 0) || 1;
+		const frac = Math.min(1, lens.minutes / total);
+		const a0 = -Math.PI / 2;
+		return { ...lens, d: arcPath(a0, a0 + frac * 2 * Math.PI * 0.9999, R_LENS) };
+	});
+
 	const PAD = 0.06; // radians of breathing room between ideal slices
 	const idealArcs = $derived.by(() => {
 		const visible = (ideal ?? []).filter((s) => s.minutes > 0);
@@ -88,6 +104,19 @@
 		stroke-width={THICKNESS}
 		opacity="0.35"
 	/>
+	{#if lensArc}
+		<!-- The lens share — minutes living inside the slices, not beside them. -->
+		<path
+			d={lensArc.d}
+			fill="none"
+			stroke={lensArc.color}
+			stroke-width="2.5"
+			stroke-linecap="round"
+			opacity="0.85"
+		>
+			<title>{lensArc.label}</title>
+		</path>
+	{/if}
 	{#each idealArcs as arc (arc.label)}
 		<!-- The shape the targets describe — a quiet dashed reference. -->
 		<path
