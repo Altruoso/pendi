@@ -21,9 +21,10 @@
 		block: PlanBlock | null;
 		onEdit?: (block: PlanBlock) => void;
 		onRemove?: (block: PlanBlock) => void;
-		/** Mark reality by hand — done / didn't happen. AI can do this too,
-		 *  but never ONLY the AI (PRODUCT.md principle 7). */
-		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail') => void;
+		/** Mark reality by hand — done / didn't happen / null to UNMARK (a
+		 *  mistaken tap, or it hasn't happened yet after all). AI can do this
+		 *  too, but never ONLY the AI (PRODUCT.md principle 7). */
+		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail' | null) => void;
 	} = $props();
 
 	const hm = (iso: string) => iso.slice(11, 16);
@@ -178,14 +179,16 @@
 					{/if}
 					<div class="flex items-center gap-2">
 						{#if onOutcome && !isFact}
-							<!-- Reality, one tap away: no assistant required. -->
+							<!-- Reality, one tap away — and one tap back: tapping the
+							     active state again unmarks it (mistaken clicks happen). -->
 							<Button
 								type="button"
 								size="sm"
 								variant={block.outcome === 'success' ? 'default' : 'outline'}
+								title={block.outcome === 'success' ? 'Tap again to unmark' : undefined}
 								onclick={() => {
 									open = false;
-									onOutcome?.(block!, 'success');
+									onOutcome?.(block!, block!.outcome === 'success' ? null : 'success');
 								}}
 							>
 								<CircleCheck class="size-4" /> Done
@@ -194,9 +197,10 @@
 								type="button"
 								size="sm"
 								variant={block.outcome === 'fail' ? 'default' : 'outline'}
+								title={block.outcome === 'fail' ? 'Tap again to unmark' : undefined}
 								onclick={() => {
 									open = false;
-									onOutcome?.(block!, 'fail');
+									onOutcome?.(block!, block!.outcome === 'fail' ? null : 'fail');
 								}}
 							>
 								<CircleX class="size-4" /> Didn't happen

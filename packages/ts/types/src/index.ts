@@ -881,7 +881,9 @@ export const OverridePatch = z
     goal: z.string(),
     category: GoalCategory,
     energy: EnergyLevel,
-    outcome: z.enum(["success", "fail"]),
+    /** `null` is a transient CLEAR marker in requests ("unmark it") — the
+     *  server merges, strips nulls, and never persists one. */
+    outcome: z.enum(["success", "fail"]).nullable(),
     /** Nature tags for one-off adds / relabels — the balance lenses read
      *  these (a funeral add is social+obligation; a watch party adds
      *  leisure). */

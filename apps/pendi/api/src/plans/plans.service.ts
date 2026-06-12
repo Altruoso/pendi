@@ -344,9 +344,43 @@ export class PlansService {
     req: SaveOverrideRequest,
     source: 'user' | 'llm' = 'user',
   ): Promise<DayOverride> {
+    // Patches MERGE into the day's existing override for the uid — marking
+    // a moved block done must never un-move it — and an explicit `null`
+    // clears that key ("unmark it"). Nulls are transient request markers:
+    // they are stripped here and never persisted.
+    let op = req.op;
+    let patch = req.patch;
+    if (req.op === 'modify' || req.op === 'add') {
+      const existing = (await this.overrides.byDate(userId, req.date)).find(
+        (o) => o.uid === req.uid && o.op !== 'exclude',
+      );
+      if (existing) {
+        op = existing.op === 'add' ? 'add' : req.op;
+        patch = { ...existing.patch, ...req.patch };
+      }
+      patch = Object.fromEntries(
+        Object.entries(patch ?? {}).filter(([, v]) => v != null),
+      ) as DayOverride['patch'];
+      // A modify with nothing left to say is no override at all.
+      if (op === 'modify' && Object.keys(patch ?? {}).length === 0) {
+        await this.overrides.remove(userId, req.date, req.uid).catch(() => {});
+        return {
+          id: `${req.date}:${req.uid}`,
+          date: req.date,
+          uid: req.uid,
+          op: 'modify',
+          patch: {},
+          source,
+          createdAt: new Date().toISOString(),
+        };
+      }
+    }
     const override: DayOverride = {
       id: `${req.date}:${req.uid}`,
-      ...req,
+      date: req.date,
+      uid: req.uid,
+      op,
+      patch,
       source,
       createdAt: new Date().toISOString(),
     };

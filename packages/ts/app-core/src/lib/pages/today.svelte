@@ -206,8 +206,9 @@
 	const hhmmOf = (min: number) =>
 		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
-	/** Mark how a block actually went — the manual path (chat mirrors it). */
-	async function commitOutcome(block: PlanBlock, outcome: 'success' | 'fail') {
+	/** Mark how a block actually went — or unmark it (null): the manual
+	 *  path, mistaken taps included. Chat mirrors it. */
+	async function commitOutcome(block: PlanBlock, outcome: 'success' | 'fail' | null) {
 		try {
 			await api.saveOverride({
 				date: dateStr,
@@ -218,7 +219,9 @@
 			await afterEdit(
 				outcome === 'success'
 					? `Marked "${block.title}" done`
-					: `Marked "${block.title}" as didn't-happen`
+					: outcome === 'fail'
+						? `Marked "${block.title}" as didn't-happen`
+						: `Unmarked "${block.title}"`
 			);
 		} catch {
 			toast.error("Couldn't record that.");

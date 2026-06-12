@@ -204,12 +204,33 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		},
 
 		saveOverride: async (input: SaveOverrideRequest) => {
+			// Mirror the server: patches MERGE into the day's existing override
+			// (marking a moved block done must not un-move it); a null value
+			// clears that key; an empty modify removes the override entirely.
+			let op = input.op;
+			let patch = input.patch;
+			if (input.op === 'modify' || input.op === 'add') {
+				const existing = (await repos.overrides.byDate(LOCAL_USER, input.date)).find(
+					(o) => o.uid === input.uid && o.op !== 'exclude'
+				);
+				if (existing) {
+					op = existing.op === 'add' ? 'add' : input.op;
+					patch = { ...existing.patch, ...input.patch };
+				}
+				patch = Object.fromEntries(
+					Object.entries(patch ?? {}).filter(([, v]) => v != null)
+				) as DayOverride['patch'];
+				if (op === 'modify' && Object.keys(patch ?? {}).length === 0) {
+					await repos.overrides.remove(LOCAL_USER, input.date, input.uid).catch(() => {});
+					return;
+				}
+			}
 			const override: DayOverride = {
 				id: `${input.date}:${input.uid}`,
 				date: input.date,
 				uid: input.uid,
-				op: input.op,
-				patch: input.patch,
+				op,
+				patch,
 				source: 'user',
 				createdAt: nowIso()
 			};
