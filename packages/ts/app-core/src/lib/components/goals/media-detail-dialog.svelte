@@ -21,7 +21,8 @@
 		item?: TrackedMedia | null;
 		/** Is this media item already a pursuit? (hides the promote action) */
 		isPursuit?: (t: TrackedMedia) => boolean;
-		/** "Make it a pursuit" — only offered on finite, promotable items. */
+		/** "Make it a pursuit" — finite items get a finish line up front;
+		 *  ongoing ones promote with an open total. */
 		onPromote?: (t: TrackedMedia) => void;
 	} = $props();
 
@@ -83,13 +84,11 @@
 		r?.episodes ?? x.meta?.episodes ?? 0;
 	const unitOf = (kind: MediaKind): string =>
 		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book' ? 'Ch' : 'Ep';
-	/** Finite things can become pursuits; ongoing/unknown ones can't yet. */
-	const promotable = (x: TrackedMedia): boolean =>
-		x.meta?.episodes != null ||
-		x.meta?.hltbMainHours != null ||
-		x.kind === 'movie' ||
-		x.kind === 'book' ||
-		x.kind === 'game';
+	/** No finish line *yet* still makes a pursuit: an ongoing show promotes
+	 *  with an open total — progress logs from day one, and the finish line
+	 *  arrives whenever the show's does (or the user sets a catch-up target). */
+	const ongoing = (x: TrackedMedia): boolean =>
+		x.meta?.episodes == null && x.meta?.hltbMainHours == null && x.kind !== 'movie';
 </script>
 
 <Dialog.Root open={item !== null} onOpenChange={(v) => !v && (item = null)}>
@@ -214,9 +213,10 @@
 				</div>
 			{/if}
 
-			{#if onPromote && !t.completedAt && !isPursuit(t) && promotable(t)}
+			{#if onPromote && !t.completedAt && !isPursuit(t)}
 				<!-- The quiet bridge into the Goals tab: tracking ≠ obligation; a
-				     pursuit is the explicit "I want to finish this". -->
+				     pursuit is the explicit "I want to finish this". Ongoing shows
+				     promote too — open finish line, progress logged all the same. -->
 				<button
 					type="button"
 					class="group flex w-full items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
@@ -232,7 +232,12 @@
 					<span class="min-w-0 flex-1">
 						<span class="block text-sm font-medium">Make it a pursuit</span>
 						<span class="block text-xs text-muted-foreground">
-							Track the journey to the ending — progress, pace, a finish line.
+							{#if ongoing(t)}
+								It's still going — log the journey now, set the finish line when it gets one (or
+								pick a catch-up target).
+							{:else}
+								Track the journey to the ending — progress, pace, a finish line.
+							{/if}
 						</span>
 					</span>
 				</button>

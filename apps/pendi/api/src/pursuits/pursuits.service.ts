@@ -196,21 +196,29 @@ export class PursuitsService {
     const taken = new Set(
       pursuits.map((p) => p.mediaId).filter((v): v is string => v != null),
     );
+    // Finite items always qualify; ongoing ones (no known total yet) qualify
+    // once the user is actually watching them — the pursuit logs the journey
+    // with an open finish line that arrives whenever the show's does.
+    const finite = (m: TrackedMedia) =>
+      m.meta?.episodes != null || m.meta?.hltbMainHours != null;
     const suggestions: PursuitSuggestion[] = tracked
       .filter(
         (m) =>
           !m.completedAt &&
           !taken.has(m.id) &&
-          (m.meta?.episodes != null || m.meta?.hltbMainHours != null),
+          (finite(m) || m.watchedEpisodes.length > 0),
       )
+      // Real finish lines lead; open-ended journeys follow.
+      .sort((a, b) => Number(finite(b)) - Number(finite(a)))
       .map((m) => ({
         title: m.title,
         kind: kindOf(m),
         mediaId: m.id,
         imageUrl: m.imageUrl,
         progress: derivedProgress(m),
-        blurb:
-          m.watchedEpisodes.length > 0
+        blurb: !finite(m)
+          ? `Still airing and you're with it — keep the journey logged?`
+          : m.watchedEpisodes.length > 0
             ? `You're already partway in — make finishing it official?`
             : `It has a real ending — track the journey there?`,
       }));

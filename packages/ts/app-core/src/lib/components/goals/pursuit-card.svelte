@@ -154,7 +154,10 @@
 					{pursuit.progress.current}/{pursuit.progress.total}
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}
 				{:else}
-					{pursuit.progress.current} {pursuit.progress.unit} so far
+					<!-- Open finish line (an ongoing show, an unsized book) — the
+					     journey logs all the same; edit to set a target anytime. -->
+					{pursuit.progress.current}
+					{pursuit.progress.unit} so far{pursuit.mediaId ? ' · ongoing' : ''}
 				{/if}
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
 			</p>
