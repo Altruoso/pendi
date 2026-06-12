@@ -246,3 +246,14 @@ kernel), `PMC7785754-mental-recovery` (fatigue/recovery kernels),
 `sheldon-lyubomirsky-staying-happier-HAP` + `lyubomirsky-2011-hedonic-adaptation`
 (variety/spacing of positive activities), `sdt-2006-motivational-pull-of-video-games`
 (gaming as genuine need satisfaction — why play blocks are legitimate rest).
+
+## Pursuit nature (personal / social / obligation)
+
+| Parameter | Value | Source |
+|---|---|---|
+| Nature axis itself (want-to vs have-to goals are different animals) | `Pursuit.nature` | Sheldon & Elliot 1999 (self-concordance: autonomous vs controlled striving — autonomous reasons → sustained effort + well-being on attainment; controlled → effort decays, attainment doesn't satisfy); Milyavskaya, Inzlicht, Hope & Koestner 2015 (want-to motivation → fewer temptations/obstacles, higher attainment; have-to → more perceived obstacles) |
+| Personal/social pursuits ride the goal gradient (`d_t ≤ 0.33`) | unchanged | Kivetz 2006 (want-to goals accelerate near the end on their own) |
+| Obligation pursuits are deadline-driven, not gradient-driven | suggest when `targetDate ≤ 90 d` out | Milyavskaya 2015 (have-to goals don't self-propel — they need scheduled structure); Gollwitzer & Sheeran 2006 (implementation intentions d ≈ .65 — biggest gains for goals that don't run on desire) |
+| Obligation sessions are `work`-kind focus blocks under the ceiling | never placed as leisure | Sonnentag & Fritz 2007 (psychological detachment — obligated work inside leisure time blocks the recovery experience) |
+| Quota-matched suggestion ordering | bucket deficit → gradient → target date | Sharif 2021 (you-time band) + QUOTA_TUNING social band — fill what runs under, never top up what's already at target |
+

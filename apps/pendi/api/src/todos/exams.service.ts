@@ -5,26 +5,19 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EXAM_PRESETS, type GoalPreset } from '@pendi/presets';
+import { pursuitStudyUid, spreadDays } from '@pendi/engine';
 import type {
   ConfirmExamPlanRequest,
   CreateExamPlanRequest,
   ExamPlan,
-  Goal,
-  TimeWindow,
+  Pursuit,
+  RecurringBlock,
 } from '@pendi/types';
 import { ProfileRepository } from '../profile/profile.repository';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ExamPlanRepository, ReminderRepository } from './todos.repository';
 import { PlansService } from '../plans/plans.service';
-
-/** Map a sitting slot's start to the engine's window vocabulary. */
-function windowOf(start: string): TimeWindow {
-  const h = Number(start.slice(0, 2));
-  if (h < 11) return 'morning';
-  if (h < 14) return 'midday';
-  if (h < 17) return 'afternoon';
-  return 'evening';
-}
+import { PursuitsService } from '../pursuits/pursuits.service';
 
 /** Next occurrence of one of `months` (1–12), as YYYY-MM-01. */
 function nextWindowStart(months: number[]): string | null {
@@ -41,11 +34,15 @@ function nextWindowStart(months: number[]): string | null {
 }
 
 /**
- * The exam meta-flow: picking an exam creates a practice goal *pinned to the
- * exam's typical sitting time* (skill consolidation is time-of-day specific —
- * train when you'll have to perform; docs/research/skill-consolidation-…pdf),
- * plus a reminder ahead of the typical window to confirm the real slot once
- * admit cards are out. Confirming re-pins practice to the actual slot.
+ * The exam meta-flow. An exam is never a hobby — it's an OBLIGATION pursuit
+ * (owed to self, parents, career; Sheldon & Elliot 1999's self-concordance
+ * axis): picking one creates the pursuit plus a standing practice block
+ * *pinned to the exam's typical sitting time* (skill consolidation is
+ * time-of-day specific — train when you'll have to perform;
+ * docs/research/skill-consolidation-…pdf). The block is kind `work`, so prep
+ * minutes land in the obligated budget under the ceiling — never disguised
+ * as leisure (Sonnentag & Fritz 2007). A reminder ahead of the typical
+ * window asks to confirm the real slot; confirming re-pins practice.
  */
 @Injectable()
 export class ExamsService {
@@ -55,7 +52,33 @@ export class ExamsService {
     private readonly examPlans: ExamPlanRepository,
     private readonly reminders: ReminderRepository,
     private readonly plans: PlansService,
+    private readonly pursuits: PursuitsService,
   ) {}
+
+  /** The standing practice block, pinned to a sitting slot's start. */
+  private practiceBlock(
+    preset: GoalPreset,
+    pursuitId: string,
+    startLocal: string,
+  ): RecurringBlock {
+    return {
+      uid: pursuitStudyUid(pursuitId),
+      title: `${preset.label} practice`,
+      kind: 'work',
+      activityType: 'focus',
+      rrule:
+        spreadDays(preset.cadencePerWeek).length >= 7
+          ? 'FREQ=DAILY'
+          : `FREQ=WEEKLY;BYDAY=${spreadDays(preset.cadencePerWeek).join(',')}`,
+      startLocal,
+      durationMin: preset.durationMin,
+      goal: preset.label,
+      category: 'practice',
+      energyRequirement: 0.7,
+      value: 0.75,
+      recommendation: `Practice at the sitting time — the brain performs best at the hour it trains.`,
+    };
+  }
 
   private preset(examId: string): GoalPreset {
     const p = EXAM_PRESETS.find((x) => x.id === examId);
@@ -69,41 +92,58 @@ export class ExamsService {
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
 
-    // 1. The practice goal, pinned (tentatively) to the first typical slot.
+    // 1. The OBLIGATION pursuit — an exam is owed (to self, parents,
+    // career), never a hobby. Sessions accumulate; the exam date is the line.
+    const title = preset.label.replace(/ prep$/i, '');
+    const existing = (await this.pursuits.list(userId)).find(
+      (p: Pursuit) =>
+        p.status === 'active' &&
+        p.title.toLowerCase().trim() === title.toLowerCase().trim(),
+    );
+    const pursuit =
+      existing ??
+      (await this.pursuits.create(userId, {
+        title,
+        kind: 'milestone',
+        nature: 'obligation',
+        progress: {
+          unit: 'sessions',
+          current: 0,
+          minPerUnit: preset.durationMin,
+        },
+        targetDate: req.examDate,
+      }));
+
+    // 2. The standing practice block, pinned (tentatively) to the first
+    // typical sitting slot — kind `work`: prep lives in the obligated
+    // budget, never disguised as leisure.
     const slot = exam.slots[0];
-    const goal: Goal = {
-      label: preset.label,
-      category: preset.category,
-      cadencePerWeek: preset.cadencePerWeek,
-      durationMin: preset.durationMin,
-      preferredWindow: slot ? windowOf(slot.start) : 'anytime',
-      commuteMin: 0,
-    };
-    if (!profile.goals.some((g) => g.label === goal.label)) {
-      await this.profiles.save(userId, {
-        ...profile,
-        goals: [...profile.goals, goal],
+    const block = this.practiceBlock(
+      preset,
+      pursuit.id,
+      slot?.start ?? '17:00',
+    );
+    const base = this.plans.baseVersion(profile);
+    if (!base.blocks.some((b) => b.uid === block.uid)) {
+      await this.schedules.append(userId, {
+        ...base,
+        blocks: [...base.blocks, block],
       });
-      // New base schedule from today picks the goal up (same priority, newer
-      // validFrom wins resolution); upcoming day edits stay intact.
-      const updated = await this.profiles.get(userId);
-      if (updated) {
-        await this.schedules.append(userId, this.plans.baseVersion(updated));
-      }
     }
 
-    // 2. The plan row.
+    // 3. The plan row.
     const plan: ExamPlan = {
       id: randomUUID(),
       examId: preset.id,
       label: preset.label,
       status: 'tentative',
       examDate: req.examDate,
+      pursuitId: pursuit.id,
       createdAt: new Date().toISOString(),
     };
     await this.examPlans.save(userId, plan);
 
-    // 3. The confirm-your-slot reminder, ahead of the (typical or known) window.
+    // 4. The confirm-your-slot reminder, ahead of the (typical or known) window.
     const anchor = req.examDate ?? nextWindowStart(exam.typicalMonths);
     if (anchor) {
       const due = new Date(
@@ -138,19 +178,19 @@ export class ExamsService {
       preset.exam!.slots.find((s) => s.label === req.slotLabel) ??
       preset.exam!.slots[0];
 
-    // Re-pin practice to the confirmed sitting time.
+    // Re-pin the standing practice block to the confirmed sitting time, and
+    // aim the pursuit at the real exam date.
     const profile = await this.profiles.get(userId);
-    if (profile && slot) {
-      const goals = profile.goals.map((g) =>
-        g.label === preset.label
-          ? { ...g, preferredWindow: windowOf(slot.start) }
-          : g,
-      );
-      await this.profiles.save(userId, { ...profile, goals });
-      const updated = await this.profiles.get(userId);
-      if (updated) {
-        await this.schedules.append(userId, this.plans.baseVersion(updated));
-      }
+    if (profile && slot && plan.pursuitId) {
+      const base = this.plans.baseVersion(profile);
+      const block = this.practiceBlock(preset, plan.pursuitId, slot.start);
+      await this.schedules.append(userId, {
+        ...base,
+        blocks: [...base.blocks.filter((b) => b.uid !== block.uid), block],
+      });
+      await this.pursuits
+        .update(userId, plan.pursuitId, { targetDate: req.examDate })
+        .catch(() => undefined); // pursuit may have been deleted — fine
     }
 
     const confirmed: ExamPlan = {

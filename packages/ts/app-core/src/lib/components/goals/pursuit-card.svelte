@@ -75,6 +75,15 @@
 	// Open-finish-line tag. "Ongoing" is a serialized-media state — a show or
 	// comic still publishing. A game (or plain book) without a total is never
 	// "ongoing"; it just doesn't have an estimate yet.
+	// Nature tag: which time budget the sessions draw from (silent for
+	// personal — it's the default and the common case).
+	const natureTag = $derived(
+		pursuit.nature === 'obligation'
+			? ' · obligation'
+			: pursuit.nature === 'social'
+				? ' · with people'
+				: ''
+	);
 	const openTag = $derived.by(() => {
 		if (pursuit.kind === 'eternal') return ' · eternal'; // no finish line, by design
 		if (pursuit.progress.total != null || !pursuit.mediaId) return '';
@@ -272,12 +281,12 @@
 			<p class="text-xs text-muted-foreground">
 				{#if pursuit.progress.total != null}
 					{pursuit.progress.current}/{pursuit.progress.total}
-					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}
+					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}{natureTag}
 				{:else}
 					<!-- Open finish line (an airing show, an unsized game/book) — the
 					     journey logs all the same; edit to set a target anytime. -->
 					{pursuit.progress.current}
-					{pursuit.progress.unit} so far{openTag}
+					{pursuit.progress.unit} so far{natureTag}{openTag}
 				{/if}
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
 			</p>

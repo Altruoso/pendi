@@ -1025,6 +1025,21 @@ export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
 // milestone, do a one-off. Distinct from recurring profile Goals (practices —
 // settings "Hobbies") and from Amenities (open-ended setups). docs/GOALS.md.
 
+/**
+ * Who the pursuit serves — which waking-time budget its sessions draw from.
+ * Self-concordance (Sheldon & Elliot 1999) and want-to/have-to motivation
+ * (Milyavskaya et al. 2015) say these are different animals: want-to goals
+ * ride desire and meet fewer obstacles; have-to goals (the CAT exam — an
+ * obligation to self, parents, career) need structure and protected slots,
+ * and must never quietly eat the leisure that keeps a person whole.
+ */
+export const PursuitNature = z.enum([
+  "personal", // for me — play, craft, rest (you-time budget)
+  "social", // with people — shared quests (social budget)
+  "obligation", // owed — exams, career, duty (obligated budget, under the ceiling)
+]);
+export type PursuitNature = z.infer<typeof PursuitNature>;
+
 export const PursuitKind = z.enum([
   "finish-game", // a narrative game with a terminal state (never an open-ended title)
   "finish-show", // anime / tv / movie completion
@@ -1088,6 +1103,8 @@ export const Pursuit = z.object({
   linkedGoalLabel: z.string().optional(),
   /** Recovery experiences a session affords (docs/GOALS.md). */
   affordances: z.array(RecoveryAffordance).optional(),
+  /** Which waking-time budget this draws from (see PursuitNature). */
+  nature: PursuitNature.default("personal"),
   /** Manual shelf position (drag to reorder) — lower first, unset sinks. */
   sortOrder: z.number().int().min(0).optional(),
   status: PursuitStatus.default("active"),
@@ -1109,6 +1126,7 @@ export const CreatePursuitRequest = z.object({
   targetDate: z.iso.date().optional(),
   linkedGoalLabel: z.string().optional(),
   affordances: z.array(RecoveryAffordance).optional(),
+  nature: PursuitNature.optional(),
 });
 export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
 
@@ -1436,6 +1454,8 @@ export const ExamPlan = z.object({
     .object({ label: z.string(), start: ClockTime, end: ClockTime })
     .optional(),
   examDate: z.iso.date().optional(),
+  /** The obligation pursuit this plan tracks (exams are pursuits, not hobbies). */
+  pursuitId: z.string().optional(),
   createdAt: z.iso.datetime(),
 });
 export type ExamPlan = z.infer<typeof ExamPlan>;

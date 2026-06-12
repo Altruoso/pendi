@@ -37,6 +37,40 @@ Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone
             log: PursuitLogEntry[], createdAt, completedAt? }
 ```
 
+Every pursuit has a **nature** — whose time its sessions draw from
+(`personal` | `social` | `obligation`), grounded in the self-concordance
+model (Sheldon & Elliot 1999: goals pursued for autonomous vs controlled
+reasons behave differently) and want-to/have-to motivation (Milyavskaya,
+Inzlicht, Hope & Koestner 2015: want-to goals meet fewer temptations and
+obstacles and are likelier to be attained; have-to goals need structure):
+
+- **personal** (default) — want-to leisure; sessions are you-time, placed
+  in relaxed evening slots, riding the goal gradient.
+- **social** — a shared quest; sessions are connection time (kind
+  `connection`), and when the social budget runs under target a social
+  pursuit *outranks* a personal one for the day's suggested slot.
+- **obligation** — owed to self, parents, or career: the CAT exam, a
+  certification, a thesis. Have-to goals are deadline-driven, not
+  gradient-driven: a target date within ~90 days earns a steady *daytime
+  focus* session (kind `work`) that counts toward the obligations ceiling
+  and never displaces leisure — have-to work dressed as "you time"
+  undermines the psychological detachment that makes leisure restorative
+  (Sonnentag & Fritz 2007). Days already carrying the pursuit's standing
+  practice block (`pursuit-study-<id>`) are left alone.
+
+The day's one suggested session is **quota-matched**: among eligible
+pursuits, the one whose budget runs furthest under its target leads, the
+gradient breaks ties, and a deadline inside the horizon outranks leisure.
+Generic hobby blocks (the standing schedule) remain the fallback when no
+pursuit fits.
+
+**Exams are pursuits, never hobbies.** The exam meta-flow (sitting-time
+pinned practice, confirm-your-slot reminders) lives on the Goals tab: it
+creates an obligation pursuit plus a standing `work`-kind practice block
+pinned to the exam's typical sitting slot (skill consolidation is
+time-of-day specific — train at the hour you must perform), re-pinned when
+the real slot is confirmed.
+
 An **eternal** pursuit ("perfect the piano") is a lifelong practice: no
 `total`, no `targetDate`, no goal distance — ever. It only accumulates;
 `applyProgressLog` never clamps or auto-completes it, no session suggestion

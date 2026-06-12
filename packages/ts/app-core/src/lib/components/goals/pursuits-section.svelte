@@ -17,6 +17,7 @@
 	import PursuitCard from './pursuit-card.svelte';
 	import PursuitEditor from './pursuit-editor.svelte';
 	import FinishPushDialog from './finish-push-dialog.svelte';
+	import ExamPrepSection from './exam-prep-section.svelte';
 
 	// The pursuits shelf: finite quests with progress and pace. Completions get
 	// a celebration card and a short cooldown during which nothing suggests
@@ -187,6 +188,15 @@
 		pushOpen = true;
 	}
 
+	/** An exam plan landed (obligation pursuit + pinned practice) — refetch. */
+	async function refreshPursuits() {
+		try {
+			pursuits = await api.getPursuits();
+		} catch {
+			/* keep what we have */
+		}
+	}
+
 	async function promote(s: PursuitSuggestion) {
 		try {
 			const p = s.mediaId
@@ -314,6 +324,8 @@
 				{/if}
 			</div>
 		{/if}
+
+		<ExamPrepSection {profile} {pursuits} onPlanned={refreshPursuits} />
 
 		{#if shelved.length}
 			<div class="space-y-2">

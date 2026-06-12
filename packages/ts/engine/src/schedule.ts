@@ -1029,6 +1029,7 @@ export function expandSchedule(
     resolution.effectiveSleepMin,
     opts.pursuits,
     excluded,
+    computeBalance(profile, blocks),
   );
   if (pursuitBlock) blocks.push(pursuitBlock);
 

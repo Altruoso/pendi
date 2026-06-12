@@ -95,7 +95,9 @@ const CreatePursuitTool = z.object({
     'finish-book',
     'milestone',
     'one-off',
+    'eternal',
   ]),
+  nature: z.enum(['personal', 'social', 'obligation']).optional(),
   unit: z
     .enum(['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'])
     .default('hours'),
@@ -367,7 +369,7 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'create_pursuit',
     description:
-      'Create a pursuit — something finite the user wants to finish (a story game, a book, a milestone). Credit pre-existing progress via `current` (ask or infer it) — never start a started thing at zero. For tracked shows/games prefer promoting from the Goals tab lists, which credits watch progress automatically.',
+      "Create a pursuit — something the user wants to see through. Most are finite (a story game, a book, a milestone); kind 'eternal' is a lifelong practice with no finish line. `nature` says who it serves: 'personal' (default — play, craft, rest), 'social' (shared quests), 'obligation' (owed to self/parents/career — the CAT or GRE exam, a certification, a thesis; its sessions count toward the obligated ceiling, never out of leisure). Credit pre-existing progress via `current` — never start a started thing at zero. For tracked shows/games prefer promoting from the Goals tab lists.",
     input_schema: {
       type: 'object',
       properties: {
@@ -380,7 +382,14 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
             'finish-book',
             'milestone',
             'one-off',
+            'eternal',
           ],
+        },
+        nature: {
+          type: 'string',
+          enum: ['personal', 'social', 'obligation'],
+          description:
+            "Which time budget it draws from. Exams/career/duty → 'obligation'; shared with people → 'social'; default 'personal'.",
         },
         unit: {
           type: 'string',
@@ -880,6 +889,7 @@ export class ChatToolRunner {
         const p = await this.pursuits.create(userId, {
           title: req.title,
           kind: req.kind,
+          nature: req.nature,
           progress: {
             unit: req.unit,
             current: req.current,

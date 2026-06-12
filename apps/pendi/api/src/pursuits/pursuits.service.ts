@@ -125,6 +125,9 @@ export class PursuitsService {
     return this.pursuits.createFor(userId, {
       title: req.title,
       kind: req.kind,
+      // Media-promoted pursuits are leisure by definition; anything else
+      // defaults personal unless told otherwise (exams arrive as obligation).
+      nature: req.nature ?? 'personal',
       progress,
       mediaId: req.mediaId,
       imageUrl: req.imageUrl,

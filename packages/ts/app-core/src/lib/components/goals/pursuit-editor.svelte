@@ -35,6 +35,12 @@
 		onSaved: (p: Pursuit) => void;
 	} = $props();
 
+	const NATURES: { v: NonNullable<CreatePursuitRequest['nature']>; l: string; d: string }[] = [
+		{ v: 'personal', l: 'For me', d: 'play, craft, rest — your own time' },
+		{ v: 'social', l: 'With people', d: 'a shared quest — counts as social time' },
+		{ v: 'obligation', l: 'An obligation', d: 'exam, career, duty — counted under your ceiling' }
+	];
+
 	const KINDS: { v: PursuitKind; l: string }[] = [
 		{ v: 'finish-game', l: 'Finish a game' },
 		{ v: 'finish-show', l: 'Finish a show' },
@@ -55,6 +61,7 @@
 	const seed = (): CreatePursuitRequest => ({
 		title: pursuit?.title ?? prefill?.title ?? '',
 		kind: pursuit?.kind ?? prefill?.kind ?? 'finish-game',
+		nature: pursuit?.nature ?? prefill?.nature ?? 'personal',
 		progress: pursuit?.progress ??
 			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
@@ -173,6 +180,43 @@
 					</Form.Control>
 				</Form.Field>
 			</div>
+
+			<Form.Field {form} name="nature">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Whose time is it?</Form.Label>
+						<Select.Root
+							type="single"
+							bind:value={
+								() => $formData.nature ?? 'personal',
+								(v) => ($formData.nature = (v || 'personal') as CreatePursuitRequest['nature'])
+							}
+							name={props.name}
+						>
+							<Select.Trigger {...props} class="w-full">
+								{NATURES.find((n) => n.v === ($formData.nature ?? 'personal'))?.l}
+							</Select.Trigger>
+							<Select.Content>
+								{#each NATURES as n (n.v)}
+									<Select.Item value={n.v} label={n.l}>
+										<span class="flex flex-col">
+											<span>{n.l}</span>
+											<span class="text-xs text-muted-foreground">{n.d}</span>
+										</span>
+									</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				{#if $formData.nature === 'obligation'}
+					<Form.Description>
+						Owed to yourself, your career, or your people — sessions count toward your obligations
+						ceiling, never out of your own time.
+					</Form.Description>
+				{/if}
+				<Form.FieldErrors />
+			</Form.Field>
 
 			<div class="grid grid-cols-2 gap-3">
 				{#if $formData.kind !== 'eternal'}

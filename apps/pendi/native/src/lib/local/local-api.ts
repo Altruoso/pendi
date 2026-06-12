@@ -261,6 +261,7 @@ export async function makeLocalApi(): Promise<PendiApi> {
 		createPursuit: (input: CreatePursuitRequest) =>
 			repos.pursuits.createFor(LOCAL_USER, {
 				...input,
+				nature: input.nature ?? 'personal',
 				status: 'active',
 				log:
 					input.progress.current > 0

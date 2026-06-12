@@ -53,6 +53,7 @@ const rdr2 = (over: Partial<Pursuit> = {}): Pursuit => ({
   id: "p1",
   title: "Red Dead Redemption 2",
   kind: "finish-game",
+  nature: "personal",
   progress: { unit: "hours", current: 40, total: 50 },
   status: "active",
   log: [],
@@ -119,6 +120,7 @@ const show = (over: Partial<Pursuit> = {}): Pursuit => ({
   id: "s1",
   title: "Frieren",
   kind: "finish-show",
+  nature: "personal",
   progress: { unit: "episodes", current: 20, total: 28, minPerUnit: 24 },
   status: "active",
   log: [],
@@ -533,6 +535,89 @@ describe("eternal pursuits — no finish line, ever", () => {
       { pursuits: [piano()] },
     );
     expect(plan.blocks.some((b) => b.uid?.startsWith("pursuit-"))).toBe(false);
+  });
+});
+
+describe("pursuit nature — quota-matched placement", () => {
+  const base = () => buildBaseSchedule(profile);
+  const place = (pursuits: Pursuit[], date = DATE) =>
+    expandSchedule(base(), profile, date, undefined, [], { pursuits });
+
+  it("an obligation pursuit with a near deadline takes a daytime WORK block", () => {
+    const cat = rdr2({
+      id: "cat",
+      title: "CAT",
+      kind: "milestone",
+      nature: "obligation",
+      progress: { unit: "sessions", current: 4 },
+      targetDate: "2026-07-15",
+    });
+    const plan = place([cat]);
+    const block = plan.blocks.find((b) => b.uid === "pursuit-cat");
+    expect(block).toBeDefined();
+    expect(block!.kind).toBe("work"); // counts toward the obligated budget
+    expect(block!.activityType).toBe("focus");
+  });
+
+  it("a social pursuit lands as connection time and outranks a personal one when social runs under", () => {
+    const social = rdr2({
+      id: "campaign",
+      title: "The Sunday campaign",
+      kind: "milestone",
+      nature: "social",
+      progress: { unit: "sessions", current: 8, total: 10 },
+    });
+    const personal = rdr2({ id: "solo" }); // 40/50 h, d = 0.2 — closer to done
+    const plan = place([social, personal]);
+    const block = plan.blocks.find((b) => b.uid?.startsWith("pursuit-"));
+    expect(block).toBeDefined();
+    // Social budget runs far under target on a plain workday → the social
+    // pursuit wins the slot even though the personal one is nearer its end.
+    expect(block!.uid).toBe("pursuit-campaign");
+    expect(block!.kind).toBe("connection");
+  });
+
+  it("a day already carrying the standing practice block is left alone", () => {
+    const cat = rdr2({
+      id: "cat",
+      title: "CAT",
+      kind: "milestone",
+      nature: "obligation",
+      progress: { unit: "sessions", current: 4 },
+      targetDate: "2026-07-15",
+    });
+    const withStudy = [
+      ...base(),
+      {
+        uid: "pursuit-study-cat",
+        title: "CAT practice",
+        kind: "work" as const,
+        activityType: "focus" as const,
+        rrule: "FREQ=DAILY",
+        startLocal: "09:00",
+        durationMin: 90,
+        energyRequirement: 0.6,
+        value: 0.7,
+        recommendation: "",
+      },
+    ];
+    const plan = expandSchedule(withStudy, profile, DATE, undefined, [], {
+      pursuits: [cat],
+    });
+    expect(plan.blocks.some((b) => b.uid === "pursuit-cat")).toBe(false);
+  });
+
+  it("an obligation pursuit past the deadline horizon stays off the day", () => {
+    const someday = rdr2({
+      id: "gre",
+      title: "GRE",
+      kind: "milestone",
+      nature: "obligation",
+      progress: { unit: "sessions", current: 0 },
+      targetDate: "2027-06-01", // ~a year out — no urgency yet
+    });
+    const plan = place([someday]);
+    expect(plan.blocks.some((b) => b.uid === "pursuit-gre")).toBe(false);
   });
 });
 

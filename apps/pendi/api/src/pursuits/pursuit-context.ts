@@ -18,6 +18,8 @@ export interface PursuitContextEntry {
   id: string;
   title: string;
   kind: Pursuit['kind'];
+  /** personal | social | obligation — which time budget its sessions use. */
+  nature: Pursuit['nature'];
   unit: Pursuit['progress']['unit'];
   current: number;
   total?: number;
@@ -49,6 +51,7 @@ export function pursuitContextFor(
         id: p.id,
         title: p.title,
         kind: p.kind,
+        nature: p.nature,
         unit: p.progress.unit,
         current: p.progress.current,
         ...(p.progress.total != null ? { total: p.progress.total } : {}),

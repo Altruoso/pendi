@@ -61,6 +61,23 @@ export const pursuitSuggestUid = (id: string): string =>
 export const pursuitPushUid = (id: string): string =>
   `pursuit-push-${sanitize(id)}`;
 
+/** uid of an obligation pursuit's STANDING practice block (exam prep pinned
+ *  to the sitting time) — its cadence lives in the schedule, so the daily
+ *  suggestion engine leaves days with one alone. */
+export const pursuitStudyUid = (id: string): string =>
+  `pursuit-study-${sanitize(id)}`;
+
+/** Which per-cycle waking budget a pursuit's sessions draw from. */
+export function pursuitQuotaBucketOf(
+  p: Pursuit,
+): "youTime" | "social" | "obligated" {
+  return p.nature === "obligation"
+    ? "obligated"
+    : p.nature === "social"
+      ? "social"
+      : "youTime";
+}
+
 /**
  * The canonical shelf order, shared by server, local mode, and the UI:
  * active → shelved → done; within active/shelved the user's drag order
@@ -456,11 +473,20 @@ const CATEGORY_FOR_KIND: Record<Pursuit["kind"], GoalCategory> = {
 };
 
 /**
- * Place at most one suggested session for the nearest-to-done pursuit in free
- * evening time. Eligible: active, measurable, `d_t ≤ suggestMaxDistance`, not
- * excluded today, no push block already on the day, and not inside the
- * post-completion cooldown. Dismissable via the ordinary `exclude` override —
- * dismissal leaves no trace.
+ * Place at most one suggested session in free time. Eligibility and shape
+ * follow the pursuit's NATURE (want-to/have-to are different animals —
+ * Milyavskaya 2015; Sheldon & Elliot 1999):
+ *  - personal/social pursuits ride the goal gradient (`d_t ≤
+ *    suggestMaxDistance`) for a relaxed evening session;
+ *  - obligation pursuits (exams, career) are deadline-driven instead: a
+ *    target date within ~90 days earns a steady daytime focus session —
+ *    but only inside the obligated ceiling, never out of leisure (have-to
+ *    work placed as "you time" undermines the detachment that makes
+ *    leisure restore — Sonnentag & Fritz 2007). Days already carrying the
+ *    pursuit's standing practice block are left alone.
+ * Among eligible candidates the day's QUOTA STATE picks: the pursuit whose
+ * budget runs furthest under its target leads; the gradient breaks ties.
+ * Dismissable via the ordinary `exclude` override.
  */
 export function placePursuitBlock(
   blocks: PlanBlock[],
@@ -470,37 +496,88 @@ export function placePursuitBlock(
   effectiveSleepMin: number,
   pursuits: readonly Pursuit[] | undefined,
   excluded: ReadonlySet<string>,
+  balance?: DayBalance,
 ): PlanBlock | null {
   if (!pursuits?.length) return null;
   if (blocks.some((b) => b.uid.startsWith("pursuit-push-"))) return null;
   if (inCompletionCooldown(pursuits, date)) return null;
 
-  const candidates = pursuits
+  const report = balance ? quotaReportFor(profile, balance, blocks) : null;
+  const deficitOf = (p: Pursuit): number => {
+    if (!report) return 0;
+    const bucket = pursuitQuotaBucketOf(p);
+    if (bucket === "obligated") return 0; // nobody *wants* more obligation
+    const q = bucket === "social" ? report.social : report.youTime;
+    return Math.max(0, q.targetMin - q.plannedMin);
+  };
+  const ceilingRoom = (extraMin: number): boolean => {
+    if (!report?.obligated) return true;
+    return report.obligated.plannedMin + extraMin <= report.obligated.maxMin;
+  };
+
+  const eligible = pursuits.filter(
+    (p) =>
+      p.status === "active" &&
+      !excluded.has(pursuitSuggestUid(p.id)) &&
+      !isComfortGame(p),
+  );
+
+  // Obligation pursuits: deadline-driven, ceiling-bound, and skipped when
+  // the standing practice block already covers the day.
+  const obligationCandidates = eligible
     .filter(
       (p) =>
-        p.status === "active" &&
-        !excluded.has(pursuitSuggestUid(p.id)) &&
-        !isComfortGame(p),
+        p.nature === "obligation" &&
+        p.targetDate != null &&
+        daysBetweenISO(date, p.targetDate) >= 0 &&
+        daysBetweenISO(date, p.targetDate) <= 90 &&
+        !blocks.some((b) => b.uid === pursuitStudyUid(p.id)) &&
+        ceilingRoom(45),
     )
+    .sort((a, b) =>
+      (a.targetDate ?? "9999") < (b.targetDate ?? "9999") ? -1 : 1,
+    );
+
+  const leisureCandidates = eligible
+    .filter((p) => p.nature !== "obligation")
     .map((p) => ({ p, d: goalDistanceOf(p) }))
     .filter(
       (c): c is { p: Pursuit; d: number } =>
         c.d != null && c.d <= PURSUIT_TUNING.suggestMaxDistance,
     )
     .sort((a, b) => {
-      if (a.d !== b.d) return a.d - b.d; // closest to the finish line first
+      // The under-served budget leads (quota-matching beats gradient)…
+      const da = deficitOf(a.p);
+      const db = deficitOf(b.p);
+      if (da !== db) return db - da;
+      // …then closest to the finish line, then nearest target date.
+      if (a.d !== b.d) return a.d - b.d;
       const at = a.p.targetDate ?? "9999-12-31";
       const bt = b.p.targetDate ?? "9999-12-31";
       return at < bt ? -1 : 1;
     });
-  if (candidates.length === 0) return null;
-  const { p, d } = candidates[0];
+
+  // A deadline inside the horizon outranks leisure for the day's one slot.
+  const chosen: { p: Pursuit; d: number | null } | null =
+    obligationCandidates.length > 0
+      ? {
+          p: obligationCandidates[0],
+          d: goalDistanceOf(obligationCandidates[0]),
+        }
+      : leisureCandidates.length > 0
+        ? leisureCandidates[0]
+        : null;
+  if (!chosen) return null;
+  const { p, d } = chosen;
+  const obligation = p.nature === "obligation";
 
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440;
   const L = sleep - wake;
-  const from = wake + Math.round(L * 0.55);
+  // Leisure sessions live in the evening; obligation sessions take the
+  // daytime (focus work at waking-day energy, leisure left intact).
+  const from = wake + Math.round(L * (obligation ? 0.2 : 0.55));
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
   const busy: Interval[] = blocks
@@ -534,11 +611,19 @@ export function placePursuitBlock(
       remaining ?? PURSUIT_TUNING.sessionMaxMin,
     ),
   );
-  const pct = Math.round((1 - d) * 100);
+  const pct = d != null ? Math.round((1 - d) * 100) : null;
   const closing =
     remaining != null && remaining <= dur
       ? `the ending fits inside this slot`
       : `the ending is in sight`;
+  // The session's shape follows the pursuit's nature — its minutes land in
+  // the budget they belong to (work for obligations, connection for social),
+  // so the balance donut and the ceiling read true.
+  const recommendation = obligation
+    ? `Steady prep for ${p.title}${p.targetDate ? ` — ${p.targetDate} is on the calendar` : ""}. Spaced sessions beat cramming, and this one fits inside your ceiling.`
+    : p.nature === "social"
+      ? `You're ~${pct}% through ${p.title} — good company makes it count twice. Only if it sounds fun.`
+      : `You're ~${pct}% through ${p.title} — a relaxed session here and ${closing}. Only if it sounds fun.`;
   return {
     id: `${date}-${pursuitSuggestUid(p.id)}`,
     uid: pursuitSuggestUid(p.id),
@@ -546,15 +631,23 @@ export function placePursuitBlock(
     title: p.title,
     start: isoAt(date, slot[0]),
     end: isoAt(date, slot[0] + dur),
-    kind: "personal",
+    kind: obligation
+      ? "work"
+      : p.nature === "social"
+        ? "connection"
+        : "personal",
     energy: bandFor(energyAt(curve, slot[0] % 1440)),
-    recommendation: `You're ~${pct}% through ${p.title} — a relaxed session here and ${closing}. Only if it sounds fun.`,
-    activityType: "leisure",
-    category: CATEGORY_FOR_KIND[p.kind],
+    recommendation,
+    activityType: obligation ? "focus" : "leisure",
+    category: obligation
+      ? "practice"
+      : p.nature === "social"
+        ? "social"
+        : CATEGORY_FOR_KIND[p.kind],
     interest: p.title,
-    energyRequirement: 0.25,
-    expectedEnergyDelta: defaultDelta("leisure"),
-    value: 0.6,
+    energyRequirement: obligation ? 0.6 : 0.25,
+    expectedEnergyDelta: defaultDelta(obligation ? "focus" : "leisure"),
+    value: obligation ? 0.7 : 0.6,
   };
 }
 
@@ -688,14 +781,16 @@ export function composeFinishPush(
           ? pursuitPushUid(pursuit.id)
           : `${pursuitPushUid(pursuit.id)}-${i + 1}`,
       title: `Finish: ${pursuit.title}`,
-      kind: "personal",
-      activityType: "leisure",
+      // The push inherits the pursuit's budget: an obligation's final stretch
+      // is obligated focus time, never disguised leisure.
+      kind: pursuit.nature === "obligation" ? "work" : "personal",
+      activityType: pursuit.nature === "obligation" ? "focus" : "leisure",
       rrule: rruleFor(days.length === weekdays.length ? [] : days),
       startLocal: clock(startMin),
       durationMin: perDayMin,
       goal: pursuit.title,
       category,
-      energyRequirement: 0.35,
+      energyRequirement: pursuit.nature === "obligation" ? 0.6 : 0.35,
       value: 0.65,
       recommendation: `This slot is spoken for — it's how the ending of ${pursuit.title} happens. Everything else comes back after ${range.to}.`,
     }),
