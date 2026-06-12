@@ -13,7 +13,10 @@ import type {
 import { ProfileRepository } from '../profile/profile.repository';
 import { HealthSnapshotRepository } from '@pendi/data';
 import { ChatMessageRepository } from './chat.repository';
-import { MediaReleaseRepository, TrackedMediaRepository } from '../media/media.repository';
+import {
+  MediaReleaseRepository,
+  TrackedMediaRepository,
+} from '../media/media.repository';
 import { computeBacklog } from '../media/backlog';
 import { OverrideRepository } from '../plans/plans.repository';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
@@ -207,11 +210,19 @@ export class ChatService {
         this.todos.listByUser(userId).catch((): Todo[] => []),
         this.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
         this.releases
-          .forUser(userId, new Date(Date.now() - 30 * 86400000).toISOString(), nowIso)
+          .forUser(
+            userId,
+            new Date(Date.now() - 30 * 86400000).toISOString(),
+            nowIso,
+          )
           .catch((): MediaRelease[] => []),
         this.pursuitsSvc.list(userId).catch(() => []),
       ]);
-    const backlog = computeBacklog(tracked, [...pastReleases, ...releases], nowIso);
+    const backlog = computeBacklog(
+      tracked,
+      [...pastReleases, ...releases],
+      nowIso,
+    );
     return JSON.stringify({
       now: clock
         ? {
@@ -249,7 +260,12 @@ export class ChatService {
           const nowMs =
             Date.parse(`${clock.localTime.replace(' ', 'T')}:00.000Z`) -
             health.tzOffsetMin * 60_000;
-          const g = sleepGuidance(health, profile, nowMs, plan?.weather?.sunrise);
+          const g = sleepGuidance(
+            health,
+            profile,
+            nowMs,
+            plan?.weather?.sunrise,
+          );
           return {
             ...ctx,
             bedtime: {
@@ -342,7 +358,9 @@ export class ChatService {
     try {
       const profile = await this.profiles.get(userId);
       if (!profile) {
-        send('error', { message: 'Set up your profile first — then we can plan together.' });
+        send('error', {
+          message: 'Set up your profile first — then we can plan together.',
+        });
         send('done', {});
         return;
       }
@@ -365,7 +383,10 @@ export class ChatService {
       const rawEligible = new Set(
         history
           .map((m, i) => ({ m, i }))
-          .filter(({ m }) => m.role === 'assistant' && Array.isArray(m.raw) && m.raw.length)
+          .filter(
+            ({ m }) =>
+              m.role === 'assistant' && Array.isArray(m.raw) && m.raw.length,
+          )
           .slice(-RAW_REPLAY_TURNS)
           .map(({ i }) => i),
       );
@@ -452,7 +473,11 @@ export class ChatService {
         );
         if (!toolUses.length) {
           const claimsAction = CLAIM_RE.test(assistantText);
-          if (toolsThisTurn === 0 && !nudged && (isAffirmative || claimsAction)) {
+          if (
+            toolsThisTurn === 0 &&
+            !nudged &&
+            (isAffirmative || claimsAction)
+          ) {
             nudged = true;
             forceToolsNext = true;
             messages.push({ role: 'assistant', content: msg.content });
@@ -510,7 +535,9 @@ export class ChatService {
       // Persist the provider-format record of this turn (minus thinking
       // blocks — droppable across turns) so future replays show the real
       // tool_use/tool_result sequence instead of prose claims.
-      const stripThinking = (m: Anthropic.MessageParam): Anthropic.MessageParam =>
+      const stripThinking = (
+        m: Anthropic.MessageParam,
+      ): Anthropic.MessageParam =>
         Array.isArray(m.content)
           ? {
               ...m,
@@ -536,7 +563,10 @@ export class ChatService {
         if (Array.isArray(closer.content) && closer.content.length) {
           rawTurn.push(closer);
         }
-      } else if (rawTurn.length && rawTurn[rawTurn.length - 1].role === 'user') {
+      } else if (
+        rawTurn.length &&
+        rawTurn[rawTurn.length - 1].role === 'user'
+      ) {
         // MAX_LOOPS exhausted mid-tools: close on an assistant message so the
         // spliced replay keeps strict alternation.
         rawTurn.push({
@@ -562,7 +592,7 @@ export class ChatService {
     } catch (err) {
       this.logger.warn(`Chat turn failed: ${(err as Error).message}`);
       send('error', {
-        message: "Something hiccuped on my side — try that once more?",
+        message: 'Something hiccuped on my side — try that once more?',
       });
     } finally {
       this.busy.delete(userId);

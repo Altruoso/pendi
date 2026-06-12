@@ -390,11 +390,7 @@ export function sleepMultiplier(
     SLEEP_TUNING.debtWeight * debtIndex -
     SLEEP_TUNING.shortfallWeight * shortfall;
   // Well-rested streak earns a gentle lift.
-  if (
-    debt &&
-    debt.avgNightlyMin >= needMin &&
-    (lastNight ?? 0) >= needMin
-  ) {
+  if (debt && debt.avgNightlyMin >= needMin && (lastNight ?? 0) >= needMin) {
     m += SLEEP_TUNING.wellRestedBonus;
   }
   return clamp(m, M_SLEEP_MIN, M_SLEEP_MAX);

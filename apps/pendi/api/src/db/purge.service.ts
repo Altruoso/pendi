@@ -1,8 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { DbService } from './db.service';
-import { AvatarRepository, ProfileRepository } from '../profile/profile.repository';
-import { OverrideRepository, ScheduleRepository } from '../plans/plans.repository';
-import { FriendshipRepository, MeetupRepository } from '../social/social.repository';
+import {
+  AvatarRepository,
+  ProfileRepository,
+} from '../profile/profile.repository';
+import {
+  OverrideRepository,
+  ScheduleRepository,
+} from '../plans/plans.repository';
+import {
+  FriendshipRepository,
+  MeetupRepository,
+} from '../social/social.repository';
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 

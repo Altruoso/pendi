@@ -1,13 +1,13 @@
-import { MediaRelease, TrackedMedia } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
-import type { DbHandle } from '../db-handle';
+import { MediaRelease, TrackedMedia } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
+import type { DbHandle } from "../db-handle";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, meta, watchedEpisodes, completedAt, addedAt`;
 
 /** Media the user tracks for releases. Normal surreal record ids. */
 export class TrackedMediaRepository extends BaseRepository {
-  protected tableName = 'tracked_media';
+  protected tableName = "tracked_media";
 
   private parse(rows: unknown[] | undefined): TrackedMedia[] {
     return (rows ?? [])
@@ -17,7 +17,10 @@ export class TrackedMediaRepository extends BaseRepository {
 
   async track(
     userId: string,
-    item: Omit<TrackedMedia, 'id' | 'addedAt' | 'watchedEpisodes' | 'completedAt'>,
+    item: Omit<
+      TrackedMedia,
+      "id" | "addedAt" | "watchedEpisodes" | "completedAt"
+    >,
   ): Promise<TrackedMedia> {
     const [existing] = await this.db.query<[unknown[]]>(
       `SELECT ${FIELDS} FROM tracked_media
@@ -34,7 +37,7 @@ export class TrackedMediaRepository extends BaseRepository {
     });
     const parsed = TrackedMedia.safeParse(created);
     if (parsed.success) return parsed.data;
-    throw new Error('Failed to track media');
+    throw new Error("Failed to track media");
   }
 
   /** Patch watch progress; null completedAt clears it. Returns the fresh row. */
@@ -86,7 +89,7 @@ export class TrackedMediaRepository extends BaseRepository {
 
 /** Upcoming releases; composite NATURAL id [provider, externalId, label]. */
 export class MediaReleaseRepository extends BaseRepository {
-  protected tableName = 'media_release';
+  protected tableName = "media_release";
   constructor(
     handle: DbHandle,
     private readonly trackedMedia: TrackedMediaRepository,
@@ -124,8 +127,8 @@ export class MediaReleaseRepository extends BaseRepository {
       {
         // Bare dates span the whole (UTC) day; full ISO instants pass through
         // so clients can window from THEIR local midnight.
-        from: from.includes('T') ? from : `${from}T00:00:00Z`,
-        to: to.includes('T') ? to : `${to}T23:59:59Z`,
+        from: from.includes("T") ? from : `${from}T00:00:00Z`,
+        to: to.includes("T") ? to : `${to}T23:59:59Z`,
       },
     );
     return (rows ?? [])

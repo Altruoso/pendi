@@ -3,14 +3,14 @@ import {
   FeedItem,
   ReaderFolder,
   type FeedSubscription,
-} from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+} from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /** Global feeds, deduped by URL. Items ingest against these. */
 export class FeedRepository extends BaseRepository {
-  protected tableName = 'feed';
+  protected tableName = "feed";
 
   private parse(rows: unknown[] | undefined): Feed[] {
     return (rows ?? [])
@@ -18,7 +18,7 @@ export class FeedRepository extends BaseRepository {
       .flatMap((p) => (p.success ? [p.data] : []));
   }
 
-  async upsertByUrl(feed: Omit<Feed, 'id'>): Promise<Feed> {
+  async upsertByUrl(feed: Omit<Feed, "id">): Promise<Feed> {
     const [existing] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM feed WHERE url = $url LIMIT 1;`,
       { url: feed.url },
@@ -33,7 +33,7 @@ export class FeedRepository extends BaseRepository {
     return { ...feed, id };
   }
 
-  async patch(feedId: string, data: Partial<Omit<Feed, 'id'>>): Promise<void> {
+  async patch(feedId: string, data: Partial<Omit<Feed, "id">>): Promise<void> {
     await this.db.query(`UPDATE type::record('feed', $fid) MERGE $data;`, {
       fid: feedId,
       data,
@@ -61,12 +61,12 @@ export class FeedRepository extends BaseRepository {
 
 /** Ingested reader items — global per feed, composite id [feedId, guid]. */
 export class FeedItemRepository extends BaseRepository {
-  protected tableName = 'feed_item';
+  protected tableName = "feed_item";
 
   /** Insert only the items we haven't seen; returns how many were new. */
   async insertMany(
     feedId: string,
-    items: Omit<FeedItem, 'feedId' | 'feedTitle' | 'read'>[],
+    items: Omit<FeedItem, "feedId" | "feedTitle" | "read">[],
   ): Promise<number> {
     if (!items.length) return 0;
     const [existing] = await this.db.query<[{ guid: string }[]]>(
@@ -107,7 +107,7 @@ export class FeedItemRepository extends BaseRepository {
 /** Per-user feed subscriptions — composite id [user, feedId]; carries the
  *  reader organization (folder + order within its group). */
 export class FeedSubscriptionRepository extends BaseRepository {
-  protected tableName = 'feed_sub';
+  protected tableName = "feed_sub";
 
   async upsert(
     userId: string,
@@ -133,11 +133,14 @@ export class FeedSubscriptionRepository extends BaseRepository {
     feedId: string,
     data: { folderId?: string | null; order?: number },
   ): Promise<void> {
-    await this.db.query(`UPDATE type::record('feed_sub', [$uid, $fid]) MERGE $data;`, {
-      uid: userId,
-      fid: feedId,
-      data,
-    });
+    await this.db.query(
+      `UPDATE type::record('feed_sub', [$uid, $fid]) MERGE $data;`,
+      {
+        uid: userId,
+        fid: feedId,
+        data,
+      },
+    );
   }
 
   async remove(userId: string, feedId: string): Promise<void> {
@@ -188,13 +191,18 @@ export class FeedSubscriptionRepository extends BaseRepository {
 
 /** Reader folders — composite id [user, folderId]. */
 export class ReaderFolderRepository extends BaseRepository {
-  protected tableName = 'reader_folder';
+  protected tableName = "reader_folder";
 
   async upsert(userId: string, folder: ReaderFolder): Promise<void> {
     await this.db.query(
       `UPSERT type::record('reader_folder', [$uid, $folderId]) CONTENT {
          user: $uid, name: $name, order: $order };`,
-      { uid: userId, folderId: folder.id, name: folder.name, order: folder.order },
+      {
+        uid: userId,
+        folderId: folder.id,
+        name: folder.name,
+        order: folder.order,
+      },
     );
   }
 
@@ -210,10 +218,13 @@ export class ReaderFolderRepository extends BaseRepository {
   }
 
   async remove(userId: string, folderId: string): Promise<void> {
-    await this.db.query(`DELETE type::record('reader_folder', [$uid, $folderId]);`, {
-      uid: userId,
-      folderId,
-    });
+    await this.db.query(
+      `DELETE type::record('reader_folder', [$uid, $folderId]);`,
+      {
+        uid: userId,
+        folderId,
+      },
+    );
   }
 
   async listFor(userId: string): Promise<ReaderFolder[]> {
@@ -227,8 +238,8 @@ export class ReaderFolderRepository extends BaseRepository {
         const p = this.plain(r);
         if (!p) return null;
         // Composite ids surface as "user:folderId" — keep only the folder part.
-        const raw = String(p.id ?? '');
-        const id = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
+        const raw = String(p.id ?? "");
+        const id = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : raw;
         return ReaderFolder.safeParse({ ...p, id });
       })
       .flatMap((p) => (p && p.success ? [p.data] : []));
@@ -244,7 +255,7 @@ export class ReaderFolderRepository extends BaseRepository {
 /** Per-user read marks — composite id [user, guid] (guids are unique enough
  *  per the ingest dedupe, and marks age out with the items themselves). */
 export class ItemReadRepository extends BaseRepository {
-  protected tableName = 'item_read';
+  protected tableName = "item_read";
 
   async markMany(userId: string, guids: string[]): Promise<void> {
     const at = new Date().toISOString();

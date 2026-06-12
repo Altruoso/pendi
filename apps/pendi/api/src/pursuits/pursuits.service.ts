@@ -278,10 +278,16 @@ export class PursuitsService {
     }
 
     const blocks = await this.plans.resolveBlocks(userId, profile, req.from);
-    const composed = composeFinishPush(blocks, profile, pursuit, {
-      from: req.from,
-      to: req.to,
-    }, { dailyMin: req.dailyMin });
+    const composed = composeFinishPush(
+      blocks,
+      profile,
+      pursuit,
+      {
+        from: req.from,
+        to: req.to,
+      },
+      { dailyMin: req.dailyMin },
+    );
     if (composed.days.length === 0) {
       throw new BadRequestException(
         'Those days are too full for a push — try a different stretch, or trim something first.',
@@ -356,7 +362,12 @@ export class PursuitsService {
 /** Pursuit kind for a tracked media item. */
 function kindOf(m: TrackedMedia): Pursuit['kind'] {
   if (m.kind === 'game') return 'finish-game';
-  if (m.kind === 'book' || m.kind === 'manga' || m.kind === 'webtoon' || m.kind === 'fiction')
+  if (
+    m.kind === 'book' ||
+    m.kind === 'manga' ||
+    m.kind === 'webtoon' ||
+    m.kind === 'fiction'
+  )
     return 'finish-book';
   return 'finish-show';
 }
@@ -373,7 +384,10 @@ function derivedProgress(m: TrackedMedia): Pursuit['progress'] {
     };
   }
   if (m.kind === 'movie') {
-    const hours = m.meta?.runtimeMin != null ? Math.round((m.meta.runtimeMin / 60) * 10) / 10 : 2;
+    const hours =
+      m.meta?.runtimeMin != null
+        ? Math.round((m.meta.runtimeMin / 60) * 10) / 10
+        : 2;
     return { unit: 'hours', current: 0, total: hours, minPerUnit: 60 };
   }
   if (m.kind === 'manga' || m.kind === 'webtoon' || m.kind === 'fiction') {

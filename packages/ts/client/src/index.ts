@@ -96,7 +96,8 @@ export class PendiClient {
   }
 
   private resolveBaseUrl(): string {
-    const v = typeof this.baseUrl === "function" ? this.baseUrl() : this.baseUrl;
+    const v =
+      typeof this.baseUrl === "function" ? this.baseUrl() : this.baseUrl;
     return v.replace(/\/+$/, "");
   }
 
@@ -105,7 +106,10 @@ export class PendiClient {
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", "application/json");
-    return this.fetchImpl(`${this.resolveBaseUrl()}${path}`, { ...init, headers });
+    return this.fetchImpl(`${this.resolveBaseUrl()}${path}`, {
+      ...init,
+      headers,
+    });
   }
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
@@ -139,7 +143,9 @@ export class PendiClient {
   /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
-      const res = await this.fetchImpl(`${this.resolveBaseUrl()}/`, { method: "GET" });
+      const res = await this.fetchImpl(`${this.resolveBaseUrl()}/`, {
+        method: "GET",
+      });
       return res.ok;
     } catch {
       return false;
@@ -405,22 +411,18 @@ export class PendiClient {
   }
 
   async renameFolder(id: string, name: string): Promise<void> {
-    const res = await this.request(
-      `/feeds/folders/${encodeURIComponent(id)}`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name }),
-      },
-    );
+    const res = await this.request(`/feeds/folders/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
     if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
   }
 
   async deleteFolder(id: string): Promise<void> {
-    const res = await this.request(
-      `/feeds/folders/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
-    );
+    const res = await this.request(`/feeds/folders/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
     if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
   }
 
@@ -628,9 +630,9 @@ export class PendiClient {
   /** Per-cycle balance + quota adherence over a date range (≤31 days). */
   async getBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
     const params = new URLSearchParams({ from, to });
-    return z.array(BalanceDay).parse(
-      await this.json(`/plans/balance?${params}`),
-    );
+    return z
+      .array(BalanceDay)
+      .parse(await this.json(`/plans/balance?${params}`));
   }
 
   // ── Social: friends, availability, meetups ───────────────────────────────
@@ -661,14 +663,11 @@ export class PendiClient {
 
   /** Pause/resume sharing your free/busy with this friend. */
   async setFriendSharing(userId: string, share: boolean): Promise<void> {
-    await this.json(
-      `/social/friends/${encodeURIComponent(userId)}/sharing`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ share }),
-      },
-    );
+    await this.json(`/social/friends/${encodeURIComponent(userId)}/sharing`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ share }),
+    });
   }
 
   /** Windows where you're BOTH free this week (free/busy only, no titles). */

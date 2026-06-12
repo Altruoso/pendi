@@ -203,7 +203,9 @@
 			<Form.Field {form} name="targetDate">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Target date <span class="text-muted-foreground">(optional)</span></Form.Label>
+						<Form.Label
+							>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
+						>
 						<Input {...props} type="date" bind:value={$formData.targetDate} />
 					{/snippet}
 				</Form.Control>
@@ -218,8 +220,10 @@
 							</Form.Label>
 							<Select.Root
 								type="single"
-								bind:value={() => $formData.linkedGoalLabel ?? '',
-								(v) => ($formData.linkedGoalLabel = v || undefined)}
+								bind:value={
+									() => $formData.linkedGoalLabel ?? '',
+									(v) => ($formData.linkedGoalLabel = v || undefined)
+								}
 								name={props.name}
 							>
 								<Select.Trigger {...props} class="w-full">

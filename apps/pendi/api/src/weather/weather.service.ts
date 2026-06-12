@@ -98,7 +98,10 @@ export class WeatherService {
     if (value === undefined && hit?.value) {
       // Upstream outage: serve the last-known-good summary instead of blank,
       // and keep it alive so the next failure window does the same.
-      this.cache.set(key, { at: Date.now() - this.ttl + this.negativeTtl, value: hit.value });
+      this.cache.set(key, {
+        at: Date.now() - this.ttl + this.negativeTtl,
+        value: hit.value,
+      });
       return hit.value;
     }
     this.cache.set(key, { at: Date.now(), value });
@@ -117,8 +120,7 @@ export class WeatherService {
     isoDate: string,
   ): Promise<{ maxPrecip: number[]; worstCode: number[] } | undefined> {
     try {
-      const models =
-        'ecmwf_ifs025,gfs_seamless,icon_seamless,gem_seamless';
+      const models = 'ecmwf_ifs025,gfs_seamless,icon_seamless,gem_seamless';
       const url =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
         `&hourly=precipitation,weather_code&models=${models}` +

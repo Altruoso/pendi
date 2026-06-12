@@ -1,4 +1,4 @@
-import { BaseRepository } from '../base.repository';
+import { BaseRepository } from "../base.repository";
 
 /**
  * The day's generated copy (the warm intro + per-block recommendation text),
@@ -18,7 +18,7 @@ export interface DayCopy {
 }
 
 export class DayCopyRepository extends BaseRepository {
-  protected tableName = 'day_copy';
+  protected tableName = "day_copy";
 
   private id(userId: string, date: string): string {
     return `${userId}_${date}`;
@@ -30,19 +30,19 @@ export class DayCopyRepository extends BaseRepository {
       { id: this.id(userId, date) },
     );
     const row = rows?.[0] as Partial<DayCopy> | undefined;
-    if (!row || typeof row.intro !== 'string') return null;
+    if (!row || typeof row.intro !== "string") return null;
     return {
       intro: row.intro,
       recs: (row.recs as Record<string, string>) ?? {},
       healthAware: row.healthAware === true,
-      createdAt: typeof row.createdAt === 'string' ? row.createdAt : '',
+      createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
     };
   }
 
   async save(userId: string, date: string, copy: DayCopy): Promise<void> {
-    await this.db.query(
-      `UPSERT type::record('day_copy', $id) CONTENT $data;`,
-      { id: this.id(userId, date), data: copy },
-    );
+    await this.db.query(`UPSERT type::record('day_copy', $id) CONTENT $data;`, {
+      id: this.id(userId, date),
+      data: copy,
+    });
   }
 }

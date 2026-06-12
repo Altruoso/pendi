@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { MediaDetail, MediaRelease, MediaSearchResult } from '@pendi/types';
+import type {
+  MediaDetail,
+  MediaRelease,
+  MediaSearchResult,
+} from '@pendi/types';
 
 const GQL = 'https://graphql.anilist.co';
 
@@ -30,7 +34,10 @@ export class AnilistProvider {
     try {
       const res = await fetch(GQL, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
         body: JSON.stringify({ query, variables }),
         signal: AbortSignal.timeout(10_000),
       });

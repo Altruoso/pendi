@@ -20,7 +20,10 @@ import Redis from 'ioredis';
 export class CacheService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
   private redis: Redis | null = null;
-  private readonly memory = new Map<string, { v: string; exp: number | null }>();
+  private readonly memory = new Map<
+    string,
+    { v: string; exp: number | null }
+  >();
 
   constructor(private readonly config: ConfigService) {}
 

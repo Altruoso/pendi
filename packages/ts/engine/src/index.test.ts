@@ -39,7 +39,13 @@ const profile: OnboardingProfile = {
   sex: "female",
   wake: "07:00",
   sleep: "23:00",
-  amenities: [{ label: "gym", category: "fitness", tags: ["indoor", "cardio", "strength"] }],
+  amenities: [
+    {
+      label: "gym",
+      category: "fitness",
+      tags: ["indoor", "cardio", "strength"],
+    },
+  ],
   commitments: [workCommitment],
   goals: [],
   location: { label: "Berlin" },
@@ -92,7 +98,9 @@ describe("essentials", () => {
     const older = mk("2026-06-10T08:00:00.000Z", "12:00");
     const newer = mk("2026-06-10T12:00:00.000Z", "14:30");
     const picked = resolveSchedule([older, newer], "2026-06-11");
-    expect(picked?.blocks.find((b) => b.uid === "lunch")?.startLocal).toBe("14:30");
+    expect(picked?.blocks.find((b) => b.uid === "lunch")?.startLocal).toBe(
+      "14:30",
+    );
     // Order in the array must not matter.
     const picked2 = resolveSchedule([newer, older], "2026-06-11");
     expect(picked2?.createdAt).toBe(newer.createdAt);
@@ -108,7 +116,8 @@ describe("essentials", () => {
     const b = sched.find((x) => x.uid === "breakfast")!;
     // 03:00 reads as after-midnight (wake 07:00 → +1440), clamped to day end - 30.
     expect(b.startLocal >= "07:30" || b.startLocal <= "23:59").toBe(true);
-    const m = Number(b.startLocal.slice(0, 2)) * 60 + Number(b.startLocal.slice(3));
+    const m =
+      Number(b.startLocal.slice(0, 2)) * 60 + Number(b.startLocal.slice(3));
     expect(m).toBeGreaterThanOrEqual(7 * 60 + 30);
   });
 });
@@ -593,7 +602,9 @@ describe("per-day conflict resolution (resolve-day)", () => {
     const wdWed = wed.blocks.find((b) => b.uid === "wind-down")!;
     expect(wdTue.start.slice(11, 16)).toBe("23:00"); // after the class
     expect(wdWed.start.slice(11, 16)).toBe("22:00"); // ideal slot kept
-    const cls = tue.blocks.find((b) => b.kind === "work" && b.title === "Night class")!;
+    const cls = tue.blocks.find(
+      (b) => b.kind === "work" && b.title === "Night class",
+    )!;
     expect(minutesOf(wdTue.start)).toBeGreaterThanOrEqual(minutesOf(cls.end));
     expect(tue.conflictNotes.some((n) => /wind down/i.test(n))).toBe(true);
     expect(wed.conflictNotes).toEqual([]);
@@ -606,10 +617,17 @@ describe("per-day conflict resolution (resolve-day)", () => {
     ];
     const pg: OnboardingProfile = { ...p, goals };
     const sched = buildBaseSchedule(pg);
-    for (const date of ["2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11"]) {
+    for (const date of [
+      "2026-06-08",
+      "2026-06-09",
+      "2026-06-10",
+      "2026-06-11",
+    ]) {
       const plan = expandSchedule(sched, pg, date);
       const fixed = plan.blocks.filter((b) => b.kind === "work");
-      const mobile = plan.blocks.filter((b) => b.kind !== "work" && b.recurring);
+      const mobile = plan.blocks.filter(
+        (b) => b.kind !== "work" && b.recurring,
+      );
       for (const f of fixed) {
         for (const m of mobile) {
           const overlap =
@@ -632,7 +650,11 @@ describe("per-day conflict resolution (resolve-day)", () => {
         date: DATE,
         uid: "evt-meeting",
         op: "add",
-        patch: { title: "Watch an episode", startLocal: "08:00", durationMin: 30 },
+        patch: {
+          title: "Watch an episode",
+          startLocal: "08:00",
+          durationMin: 30,
+        },
         source: "user",
         createdAt: "2026-06-08T00:00:00Z",
       },
@@ -679,11 +701,22 @@ describe("per-day conflict resolution (resolve-day)", () => {
 describe("anchors & day balance", () => {
   it("breakfast, lunch, dinner and a sleep-inertia buffer are part of every day", () => {
     const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
-    for (const uid of ["breakfast", "lunch", "dinner", "gentle-start", "wind-down"]) {
-      expect(plan.blocks.some((b) => b.uid === uid), uid).toBe(true);
+    for (const uid of [
+      "breakfast",
+      "lunch",
+      "dinner",
+      "gentle-start",
+      "wind-down",
+    ]) {
+      expect(
+        plan.blocks.some((b) => b.uid === uid),
+        uid,
+      ).toBe(true);
     }
     // Nothing engine-placed starts inside the first 30 min after waking.
-    for (const b of plan.blocks.filter((x) => x.recurring && x.kind !== "work")) {
+    for (const b of plan.blocks.filter(
+      (x) => x.recurring && x.kind !== "work",
+    )) {
       expect(minutesOf(b.start)).toBeGreaterThanOrEqual(7 * 60 + 30);
     }
   });
@@ -733,18 +766,25 @@ describe("weather + amenity substitution", () => {
 
 describe("release suggestions", () => {
   it("a tracked release gets one suggested evening watch slot", () => {
-    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
-      releases: [
-        {
-          provider: "anilist",
-          externalId: "1",
-          kind: "anime",
-          title: "Frieren",
-          label: "Ep 5",
-          releaseAt: `${DATE}T12:00:00Z`,
-        },
-      ],
-    });
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      {
+        releases: [
+          {
+            provider: "anilist",
+            externalId: "1",
+            kind: "anime",
+            title: "Frieren",
+            label: "Ep 5",
+            releaseAt: `${DATE}T12:00:00Z`,
+          },
+        ],
+      },
+    );
     const rel = plan.blocks.find((b) => b.uid.startsWith("release-"));
     expect(rel).toBeTruthy();
     expect(rel!.recommendation).toMatch(/Frieren/);
@@ -769,8 +809,16 @@ describe("release suggestions", () => {
         createdAt: "2026-06-09T00:00:00Z",
       },
     ];
-    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, overrides);
-    expect(plan.blocks.find((b) => b.uid === "evt-walk")?.outcome).toBe("success");
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      overrides,
+    );
+    expect(plan.blocks.find((b) => b.uid === "evt-walk")?.outcome).toBe(
+      "success",
+    );
   });
 
   it("no releases → no suggestion block", () => {

@@ -35,7 +35,5 @@
 			<span class="block truncate text-xs text-muted-foreground">{blurb}</span>
 		{/if}
 	</span>
-	<Plus
-		class="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
-	/>
+	<Plus class="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
 </button>

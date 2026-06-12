@@ -31,10 +31,7 @@ import type {
 import { melatoninWindow, parseClock } from "./energy-model.js";
 import { localMinutesOf } from "./health.js";
 import { needMinFor } from "./pursuits.js";
-import {
-  ENTRAINMENT_TUNING as E,
-  GUIDANCE_TUNING as G,
-} from "./catalog.js";
+import { ENTRAINMENT_TUNING as E, GUIDANCE_TUNING as G } from "./catalog.js";
 
 const mod = (m: number) => ((m % 1440) + 1440) % 1440;
 const ceil15 = (m: number) => Math.ceil(m / 15) * 15;
@@ -146,7 +143,10 @@ export function sleepGuidance(
 
   // 2 · Debt pulls earlier — bounded by regularity and the forbidden zone.
   const debtIndex = health?.sleepDebt?.index ?? 0;
-  bedU -= Math.min(G.debtAdvanceMaxMin, Math.round(G.debtAdvanceMaxMin * debtIndex));
+  bedU -= Math.min(
+    G.debtAdvanceMaxMin,
+    Math.round(G.debtAdvanceMaxMin * debtIndex),
+  );
   bedU = Math.max(
     bedU,
     targetU - G.earlyFloorMin,

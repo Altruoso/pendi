@@ -55,7 +55,20 @@
 	}
 
 	// ── Suggestions: curated presets (age/region aware) + AI "more ideas" ─────
-	const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+	const MONTHS = [
+		'Jan',
+		'Feb',
+		'Mar',
+		'Apr',
+		'May',
+		'Jun',
+		'Jul',
+		'Aug',
+		'Sep',
+		'Oct',
+		'Nov',
+		'Dec'
+	];
 	const presets = $derived(
 		filterGoalPresets({
 			age: $formData.age,
@@ -150,7 +163,14 @@
 	}
 
 	let aiItems = $state<
-		{ label: string; category: GoalCategory; durationMin: number; cadencePerWeek: number; preferredWindow: TimeWindow; blurb: string }[]
+		{
+			label: string;
+			category: GoalCategory;
+			durationMin: number;
+			cadencePerWeek: number;
+			preferredWindow: TimeWindow;
+			blurb: string;
+		}[]
 	>([]);
 	let aiLoading = $state(false);
 	let aiHidden = $state(false);
@@ -246,170 +266,173 @@
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
-	<!-- Add row -->
-	<div class="flex flex-wrap gap-2">
-		<Input
-			class="min-w-40 flex-1"
-			bind:value={draft}
-			placeholder="Add a hobby — e.g. cardio, piano, read"
-			onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
-		/>
-		<Select.Root type="single" bind:value={draftCat}>
-			<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
-			<Select.Content>
-				{#each GOAL_CATEGORIES as c (c.v)}
-					<Select.Item value={c.v} label={c.l} />
-				{/each}
-			</Select.Content>
-		</Select.Root>
-		<Button type="button" variant="outline" size="icon" onclick={add}>
-			<Plus class="size-4" />
-		</Button>
-	</div>
+			<!-- Add row -->
+			<div class="flex flex-wrap gap-2">
+				<Input
+					class="min-w-40 flex-1"
+					bind:value={draft}
+					placeholder="Add a hobby — e.g. cardio, piano, read"
+					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+				/>
+				<Select.Root type="single" bind:value={draftCat}>
+					<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
+					<Select.Content>
+						{#each GOAL_CATEGORIES as c (c.v)}
+							<Select.Item value={c.v} label={c.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+				<Button type="button" variant="outline" size="icon" onclick={add}>
+					<Plus class="size-4" />
+				</Button>
+			</div>
 
-	{#if $formData.goals.length}
-		<ul class="space-y-2">
-			{#each $formData.goals as g (g.label)}
-				{@const Icon = catIcon(g.category)}
-				<li class="space-y-3 rounded-xl border p-3">
-					<div class="flex items-center gap-3">
-						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-							<Icon class="size-4" />
-						</span>
-						<p class="flex-1 truncate text-sm font-medium capitalize">{g.label}</p>
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon"
-							class="text-destructive"
-							onclick={() => remove(g.label)}
-						>
-							<Trash2 class="size-4" />
-						</Button>
-					</div>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						<div class="space-y-1">
-							<Label class="text-xs">Category</Label>
-							<Select.Root
-								type="single"
-								value={g.category}
-								onValueChange={(v) => setCat(g.label, v as GoalCategory)}
-							>
-								<Select.Trigger class="w-full min-w-0">
-									<span class="truncate">{GOAL_LABEL[g.category]}</span>
-								</Select.Trigger>
-								<Select.Content>
-									{#each GOAL_CATEGORIES as c (c.v)}
-										<Select.Item value={c.v} label={c.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-						<div class="space-y-1">
-							<Label class="text-xs">Preferred time</Label>
-							<Select.Root
-								type="single"
-								value={g.preferredWindow}
-								onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
-							>
-								<Select.Trigger class="w-full min-w-0">
-									<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
-								</Select.Trigger>
-								<Select.Content>
-									{#each WINDOWS as w (w.v)}
-										<Select.Item value={w.v} label={w.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-						<div class="space-y-1">
-							<Label class="text-xs">How often</Label>
-							<Select.Root
-								type="single"
-								value={String(g.cadencePerWeek)}
-								onValueChange={(v) => setCadence(g.label, Number(v))}
-							>
-								<Select.Trigger class="w-full min-w-0">
-									<span class="truncate">
-										{g.byDays?.length
-											? g.byDays.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3)).join(', ')
-											: cadenceText(g.cadencePerWeek)}
-									</span>
-								</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="7" label="daily" />
-									<Select.Item value="3" label="a few times a week" />
-									<Select.Item value="1" label="weekly" />
-								</Select.Content>
-							</Select.Root>
-						</div>
-						<div class="space-y-1">
-							<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
-							<Input
-								id="dur-{g.label}"
-								type="number"
-								min="5"
-								max="480"
-								step="5"
-								bind:value={g.durationMin}
-							/>
-						</div>
-						<div class="space-y-1">
-							<Label class="text-xs" for="commute-{g.label}">Commute (min)</Label>
-							<Input
-								id="commute-{g.label}"
-								type="number"
-								min="0"
-								max="240"
-								step="5"
-								bind:value={g.commuteMin}
-							/>
-						</div>
-					</div>
-					{#if g.cadencePerWeek < 7 || g.byDays?.length}
-						<div class="space-y-1">
-							<Label class="text-xs">
-								Preferred days
-								<span class="text-muted-foreground font-normal">
-									{g.byDays?.length ? '· pinned' : '· auto — Pendi spreads them'}
+			{#if $formData.goals.length}
+				<ul class="space-y-2">
+					{#each $formData.goals as g (g.label)}
+						{@const Icon = catIcon(g.category)}
+						<li class="space-y-3 rounded-xl border p-3">
+							<div class="flex items-center gap-3">
+								<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+									<Icon class="size-4" />
 								</span>
-							</Label>
-							<div class="flex gap-1">
-								{#each WEEK as d (d.v)}
-									{@const on = g.byDays?.includes(d.v) ?? false}
-									<button
-										type="button"
-										title={d.full}
-										aria-label="{d.full}{on ? ' — on' : ''}"
-										aria-pressed={on}
-										class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
-											? 'border-primary bg-primary/15 text-primary'
-											: 'text-muted-foreground hover:bg-muted'}"
-										onclick={() => toggleDay(g.label, d.v)}
-									>
-										{d.l}
-									</button>
-								{/each}
+								<p class="flex-1 truncate text-sm font-medium capitalize">{g.label}</p>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									class="text-destructive"
+									onclick={() => remove(g.label)}
+								>
+									<Trash2 class="size-4" />
+								</Button>
 							</div>
-						</div>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	{/if}
+							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+								<div class="space-y-1">
+									<Label class="text-xs">Category</Label>
+									<Select.Root
+										type="single"
+										value={g.category}
+										onValueChange={(v) => setCat(g.label, v as GoalCategory)}
+									>
+										<Select.Trigger class="w-full min-w-0">
+											<span class="truncate">{GOAL_LABEL[g.category]}</span>
+										</Select.Trigger>
+										<Select.Content>
+											{#each GOAL_CATEGORIES as c (c.v)}
+												<Select.Item value={c.v} label={c.l} />
+											{/each}
+										</Select.Content>
+									</Select.Root>
+								</div>
+								<div class="space-y-1">
+									<Label class="text-xs">Preferred time</Label>
+									<Select.Root
+										type="single"
+										value={g.preferredWindow}
+										onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
+									>
+										<Select.Trigger class="w-full min-w-0">
+											<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
+										</Select.Trigger>
+										<Select.Content>
+											{#each WINDOWS as w (w.v)}
+												<Select.Item value={w.v} label={w.l} />
+											{/each}
+										</Select.Content>
+									</Select.Root>
+								</div>
+								<div class="space-y-1">
+									<Label class="text-xs">How often</Label>
+									<Select.Root
+										type="single"
+										value={String(g.cadencePerWeek)}
+										onValueChange={(v) => setCadence(g.label, Number(v))}
+									>
+										<Select.Trigger class="w-full min-w-0">
+											<span class="truncate">
+												{g.byDays?.length
+													? g.byDays
+															.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3))
+															.join(', ')
+													: cadenceText(g.cadencePerWeek)}
+											</span>
+										</Select.Trigger>
+										<Select.Content>
+											<Select.Item value="7" label="daily" />
+											<Select.Item value="3" label="a few times a week" />
+											<Select.Item value="1" label="weekly" />
+										</Select.Content>
+									</Select.Root>
+								</div>
+								<div class="space-y-1">
+									<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
+									<Input
+										id="dur-{g.label}"
+										type="number"
+										min="5"
+										max="480"
+										step="5"
+										bind:value={g.durationMin}
+									/>
+								</div>
+								<div class="space-y-1">
+									<Label class="text-xs" for="commute-{g.label}">Commute (min)</Label>
+									<Input
+										id="commute-{g.label}"
+										type="number"
+										min="0"
+										max="240"
+										step="5"
+										bind:value={g.commuteMin}
+									/>
+								</div>
+							</div>
+							{#if g.cadencePerWeek < 7 || g.byDays?.length}
+								<div class="space-y-1">
+									<Label class="text-xs">
+										Preferred days
+										<span class="text-muted-foreground font-normal">
+											{g.byDays?.length ? '· pinned' : '· auto — Pendi spreads them'}
+										</span>
+									</Label>
+									<div class="flex gap-1">
+										{#each WEEK as d (d.v)}
+											{@const on = g.byDays?.includes(d.v) ?? false}
+											<button
+												type="button"
+												title={d.full}
+												aria-label="{d.full}{on ? ' — on' : ''}"
+												aria-pressed={on}
+												class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
+													? 'border-primary bg-primary/15 text-primary'
+													: 'text-muted-foreground hover:bg-muted'}"
+												onclick={() => toggleDay(g.label, d.v)}
+											>
+												{d.l}
+											</button>
+										{/each}
+									</div>
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
-	{#if unfit.length}
-		<div
-			class="flex items-start gap-2 rounded-xl border bg-muted/50 p-3 text-sm text-muted-foreground"
-		>
-			<Info class="mt-0.5 size-4 shrink-0" />
-			<p>
-				These don't currently fit your week, so Pendi will leave them out rather than overlap them:
-				<strong class="text-foreground capitalize">{unfit.join(', ')}</strong>. Try a shorter
-				duration, a lower frequency, or freeing up a commitment.
-			</p>
-		</div>
-	{/if}
+			{#if unfit.length}
+				<div
+					class="flex items-start gap-2 rounded-xl border bg-muted/50 p-3 text-sm text-muted-foreground"
+				>
+					<Info class="mt-0.5 size-4 shrink-0" />
+					<p>
+						These don't currently fit your week, so Pendi will leave them out rather than overlap
+						them:
+						<strong class="text-foreground capitalize">{unfit.join(', ')}</strong>. Try a shorter
+						duration, a lower frequency, or freeing up a commitment.
+					</p>
+				</div>
+			{/if}
 		</Tabs.Content>
 
 		<Tabs.Content value="suggestions" class="space-y-5 pt-3">
@@ -529,7 +552,9 @@
 							<span class="block truncate text-sm font-medium">{plan.label}</span>
 							<span class="block text-xs text-muted-foreground">
 								{#if plan.status === 'confirmed'}
-									{plan.examDate}{plan.slot ? ` · ${plan.slot.label} (${plan.slot.start}–${plan.slot.end})` : ''}
+									{plan.examDate}{plan.slot
+										? ` · ${plan.slot.label} (${plan.slot.start}–${plan.slot.end})`
+										: ''}
 								{:else}
 									Tentative — confirm your slot once admit cards are out.
 								{/if}

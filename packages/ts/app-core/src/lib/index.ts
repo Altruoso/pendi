@@ -1,7 +1,14 @@
 // The shared Pendi application: stores, the centralized api layer, and (via
 // subpath exports) every page and component both shells render.
 export { initRuntime, runtime, type AppRuntime } from './runtime.js';
-export { api, createRemoteApi, resetApi, serverOnly, ServerRequiredError, type PendiApi } from './api.js';
+export {
+	api,
+	createRemoteApi,
+	resetApi,
+	serverOnly,
+	ServerRequiredError,
+	type PendiApi
+} from './api.js';
 export { health, type HealthStatus } from './health.svelte';
 export type * from './health-bridge.js';
 export { auth, type SignupInput, type LoginInput } from './auth.svelte';

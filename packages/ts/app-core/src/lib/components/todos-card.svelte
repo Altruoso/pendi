@@ -42,9 +42,7 @@
 	}
 
 	async function toggle(t: Todo, done: boolean) {
-		todos = todos.map((x) =>
-			x.id === t.id ? { ...x, status: done ? 'done' : 'open' } : x
-		);
+		todos = todos.map((x) => (x.id === t.id ? { ...x, status: done ? 'done' : 'open' } : x));
 		try {
 			await api.updateTodo(t.id, { status: done ? 'done' : 'open' });
 		} catch {
@@ -121,7 +119,13 @@
 					class="h-9"
 					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
 				/>
-				<Button variant="outline" size="icon" class="size-9 shrink-0" onclick={add} aria-label="Add to-do">
+				<Button
+					variant="outline"
+					size="icon"
+					class="size-9 shrink-0"
+					onclick={add}
+					aria-label="Add to-do"
+				>
 					<Plus class="size-4" />
 				</Button>
 			</div>

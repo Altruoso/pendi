@@ -58,7 +58,8 @@ const AUTH_DB = Symbol('AUTH_DB');
             cache.kind === 'valkey'
               ? {
                   get: (key) => cache.get(`auth:${key}`),
-                  set: (key, value, ttl) => cache.set(`auth:${key}`, value, ttl),
+                  set: (key, value, ttl) =>
+                    cache.set(`auth:${key}`, value, ttl),
                   delete: (key) => cache.del(`auth:${key}`),
                 }
               : undefined,

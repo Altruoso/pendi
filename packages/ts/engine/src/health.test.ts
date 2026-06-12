@@ -6,7 +6,6 @@ import type {
   SleepSessionLike,
 } from "@pendi/types";
 import {
-  applyActivityEffects,
   applyWorkoutBoosts,
   buildHealthSnapshot,
   computeSleepDebt,
@@ -55,10 +54,26 @@ const goodNight = (): SleepSessionLike => ({
   end: utc("2026-06-11T06:40:00Z"),
   source: "watch",
   stages: [
-    { stage: "light", start: utc("2026-06-10T23:10:00Z"), end: utc("2026-06-11T02:00:00Z") },
-    { stage: "deep", start: utc("2026-06-11T02:00:00Z"), end: utc("2026-06-11T03:30:00Z") },
-    { stage: "awake", start: utc("2026-06-11T03:30:00Z"), end: utc("2026-06-11T03:50:00Z") },
-    { stage: "rem", start: utc("2026-06-11T03:50:00Z"), end: utc("2026-06-11T06:40:00Z") },
+    {
+      stage: "light",
+      start: utc("2026-06-10T23:10:00Z"),
+      end: utc("2026-06-11T02:00:00Z"),
+    },
+    {
+      stage: "deep",
+      start: utc("2026-06-11T02:00:00Z"),
+      end: utc("2026-06-11T03:30:00Z"),
+    },
+    {
+      stage: "awake",
+      start: utc("2026-06-11T03:30:00Z"),
+      end: utc("2026-06-11T03:50:00Z"),
+    },
+    {
+      stage: "rem",
+      start: utc("2026-06-11T03:50:00Z"),
+      end: utc("2026-06-11T06:40:00Z"),
+    },
   ],
 });
 
@@ -185,7 +200,10 @@ describe("curve shaping (§2b)", () => {
     expect(at(shaped, 20 * 60)).toBeCloseTo(0.8, 5); // 3h before bed: untouched
     expect(at(shaped, 22 * 60 + 30)).toBeLessThan(at(shaped, 21 * 60));
     expect(at(shaped, 22 * 60 + 30)).toBeGreaterThan(0.8 * 0.5);
-    expect(winddownWindow(profile)).toEqual({ startMin: 21 * 60, endMin: 23 * 60 });
+    expect(winddownWindow(profile)).toEqual({
+      startMin: 21 * 60,
+      endMin: 23 * 60,
+    });
   });
 
   it("leaves sleep samples at the rest floor", () => {
@@ -241,12 +259,24 @@ describe("multipliers", () => {
         efficiency: 0.8,
         wakeClock: "07:00",
       },
-      sleepDebt: { hours: 12, index: 1, avgNightlyMin: 300, lastNightMin: 240, trend: "worsening" },
+      sleepDebt: {
+        hours: 12,
+        index: 1,
+        avgNightlyMin: 300,
+        lastNightMin: 240,
+        trend: "worsening",
+      },
     });
     // 1 − 0.12·1 − 0.08·(480−240)/480 = 0.84
     expect(sleepMultiplier(wrecked, profile, DATE)).toBeCloseTo(0.84, 5);
     const sleepless = snapshotFor({
-      sleepDebt: { hours: 14, index: 1, avgNightlyMin: 200, lastNightMin: 0, trend: "worsening" },
+      sleepDebt: {
+        hours: 14,
+        index: 1,
+        avgNightlyMin: 200,
+        lastNightMin: 0,
+        trend: "worsening",
+      },
     });
     expect(sleepMultiplier(sleepless, profile, DATE)).toBe(0.8); // the floor
     const rested = snapshotFor({
@@ -258,16 +288,28 @@ describe("multipliers", () => {
         efficiency: 0.96,
         wakeClock: "07:00",
       },
-      sleepDebt: { hours: 0, index: 0, avgNightlyMin: 495, lastNightMin: 500, trend: "steady" },
+      sleepDebt: {
+        hours: 0,
+        index: 0,
+        avgNightlyMin: 495,
+        lastNightMin: 500,
+        trend: "steady",
+      },
     });
     expect(sleepMultiplier(rested, profile, DATE)).toBe(1.03);
   });
 
   it("readiness: ×0.95 for one strained signal, ×0.92 for both", () => {
     const base = { restingHrBaseline: 55, hrvBaselineMs: 60 };
-    const ok = snapshotFor({ readiness: { ...base, restingHr: 56, hrvMs: 58 } });
-    const hr = snapshotFor({ readiness: { ...base, restingHr: 60, hrvMs: 58 } });
-    const both = snapshotFor({ readiness: { ...base, restingHr: 60, hrvMs: 40 } });
+    const ok = snapshotFor({
+      readiness: { ...base, restingHr: 56, hrvMs: 58 },
+    });
+    const hr = snapshotFor({
+      readiness: { ...base, restingHr: 60, hrvMs: 58 },
+    });
+    const both = snapshotFor({
+      readiness: { ...base, restingHr: 60, hrvMs: 40 },
+    });
     expect(readinessMultiplier(ok, DATE)).toBe(1);
     expect(readinessMultiplier(hr, DATE)).toBe(0.95);
     expect(readinessMultiplier(both, DATE)).toBe(0.92);
@@ -540,7 +582,13 @@ describe("pipeline", () => {
         efficiency: 0.96,
         wakeClock: "06:00",
       },
-      sleepDebt: { hours: 6, index: 0.6, avgNightlyMin: 400, lastNightMin: 290, trend: "worsening" },
+      sleepDebt: {
+        hours: 6,
+        index: 0.6,
+        avgNightlyMin: 400,
+        lastNightMin: 290,
+        trend: "worsening",
+      },
       workouts: [
         {
           start: utc(`${DATE}T07:00:00Z`),
@@ -550,11 +598,23 @@ describe("pipeline", () => {
           kcal: 600,
         },
       ],
-      readiness: { restingHr: 62, restingHrBaseline: 55, hrvMs: 40, hrvBaselineMs: 60 },
+      readiness: {
+        restingHr: 62,
+        restingHrBaseline: 55,
+        hrvMs: 40,
+        hrvBaselineMs: 60,
+      },
     });
-    const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
-      health: snap,
-    });
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      {
+        health: snap,
+      },
+    );
     for (const p of plan.energyCurve) {
       expect(p.value).toBeGreaterThanOrEqual(0);
       expect(p.value).toBeLessThanOrEqual(1);
@@ -615,7 +675,13 @@ describe("insights", () => {
     const debty: HealthSnapshot = {
       ...fullSnap(),
       workouts: [],
-      sleepDebt: { hours: 6, index: 0.6, avgNightlyMin: 390, lastNightMin: 380, trend: "steady" },
+      sleepDebt: {
+        hours: 6,
+        index: 0.6,
+        avgNightlyMin: 390,
+        lastNightMin: 380,
+        trend: "steady",
+      },
     };
     const at1330 = healthInsights(debty, profile, utc(`${DATE}T13:30:00Z`));
     expect(at1330.some((i) => i.kind === "nap")).toBe(true);

@@ -109,9 +109,7 @@
 
 <Popover.Root bind:open>
 	<Popover.Trigger
-		aria-label={delivered.length
-			? `Reminders (${delivered.length} waiting)`
-			: 'Reminders'}
+		aria-label={delivered.length ? `Reminders (${delivered.length} waiting)` : 'Reminders'}
 		class={cn(
 			'relative flex min-h-11 items-center justify-center rounded-full px-2.5 transition-colors',
 			open ? 'bg-primary/10' : 'hover:bg-muted'
@@ -126,7 +124,12 @@
 			</span>
 		{/if}
 	</Popover.Trigger>
-	<Popover.Content side="top" align="end" collisionPadding={12} class="w-80 max-w-[calc(100vw-1.5rem)] p-2">
+	<Popover.Content
+		side="top"
+		align="end"
+		collisionPadding={12}
+		class="w-80 max-w-[calc(100vw-1.5rem)] p-2"
+	>
 		<div class="flex items-center justify-between px-2 py-1">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Reminders</p>
 			<Button variant="ghost" size="sm" class="h-6 gap-1 px-1.5 text-xs" onclick={openCreate}>

@@ -1,7 +1,7 @@
-import type { Surreal } from 'surrealdb';
+import type { Surreal } from "surrealdb";
 
 /** Object-storage bucket for profile avatars (server file backend). */
-export const AVATAR_BUCKET = 'avatars';
+export const AVATAR_BUCKET = "avatars";
 
 /**
  * App-domain tables + indexes. Idempotent; safe on every boot. Everything in

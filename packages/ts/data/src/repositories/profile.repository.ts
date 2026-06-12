@@ -1,11 +1,11 @@
-import { OnboardingProfile } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
-import { AVATAR_BUCKET } from '../schema';
-import { base64ToBytes, bytesToBase64 } from '../internal/base64';
+import { OnboardingProfile } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
+import { AVATAR_BUCKET } from "../schema";
+import { base64ToBytes, bytesToBase64 } from "../internal/base64";
 
 /** Profiles are keyed by the user's id (`profile:⟨userId⟩` — one per account). */
 export class ProfileRepository extends BaseRepository {
-  protected tableName = 'profile';
+  protected tableName = "profile";
 
   async get(userId: string): Promise<OnboardingProfile | null> {
     const [rows] = await this.db.query<[unknown[]]>(
@@ -48,7 +48,7 @@ export interface AvatarData {
  *    on the metadata row itself. Single-user volumes; perfectly fine.
  */
 export class AvatarRepository extends BaseRepository {
-  protected tableName = 'avatar';
+  protected tableName = "avatar";
 
   get enabled(): boolean {
     return this.handle.avatarsEnabled === true;

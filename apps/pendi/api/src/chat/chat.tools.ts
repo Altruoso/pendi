@@ -67,9 +67,7 @@ const UpdateRecurring = z.object({
   title: z.string().min(1).max(120).optional(),
   startLocal: z.string().regex(CLOCK).optional(),
   durationMin: z.number().int().min(5).max(720).optional(),
-  days: z
-    .array(z.enum(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']))
-    .optional(),
+  days: z.array(z.enum(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'])).optional(),
 });
 const RemoveRecurring = z.object({
   uid: z.string().min(1),
@@ -91,7 +89,13 @@ const CreateReminderTool = z.object({
 });
 const CreatePursuitTool = z.object({
   title: z.string().min(1).max(120),
-  kind: z.enum(['finish-game', 'finish-show', 'finish-book', 'milestone', 'one-off']),
+  kind: z.enum([
+    'finish-game',
+    'finish-show',
+    'finish-book',
+    'milestone',
+    'one-off',
+  ]),
   unit: z
     .enum(['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'])
     .default('hours'),
@@ -185,7 +189,7 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'move_block',
     description:
-      "Move (and optionally resize) one block on ONE date — e.g. push wind-down after a late class, shift reading to 21:00. Use the uid from get_day_plan. This changes that day only; for every-day changes use update_recurring_block.",
+      'Move (and optionally resize) one block on ONE date — e.g. push wind-down after a late class, shift reading to 21:00. Use the uid from get_day_plan. This changes that day only; for every-day changes use update_recurring_block.',
     input_schema: {
       type: 'object',
       properties: {
@@ -321,7 +325,16 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
         externalId: { type: 'string' },
         kind: {
           type: 'string',
-          enum: ['anime', 'manga', 'movie', 'tv', 'game', 'book', 'webtoon', 'fiction'],
+          enum: [
+            'anime',
+            'manga',
+            'movie',
+            'tv',
+            'game',
+            'book',
+            'webtoon',
+            'fiction',
+          ],
         },
         title: { type: 'string' },
       },
@@ -350,14 +363,33 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
         title: { type: 'string' },
         kind: {
           type: 'string',
-          enum: ['finish-game', 'finish-show', 'finish-book', 'milestone', 'one-off'],
+          enum: [
+            'finish-game',
+            'finish-show',
+            'finish-book',
+            'milestone',
+            'one-off',
+          ],
         },
         unit: {
           type: 'string',
-          enum: ['hours', 'percent', 'episodes', 'chapters', 'pages', 'sessions'],
+          enum: [
+            'hours',
+            'percent',
+            'episodes',
+            'chapters',
+            'pages',
+            'sessions',
+          ],
         },
-        total: { type: 'number', description: 'The finish line, in units (e.g. HLTB hours)' },
-        current: { type: 'number', description: 'Progress already made, in units' },
+        total: {
+          type: 'number',
+          description: 'The finish line, in units (e.g. HLTB hours)',
+        },
+        current: {
+          type: 'number',
+          description: 'Progress already made, in units',
+        },
         targetDate: { type: 'string', description: 'YYYY-MM-DD, optional' },
       },
       required: ['title', 'kind'],
@@ -388,7 +420,10 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
         pursuitId: { type: 'string' },
         from: { type: 'string', description: 'YYYY-MM-DD' },
         to: { type: 'string', description: 'YYYY-MM-DD (≤14 days after from)' },
-        dailyMin: { type: 'integer', description: 'Optional minutes/day (45–120 honored)' },
+        dailyMin: {
+          type: 'integer',
+          description: 'Optional minutes/day (45–120 honored)',
+        },
       },
       required: ['pursuitId', 'from', 'to'],
     },
@@ -410,9 +445,18 @@ export const CHAT_TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        sleepMin: { type: 'integer', description: 'Sleep target, minutes/cycle (360–720)' },
-        youTimeMin: { type: 'integer', description: 'You-time target, minutes/cycle (60–480)' },
-        obligatedMaxMin: { type: 'integer', description: 'Obligated ceiling, minutes/cycle' },
+        sleepMin: {
+          type: 'integer',
+          description: 'Sleep target, minutes/cycle (360–720)',
+        },
+        youTimeMin: {
+          type: 'integer',
+          description: 'You-time target, minutes/cycle (60–480)',
+        },
+        obligatedMaxMin: {
+          type: 'integer',
+          description: 'Obligated ceiling, minutes/cycle',
+        },
         weekAnchor: {
           type: 'string',
           enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'],
@@ -696,7 +740,10 @@ export class ChatToolRunner {
         if (req.days?.length && req.uid.startsWith('goal-')) {
           const stem = req.uid.slice('goal-'.length);
           const slugify = (x: string) =>
-            x.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            x
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '');
           const fresh = await this.profiles.get(userId).catch(() => null);
           if (fresh) {
             const goals = fresh.goals.map((g) =>
@@ -878,9 +925,12 @@ export class ChatToolRunner {
         };
         await this.profiles.save(userId, { ...fresh, quotas });
         const bits = [
-          quotas.sleepMin != null && `sleep ${Math.round(quotas.sleepMin / 6) / 10}h`,
-          quotas.youTimeMin != null && `you-time ${Math.round(quotas.youTimeMin / 6) / 10}h`,
-          quotas.obligatedMaxMin != null && `obligated ≤${Math.round(quotas.obligatedMaxMin / 6) / 10}h`,
+          quotas.sleepMin != null &&
+            `sleep ${Math.round(quotas.sleepMin / 6) / 10}h`,
+          quotas.youTimeMin != null &&
+            `you-time ${Math.round(quotas.youTimeMin / 6) / 10}h`,
+          quotas.obligatedMaxMin != null &&
+            `obligated ≤${Math.round(quotas.obligatedMaxMin / 6) / 10}h`,
         ].filter(Boolean);
         return {
           result: { ok: true, quotas },
@@ -907,7 +957,11 @@ export class ChatToolRunner {
           region: inferRegion(profile.location),
         }).slice(0, 8);
         return {
-          result: recs.map((r) => ({ title: r.title, url: r.url, blurb: r.blurb })),
+          result: recs.map((r) => ({
+            title: r.title,
+            url: r.url,
+            blurb: r.blurb,
+          })),
           summary: `Found ${recs.length} feed suggestion(s)`,
         };
       }

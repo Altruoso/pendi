@@ -141,7 +141,9 @@
 		push({ label: p.label, category: p.category, tags: p.tags, imageUrl: p.imageUrl });
 	}
 
-	let aiItems = $state<{ label: string; category: Amenity['category']; tags: string[]; blurb: string }[]>([]);
+	let aiItems = $state<
+		{ label: string; category: Amenity['category']; tags: string[]; blurb: string }[]
+	>([]);
 	let aiLoading = $state(false);
 	let aiHidden = $state(false);
 	async function moreIdeas() {
@@ -224,9 +226,9 @@
 					{#if trackSuggestion}
 						<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
 							<span class="min-w-0 flex-1 text-xs text-muted-foreground">
-								Track <span class="font-medium text-foreground">{trackSuggestion.title}</span> in
-								your gamelist too? Releases land on your timeline — and if it has an ending, it
-								can become a pursuit.
+								Track <span class="font-medium text-foreground">{trackSuggestion.title}</span> in your
+								gamelist too? Releases land on your timeline — and if it has an ending, it can become
+								a pursuit.
 							</span>
 							<button
 								type="button"

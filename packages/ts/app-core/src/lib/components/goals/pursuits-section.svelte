@@ -122,8 +122,8 @@
 			<div class="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
 				<PartyPopper class="size-5 shrink-0 text-primary" />
 				<p class="min-w-0 flex-1 text-sm">
-					<span class="font-medium">{justFinished.title}</span> — finished. Let it breathe; the next
-					thing can wait a few days.
+					<span class="font-medium">{justFinished.title}</span> — finished. Let it breathe; the next thing
+					can wait a few days.
 				</p>
 				<button
 					type="button"
@@ -147,15 +147,21 @@
 		{#if active.length}
 			<div class="space-y-2.5">
 				{#each active as p (p.id)}
-					<PursuitCard pursuit={p} linkedMedia={mediaFor(p)} {onChanged} onEdit={openEdit} onFinishPush={openPush} />
+					<PursuitCard
+						pursuit={p}
+						linkedMedia={mediaFor(p)}
+						{onChanged}
+						onEdit={openEdit}
+						onFinishPush={openPush}
+					/>
 				{/each}
 			</div>
 		{:else}
 			<div class="rounded-xl border border-dashed p-6 text-center">
 				<Flag class="mx-auto size-6 text-muted-foreground" />
 				<p class="mt-2 text-sm text-muted-foreground">
-					Pick something you'd love to finish — a show, a game, a book — and Pendi will pace it
-					with you. No streaks, no guilt, just a finish line worth reaching.
+					Pick something you'd love to finish — a show, a game, a book — and Pendi will pace it with
+					you. No streaks, no guilt, just a finish line worth reaching.
 				</p>
 			</div>
 		{/if}
@@ -166,7 +172,13 @@
 					Already on your lists
 				</p>
 				{#each suggestions as s (s.title)}
-					<SuggestionChip label={s.title} blurb={s.blurb} imageUrl={s.imageUrl} icon={Flag} onadd={() => promote(s)} />
+					<SuggestionChip
+						label={s.title}
+						blurb={s.blurb}
+						imageUrl={s.imageUrl}
+						icon={Flag}
+						onadd={() => promote(s)}
+					/>
 				{/each}
 			</div>
 		{/if}
@@ -178,7 +190,13 @@
 				</p>
 				<div class="space-y-2.5">
 					{#each shelved as p (p.id)}
-						<PursuitCard pursuit={p} linkedMedia={mediaFor(p)} {onChanged} onEdit={openEdit} onFinishPush={openPush} />
+						<PursuitCard
+							pursuit={p}
+							linkedMedia={mediaFor(p)}
+							{onChanged}
+							onEdit={openEdit}
+							onFinishPush={openPush}
+						/>
 					{/each}
 				</div>
 			</div>
@@ -193,13 +211,20 @@
 					{#each done.slice(0, 8) as p (p.id)}
 						<li class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80">
 							{#if p.imageUrl}
-								<img src={p.imageUrl} alt="" class="h-10 w-7 shrink-0 rounded object-cover" loading="lazy" />
+								<img
+									src={p.imageUrl}
+									alt=""
+									class="h-10 w-7 shrink-0 rounded object-cover"
+									loading="lazy"
+								/>
 							{:else}
 								<PartyPopper class="size-4 shrink-0 text-muted-foreground" />
 							{/if}
 							<span class="min-w-0 flex-1 truncate text-sm">{p.title}</span>
 							{#if p.completedAt}
-								<span class="shrink-0 text-xs text-muted-foreground">{p.completedAt.slice(0, 10)}</span>
+								<span class="shrink-0 text-xs text-muted-foreground"
+									>{p.completedAt.slice(0, 10)}</span
+								>
 							{/if}
 						</li>
 					{/each}

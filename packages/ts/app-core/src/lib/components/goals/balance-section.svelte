@@ -45,7 +45,10 @@
 		(health.snapshot?.nights ?? []).map((n) => ({ date: n.date, value: n.asleepMin }))
 	);
 	const youTimeDays = $derived(
-		(history ?? []).map((d) => ({ date: d.date, value: d.quota?.youTime.plannedMin ?? Math.max(0, d.balance.freeMin + d.balance.personalMin) }))
+		(history ?? []).map((d) => ({
+			date: d.date,
+			value: d.quota?.youTime.plannedMin ?? Math.max(0, d.balance.freeMin + d.balance.personalMin)
+		}))
 	);
 	const obligatedDays = $derived(
 		(history ?? []).map((d) => ({ date: d.date, value: d.balance.obligatedMin }))
@@ -83,7 +86,8 @@
 				Sleep <span class="font-medium">{hoursish(sleepTarget)}</span>
 				· you-time <span class="font-medium">{hoursish(youTimeTarget)}</span>
 				{#if profile.quotas?.obligatedMaxMin != null}
-					· obligations ≤ <span class="font-medium">{hoursish(profile.quotas.obligatedMaxMin)}</span>
+					· obligations ≤ <span class="font-medium">{hoursish(profile.quotas.obligatedMaxMin)}</span
+					>
 				{/if}
 				<span class="text-muted-foreground"> per cycle</span>
 			</p>

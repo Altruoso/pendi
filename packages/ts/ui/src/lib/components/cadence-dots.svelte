@@ -33,21 +33,13 @@
 	{#each weeks as w (w.label)}
 		<div class="flex items-center gap-3">
 			<span class="text-muted-foreground w-16 shrink-0 text-[11px]">{w.label}</span>
-			<div
-				class="flex items-center gap-1.5"
-				role="img"
-				aria-label="{w.count} of {target} sessions"
-			>
+			<div class="flex items-center gap-1.5" role="img" aria-label="{w.count} of {target} sessions">
 				{#each dots(w.count) as dot, i (i)}
 					{#if dot.filled}
-						<span
-							class="size-2.5 rounded-full"
-							style="background-color: {color}; opacity: 0.85;"
+						<span class="size-2.5 rounded-full" style="background-color: {color}; opacity: 0.85;"
 						></span>
 					{:else}
-						<span
-							class="size-2.5 rounded-full border"
-							style="border-color: {color}; opacity: 0.45;"
+						<span class="size-2.5 rounded-full border" style="border-color: {color}; opacity: 0.45;"
 						></span>
 					{/if}
 				{/each}

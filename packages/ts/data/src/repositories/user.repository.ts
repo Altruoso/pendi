@@ -1,4 +1,4 @@
-import { BaseRepository } from '../base.repository';
+import { BaseRepository } from "../base.repository";
 
 /** Minimal public account info (from the Better Auth `user` table). */
 export interface PublicUserRow {
@@ -9,7 +9,7 @@ export interface PublicUserRow {
 
 /** Read-only views over Better Auth's `user` table (it owns the writes). */
 export class UserRepository extends BaseRepository {
-  protected tableName = 'user';
+  protected tableName = "user";
 
   async findByEmail(email: string): Promise<PublicUserRow | null> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
@@ -21,8 +21,8 @@ export class UserRepository extends BaseRepository {
     return r
       ? {
           id: String(r.id),
-          name: String(r.name ?? ''),
-          email: String(r.email ?? ''),
+          name: String(r.name ?? ""),
+          email: String(r.email ?? ""),
         }
       : null;
   }
@@ -36,8 +36,8 @@ export class UserRepository extends BaseRepository {
     return r
       ? {
           id: String(r.id),
-          name: String(r.name ?? ''),
-          email: String(r.email ?? ''),
+          name: String(r.name ?? ""),
+          email: String(r.email ?? ""),
         }
       : null;
   }

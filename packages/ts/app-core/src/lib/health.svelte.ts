@@ -72,9 +72,7 @@ class HealthStore {
 	/** Whether any health UI should render at all. */
 	get visible(): boolean {
 		return (
-			this.status === 'available' ||
-			this.status === 'connected' ||
-			this.status === 'setup-required'
+			this.status === 'available' || this.status === 'connected' || this.status === 'setup-required'
 		);
 	}
 
@@ -260,8 +258,7 @@ class HealthStore {
 	/** Swap the snapshot in, bumping `revision` only on real content change
 	 *  (capturedAt moves every refresh — compare the content underneath). */
 	private setSnapshot(snapshot: HealthSnapshot, fetchedAt: number): void {
-		const stable = (s: HealthSnapshot | null) =>
-			s ? JSON.stringify({ ...s, capturedAt: 0 }) : '';
+		const stable = (s: HealthSnapshot | null) => (s ? JSON.stringify({ ...s, capturedAt: 0 }) : '');
 		const changed = stable(snapshot) !== stable(this.snapshot);
 		this.snapshot = snapshot;
 		this.lastFetchedAt = fetchedAt;
@@ -294,8 +291,7 @@ class HealthStore {
 	snapshotForPlanning(): HealthSnapshot | undefined {
 		if (this.status !== 'connected' || !this.snapshot || !this.lastFetchedAt) return undefined;
 		const now = Date.now();
-		const sameDay =
-			new Date(this.lastFetchedAt).toDateString() === new Date(now).toDateString();
+		const sameDay = new Date(this.lastFetchedAt).toDateString() === new Date(now).toDateString();
 		if (!sameDay || now - this.lastFetchedAt > PLANNING_FRESHNESS_MS) return undefined;
 		return this.snapshot;
 	}

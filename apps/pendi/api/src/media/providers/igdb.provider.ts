@@ -84,7 +84,10 @@ export class IgdbProvider {
           ? new Date(g.first_release_date * 1000).getUTCFullYear()
           : undefined,
         url: g.url,
-        subtitle: g.genres?.map((x) => x.name).slice(0, 3).join(' · '),
+        subtitle: g.genres
+          ?.map((x) => x.name)
+          .slice(0, 3)
+          .join(' · '),
       }));
     } catch (err) {
       this.logger.warn(`IGDB search failed: ${(err as Error).message}`);
@@ -115,7 +118,12 @@ export class IgdbProvider {
       const rows = (await res.json()) as {
         date?: number;
         human?: string;
-        game?: { id: number; name?: string; url?: string; cover?: { image_id?: string } };
+        game?: {
+          id: number;
+          name?: string;
+          url?: string;
+          cover?: { image_id?: string };
+        };
       }[];
       const seen = new Set<string>();
       const out: MediaRelease[] = [];

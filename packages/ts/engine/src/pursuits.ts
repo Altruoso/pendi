@@ -108,10 +108,7 @@ export function recentPaceMinPerWeek(p: Pursuit, date: string): number {
 }
 
 /** Pace (min/week) the target date asks for — `null` without one. */
-export function paceNeededMinPerWeek(
-  p: Pursuit,
-  date: string,
-): number | null {
+export function paceNeededMinPerWeek(p: Pursuit, date: string): number | null {
   const remaining = pursuitRemainingMin(p);
   if (remaining == null || p.targetDate == null) return null;
   const days = Math.max(1, daysBetweenISO(date, p.targetDate));
@@ -172,12 +169,27 @@ export function inCompletionCooldown(
 /** Keyword hints for games that are repeatable engines, not finishable
  *  stories — the casual-leisure/amenity side of the trichotomy. */
 const AMENITY_GAME_HINTS: [RegExp, string[]][] = [
-  [/gran turismo|forza|iracing|assetto|dirt rally|wreckfest|f1 \d/i, ["sim", "racing"]],
-  [/beat ?saber|supernatural|fitxr|ring fit|just dance|zwift/i, ["vr", "cardio", "indoor"]],
+  [
+    /gran turismo|forza|iracing|assetto|dirt rally|wreckfest|f1 \d/i,
+    ["sim", "racing"],
+  ],
+  [
+    /beat ?saber|supernatural|fitxr|ring fit|just dance|zwift/i,
+    ["vr", "cardio", "indoor"],
+  ],
   [/flight sim|x-plane|farming sim|truck simulator/i, ["sim"]],
-  [/minecraft|terraria|stardew|animal crossing|the sims|factorio|satisfactory|cities[: ]?skylines|rimworld|dwarf fortress|kerbal/i, ["sandbox"]],
-  [/fortnite|valorant|league of legends|dota|overwatch|apex legends|counter-?strike|cs2|rocket league|fifa|fc \d\d|nba 2k|madden|pubg|warzone|smash bros|street fighter|tekken|mario kart|fall guys|splatoon/i, ["multiplayer", "competitive"]],
-  [/world of warcraft|final fantasy xiv|ffxiv|destiny 2|warframe|genshin|honkai|runescape|\bmmo\b/i, ["live-service"]],
+  [
+    /minecraft|terraria|stardew|animal crossing|the sims|factorio|satisfactory|cities[: ]?skylines|rimworld|dwarf fortress|kerbal/i,
+    ["sandbox"],
+  ],
+  [
+    /fortnite|valorant|league of legends|dota|overwatch|apex legends|counter-?strike|cs2|rocket league|fifa|fc \d\d|nba 2k|madden|pubg|warzone|smash bros|street fighter|tekken|mario kart|fall guys|splatoon/i,
+    ["multiplayer", "competitive"],
+  ],
+  [
+    /world of warcraft|final fantasy xiv|ffxiv|destiny 2|warframe|genshin|honkai|runescape|\bmmo\b/i,
+    ["live-service"],
+  ],
   [/tetris|balatro|vampire survivors|chess|poker/i, ["endless"]],
 ];
 
@@ -336,7 +348,9 @@ export function placePursuitBlock(
   if (inCompletionCooldown(pursuits, date)) return null;
 
   const candidates = pursuits
-    .filter((p) => p.status === "active" && !excluded.has(pursuitSuggestUid(p.id)))
+    .filter(
+      (p) => p.status === "active" && !excluded.has(pursuitSuggestUid(p.id)),
+    )
     .map((p) => ({ p, d: goalDistanceOf(p) }))
     .filter(
       (c): c is { p: Pursuit; d: number } =>
@@ -538,7 +552,10 @@ export function composeFinishPush(
   const category = CATEGORY_FOR_KIND[pursuit.kind];
   const pushBlocks: RecurringBlock[] = [...starts.entries()].map(
     ([startMin, days], i) => ({
-      uid: i === 0 ? pursuitPushUid(pursuit.id) : `${pursuitPushUid(pursuit.id)}-${i + 1}`,
+      uid:
+        i === 0
+          ? pursuitPushUid(pursuit.id)
+          : `${pursuitPushUid(pursuit.id)}-${i + 1}`,
       title: `Finish: ${pursuit.title}`,
       kind: "personal",
       activityType: "leisure",
@@ -562,7 +579,9 @@ export function composeFinishPush(
       `${pausedUids.length} ${pausedUids.length === 1 ? "block steps" : "blocks step"} aside and return after.`,
     );
   if (missed > 0)
-    noteBits.push(`${missed} ${missed === 1 ? "day was" : "days were"} too full to book.`);
+    noteBits.push(
+      `${missed} ${missed === 1 ? "day was" : "days were"} too full to book.`,
+    );
 
   return {
     blocks: [...kept, ...pushBlocks],

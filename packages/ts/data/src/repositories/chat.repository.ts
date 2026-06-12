@@ -1,14 +1,14 @@
-import { ChatMessage } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+import { ChatMessage } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 export class ChatMessageRepository extends BaseRepository {
-  protected tableName = 'chat_message';
+  protected tableName = "chat_message";
 
   async append(
     userId: string,
-    msg: Omit<ChatMessage, 'id'>,
+    msg: Omit<ChatMessage, "id">,
   ): Promise<ChatMessage> {
     const created = await this.create({ ...msg, user: userId });
     return ChatMessage.parse(created);

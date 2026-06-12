@@ -1,8 +1,11 @@
-import { Surreal, type Engines } from 'surrealdb';
-import { ensureNsDb } from './connect';
-import { defineAvatarBucket, defineCoreSchema } from './schema';
-import { createRepositories, type PendiRepositories } from './create-repositories';
-import type { DbHandle } from './db-handle';
+import { Surreal, type Engines } from "surrealdb";
+import { ensureNsDb } from "./connect";
+import { defineAvatarBucket, defineCoreSchema } from "./schema";
+import {
+  createRepositories,
+  type PendiRepositories,
+} from "./create-repositories";
+import type { DbHandle } from "./db-handle";
 
 export interface LocalDbOptions {
   /**
@@ -30,15 +33,15 @@ export interface LocalDb {
  */
 export async function createLocalDb(opts: LocalDbOptions): Promise<LocalDb> {
   const db = new Surreal({ engines: opts.engines });
-  await db.connect(opts.url ?? 'indxdb://pendi');
-  await ensureNsDb(db, opts.namespace ?? 'pendi', opts.database ?? 'pendi');
+  await db.connect(opts.url ?? "indxdb://pendi");
+  await ensureNsDb(db, opts.namespace ?? "pendi", opts.database ?? "pendi");
   await defineCoreSchema(db);
 
   // Buckets are a server-side experimental capability; try anyway (per
   // preference) and fall back to inline base64 avatar storage.
   let avatarsEnabled = false;
   try {
-    await defineAvatarBucket(db, { backend: 'memory' });
+    await defineAvatarBucket(db, { backend: "memory" });
     avatarsEnabled = true;
   } catch {
     avatarsEnabled = false;

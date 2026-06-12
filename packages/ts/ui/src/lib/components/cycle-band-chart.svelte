@@ -37,17 +37,14 @@
 			60
 		)
 	);
-	const inBand = (v: number): boolean =>
-		v >= band.min && (band.max == null || v <= band.max);
-	const fmt = (m: number): string =>
-		unit === 'h' ? `${Math.round(m / 30) / 2}h` : `${m}m`;
+	const inBand = (v: number): boolean => v >= band.min && (band.max == null || v <= band.max);
+	const fmt = (m: number): string => (unit === 'h' ? `${Math.round(m / 30) / 2}h` : `${m}m`);
 
 	const dayFmt = new DateFormatter(
 		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
 		{ month: 'short', day: 'numeric' }
 	);
-	const dayLabel = (iso: string): string =>
-		dayFmt.format(parseDate(iso).toDate('UTC'));
+	const dayLabel = (iso: string): string => dayFmt.format(parseDate(iso).toDate('UTC'));
 </script>
 
 <div class={cn('h-28 w-full', className)}>
@@ -93,7 +90,15 @@
 					{@const y = yScale(d.value)}
 					{@const h = Math.max(2, height - y)}
 					{#if inBand(d.value)}
-						<rect {x} {y} width={xScale.bandwidth()} height={h} fill={color} opacity="0.85" rx="2.5" />
+						<rect
+							{x}
+							{y}
+							width={xScale.bandwidth()}
+							height={h}
+							fill={color}
+							opacity="0.85"
+							rx="2.5"
+						/>
 					{:else}
 						<!-- Out of band: hollow, same color — quieter, never red. -->
 						<rect
@@ -129,11 +134,8 @@
 					>{dayLabel(data[0].date)}</text
 				>
 				{#if data.length > 1}
-					<text
-						x={width}
-						y={height + 12}
-						text-anchor="end"
-						class="fill-muted-foreground text-[9px]">{dayLabel(data[data.length - 1].date)}</text
+					<text x={width} y={height + 12} text-anchor="end" class="fill-muted-foreground text-[9px]"
+						>{dayLabel(data[data.length - 1].date)}</text
 					>
 				{/if}
 			</Svg>

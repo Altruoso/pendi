@@ -1,12 +1,12 @@
-import { ExamPlan, FocusSession, Reminder, Todo } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+import { ExamPlan, FocusSession, Reminder, Todo } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 export class TodoRepository extends BaseRepository {
-  protected tableName = 'todo';
+  protected tableName = "todo";
 
-  async createFor(userId: string, todo: Omit<Todo, 'id'>): Promise<Todo> {
+  async createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo> {
     const created = await this.create({ ...todo, user: userId });
     return Todo.parse(created);
   }
@@ -14,7 +14,7 @@ export class TodoRepository extends BaseRepository {
   async patch(
     userId: string,
     id: string,
-    data: Partial<Omit<Todo, 'id'>>,
+    data: Partial<Omit<Todo, "id">>,
   ): Promise<Todo | null> {
     await this.db.query(
       `UPDATE todo MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
@@ -47,11 +47,11 @@ export class TodoRepository extends BaseRepository {
 }
 
 export class ReminderRepository extends BaseRepository {
-  protected tableName = 'reminder';
+  protected tableName = "reminder";
 
   async createFor(
     userId: string,
-    reminder: Omit<Reminder, 'id'>,
+    reminder: Omit<Reminder, "id">,
   ): Promise<Reminder> {
     const created = await this.create({ ...reminder, user: userId });
     return Reminder.parse(created);
@@ -80,7 +80,7 @@ export class ReminderRepository extends BaseRepository {
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);
       if (!p) return [];
-      const userId = String(p.user ?? '');
+      const userId = String(p.user ?? "");
       const parsed = Reminder.safeParse(p);
       return parsed.success && userId
         ? [{ userId, reminder: parsed.data }]
@@ -91,7 +91,7 @@ export class ReminderRepository extends BaseRepository {
   async setStatus(
     userId: string,
     id: string,
-    status: Reminder['status'],
+    status: Reminder["status"],
   ): Promise<void> {
     await this.db.query(
       `UPDATE reminder MERGE { status: $status } WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
@@ -101,11 +101,11 @@ export class ReminderRepository extends BaseRepository {
 }
 
 export class FocusSessionRepository extends BaseRepository {
-  protected tableName = 'focus_session';
+  protected tableName = "focus_session";
 
   async record(
     userId: string,
-    session: Omit<FocusSession, 'id'>,
+    session: Omit<FocusSession, "id">,
   ): Promise<FocusSession> {
     const created = await this.create({ ...session, user: userId });
     return FocusSession.parse(created);
@@ -124,7 +124,7 @@ export class FocusSessionRepository extends BaseRepository {
 }
 
 export class ExamPlanRepository extends BaseRepository {
-  protected tableName = 'exam_plan';
+  protected tableName = "exam_plan";
 
   /** Upsert by the plan's own uuid (kept stable across confirm transitions). */
   async save(userId: string, plan: ExamPlan): Promise<ExamPlan> {

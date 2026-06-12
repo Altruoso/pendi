@@ -31,7 +31,8 @@
 	// the pursuit right from here — recording beats acknowledging.
 	const pursuitId = $derived.by(() => {
 		const uid = block?.uid ?? '';
-		if (uid.startsWith('pursuit-push-')) return uid.slice('pursuit-push-'.length).replace(/-\d+$/, '');
+		if (uid.startsWith('pursuit-push-'))
+			return uid.slice('pursuit-push-'.length).replace(/-\d+$/, '');
 		if (uid.startsWith('pursuit-')) return uid.slice('pursuit-'.length);
 		return null;
 	});
@@ -46,7 +47,8 @@
 		void api
 			.getPursuits()
 			.then((list) => {
-				if (pursuitId === id) pursuit = list.find((p) => p.id === id && p.status === 'active') ?? null;
+				if (pursuitId === id)
+					pursuit = list.find((p) => p.id === id && p.status === 'active') ?? null;
 			})
 			.catch(() => {});
 	});
@@ -143,9 +145,7 @@
 					<Flag class="size-4 shrink-0 text-primary" />
 					<span class="min-w-0 flex-1 text-sm">
 						Log this session toward <span class="font-medium">{pursuit.title}</span>
-						<span class="text-muted-foreground">
-							(+{sessionDelta} {pursuit.progress.unit})</span
-						>
+						<span class="text-muted-foreground"> (+{sessionDelta} {pursuit.progress.unit})</span>
 					</span>
 				</button>
 			{/if}

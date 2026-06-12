@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { MediaDetail, MediaRelease, MediaSearchResult } from '@pendi/types';
+import type {
+  MediaDetail,
+  MediaRelease,
+  MediaSearchResult,
+} from '@pendi/types';
 
 const BASE = 'https://api.themoviedb.org/3';
 const IMG = 'https://image.tmdb.org/t/p/w342';
@@ -20,7 +24,10 @@ export class TmdbProvider {
     return !!this.key;
   }
 
-  private async get<T>(path: string, params: Record<string, string> = {}): Promise<T | null> {
+  private async get<T>(
+    path: string,
+    params: Record<string, string> = {},
+  ): Promise<T | null> {
     if (!this.key) return null;
     try {
       const qs = new URLSearchParams({ api_key: this.key, ...params });
@@ -35,7 +42,10 @@ export class TmdbProvider {
     }
   }
 
-  async search(query: string, kind: 'movie' | 'tv'): Promise<MediaSearchResult[]> {
+  async search(
+    query: string,
+    kind: 'movie' | 'tv',
+  ): Promise<MediaSearchResult[]> {
     type Hit = {
       id: number;
       title?: string;
@@ -55,9 +65,10 @@ export class TmdbProvider {
       kind,
       title: (kind === 'movie' ? h.title : h.name) ?? `#${h.id}`,
       imageUrl: h.poster_path ? `${IMG}${h.poster_path}` : undefined,
-      year: Number(
-        (kind === 'movie' ? h.release_date : h.first_air_date)?.slice(0, 4),
-      ) || undefined,
+      year:
+        Number(
+          (kind === 'movie' ? h.release_date : h.first_air_date)?.slice(0, 4),
+        ) || undefined,
       url: `https://www.themoviedb.org/${kind}/${h.id}`,
     }));
   }

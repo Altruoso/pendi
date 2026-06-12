@@ -136,7 +136,12 @@
 <div class="space-y-2.5 rounded-xl border p-3">
 	<div class="flex items-start gap-2.5">
 		{#if pursuit.imageUrl}
-			<img src={pursuit.imageUrl} alt="" class="h-14 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
+			<img
+				src={pursuit.imageUrl}
+				alt=""
+				class="h-14 w-10 shrink-0 rounded-md object-cover"
+				loading="lazy"
+			/>
 		{:else}
 			<span class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted">
 				<Flag class="size-4" />
@@ -256,7 +261,12 @@
 			{/if}
 
 			{#if pushReady}
-				<Button variant="ghost" size="sm" class="ml-auto gap-1.5 text-primary" onclick={() => onFinishPush(pursuit)}>
+				<Button
+					variant="ghost"
+					size="sm"
+					class="ml-auto gap-1.5 text-primary"
+					onclick={() => onFinishPush(pursuit)}
+				>
 					<Zap class="size-3.5" /> Plan a finish push
 				</Button>
 			{/if}

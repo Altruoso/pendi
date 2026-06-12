@@ -129,9 +129,7 @@
 		}
 		itemsByFeed = grouped;
 		// Feed titles refresh server-side on poll; mirror them into the sidebar.
-		failedFeeds = reader.subs
-			.filter((sub) => !(sub.url in grouped))
-			.map((sub) => sub.url);
+		failedFeeds = reader.subs.filter((sub) => !(sub.url in grouped)).map((sub) => sub.url);
 	}
 
 	async function refreshAll() {
@@ -414,7 +412,6 @@
 			reader.subs.length ? Promise.resolve() : loadRecommendations()
 		]);
 	});
-
 </script>
 
 {#snippet feedRow(sub: (typeof reader.subs)[number], indent: boolean)}
@@ -437,61 +434,61 @@
 			ondragstart={(e) => startFeedDrag(e, sub.url)}
 			ondragend={resetDrag}
 		>
-		<button
-			type="button"
-			class="flex min-w-0 flex-1 items-center gap-2 text-left"
-			onclick={() => selectScope({ kind: 'feed', url: sub.url })}
-		>
-			{#if sub.imageUrl}
-				<img
-					src={sub.imageUrl}
-					alt=""
-					class="size-4 shrink-0 rounded-sm object-cover"
-					loading="lazy"
-					onerror={hideBrokenImg}
-				/>
-			{:else}
-				<Rss class="size-3.5 shrink-0 text-muted-foreground" />
-			{/if}
-			<span class="truncate text-sm">{sub.title}</span>
-		</button>
-		{#if unreadByFeed[sub.url]}
-			<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-				>{unreadByFeed[sub.url]}</span
+			<button
+				type="button"
+				class="flex min-w-0 flex-1 items-center gap-2 text-left"
+				onclick={() => selectScope({ kind: 'feed', url: sub.url })}
 			>
-		{/if}
-		<DropdownMenu.Root>
-			<DropdownMenu.Trigger
-				class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
-				aria-label="Feed options for {sub.title}"
-			>
-				<MoreHorizontal class="size-3.5" />
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content align="start" class="w-44">
-				<DropdownMenu.Sub>
-					<DropdownMenu.SubTrigger>Move to folder</DropdownMenu.SubTrigger>
-					<DropdownMenu.SubContent>
-						<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, undefined)}>
-							No folder
-						</DropdownMenu.Item>
-						{#each reader.folders as folder (folder.id)}
-							<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, folder.id)}>
-								{folder.name}
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.SubContent>
-				</DropdownMenu.Sub>
-				{#if sub.siteUrl}
-					<DropdownMenu.Item onclick={() => window.open(sub.siteUrl, '_blank')}>
-						Open website
-					</DropdownMenu.Item>
+				{#if sub.imageUrl}
+					<img
+						src={sub.imageUrl}
+						alt=""
+						class="size-4 shrink-0 rounded-sm object-cover"
+						loading="lazy"
+						onerror={hideBrokenImg}
+					/>
+				{:else}
+					<Rss class="size-3.5 shrink-0 text-muted-foreground" />
 				{/if}
-				<DropdownMenu.Separator />
-				<DropdownMenu.Item variant="destructive" onclick={() => unsubscribe(sub.url)}>
-					Unsubscribe
-				</DropdownMenu.Item>
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
+				<span class="truncate text-sm">{sub.title}</span>
+			</button>
+			{#if unreadByFeed[sub.url]}
+				<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+					>{unreadByFeed[sub.url]}</span
+				>
+			{/if}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
+					aria-label="Feed options for {sub.title}"
+				>
+					<MoreHorizontal class="size-3.5" />
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="start" class="w-44">
+					<DropdownMenu.Sub>
+						<DropdownMenu.SubTrigger>Move to folder</DropdownMenu.SubTrigger>
+						<DropdownMenu.SubContent>
+							<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, undefined)}>
+								No folder
+							</DropdownMenu.Item>
+							{#each reader.folders as folder (folder.id)}
+								<DropdownMenu.Item onclick={() => reader.moveToFolder(sub.url, folder.id)}>
+									{folder.name}
+								</DropdownMenu.Item>
+							{/each}
+						</DropdownMenu.SubContent>
+					</DropdownMenu.Sub>
+					{#if sub.siteUrl}
+						<DropdownMenu.Item onclick={() => window.open(sub.siteUrl, '_blank')}>
+							Open website
+						</DropdownMenu.Item>
+					{/if}
+					<DropdownMenu.Separator />
+					<DropdownMenu.Item variant="destructive" onclick={() => unsubscribe(sub.url)}>
+						Unsubscribe
+					</DropdownMenu.Item>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
 		</div>
 		{#if isDropTarget && dropSide === 'below'}
 			<div class="absolute -bottom-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
@@ -545,67 +542,69 @@
 					<Collapsible.Root
 						bind:open={() => openFolders[folder.id] ?? true, (v) => (openFolders[folder.id] = v)}
 					>
-					<div
-						class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''} ${isHeaderDrop ? 'bg-primary/10 ring-1 ring-primary/40' : ''}`}
-						role="group"
-						draggable="true"
-						ondragstart={(e) => startFolderDrag(e, folder.id)}
-						ondragend={resetDrag}
-						ondragover={(e) => onFolderHeaderDragOver(e, folder.id)}
-						ondragleave={onDragLeave}
-						ondrop={onDrop}
-					>
-						<Collapsible.Trigger
-							class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-							aria-label="Toggle {folder.name}"
+						<div
+							class={`group flex items-center gap-1 rounded-lg py-1.5 pr-1 pl-1 transition-colors hover:bg-muted ${scope.kind === 'folder' && scope.id === folder.id ? 'bg-primary/10 text-primary' : ''} ${isHeaderDrop ? 'bg-primary/10 ring-1 ring-primary/40' : ''}`}
+							role="group"
+							draggable="true"
+							ondragstart={(e) => startFolderDrag(e, folder.id)}
+							ondragend={resetDrag}
+							ondragover={(e) => onFolderHeaderDragOver(e, folder.id)}
+							ondragleave={onDragLeave}
+							ondrop={onDrop}
 						>
-							<ChevronRight
-								class={`size-3.5 transition-transform ${(openFolders[folder.id] ?? true) ? 'rotate-90' : ''}`}
-							/>
-						</Collapsible.Trigger>
-						<button
-							type="button"
-							class="flex min-w-0 flex-1 items-center gap-2 text-left"
-							onclick={() => selectScope({ kind: 'folder', id: folder.id })}
-						>
-							<Folder class="size-4 shrink-0 text-muted-foreground" />
-							<span class="truncate text-sm font-medium">{folder.name}</span>
-						</button>
-						{#if unreadOfFolder(folder.id)}
-							<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-								>{unreadOfFolder(folder.id)}</span
+							<Collapsible.Trigger
+								class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+								aria-label="Toggle {folder.name}"
 							>
-						{/if}
-						<DropdownMenu.Root>
-							<DropdownMenu.Trigger
-								class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
-								aria-label="Folder options for {folder.name}"
+								<ChevronRight
+									class={`size-3.5 transition-transform ${(openFolders[folder.id] ?? true) ? 'rotate-90' : ''}`}
+								/>
+							</Collapsible.Trigger>
+							<button
+								type="button"
+								class="flex min-w-0 flex-1 items-center gap-2 text-left"
+								onclick={() => selectScope({ kind: 'folder', id: folder.id })}
 							>
-								<MoreHorizontal class="size-3.5" />
-							</DropdownMenu.Trigger>
-							<DropdownMenu.Content align="start" class="w-44">
-								<DropdownMenu.Item
-									onclick={() =>
-										(folderDialog = { open: true, name: folder.name, editingId: folder.id })}
+								<Folder class="size-4 shrink-0 text-muted-foreground" />
+								<span class="truncate text-sm font-medium">{folder.name}</span>
+							</button>
+							{#if unreadOfFolder(folder.id)}
+								<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+									>{unreadOfFolder(folder.id)}</span
 								>
-									Rename
-								</DropdownMenu.Item>
-								<DropdownMenu.Item variant="destructive" onclick={() => removeFolder(folder.id)}>
-									Remove folder
-								</DropdownMenu.Item>
-							</DropdownMenu.Content>
-						</DropdownMenu.Root>
-					</div>
-					<Collapsible.Content>
-						{#each subsOfFolder(folder.id) as sub (sub.url)}
-							{@render feedRow(sub, true)}
-						{:else}
-							<p class="py-1 pl-7 text-xs text-muted-foreground">No feeds yet</p>
-						{/each}
-					</Collapsible.Content>
+							{/if}
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger
+									class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
+									aria-label="Folder options for {folder.name}"
+								>
+									<MoreHorizontal class="size-3.5" />
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Content align="start" class="w-44">
+									<DropdownMenu.Item
+										onclick={() =>
+											(folderDialog = { open: true, name: folder.name, editingId: folder.id })}
+									>
+										Rename
+									</DropdownMenu.Item>
+									<DropdownMenu.Item variant="destructive" onclick={() => removeFolder(folder.id)}>
+										Remove folder
+									</DropdownMenu.Item>
+								</DropdownMenu.Content>
+							</DropdownMenu.Root>
+						</div>
+						<Collapsible.Content>
+							{#each subsOfFolder(folder.id) as sub (sub.url)}
+								{@render feedRow(sub, true)}
+							{:else}
+								<p class="py-1 pl-7 text-xs text-muted-foreground">No feeds yet</p>
+							{/each}
+						</Collapsible.Content>
 					</Collapsible.Root>
 					{#if isFolderDropTarget && dropSide === 'below'}
-						<div class="absolute -bottom-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"></div>
+						<div
+							class="absolute -bottom-px right-0 left-0 z-10 h-0.5 rounded-full bg-primary"
+						></div>
 					{/if}
 				</div>
 			{/each}
@@ -627,7 +626,6 @@
 				</div>
 			{/if}
 		</div>
-
 	</nav>
 {/snippet}
 
@@ -652,174 +650,174 @@
 		</header>
 
 		<div class="pt-1">
-				{#if reader.subs.length}
-					<div class="flex gap-6">
-						<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
-						<aside class="hidden w-60 shrink-0 md:block">
-							{@render sidebar()}
-						</aside>
+			{#if reader.subs.length}
+				<div class="flex gap-6">
+					<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
+					<aside class="hidden w-60 shrink-0 md:block">
+						{@render sidebar()}
+					</aside>
 
-						<section class="min-w-0 flex-1 space-y-4">
-							<div class="flex items-center justify-between gap-2">
-								<div class="flex min-w-0 items-center gap-2">
-									<Button
-										variant="ghost"
-										size="icon"
-										class="size-8 md:hidden"
-										aria-label="Feeds and folders"
-										onclick={() => (sidebarOpen = true)}
-									>
-										<PanelLeft class="size-4" />
-									</Button>
-									<h2 class="truncate font-medium">{scopeTitle}</h2>
-								</div>
-								<div class="flex shrink-0 items-center gap-2">
-									<div class="mr-1 flex items-center gap-1.5">
-										<Switch id="unread-only" bind:checked={unreadOnly} />
-										<Label for="unread-only" class="text-xs text-muted-foreground">Unread</Label>
-									</div>
-									<Button
-										variant="ghost"
-										size="icon"
-										class="size-8"
-										aria-label="Refresh feeds"
-										disabled={refreshing}
-										onclick={refreshAll}
-									>
-										<RefreshCw class={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
-									</Button>
-									<Button
-										variant="ghost"
-										size="icon"
-										class="size-8"
-										aria-label="Mark all read"
-										title="Mark all read"
-										onclick={markScopeRead}
-									>
-										<CheckCheck class="size-4" />
-									</Button>
-								</div>
+					<section class="min-w-0 flex-1 space-y-4">
+						<div class="flex items-center justify-between gap-2">
+							<div class="flex min-w-0 items-center gap-2">
+								<Button
+									variant="ghost"
+									size="icon"
+									class="size-8 md:hidden"
+									aria-label="Feeds and folders"
+									onclick={() => (sidebarOpen = true)}
+								>
+									<PanelLeft class="size-4" />
+								</Button>
+								<h2 class="truncate font-medium">{scopeTitle}</h2>
 							</div>
-
-							{#if failedFeeds.length}
-								<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-									Couldn't refresh {failedFeeds.length === 1
-										? (reader.subs.find((s) => s.url === failedFeeds[0])?.title ?? 'one feed')
-										: `${failedFeeds.length} feeds`} just now.
-								</p>
-							{/if}
-
-							{#if refreshing && !scopedItems.length}
-								<div class="space-y-2.5">
-									{#each Array(5) as _, i (i)}
-										<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
-									{/each}
+							<div class="flex shrink-0 items-center gap-2">
+								<div class="mr-1 flex items-center gap-1.5">
+									<Switch id="unread-only" bind:checked={unreadOnly} />
+									<Label for="unread-only" class="text-xs text-muted-foreground">Unread</Label>
 								</div>
-							{:else if dayGroups.length}
-								{#each dayGroups as group (group.label)}
-									<div class="space-y-2">
-										<p
-											class="sticky top-0 z-10 bg-background/95 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
-										>
-											{group.label}
-										</p>
-										<ul class="space-y-2">
-											{#each group.items as item (item.feedId + item.guid)}
-												<li>
-													<button
-														type="button"
-														class="flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-														onclick={() => openItem(item)}
-													>
-														<div class="min-w-0 flex-1">
-															<div class="flex items-center gap-2 text-xs text-muted-foreground">
-																{#if !item.read}
-																	<span class="size-1.5 shrink-0 rounded-full bg-primary"></span>
-																{/if}
-																<span class="truncate">{item.feedTitle}</span>
-																{#if item.publishedAt}
-																	<span class="shrink-0">· {timeAgo(item.publishedAt)}</span>
-																{/if}
-															</div>
-															<h3
-																class={`mt-1 line-clamp-2 text-sm ${item.read ? 'font-normal text-muted-foreground' : 'font-medium'}`}
-															>
-																{item.title}
-															</h3>
-															{#if item.summary}
-																<p
-																	class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground"
-																>
-																	{#if prefs.current.bionic}
-																		<!-- eslint-disable-next-line svelte/no-at-html-tags — bionicText escapes everything -->
-																		{@html bionicText(stripHtml(item.summary))}
-																	{:else}
-																		{stripHtml(item.summary)}
-																	{/if}
-																</p>
+								<Button
+									variant="ghost"
+									size="icon"
+									class="size-8"
+									aria-label="Refresh feeds"
+									disabled={refreshing}
+									onclick={refreshAll}
+								>
+									<RefreshCw class={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+								</Button>
+								<Button
+									variant="ghost"
+									size="icon"
+									class="size-8"
+									aria-label="Mark all read"
+									title="Mark all read"
+									onclick={markScopeRead}
+								>
+									<CheckCheck class="size-4" />
+								</Button>
+							</div>
+						</div>
+
+						{#if failedFeeds.length}
+							<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+								Couldn't refresh {failedFeeds.length === 1
+									? (reader.subs.find((s) => s.url === failedFeeds[0])?.title ?? 'one feed')
+									: `${failedFeeds.length} feeds`} just now.
+							</p>
+						{/if}
+
+						{#if refreshing && !scopedItems.length}
+							<div class="space-y-2.5">
+								{#each Array(5) as _, i (i)}
+									<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
+								{/each}
+							</div>
+						{:else if dayGroups.length}
+							{#each dayGroups as group (group.label)}
+								<div class="space-y-2">
+									<p
+										class="sticky top-0 z-10 bg-background/95 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
+									>
+										{group.label}
+									</p>
+									<ul class="space-y-2">
+										{#each group.items as item (item.feedId + item.guid)}
+											<li>
+												<button
+													type="button"
+													class="flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+													onclick={() => openItem(item)}
+												>
+													<div class="min-w-0 flex-1">
+														<div class="flex items-center gap-2 text-xs text-muted-foreground">
+															{#if !item.read}
+																<span class="size-1.5 shrink-0 rounded-full bg-primary"></span>
+															{/if}
+															<span class="truncate">{item.feedTitle}</span>
+															{#if item.publishedAt}
+																<span class="shrink-0">· {timeAgo(item.publishedAt)}</span>
 															{/if}
 														</div>
-														{#if item.imageUrl}
-															<!-- NNW-style right-aligned preview thumbnail -->
-															<img
-																src={item.imageUrl}
-																alt=""
-																class="h-16 w-16 shrink-0 rounded-lg object-cover"
-																loading="lazy"
-																onerror={hideBrokenImg}
-															/>
+														<h3
+															class={`mt-1 line-clamp-2 text-sm ${item.read ? 'font-normal text-muted-foreground' : 'font-medium'}`}
+														>
+															{item.title}
+														</h3>
+														{#if item.summary}
+															<p
+																class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground"
+															>
+																{#if prefs.current.bionic}
+																	<!-- eslint-disable-next-line svelte/no-at-html-tags — bionicText escapes everything -->
+																	{@html bionicText(stripHtml(item.summary))}
+																{:else}
+																	{stripHtml(item.summary)}
+																{/if}
+															</p>
 														{/if}
-													</button>
-												</li>
-											{/each}
-										</ul>
-									</div>
-								{/each}
-							{:else}
-								<p
-									class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
-								>
-									{unreadOnly ? "You're all caught up." : 'Nothing here yet — hit refresh.'}
-								</p>
-							{/if}
-						</section>
-					</div>
-				{:else}
-					<!-- Empty state: recommended feeds from your interests. -->
-					<div class="mx-auto max-w-2xl space-y-4 rounded-xl border border-dashed p-6">
-						<div class="text-center">
-							<Sparkles class="mx-auto size-6 text-muted-foreground" />
-							<p class="mt-2 font-medium">Build your reader</p>
-							<p class="mt-1 text-sm text-muted-foreground">
-								Based on your goals and hobbies, you might like these. Subscriptions live on this
-								device — nothing is stored on the server.
-							</p>
-						</div>
-						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-							{#each recommendations as r (r.id)}
-								<button
-									type="button"
-									class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-									onclick={() => subscribe(r.url)}
-								>
-									<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-										<Rss class="size-4" />
-									</span>
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{r.title}</span>
-										{#if r.blurb}<span class="block truncate text-xs text-muted-foreground"
-												>{r.blurb}</span
-											>{/if}
-									</span>
-									<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-								</button>
+													</div>
+													{#if item.imageUrl}
+														<!-- NNW-style right-aligned preview thumbnail -->
+														<img
+															src={item.imageUrl}
+															alt=""
+															class="h-16 w-16 shrink-0 rounded-lg object-cover"
+															loading="lazy"
+															onerror={hideBrokenImg}
+														/>
+													{/if}
+												</button>
+											</li>
+										{/each}
+									</ul>
+								</div>
 							{/each}
-						</div>
-						<Button variant="outline" size="sm" class="gap-1.5" onclick={() => (addOpen = true)}>
-							<Plus class="size-3.5" /> Add a feed by URL
-						</Button>
+						{:else}
+							<p
+								class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
+							>
+								{unreadOnly ? "You're all caught up." : 'Nothing here yet — hit refresh.'}
+							</p>
+						{/if}
+					</section>
+				</div>
+			{:else}
+				<!-- Empty state: recommended feeds from your interests. -->
+				<div class="mx-auto max-w-2xl space-y-4 rounded-xl border border-dashed p-6">
+					<div class="text-center">
+						<Sparkles class="mx-auto size-6 text-muted-foreground" />
+						<p class="mt-2 font-medium">Build your reader</p>
+						<p class="mt-1 text-sm text-muted-foreground">
+							Based on your goals and hobbies, you might like these. Subscriptions live on this
+							device — nothing is stored on the server.
+						</p>
 					</div>
-				{/if}
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+						{#each recommendations as r (r.id)}
+							<button
+								type="button"
+								class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+								onclick={() => subscribe(r.url)}
+							>
+								<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+									<Rss class="size-4" />
+								</span>
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium">{r.title}</span>
+									{#if r.blurb}<span class="block truncate text-xs text-muted-foreground"
+											>{r.blurb}</span
+										>{/if}
+								</span>
+								<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+							</button>
+						{/each}
+					</div>
+					<Button variant="outline" size="sm" class="gap-1.5" onclick={() => (addOpen = true)}>
+						<Plus class="size-3.5" /> Add a feed by URL
+					</Button>
+				</div>
+			{/if}
 		</div>
 	{/if}
 </main>

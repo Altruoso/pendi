@@ -56,7 +56,8 @@ export function healthInsights(
     let body: string;
     if (debt.hours < 0.5) {
       title = "Sleep · caught up";
-      body = "You're all caught up on sleep — lovely. Tonight just keeps it going.";
+      body =
+        "You're all caught up on sleep — lovely. Tonight just keeps it going.";
     } else {
       title = `Sleep debt · ${fmtH(debt.hours)}`;
       body =
@@ -66,7 +67,13 @@ export function healthInsights(
             ? `You're about ${fmtH(debt.hours)} short lately — tonight's wind-down matters extra.`
             : `Carrying about ${fmtH(debt.hours)} — an earlier night would pay some back.`;
     }
-    out.push({ id: "sleep-debt", kind: "sleep-debt", icon: "moon", title, body });
+    out.push({
+      id: "sleep-debt",
+      kind: "sleep-debt",
+      icon: "moon",
+      title,
+      body,
+    });
   }
 
   // 1b · Rhythm nudge — the observed pattern is stable but far from the
@@ -74,8 +81,7 @@ export function healthInsights(
   // pattern; the schedule skeleton needs the user's one tap.
   if (snapshot.pattern?.stable) {
     const drift =
-      ((((snapshot.pattern.onsetMin - parseClock(profile.sleep) + 720) %
-        1440) +
+      ((((snapshot.pattern.onsetMin - parseClock(profile.sleep) + 720) % 1440) +
         1440) %
         1440) -
       720;
@@ -137,7 +143,8 @@ export function healthInsights(
     )
     .sort((a, b) => b.end - a.end)[0];
   if (recent) {
-    const name = recent.activityType === "other" ? "workout" : recent.activityType;
+    const name =
+      recent.activityType === "other" ? "workout" : recent.activityType;
     out.push({
       id: `workout-${recent.end}`,
       kind: "workout-boost",
@@ -170,7 +177,7 @@ export function healthInsights(
   // already happened today (the device would know).
   if (
     (debt?.index ?? 0) >= 0.5 &&
-    !(snapshot.naps?.length) &&
+    !snapshot.naps?.length &&
     nowU >= wake + 240 &&
     nowU <= wake + 480 &&
     sleep - nowU >= 360

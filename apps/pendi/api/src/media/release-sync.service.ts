@@ -1,7 +1,14 @@
-import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+} from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { MediaRelease, TrackedMedia } from '@pendi/types';
-import { MediaReleaseRepository, TrackedMediaRepository } from './media.repository';
+import {
+  MediaReleaseRepository,
+  TrackedMediaRepository,
+} from './media.repository';
 import { AnilistProvider } from './providers/anilist.provider';
 import { TmdbProvider } from './providers/tmdb.provider';
 import { IgdbProvider } from './providers/igdb.provider';
@@ -56,7 +63,9 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
       const releases = await this.fetchFor(items);
       if (releases.length) await this.releases.upsertMany(releases);
     } catch (err) {
-      this.logger.warn(`Targeted release sync failed: ${(err as Error).message}`);
+      this.logger.warn(
+        `Targeted release sync failed: ${(err as Error).message}`,
+      );
     }
   }
 

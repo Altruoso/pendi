@@ -125,14 +125,18 @@
 					{#if rich?.genres?.length}
 						<div class="flex flex-wrap gap-1.5">
 							{#each rich.genres.slice(0, 6) as g (g)}
-								<span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">{g}</span>
+								<span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground"
+									>{g}</span
+								>
 							{/each}
 						</div>
 					{/if}
 					{#if loading}
 						<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
 					{:else if rich?.description}
-						<p class="line-clamp-6 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
+						<p
+							class="line-clamp-6 text-sm leading-relaxed whitespace-pre-line text-muted-foreground"
+						>
 							{rich.description}
 						</p>
 					{:else}
@@ -236,7 +240,13 @@
 
 			<div class="flex items-center justify-between">
 				{#if rich?.url ?? t.url}
-					<Button variant="outline" size="sm" class="gap-1.5" href={rich?.url ?? t.url} target="_blank">
+					<Button
+						variant="outline"
+						size="sm"
+						class="gap-1.5"
+						href={rich?.url ?? t.url}
+						target="_blank"
+					>
 						<ExternalLink class="size-3.5" /> Open on {t.provider}
 					</Button>
 				{:else}

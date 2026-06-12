@@ -1,49 +1,49 @@
 {
-	"name": "@pendi/data",
-	"version": "0.0.1",
-	"description": "Pendi's SurrealDB data layer \u2014 framework-agnostic repositories shared by the hosted API (remote SurrealDB) and the native app (embedded @surrealdb/wasm). See docs/ARCHITECTURE.md.",
-	"main": "./dist/index.js",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.ts",
-	"exports": {
-		".": {
-			"types": {
-				"import": "./dist/index.d.mts",
-				"require": "./dist/index.d.ts"
-			},
-			"import": "./dist/index.mjs",
-			"require": "./dist/index.js",
-			"default": "./dist/index.mjs"
-		}
-	},
-	"files": [
-		"dist",
-		"src"
-	],
-	"sideEffects": false,
-	"scripts": {
-		"build": "tsup",
-		"dev": "tsup --watch",
-		"check": "tsc --noEmit",
-		"format": "prettier --write .",
-		"format:check": "prettier --check .",
-		"lint": "prettier --check . && eslint ."
-	},
-	"dependencies": {
-		"@pendi/types": "workspace:*",
-		"zod": "catalog:"
-	},
-	"peerDependencies": {
-		"surrealdb": ">=2.0.0"
-	},
-	"devDependencies": {
-		"@eslint/js": "catalog:",
-		"eslint": "catalog:",
-		"eslint-config-prettier": "catalog:",
-		"prettier": "catalog:",
-		"surrealdb": "^2.0.3",
-		"tsup": "^8.5.1",
-		"typescript": "^6.0.2",
-		"typescript-eslint": "catalog:"
-	}
+  "name": "@pendi/data",
+  "version": "0.0.1",
+  "description": "Pendi's SurrealDB data layer — framework-agnostic repositories shared by the hosted API (remote SurrealDB) and the native app (embedded @surrealdb/wasm). See docs/ARCHITECTURE.md.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "check": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "prettier --check . && eslint ."
+  },
+  "dependencies": {
+    "@pendi/types": "workspace:*",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "surrealdb": ">=2.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "eslint": "catalog:",
+    "eslint-config-prettier": "catalog:",
+    "prettier": "catalog:",
+    "surrealdb": "^2.0.3",
+    "tsup": "^8.5.1",
+    "typescript": "^6.0.2",
+    "typescript-eslint": "catalog:"
+  }
 }

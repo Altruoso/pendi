@@ -1,5 +1,5 @@
-import { Pursuit } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+import { Pursuit } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
@@ -9,11 +9,11 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
  * `@pendi/engine`'s `applyProgressLog`, shared by the API and local mode.
  */
 export class PursuitRepository extends BaseRepository {
-  protected tableName = 'pursuit';
+  protected tableName = "pursuit";
 
   async createFor(
     userId: string,
-    pursuit: Omit<Pursuit, 'id'>,
+    pursuit: Omit<Pursuit, "id">,
   ): Promise<Pursuit> {
     const created = await this.create({ ...pursuit, user: userId });
     return Pursuit.parse(created);
@@ -31,7 +31,7 @@ export class PursuitRepository extends BaseRepository {
   async patch(
     userId: string,
     id: string,
-    data: Partial<Omit<Pursuit, 'id'>>,
+    data: Partial<Omit<Pursuit, "id">>,
   ): Promise<Pursuit | null> {
     await this.db.query(
       `UPDATE pursuit MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,

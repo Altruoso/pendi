@@ -151,11 +151,8 @@
 			(w) => Math.min(clockMin(w.endLocal), hi) - Math.max(clockMin(w.startLocal), lo) >= 15
 		);
 		if (!inRegion.length) return null;
-		return inRegion.sort(
-			(a, b) => WX_SEVERITY.indexOf(a.kind) - WX_SEVERITY.indexOf(b.kind)
-		)[0];
+		return inRegion.sort((a, b) => WX_SEVERITY.indexOf(a.kind) - WX_SEVERITY.indexOf(b.kind))[0];
 	};
-
 
 	const startMinute = (iso: string): number => {
 		const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -245,16 +242,14 @@
 	// profile wake) extends the collapsed window instead of hiding behind
 	// "Show late/early hours".
 	const collapsedLo = $derived.by(() => {
-		const base =
-			wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30);
+		const base = wakeMin != null ? Math.min(wakeMin, firstBlock) : Math.max(0, firstBlock - 30);
 		const early = [recBedMin, recWakeMin].filter(
 			(m): m is number => m != null && wakeMin != null && m < wakeMin && wakeMin - m <= 180
 		);
 		return early.length ? Math.min(base, ...early) : base;
 	});
 	const collapsedHi = $derived.by(() => {
-		const base =
-			sleepMin != null ? Math.max(sleepMin, lastBlock) : Math.min(1440, lastBlock + 30);
+		const base = sleepMin != null ? Math.max(sleepMin, lastBlock) : Math.min(1440, lastBlock + 30);
 		const late = [recBedMin, recWakeMin].filter(
 			(m): m is number => m != null && wakeMin != null && m >= wakeMin
 		);
@@ -601,7 +596,12 @@
 			{#each wxSegs as w (w.kind + w.startLocal)}
 				<div
 					class="pointer-events-none absolute inset-x-0"
-					style="top:{y(w.s)}px; height:{Math.max(12, (w.e - w.s) * PX_PER_MIN)}px; background: oklch(0.62 0.08 {WX_HUE[w.kind]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
+					style="top:{y(w.s)}px; height:{Math.max(
+						12,
+						(w.e - w.s) * PX_PER_MIN
+					)}px; background: oklch(0.62 0.08 {WX_HUE[
+						w.kind
+					]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
 					title="{w.label} {w.startLocal}–{w.endLocal}"
 				></div>
 			{/each}
@@ -626,7 +626,10 @@
 			{#each melSegs as seg (seg.s)}
 				<div
 					class="pointer-events-none absolute inset-x-0"
-					style="top:{y(seg.s)}px; height:{Math.max(12, (seg.e - seg.s) * PX_PER_MIN)}px; background: oklch(0.64 0.08 300 / 0.05); border-left: 2px solid color-mix(in oklch, var(--kind-rest) 45%, transparent)"
+					style="top:{y(seg.s)}px; height:{Math.max(
+						12,
+						(seg.e - seg.s) * PX_PER_MIN
+					)}px; background: oklch(0.64 0.08 300 / 0.05); border-left: 2px solid color-mix(in oklch, var(--kind-rest) 45%, transparent)"
 					title="Melatonin window {melatonin?.start}–{melatonin?.end}"
 				>
 					<svg
@@ -644,7 +647,10 @@
 			{#each groggySegs as seg (seg.key)}
 				<div
 					class="pointer-events-none absolute inset-x-0"
-					style="top:{y(seg.s)}px; height:{Math.max(12, (seg.e - seg.s) * PX_PER_MIN)}px; background: oklch(0.75 0.09 75 / 0.06); border-left: 2px solid oklch(0.72 0.12 75 / 0.45)"
+					style="top:{y(seg.s)}px; height:{Math.max(
+						12,
+						(seg.e - seg.s) * PX_PER_MIN
+					)}px; background: oklch(0.75 0.09 75 / 0.06); border-left: 2px solid oklch(0.72 0.12 75 / 0.45)"
 					title="Easing awake {hhmm(seg.s)}–{hhmm(seg.e)}"
 				>
 					<svg
@@ -675,101 +681,99 @@
 					class:cursor-copy={!!onAdd}
 					onclick={addAt}
 				>
-				{#each blocks as block, i (block.id)}
-					{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
-					{@const sp = span(block)}
-					{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
-					{@const missed = block.outcome === 'fail'}
-					{@const fact = block.uid.startsWith('workout-')}
-					<article
-						class={cn(
-							'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
-							ENERGY_BORDER[block.energy],
-							missed && 'opacity-55',
-							block.id === currentId && 'ring-primary ring-2 ring-inset',
-							drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
-							interactive &&
-								!fact &&
-								'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
-						)}
-						style="top:{y(sp.s)}px; height:{Math.max(
-							(sp.e - sp.s) * PX_PER_MIN - 4,
-							32
-						)}px; left:calc({(lane.col * 100) / lane.cols}% + 1px); width:calc({100 /
-							lane.cols}% - 2px)"
-						onpointerdown={(e) => {
-							if (!fact) startDrag(e, block, 'move');
-						}}
-					>
-						<div class="flex items-center gap-2">
-							<span
-								class={cn(
-									'flex size-6 shrink-0 items-center justify-center rounded-md',
-									KIND_CLASS[block.kind]
-								)}
-							>
-								<Icon class="size-3.5" />
-							</span>
-							<span class="text-muted-foreground text-[11px] tabular-nums"
-								>{hhmm(sp.s)}–{hhmm(sp.e)}</span
-							>
-							<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
-								{block.title}
-							</h3>
-							<span class="ml-auto flex shrink-0 items-center gap-1">
-								{#if block.outcome}
-									<span
-										class={cn(
-											'rounded-full px-2 py-0.5 text-[11px] font-medium',
-											missed
-												? 'bg-muted text-muted-foreground'
-												: 'bg-primary/10 text-primary'
-										)}
-									>
-										{missed ? 'skipped' : 'done'}
-									</span>
-								{/if}
-								{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
-									<span
-										class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] capitalize"
-									>
-										{block.interest}
-									</span>
-								{/if}
-								{#if onRemove && !fact}
-									<button
-										type="button"
-										class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:opacity-100 flex size-5 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
-										aria-label="Remove {block.title} from this day"
-										title="Remove from this day"
-										onpointerdown={(e) => e.stopPropagation()}
-										onclick={(e) => {
-											e.stopPropagation();
-											onRemove?.(block);
-										}}
-									>
-										<X class="size-3.5" />
-									</button>
-								{/if}
-							</span>
-						</div>
-						{#if lane.cols < 2}
-							<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
-								{block.recommendation}
-							</p>
-						{/if}
-						{#if interactive && onResize && !fact}
-							<!-- svelte-ignore a11y_no_static_element_interactions -->
-							<div
-								class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
-								onpointerdown={(e) => {
-									e.stopPropagation();
-									startDrag(e, block, 'resize');
-								}}
-							></div>
-						{/if}
-					</article>
-				{/each}
+					{#each blocks as block, i (block.id)}
+						{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
+						{@const sp = span(block)}
+						{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
+						{@const missed = block.outcome === 'fail'}
+						{@const fact = block.uid.startsWith('workout-')}
+						<article
+							class={cn(
+								'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+								ENERGY_BORDER[block.energy],
+								missed && 'opacity-55',
+								block.id === currentId && 'ring-primary ring-2 ring-inset',
+								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
+								interactive &&
+									!fact &&
+									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
+							)}
+							style="top:{y(sp.s)}px; height:{Math.max(
+								(sp.e - sp.s) * PX_PER_MIN - 4,
+								32
+							)}px; left:calc({(lane.col * 100) / lane.cols}% + 1px); width:calc({100 /
+								lane.cols}% - 2px)"
+							onpointerdown={(e) => {
+								if (!fact) startDrag(e, block, 'move');
+							}}
+						>
+							<div class="flex items-center gap-2">
+								<span
+									class={cn(
+										'flex size-6 shrink-0 items-center justify-center rounded-md',
+										KIND_CLASS[block.kind]
+									)}
+								>
+									<Icon class="size-3.5" />
+								</span>
+								<span class="text-muted-foreground text-[11px] tabular-nums"
+									>{hhmm(sp.s)}–{hhmm(sp.e)}</span
+								>
+								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
+									{block.title}
+								</h3>
+								<span class="ml-auto flex shrink-0 items-center gap-1">
+									{#if block.outcome}
+										<span
+											class={cn(
+												'rounded-full px-2 py-0.5 text-[11px] font-medium',
+												missed ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'
+											)}
+										>
+											{missed ? 'skipped' : 'done'}
+										</span>
+									{/if}
+									{#if block.interest && block.interest.toLowerCase() !== block.title.toLowerCase()}
+										<span
+											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] capitalize"
+										>
+											{block.interest}
+										</span>
+									{/if}
+									{#if onRemove && !fact}
+										<button
+											type="button"
+											class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:opacity-100 flex size-5 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+											aria-label="Remove {block.title} from this day"
+											title="Remove from this day"
+											onpointerdown={(e) => e.stopPropagation()}
+											onclick={(e) => {
+												e.stopPropagation();
+												onRemove?.(block);
+											}}
+										>
+											<X class="size-3.5" />
+										</button>
+									{/if}
+								</span>
+							</div>
+							{#if lane.cols < 2}
+								<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
+									{block.recommendation}
+								</p>
+							{/if}
+							{#if interactive && onResize && !fact}
+								<!-- svelte-ignore a11y_no_static_element_interactions -->
+								<div
+									class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+									onpointerdown={(e) => {
+										e.stopPropagation();
+										startDrag(e, block, 'resize');
+									}}
+								></div>
+							{/if}
+						</article>
+					{/each}
 				</div>
 
 				{#if onAdd}

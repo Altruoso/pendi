@@ -404,8 +404,10 @@ export class PlansService {
           changed = true;
         }
       } else if (uid === 'breakfast' || uid === 'lunch' || uid === 'dinner') {
-        const key =
-          `skip${uid[0].toUpperCase()}${uid.slice(1)}` as 'skipBreakfast' | 'skipLunch' | 'skipDinner';
+        const key = `skip${uid[0].toUpperCase()}${uid.slice(1)}` as
+          | 'skipBreakfast'
+          | 'skipLunch'
+          | 'skipDinner';
         if (essentials[key] !== true) {
           essentials[key] = true;
           changed = true;

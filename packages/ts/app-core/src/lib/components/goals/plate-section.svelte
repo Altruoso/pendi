@@ -96,9 +96,11 @@
 
 	const dueLabel = (iso: string): string => {
 		const d = new Date(iso);
-		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' }) +
+		return (
+			d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' }) +
 			' ' +
-			d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false });
+			d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false })
+		);
 	};
 </script>
 
@@ -152,7 +154,10 @@
 			void add();
 		}}
 	>
-		<Input bind:value={newTitle} placeholder="Something on your plate — clean the desk, call mom…" />
+		<Input
+			bind:value={newTitle}
+			placeholder="Something on your plate — clean the desk, call mom…"
+		/>
 		<Button type="submit" disabled={adding || !newTitle.trim()}>
 			<Plus class="size-4" />
 		</Button>

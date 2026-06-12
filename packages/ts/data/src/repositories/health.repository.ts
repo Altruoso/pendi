@@ -1,5 +1,5 @@
-import { HealthSnapshot } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+import { HealthSnapshot } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 /**
  * The latest compact device-health snapshot per user (`health_snapshot:⟨userId⟩`)
@@ -8,7 +8,7 @@ import { BaseRepository } from '../base.repository';
  * newest; deleting it is the "stop syncing" privacy action.
  */
 export class HealthSnapshotRepository extends BaseRepository {
-  protected tableName = 'health_snapshot';
+  protected tableName = "health_snapshot";
 
   async get(userId: string): Promise<HealthSnapshot | null> {
     const [rows] = await this.db.query<[unknown[]]>(

@@ -21,7 +21,13 @@
 	import EventDetails from '$lib/components/event-details.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
-	import { moveBlock, resizeBlock, removeThisDay, fieldsOf, ENGINE_SUGGESTED } from '$lib/events.js';
+	import {
+		moveBlock,
+		resizeBlock,
+		removeThisDay,
+		fieldsOf,
+		ENGINE_SUGGESTED
+	} from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
 	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
@@ -363,9 +369,7 @@
 	// not a promise.
 	const recBedtime = $derived.by(() => {
 		if (isToday) {
-			return guidance && guidance.state !== 'past-sunrise'
-				? fmtHM(guidance.bedtimeMin)
-				: undefined;
+			return guidance && guidance.state !== 'past-sunrise' ? fmtHM(guidance.bedtimeMin) : undefined;
 		}
 		return projection ? fmtHM(projection.bedtimeMin) : undefined;
 	});
@@ -489,7 +493,10 @@
 			<!-- Day balance: where the 24h go — sleep / commitments / yours. -->
 			{#if view === 'ready' && plan?.balance}
 				{@const bal = plan.balance}
-				{@const total = Math.max(1, bal.sleepMin + bal.obligatedMin + bal.personalMin + bal.freeMin)}
+				{@const total = Math.max(
+					1,
+					bal.sleepMin + bal.obligatedMin + bal.personalMin + bal.freeMin
+				)}
 				{@const hrs = (m: number) => `${Math.round(m / 30) / 2}h`}
 				<div class="space-y-1.5">
 					<div class="flex h-1.5 overflow-hidden rounded-full" role="img" aria-label="Day balance">

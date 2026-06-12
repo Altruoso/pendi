@@ -3,14 +3,7 @@
 // the app.html boot script reads to theme the first paint.
 
 export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast';
-export type Accent =
-	| 'clementine'
-	| 'sage'
-	| 'terracotta'
-	| 'sky'
-	| 'lavender'
-	| 'honey'
-	| 'slate';
+export type Accent = 'clementine' | 'sage' | 'terracotta' | 'sky' | 'lavender' | 'honey' | 'slate';
 export type AppFont = 'default' | 'atkinson' | 'opendyslexic';
 
 export interface Prefs {

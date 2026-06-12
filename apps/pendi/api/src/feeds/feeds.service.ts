@@ -48,10 +48,35 @@ type RawItem = {
  */
 const SANITIZE: sanitizeHtml.IOptions = {
   allowedTags: [
-    'p', 'br', 'b', 'i', 'em', 'strong', 'a', 'ul', 'ol', 'li',
-    'blockquote', 'code', 'pre', 'h2', 'h3', 'h4', 'img', 'figure',
-    'figcaption', 'video', 'audio', 'source', 'iframe', 'table', 'thead',
-    'tbody', 'tr', 'td', 'th',
+    'p',
+    'br',
+    'b',
+    'i',
+    'em',
+    'strong',
+    'a',
+    'ul',
+    'ol',
+    'li',
+    'blockquote',
+    'code',
+    'pre',
+    'h2',
+    'h3',
+    'h4',
+    'img',
+    'figure',
+    'figcaption',
+    'video',
+    'audio',
+    'source',
+    'iframe',
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'td',
+    'th',
   ],
   allowedAttributes: {
     a: ['href'],
@@ -59,7 +84,15 @@ const SANITIZE: sanitizeHtml.IOptions = {
     video: ['src', 'poster', 'controls', 'preload', 'width', 'height'],
     audio: ['src', 'controls', 'preload'],
     source: ['src', 'type'],
-    iframe: ['src', 'width', 'height', 'allowfullscreen', 'frameborder', 'allow', 'title'],
+    iframe: [
+      'src',
+      'width',
+      'height',
+      'allowfullscreen',
+      'frameborder',
+      'allow',
+      'title',
+    ],
   },
   allowedSchemes: ['http', 'https'],
   allowedIframeHostnames: [
@@ -71,8 +104,14 @@ const SANITIZE: sanitizeHtml.IOptions = {
   ],
   transformTags: {
     // Players arrive without controls more often than you'd hope.
-    video: (tag, attribs) => ({ tagName: tag, attribs: { ...attribs, controls: 'controls' } }),
-    audio: (tag, attribs) => ({ tagName: tag, attribs: { ...attribs, controls: 'controls' } }),
+    video: (tag, attribs) => ({
+      tagName: tag,
+      attribs: { ...attribs, controls: 'controls' },
+    }),
+    audio: (tag, attribs) => ({
+      tagName: tag,
+      attribs: { ...attribs, controls: 'controls' },
+    }),
   },
 };
 
@@ -238,7 +277,7 @@ export class FeedsService {
 
     let parsed: Parser.Output<RawItem>;
     try {
-      parsed = (await this.parser.parseURL(url)) as Parser.Output<RawItem>;
+      parsed = await this.parser.parseURL(url);
     } catch (err) {
       throw new BadRequestException(
         `That doesn't look like a working RSS/Atom feed (${(err as Error).message}).`,

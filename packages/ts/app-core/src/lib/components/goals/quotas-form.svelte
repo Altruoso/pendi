@@ -33,23 +33,26 @@
 		{ v: 'SU', l: 'Sunday' }
 	];
 
-	const form = superForm(defaults(profile.quotas ?? { weekAnchor: 'MO' as const }, zod4(ProfileQuotas)), {
-		SPA: true,
-		dataType: 'json',
-		validators: zod4Client(ProfileQuotas),
-		resetForm: false,
-		async onUpdate({ form: f }) {
-			if (!f.valid) return;
-			try {
-				const updated = await api.saveQuotas(f.data);
-				open = false;
-				onSaved(updated);
-				toast.success('Saved — your cycles know their shape now.');
-			} catch {
-				toast.error("Couldn't save your quotas.");
+	const form = superForm(
+		defaults(profile.quotas ?? { weekAnchor: 'MO' as const }, zod4(ProfileQuotas)),
+		{
+			SPA: true,
+			dataType: 'json',
+			validators: zod4Client(ProfileQuotas),
+			resetForm: false,
+			async onUpdate({ form: f }) {
+				if (!f.valid) return;
+				try {
+					const updated = await api.saveQuotas(f.data);
+					open = false;
+					onSaved(updated);
+					toast.success('Saved — your cycles know their shape now.');
+				} catch {
+					toast.error("Couldn't save your quotas.");
+				}
 			}
 		}
-	});
+	);
 	const { form: formData, enhance, submitting, reset } = form;
 
 	$effect(() => {
@@ -88,7 +91,9 @@
 							step="0.5"
 							min="6"
 							max="12"
-							bind:value={() => hoursOf($formData.sleepMin), (v) => ($formData.sleepMin = minOf(String(v)))}
+							bind:value={
+								() => hoursOf($formData.sleepMin), (v) => ($formData.sleepMin = minOf(String(v)))
+							}
 							placeholder={`${sleepDefaultH} — typical for your age`}
 						/>
 					{/snippet}
@@ -106,7 +111,10 @@
 							step="0.5"
 							min="1"
 							max="8"
-							bind:value={() => hoursOf($formData.youTimeMin), (v) => ($formData.youTimeMin = minOf(String(v)))}
+							bind:value={
+								() => hoursOf($formData.youTimeMin),
+								(v) => ($formData.youTimeMin = minOf(String(v)))
+							}
 							placeholder={`${youTimeDefaultH} — most people thrive on 2–5h`}
 						/>
 					{/snippet}
@@ -129,8 +137,10 @@
 							step="0.5"
 							min="0"
 							max="16"
-							bind:value={() => hoursOf($formData.obligatedMaxMin),
-							(v) => ($formData.obligatedMaxMin = minOf(String(v)))}
+							bind:value={
+								() => hoursOf($formData.obligatedMaxMin),
+								(v) => ($formData.obligatedMaxMin = minOf(String(v)))
+							}
 							placeholder="e.g. 9 — a note when a day runs over, never a veto"
 						/>
 					{/snippet}
@@ -154,11 +164,15 @@
 						</Select.Root>
 					{/snippet}
 				</Form.Control>
-				<Form.Description>A fresh-start landmark — quotas reset, pursuits get a check-in.</Form.Description>
+				<Form.Description
+					>A fresh-start landmark — quotas reset, pursuits get a check-in.</Form.Description
+				>
 			</Form.Field>
 
 			<div class="flex justify-end gap-2">
-				<Form.Button variant="ghost" type="button" onclick={() => (open = false)}>Cancel</Form.Button>
+				<Form.Button variant="ghost" type="button" onclick={() => (open = false)}
+					>Cancel</Form.Button
+				>
 				<Form.Button disabled={$submitting}>{$submitting ? 'Saving…' : 'Save'}</Form.Button>
 			</div>
 		</form>

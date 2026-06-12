@@ -1,13 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type {
-		MediaKind,
-		MediaRelease,
-		MediaSearchResult,
-		OnboardingProfile,
-		TrackedMedia
-	} from '@pendi/types';
+	import type { MediaKind, MediaRelease, MediaSearchResult, TrackedMedia } from '@pendi/types';
 	import * as Select from '@pendi/ui/select';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
@@ -183,7 +177,8 @@
 			let aired: number;
 			if (future.length) aired = Math.min(...future) - 1;
 			else if (past.length) aired = Math.max(...past);
-			else if (epCount) aired = epCount; // no schedule info → assume it's all out
+			else if (epCount)
+				aired = epCount; // no schedule info → assume it's all out
 			else aired = 0; // ongoing, unknown count, nothing synced yet
 			if (epCount) aired = Math.min(aired, epCount);
 			const watched = new Set(t.watchedEpisodes);
@@ -340,8 +335,8 @@
 			     amenities, so the planner can route days through them. -->
 			<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
 				<span class="min-w-0 flex-1 text-xs text-muted-foreground">
-					<span class="font-medium text-foreground">{amenitySuggestion.title}</span> looks open-ended —
-					add it as an amenity so Pendi can plan sessions around it (no finish line, no pressure)?
+					<span class="font-medium text-foreground">{amenitySuggestion.title}</span> looks open-ended
+					— add it as an amenity so Pendi can plan sessions around it (no finish line, no pressure)?
 				</span>
 				<button
 					type="button"
@@ -395,7 +390,9 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+									<span
+										class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+									>
 										<CalendarClock class="size-4" />
 									</span>
 								{/if}
@@ -403,7 +400,9 @@
 									<span class="block truncate text-sm font-medium">{rel.title}</span>
 									<span class="block text-xs text-muted-foreground">{rel.label}</span>
 								</span>
-								<span class="shrink-0 text-xs font-medium text-primary">{releaseDay(rel.releaseAt)}</span>
+								<span class="shrink-0 text-xs font-medium text-primary"
+									>{releaseDay(rel.releaseAt)}</span
+								>
 							</button>
 						</li>
 					{/each}
@@ -433,14 +432,17 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+									<span
+										class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+									>
 										<CalendarClock class="size-4" />
 									</span>
 								{/if}
 								<span class="min-w-0 flex-1">
 									<span class="block truncate text-sm font-medium">{t.title}</span>
 									<span class="block text-xs text-muted-foreground capitalize">
-										{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes.length}/{eps}{/if}{#if pursuitMediaIds.has(t.id)}&nbsp;·
+										{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes
+												.length}/{eps}{/if}{#if pursuitMediaIds.has(t.id)}&nbsp;·
 											<span class="text-primary">pursuit</span>{/if}
 									</span>
 								</span>
@@ -482,14 +484,17 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+									<span
+										class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+									>
 										<CalendarClock class="size-4" />
 									</span>
 								{/if}
 								<span class="min-w-0 flex-1">
 									<span class="block truncate text-sm font-medium">{item.t.title}</span>
 									<span class="block text-xs text-muted-foreground">
-										{item.unwatched.length} to catch up · next {unit} {item.unwatched[0]}
+										{item.unwatched.length} to catch up · next {unit}
+										{item.unwatched[0]}
 									</span>
 								</span>
 							</button>
@@ -527,7 +532,9 @@
 				<Collapsible.Trigger
 					class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
 				>
-					<ChevronRight class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`} />
+					<ChevronRight
+						class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`}
+					/>
 					Completed ({completed.length})
 				</Collapsible.Trigger>
 				<Collapsible.Content>
@@ -549,13 +556,17 @@
 											loading="lazy"
 										/>
 									{:else}
-										<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+										<span
+											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+										>
 											<CheckCheck class="size-4" />
 										</span>
 									{/if}
 									<span class="min-w-0 flex-1">
 										<span class="block truncate text-sm font-medium">{t.title}</span>
-										<span class="block text-xs text-muted-foreground capitalize">{t.kind} · finished</span>
+										<span class="block text-xs text-muted-foreground capitalize"
+											>{t.kind} · finished</span
+										>
 									</span>
 								</button>
 								<button

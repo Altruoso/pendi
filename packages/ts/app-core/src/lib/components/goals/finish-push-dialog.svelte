@@ -73,7 +73,9 @@
 				`Booked ~${res.perDayMin} min/day for "${pursuit.title}" — until ${to}, then everything returns.`
 			);
 		} catch (err) {
-			toast.error((err as Error).message.replace(/^Pendi API \d+ [^:]*:?\s*/, '') || "Couldn't book the push.");
+			toast.error(
+				(err as Error).message.replace(/^Pendi API \d+ [^:]*:?\s*/, '') || "Couldn't book the push."
+			);
 		} finally {
 			booking = false;
 		}
@@ -119,7 +121,9 @@
 							Stepping aside until then: {pausedTitles.join(', ')} — they return on their own.
 						</p>
 					{:else}
-						<p class="text-xs text-muted-foreground">Nothing needs to move — the evenings fit it.</p>
+						<p class="text-xs text-muted-foreground">
+							Nothing needs to move — the evenings fit it.
+						</p>
 					{/if}
 					{#if preview.days.length < days}
 						<p class="text-xs text-muted-foreground">
@@ -138,7 +142,11 @@
 			{/if}
 
 			<div class="flex items-center justify-between gap-2">
-				<Button variant="ghost" size="sm" href={`/chat?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}" — what would you move?`)}`}>
+				<Button
+					variant="ghost"
+					size="sm"
+					href={`/chat?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}" — what would you move?`)}`}
+				>
 					Or ask Pendi to plan it
 				</Button>
 				<div class="flex gap-2">

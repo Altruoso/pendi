@@ -18,9 +18,10 @@
 		try {
 			const ok = await health.connect();
 			if (ok) toast.success('Health connected — your days will tune to your sleep.');
-			else toast("Pendi couldn't read any health data.", {
-				description: 'You can grant access any time from here.'
-			});
+			else
+				toast("Pendi couldn't read any health data.", {
+					description: 'You can grant access any time from here.'
+				});
 		} finally {
 			busy = false;
 		}
@@ -110,8 +111,8 @@
 				<div>
 					<p class="font-medium">Connect health data</p>
 					<p class="text-sm text-muted-foreground">
-						Read-only, from {sourceName}. Grogginess, sleep debt and workout boosts start
-						shaping your day.
+						Read-only, from {sourceName}. Grogginess, sleep debt and workout boosts start shaping
+						your day.
 					</p>
 				</div>
 			</div>
@@ -155,7 +156,12 @@
 			{/if}
 
 			<div class="flex flex-wrap gap-2">
-				<Button variant="outline" size="sm" onclick={refreshNow} disabled={busy || health.refreshing}>
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={refreshNow}
+					disabled={busy || health.refreshing}
+				>
 					<RefreshCw class={busy || health.refreshing ? 'size-4 animate-spin' : 'size-4'} />
 					Refresh now
 				</Button>
@@ -174,9 +180,9 @@
 	{/if}
 
 	<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
-		Read-only. Your health data is processed on your phone — only a compact daily summary
-		(sleep totals, workout times, heart-rate averages) is used to shape your day. That summary
-		syncs to your Pendi server so your other devices show the same guidance; raw samples never
-		leave the device, and disconnecting removes the synced copy.
+		Read-only. Your health data is processed on your phone — only a compact daily summary (sleep
+		totals, workout times, heart-rate averages) is used to shape your day. That summary syncs to
+		your Pendi server so your other devices show the same guidance; raw samples never leave the
+		device, and disconnecting removes the synced copy.
 	</p>
 </div>

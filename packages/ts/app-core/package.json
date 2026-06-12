@@ -1,7 +1,7 @@
 {
 	"name": "@pendi/app-core",
 	"version": "0.0.1",
-	"description": "The shared Pendi application \u2014 pages, components, stores, and the centralized api layer consumed by the web and native shells. See docs/ARCHITECTURE.md.",
+	"description": "The shared Pendi application — pages, components, stores, and the centralized api layer consumed by the web and native shells. See docs/ARCHITECTURE.md.",
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build && npm run prepack",

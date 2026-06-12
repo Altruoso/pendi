@@ -210,8 +210,8 @@
 		<header class="mb-6 space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Circle</h1>
 			<p class="text-sm text-muted-foreground">
-				Friends share <strong>free/busy only</strong> — never what you're doing. Pause sharing
-				per-friend anytime.
+				Friends share <strong>free/busy only</strong> — never what you're doing. Pause sharing per-friend
+				anytime.
 			</p>
 		</header>
 
@@ -347,7 +347,12 @@
 												>{dayLabel(w.date)}</span
 											>
 											<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
-											<Button size="sm" variant="ghost" class="h-7 gap-1 px-2 text-xs" onclick={() => openPlan(f, w)}>
+											<Button
+												size="sm"
+												variant="ghost"
+												class="h-7 gap-1 px-2 text-xs"
+												onclick={() => openPlan(f, w)}
+											>
 												<CalendarHeart class="size-3.5" /> Plan it
 											</Button>
 										</div>
@@ -416,7 +421,14 @@
 					</div>
 					<div class="space-y-1">
 						<Label for="plan-dur" class="text-xs">Minutes</Label>
-						<Input id="plan-dur" type="number" min="15" max="720" step="15" bind:value={planDuration} />
+						<Input
+							id="plan-dur"
+							type="number"
+							min="15"
+							max="720"
+							step="15"
+							bind:value={planDuration}
+						/>
 					</div>
 				</div>
 				<div class="flex justify-end gap-2">

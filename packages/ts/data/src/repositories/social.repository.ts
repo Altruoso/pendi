@@ -1,10 +1,10 @@
-import { BaseRepository } from '../base.repository';
+import { BaseRepository } from "../base.repository";
 
 /** A stored friendship row (direction = requester→addressee while pending). */
 export interface FriendshipRow {
   requester: string;
   addressee: string;
-  status: 'pending' | 'accepted';
+  status: "pending" | "accepted";
   shareByRequester: boolean;
   shareByAddressee: boolean;
   createdAt: string;
@@ -19,13 +19,13 @@ export interface MeetupRow {
   startLocal: string;
   durationMin: number;
   title: string;
-  status: 'pending' | 'accepted' | 'declined';
+  status: "pending" | "accepted" | "declined";
   createdAt: string;
 }
 
 /** Friendships use the composite NATURAL id [lowUserId, highUserId]. */
 export class FriendshipRepository extends BaseRepository {
-  protected tableName = 'friendship';
+  protected tableName = "friendship";
 
   private pair(a: string, b: string): [string, string] {
     return [a, b].sort() as [string, string];
@@ -79,9 +79,9 @@ export class FriendshipRepository extends BaseRepository {
 
 /** Meetups use normal surreal record ids. */
 export class MeetupRepository extends BaseRepository {
-  protected tableName = 'meetup';
+  protected tableName = "meetup";
 
-  async createRow(row: Omit<MeetupRow, 'id'>): Promise<MeetupRow> {
+  async createRow(row: Omit<MeetupRow, "id">): Promise<MeetupRow> {
     const created = await this.create(row);
     return created as unknown as MeetupRow;
   }
@@ -94,7 +94,7 @@ export class MeetupRepository extends BaseRepository {
     return (this.plain(rows?.[0]) as MeetupRow | null) ?? null;
   }
 
-  async setStatus(id: string, status: MeetupRow['status']): Promise<void> {
+  async setStatus(id: string, status: MeetupRow["status"]): Promise<void> {
     await this.db.query(
       `UPDATE meetup MERGE { status: $status } WHERE meta::id(id) = $mid;`,
       { status, mid: id },

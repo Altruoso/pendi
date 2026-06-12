@@ -149,7 +149,9 @@
 	});
 </script>
 
-<main class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-8 pb-28">
+<main
+	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-8 pb-28"
+>
 	{#if view === 'auth'}
 		<!-- Session check in flight — never render a fully blank page. -->
 		<div class="flex flex-1 items-center justify-center">
@@ -255,7 +257,8 @@
 							{#if !b.text && !b.tools.length && !b.pendingTool && streaming && i === bubbles.length - 1}
 								<div class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5">
 									<span class="inline-flex gap-1">
-										<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"></span>
+										<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"
+										></span>
 										<span
 											class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:120ms]"
 										></span>

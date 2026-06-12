@@ -38,9 +38,7 @@
 				: [...pursuits, p];
 			tab.value = 'pursuits';
 			const pct =
-				p.progress.total != null
-					? Math.round((p.progress.current / p.progress.total) * 100)
-					: null;
+				p.progress.total != null ? Math.round((p.progress.current / p.progress.total) * 100) : null;
 			toast.success(
 				pct
 					? `"${p.title}" is a pursuit — already ${pct}% there.`
@@ -72,8 +70,8 @@
 			<Goal class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your goals</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				Pursuits with a finish line, time that adds up to the life you want, and the small
-				promises in between.
+				Pursuits with a finish line, time that adds up to the life you want, and the small promises
+				in between.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>

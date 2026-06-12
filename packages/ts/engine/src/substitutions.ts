@@ -13,12 +13,30 @@ import type { Amenity, PlanBlock, WeatherSummary } from "@pendi/types";
 
 /** WMO weather codes that make outdoor activity a hard sell. */
 const BAD_WEATHER = new Set([
-  45, 48, // fog
-  51, 53, 55, 56, 57, // drizzle
-  61, 63, 65, 66, 67, // rain
-  71, 73, 75, 77, // snow
-  80, 81, 82, 85, 86, // showers
-  95, 96, 99, // thunderstorms
+  45,
+  48, // fog
+  51,
+  53,
+  55,
+  56,
+  57, // drizzle
+  61,
+  63,
+  65,
+  66,
+  67, // rain
+  71,
+  73,
+  75,
+  77, // snow
+  80,
+  81,
+  82,
+  85,
+  86, // showers
+  95,
+  96,
+  99, // thunderstorms
 ]);
 
 /** Is this weather hostile to outdoor blocks (rain/snow/storm or extreme temps)? */
@@ -32,7 +50,10 @@ export function isOutdoorUnfriendly(weather?: WeatherSummary): boolean {
 const TAG_HINTS: [RegExp, string[]][] = [
   [/beat ?saber|supernatural|fitxr/i, ["vr", "cardio", "indoor"]],
   [/quest|psvr|vive|index|vr/i, ["vr", "indoor"]],
-  [/treadmill|elliptical|exercise bike|spin bike|rowing/i, ["cardio", "indoor"]],
+  [
+    /treadmill|elliptical|exercise bike|spin bike|rowing/i,
+    ["cardio", "indoor"],
+  ],
   [/ring fit|just dance|zwift/i, ["cardio", "indoor"]],
   [/skipping|jump rope/i, ["cardio", "indoor"]],
   [/gym/i, ["cardio", "strength", "indoor"]],

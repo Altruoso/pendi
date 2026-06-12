@@ -19,11 +19,23 @@ import { CacheService } from '../cache/cache.service';
 /** Heuristic category for a free-text amenity label (AI refines when keyed). */
 function inferCategory(label: string): AmenityCategory {
   const l = label.toLowerCase();
-  if (/saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(l))
+  if (
+    /saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(
+      l,
+    )
+  )
     return 'game';
-  if (/quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(l))
+  if (
+    /quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(
+      l,
+    )
+  )
     return 'tech';
-  if (/gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(l))
+  if (
+    /gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(
+      l,
+    )
+  )
     return 'fitness';
   if (/park|trail|pool|court|beach|garden|lake/.test(l)) return 'outdoor';
   if (/kitchen|desk|balcony|terrace|bathtub|nook|room|studio/.test(l))

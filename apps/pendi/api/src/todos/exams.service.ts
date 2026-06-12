@@ -31,8 +31,11 @@ function nextWindowStart(months: number[]): string | null {
   if (!months.length) return null;
   const now = new Date();
   for (let add = 0; add < 18; add++) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + add, 1));
-    if (months.includes(d.getUTCMonth() + 1)) return d.toISOString().slice(0, 10);
+    const d = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + add, 1),
+    );
+    if (months.includes(d.getUTCMonth() + 1))
+      return d.toISOString().slice(0, 10);
   }
   return null;
 }

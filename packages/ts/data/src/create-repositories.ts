@@ -1,26 +1,38 @@
-import type { DbHandle } from './db-handle';
-import { AvatarRepository, ProfileRepository } from './repositories/profile.repository';
-import { OverrideRepository, ScheduleRepository } from './repositories/plans.repository';
-import { MediaReleaseRepository, TrackedMediaRepository } from './repositories/media.repository';
+import type { DbHandle } from "./db-handle";
+import {
+  AvatarRepository,
+  ProfileRepository,
+} from "./repositories/profile.repository";
+import {
+  OverrideRepository,
+  ScheduleRepository,
+} from "./repositories/plans.repository";
+import {
+  MediaReleaseRepository,
+  TrackedMediaRepository,
+} from "./repositories/media.repository";
 import {
   ExamPlanRepository,
   FocusSessionRepository,
   ReminderRepository,
   TodoRepository,
-} from './repositories/todos.repository';
-import { FriendshipRepository, MeetupRepository } from './repositories/social.repository';
-import { ChatMessageRepository } from './repositories/chat.repository';
-import { HealthSnapshotRepository } from './repositories/health.repository';
-import { PursuitRepository } from './repositories/pursuits.repository';
-import { DayCopyRepository } from './repositories/day-copy.repository';
-import { UserRepository } from './repositories/user.repository';
+} from "./repositories/todos.repository";
+import {
+  FriendshipRepository,
+  MeetupRepository,
+} from "./repositories/social.repository";
+import { ChatMessageRepository } from "./repositories/chat.repository";
+import { HealthSnapshotRepository } from "./repositories/health.repository";
+import { PursuitRepository } from "./repositories/pursuits.repository";
+import { DayCopyRepository } from "./repositories/day-copy.repository";
+import { UserRepository } from "./repositories/user.repository";
 import {
   FeedRepository,
   FeedItemRepository,
   FeedSubscriptionRepository,
   ItemReadRepository,
   ReaderFolderRepository,
-} from './repositories/feeds.repository';
+} from "./repositories/feeds.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {

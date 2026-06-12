@@ -1,12 +1,12 @@
-import { ScheduleVersion, DayOverride } from '@pendi/types';
-import { BaseRepository } from '../base.repository';
+import { ScheduleVersion, DayOverride } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
 
 /** Matches rows whose `user` is a plain id string OR a legacy record link. */
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /** Append-only schedule versions (record id = the version's uuid). */
 export class ScheduleRepository extends BaseRepository {
-  protected tableName = 'schedule';
+  protected tableName = "schedule";
 
   async listByUser(userId: string): Promise<ScheduleVersion[]> {
     const [rows] = await this.db.query<[unknown[]]>(
@@ -22,10 +22,13 @@ export class ScheduleRepository extends BaseRepository {
 
   async append(userId: string, version: ScheduleVersion): Promise<void> {
     const { id, ...rest } = version;
-    await this.db.query(`CREATE type::record('schedule', $sid) CONTENT $data;`, {
-      sid: id,
-      data: { ...rest, user: userId },
-    });
+    await this.db.query(
+      `CREATE type::record('schedule', $sid) CONTENT $data;`,
+      {
+        sid: id,
+        data: { ...rest, user: userId },
+      },
+    );
   }
 
   async clearByUser(userId: string): Promise<void> {
@@ -37,7 +40,7 @@ export class ScheduleRepository extends BaseRepository {
 
 /** Per-day overrides; composite NATURAL record id [user, date, uid] → upserts. */
 export class OverrideRepository extends BaseRepository {
-  protected tableName = 'override';
+  protected tableName = "override";
 
   async upsert(userId: string, override: DayOverride): Promise<void> {
     await this.db.query(

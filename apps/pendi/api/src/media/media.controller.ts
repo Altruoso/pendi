@@ -21,7 +21,10 @@ import {
   type TrackedMedia,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { MediaReleaseRepository, TrackedMediaRepository } from './media.repository';
+import {
+  MediaReleaseRepository,
+  TrackedMediaRepository,
+} from './media.repository';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
 
@@ -87,8 +90,7 @@ export class MediaController {
     );
     if (!row) throw new NotFoundException('Not tracking that');
 
-    const watched =
-      parsed.data.watchedEpisodes ?? row.watchedEpisodes ?? [];
+    const watched = parsed.data.watchedEpisodes ?? row.watchedEpisodes ?? [];
     const epCount = row.meta?.episodes ?? undefined;
     let completedAt: string | null;
     if (parsed.data.completed === true) {
@@ -122,11 +124,7 @@ export class MediaController {
     if (!provider || !externalId || !parsedKind.success) {
       throw new BadRequestException('provider, externalId and kind required');
     }
-    const rich = await this.media.detail(
-      provider,
-      externalId,
-      parsedKind.data,
-    );
+    const rich = await this.media.detail(provider, externalId, parsedKind.data);
     if (rich) return rich;
     // Providers without a detail API (IGDB/Open Library/RSS): fall back to
     // what we stored when the user tracked it.

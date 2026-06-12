@@ -1,4 +1,4 @@
-import type { Surreal } from 'surrealdb';
+import type { Surreal } from "surrealdb";
 
 /**
  * The one seam between repositories and whoever owns the connection.

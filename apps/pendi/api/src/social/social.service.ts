@@ -22,7 +22,7 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 
 const clock = (min: number): string =>
-  `${String(Math.floor(((min % 1440) + 1440) % 1440 / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 /**
  * The pitch's social layer: friends + privacy-scoped free/busy sharing +
@@ -279,10 +279,7 @@ export class SocialService {
         });
       }
     }
-    const wire = await this.toWire(
-      { ...row, status },
-      userId,
-    );
+    const wire = await this.toWire({ ...row, status }, userId);
     if (!wire) throw new NotFoundException('Friend account missing');
     return wire;
   }

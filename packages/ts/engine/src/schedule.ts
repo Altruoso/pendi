@@ -51,7 +51,6 @@ import {
   minutesOfISO,
   occursOn,
   rruleFor,
-  weekdayOf,
   WEEKDAY_ORDER,
   type Interval,
 } from "./time.js";
@@ -186,20 +185,20 @@ export function buildBaseSchedule(
   // alignment (St-Onge et al. 2017, AHA statement).
   const breakfastS = mealAt(essentials.breakfast, wake + 60, 30);
   if (!skip.breakfast) {
-  blocks.push({
-    uid: "breakfast",
-    title: "Breakfast",
-    kind: "meal",
-    activityType: "meal",
-    rrule: "FREQ=DAILY",
-    startLocal: clock(breakfastS),
-    durationMin: 30,
-    energyRequirement: requirementFor("meal"),
-    value: 0.4,
-    recommendation:
-      "A real breakfast within a couple of hours of waking — it sets the day's metabolic clock.",
-  });
-  markBusy(ORDER, breakfastS, breakfastS + 30);
+    blocks.push({
+      uid: "breakfast",
+      title: "Breakfast",
+      kind: "meal",
+      activityType: "meal",
+      rrule: "FREQ=DAILY",
+      startLocal: clock(breakfastS),
+      durationMin: 30,
+      energyRequirement: requirementFor("meal"),
+      value: 0.4,
+      recommendation:
+        "A real breakfast within a couple of hours of waking — it sets the day's metabolic clock.",
+    });
+    markBusy(ORDER, breakfastS, breakfastS + 30);
   }
 
   // Lunch (daily, midday). lunchMin is computed even when lunch is skipped —
@@ -210,20 +209,20 @@ export function buildBaseSchedule(
     45,
   );
   if (!skip.lunch) {
-  blocks.push({
-    uid: "lunch",
-    title: "Lunch",
-    kind: "meal",
-    activityType: "meal",
-    rrule: "FREQ=DAILY",
-    startLocal: clock(lunchMin),
-    durationMin: 45,
-    energyRequirement: requirementFor("meal"),
-    value: 0.4,
-    recommendation:
-      "A proper lunch, away from screens — it pays off this afternoon.",
-  });
-  markBusy(ORDER, lunchMin, lunchMin + 45);
+    blocks.push({
+      uid: "lunch",
+      title: "Lunch",
+      kind: "meal",
+      activityType: "meal",
+      rrule: "FREQ=DAILY",
+      startLocal: clock(lunchMin),
+      durationMin: 45,
+      energyRequirement: requirementFor("meal"),
+      value: 0.4,
+      recommendation:
+        "A proper lunch, away from screens — it pays off this afternoon.",
+    });
+    markBusy(ORDER, lunchMin, lunchMin + 45);
   }
 
   // Dinner (daily) — finishing ≥2–3 h before bed protects sleep and metabolic
@@ -234,20 +233,20 @@ export function buildBaseSchedule(
     45,
   );
   if (!skip.dinner) {
-  blocks.push({
-    uid: "dinner",
-    title: "Dinner",
-    kind: "meal",
-    activityType: "meal",
-    rrule: "FREQ=DAILY",
-    startLocal: clock(dinnerS),
-    durationMin: 45,
-    energyRequirement: requirementFor("meal"),
-    value: 0.4,
-    recommendation:
-      "Dinner with daylight between it and bed — your sleep will thank you.",
-  });
-  markBusy(ORDER, dinnerS, dinnerS + 45);
+    blocks.push({
+      uid: "dinner",
+      title: "Dinner",
+      kind: "meal",
+      activityType: "meal",
+      rrule: "FREQ=DAILY",
+      startLocal: clock(dinnerS),
+      durationMin: 45,
+      energyRequirement: requirementFor("meal"),
+      value: 0.4,
+      recommendation:
+        "Dinner with daylight between it and bed — your sleep will thank you.",
+    });
+    markBusy(ORDER, dinnerS, dinnerS + 45);
   }
 
   // Commitments (work / school / class …) — split around lunch when they span
@@ -371,7 +370,9 @@ export function buildBaseSchedule(
       s += 15
     ) {
       const e = s + dur;
-      const freeDays = wantDays.filter((d) => isFree(busy[d], s - pad, e + pad));
+      const freeDays = wantDays.filter((d) =>
+        isFree(busy[d], s - pad, e + pad),
+      );
       if (!freeDays.length) continue;
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
@@ -390,7 +391,10 @@ export function buildBaseSchedule(
         win === "anytime" || wb1 <= wb0
           ? 0
           : 0.5 *
-            Math.max(0, 1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2));
+            Math.max(
+              0,
+              1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2),
+            );
       // Prefer slots that abut existing blocks — fewer awkward slivers of time.
       const dayBusy = busy[freeDays[0]];
       const adjacency = dayBusy.some(
@@ -598,7 +602,10 @@ function placeReleaseBlock(
     recurring: false,
     title,
     start: isoAt(date, slot[0]),
-    end: isoAt(date, Math.min(slot[0] + dur, slot[0] < 1440 ? 1439 : slot[0] + dur)),
+    end: isoAt(
+      date,
+      Math.min(slot[0] + dur, slot[0] < 1440 ? 1439 : slot[0] + dur),
+    ),
     kind: "personal",
     energy: bandFor(energyAt(curve, slot[0] % 1440)),
     recommendation:
@@ -745,7 +752,10 @@ function applyDetectedWorkouts(
   };
   const wSpans = workouts.map(
     (w) =>
-      [unfold(localMinutesOf(w.start, tz)), unfold(localMinutesOf(w.end, tz))] as Interval,
+      [
+        unfold(localMinutesOf(w.start, tz)),
+        unfold(localMinutesOf(w.end, tz)),
+      ] as Interval,
   );
   const coverage = (b: PlanBlock): number => {
     const [bs, be] = spanOf(b);
@@ -851,7 +861,9 @@ function applyDetectedWorkouts(
     const [bs, be] = spanOf(block);
     const dur = be - bs;
     const wEnd = Math.max(
-      ...wSpans.filter(([ws, we]) => Math.min(be, we) > Math.max(bs, ws)).map(([, we]) => we),
+      ...wSpans
+        .filter(([ws, we]) => Math.min(be, we) > Math.max(bs, ws))
+        .map(([, we]) => we),
     );
     const busy: Interval[] = out
       .filter((b) => b.id !== block.id)
@@ -916,7 +928,8 @@ export function expandSchedule(
   const baseline = healthAdjustedBaseline(profile, date, {
     weather,
     health: opts.health,
-    wakeOverrideMin: wakeOverride != null ? parseClock(wakeOverride) : undefined,
+    wakeOverrideMin:
+      wakeOverride != null ? parseClock(wakeOverride) : undefined,
   });
 
   const excluded = new Set(
@@ -984,13 +997,21 @@ export function expandSchedule(
   // Blocks the user explicitly placed/resized today stay exactly where put.
   const pinned = new Set(
     [...modifyByUid.entries()]
-      .filter(([, o]) => o.patch?.startLocal != null || o.patch?.durationMin != null)
+      .filter(
+        ([, o]) => o.patch?.startLocal != null || o.patch?.durationMin != null,
+      )
       .map(([uid]) => uid),
   );
 
   // Per-day conflict resolution: anchors and goals yield to the day's fixed
   // obligations (the 21:00–23:00 class pushes wind-down to 23:00, etc.).
-  const resolution = resolveDayConflicts(blocks, profile, date, baseline, pinned);
+  const resolution = resolveDayConflicts(
+    blocks,
+    profile,
+    date,
+    baseline,
+    pinned,
+  );
   blocks = resolution.blocks;
 
   // A near-finish pursuit gets one suggested session in prime evening time

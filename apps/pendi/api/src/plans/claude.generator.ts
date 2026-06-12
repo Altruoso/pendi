@@ -39,7 +39,7 @@ export class ClaudeGenerator implements PlanGenerator {
         '(acknowledge a short night gently, celebrate a finished workout, endorse the ' +
         'suggested nap), but never lecture, never diagnose, never shame. When a block ' +
         'belongs to a `pursuits` entry (a finite quest — finish a game/show/book), the ' +
-        "copy may note warmly how close the ending is — celebrate distance covered, never " +
+        'copy may note warmly how close the ending is — celebrate distance covered, never ' +
         'scold distance left. If `quota` shows tight you-time, the tone is pressure-relief, ' +
         'not optimization. Return ONLY JSON.';
       // Pursuit/quota context joins the payload only when the day actually

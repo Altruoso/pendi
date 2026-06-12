@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type { MediaDetail,
+import type {
+  MediaDetail,
   MediaKind,
   MediaSearchResponse,
   MediaSearchResult,
