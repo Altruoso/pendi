@@ -8,6 +8,7 @@
 	 */
 	let {
 		segments,
+		ideal,
 		centerTitle = '',
 		centerSub = '',
 		ariaLabel,
@@ -15,6 +16,9 @@
 	}: {
 		/** Minutes per slice, drawn clockwise from the top. Zeros are skipped. */
 		segments: { label: string; minutes: number; color: string }[];
+		/** Optional reference distribution (the targets' shape) — rendered as a
+		 *  dashed ring just inside the real one, same colors. */
+		ideal?: { label: string; minutes: number; color: string }[];
 		centerTitle?: string;
 		centerSub?: string;
 		ariaLabel: string;
@@ -42,6 +46,35 @@
 			return arc;
 		});
 	});
+
+	// The ideal ring: explicit arc paths (the stroke-dasharray trick is taken
+	// by the slice geometry, so dashing needs real <path> arcs), drawn just
+	// inside the lived ring. Angles start at the top, clockwise.
+	const R_IDEAL = R - THICKNESS / 2 - 4.5;
+	const polar = (angle: number, r: number) => ({
+		x: SIZE / 2 + r * Math.cos(angle),
+		y: SIZE / 2 + r * Math.sin(angle)
+	});
+	const arcPath = (a0: number, a1: number, r: number): string => {
+		const s = polar(a0, r);
+		const e = polar(a1, r);
+		const large = a1 - a0 > Math.PI ? 1 : 0;
+		return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
+	};
+	const PAD = 0.06; // radians of breathing room between ideal slices
+	const idealArcs = $derived.by(() => {
+		const visible = (ideal ?? []).filter((s) => s.minutes > 0);
+		if (!visible.length) return [];
+		const total = visible.reduce((n, s) => n + s.minutes, 0) || 1;
+		let angle = -Math.PI / 2;
+		return visible.map((s) => {
+			const span = (s.minutes / total) * 2 * Math.PI;
+			const a0 = angle + (visible.length > 1 ? PAD / 2 : 0);
+			const a1 = angle + span - (visible.length > 1 ? PAD / 2 : 0);
+			angle += span;
+			return { ...s, d: arcPath(a0, Math.max(a0 + 0.01, a1), R_IDEAL) };
+		});
+	});
 </script>
 
 <svg viewBox="0 0 {SIZE} {SIZE}" role="img" aria-label={ariaLabel} class={cn('size-32', className)}>
@@ -55,6 +88,20 @@
 		stroke-width={THICKNESS}
 		opacity="0.35"
 	/>
+	{#each idealArcs as arc (arc.label)}
+		<!-- The shape the targets describe — a quiet dashed reference. -->
+		<path
+			d={arc.d}
+			fill="none"
+			stroke={arc.color}
+			stroke-width="2"
+			stroke-dasharray="2.5 3"
+			stroke-linecap="round"
+			opacity="0.55"
+		>
+			<title>{arc.label} — ideal</title>
+		</path>
+	{/each}
 	<g transform="rotate(-90 {SIZE / 2} {SIZE / 2})">
 		{#each arcs as arc (arc.label)}
 			<circle

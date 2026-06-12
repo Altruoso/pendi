@@ -1,6 +1,7 @@
 import type { Pursuit } from '@pendi/types';
 import {
   goalDistanceOf,
+  isComfortGame,
   paceNeededMinPerWeek,
   pursuitRemainingMin,
   recentPaceMinPerWeek,
@@ -28,6 +29,9 @@ export interface PursuitContextEntry {
   paceMinPerWeek: number;
   /** Pace the target date asks for (min/week), when one is set. */
   paceNeededMinPerWeek?: number;
+  /** Played well past the estimate without finishing — likely a comfort
+   *  game now; speak to it warmly, never push it. */
+  comfort?: boolean;
 }
 
 export function pursuitContextFor(
@@ -53,6 +57,7 @@ export function pursuitContextFor(
         ...(p.targetDate ? { targetDate: p.targetDate } : {}),
         paceMinPerWeek: recentPaceMinPerWeek(p, date),
         ...(needed != null ? { paceNeededMinPerWeek: needed } : {}),
+        ...(isComfortGame(p) ? { comfort: true } : {}),
       };
     })
     // Closest to the finish line first; unmeasured pursuits sink.

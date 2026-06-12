@@ -197,6 +197,13 @@ export const PURSUIT_TUNING = {
   cooldownDays: 3,
   /** Server-side cap on a pursuit's stored log tail. */
   logCap: 100,
+  /**
+   * A game played well past its completion estimate without finishing has
+   * usually become a comfort game — a place to return to, not a road to an
+   * ending (which is lovely, just a different thing: casual leisure, not a
+   * project). 200 h into a ~120 h game crosses this line.
+   */
+  comfortRatio: 1.5,
 } as const;
 
 /** Priority for the temporary ranged finish-push schedule version. */

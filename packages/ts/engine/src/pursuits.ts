@@ -125,30 +125,64 @@ export function projectedFinishDate(p: Pursuit, date: string): string | null {
 
 // ── Progress logging (Harkin 2016 — one shared pure mutation) ───────────────
 
+/** Units where the total is STRUCTURE (a real last episode/chapter/page)
+ *  rather than an estimate — these clamp and auto-complete. Hours are an
+ *  estimate (HLTB says ~120 h; your run may take 200): they never clamp and
+ *  never auto-complete — finishing a game is an explicit act. */
+const STRUCTURAL_UNITS: ReadonlySet<Pursuit["progress"]["unit"]> = new Set([
+  "percent",
+  "episodes",
+  "chapters",
+  "pages",
+  "sessions",
+]);
+
 /**
- * Apply one explicit progress recording. Clamps to [0, total], appends to the
- * log (capped tail), auto-completes at the total, and re-opens a `done`
- * pursuit when a correction drops it back under. Pure — server and local
- * mode call this same function.
+ * Apply one explicit progress recording. Structural units clamp to
+ * [0, total], auto-complete at the total, and re-open when a correction
+ * drops back under; hour-based progress runs past its estimate freely (see
+ * `isComfortGame`). Pure — server and local mode call this same function.
  */
 export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
   const total = p.progress.total;
+  const structural = STRUCTURAL_UNITS.has(p.progress.unit);
   const raw = p.progress.current + entry.delta;
   const current =
-    total != null ? Math.min(total, Math.max(0, raw)) : Math.max(0, raw);
+    structural && total != null
+      ? Math.min(total, Math.max(0, raw))
+      : Math.max(0, raw);
   const log = [...p.log, entry].slice(-PURSUIT_TUNING.logCap);
-  const finished = total != null && current >= total;
+  const finished = structural && total != null && current >= total;
   return {
     ...p,
     progress: { ...p.progress, current },
     log,
-    status: finished ? "done" : p.status === "done" ? "active" : p.status,
+    status: finished
+      ? "done"
+      : structural && p.status === "done"
+        ? "active"
+        : p.status,
     completedAt: finished
       ? (p.completedAt ?? entry.at)
-      : p.status === "done"
+      : structural && p.status === "done"
         ? undefined
         : p.completedAt,
   };
+}
+
+/**
+ * Played well past the completion estimate without finishing? It has likely
+ * become a comfort game — a place to return to rather than a road to an
+ * ending. Worth offering a kinder frame (an amenity), never a verdict: the
+ * reasons are nobody's business and all of them are fine.
+ */
+export function isComfortGame(p: Pursuit): boolean {
+  return (
+    p.kind === "finish-game" &&
+    p.status === "active" &&
+    p.progress.total != null &&
+    p.progress.current >= p.progress.total * PURSUIT_TUNING.comfortRatio
+  );
 }
 
 /** Any pursuit completed within the cooldown window before `date`?
@@ -412,7 +446,10 @@ export function placePursuitBlock(
 
   const candidates = pursuits
     .filter(
-      (p) => p.status === "active" && !excluded.has(pursuitSuggestUid(p.id)),
+      (p) =>
+        p.status === "active" &&
+        !excluded.has(pursuitSuggestUid(p.id)) &&
+        !isComfortGame(p),
     )
     .map((p) => ({ p, d: goalDistanceOf(p) }))
     .filter(

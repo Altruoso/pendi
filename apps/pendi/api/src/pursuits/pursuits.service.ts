@@ -22,6 +22,7 @@ import {
   composeFinishPush,
   goalDistanceOf,
   inCompletionCooldown,
+  isComfortGame,
   pursuitPushUid,
   resolveSchedule,
   FINISH_PUSH_PRIORITY,
@@ -290,6 +291,11 @@ export class PursuitsService {
     if (inCompletionCooldown(all, req.from)) {
       throw new BadRequestException(
         'Something just got finished — let the win breathe for a few days before the next push.',
+      );
+    }
+    if (isComfortGame(pursuit)) {
+      throw new BadRequestException(
+        `You're well past the estimate on ${pursuit.title} — if it's become a place you return to, that's a comfort game, and it doesn't need a push. If the ending is truly the aim, re-aim the finish line first.`,
       );
     }
 

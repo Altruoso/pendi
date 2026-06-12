@@ -3,6 +3,7 @@
 	import type { Pursuit, TrackedMedia } from '@pendi/types';
 	import {
 		goalDistanceOf,
+		isComfortGame,
 		paceNeededMinPerWeek,
 		projectedFinishDate,
 		pursuitRemainingMin,
@@ -15,8 +16,18 @@
 	import PursuitPace from '@pendi/ui/pursuit-pace';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
-	import { Archive, Flag, MoreHorizontal, Pencil, Plus, Trash2, Zap } from '@lucide/svelte';
+	import {
+		Archive,
+		Armchair,
+		Flag,
+		MoreHorizontal,
+		Pencil,
+		Plus,
+		Trash2,
+		Zap
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { loadProfile, saveProfile } from '$lib/profile.js';
 
 	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
 	// required pace), and the explicit one-tap log (Harkin — recording beats
@@ -39,14 +50,103 @@
 	const today = (): string => new Date().toISOString().slice(0, 10);
 
 	const d = $derived(goalDistanceOf(pursuit));
-	const pct = $derived(d != null ? Math.round((1 - d) * 100) : null);
+	const pct = $derived.by(() => {
+		const { current, total } = pursuit.progress;
+		if (total == null || total <= 0) return null;
+		return Math.round((current / total) * 100); // honest: can exceed 100
+	});
 	const remainingMin = $derived(pursuitRemainingMin(pursuit));
 	const pace = $derived(recentPaceMinPerWeek(pursuit, today()));
 	const needed = $derived(paceNeededMinPerWeek(pursuit, today()));
 	const projected = $derived(projectedFinishDate(pursuit, today()));
+	const comfort = $derived(isComfortGame(pursuit));
 	const pushReady = $derived(
-		pursuit.status === 'active' && d != null && d <= PURSUIT_TUNING.pushMaxDistance
+		pursuit.status === 'active' && !comfort && d != null && d <= PURSUIT_TUNING.pushMaxDistance
 	);
+
+	// HLTB ambitions for game pursuits — tap to re-aim the finish line.
+	const hltbChips = $derived.by(() => {
+		if (pursuit.kind !== 'finish-game' || pursuit.progress.unit !== 'hours') return [];
+		const m = linkedMedia?.meta;
+		if (!m) return [];
+		return [
+			{ label: 'Main', hours: m.hltbMainHours },
+			{ label: 'Extras', hours: m.hltbMainExtraHours },
+			{ label: '100%', hours: m.hltbCompletionistHours }
+		].filter((c): c is { label: string; hours: number } => c.hours != null);
+	});
+	const aimIs = (hours: number): boolean =>
+		pursuit.progress.total != null && Math.abs(pursuit.progress.total - hours) < 0.75;
+	async function reaim(hours: number) {
+		if (busy || aimIs(hours)) return;
+		busy = true;
+		try {
+			onChanged(
+				await api.updatePursuit(pursuit.id, {
+					progress: { ...pursuit.progress, total: hours }
+				})
+			);
+		} catch {
+			toast.error("Couldn't move the finish line.");
+		} finally {
+			busy = false;
+		}
+	}
+
+	// Comfort-game nudge: dismissable per pursuit, warmly worded — the reasons
+	// are theirs and all of them are fine.
+	const COMFORT_KEY = 'pendi_comfort_dismissed';
+	let comfortDismissed = $state<string[]>([]);
+	$effect(() => {
+		try {
+			comfortDismissed = JSON.parse(localStorage.getItem(COMFORT_KEY) ?? '[]') as string[];
+		} catch {
+			comfortDismissed = [];
+		}
+	});
+	function dismissComfort() {
+		comfortDismissed = [...comfortDismissed, pursuit.id];
+		try {
+			localStorage.setItem(COMFORT_KEY, JSON.stringify(comfortDismissed));
+		} catch {
+			/* session-only dismissal is fine */
+		}
+	}
+	async function makeComfortGame() {
+		if (busy) return;
+		busy = true;
+		try {
+			const profile = await loadProfile();
+			if (profile) {
+				const has = profile.amenities.some(
+					(a) => a.label.toLowerCase().trim() === pursuit.title.toLowerCase().trim()
+				);
+				if (!has) {
+					await saveProfile({
+						...profile,
+						amenities: [
+							...profile.amenities,
+							{
+								label: pursuit.title,
+								category: 'game',
+								tags: ['gaming'],
+								imageUrl: pursuit.imageUrl,
+								openEnded: true
+							}
+						]
+					});
+				}
+			}
+			onChanged(await api.updatePursuit(pursuit.id, { status: 'shelved' }));
+			toast.success(
+				`${pursuit.title} lives with your amenities now — sessions, not a finish line.`
+			);
+		} catch {
+			toast.error("Couldn't reframe that just now.");
+		} finally {
+			busy = false;
+		}
+	}
 
 	/** Watchlist progress that hasn't been credited here yet (user confirms). */
 	const uncredited = $derived.by(() => {
@@ -191,11 +291,68 @@
 
 	{#if pursuit.progress.total != null}
 		<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
-			<div class="bg-primary transition-all" style="width:{pct}%"></div>
+			<div class="bg-primary transition-all" style="width:{Math.min(100, pct ?? 0)}%"></div>
 		</div>
 	{/if}
 
 	{#if pursuit.status === 'active'}
+		{#if hltbChips.length}
+			<!-- The HLTB pace map: pick the ambition; the finish line follows. -->
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="text-[10px] tracking-wide text-muted-foreground uppercase">HLTB</span>
+				{#each hltbChips as chip (chip.label)}
+					<button
+						type="button"
+						class={`rounded-full border px-2 py-0.5 text-xs tabular-nums transition-colors ${
+							aimIs(chip.hours)
+								? 'border-primary/40 bg-primary/10 font-medium text-primary'
+								: 'text-muted-foreground hover:bg-muted'
+						}`}
+						title={aimIs(chip.hours)
+							? `Your finish line: ${chip.label.toLowerCase()} (~${chip.hours}h)`
+							: `Re-aim the finish line to ${chip.label.toLowerCase()} (~${chip.hours}h)`}
+						disabled={busy}
+						onclick={() => reaim(chip.hours)}
+					>
+						{chip.label}
+						{chip.hours}h
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		{#if comfort && !comfortDismissed.includes(pursuit.id)}
+			<!-- Well past the estimate, no credits yet — gently offer the kinder
+			     frame. Their reasons are theirs; all of them are fine. -->
+			<div class="space-y-2 rounded-lg border border-dashed p-2.5">
+				<p class="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
+					<Armchair class="mt-0.5 size-3.5 shrink-0" />
+					<span>
+						{pursuit.progress.current}h in, against an estimated ~{pursuit.progress.total}h to the
+						credits. If {pursuit.title} has become a place you return to rather than a road to an ending
+						— that's a comfort game, and that's lovely.
+					</span>
+				</p>
+				<div class="flex gap-1.5">
+					<button
+						type="button"
+						class="rounded-md border px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+						disabled={busy}
+						onclick={makeComfortGame}
+					>
+						It's a comfort game
+					</button>
+					<button
+						type="button"
+						class="rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
+						onclick={dismissComfort}
+					>
+						Still chasing the ending
+					</button>
+				</div>
+			</div>
+		{/if}
+
 		{#if pacePoints.length > 1 && pursuit.progress.total != null}
 			<PursuitPace
 				points={pacePoints}

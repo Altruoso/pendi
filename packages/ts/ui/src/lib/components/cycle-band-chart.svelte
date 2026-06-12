@@ -17,6 +17,7 @@
 		unit = 'h',
 		color = 'var(--kind-rest)',
 		today,
+		marked,
 		mode = 'band',
 		aboveOk = false,
 		ariaLabel,
@@ -29,8 +30,11 @@
 		unit?: 'h' | 'min';
 		/** Any CSS color — usually a `var(--kind-*)` token. */
 		color?: string;
-		/** ISO date to mark as today — its bar reads stronger, labeled "Today". */
+		/** ISO date to mark as today — drives the "Today" label on the rail. */
 		today?: string;
+		/** ISO date whose bar carries the dot + emphasis (the donut's selected
+		 *  cycle). Defaults to `today`; a date outside the data marks nothing. */
+		marked?: string;
 		/** 'band' = a shaded comfort zone; 'ceiling' = just a dashed max line
 		 *  (for obligations — under it is simply fine, no zone to be "in"). */
 		mode?: 'band' | 'ceiling';
@@ -119,7 +123,7 @@
 					{@const x = xScale(d.date) ?? 0}
 					{@const y = yScale(d.value)}
 					{@const h = Math.max(2, height - y)}
-					{@const isToday = today != null && d.date === today}
+					{@const isToday = (marked ?? today) != null && d.date === (marked ?? today)}
 					{#if d.value <= 0}
 						<!-- A free day, by the user's own schedule — it just rests. -->
 						<rect

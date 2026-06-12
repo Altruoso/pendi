@@ -19,6 +19,7 @@ import {
   pursuitPushUid,
   pursuitRemainingMin,
   pursuitSuggestUid,
+  isComfortGame,
   recentPaceMinPerWeek,
   PURSUIT_TUNING,
   QUOTA_TUNING,
@@ -113,21 +114,49 @@ describe("goal distance & remaining effort", () => {
   });
 });
 
+const show = (over: Partial<Pursuit> = {}): Pursuit => ({
+  id: "s1",
+  title: "Frieren",
+  kind: "finish-show",
+  progress: { unit: "episodes", current: 20, total: 28, minPerUnit: 24 },
+  status: "active",
+  log: [],
+  createdAt: "2026-06-01T10:00:00Z",
+  ...over,
+});
+
 describe("applyProgressLog", () => {
-  it("clamps to the total and auto-completes", () => {
-    const done = applyProgressLog(rdr2(), entry(15));
-    expect(done.progress.current).toBe(50);
+  it("structural units (episodes…) clamp to the total and auto-complete", () => {
+    const done = applyProgressLog(show(), entry(15));
+    expect(done.progress.current).toBe(28);
     expect(done.status).toBe("done");
     expect(done.completedAt).toBe("2026-06-10T20:00:00Z");
   });
 
-  it("negative corrections re-open a done pursuit", () => {
-    const done = applyProgressLog(rdr2(), entry(10));
+  it("negative corrections re-open a structurally-done pursuit", () => {
+    const done = applyProgressLog(show(), entry(10));
     expect(done.status).toBe("done");
     const reopened = applyProgressLog(done, entry(-3, "2026-06-11T09:00:00Z"));
-    expect(reopened.progress.current).toBe(47);
+    expect(reopened.progress.current).toBe(25);
     expect(reopened.status).toBe("active");
     expect(reopened.completedAt).toBeUndefined();
+  });
+
+  it("hours are an ESTIMATE: no clamp, no auto-complete — finishing a game is explicit", () => {
+    // 40/50h + 15h → 55h logged, still active (HLTB said ~50; runs differ).
+    const over = applyProgressLog(rdr2(), entry(15));
+    expect(over.progress.current).toBe(55);
+    expect(over.status).toBe("active");
+    expect(over.completedAt).toBeUndefined();
+    // And a manually-finished hours pursuit is NOT reopened by a correction.
+    const manual = rdr2({
+      status: "done",
+      completedAt: "2026-06-09T21:00:00Z",
+      progress: { unit: "hours", current: 55, total: 50 },
+    });
+    const corrected = applyProgressLog(manual, entry(-2));
+    expect(corrected.status).toBe("done");
+    expect(corrected.completedAt).toBe("2026-06-09T21:00:00Z");
   });
 
   it("never drops below zero and caps the stored log tail", () => {
@@ -141,6 +170,43 @@ describe("applyProgressLog", () => {
       );
     }
     expect(p.log.length).toBe(PURSUIT_TUNING.logCap);
+  });
+});
+
+describe("comfort games", () => {
+  it("flags a game played well past its estimate without finishing", () => {
+    // 200h into a ~120h game: a place to return to, not a road to an ending.
+    const eldenRing = rdr2({
+      title: "Elden Ring",
+      progress: { unit: "hours", current: 200, total: 120 },
+    });
+    expect(isComfortGame(eldenRing)).toBe(true);
+    // Under the ratio, or finished, or not a game → not a comfort game.
+    expect(isComfortGame(rdr2())).toBe(false);
+    expect(isComfortGame(rdr2({ status: "done" }))).toBe(false);
+    expect(
+      isComfortGame(
+        show({ progress: { unit: "episodes", current: 60, total: 28 } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("never earns the evening suggestion (its clamped d_t of 0 would top the list)", () => {
+    const comfort = rdr2({
+      title: "Elden Ring",
+      progress: { unit: "hours", current: 200, total: 120 },
+    });
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      { pursuits: [comfort] },
+    );
+    expect(
+      plan.blocks.find((b) => b.uid.startsWith("pursuit-")),
+    ).toBeUndefined();
   });
 });
 

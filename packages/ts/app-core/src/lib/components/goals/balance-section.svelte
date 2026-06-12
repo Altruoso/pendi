@@ -100,6 +100,27 @@
 		];
 	});
 
+	// The shape the targets describe, wrapped around the day's REAL
+	// obligations (they're externally fixed; the ideal redistributes the
+	// rest): sleep/social/you-time at target, upkeep at the engine's anchors,
+	// leftovers flowing to you-time. Rendered as the dashed inner ring.
+	const idealSegments = $derived.by(() => {
+		if (!selected) return [];
+		const obligated = Math.min(selected.balance.obligatedMin, obligatedCeiling);
+		const upkeep = QUOTA_TUNING.maintenanceMin;
+		const youTime = Math.max(
+			0,
+			Math.max(youTimeTarget, 1440 - sleepTarget - obligated - socialTarget - upkeep)
+		);
+		return [
+			{ label: 'Sleep', minutes: sleepTarget, color: 'var(--kind-rest)' },
+			{ label: 'Obligations', minutes: obligated, color: 'var(--kind-work)' },
+			{ label: 'You time', minutes: youTime, color: 'var(--kind-personal)' },
+			{ label: 'Social', minutes: socialTarget, color: 'var(--kind-connection)' },
+			{ label: 'Meals & easing', minutes: upkeep, color: 'var(--kind-meal)' }
+		];
+	});
+
 	const dayFmt = new Intl.DateTimeFormat(
 		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
 		{ month: 'short', day: 'numeric', timeZone: 'UTC' }
@@ -345,9 +366,10 @@
 			<div class="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
 				<CycleDonut
 					segments={donutSegments}
+					ideal={idealSegments}
 					{centerTitle}
 					{centerSub}
-					ariaLabel="How this cycle's 24 hours are shaped: sleep, obligations, you-time, social, and upkeep"
+					ariaLabel="How this cycle's 24 hours are shaped: sleep, obligations, you-time, social, and upkeep — the dashed inner ring is the shape your targets describe"
 					class="shrink-0"
 				/>
 				<div class="w-full min-w-0 flex-1 space-y-2">
@@ -391,6 +413,10 @@
 					{/if}
 				</div>
 			</div>
+			<p class="mt-2 text-[10px] text-muted-foreground">
+				The dashed inner ring is the ideal shape — your targets, honored around the day's
+				obligations.
+			</p>
 			{#if reflection?.text}
 				<!-- The sparkle marks AI-written words; the plain line is the engine's. -->
 				<p
@@ -409,8 +435,8 @@
 	{#if history?.length || sleepNights.length}
 		<p class="text-xs text-muted-foreground">
 			Below: the last ~14 cycles. Solid bars sit inside a comfort band, hollow ones drifted out —
-			context, not judgment. Dotted lines are targets, the dot marks today, and a thin dash at the
-			floor is a free day by your own schedule.
+			context, not judgment. Dotted lines are targets, the dot follows the cycle selected above (it
+			leaves the charts with it), and a thin dash at the floor is a free day by your own schedule.
 		</p>
 	{/if}
 
@@ -423,6 +449,7 @@
 				band={{ min: sleepTarget - 60, max: sleepTarget + 60, target: sleepTarget }}
 				color="var(--kind-rest)"
 				{today}
+				marked={selected?.date}
 				ariaLabel="Sleep per night against your target band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -448,6 +475,7 @@
 				band={youBand}
 				color="var(--kind-personal)"
 				{today}
+				marked={selected?.date}
 				aboveOk
 				ariaLabel="Solo you-time per cycle against the comfort band"
 			/>
@@ -464,6 +492,7 @@
 				band={socialBand}
 				color="var(--kind-connection)"
 				{today}
+				marked={selected?.date}
 				ariaLabel="Social time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
@@ -479,6 +508,7 @@
 				band={{ min: 0, max: obligatedCeiling }}
 				color="var(--kind-work)"
 				{today}
+				marked={selected?.date}
 				mode="ceiling"
 				ariaLabel="Obligated time per cycle against the ceiling"
 			/>
