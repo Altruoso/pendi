@@ -4,6 +4,7 @@
 	import type { BalanceDay, OnboardingProfile, QuotaReport } from '@pendi/types';
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
+	import SleepStagesChart from '@pendi/ui/sleep-stages-chart';
 	import NeedsBars, { type NeedRow } from '@pendi/ui/needs-bars';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import CadenceDots from '@pendi/ui/cadence-dots';
@@ -651,9 +652,9 @@
 
 	// ── The fortnight charts ─────────────────────────────────────────────────
 	// Sleep actuals come from the phone-synced health snapshot (≤14 nights).
-	const sleepNights = $derived(
-		(health.snapshot?.nights ?? []).map((n) => ({ date: n.date, value: n.asleepMin }))
-	);
+	// Full night objects — the stage breakdown rides along where the device
+	// recorded stages (deep/core/REM + the awake cap).
+	const sleepNights = $derived(health.snapshot?.nights ?? []);
 	const pastAndToday = $derived((history ?? []).filter((d) => d.date <= today));
 	const youTimeDays = $derived(
 		pastAndToday.map((d) => ({
@@ -943,19 +944,19 @@
 	<div class="space-y-1.5">
 		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Sleep</p>
 		{#if sleepNights.length}
-			<CycleBandChart
+			<SleepStagesChart
 				data={sleepNights}
 				band={{ min: sleepTarget - 60, max: sleepTarget + 60, target: sleepTarget }}
-				color="var(--kind-rest)"
 				{today}
 				marked={selected?.date}
 				onSelect={openQuota('sleep')}
-				ariaLabel="Sleep per night against your target band"
+				ariaLabel="Sleep per night against your target band, stage-detailed where the device recorded stages"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Nights measured by your phone, against the {hoursish(sleepTarget)} target ({source(
+				Nights measured by your device against the {hoursish(sleepTarget)} target ({source(
 					profile.quotas?.sleepMin != null
-				)}) ± an hour of grace.
+				)}) ± an hour of grace — deep grounds the bar, core carries it, REM crowns it, and the
+				hollow cap is the night's awake time. Phone-only nights know the total, not the shape.
 			</p>
 		{:else}
 			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">

@@ -106,6 +106,26 @@ describe("health snapshot builder", () => {
     expect(nights[0].asleepMin).toBe(450); // max(430, 450), not 880
   });
 
+  it("carries the stage breakdown when the device recorded stages", () => {
+    const [night] = nightsFromSessions([goodNight()], TZ);
+    expect(night.deepMin).toBe(90); // 02:00–03:30
+    expect(night.awakeMin).toBe(20); // 03:30–03:50
+    expect(
+      (night.deepMin ?? 0) + (night.remMin ?? 0) + (night.lightMin ?? 0),
+    ).toBe(night.asleepMin);
+    // A bare phone session has no breakdown to claim.
+    const bare = nightsFromSessions(
+      [
+        {
+          start: utc("2026-06-10T23:00:00Z"),
+          end: utc("2026-06-11T07:00:00Z"),
+        },
+      ],
+      TZ,
+    );
+    expect(bare[0].deepMin).toBeUndefined();
+  });
+
   it("falls back to end−start when a session has no stages", () => {
     const bare: SleepSessionLike = {
       start: utc("2026-06-10T23:00:00Z"),

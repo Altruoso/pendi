@@ -64,7 +64,8 @@
 <header class="mb-8 space-y-1">
 	<h1 class="font-display text-3xl font-semibold tracking-tight">Health</h1>
 	<p class="text-muted-foreground">
-		Sleep, workouts and heart signals shape your energy curve — gently, and only if you want.
+		Sleep (stages and all), steps, workouts and heart signals shape your energy curve and the
+		Balance page — gently, and only if you want.
 	</p>
 </header>
 
@@ -111,8 +112,9 @@
 				<div>
 					<p class="font-medium">Connect health data</p>
 					<p class="text-sm text-muted-foreground">
-						Read-only, from {sourceName}. Grogginess, sleep debt and workout boosts start shaping
-						your day.
+						Read-only, from {sourceName}: sleep with its stages, two weeks of steps and workouts,
+						resting heart rate and HRV. Grogginess, sleep debt, workout boosts and the movement
+						chart start shaping your day.
 					</p>
 				</div>
 			</div>
@@ -180,9 +182,13 @@
 	{/if}
 
 	<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
-		Read-only. Your health data is processed on your phone — only a compact daily summary (sleep
-		totals, workout times, heart-rate averages) is used to shape your day. That summary syncs to
-		your Pendi server so your other devices show the same guidance; raw samples never leave the
-		device, and disconnecting removes the synced copy.
+		Read-only. Your health data is processed on your phone — only a compact daily summary is used to
+		shape your day: nightly sleep totals with their stage breakdown (deep / core / REM / awake), a
+		fortnight's activity ledger (logged workouts merged with a steps-derived walking floor at ~100
+		steps a minute — so a walk counts without anyone logging it), and resting heart rate / HRV
+		against their baselines for readiness. Measured numbers always beat the plan: sleep marks
+		itself, movement marks itself. That summary syncs to your Pendi server so your other devices
+		show the same charts; raw samples never leave the device, and disconnecting removes the synced
+		copy.
 	</p>
 </div>

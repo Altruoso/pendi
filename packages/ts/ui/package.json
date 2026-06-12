@@ -55,6 +55,11 @@
 			"svelte": "./dist/components/energy-curve.svelte",
 			"default": "./dist/components/energy-curve.svelte"
 		},
+		"./sleep-stages-chart": {
+			"types": "./dist/components/sleep-stages-chart.svelte.d.ts",
+			"svelte": "./dist/components/sleep-stages-chart.svelte",
+			"default": "./dist/components/sleep-stages-chart.svelte"
+		},
 		"./needs-bars": {
 			"types": "./dist/components/needs-bars.svelte.d.ts",
 			"svelte": "./dist/components/needs-bars.svelte",

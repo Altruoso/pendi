@@ -591,6 +591,13 @@ export const HealthNight = z.object({
   /** The day the sleep *ended* on. */
   date: z.iso.date(),
   asleepMin: z.number().min(0),
+  /** Stage breakdown, when the device recorded stages (Apple Watch & co):
+   *  deep + rem + light sum to ~asleepMin; awake is the in-night wake time
+   *  on top. Absent for phone-only "asleep" sessions. */
+  deepMin: z.number().min(0).optional(),
+  remMin: z.number().min(0).optional(),
+  lightMin: z.number().min(0).optional(),
+  awakeMin: z.number().min(0).optional(),
 });
 export type HealthNight = z.infer<typeof HealthNight>;
 
