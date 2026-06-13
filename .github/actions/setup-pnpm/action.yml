@@ -13,6 +13,12 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # CI has no .env (it's gitignored). The web app's Vite envDir is the repo
+    # root, so seed a build-time .env from the committed example — that's where
+    # PUBLIC_API_URL (baked into the static-env build) comes from.
+    - name: Seed .env from .env.example
+      shell: bash
+      run: '[ -f .env ] || cp .env.example .env'
     - uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node-version }}
