@@ -32,10 +32,17 @@ import { OverrideRepository, ScheduleRepository } from './plans.repository';
 import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
-import { healthContextFor } from './health-context';
-import { pursuitContextFor } from '../pursuits/pursuit-context';
+import {
+  healthContextFor,
+  pursuitContextFor,
+  today,
+  addDays,
+} from '@pendi/engine';
 
-export const today = (): string => new Date().toISOString().slice(0, 10);
+// `today`/`addDays` now live in @pendi/engine (the shared date helpers the chat
+// tools also need); re-exported here so the API's existing import sites
+// (controller, pursuits, social) keep resolving them from plans.service.
+export { today, addDays };
 
 /** Mirrors @pendi/engine's block-uid slug (commit-<slug>-<i>, goal-<slug>). */
 const slugify = (s: string): string =>
@@ -43,10 +50,6 @@ const slugify = (s: string): string =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-export const addDays = (iso: string, n: number): string =>
-  new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000)
-    .toISOString()
-    .slice(0, 10);
 
 /**
  * The one place day plans are generated and schedules/overrides are mutated.

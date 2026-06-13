@@ -5,12 +5,16 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EXAM_PRESETS } from '@pendi/presets';
-import { pursuitStudyUid, spreadDays } from '@pendi/engine';
+import { pursuitCoachingUid, pursuitStudyUid } from '@pendi/engine';
 import type {
   ConfirmExamPlanRequest,
   CreateExamPlanRequest,
+  ExamCoaching,
   ExamPlan,
+  ExamSlot,
+  PursuitExam,
   UpdateExamPlanRequest,
+  OnboardingProfile,
   Pursuit,
   RecurringBlock,
 } from '@pendi/types';
@@ -19,6 +23,21 @@ import { ScheduleRepository } from '../plans/plans.repository';
 import { ExamPlanRepository, ReminderRepository } from './todos.repository';
 import { PlansService } from '../plans/plans.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
+
+const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** Class-window length in minutes (tolerates a window nudging past midnight),
+ *  clamped to the same 15–480 band a practice session uses. */
+function classDurationMin(start: string, end: string): number {
+  const toMin = (t: string): number => {
+    const [h, m] = t.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const s = toMin(start);
+  let e = toMin(end);
+  if (e <= s) e += 1440;
+  return Math.min(480, Math.max(15, e - s));
+}
 
 /** Next occurrence of one of `months` (1–12), as YYYY-MM-01. */
 function nextWindowStart(months: number[]): string | null {
@@ -56,31 +75,74 @@ export class ExamsService {
     private readonly pursuits: PursuitsService,
   ) {}
 
-  /** The standing practice block, pinned to a sitting slot's start. */
-  private practiceBlock(
+  /** The exam's practice schedule, carried on the pursuit so the engine can
+   *  place rotating self-study from the pursuit list alone (works server +
+   *  on-device). Practice itself is NO LONGER a stored block — it's derived
+   *  per-day by `placeExamPractice`, rotating across `windows` until confirmed. */
+  private examScheduleFrom(
+    config: NonNullable<ExamPlan['config']>,
+    confirmed?: ExamSlot,
+  ): PursuitExam {
+    return {
+      windows: config.slots,
+      cadencePerWeek: config.cadencePerWeek,
+      durationMin: config.durationMin,
+      // Explicit training days (when the user picked them) gate placement in
+      // the engine instead of the cadence spread.
+      ...(config.days?.length ? { days: config.days } : {}),
+      ...(confirmed ? { confirmed } : {}),
+    };
+  }
+
+  /** A fixed coaching/tuition class as a standing obligation anchor — its set
+   *  days and window, on the timeline like any commitment. Self-study (the
+   *  practice block) flows around it. */
+  private coachingBlock(
     label: string,
-    cfg: { durationMin: number; cadencePerWeek: number },
+    coaching: ExamCoaching,
     pursuitId: string,
-    startLocal: string,
   ): RecurringBlock {
     return {
-      uid: pursuitStudyUid(pursuitId),
-      title: `${label} practice`,
+      uid: pursuitCoachingUid(pursuitId),
+      title: `${label} coaching`,
       kind: 'work',
       activityType: 'focus',
       rrule:
-        spreadDays(cfg.cadencePerWeek).length >= 7
+        coaching.days.length >= 7
           ? 'FREQ=DAILY'
-          : `FREQ=WEEKLY;BYDAY=${spreadDays(cfg.cadencePerWeek).join(',')}`,
-      startLocal,
-      durationMin: cfg.durationMin,
+          : `FREQ=WEEKLY;BYDAY=${[...coaching.days].join(',')}`,
+      startLocal: coaching.start,
+      durationMin: classDurationMin(coaching.start, coaching.end),
       goal: label,
       category: 'practice',
-      energyRequirement: 0.7,
-      value: 0.75,
-      recommendation: `Practice at the sitting time — the brain performs best at the hour it trains.`,
+      energyRequirement: 0.6,
+      value: 0.7,
+      recommendation: `${label} coaching — a fixed class. Treat it as the anchor; self-study fills the gaps around it.`,
       natures: ['obligation'],
     };
+  }
+
+  /**
+   * Upsert (and optionally drop) an exam's STANDING blocks — practice and
+   * coaching — onto the user's schedule. Critically it builds on the CURRENT
+   * resolved blocks, never a fresh profile base: `resolveSchedule` picks the
+   * newest same-priority version, so appending a from-scratch base would
+   * silently shadow every *other* exam's standing blocks and wipe the user's
+   * own schedule edits. Extending the resolved set keeps them all.
+   */
+  private async persistStandingBlocks(
+    userId: string,
+    profile: OnboardingProfile,
+    upserts: RecurringBlock[],
+    removeUids: readonly string[] = [],
+  ): Promise<void> {
+    const current = await this.plans.resolveBlocks(userId, profile, today());
+    const drop = new Set<string>([...upserts.map((b) => b.uid), ...removeUids]);
+    const blocks = [...current.filter((b) => !drop.has(b.uid)), ...upserts];
+    await this.schedules.append(userId, {
+      ...this.plans.baseVersion(profile),
+      blocks,
+    });
   }
 
   /** Resolve the request into the plan's OWN config: the preset only seeds;
@@ -99,8 +161,13 @@ export class ExamsService {
       throw new BadRequestException('Unknown exam preset');
     }
     const label = req.label ?? preset!.label;
-    const slots =
-      req.slotStart != null
+    // Windows precedence: explicit `windows` (the multi-window form) wins, then
+    // a single slotStart/slotEnd (one-window / LLM path), then the preset's
+    // typical sittings, then a sane default. Practice rotates across whatever
+    // this resolves to until the slot is confirmed.
+    const slots: ExamSlot[] = req.windows?.length
+      ? req.windows
+      : req.slotStart != null
         ? [
             {
               label: 'Your slot',
@@ -117,6 +184,11 @@ export class ExamsService {
         slots,
         durationMin: req.durationMin ?? preset?.durationMin ?? 60,
         cadencePerWeek: req.cadencePerWeek ?? preset?.cadencePerWeek ?? 4,
+        // Explicit training days are the user's choice — never seeded from a
+        // preset; absent ⇒ the engine spreads by cadence.
+        days: req.days,
+        // Coaching is the user's own circumstance — never seeded from a preset.
+        coaching: req.coaching ?? undefined,
       },
       typicalMonths: preset?.exam?.typicalMonths ?? [],
       confirmLeadWeeks: preset?.exam?.confirmLeadWeeks ?? 6,
@@ -139,34 +211,39 @@ export class ExamsService {
         p.status === 'active' &&
         p.title.toLowerCase().trim() === title.toLowerCase().trim(),
     );
-    const pursuit =
-      existing ??
-      (await this.pursuits.create(userId, {
-        title,
-        kind: 'milestone',
-        nature: ['obligation'],
-        progress: {
-          unit: 'sessions',
-          current: 0,
-          minPerUnit: config.durationMin,
-        },
-        targetDate: req.examDate,
-      }));
+    const examSchedule = this.examScheduleFrom(config);
+    const pursuit = existing
+      ? await this.pursuits.update(userId, existing.id, {
+          exam: examSchedule,
+          targetDate: req.examDate ?? existing.targetDate,
+        })
+      : await this.pursuits.create(userId, {
+          title,
+          kind: 'milestone',
+          nature: ['obligation'],
+          progress: {
+            unit: 'sessions',
+            current: 0,
+            minPerUnit: config.durationMin,
+          },
+          targetDate: req.examDate,
+          // The rotation schedule rides on the pursuit — the engine places
+          // practice from it (server + on-device alike).
+          exam: examSchedule,
+        });
 
-    // 2. The standing practice block, pinned (tentatively) to the first
-    // sitting slot — kind `work`: prep lives in the obligated budget,
-    // never disguised as leisure.
-    const block = this.practiceBlock(
-      label,
-      config,
-      pursuit.id,
-      config.slots[0]?.start ?? '17:00',
+    // 2. Standing blocks: only fixed COACHING classes are stored (real anchors,
+    // kind `work` — under the ceiling, never leisure). Self-study practice is
+    // engine-DERIVED from pursuit.exam and rotates across the windows, so we
+    // also strip any stale stored practice block from the old single-pin model.
+    await this.persistStandingBlocks(
+      userId,
+      profile,
+      config.coaching
+        ? [this.coachingBlock(title, config.coaching, pursuit.id)]
+        : [],
+      [pursuitStudyUid(pursuit.id)],
     );
-    const base = this.plans.baseVersion(profile);
-    await this.schedules.append(userId, {
-      ...base,
-      blocks: [...base.blocks.filter((b) => b.uid !== block.uid), block],
-    });
 
     // 3. The plan row — config travels WITH the plan so edits never need
     // the (possibly stale) preset again.
@@ -214,9 +291,22 @@ export class ExamsService {
     const plans = await this.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);
     if (!plan) throw new NotFoundException('No such exam plan');
+    // `coaching: null` drops it; omitting leaves the existing one; an object
+    // replaces it.
+    const coaching =
+      req.coaching === null
+        ? undefined
+        : (req.coaching ?? plan.config?.coaching);
+    // `days: null` clears explicit training days back to the cadence spread;
+    // omitting leaves the existing set; an array replaces it.
+    const days =
+      req.days === null ? undefined : (req.days ?? plan.config?.days);
     const config: NonNullable<ExamPlan['config']> = {
-      slots:
-        req.slotStart != null
+      // Windows precedence mirrors create: explicit `windows` wins, then a
+      // single slotStart/slotEnd, then the plan's existing slots.
+      slots: req.windows?.length
+        ? req.windows
+        : req.slotStart != null
           ? [
               {
                 label: 'Your slot',
@@ -229,29 +319,36 @@ export class ExamsService {
             ]),
       durationMin: req.durationMin ?? plan.config?.durationMin ?? 60,
       cadencePerWeek: req.cadencePerWeek ?? plan.config?.cadencePerWeek ?? 4,
+      days,
+      coaching,
     };
     const label = req.label ?? plan.label;
 
     if (plan.pursuitId) {
       const profile = await this.profiles.get(userId);
       if (profile) {
-        const block = this.practiceBlock(
-          label.replace(/ prep$/i, ''),
-          config,
-          plan.pursuitId,
-          config.slots[0].start,
-        );
-        const base = this.plans.baseVersion(profile);
-        await this.schedules.append(userId, {
-          ...base,
-          blocks: [...base.blocks.filter((b) => b.uid !== block.uid), block],
-        });
+        const title = label.replace(/ prep$/i, '');
+        // Only coaching is stored. Always strip a stale stored practice block
+        // (practice is engine-derived now); strip coaching too if it was dropped.
+        const upserts: RecurringBlock[] = config.coaching
+          ? [this.coachingBlock(title, config.coaching, plan.pursuitId)]
+          : [];
+        const removeUids: string[] = [pursuitStudyUid(plan.pursuitId)];
+        if (!config.coaching)
+          removeUids.push(pursuitCoachingUid(plan.pursuitId));
+        await this.persistStandingBlocks(userId, profile, upserts, removeUids);
       }
-      if (req.examDate) {
-        await this.pursuits
-          .update(userId, plan.pursuitId, { targetDate: req.examDate })
-          .catch(() => undefined);
-      }
+      // Re-aim the rotation schedule (windows / cadence / length) and the
+      // target date; a confirmed plan keeps its locked window.
+      await this.pursuits
+        .update(userId, plan.pursuitId, {
+          exam: this.examScheduleFrom(
+            config,
+            plan.status === 'confirmed' ? plan.slot : undefined,
+          ),
+          ...(req.examDate ? { targetDate: req.examDate } : {}),
+        })
+        .catch(() => undefined);
     }
 
     const updated: ExamPlan = {
@@ -276,23 +373,26 @@ export class ExamsService {
     const slots = plan.config?.slots ?? [];
     const slot = slots.find((s) => s.label === req.slotLabel) ?? slots[0];
 
-    // Re-pin the standing practice block to the confirmed sitting time, and
-    // aim the pursuit at the real exam date.
+    // Lock practice to the confirmed sitting time (rotation stops — the test
+    // time is now known, so train it; synchrony effect), and aim the pursuit
+    // at the real date.
     const profile = await this.profiles.get(userId);
-    if (profile && slot && plan.pursuitId && plan.config) {
-      const base = this.plans.baseVersion(profile);
-      const block = this.practiceBlock(
-        plan.label.replace(/ prep$/i, ''),
-        plan.config,
-        plan.pursuitId,
-        slot.start,
-      );
-      await this.schedules.append(userId, {
-        ...base,
-        blocks: [...base.blocks.filter((b) => b.uid !== block.uid), block],
-      });
+    if (slot && plan.pursuitId && plan.config) {
+      // Coaching blocks (if any) ride along untouched; strip any stale stored
+      // practice block (practice is engine-derived from the locked window).
+      if (profile) {
+        await this.persistStandingBlocks(
+          userId,
+          profile,
+          [],
+          [pursuitStudyUid(plan.pursuitId)],
+        );
+      }
       await this.pursuits
-        .update(userId, plan.pursuitId, { targetDate: req.examDate })
+        .update(userId, plan.pursuitId, {
+          exam: this.examScheduleFrom(plan.config, slot),
+          targetDate: req.examDate,
+        })
         .catch(() => undefined); // pursuit may have been deleted — fine
     }
 
@@ -319,5 +419,33 @@ export class ExamsService {
       });
     }
     return confirmed;
+  }
+
+  /** Tear an exam down completely: strip its standing blocks (practice +
+   *  coaching) from the schedule, delete the obligation pursuit it created,
+   *  and clear its reminders. Without this an exam couldn't be removed —
+   *  and deleting only the pursuit left the practice block orphaned on the
+   *  timeline forever. */
+  async remove(userId: string, planId: string): Promise<void> {
+    const plans = await this.examPlans.listByUser(userId);
+    const plan = plans.find((p) => p.id === planId);
+    if (!plan) throw new NotFoundException('No such exam plan');
+
+    if (plan.pursuitId) {
+      const profile = await this.profiles.get(userId);
+      if (profile) {
+        await this.persistStandingBlocks(
+          userId,
+          profile,
+          [],
+          [pursuitStudyUid(plan.pursuitId), pursuitCoachingUid(plan.pursuitId)],
+        );
+      }
+      await this.pursuits.remove(userId, plan.pursuitId).catch(() => undefined); // already gone — fine
+    }
+    await this.reminders
+      .removeByEntity(userId, 'exam', planId)
+      .catch(() => undefined);
+    await this.examPlans.remove(userId, planId);
   }
 }

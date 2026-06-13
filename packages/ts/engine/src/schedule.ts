@@ -18,6 +18,7 @@ import type {
   HealthSnapshot,
   MediaRelease,
   Pursuit,
+  ExamSlot,
   Weekday,
   Goal,
   NatureTag,
@@ -47,11 +48,13 @@ import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
   bandFor,
   clock,
+  daysBetweenISO,
   isFree,
   isoAt,
   minutesOfISO,
   occursOn,
   rruleFor,
+  weekdayOf,
   WEEKDAY_ORDER,
   type Interval,
 } from "./time.js";
@@ -59,6 +62,8 @@ import {
   kindForNatures,
   natureDefaultsForCategory,
   placePursuitBlock,
+  pursuitCoachingUid,
+  pursuitStudyUid,
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
@@ -979,6 +984,232 @@ function applyDetectedWorkouts(
 }
 
 /**
+ * Place each active exam's PRACTICE session for `date` — the deterministic
+ * heart of exam prep, derived from the obligation pursuit's `exam` field so it
+ * behaves identically on the server and on-device (exam plans are server-only;
+ * pursuits reach the engine everywhere).
+ *
+ * Why ROTATE the sitting windows while the slot is unconfirmed (docs/research):
+ * you cannot match practice to an unknown test time, so practice cycles through
+ * every candidate window across the week and month. Encoding variability and
+ * the variability-of-practice / contextual-interference findings (Godden &
+ * Baddeley 1975; Battig 1966; Shea & Morgan 1979; meta-analysis Sci. Rep. 2024)
+ * show varied practice can depress immediate acquisition yet improve retention
+ * and TRANSFER — here, transfer to whichever window turns out to be the real
+ * one, with the mind trained to be sharp at each. Once the slot is CONFIRMED,
+ * practice locks to it (the synchrony effect / time-of-day-specific
+ * consolidation: perform at the hour you trained).
+ *
+ * FREE TIME comes first. Each training day, practice lands in a real
+ * consolidated free slot, preferring the candidate window that actually has
+ * one — plasticity (rotating windows for variety) is the tiebreaker AMONG
+ * free-enough windows, never an excuse to drop a session onto a busy hour. A
+ * window the exam's OWN coaching covers is skipped (you're in class). A window
+ * blocked by WORK is not silently buried: if another window is free, practice
+ * trains there and a note names the work-blocked one (swap if you'd rather);
+ * only when NO window has consolidated free time does practice overlap the
+ * preferred window and surface the genuine either/or for the user to resolve.
+ * Training DAYS are the user's explicit choice (`ex.days`) when set; otherwise
+ * an even spread by cadence — Pendi never silently decides which days are off.
+ */
+function placeExamPractice(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  effectiveSleepMin: number,
+  pursuits: readonly Pursuit[] | undefined,
+  excluded: ReadonlySet<string>,
+): { blocks: PlanBlock[]; notes: string[] } {
+  const placed: PlanBlock[] = [];
+  const notes: string[] = [];
+  if (!pursuits?.length) return { blocks: placed, notes };
+
+  const weekday = weekdayOf(date);
+  // Absolute day index → rotation offset among free windows (variety/plasticity).
+  const dayNum = daysBetweenISO("1970-01-01", date);
+
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const windDown = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+
+  const ivOf = (b: PlanBlock): Interval => {
+    const s = unfold(minutesOfISO(b.start));
+    const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+    return [s, e];
+  };
+  // An exam's own (possibly stale, pre-rotation) stored practice block is
+  // ignored so it can't masquerade as a conflict — the caller supersedes it.
+  const examStudyUids = new Set(
+    pursuits.filter((p) => p.exam).map((p) => pursuitStudyUid(p.id)),
+  );
+  // The day's occupied intervals — shared by the free-slot search and clash
+  // detection (same unfold+sort pattern as placePursuitBlock / placeReleaseBlock).
+  const busy: Interval[] = blocks
+    .filter((b) => !examStudyUids.has(b.uid))
+    .map(ivOf)
+    .sort((a, b) => a[0] - b[0]);
+
+  for (const p of pursuits) {
+    if (p.status !== "active" || !p.exam) continue;
+    const uid = pursuitStudyUid(p.id);
+    if (excluded.has(uid)) continue;
+    const ex = p.exam;
+
+    // DAY GATE: the user's explicit training days when set; otherwise an even
+    // spread for the cadence. Never silently decides which days are off.
+    const trainDays = ex.days?.length ? ex.days : spreadDays(ex.cadencePerWeek);
+    if (!trainDays.includes(weekday)) continue;
+
+    const dur = Math.min(480, Math.max(20, ex.durationMin));
+    const FLOOR = Math.min(dur, 45); // partial-fit floor (handles dur < 45)
+    // Confirmed → the one known window; tentative → all candidates (rotation
+    // happens AFTER free-fit, so we never pre-rotate onto a busy window).
+    const candidates: ExamSlot[] = ex.confirmed ? [ex.confirmed] : ex.windows;
+
+    // Largest consolidated free sub-interval of a window (unfolded minutes),
+    // clamped to the wind-down rim. null when nothing ≥ FLOOR fits.
+    const freeSlotIn = (w: ExamSlot): { start: number; len: number } | null => {
+      const wStart = unfold(parseClock(w.start));
+      let wEnd = unfold(parseClock(w.end));
+      if (wEnd <= wStart) wEnd += 1440; // window crosses midnight
+      wEnd = Math.min(wEnd, windDown); // never spill past wind-down
+      if (wEnd - wStart < FLOOR) return null;
+      let best: { start: number; len: number } | null = null;
+      let cursor = wStart;
+      const consider = (from: number, to: number) => {
+        const len = to - from;
+        if (len >= FLOOR && (!best || len > best.len))
+          best = { start: from, len };
+      };
+      for (const [s, e] of busy) {
+        if (e <= cursor) continue;
+        if (s >= wEnd) break;
+        if (s > cursor) consider(cursor, Math.min(s, wEnd));
+        cursor = Math.max(cursor, e);
+        if (cursor >= wEnd) break;
+      }
+      if (cursor < wEnd) consider(cursor, wEnd);
+      return best;
+    };
+
+    // The work block (if any) sharing a window — the either/or the USER decides.
+    const coachingUid = pursuitCoachingUid(p.id);
+    const workClashIn = (w: ExamSlot): PlanBlock | null => {
+      const ws = unfold(parseClock(w.start));
+      let we = unfold(parseClock(w.end));
+      if (we <= ws) we += 1440;
+      return (
+        blocks.find((b) => {
+          if (
+            b.kind !== "work" ||
+            b.uid === coachingUid ||
+            examStudyUids.has(b.uid)
+          )
+            return false;
+          const [os, oe] = ivOf(b);
+          return ws < oe && os < we;
+        }) ?? null
+      );
+    };
+
+    // (1) Coaching-skip (absolute): a window your OWN class covers needs no
+    // self-study — you're already in it.
+    const coachingIvs: Interval[] = blocks
+      .filter((b) => b.uid === coachingUid)
+      .map(ivOf);
+    const inClass = (w: ExamSlot): boolean => {
+      const s = unfold(parseClock(w.start));
+      const e = s + dur;
+      return coachingIvs.some(([os, oe]) => s < oe && os < e);
+    };
+    const open = candidates.filter((w) => !inClass(w));
+    if (open.length === 0) {
+      notes.push(
+        `${p.title}: your coaching already covers today's sitting windows — no extra self-study needed.`,
+      );
+      continue;
+    }
+
+    // (2) Free-fit ranking (PRIMARY): prefer windows with a consolidated free
+    // slot — full fit before partial. Free time is never ignored for rotation.
+    const analysed = open.map((w) => ({ w, free: freeSlotIn(w) }));
+    const fitFull = analysed.filter((a) => a.free && a.free.len >= dur);
+    const fitPartial = analysed.filter((a) => a.free); // free != null ⇒ ≥ FLOOR
+    const fitting = fitFull.length ? fitFull : fitPartial;
+
+    let chosen: ExamSlot;
+    let startMin: number;
+    let slotLen: number;
+    let clash: PlanBlock | null = null;
+    let blockedNote: string | null = null;
+
+    if (fitting.length > 0) {
+      // (3) Rotation is the tiebreaker AMONG already-fitting windows only.
+      const idx = ((dayNum % fitting.length) + fitting.length) % fitting.length;
+      const pick = fitting[idx];
+      chosen = pick.w;
+      startMin = pick.free!.start;
+      slotLen = Math.min(dur, pick.free!.len);
+      // (4) Did WORK push us out of a different candidate window? Name it so the
+      // user keeps their context + choice — without burying prep on a busy hour.
+      const bumped = analysed.find(
+        (a) => !a.free && a.w !== chosen && workClashIn(a.w),
+      );
+      if (bumped) {
+        blockedNote =
+          `${p.title}: your ${bumped.w.label || bumped.w.start} window overlaps Work today — ` +
+          `trained the ${chosen.label || chosen.start} window (${chosen.start}) instead. Swap if you'd rather.`;
+      }
+    } else {
+      // (5) ALL-BLOCKED fallback (the only overlapping path): no consolidated
+      // free time anywhere. Place at the rotation-preferred window and surface
+      // the genuine either/or — confirmed exams reach here too (never skipped).
+      const idx = ((dayNum % open.length) + open.length) % open.length;
+      chosen = open[idx];
+      startMin = unfold(parseClock(chosen.start));
+      slotLen = dur;
+      clash = workClashIn(chosen);
+    }
+
+    const endMin = startMin + slotLen;
+    placed.push({
+      id: `${date}-${uid}`,
+      uid,
+      recurring: false,
+      title: `${p.title} practice`,
+      start: isoAt(date, startMin),
+      end: isoAt(date, endMin),
+      kind: "work",
+      energy: bandFor(energyAt(curve, startMin % 1440)),
+      recommendation: clash
+        ? `This ${chosen.label || "sitting"} window (${chosen.start}) overlaps "${clash.title}" — both are valid here, so it's yours to call: keep this prep or "${clash.title}", and drop the other from today.`
+        : ex.confirmed
+          ? `Practice at your confirmed ${chosen.start} sitting time — the mind performs best at the hour it has trained.`
+          : `Practice in the ${chosen.label || "next"} window (${chosen.start}). Rotating your candidate slots until the date is set trains you for every one — so whichever it turns out to be, you're already in the zone.`,
+      activityType: "focus",
+      category: "practice",
+      interest: p.title,
+      energyRequirement: 0.7,
+      expectedEnergyDelta: defaultDelta("focus"),
+      value: 0.75,
+      natures: ["obligation"],
+    });
+    if (clash) {
+      notes.push(
+        `${p.title} prep and "${clash.title}" both sit at ${chosen.start} today — a real prep window either way, so the choice is yours: keep one, drop the other.`,
+      );
+    } else if (blockedNote) {
+      notes.push(blockedNote);
+    }
+  }
+
+  return { blocks: placed, notes };
+}
+
+/**
  * Expand a schedule's recurring blocks for one date, apply that day's overrides,
  * resolve per-day conflicts (anchors yield to that day's fixed obligations),
  * optionally suggest a watch slot for tracked releases, apply weather/amenity
@@ -1086,6 +1317,26 @@ export function expandSchedule(
   );
   blocks = resolution.blocks;
 
+  // Exam practice: rotate each active exam's session across its candidate
+  // sitting windows (or lock to the confirmed one), skipping windows held by a
+  // class/commitment that day. Placed BEFORE the optional suggestions so it
+  // outranks discretionary blocks; supersedes any stale stored practice block
+  // sharing its uid (migration off the old single-pin model).
+  const examPractice = placeExamPractice(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.pursuits,
+    excluded,
+  );
+  if (examPractice.blocks.length) {
+    const examUids = new Set(examPractice.blocks.map((b) => b.uid));
+    blocks = blocks.filter((b) => !examUids.has(b.uid));
+    blocks.push(...examPractice.blocks);
+  }
+
   // A near-finish pursuit gets one suggested session in prime evening time
   // (placed first, so a release suggestion lands in a second gap if any).
   const pursuitBlock = placePursuitBlock(
@@ -1175,6 +1426,7 @@ export function expandSchedule(
     quota,
     conflictNotes: [
       ...resolution.conflictNotes,
+      ...examPractice.notes,
       ...detected.notes,
       ...quotaNotes(profile, quota),
     ],

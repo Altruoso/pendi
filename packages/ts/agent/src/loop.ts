@@ -1,0 +1,274 @@
+/**
+ * The agentic chat turn — Express-free. It streams text + tool calls through a
+ * `ChatSink` (the server's writes SSE frames; the on-device client's pushes a
+ * queue an async generator drains), dispatches tools against a `ToolCtx`, loops
+ * until the model is done, persists the exchange, and reports mutated dates.
+ *
+ * Carried over verbatim from the API: the affirmative/claim nudge retry, the
+ * forced `tool_choice:{type:'any'}` retry (which drops `thinking` for that one
+ * call — required by the SDK), raw-replay persistence, and the persona
+ * `cache_control` breakpoint so prompt caching still hits.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import type { ChatMessage, ChatToolUse } from "@pendi/types";
+import type { ToolCtx } from "./ports.js";
+import type { ChatSink } from "./events.js";
+import { PERSONA } from "./persona.js";
+import { CHAT_TOOLS, runLlmTool } from "./tools/index.js";
+
+const MAX_LOOPS = 8;
+/** History window each turn loads for replay (callers pass it to `history`). */
+export const HISTORY_LIMIT = 30;
+
+export interface ChatTurnDeps {
+  /** A ready Anthropic client (the caller checked availability/keys). */
+  client: Anthropic;
+  model: string;
+  /** Bound user/profile/health + the tool ports. */
+  ctx: ToolCtx;
+  /** Transport sink — receives every event this turn emits. */
+  sink: ChatSink;
+  /** Pre-built volatile context block (`buildContextBlock`). */
+  context: string;
+  /** Conversation so far, oldest→newest (`ChatMessageRepository.history`). */
+  history: ChatMessage[];
+  /** Persist this turn (the user message + the assistant message w/ raw record). */
+  persist: (turn: {
+    userText: string;
+    assistantText: string;
+    tools: ChatToolUse[];
+    raw?: Anthropic.MessageParam[];
+  }) => Promise<void>;
+  /** Optional failure hook (the server logs via its Nest Logger). */
+  onError?: (err: unknown) => void;
+  /** Optional abort signal — aborts the in-flight model request (the
+   *  on-device generator wires the caller's signal here). */
+  signal?: AbortSignal;
+}
+
+/**
+ * Run one agentic turn for `message`. Emits `text`/`tool_start`/`tool_result`/
+ * `plan_updated` through the sink, always closing with `done` (and `error`
+ * first if the turn threw). Never rejects.
+ */
+export async function runChatTurn(
+  message: string,
+  deps: ChatTurnDeps,
+): Promise<void> {
+  const { client, model, ctx, sink, context, history } = deps;
+  const mutated = new Set<string>();
+  const toolLog: ChatToolUse[] = [];
+  let assistantText = "";
+  try {
+    // Replay history so the model's in-context past SHOWS real tool calling.
+    // Text-only replay taught it that prose claims are how edits happen —
+    // recent assistant turns therefore splice their raw provider blocks
+    // (tool_use + tool_result) back in verbatim; older or raw-less turns
+    // fall back to clean text with a user-side summary note.
+    const RAW_REPLAY_TURNS = 6;
+    const rawEligible = new Set(
+      history
+        .map((m, i) => ({ m, i }))
+        .filter(
+          ({ m }) =>
+            m.role === "assistant" && Array.isArray(m.raw) && m.raw.length,
+        )
+        .slice(-RAW_REPLAY_TURNS)
+        .map(({ i }) => i),
+    );
+    const messages: Anthropic.MessageParam[] = [];
+    let pendingToolNote = "";
+    history.forEach((m, i) => {
+      if (m.role === "assistant") {
+        if (rawEligible.has(i)) {
+          messages.push(...(m.raw as Anthropic.MessageParam[]));
+          return;
+        }
+        // Strip the legacy "[actions taken: …]" lines older threads carry
+        // inside the stored text — the model imitates anything it sees.
+        const cleanText = m.text
+          .replace(/\[actions taken:[^\]]*\]/gi, "")
+          .trim();
+        messages.push({ role: "assistant", content: cleanText || "…" });
+        if (m.tools?.length) {
+          pendingToolNote = `[server note: your previous reply executed these tools — ${m.tools
+            .map((t) => t.summary)
+            .join("; ")}. Their effects are already applied.]\n\n`;
+        }
+      } else {
+        messages.push({
+          role: "user",
+          content: `${pendingToolNote}${m.text || "…"}`,
+        });
+        pendingToolNote = "";
+      }
+    });
+    messages.push({ role: "user", content: `${pendingToolNote}${message}` });
+    // Everything pushed past this point is this turn's raw record.
+    const rawStart = messages.length;
+
+    const system: Anthropic.TextBlockParam[] = [
+      {
+        type: "text",
+        text: PERSONA,
+        cache_control: { type: "ephemeral" },
+      },
+      {
+        type: "text",
+        text: `Current context (refreshed each turn):\n${context}`,
+      },
+    ];
+
+    // Failure shape this guards: the model ANSWERS with prose that claims a
+    // change ("Done — …", "now runs 18:30") or accepts a proposal turn,
+    // while calling zero tools. One deterministic retry: tool_choice "any"
+    // physically forces a tool call (thinking must be off for that request).
+    const isAffirmative =
+      message.trim().length <= 120 &&
+      /^(yes|yeah|yep|sure|ok(ay)?|please|do it|go ahead|sounds good|fit|perfect|alright)\b/i.test(
+        message.trim(),
+      );
+    const CLAIM_RE =
+      /(^|[.!]\s*)(done|fixed|sorted|all set)\b|\b(i('|’)ve|i have|just|now) (added|moved|removed|updated|swapped|rescheduled|placed|set|shifted|cleared)\b|\bnow (runs|starts|sits)\b/i;
+    let toolsThisTurn = 0;
+    let forceToolsNext = false;
+    let nudged = false;
+    let finalContent: Anthropic.ContentBlock[] | null = null;
+    for (let loop = 0; loop < MAX_LOOPS; loop++) {
+      const forced = forceToolsNext;
+      forceToolsNext = false;
+      const stream = client.messages.stream(
+        {
+          model,
+          max_tokens: 8000,
+          // Forced tool choice is incompatible with thinking — the
+          // corrective retry trades thought for a guaranteed tool call.
+          ...(forced
+            ? { tool_choice: { type: "any" as const } }
+            : { thinking: { type: "adaptive" as const } }),
+          system,
+          tools: CHAT_TOOLS,
+          messages,
+        },
+        deps.signal ? { signal: deps.signal } : undefined,
+      );
+      stream.on("text", (delta) => {
+        assistantText += delta;
+        sink.emit({ type: "text", delta });
+      });
+      const msg = await stream.finalMessage();
+      const toolUses = msg.content.filter(
+        (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
+      );
+      if (!toolUses.length) {
+        const claimsAction = CLAIM_RE.test(assistantText);
+        if (toolsThisTurn === 0 && !nudged && (isAffirmative || claimsAction)) {
+          nudged = true;
+          forceToolsNext = true;
+          messages.push({ role: "assistant", content: msg.content });
+          messages.push({
+            role: "user",
+            content:
+              "[server note: the user's last message required action, but your reply changed nothing — no tool ran. Execute the change now with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit.]",
+          });
+          continue;
+        }
+        finalContent = msg.content;
+        break;
+      }
+      toolsThisTurn += toolUses.length;
+
+      messages.push({ role: "assistant", content: msg.content });
+      const results: Anthropic.ToolResultBlockParam[] = [];
+      for (const tu of toolUses) {
+        sink.emit({ type: "tool_start", name: tu.name });
+        try {
+          const outcome = await runLlmTool(tu.name, ctx, tu.input);
+          toolLog.push({ name: tu.name, summary: outcome.summary });
+          if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);
+          sink.emit({
+            type: "tool_result",
+            name: tu.name,
+            summary: outcome.summary,
+          });
+          results.push({
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: JSON.stringify(outcome.result).slice(0, 8000),
+          });
+        } catch (err) {
+          const why = (err as Error).message.slice(0, 300);
+          sink.emit({
+            type: "tool_result",
+            name: tu.name,
+            summary: `Couldn't ${tu.name}: ${why}`,
+          });
+          results.push({
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: `Error: ${why}`,
+            is_error: true,
+          });
+        }
+      }
+      messages.push({ role: "user", content: results });
+    }
+
+    if (mutated.size) sink.emit({ type: "plan_updated", dates: [...mutated] });
+
+    // Persist the provider-format record of this turn (minus thinking
+    // blocks — droppable across turns) so future replays show the real
+    // tool_use/tool_result sequence instead of prose claims.
+    const stripThinking = (
+      m: Anthropic.MessageParam,
+    ): Anthropic.MessageParam =>
+      Array.isArray(m.content)
+        ? {
+            ...m,
+            content: m.content.filter(
+              (b) =>
+                (b as { type?: string }).type !== "thinking" &&
+                (b as { type?: string }).type !== "redacted_thinking",
+            ),
+          }
+        : m;
+    const rawTurn = messages
+      .slice(rawStart)
+      .map(stripThinking)
+      .filter((m) => !Array.isArray(m.content) || m.content.length > 0);
+    // The final tool-less response never got pushed onto `messages` —
+    // append exactly THAT content (not the accumulated text, which would
+    // duplicate prose already inside earlier blocks).
+    if (finalContent) {
+      const closer = stripThinking({
+        role: "assistant",
+        content: finalContent,
+      });
+      if (Array.isArray(closer.content) && closer.content.length) {
+        rawTurn.push(closer);
+      }
+    } else if (rawTurn.length && rawTurn[rawTurn.length - 1].role === "user") {
+      // MAX_LOOPS exhausted mid-tools: close on an assistant message so the
+      // spliced replay keeps strict alternation.
+      rawTurn.push({
+        role: "assistant",
+        content: assistantText.trim() || "…",
+      });
+    }
+
+    await deps.persist({
+      userText: message,
+      assistantText: assistantText.trim() || "(adjusted your plan)",
+      tools: toolLog,
+      raw: rawTurn.length ? rawTurn : undefined,
+    });
+  } catch (err) {
+    deps.onError?.(err);
+    sink.emit({
+      type: "error",
+      message: "Something hiccuped on my side — try that once more?",
+    });
+  } finally {
+    sink.emit({ type: "done" });
+  }
+}

@@ -85,7 +85,6 @@ const NatureTags = z
     return arr.length ? arr : ["personal"];
   });
 
-
 // ── Accounts & auth (web is account-required) ─────────────────────────────────
 
 /** A public user account (never includes the password hash). */
@@ -1169,6 +1168,43 @@ export type PursuitLogEntry = z.infer<typeof PursuitLogEntry>;
 export const PursuitStatus = z.enum(["active", "done", "shelved"]);
 export type PursuitStatus = z.infer<typeof PursuitStatus>;
 
+/** A named clock window — an exam sitting time, a candidate slot. */
+export const ExamSlot = z.object({
+  label: z.string(),
+  start: ClockTime,
+  end: ClockTime,
+});
+export type ExamSlot = z.infer<typeof ExamSlot>;
+
+/**
+ * Exam scheduling carried ON the obligation pursuit, so the deterministic
+ * engine can place practice from the pursuit list alone — exam plans are
+ * server-only, but pursuits reach the engine on every path (server AND
+ * on-device). The ExamPlan stays the editable source of truth; the exam flow
+ * mirrors the placement-relevant bits here.
+ *
+ * The rotation principle (docs/research): while the slot is UNCONFIRMED you
+ * cannot match practice to an unknown test time, so practice rotates across
+ * every candidate window — encoding variability + variability-of-practice
+ * (Battig 1966; Shea & Morgan 1979) train transfer to whichever turns out
+ * real. Once CONFIRMED it collapses to that one window (synchrony effect /
+ * time-of-day-specific consolidation — perform at the hour you trained).
+ */
+export const PursuitExam = z.object({
+  /** Candidate sitting windows; practice rotates across these while tentative. */
+  windows: z.array(ExamSlot).min(1),
+  /** Practice sessions per week — the rotation's cadence (the auto-spread). */
+  cadencePerWeek: z.number().int().min(1).max(7),
+  /** Explicit training weekdays; when set they gate practice instead of the
+   *  cadence spread (the user picks the days — Pendi never decides them). */
+  days: z.array(Weekday).min(1).max(7).optional(),
+  /** Length of each self-study practice session, minutes. */
+  durationMin: z.number().int().min(15).max(480),
+  /** The confirmed sitting window once known — practice locks here (no rotation). */
+  confirmed: ExamSlot.optional(),
+});
+export type PursuitExam = z.infer<typeof PursuitExam>;
+
 export const Pursuit = z.object({
   id: z.string(),
   title: z.string().min(1).max(120),
@@ -1178,6 +1214,9 @@ export const Pursuit = z.object({
   imageUrl: z.string().optional(),
   progress: PursuitProgress,
   targetDate: z.iso.date().optional(),
+  /** Set when this pursuit is an exam: its sitting windows + cadence drive
+   *  engine-placed rotating practice. Absent on ordinary pursuits. */
+  exam: PursuitExam.optional(),
   /** Recurring profile Goal (label) this pursuit advances, if any. */
   linkedGoalLabel: z.string().optional(),
   /** Recovery experiences a session affords (docs/GOALS.md). */
@@ -1203,6 +1242,8 @@ export const CreatePursuitRequest = z.object({
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
   targetDate: z.iso.date().optional(),
+  /** Exam scheduling (set by the exam flow, not the manual pursuit form). */
+  exam: PursuitExam.optional(),
   linkedGoalLabel: z.string().optional(),
   affordances: z.array(RecoveryAffordance).optional(),
   nature: z.array(NatureTag).optional(),
@@ -1521,6 +1562,17 @@ export type FocusSession = z.infer<typeof FocusSession>;
 export const RecordFocusRequest = FocusSession.omit({ id: true });
 export type RecordFocusRequest = z.infer<typeof RecordFocusRequest>;
 
+/** Fixed coaching/tuition classes for an exam — real obligation blocks on the
+ *  timeline (days + class window). Self-study (the standing practice block)
+ *  fills around them; the form shows the resulting weekly split so the user
+ *  can balance the two. Coaching has set hours, so it's commitment-shaped. */
+export const ExamCoaching = z.object({
+  days: z.array(Weekday).min(1).max(7),
+  start: ClockTime,
+  end: ClockTime,
+});
+export type ExamCoaching = z.infer<typeof ExamCoaching>;
+
 /** An exam the user is preparing for (drives slot-pinned practice + reminders). */
 export const ExamPlan = z.object({
   id: z.string(),
@@ -1529,9 +1581,7 @@ export const ExamPlan = z.object({
   label: z.string(),
   status: z.enum(["tentative", "confirmed"]).default("tentative"),
   /** The confirmed sitting slot, once known. */
-  slot: z
-    .object({ label: z.string(), start: ClockTime, end: ClockTime })
-    .optional(),
+  slot: ExamSlot.optional(),
   examDate: z.iso.date().optional(),
   /** The obligation pursuit this plan tracks (exams are pursuits, not hobbies). */
   pursuitId: z.string().optional(),
@@ -1539,11 +1589,17 @@ export const ExamPlan = z.object({
    *  user's edits live here and win (catalog data goes stale). */
   config: z
     .object({
-      slots: z.array(
-        z.object({ label: z.string(), start: ClockTime, end: ClockTime }),
-      ),
+      /** Candidate sitting windows — practice rotates across these while the
+       *  exam is tentative, then locks to the confirmed one. */
+      slots: z.array(ExamSlot),
       durationMin: z.number().int().min(15).max(480),
       cadencePerWeek: z.number().int().min(1).max(7),
+      /** Explicit training weekdays; when set they gate practice instead of the
+       *  cadence spread (the user picks the days). */
+      days: z.array(Weekday).min(1).max(7).optional(),
+      /** Fixed coaching/tuition classes, when the user takes them — the
+       *  self-study practice block is sized/placed around these. */
+      coaching: ExamCoaching.optional(),
     })
     .optional(),
   createdAt: z.iso.datetime(),
@@ -1562,26 +1618,40 @@ export const CreateExamPlanRequest = z
     label: z.string().min(1).max(80).optional(),
     /** Known exam date (else reminders key off the typical window). */
     examDate: z.iso.date().optional(),
-    /** Sitting window practice pins to (e.g. 09:00–12:00). */
+    /** Candidate sitting windows — practice rotates across them until the slot
+     *  is confirmed. Takes precedence over slotStart/slotEnd when given. */
+    windows: z.array(ExamSlot).min(1).optional(),
+    /** Single sitting window (legacy / one-window path) — practice pins here. */
     slotStart: ClockTime.optional(),
     slotEnd: ClockTime.optional(),
     /** Practice session length + cadence; preset/defaults fill the gaps. */
     durationMin: z.number().int().min(15).max(480).optional(),
     cadencePerWeek: z.number().int().min(1).max(7).optional(),
+    /** Explicit training weekdays — when set they gate practice instead of the
+     *  cadence spread. Omit to let Pendi spread by cadencePerWeek. */
+    days: z.array(Weekday).min(1).max(7).optional(),
+    /** Fixed coaching/tuition classes, if any — omit when self-study only. */
+    coaching: ExamCoaching.optional(),
   })
   .refine((v) => v.examId != null || v.label != null, {
     message: "pass examId or describe the exam (label)",
   });
 export type CreateExamPlanRequest = z.infer<typeof CreateExamPlanRequest>;
 
-/** Patch an existing plan — everything stays editable after creation. */
+/** Patch an existing plan — everything stays editable after creation.
+ *  `coaching: null` explicitly drops coaching; omitting it leaves it as-is. */
 export const UpdateExamPlanRequest = z.object({
   label: z.string().min(1).max(80).optional(),
   examDate: z.iso.date().optional(),
+  windows: z.array(ExamSlot).min(1).optional(),
   slotStart: ClockTime.optional(),
   slotEnd: ClockTime.optional(),
   durationMin: z.number().int().min(15).max(480).optional(),
   cadencePerWeek: z.number().int().min(1).max(7).optional(),
+  /** Explicit training weekdays (override the cadence spread); `null` clears
+   *  them back to the auto-spread, omitting leaves them as-is. */
+  days: z.array(Weekday).min(1).max(7).nullable().optional(),
+  coaching: ExamCoaching.nullable().optional(),
 });
 export type UpdateExamPlanRequest = z.infer<typeof UpdateExamPlanRequest>;
 
@@ -1590,6 +1660,41 @@ export const ConfirmExamPlanRequest = z.object({
   slotLabel: z.string(),
 });
 export type ConfirmExamPlanRequest = z.infer<typeof ConfirmExamPlanRequest>;
+
+/** AI prefill for the exam form (the "✨ Autofill" button). Every field is a
+ *  starting point the user reviews and edits — catalog/AI knowledge goes
+ *  stale, so the user's word always wins. `aiAvailable: false` means no key is
+ *  configured; the manual form and presets carry on unaffected. Coaching is
+ *  never guessed — it's the user's own circumstance. */
+export const ExamSuggestion = z.object({
+  aiAvailable: z.boolean(),
+  examDate: z.iso.date().optional(),
+  /** Candidate sitting windows the AI looked up — many exams run multiple
+   *  shifts; the form fills them all and practice rotates across them. Label
+   *  is cosmetic (the form derives its own from the time). */
+  windows: z
+    .array(
+      z.object({
+        label: z.string().default(""),
+        start: ClockTime,
+        end: ClockTime,
+      }),
+    )
+    .optional(),
+  /** Single-window fallback (used only when `windows` is absent). */
+  slotStart: ClockTime.optional(),
+  slotEnd: ClockTime.optional(),
+  durationMin: z.number().int().min(15).max(480).optional(),
+  cadencePerWeek: z.number().int().min(1).max(7).optional(),
+  note: z.string().max(280).optional(),
+});
+export type ExamSuggestion = z.infer<typeof ExamSuggestion>;
+
+/** Request for AI exam prefill — just the exam name/description. */
+export const SuggestExamRequest = z.object({
+  label: z.string().min(1).max(80),
+});
+export type SuggestExamRequest = z.infer<typeof SuggestExamRequest>;
 
 /** One reader item; `summary`/`content` are sanitized server-side at ingest. */
 export const FeedItem = z.object({

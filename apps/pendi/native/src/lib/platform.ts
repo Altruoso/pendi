@@ -7,3 +7,10 @@ export const TAURI_PLATFORM: string =
 	(import.meta.env.TAURI_ENV_PLATFORM as string | undefined) ?? 'desktop';
 
 export const IS_MOBILE = TAURI_PLATFORM === 'android' || TAURI_PLATFORM === 'ios';
+
+/**
+ * Apple platforms — iOS and macOS — where the native Liquid Glass bottom nav
+ * is available. macOS reports as 'darwin'. Used to dead-code-eliminate the
+ * liquid-glass plugin import from Windows/Linux/Android builds.
+ */
+export const IS_APPLE = TAURI_PLATFORM === 'ios' || TAURI_PLATFORM === 'darwin';

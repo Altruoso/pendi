@@ -54,6 +54,16 @@ export function addDaysISO(date: string, n: number): string {
     .slice(0, 10);
 }
 
+/**
+ * Current date as ISO `yyyy-mm-dd` (system clock, UTC). The one ambient-time
+ * read in the engine — every planning function takes `date` explicitly so it
+ * stays deterministic; this is the convenience callers use to get "today".
+ */
+export const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** Alias of {@link addDaysISO} — ISO date `n` days after `iso`. */
+export const addDays = addDaysISO;
+
 /** Whole days from `a` to `b` (positive when `b` is later). */
 export function daysBetweenISO(a: string, b: string): number {
   const [ay, am, ad] = a.split("-").map(Number);

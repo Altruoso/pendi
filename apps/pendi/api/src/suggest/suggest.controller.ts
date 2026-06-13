@@ -9,9 +9,11 @@ import {
 import { z } from 'zod';
 import {
   AssessPlanRequest,
+  SuggestExamRequest,
   SuggestKind,
   type AssessPlanResponse,
   type EnrichAmenityResponse,
+  type ExamSuggestion,
   type SuggestResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -54,6 +56,20 @@ export class SuggestController {
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile yet');
     return this.suggest.suggest(parsed.data.kind, profile);
+  }
+
+  /** Prefill the exam-prep form from an exam name (the "✨ Autofill" button).
+   *  Optional accelerator — the manual form & presets work without a key. */
+  @Post('exams/suggest')
+  async suggestExam(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ExamSuggestion> {
+    const parsed = SuggestExamRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const profile = await this.profiles.get(userId);
+    if (!profile) throw new NotFoundException('No profile yet');
+    return this.suggest.suggestExam(parsed.data.label, profile);
   }
 
   /** Tag a free-text amenity with capabilities (heuristics + AI when keyed). */

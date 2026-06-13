@@ -1,3 +1,6 @@
 [submodule "packages/tauri-plugin-health"]
-	path = packages/tauri-plugin-health
+	path = packages/tauri/tauri-plugin-health
 	url = git@github.com:sosweetham/tauri-plugin-health.git
+[submodule "packages/tauri/tauri-plugin-system-components"]
+	path = packages/tauri/tauri-plugin-system-components
+	url = git@github.com:sosweetham/tauri-plugin-system-components.git

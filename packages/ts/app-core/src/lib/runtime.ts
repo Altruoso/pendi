@@ -1,6 +1,7 @@
 import type { ConnectivityMode } from '@pendi/types';
 import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
+import type { NativeNavBridge } from './native-nav.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -34,6 +35,12 @@ export interface AppRuntime {
 	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
 	 */
 	health?: HealthBridge;
+	/**
+	 * Apple-only native bottom nav (Liquid Glass tab bar). Provided by the
+	 * native shell on iOS/macOS; everywhere else it's undefined and the shared
+	 * HTML nav pill renders instead.
+	 */
+	nativeNav?: NativeNavBridge;
 }
 
 const TOKEN_KEY = 'pendi_token';
@@ -80,5 +87,6 @@ export const runtime = {
 	fetchImpl: () => current.fetchImpl(),
 	authInvalid: () => current.onAuthInvalid?.(),
 	createApi: (): PendiApi | undefined => current.createApi?.(),
-	health: (): HealthBridge | undefined => current.health
+	health: (): HealthBridge | undefined => current.health,
+	nativeNav: (): NativeNavBridge | undefined => current.nativeNav
 };

@@ -3,7 +3,7 @@ import type {
   HealthSnapshot,
   OnboardingProfile,
 } from '@pendi/types';
-import type { PursuitContextEntry } from '../pursuits/pursuit-context';
+import type { PursuitContextEntry } from '@pendi/engine';
 
 /** DI token for the active plan generator. */
 export const PLAN_GENERATOR = Symbol('PLAN_GENERATOR');

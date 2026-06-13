@@ -210,4 +210,15 @@ export class TodosController {
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.exams.confirm(userId, id, parsed.data);
   }
+
+  /** Remove an exam plan and everything it created (pursuit, standing
+   *  practice/coaching blocks, reminders). */
+  @Delete('exams/plans/:id')
+  async deleteExamPlan(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.exams.remove(userId, id);
+    return { ok: true };
+  }
 }

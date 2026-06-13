@@ -23,6 +23,7 @@
 		"@fontsource/opendyslexic": "^5.2.5",
 		"@internationalized/date": "^3.12.0",
 		"@lucide/svelte": "^1.17.0",
+		"@pendi/agent": "workspace:*",
 		"@pendi/app-core": "workspace:*",
 		"@pendi/client": "workspace:*",
 		"@pendi/data": "workspace:*",
@@ -42,6 +43,7 @@
 		"sveltekit-superforms": "catalog:",
 		"tailwind-merge": "^3.3.1",
 		"tauri-plugin-health-api": "workspace:*",
+		"tauri-plugin-system-components-api": "workspace:*",
 		"uqr": "^0.1.3",
 		"zod": "catalog:"
 	},

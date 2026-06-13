@@ -14,25 +14,32 @@
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
+	import { byok } from '$lib/byok.svelte';
 	import { initNativeRuntime } from '$lib/runtime';
-	import { ensureUnlocked } from '$lib/lock';
+	import { appLock } from '$lib/lock.svelte';
+	import { IS_APPLE } from '$lib/platform';
 
 	let { children } = $props();
 	let ready = $state(false);
 	let locked = $state(false);
 
 	async function unlock() {
-		locked = !(await ensureUnlocked());
+		locked = !(await appLock.ensureUnlocked());
 	}
 
 	onMount(async () => {
 		await conn.init(DEFAULT_API_URL);
+		await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
 		await initNativeRuntime();
-		prefs.init();
+		// On Apple, open following the OS appearance in SF Pro by default (first
+		// run only — a saved choice always wins).
+		prefs.init(IS_APPLE ? { theme: 'system', appFont: 'apple' } : undefined);
 		void health.init(); // non-blocking; inert off mobile
+		void appLock.init(); // load the app-lock opt-in + availability (never prompts)
 		if (conn.configured) {
 			if (conn.mode !== 'local') void auth.restore();
-			// Mobile-only biometric gate; instant pass-through on desktop.
+			// Biometric gate only when the user opted in (Settings → Advanced);
+			// instant pass-through otherwise and on desktop.
 			await unlock();
 		}
 		ready = true;
@@ -58,6 +65,15 @@
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
+
+<!-- Top scrim: content scrolls full-bleed under the status bar / notch, so fade
+     it into the background there instead of letting text bleed through. Opaque
+     across the safe-area inset, then a short fade. Non-interactive. -->
+<div
+	class="pointer-events-none fixed inset-x-0 top-0 z-40 h-[calc(env(safe-area-inset-top)+0.85rem)]"
+	style="background: linear-gradient(to bottom, var(--background), var(--background) calc(100% - 0.85rem), transparent);"
+	aria-hidden="true"
+></div>
 
 <Toaster
 	position={wide.current ? 'bottom-right' : 'top-center'}

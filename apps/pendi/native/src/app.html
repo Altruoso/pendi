@@ -10,11 +10,12 @@
 			try {
 				const p = JSON.parse(localStorage.getItem('pendi_prefs') || '{}');
 				const root = document.documentElement;
-				const dark =
-					p.theme === 'dusk' ||
-					p.theme === 'dark' ||
-					(!p.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-				root.setAttribute('data-theme', p.theme || (dark ? 'dusk' : 'dawn'));
+				const osDark = matchMedia('(prefers-color-scheme: dark)').matches;
+				const theme = p.theme || (osDark ? 'dusk' : 'dawn');
+				// `system` follows the OS, resolving to the neutral light/dark themes.
+				const resolved = theme === 'system' ? (osDark ? 'dark' : 'light') : theme;
+				const dark = resolved === 'dusk' || resolved === 'dark';
+				root.setAttribute('data-theme', resolved);
 				root.setAttribute('data-accent', p.accent || 'clementine');
 				if (p.appFont && p.appFont !== 'default') root.setAttribute('data-app-font', p.appFont);
 				root.classList.toggle('dark', dark);

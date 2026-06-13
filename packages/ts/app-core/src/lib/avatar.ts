@@ -34,6 +34,24 @@ export async function fetchAvatarUrl(): Promise<string | null> {
 	return URL.createObjectURL(await res.blob());
 }
 
+/**
+ * Fetch the current avatar as a `data:` URL, or null when none is set. The
+ * native account button (Liquid Glass overlay) decodes bitmaps natively from
+ * base64 / data URLs — an object URL won't do.
+ */
+export async function fetchAvatarDataUrl(): Promise<string | null> {
+	const res = await doFetch(`${apiUrl()}/profile/avatar`, { headers: authHeaders() });
+	if (res.status === 404) return null;
+	if (!res.ok) throw new Error('Could not load avatar');
+	const blob = await res.blob();
+	return await new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onerror = () => reject(reader.error);
+		reader.onload = () => resolve(reader.result as string);
+		reader.readAsDataURL(blob);
+	});
+}
+
 /** Remove the avatar. */
 export async function deleteAvatar(): Promise<void> {
 	const res = await doFetch(`${apiUrl()}/profile/avatar`, {

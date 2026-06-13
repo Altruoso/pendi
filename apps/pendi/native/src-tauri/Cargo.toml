@@ -29,4 +29,8 @@ tauri-plugin-http = "2"
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
 tauri-plugin-biometric = "2"
-tauri-plugin-health = { path = "../../../../packages/tauri-plugin-health" }
+tauri-plugin-health = { path = "../../../../packages/tauri/tauri-plugin-health" }
+
+# Apple-only: the Liquid Glass bottom nav (native UITabBar / macOS glass capsule).
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+tauri-plugin-system-components = { path = "../../../../packages/tauri/tauri-plugin-system-components" }

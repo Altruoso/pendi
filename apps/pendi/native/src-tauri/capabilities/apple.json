@@ -1,0 +1,8 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "apple",
+	"description": "Apple-only (iOS + macOS): native system components — the bottom navigation bar and native sheets floated over the webview.",
+	"platforms": ["iOS", "macOS"],
+	"windows": ["main"],
+	"permissions": ["system-components:default"]
+}

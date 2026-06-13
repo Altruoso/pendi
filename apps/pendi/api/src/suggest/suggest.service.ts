@@ -5,6 +5,7 @@ import {
   AmenityCategory,
   AmenitySuggestion,
   EnrichAmenityResponse,
+  ExamSuggestion,
   FeedSuggestion,
   GoalSuggestion,
   type AssessPlanResponse,
@@ -160,6 +161,51 @@ export class SuggestService {
       };
     } catch (err) {
       this.logger.warn(`Suggest failed: ${(err as Error).message}`);
+      return empty;
+    }
+  }
+
+  /**
+   * Prefill the exam-prep form from an exam name (the form's "✨ Autofill"
+   * button). Looks up the exam's candidate sitting WINDOWS — many exams run
+   * several shifts, and listing them all lets practice rotate across them —
+   * plus a sensible practice length and cadence, and a plausible next date for
+   * well-known fixed-schedule exams. Everything is a starting point the user
+   * reviews and edits; coaching is never guessed (it's the user's own
+   * circumstance). No key → the form and presets carry on (`aiAvailable: false`).
+   */
+  async suggestExam(
+    label: string,
+    profile: OnboardingProfile,
+  ): Promise<ExamSuggestion> {
+    const empty: ExamSuggestion = { aiAvailable: this.aiAvailable };
+    if (!this.client) return empty;
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 500,
+        system:
+          "You prefill an exam-prep form for a warm day-planning app. Given an exam name, look up its typical SITTING WINDOWS — many exams run multiple shifts/sessions (e.g. a forenoon and an afternoon shift, or morning/afternoon/evening slots), so list EACH plausible window separately in `windows` (just one if it sits at a single time). Also return a sensible practice-session length and weekly cadence for the exam's intensity, and the next plausible exam date ONLY when the exam runs on a well-known fixed schedule. These are starting points the user reviews and edits — catalog knowledge goes stale, so NEVER invent a precise date you are unsure of (omit it instead), and keep the note honest about that. Return ONLY JSON: " +
+          '{"windows":[{"label":string,"start":"HH:MM","end":"HH:MM"}],"durationMin":number 15-480,"cadencePerWeek":number 1-7,"examDate":"YYYY-MM-DD" (optional),"note":string ≤180 chars}.',
+        messages: [
+          {
+            role: 'user',
+            content: `Exam: ${label}\nToday: ${new Date().toISOString().slice(0, 10)}\nUser location: ${profile.location.label}`,
+          },
+        ],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('');
+      const parsed = ExamSuggestion.omit({ aiAvailable: true }).safeParse(
+        JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)),
+      );
+      if (!parsed.success) return empty;
+      // Cap the windows so a chatty model can't flood the form.
+      const windows = parsed.data.windows?.slice(0, 5);
+      return { ...parsed.data, windows, aiAvailable: true };
+    } catch (err) {
+      this.logger.warn(`Exam suggest failed: ${(err as Error).message}`);
       return empty;
     }
   }

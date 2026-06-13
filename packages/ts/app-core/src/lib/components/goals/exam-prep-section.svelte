@@ -8,11 +8,10 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { BadgeCheck, GraduationCap, Pencil, Plus, Sparkles } from '@lucide/svelte';
+	import { BadgeCheck, GraduationCap, Pencil, Plus, Sparkles, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
 	import ExamPlanDialog from './exam-plan-dialog.svelte';
-	import { cadenceText } from '$lib/components/settings/labels.js';
 
 	// Exams are OBLIGATION PURSUITS — owed to self, parents, or career, never
 	// hobbies (Sheldon & Elliot 1999's self-concordance axis; docs/GOALS.md).
@@ -115,6 +114,26 @@
 	let confirmDate = $state('');
 	let confirmSlot = $state('');
 
+	// ── Remove dialog (tears down the pursuit + its standing blocks too) ─────
+	let removePlan = $state<ExamPlan | null>(null);
+	let removing = $state(false);
+
+	async function removeExam() {
+		if (!removePlan || removing) return;
+		removing = true;
+		try {
+			await api.deleteExamPlan(removePlan.id);
+			toast.success('Removed — its practice and any coaching blocks are off your schedule.');
+			removePlan = null;
+			await load();
+			onPlanned();
+		} catch {
+			toast.error("Couldn't remove that exam.");
+		} finally {
+			removing = false;
+		}
+	}
+
 	async function confirmExam() {
 		if (!confirmPlan || !confirmDate || !confirmSlot) return;
 		busy = true;
@@ -206,6 +225,16 @@
 								Confirm slot
 							</Button>
 						{/if}
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="shrink-0 text-muted-foreground hover:text-destructive"
+							aria-label="Remove exam plan"
+							onclick={() => (removePlan = plan)}
+						>
+							<Trash2 class="size-3.5" />
+						</Button>
 					</li>
 				{/each}
 			</ul>
@@ -226,7 +255,13 @@
 	</div>
 {/if}
 
-<ExamPlanDialog bind:open={formOpen} preset={formPreset} plan={formPlan} onSaved={onFormSaved} />
+<ExamPlanDialog
+	bind:open={formOpen}
+	preset={formPreset}
+	plan={formPlan}
+	commitments={profile.commitments}
+	onSaved={onFormSaved}
+/>
 
 <!-- Confirm-slot dialog: lock practice to the real sitting time. -->
 <Dialog.Root open={confirmPlan !== null} onOpenChange={(v) => !v && (confirmPlan = null)}>
@@ -247,8 +282,8 @@
 				<div class="space-y-1">
 					<Label class="text-xs">Your slot</Label>
 					<Select.Root type="single" bind:value={confirmSlot}>
-						<Select.Trigger class="w-full">
-							{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}
+						<Select.Trigger class="w-full min-w-0">
+							<span class="truncate">{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}</span>
 						</Select.Trigger>
 						<Select.Content>
 							{#each slots as s (s.label)}
@@ -267,6 +302,30 @@
 						{busy ? 'Confirming…' : 'Confirm'}
 					</Button>
 				</div>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Remove dialog: an exam is removable, and removing it cleans up everything
+     it created — the obligation pursuit and its standing practice/coaching
+     blocks — so nothing is left orphaned on the timeline. -->
+<Dialog.Root open={removePlan !== null} onOpenChange={(v) => !v && (removePlan = null)}>
+	<Dialog.Content class="sm:max-w-md">
+		{#if removePlan}
+			<Dialog.Header>
+				<Dialog.Title>Remove {removePlan.label.replace(/ prep$/i, '')}?</Dialog.Title>
+				<Dialog.Description>
+					This clears the pursuit and takes its practice{removePlan.config?.coaching
+						? ' and coaching'
+						: ''} blocks off your schedule. No judgment — plans change.
+				</Dialog.Description>
+			</Dialog.Header>
+			<div class="flex justify-end gap-2">
+				<Button type="button" variant="ghost" onclick={() => (removePlan = null)}>Keep it</Button>
+				<Button type="button" variant="destructive" disabled={removing} onclick={removeExam}>
+					{removing ? 'Removing…' : 'Remove'}
+				</Button>
 			</div>
 		{/if}
 	</Dialog.Content>

@@ -12,6 +12,11 @@ pub fn run() {
     .plugin(tauri_plugin_biometric::init())
     .plugin(tauri_plugin_health::init());
 
+  // Apple-only: native system components (iOS UITabBar / macOS glass capsule,
+  // native sheets). macOS is desktop, so this is gated on the target OS, not `mobile`.
+  #[cfg(any(target_os = "ios", target_os = "macos"))]
+  let builder = builder.plugin(tauri_plugin_system_components::init());
+
   builder
     .setup(|app| {
       if cfg!(debug_assertions) {

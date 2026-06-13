@@ -3,9 +3,10 @@
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { FeedItem, FeedRecommendation } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
+	import ContextSheet from '$lib/components/context-sheet.svelte';
+	import type { NativeSheetRow } from '$lib/native-nav.js';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { Button } from '@pendi/ui/button';
@@ -200,6 +201,61 @@
 	function removeFolder(id: string) {
 		if (scope.kind === 'folder' && scope.id === id) scope = { kind: 'all' };
 		reader.removeFolder(id);
+	}
+
+	// ── Native form rows (iOS) — fields live natively until submit ───────────
+	const addRows = $derived.by<NativeSheetRow[]>(() => {
+		const rows: NativeSheetRow[] = [
+			{ id: 'header', header: true, label: 'Add a feed', detail: 'Paste any RSS/Atom URL.' },
+			{
+				id: 'url',
+				kind: 'textfield',
+				label: 'Feed URL',
+				placeholder: 'https://example.com/feed.xml',
+				value: addUrl
+			}
+		];
+		if (reader.folders.length)
+			rows.push({
+				id: 'folder',
+				kind: 'select',
+				label: 'Folder',
+				value: addFolderId,
+				options: [
+					{ value: '', label: 'No folder' },
+					...reader.folders.map((f) => ({ value: f.id, label: f.name }))
+				]
+			});
+		rows.push({ id: 'submit', kind: 'submit', label: 'Subscribe' });
+		return rows;
+	});
+	function onAddSubmit(_id: string, values: Record<string, string>) {
+		const url = (values.url ?? '').trim();
+		if (!url) return;
+		void subscribe(url, values.folder || undefined);
+	}
+
+	const folderRows = $derived.by<NativeSheetRow[]>(() => [
+		{
+			id: 'header',
+			header: true,
+			label: folderDialog.editingId ? 'Rename folder' : 'New folder',
+			detail: 'Group feeds the way you think about them.'
+		},
+		{
+			id: 'name',
+			kind: 'textfield',
+			label: 'Folder name',
+			placeholder: 'Tech, Fiction, News…',
+			value: folderDialog.name
+		},
+		{ id: 'submit', kind: 'submit', label: folderDialog.editingId ? 'Rename' : 'Create' }
+	]);
+	function onFolderSubmit(_id: string, values: Record<string, string>) {
+		const name = (values.name ?? '').trim();
+		if (!name) return;
+		folderDialog = { ...folderDialog, name };
+		void saveFolder();
 	}
 
 	// ── Drag-and-drop (same shape as syren's channel/category organizer) ──────
@@ -829,18 +885,19 @@
 	</Sheet.Content>
 </Sheet.Root>
 
-<!-- Add-feed dialog -->
-<Dialog.Root bind:open={addOpen}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Add a feed</Dialog.Title>
-			<Dialog.Description>
-				Paste any RSS/Atom URL — news sites, blogs, a RoyalRoad fiction, a Webtoon title, a Steam
-				game's news feed.
-			</Dialog.Description>
-		</Dialog.Header>
+<!-- Add-feed sheet (native rows on iOS, bottom sheet on mobile web, dialog on desktop) -->
+<ContextSheet
+	bind:open={addOpen}
+	id="add-feed"
+	rows={addRows}
+	onSubmit={onAddSubmit}
+	headed
+	title="Add a feed"
+	description="Paste any RSS/Atom URL — news sites, blogs, a RoyalRoad fiction, a Webtoon title, a Steam game's news feed."
+	class="sm:max-w-md"
+>
 		<form
-			class="space-y-3"
+			class="space-y-3 px-2 pt-3"
 			onsubmit={(e) => {
 				e.preventDefault();
 				if (addUrl.trim()) void subscribe(addUrl.trim(), addFolderId || undefined);
@@ -849,8 +906,10 @@
 			<Input bind:value={addUrl} placeholder="https://example.com/feed.xml" type="url" required />
 			{#if reader.folders.length}
 				<Select.Root type="single" bind:value={addFolderId}>
-					<Select.Trigger class="w-full">
-						{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}
+					<Select.Trigger class="w-full min-w-0">
+						<span class="truncate"
+							>{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}</span
+						>
 					</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="" label="No folder" />
@@ -879,21 +938,22 @@
 				<Button type="submit" disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Button>
 			</div>
 		</form>
-	</Dialog.Content>
-</Dialog.Root>
+</ContextSheet>
 
-<!-- New/rename folder dialog -->
-<Dialog.Root
+<!-- New/rename folder sheet -->
+<ContextSheet
 	open={folderDialog.open}
 	onOpenChange={(v) => (folderDialog = { ...folderDialog, open: v })}
+	id="folder"
+	rows={folderRows}
+	onSubmit={onFolderSubmit}
+	headed
+	title={folderDialog.editingId ? 'Rename folder' : 'New folder'}
+	description="Group feeds the way you think about them."
+	class="sm:max-w-sm"
 >
-	<Dialog.Content class="sm:max-w-sm">
-		<Dialog.Header>
-			<Dialog.Title>{folderDialog.editingId ? 'Rename folder' : 'New folder'}</Dialog.Title>
-			<Dialog.Description>Group feeds the way you think about them.</Dialog.Description>
-		</Dialog.Header>
 		<form
-			class="space-y-3"
+			class="space-y-3 px-2 pt-3"
 			onsubmit={(e) => {
 				e.preventDefault();
 				saveFolder();
@@ -911,19 +971,21 @@
 				<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
 			</div>
 		</form>
-	</Dialog.Content>
-</Dialog.Root>
+</ContextSheet>
 
-<!-- Article view -->
-<Dialog.Root open={reading !== null} onOpenChange={(v) => !v && (reading = null)}>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+<!-- Article view — rich HTML/video, so it stays a web sheet (bottom sheet on
+     mobile/iOS, dialog on desktop); native flat rows can't carry the content. -->
+<ContextSheet
+	open={reading !== null}
+	onOpenChange={(v) => !v && (reading = null)}
+	headed
+	title={reading?.title ?? ''}
+	description={reading
+		? `${reading.feedTitle}${reading.publishedAt ? ` · ${timeAgo(reading.publishedAt)} ago` : ''}`
+		: undefined}
+	class="sm:max-w-xl"
+>
 		{#if reading}
-			<Dialog.Header>
-				<Dialog.Title class="pr-6 leading-snug">{reading.title}</Dialog.Title>
-				<Dialog.Description>
-					{reading.feedTitle}{reading.publishedAt ? ` · ${timeAgo(reading.publishedAt)} ago` : ''}
-				</Dialog.Description>
-			</Dialog.Header>
 			{#if reading.videoUrl}
 				<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
 				{#if reading.videoType?.startsWith('audio/')}
@@ -948,5 +1010,4 @@
 				</div>
 			{/if}
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+</ContextSheet>

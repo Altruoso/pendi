@@ -9,6 +9,7 @@ import {
   ClassifyGameResponse,
   EnrichAmenityResponse,
   ExamPlan,
+  ExamSuggestion,
   FinishPushResponse,
   Pursuit,
   PursuitSuggestionsResponse,
@@ -550,6 +551,21 @@ export class PendiClient {
     return ExamPlan.parse(
       await this.post(`/exams/plans/${encodeURIComponent(id)}/confirm`, input),
     );
+  }
+
+  /** Remove an exam plan + everything it created (pursuit, blocks, reminders). */
+  async deleteExamPlan(id: string): Promise<void> {
+    const res = await this.request(`/exams/plans/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete exam plan`);
+    }
+  }
+
+  /** AI prefill for the exam form (empty / aiAvailable:false when no key). */
+  async suggestExam(label: string): Promise<ExamSuggestion> {
+    return ExamSuggestion.parse(await this.post(`/exams/suggest`, { label }));
   }
 
   // ── Pursuits & quotas (the Goals tab — docs/GOALS.md) ────────────────────

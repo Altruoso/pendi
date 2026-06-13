@@ -178,8 +178,8 @@
 					{#snippet children({ props })}
 						<Form.Label>Weekly review day</Form.Label>
 						<Select.Root type="single" bind:value={$formData.weekAnchor} name={props.name}>
-							<Select.Trigger {...props} class="w-full">
-								{DAYS.find((d) => d.v === $formData.weekAnchor)?.l}
+							<Select.Trigger {...props} class="w-full min-w-0">
+								<span class="truncate">{DAYS.find((d) => d.v === $formData.weekAnchor)?.l}</span>
 							</Select.Trigger>
 							<Select.Content>
 								{#each DAYS as d (d.v)}

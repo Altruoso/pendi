@@ -2,9 +2,12 @@
 // prefs store). Persisted to localStorage under `pendi_prefs` — the same key
 // the app.html boot script reads to theme the first paint.
 
-export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast';
+// `system` follows the OS appearance live (the Apple light/dark experience),
+// resolving to the neutral `light` / `dark` themes.
+export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast' | 'system';
 export type Accent = 'clementine' | 'sage' | 'terracotta' | 'sky' | 'lavender' | 'honey' | 'slate';
-export type AppFont = 'default' | 'atkinson' | 'opendyslexic';
+// `apple` = the system font (SF Pro on macOS/iOS), for a native Apple feel.
+export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple';
 
 export interface Prefs {
 	theme: Theme;
@@ -23,7 +26,8 @@ export const THEME_LABELS: Record<Theme, string> = {
 	dusk: 'Dusk',
 	light: 'Light',
 	dark: 'Dark',
-	contrast: 'High contrast'
+	contrast: 'High contrast',
+	system: 'System'
 };
 export const ACCENT_LABELS: Record<Accent, string> = {
 	clementine: 'Clementine',
@@ -37,14 +41,17 @@ export const ACCENT_LABELS: Record<Accent, string> = {
 export const APP_FONT_LABELS: Record<AppFont, string> = {
 	default: 'Pendi default',
 	atkinson: 'Atkinson Hyperlegible',
-	opendyslexic: 'OpenDyslexic'
+	opendyslexic: 'OpenDyslexic',
+	apple: 'Apple (SF Pro)'
 };
 
+function systemPrefersDark(): boolean {
+	return typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
 function defaults(): Prefs {
-	const prefersDark =
-		typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
 	return {
-		theme: prefersDark ? 'dusk' : 'dawn',
+		theme: systemPrefersDark() ? 'dusk' : 'dawn',
 		accent: 'clementine',
 		appFont: 'default',
 		bionic: false
@@ -53,21 +60,45 @@ function defaults(): Prefs {
 
 class PrefsStore {
 	current = $state<Prefs>(defaults());
+	#mediaBound = false;
 
-	get isDark(): boolean {
-		return DARK_THEMES.includes(this.current.theme);
+	/** The concrete theme actually in effect — `system` resolves to light/dark. */
+	get resolvedTheme(): Theme {
+		if (this.current.theme === 'system') return systemPrefersDark() ? 'dark' : 'light';
+		return this.current.theme;
 	}
 
-	init() {
+	get isDark(): boolean {
+		return DARK_THEMES.includes(this.resolvedTheme);
+	}
+
+	/**
+	 * @param overrideDefaults Platform-aware base defaults used only on first run
+	 *   (no stored prefs) — e.g. the native shell passes `system` + `apple` on
+	 *   Apple so the app opens following the OS appearance in SF Pro.
+	 */
+	init(overrideDefaults?: Partial<Prefs>) {
+		const base = { ...defaults(), ...overrideDefaults };
+		this.current = base;
 		if (typeof localStorage !== 'undefined') {
 			try {
 				const raw = localStorage.getItem(KEY);
-				if (raw) this.current = { ...defaults(), ...JSON.parse(raw) };
+				if (raw) this.current = { ...base, ...JSON.parse(raw) };
 			} catch {
 				/* ignore malformed prefs */
 			}
 		}
+		this.bindSystemTheme();
 		this.apply();
+	}
+
+	/** Re-apply when the OS appearance flips while on the `system` theme. */
+	private bindSystemTheme() {
+		if (this.#mediaBound || typeof matchMedia === 'undefined') return;
+		this.#mediaBound = true;
+		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+			if (this.current.theme === 'system') this.apply();
+		});
 	}
 
 	set<K extends keyof Prefs>(key: K, value: Prefs[K]) {
@@ -86,7 +117,8 @@ class PrefsStore {
 		if (typeof document === 'undefined') return;
 		const el = document.documentElement;
 		const p = this.current;
-		el.dataset.theme = p.theme;
+		// Resolve `system` to the concrete light/dark theme so the CSS matches.
+		el.dataset.theme = this.resolvedTheme;
 		el.dataset.accent = p.accent;
 		if (p.appFont === 'default') delete el.dataset.appFont;
 		else el.dataset.appFont = p.appFont;

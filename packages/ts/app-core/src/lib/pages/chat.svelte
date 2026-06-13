@@ -18,6 +18,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import { health } from '$lib/health.svelte.js';
@@ -170,11 +171,19 @@
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
 			<MessageCircle class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat with Pendi</h1>
-			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				This server doesn't have an AI key configured yet — the deterministic planner still works
-				everywhere else. Set <code class="rounded bg-muted px-1">ANTHROPIC_API_KEY</code> to turn the
-				chat on.
-			</p>
+			{#if runtime.mode() === 'on-device'}
+				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
+					On-device chat needs your own Anthropic key — the deterministic planner already works
+					without it. Add a key under Advanced settings to turn the chat on.
+				</p>
+				<Button class="mt-6" href="/settings/advanced">Open Advanced settings</Button>
+			{:else}
+				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
+					This server doesn't have an AI key configured yet — the deterministic planner still works
+					everywhere else. Set <code class="rounded bg-muted px-1">ANTHROPIC_API_KEY</code> to turn the
+					chat on.
+				</p>
+			{/if}
 		</div>
 	{:else if view === 'ready'}
 		<header class="mb-4 flex items-center justify-between">

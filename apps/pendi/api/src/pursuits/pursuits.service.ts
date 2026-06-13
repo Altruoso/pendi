@@ -134,6 +134,9 @@ export class PursuitsService {
       mediaId: req.mediaId,
       imageUrl: req.imageUrl,
       targetDate,
+      // Exam scheduling (windows/cadence) — the engine derives rotating
+      // practice from this; without it an exam pursuit places nothing.
+      exam: req.exam,
       linkedGoalLabel: req.linkedGoalLabel,
       affordances: req.affordances,
       status: 'active',

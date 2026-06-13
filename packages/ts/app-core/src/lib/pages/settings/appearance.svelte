@@ -20,7 +20,13 @@
 		{ id: 'dusk', bg: 'oklch(0.24 0.012 70)', fg: 'oklch(0.9 0.013 80)' },
 		{ id: 'light', bg: 'oklch(1 0 0)', fg: 'oklch(0.129 0.042 264.7)' },
 		{ id: 'dark', bg: 'oklch(0.129 0.042 264.7)', fg: 'oklch(0.984 0.003 247.9)' },
-		{ id: 'contrast', bg: 'oklch(0.97 0.005 90)', fg: 'oklch(0.16 0.01 60)' }
+		{ id: 'contrast', bg: 'oklch(0.97 0.005 90)', fg: 'oklch(0.16 0.01 60)' },
+		// Follows the OS appearance live — the split swatch hints light↔dark.
+		{
+			id: 'system',
+			bg: 'linear-gradient(135deg, oklch(1 0 0) 0 50%, oklch(0.129 0.042 264.7) 50% 100%)',
+			fg: 'oklch(0.55 0.02 265)'
+		}
 	];
 
 	const accents: { id: Accent; color: string }[] = [
@@ -44,6 +50,11 @@
 			id: 'opendyslexic',
 			family: "'OpenDyslexic', sans-serif",
 			hint: 'Weighted bottoms help dyslexic readers keep place'
+		},
+		{
+			id: 'apple',
+			family: "-apple-system, 'SF Pro Text', system-ui, sans-serif",
+			hint: 'SF Pro — the native macOS / iOS system font'
 		}
 	];
 

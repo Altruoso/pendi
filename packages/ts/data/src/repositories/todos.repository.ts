@@ -98,6 +98,19 @@ export class ReminderRepository extends BaseRepository {
       { status, tid: id, uid: userId },
     );
   }
+
+  /** Drop every reminder tied to one entity (e.g. all of an exam plan's
+   *  confirm/eve notes when the plan is removed). */
+  async removeByEntity(
+    userId: string,
+    kind: NonNullable<Reminder["entityRef"]>["kind"],
+    id: string,
+  ): Promise<void> {
+    await this.db.query(
+      `DELETE reminder WHERE entityRef.kind = $kind AND entityRef.id = $eid AND ${USER_WHERE};`,
+      { kind, eid: id, uid: userId },
+    );
+  }
 }
 
 export class FocusSessionRepository extends BaseRepository {
@@ -144,5 +157,12 @@ export class ExamPlanRepository extends BaseRepository {
     return (rows ?? [])
       .map((r) => ExamPlan.safeParse(this.plain(r)))
       .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  async remove(userId: string, id: string): Promise<void> {
+    await this.db.query(
+      `DELETE exam_plan WHERE meta::id(id) = $pid AND ${USER_WHERE};`,
+      { pid: id, uid: userId },
+    );
   }
 }

@@ -176,6 +176,14 @@
 	--font-sans: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
 	--font-display: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
 }
+/* Apple system font — SF Pro on macOS/iOS (Text for body, Display for headings),
+   resolved at zero cost via the system font; graceful fallback off Apple. */
+:root[data-app-font='apple'] {
+	--font-sans:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', system-ui, 'Segoe UI', sans-serif;
+	--font-display:
+		-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro', system-ui, 'Segoe UI', sans-serif;
+}
 
 /* ── Accent presets (--primary / --primary-foreground / --ring) ──
    Clementine is the default and lives in :root so first paint is correct. */

@@ -11,13 +11,14 @@ export {
 } from './api.js';
 export { health, type HealthStatus } from './health.svelte';
 export type * from './health-bridge.js';
+export type * from './native-nav.js';
 export { auth, type SignupInput, type LoginInput } from './auth.svelte';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 export * from './prefs.svelte';
 export { loadProfile, saveProfile } from './profile.js';
 export * from './events.js';
-export { uploadAvatar, fetchAvatarUrl, deleteAvatar } from './avatar.js';
+export { uploadAvatar, fetchAvatarUrl, fetchAvatarDataUrl, deleteAvatar } from './avatar.js';
 export { bionicText, applyBionic } from './bionic.js';
 export { planSignal, bumpPlanSignal } from './plan-signal.svelte';
 export { reader, type ReaderFolder, type ReaderSub } from './reader-store.svelte';

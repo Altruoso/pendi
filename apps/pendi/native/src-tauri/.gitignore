@@ -2,3 +2,7 @@
 # will have compiled files and executables
 /target/
 /gen/schemas
+
+# Compiled Rust core for iOS (libapp.a, …) — a build artifact regenerated on
+# every build; never track it (it's hundreds of MB).
+/gen/apple/Externals/

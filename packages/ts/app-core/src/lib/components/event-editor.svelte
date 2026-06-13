@@ -3,7 +3,7 @@
 	import { TimeKind, ActivityType, ClockTime, type NatureTag, type PlanBlock } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ContextSheet from './context-sheet.svelte';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -177,11 +177,12 @@
 	);
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{block ? 'Edit event' : 'Add event'}</Dialog.Title>
-		</Dialog.Header>
+<ContextSheet
+	bind:open
+	headed
+	title={block ? 'Edit event' : 'Add event'}
+	class="px-5 sm:max-w-md"
+>
 
 		<form method="POST" use:enhance class="space-y-4">
 			<Form.Field {form} name="title">
@@ -226,8 +227,8 @@
 				<div class="space-y-1">
 					<Label>Counts as</Label>
 					<Select.Root type="single" bind:value={$formData.kind}>
-						<Select.Trigger class="w-full">
-							{KINDS.find((k) => k.v === $formData.kind)?.l}
+						<Select.Trigger class="w-full min-w-0">
+							<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
 						</Select.Trigger>
 						<Select.Content>
 							{#each KINDS as k (k.v)}
@@ -239,8 +240,8 @@
 				<div class="space-y-1">
 					<Label>Its character</Label>
 					<Select.Root type="single" bind:value={$formData.activityType}>
-						<Select.Trigger class="w-full">
-							{ACTS.find((a) => a.v === $formData.activityType)?.l}
+						<Select.Trigger class="w-full min-w-0">
+							<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
 						</Select.Trigger>
 						<Select.Content>
 							{#each ACTS as a (a.v)}
@@ -363,5 +364,4 @@
 				{/if}
 			</div>
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+</ContextSheet>

@@ -6,7 +6,7 @@ import {
   type OnboardingProfile,
 } from '@pendi/types';
 import type { PlanGenerator, RefineExtras } from './plan-generator';
-import { healthContextFor } from './health-context';
+import { healthContextFor } from '@pendi/engine';
 
 /**
  * Claude refines the deterministically-expanded day: it rewrites the

@@ -6,9 +6,10 @@
 	import type { PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
 	import { Clock, Flag, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ContextSheet from './context-sheet.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
+	import type { NativeSheetRow } from '$lib/native-nav.js';
 
 	let {
 		open = $bindable(false),
@@ -95,21 +96,95 @@
 			? `${Math.floor(durationMin / 60)}h${durationMin % 60 ? ` ${durationMin % 60}m` : ''}`
 			: `${durationMin}m`
 	);
+
+	// ── Native sheet rows (iOS) — mirror the web body below ──────────────────
+	const metaDetail = $derived.by(() => {
+		if (!block) return '';
+		const parts = [`${hm(block.start)}–${hm(block.end)} · ${durationLabel}`, block.kind, `${block.energy} energy`];
+		if (block.outcome === 'success') parts.push('✓ done');
+		else if (block.outcome === 'fail') parts.push('skipped');
+		return parts.join(' · ');
+	});
+	const sheetRows = $derived.by<NativeSheetRow[]>(() => {
+		if (!block) return [];
+		const rows: NativeSheetRow[] = [
+			{ id: 'header', header: true, label: block.title, detail: metaDetail, sfSymbol: 'calendar' }
+		];
+		if (block.recommendation) rows.push({ id: 'rec', kind: 'text', label: block.recommendation });
+		if (block.interest)
+			rows.push({ id: 'interest', kind: 'text', label: `Featuring ${block.interest}` });
+		if (block.notes) rows.push({ id: 'notes', kind: 'text', label: block.notes });
+		if (pursuit && sessionDelta != null && !logged)
+			rows.push({
+				id: 'log',
+				label: `Log toward ${pursuit.title} (+${sessionDelta} ${pursuit.progress.unit})`,
+				sfSymbol: 'flag'
+			});
+		if (isFact) {
+			rows.push({
+				id: 'fact',
+				kind: 'text',
+				label: "Detected from your health data — this one's a fact, not a plan."
+			});
+		} else {
+			if (onOutcome) {
+				rows.push({ id: 'done', label: 'Done', sfSymbol: 'checkmark.circle' });
+				rows.push({ id: 'fail', label: "Didn't happen", sfSymbol: 'xmark.circle' });
+			}
+			if (onEdit) rows.push({ id: 'edit', label: 'Edit', sfSymbol: 'pencil' });
+			if (onRemove)
+				rows.push({ id: 'remove', label: 'Remove', sfSymbol: 'trash', destructive: true });
+		}
+		return rows;
+	});
+	function onSheetRow(rowId: string) {
+		if (!block) return;
+		const b = block;
+		switch (rowId) {
+			case 'log':
+				void logSession();
+				break; // keeps the sheet open
+			case 'done':
+				open = false;
+				onOutcome?.(b, b.outcome === 'success' ? null : 'success');
+				break;
+			case 'fail':
+				open = false;
+				onOutcome?.(b, b.outcome === 'fail' ? null : 'fail');
+				break;
+			case 'edit':
+				open = false;
+				onEdit?.(b);
+				break;
+			case 'remove':
+				open = false;
+				onRemove?.(b);
+				break;
+		}
+	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
-		{#if block}
-			<Dialog.Header>
+<ContextSheet
+	bind:open
+	id="event-details"
+	rows={sheetRows}
+	onRow={onSheetRow}
+	title={block?.title ?? 'Event'}
+	class="gap-4 px-5 sm:max-w-md"
+>
+	{#if block}
+			<div class="space-y-1.5">
 				<div class="flex items-center gap-2">
 					<span
 						class="size-2.5 shrink-0 rounded-full"
 						style="background: var(--kind-{block.kind})"
 						aria-hidden="true"
 					></span>
-					<Dialog.Title class="min-w-0 text-left">{block.title}</Dialog.Title>
+					<h2 class="min-w-0 text-left text-lg font-semibold tracking-tight">{block.title}</h2>
 				</div>
-				<Dialog.Description class="flex flex-wrap items-center gap-x-3 gap-y-1 text-left">
+				<div
+					class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm"
+				>
 					<span class="flex items-center gap-1">
 						<Clock class="size-3.5" />
 						{hm(block.start)}–{hm(block.end)} · {durationLabel}
@@ -125,8 +200,8 @@
 							<CircleX class="size-3.5" /> skipped
 						</span>
 					{/if}
-				</Dialog.Description>
-			</Dialog.Header>
+				</div>
+			</div>
 
 			{#if block.recommendation}
 				<p class="text-sm leading-relaxed">{block.recommendation}</p>
@@ -222,5 +297,4 @@
 				</div>
 			{/if}
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+</ContextSheet>

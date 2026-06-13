@@ -69,6 +69,12 @@ export const pursuitPushUid = (id: string): string =>
 export const pursuitStudyUid = (id: string): string =>
   `pursuit-study-${sanitize(id)}`;
 
+/** uid of an exam's fixed COACHING/tuition class block — a real obligation
+ *  anchor on its set days. A day already carrying one needs no extra
+ *  suggested session (its obligation slot is spoken for). */
+export const pursuitCoachingUid = (id: string): string =>
+  `pursuit-coaching-${sanitize(id)}`;
+
 /**
  * Budget priority for a nature-tag set: obligation pins the minutes under
  * the ceiling (a funeral or community service is owed time even though it's
@@ -607,10 +613,19 @@ export function placePursuitBlock(
     .filter(
       (p) =>
         hasTag(p, "obligation") &&
+        // Exams own their placement via placeExamPractice (rotating windows on
+        // a fixed cadence) — never double them up with a deadline suggestion.
+        p.exam == null &&
         p.targetDate != null &&
         daysBetweenISO(date, p.targetDate) >= 0 &&
         daysBetweenISO(date, p.targetDate) <= 90 &&
-        !blocks.some((b) => b.uid === pursuitStudyUid(p.id)) &&
+        // …but an un-migrated exam (stored study/coaching block, no `exam`
+        // field yet) still gets left alone on days it already covers.
+        !blocks.some(
+          (b) =>
+            b.uid === pursuitStudyUid(p.id) ||
+            b.uid === pursuitCoachingUid(p.id),
+        ) &&
         ceilingRoom(45),
     )
     .sort((a, b) =>

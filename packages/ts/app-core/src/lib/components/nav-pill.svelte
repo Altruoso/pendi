@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import {
 		Activity,
 		AlarmClock,
+		Bell,
 		ChevronRight,
 		Goal,
 		HeartPulse,
@@ -24,14 +25,17 @@
 	import { cn } from '@pendi/ui';
 	import * as Popover from '@pendi/ui/popover';
 	import * as Avatar from '@pendi/ui/avatar';
-	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
-	import { fetchAvatarUrl } from '$lib/avatar.js';
+	import { fetchAvatarUrl, fetchAvatarDataUrl } from '$lib/avatar.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
+	import { prefs } from '$lib/prefs.svelte.js';
+	import { runtime } from '$lib/runtime.js';
+	import type { NativeNavItem, NativeNavAccessory, NativeSheetRow } from '$lib/native-nav.js';
 	import RemindersBell from './reminders-bell.svelte';
+	import ContextSheet from './context-sheet.svelte';
 
 	let menuOpen = $state(false);
 	let confirmOpen = $state(false);
@@ -41,12 +45,35 @@
 	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
 
 	// The active tab keeps its label; the rest collapse to icons (fits phones).
+	// `id` is the stable key the native Liquid Glass bar reports on tap; `sf`
+	// is its SF Symbol (iOS/macOS render the real symbol, not the Lucide glyph).
 	const tabs = [
-		{ href: '/', label: 'Today', icon: House, exact: true },
-		{ href: '/goals', label: 'Goals', icon: Goal, exact: false },
-		{ href: '/chat', label: 'Chat', icon: MessageCircle, exact: false },
-		{ href: '/circle', label: 'Circle', icon: Users, exact: false },
-		{ href: '/reader', label: 'Reader', icon: Newspaper, exact: false }
+		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
+		{ id: 'goals', href: '/goals', label: 'Goals', icon: Goal, sf: 'target', exact: false },
+		{
+			id: 'chat',
+			href: '/chat',
+			label: 'Chat',
+			icon: MessageCircle,
+			sf: 'bubble.left.fill',
+			exact: false
+		},
+		{
+			id: 'circle',
+			href: '/circle',
+			label: 'Circle',
+			icon: Users,
+			sf: 'person.2.fill',
+			exact: false
+		},
+		{
+			id: 'reader',
+			href: '/reader',
+			label: 'Reader',
+			icon: Newspaper,
+			sf: 'newspaper.fill',
+			exact: false
+		}
 	];
 	// The user sits at the center of the pill — avatar in the middle, not
 	// tucked at the side. Their own day, goals and companion to its left;
@@ -55,6 +82,8 @@
 	const rightTabs = tabs.slice(3);
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
+	// The lit tab id, or null on routes with no tab of their own (e.g. settings).
+	const activeId = $derived(tabs.find(isActive)?.id ?? null);
 
 	const initials = $derived(
 		(auth.user?.name ?? '')
@@ -78,6 +107,274 @@
 	// Refresh the photo each time the menu opens, so a new upload shows up here too.
 	$effect(() => {
 		if (menuOpen) void loadAvatar();
+	});
+
+	// ── Native Liquid Glass bottom nav (iOS / macOS) ────────────────────────
+	// On Apple the native shell provides runtime.nativeNav; we float a real
+	// UITabBar / glass capsule over the webview for the five page tabs, and the
+	// account avatar becomes a standalone glass button beside the bar (à la
+	// Apple Music's search button), opening the account menu as a dialog.
+	const nativeNav = runtime.nativeNav?.();
+	const hasNativeNav = !!nativeNav;
+	// iOS provides native liquid-glass sheets; macOS/web fall back to a web sheet.
+	const supportsNativeSheet = !!nativeNav?.presentSheet;
+	let nativeReady = $state(false);
+	let nativeFailed = $state(false);
+	// Show the HTML pill unless the native bar is genuinely up.
+	const showPill = $derived(!hasNativeNav || nativeFailed);
+
+	let avatarData = $state<string | null>(null);
+	let reminderCount = $state(0);
+	let remindersOpen = $state(false);
+	let navUnsub: (() => void) | undefined;
+	let sheetUnsub: (() => void) | undefined;
+	let profileUnsub: (() => void) | undefined;
+	let insetCleanup: (() => void) | undefined;
+
+	// Tell the web layer how much the native bar occludes at the bottom (bar
+	// height + safe area, iOS only) via a CSS var, so bottom sheets / scrollable
+	// content can clear the floating bar. No-op on web/macOS (insets undefined).
+	async function applyInsets() {
+		try {
+			const i = await nativeNav?.insets?.();
+			document.documentElement.style.setProperty('--sysnav-inset-bottom', `${i?.bottom ?? 0}px`);
+		} catch {
+			/* keep the prior value */
+		}
+	}
+
+	/** The live accent as `#rrggbb` — for the bar's selected tint + the button.
+	 *  Resolves `--primary` through a probe element so any color space (oklch,
+	 *  display-p3) lands as plain sRGB the native side can parse. */
+	function accentHex(): string | undefined {
+		try {
+			const probe = document.createElement('span');
+			probe.style.cssText = 'color:var(--primary);position:absolute;opacity:0;pointer-events:none';
+			document.body.appendChild(probe);
+			const computed = getComputedStyle(probe).color.trim();
+			probe.remove();
+			if (!computed) return undefined;
+			// Canvas round-trip: the engine normalizes ANY color space (oklch,
+			// oklab, lab, display-p3, rgb) to 8-bit sRGB — robust where string
+			// parsing isn't.
+			const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+			if (!ctx) return undefined;
+			ctx.fillStyle = '#000'; // deterministic fallback if the next assignment is rejected
+			ctx.fillStyle = computed;
+			ctx.fillRect(0, 0, 1, 1);
+			const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+			const h = (n: number) => n.toString(16).padStart(2, '0');
+			return `#${h(r)}${h(g)}${h(b)}`;
+		} catch {
+			return undefined;
+		}
+	}
+
+	// The five page tabs live in the bar; the account avatar is a SEPARATE
+	// button beside it — its own element in the nav "container", not a tab.
+	// iOS renders it as a native tab-bar accessory (passed in `configure`);
+	// macOS as an overlay button (`setProfileButton`).
+	const ACCOUNT_ID = '__account__';
+	const navItems = (): NativeNavItem[] =>
+		tabs.map((t) => ({ id: t.id, title: t.label, sfSymbol: t.sf }));
+	const accountButton = (): NativeNavAccessory => ({
+		id: ACCOUNT_ID,
+		image: avatarData ?? undefined,
+		sfSymbol: avatarData ? undefined : 'person.crop.circle.fill'
+	});
+
+	function onNativeSelect(id: string) {
+		if (id === ACCOUNT_ID) {
+			void openAccount();
+			// "You" isn't a page — keep the real tab highlighted.
+			if (activeId) void nativeNav?.select(activeId);
+			return;
+		}
+		const t = tabs.find((x) => x.id === id);
+		if (t) void goto(t.href);
+	}
+
+	// The account menu as native sheet rows (iOS). Maps 1:1 to the web menu.
+	function accountRows(): NativeSheetRow[] {
+		const rows: NativeSheetRow[] = [
+			{
+				id: 'header',
+				label: auth.user?.name || 'Your account',
+				detail: auth.user?.email || undefined,
+				image: avatarData ?? undefined,
+				sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
+				header: true
+			},
+			{
+				id: 'reminders',
+				label: 'Reminders',
+				sfSymbol: 'bell',
+				badge: reminderCount ? String(reminderCount) : undefined
+			}
+		];
+		if (health.visible) {
+			if (health.status === 'available')
+				rows.push({
+					id: 'health-connect',
+					label: 'Connect health data',
+					detail: 'Shape days around your sleep',
+					sfSymbol: 'heart'
+				});
+			else if (health.status === 'setup-required')
+				rows.push({
+					id: 'health-setup',
+					label: 'Set up health data',
+					detail: 'Health Connect needs a quick step',
+					sfSymbol: 'heart'
+				});
+			else if (health.status === 'connected')
+				rows.push({ id: 'health', label: 'Health details', sfSymbol: 'heart' });
+		}
+		rows.push({ id: 'settings', label: 'Settings', sfSymbol: 'gearshape' });
+		rows.push({ id: 'recreate', label: 'Recreate schedule', sfSymbol: 'arrow.clockwise' });
+		rows.push({
+			id: 'logout',
+			label: 'Log out',
+			sfSymbol: 'rectangle.portrait.and.arrow.right',
+			destructive: true
+		});
+		return rows;
+	}
+
+	async function openAccount() {
+		if (supportsNativeSheet && nativeNav?.presentSheet) {
+			try {
+				avatarData = await fetchAvatarDataUrl();
+			} catch {
+				/* keep prior */
+			}
+			await nativeNav.presentSheet({ id: 'account', tint: accentHex(), rows: accountRows() });
+		} else {
+			menuOpen = true;
+		}
+	}
+
+	// A native account-sheet row was tapped: dismiss the sheet, then act.
+	function onAccountRow(rowId: string) {
+		void nativeNav?.dismissSheet?.('account');
+		switch (rowId) {
+			case 'reminders':
+				remindersOpen = true;
+				break;
+			case 'settings':
+				void goto('/settings');
+				break;
+			case 'recreate':
+				confirmOpen = true;
+				break;
+			case 'logout':
+				void logout();
+				break;
+			case 'health-connect':
+				void connectHealth();
+				break;
+			case 'health-setup':
+			case 'health':
+				void goto('/settings/health');
+				break;
+		}
+	}
+
+	onMount(async () => {
+		if (!nativeNav) return;
+		try {
+			avatarData = await fetchAvatarDataUrl();
+		} catch {
+			avatarData = null;
+		}
+		try {
+			// Configured ONCE — the items never change, so route changes only move
+			// the selection (below). Reconfiguring per-route made the bar flash
+			// back to the first tab before landing on the right one.
+			await nativeNav.configure({
+				items: navItems(),
+				selectedId: activeId ?? 'today',
+				tint: accentHex(),
+				accessory: accountButton()
+			});
+			navUnsub = await nativeNav.onSelected(onNativeSelect);
+			// macOS renders the profile as a standalone overlay button; on iOS the
+			// `accessory` above IS the profile, so these no-op there.
+			await nativeNav.setProfileButton({
+				image: avatarData ?? undefined,
+				sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
+				tint: accentHex()
+			});
+			profileUnsub = await nativeNav.onProfileTap(() => void openAccount());
+			if (nativeNav.onSheetRow)
+				sheetUnsub = await nativeNav.onSheetRow((rowId, sheetId) => {
+					if (sheetId === 'account') onAccountRow(rowId);
+				});
+			nativeReady = true;
+			void applyInsets();
+			// The bar's occluded height changes with rotation / safe-area shifts.
+			const onResize = () => void applyInsets();
+			window.addEventListener('resize', onResize);
+			window.addEventListener('orientationchange', onResize);
+			insetCleanup = () => {
+				window.removeEventListener('resize', onResize);
+				window.removeEventListener('orientationchange', onResize);
+			};
+		} catch {
+			// Unexpected (the bridge is Apple-gated) — fall back to the HTML pill.
+			nativeFailed = true;
+		}
+	});
+
+	onDestroy(() => {
+		navUnsub?.();
+		sheetUnsub?.();
+		profileUnsub?.();
+		insetCleanup?.();
+		document.documentElement.style.removeProperty('--sysnav-inset-bottom');
+		if (nativeReady) {
+			void nativeNav?.removeProfileButton();
+			void nativeNav?.remove();
+		}
+	});
+
+	// Keep the bar's highlight in sync with SvelteKit routing. select() emits no
+	// event and does no rebuild, so it neither loops nor flickers.
+	$effect(() => {
+		if (nativeReady && activeId) void nativeNav?.select(activeId);
+	});
+	// Re-tint / refresh the bar when the avatar OR the accent/theme changes.
+	// Tracks avatarData + the prefs that drive `--primary`; activeId is read
+	// untracked so this never fires per-route (which would reintroduce the
+	// selection flicker).
+	$effect(() => {
+		avatarData; // track
+		prefs.current.accent; // track — accent drives the selected-tab tint
+		prefs.current.theme;
+		if (!untrack(() => nativeReady)) return;
+		const selectedId = untrack(() => activeId) ?? 'today';
+		void nativeNav?.configure({
+			items: navItems(),
+			selectedId,
+			tint: accentHex(),
+			accessory: accountButton()
+		});
+		void nativeNav?.setProfileButton({
+			image: avatarData ?? undefined,
+			sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
+			tint: accentHex()
+		});
+		void applyInsets();
+	});
+	$effect(() => {
+		if (!menuOpen || !hasNativeNav) return;
+		void (async () => {
+			try {
+				avatarData = await fetchAvatarDataUrl();
+			} catch {
+				/* keep the prior icon */
+			}
+		})();
 	});
 
 	// ── Health insights (native mobile only — health.visible gates it) ──────
@@ -125,6 +422,10 @@
 	function openSettings() {
 		menuOpen = false;
 		void goto('/settings');
+	}
+	function openReminders() {
+		menuOpen = false;
+		remindersOpen = true;
 	}
 	function openRecreate() {
 		menuOpen = false;
@@ -174,171 +475,207 @@
 	</a>
 {/snippet}
 
-<nav
-	aria-label="Primary"
-	class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
->
-	{#each leftTabs as t (t.href)}
-		{@render tabLink(t)}
-	{/each}
+<!-- The account-menu body — shared by the web bottom popover and the native
+     account dialog. `native` adds the reminders row (the bell isn't in the
+     native bar — the account button is the only standalone control). -->
+{#snippet accountMenu(native: boolean)}
+	<div class="flex items-center gap-3 px-2 py-1.5">
+		<Avatar.Root class="size-9">
+			{#if avatarUrl}
+				<Avatar.Image src={avatarUrl} alt="Your profile photo" />
+			{/if}
+			<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
+		</Avatar.Root>
+		<div class="min-w-0">
+			<p class="truncate text-sm font-medium">{auth.user?.name || 'Your account'}</p>
+			<p class="truncate text-xs text-muted-foreground">{auth.user?.email}</p>
+		</div>
+	</div>
 
-	<Popover.Root bind:open={menuOpen}>
-		<Popover.Trigger
-			aria-label="Account menu"
-			class={cn(
-				'flex min-h-11 items-center justify-center rounded-full px-1.5 transition-colors',
-				onSettings || menuOpen ? 'bg-primary/10' : 'hover:bg-muted'
-			)}
+	<div class="my-1 border-t"></div>
+
+	{#if native}
+		<button
+			type="button"
+			onclick={openReminders}
+			class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
 		>
-			<Avatar.Root class="size-8">
-				{#if avatarUrl}
-					<Avatar.Image src={avatarUrl} alt="Your profile photo" />
-				{/if}
-				<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
-			</Avatar.Root>
-		</Popover.Trigger>
-		<Popover.Content
-			side="top"
-			align="center"
-			collisionPadding={12}
-			class="w-64 max-w-[calc(100vw-1.5rem)] p-1.5"
-		>
-			<div class="flex items-center gap-3 px-2 py-1.5">
-				<Avatar.Root class="size-9">
+			<Bell class="size-4 shrink-0 text-muted-foreground" />
+			<span class="flex-1">Reminders</span>
+			{#if reminderCount}
+				<span
+					class="flex size-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+				>
+					{reminderCount > 9 ? '9+' : reminderCount}
+				</span>
+			{/if}
+		</button>
+		<div class="my-1 border-t"></div>
+	{/if}
+
+	{#if health.visible}
+		{#if health.status === 'available'}
+			<!-- One warm invitation; declining leaves no trace. -->
+			<button
+				type="button"
+				onclick={connectHealth}
+				disabled={connectingHealth}
+				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+			>
+				<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
+				<span class="min-w-0">
+					{connectingHealth ? 'Connecting…' : 'Connect health data'}
+					<span class="block text-xs text-muted-foreground"> Shape days around your sleep </span>
+				</span>
+			</button>
+			<div class="my-1 border-t"></div>
+		{:else if health.status === 'setup-required'}
+			<button
+				type="button"
+				onclick={openHealthSettings}
+				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+			>
+				<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
+				<span class="min-w-0">
+					Set up health data
+					<span class="block text-xs text-muted-foreground">
+						Health Connect needs a quick step
+					</span>
+				</span>
+			</button>
+			<div class="my-1 border-t"></div>
+		{:else if health.status === 'connected' && insights.length}
+			<!-- Sleep debt + up to two time-aware nudges, computed on-device. -->
+			<div class="space-y-1.5 px-2 py-1.5">
+				{#each insights as insight, i (insight.id)}
+					{@const Icon = insightIcons[insight.icon]}
+					{#if i === 0}
+						<div class="flex items-start gap-2.5 text-sm">
+							<Icon class="mt-0.5 size-4 shrink-0" style="color: var(--kind-rest)" />
+							<div class="min-w-0">
+								<p class="font-medium">{insight.title}</p>
+								<p class="text-xs leading-snug text-muted-foreground">{insight.body}</p>
+							</div>
+						</div>
+					{:else}
+						<div class="flex items-start gap-2.5 text-xs text-muted-foreground">
+							<Icon class="mt-0.5 size-3.5 shrink-0" />
+							<p class="min-w-0 leading-snug">{insight.body}</p>
+						</div>
+					{/if}
+				{/each}
+			</div>
+			<button
+				type="button"
+				onclick={openHealthSettings}
+				class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
+			>
+				Health details <ChevronRight class="size-3.5" />
+			</button>
+			<div class="my-1 border-t"></div>
+		{/if}
+	{/if}
+
+	<button
+		type="button"
+		onclick={openSettings}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<Settings class="size-4 text-muted-foreground" /> Settings
+	</button>
+	<button
+		type="button"
+		onclick={openRecreate}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<RefreshCw class="size-4 text-muted-foreground" /> Recreate schedule
+	</button>
+
+	<div class="my-1 border-t"></div>
+
+	<button
+		type="button"
+		onclick={logout}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm text-destructive transition-colors hover:bg-muted"
+	>
+		<LogOut class="size-4" /> Log out
+	</button>
+{/snippet}
+
+{#if showPill}
+	<nav
+		aria-label="Primary"
+		class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
+	>
+		{#each leftTabs as t (t.href)}
+			{@render tabLink(t)}
+		{/each}
+
+		<Popover.Root bind:open={menuOpen}>
+			<Popover.Trigger
+				aria-label="Account menu"
+				class={cn(
+					'flex min-h-11 items-center justify-center rounded-full px-1.5 transition-colors',
+					onSettings || menuOpen ? 'bg-primary/10' : 'hover:bg-muted'
+				)}
+			>
+				<Avatar.Root class="size-8">
 					{#if avatarUrl}
 						<Avatar.Image src={avatarUrl} alt="Your profile photo" />
 					{/if}
 					<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
 				</Avatar.Root>
-				<div class="min-w-0">
-					<p class="truncate text-sm font-medium">{auth.user?.name || 'Your account'}</p>
-					<p class="truncate text-xs text-muted-foreground">{auth.user?.email}</p>
-				</div>
-			</div>
+			</Popover.Trigger>
+			<Popover.Content
+				side="top"
+				align="center"
+				collisionPadding={12}
+				class="w-64 max-w-[calc(100vw-1.5rem)] p-1.5"
+			>
+				{@render accountMenu(false)}
+			</Popover.Content>
+		</Popover.Root>
 
-			<div class="my-1 border-t"></div>
+		{#each rightTabs as t (t.href)}
+			{@render tabLink(t)}
+		{/each}
 
-			{#if health.visible}
-				{#if health.status === 'available'}
-					<!-- One warm invitation; declining leaves no trace. -->
-					<button
-						type="button"
-						onclick={connectHealth}
-						disabled={connectingHealth}
-						class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-					>
-						<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
-						<span class="min-w-0">
-							{connectingHealth ? 'Connecting…' : 'Connect health data'}
-							<span class="block text-xs text-muted-foreground">
-								Shape days around your sleep
-							</span>
-						</span>
-					</button>
-					<div class="my-1 border-t"></div>
-				{:else if health.status === 'setup-required'}
-					<button
-						type="button"
-						onclick={openHealthSettings}
-						class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-					>
-						<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
-						<span class="min-w-0">
-							Set up health data
-							<span class="block text-xs text-muted-foreground">
-								Health Connect needs a quick step
-							</span>
-						</span>
-					</button>
-					<div class="my-1 border-t"></div>
-				{:else if health.status === 'connected' && insights.length}
-					<!-- Sleep debt + up to two time-aware nudges, computed on-device. -->
-					<div class="space-y-1.5 px-2 py-1.5">
-						{#each insights as insight, i (insight.id)}
-							{@const Icon = insightIcons[insight.icon]}
-							{#if i === 0}
-								<div class="flex items-start gap-2.5 text-sm">
-									<Icon class="mt-0.5 size-4 shrink-0" style="color: var(--kind-rest)" />
-									<div class="min-w-0">
-										<p class="font-medium">{insight.title}</p>
-										<p class="text-xs leading-snug text-muted-foreground">{insight.body}</p>
-									</div>
-								</div>
-							{:else}
-								<div class="flex items-start gap-2.5 text-xs text-muted-foreground">
-									<Icon class="mt-0.5 size-3.5 shrink-0" />
-									<p class="min-w-0 leading-snug">{insight.body}</p>
-								</div>
-							{/if}
-						{/each}
-					</div>
-					<button
-						type="button"
-						onclick={openHealthSettings}
-						class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
-					>
-						Health details <ChevronRight class="size-3.5" />
-					</button>
-					<div class="my-1 border-t"></div>
-				{/if}
+		<RemindersBell />
+	</nav>
+{:else}
+	<!-- Native bar handles bottom page-nav. iOS opens the account menu as a real
+	     native liquid-glass sheet (the bridge); macOS/web fall back to a web
+	     bottom sheet. Reminders stay a web sheet for now. -->
+	{#if !supportsNativeSheet}
+		<ContextSheet bind:open={menuOpen} title="Account" class="gap-0 sm:max-w-sm">
+			{@render accountMenu(true)}
+		</ContextSheet>
+	{/if}
+	<RemindersBell
+		variant="headless"
+		bind:open={remindersOpen}
+		onCount={(n) => (reminderCount = n)}
+	/>
+{/if}
+
+<ContextSheet
+	bind:open={confirmOpen}
+	headed
+	title="Recreate schedule?"
+	description="This rebuilds your standing schedule from your current commitments, goals and amenities. It clears upcoming day-by-day changes and any custom edits — past days are untouched. There's no undo."
+	class="sm:max-w-md"
+>
+	<div class="flex justify-end gap-2 px-2 pt-3">
+		<Button type="button" variant="ghost" disabled={busy} onclick={() => (confirmOpen = false)}>
+			Cancel
+		</Button>
+		<Button type="button" disabled={busy} onclick={recreate}>
+			{#if busy}
+				<RefreshCw class="size-4 animate-spin" />
+			{:else}
+				<RefreshCw class="size-4" />
 			{/if}
-
-			<button
-				type="button"
-				onclick={openSettings}
-				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-			>
-				<Settings class="size-4 text-muted-foreground" /> Settings
-			</button>
-			<button
-				type="button"
-				onclick={openRecreate}
-				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-			>
-				<RefreshCw class="size-4 text-muted-foreground" /> Recreate schedule
-			</button>
-
-			<div class="my-1 border-t"></div>
-
-			<button
-				type="button"
-				onclick={logout}
-				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm text-destructive transition-colors hover:bg-muted"
-			>
-				<LogOut class="size-4" /> Log out
-			</button>
-		</Popover.Content>
-	</Popover.Root>
-
-	{#each rightTabs as t (t.href)}
-		{@render tabLink(t)}
-	{/each}
-
-	<RemindersBell />
-</nav>
-
-<Dialog.Root bind:open={confirmOpen}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Recreate schedule?</Dialog.Title>
-			<Dialog.Description>
-				This rebuilds your standing schedule from your current commitments, goals and amenities. It
-				clears upcoming day-by-day changes and any custom edits — past days are untouched. There's
-				no undo.
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="flex justify-end gap-2">
-			<Button type="button" variant="ghost" disabled={busy} onclick={() => (confirmOpen = false)}>
-				Cancel
-			</Button>
-			<Button type="button" disabled={busy} onclick={recreate}>
-				{#if busy}
-					<RefreshCw class="size-4 animate-spin" />
-				{:else}
-					<RefreshCw class="size-4" />
-				{/if}
-				{busy ? 'Recreating…' : 'Recreate'}
-			</Button>
-		</div>
-	</Dialog.Content>
-</Dialog.Root>
+			{busy ? 'Recreating…' : 'Recreate'}
+		</Button>
+	</div>
+</ContextSheet>

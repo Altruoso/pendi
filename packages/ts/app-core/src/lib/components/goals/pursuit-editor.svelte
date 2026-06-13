@@ -159,8 +159,8 @@
 						{#snippet children({ props })}
 							<Form.Label>Kind</Form.Label>
 							<Select.Root type="single" bind:value={$formData.kind} name={props.name}>
-								<Select.Trigger {...props} class="w-full">
-									{KINDS.find((k) => k.v === $formData.kind)?.l}
+								<Select.Trigger {...props} class="w-full min-w-0">
+									<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
 								</Select.Trigger>
 								<Select.Content>
 									{#each KINDS as k (k.v)}
@@ -177,8 +177,8 @@
 						{#snippet children({ props })}
 							<Form.Label>Measured in</Form.Label>
 							<Select.Root type="single" bind:value={$formData.progress.unit} name={props.name}>
-								<Select.Trigger {...props} class="w-full">
-									{UNITS.find((u) => u.v === $formData.progress.unit)?.l}
+								<Select.Trigger {...props} class="w-full min-w-0">
+									<span class="truncate">{UNITS.find((u) => u.v === $formData.progress.unit)?.l}</span>
 								</Select.Trigger>
 								<Select.Content>
 									{#each UNITS as u (u.v)}
@@ -316,8 +316,8 @@
 								}
 								name={props.name}
 							>
-								<Select.Trigger {...props} class="w-full">
-									{$formData.linkedGoalLabel ?? 'None'}
+								<Select.Trigger {...props} class="w-full min-w-0">
+									<span class="truncate">{$formData.linkedGoalLabel ?? 'None'}</span>
 								</Select.Trigger>
 								<Select.Content>
 									<Select.Item value="" label="None" />

@@ -2,6 +2,7 @@ import { initRuntime, createRemoteApi, resetApi, type PendiApi } from '@pendi/ap
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
+import { nativeNavBridge } from './native-nav';
 import { DEFAULT_API_URL } from './api';
 
 let localApi: PendiApi | null = null;
@@ -15,6 +16,7 @@ let localApi: PendiApi | null = null;
 export async function initNativeRuntime(): Promise<void> {
 	const f = await nativeFetch(); // resolve the async plugin import once
 	const healthBridge = await nativeHealthBridge(); // undefined off mobile
+	const navBridge = await nativeNavBridge(); // undefined off iOS/macOS
 
 	initRuntime({
 		apiUrl: () => conn.apiUrl || DEFAULT_API_URL,
@@ -29,6 +31,7 @@ export async function initNativeRuntime(): Promise<void> {
 		},
 		fetchImpl: () => f,
 		health: healthBridge,
+		nativeNav: navBridge,
 		createApi: () => {
 			if (conn.mode === 'local') {
 				throw new Error('local api must be set before use'); // replaced below
@@ -41,7 +44,7 @@ export async function initNativeRuntime(): Promise<void> {
 	// stay synchronous (the runtime contract): pre-build the adapter here.
 	if (conn.mode === 'local') {
 		const { makeLocalApi } = await import('./local/local-api');
-		localApi = await makeLocalApi();
+		localApi = await makeLocalApi(f);
 		initRuntime({
 			apiUrl: () => conn.apiUrl || DEFAULT_API_URL,
 			mode: () => 'on-device',

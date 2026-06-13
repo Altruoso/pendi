@@ -1,0 +1,172 @@
+/**
+ * The runtime-agnostic `ToolCtx` port. The 25 tools call exactly these methods
+ * — never anything NestJS-specific — so both runtimes satisfy this interface:
+ *  - the SERVER wires its NestJS services in (they match these signatures
+ *    structurally, so no service edits are needed);
+ *  - the on-device CLIENT wires `@pendi/data` repos + `@pendi/engine` in
+ *    (reusing the local-api closures).
+ * Signatures are copied from the real services so both sides type-check.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import type {
+  OnboardingProfile,
+  HealthSnapshot,
+  GeneratedDayPlan,
+  ScheduleVersion,
+  DayOverride,
+  SaveOverrideRequest,
+  ScheduleUpdateRequest,
+  CycleActuals,
+  LogCycleActualsRequest,
+  TrackedMedia,
+  TrackMediaRequest,
+  MediaRelease,
+  Todo,
+  Reminder,
+  Pursuit,
+  CreatePursuitRequest,
+  LogPursuitProgressRequest,
+  PursuitLogEntry,
+  FinishPushRequest,
+  FinishPushResponse,
+  CreateExamPlanRequest,
+  ExamPlan,
+  ClassifyGameResponse,
+  GeoLocation,
+  WeatherSummary,
+} from "@pendi/types";
+
+export interface PlansPort {
+  generateForDate(
+    userId: string,
+    date: string,
+    opts: {
+      profile?: OnboardingProfile;
+      refine?: boolean;
+      refresh?: boolean;
+      health?: HealthSnapshot;
+    },
+  ): Promise<GeneratedDayPlan>;
+  applyOverride(
+    userId: string,
+    req: SaveOverrideRequest,
+    source?: "user" | "llm",
+  ): Promise<DayOverride>;
+  removeOverride(userId: string, date: string, uid: string): Promise<void>;
+  getSchedule(userId: string, date: string): Promise<ScheduleVersion | null>;
+  appendVersion(
+    userId: string,
+    req: ScheduleUpdateRequest,
+  ): Promise<ScheduleVersion>;
+  logCycleActuals(
+    userId: string,
+    req: LogCycleActualsRequest,
+  ): Promise<CycleActuals>;
+}
+
+export interface OverridesPort {
+  byDate(userId: string, date: string): Promise<DayOverride[]>;
+}
+
+export interface ReleasesPort {
+  forUser(userId: string, from: string, to: string): Promise<MediaRelease[]>;
+}
+
+export interface ReleaseSyncPort {
+  syncFor(items: TrackedMedia[]): Promise<void>;
+}
+
+export interface TrackedMediaPort {
+  track(userId: string, req: TrackMediaRequest): Promise<TrackedMedia>;
+  listByUser(userId: string): Promise<TrackedMedia[]>;
+}
+
+export interface TodosPort {
+  createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo>;
+  listByUser(userId: string): Promise<Todo[]>;
+}
+
+export interface RemindersPort {
+  createFor(userId: string, reminder: Omit<Reminder, "id">): Promise<Reminder>;
+}
+
+export interface ProfilesPort {
+  get(userId: string): Promise<OnboardingProfile | null>;
+  save(
+    userId: string,
+    profile: OnboardingProfile,
+  ): Promise<OnboardingProfile | void>;
+}
+
+export interface PursuitsPort {
+  list(userId: string): Promise<Pursuit[]>;
+  create(userId: string, req: CreatePursuitRequest): Promise<Pursuit>;
+  logProgress(
+    userId: string,
+    id: string,
+    req: LogPursuitProgressRequest,
+    source?: PursuitLogEntry["source"],
+  ): Promise<Pursuit>;
+  planFinishPush(
+    userId: string,
+    id: string,
+    req: FinishPushRequest,
+    source?: "user" | "llm",
+  ): Promise<FinishPushResponse>;
+  cancelFinishPush(userId: string, id: string): Promise<void>;
+}
+
+export interface ExamsPort {
+  create(userId: string, req: CreateExamPlanRequest): Promise<ExamPlan>;
+}
+
+export interface GameClassifierPort {
+  classify(title: string): Promise<ClassifyGameResponse>;
+}
+
+export interface WeatherPort {
+  forLocationOnDate(
+    location: GeoLocation,
+    isoDate: string,
+  ): Promise<WeatherSummary | undefined>;
+}
+
+/**
+ * Everything a tool's `run` can touch. `userId`/`profile`/`health` are bound by
+ * whoever builds the ctx (the server per-request; the client to LOCAL_USER).
+ */
+export interface ToolCtx {
+  userId: string;
+  profile: OnboardingProfile;
+  health?: HealthSnapshot;
+  plans: PlansPort;
+  overrides: OverridesPort;
+  releases: ReleasesPort;
+  releaseSync: ReleaseSyncPort;
+  trackedMedia: TrackedMediaPort;
+  todos: TodosPort;
+  reminders: RemindersPort;
+  profiles: ProfilesPort;
+  pursuits: PursuitsPort;
+  exams: ExamsPort;
+  gameClassifier: GameClassifierPort;
+  weather: WeatherPort;
+}
+
+/** What a tool run hands back to the loop + the UI chips. */
+export interface ToolOutcome {
+  /** JSON-able result for the model. */
+  result: unknown;
+  /** One human line for the chat's activity chip. */
+  summary: string;
+  /** Date whose plan changed (drives the `plan_updated` event). */
+  mutatedDate?: string;
+}
+
+export interface LlmTool {
+  declaration: Anthropic.Tool;
+  run(ctx: ToolCtx, input: unknown): Promise<ToolOutcome>;
+}
+
+export const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;

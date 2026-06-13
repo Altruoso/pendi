@@ -1,0 +1,185 @@
+/**
+ * The volatile context block — JSON ground truth (date/time, profile, today's
+ * plan, releases, backlog, todos, pursuits, quotas) that sits AFTER the cached
+ * persona breakpoint and is rebuilt every turn. Pure over a `ToolCtx`: it only
+ * reads ports + engine helpers, so the server and the on-device client produce
+ * an identical block from their own data.
+ */
+import type { Todo, TrackedMedia, MediaRelease } from "@pendi/types";
+import {
+  today,
+  addDays,
+  computeBacklog,
+  healthContextFor,
+  hhmmOfMin,
+  pursuitContextFor,
+  sleepGuidance,
+  weekdayOf,
+} from "@pendi/engine";
+import type { ToolCtx } from "./ports.js";
+
+/** The browser's wall clock, shipped with each turn. */
+export interface ClientClock {
+  localTime: string; // "YYYY-MM-DD HH:MM"
+  weekday: string;
+  timezone: string;
+}
+
+/**
+ * Build the per-turn context JSON. `ctx` carries the bound user, profile, and
+ * (resolved) health; `clock` is the caller's wall clock when known.
+ */
+export async function buildContextBlock(
+  ctx: ToolCtx,
+  clock?: ClientClock,
+): Promise<string> {
+  const { userId, profile, health } = ctx;
+  // The user's wall clock beats the server's (containers run UTC). Their
+  // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
+  const date = clock?.localTime.slice(0, 10) ?? today();
+  const nowIso = new Date().toISOString();
+  const [plan, releases, todos, tracked, pastReleases, pursuits] =
+    await Promise.all([
+      ctx.plans
+        .generateForDate(userId, date, { profile, health })
+        .catch(() => null),
+      ctx.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
+      ctx.todos.listByUser(userId).catch((): Todo[] => []),
+      ctx.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
+      ctx.releases
+        .forUser(
+          userId,
+          new Date(Date.now() - 30 * 86400000).toISOString(),
+          nowIso,
+        )
+        .catch((): MediaRelease[] => []),
+      ctx.pursuits.list(userId).catch(() => []),
+    ]);
+  const backlog = computeBacklog(
+    tracked,
+    [...pastReleases, ...releases],
+    nowIso,
+  );
+  return JSON.stringify({
+    now: clock
+      ? {
+          date,
+          time: clock.localTime.slice(11, 16),
+          weekday: clock.weekday,
+          timezone: clock.timezone,
+        }
+      : { date, note: "local time unknown — server date only" },
+    today: date,
+    profile: {
+      name: profile.name,
+      age: profile.age,
+      // Their own words about life right now — context, never judgment.
+      bio: profile.bio ?? undefined,
+      // Social battery: which hours cost energy (see persona rules).
+      personality: profile.personality ?? undefined,
+      wake: profile.wake,
+      sleep: profile.sleep,
+      location: profile.location.label,
+      amenities: profile.amenities.map((a) => ({
+        label: a.label,
+        tags: a.tags,
+      })),
+      goals: profile.goals.map((g) => `${g.label} (${g.category})`),
+      commitments: profile.commitments.map(
+        (c) => `${c.label} ${c.days.join(",")} ${c.start}-${c.end}`,
+      ),
+    },
+    // Real device data (sleep, naps, workouts, recovery) — the energy
+    // curve behind todayPlan already accounts for it. `bedtime` is the
+    // live recommendation at the user's clock (slides if they stay up).
+    health: (() => {
+      const hctx = healthContextFor(health);
+      if (!hctx || !health || !clock || !profile) return hctx;
+      try {
+        // The client's wall clock, as an epoch the snapshot's tz maps back
+        // to the same local minutes the engine reasons in.
+        const nowMs =
+          Date.parse(`${clock.localTime.replace(" ", "T")}:00.000Z`) -
+          health.tzOffsetMin * 60_000;
+        const g = sleepGuidance(health, profile, nowMs, plan?.weather?.sunrise);
+        return {
+          ...hctx,
+          bedtime: {
+            recommendedAt: hhmmOfMin(g.bedtimeMin),
+            impliedWakeAt: hhmmOfMin(g.wakeMin),
+            state: g.state,
+            melatoninWindow: `${hhmmOfMin(g.melatonin.startMin)}–${hhmmOfMin(g.melatonin.endMin)}`,
+            basis: g.basis,
+          },
+        };
+      } catch {
+        return hctx;
+      }
+    })(),
+    todayPlan: plan
+      ? {
+          weather: plan.weather,
+          conflictNotes: plan.conflictNotes,
+          blocks: plan.blocks.map((b) => ({
+            uid: b.uid,
+            title: b.title,
+            start: b.start.slice(11, 16),
+            end: b.end.slice(11, 16),
+            kind: b.kind,
+            recurring: b.recurring,
+          })),
+        }
+      : null,
+    upcomingReleases: releases.slice(0, 10),
+    // Aired-but-unwatched per series; get_watch_backlog has the full detail.
+    watchBacklog: backlog.slice(0, 6).map((b) => ({
+      title: b.title,
+      unwatchedCount: b.unwatched.length,
+      episodes: b.unwatched.slice(0, 12),
+      perEpisodeMin: b.perEpisodeMin,
+      totalMin: b.totalMin,
+    })),
+    openTodos: todos
+      .filter((t) => t.status === "open")
+      .slice(0, 10)
+      .map((t) => ({ title: t.title, deadline: t.deadline })),
+    // Finite quests with goal distance + pace; list_pursuits has full ids.
+    // Game pursuits carry their HLTB pace map (main/extras/100% hours) so
+    // story positions can be converted into hours against the finish line.
+    pursuits: pursuitContextFor(pursuits, date)?.map((entry) => {
+      const media = tracked.find(
+        (t) => t.id === pursuits.find((p) => p.id === entry.id)?.mediaId,
+      );
+      const hltb =
+        media?.meta &&
+        (media.meta.hltbMainHours != null ||
+          media.meta.hltbMainExtraHours != null ||
+          media.meta.hltbCompletionistHours != null)
+          ? {
+              mainH: media.meta.hltbMainHours ?? undefined,
+              mainExtraH: media.meta.hltbMainExtraHours ?? undefined,
+              completionistH: media.meta.hltbCompletionistHours ?? undefined,
+            }
+          : undefined;
+      return hltb ? { ...entry, hltb } : entry;
+    }),
+    quotas: (() => {
+      const anchor = profile.quotas?.weekAnchor ?? "MO";
+      const loggedToday = pursuits.some((p) =>
+        p.log.some((e) => e.at.slice(0, 10) === date),
+      );
+      return {
+        ...(profile.quotas ?? {
+          note: "none set — defaults: sleep from age band, you-time 2–5h/cycle",
+        }),
+        today: plan?.quota ?? null,
+        // The weekly review moment (fresh-start anchor): invite a one-line
+        // progress check-in — telling someone is half the magic.
+        reviewDue:
+          weekdayOf(date) === anchor &&
+          !loggedToday &&
+          pursuits.some((p) => p.status === "active"),
+      };
+    })(),
+  });
+}
