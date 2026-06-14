@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteDate } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { FeedItem, FeedRecommendation } from '@pendi/types';
@@ -31,6 +32,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { reader } from '$lib/reader-store.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { applyBionic, bionicText } from '$lib/bionic.js';
@@ -440,7 +442,7 @@
 		if (!iso) return 'Earlier';
 		const d = new Date(iso);
 		const today = new Date();
-		const yesterday = new Date(today);
+		const yesterday = new SvelteDate(today);
 		yesterday.setDate(today.getDate() - 1);
 		const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 		if (same(d, today)) return 'Today';
@@ -453,7 +455,7 @@
 	onMount(async () => {
 		// The show tracker moved to the Goals tab — honor old deep links.
 		if (page.url.searchParams.get('tab') === 'watchlist') {
-			void goto('/goals?tab=lists', { replaceState: true });
+			void goto(resolve('/goals?tab=lists'), { replaceState: true });
 			return;
 		}
 		await auth.restore();
@@ -765,7 +767,7 @@
 
 						{#if refreshing && !scopedItems.length}
 							<div class="space-y-2.5">
-								{#each Array(5) as _, i (i)}
+								{#each Array(5), i (i)}
 									<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
 								{/each}
 							</div>
@@ -991,7 +993,7 @@
 			{#if reading.videoType?.startsWith('audio/')}
 				<audio controls preload="metadata" src={reading.videoUrl} class="w-full"></audio>
 			{:else}
-				<!-- svelte-ignore a11y_media_has_caption — feeds don't ship captions -->
+				<!-- svelte-ignore a11y_media_has_caption -->
 				<video controls preload="metadata" src={reading.videoUrl} class="w-full rounded-lg"></video>
 			{/if}
 		{/if}

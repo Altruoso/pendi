@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
 	import type { BalanceDay, OnboardingProfile, QuotaReport } from '@pendi/types';
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
@@ -714,7 +715,7 @@
 	const workoutWeeks = $derived.by(() => {
 		const days = health.snapshot?.workoutHistory ?? [];
 		if (!days.length) return [];
-		const weeks = new Map<string, number>();
+		const weeks = new SvelteMap<string, number>();
 		for (const d of days) {
 			const t = Date.parse(`${d.date}T00:00:00Z`);
 			const weekStart = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 86400000)

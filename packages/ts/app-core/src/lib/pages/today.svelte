@@ -545,7 +545,7 @@
 
 		{#if view === 'loading'}
 			<div class="space-y-2.5">
-				{#each Array(5) as _, i (i)}
+				{#each Array(5), i (i)}
 					<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
 				{/each}
 			</div>

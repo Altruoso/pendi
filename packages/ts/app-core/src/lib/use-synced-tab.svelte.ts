@@ -16,6 +16,7 @@
 import { untrack } from 'svelte';
 import { page } from '$app/state';
 import { goto } from '$app/navigation';
+import type { ResolvedPathname } from '$app/types';
 
 export function useSyncedTab<T extends string>(
 	valid: readonly T[],
@@ -57,9 +58,11 @@ export function useSyncedTab<T extends string>(
 			const newSearch = pairs.join('&');
 			const currentSearch = page.url.search.replace(/^\?/, '');
 			if (newSearch !== currentSearch) {
-				const target = `${page.url.pathname}${newSearch ? `?${newSearch}` : ''}`;
-				// Query-only update on the current route, so a static route id
-				// isn't needed here.
+				// `page.url.pathname` is already a base-resolved pathname; appending
+				// the query keeps it resolved, so this is a `ResolvedPathname` and
+				// must NOT pass through `resolve()` (that would re-prefix the base).
+				const target =
+					`${page.url.pathname}${newSearch ? `?${newSearch}` : ''}` as ResolvedPathname;
 				void goto(target, { replaceState: true, keepFocus: true, noScroll: true });
 			}
 		});

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteDate } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import type { Reminder } from '@pendi/types';
 	import * as Popover from '@pendi/ui/popover';
@@ -41,7 +43,7 @@
 
 	/** datetime-local default: the next round half-hour at least 25min out. */
 	function defaultDueAt(): string {
-		const d = new Date(Date.now() + 25 * 60_000);
+		const d = new SvelteDate(Date.now() + 25 * 60_000);
 		d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
 		const pad = (n: number) => String(n).padStart(2, '0');
 		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -102,7 +104,7 @@
 	function act(r: Reminder) {
 		if (r.entityRef?.kind === 'exam') {
 			open = false;
-			void goto('/settings/goals');
+			void goto(resolve('/settings/goals'));
 		}
 	}
 

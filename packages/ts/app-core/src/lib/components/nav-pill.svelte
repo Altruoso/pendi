@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { onMount, onDestroy, untrack } from 'svelte';
+	import type { Component } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import type { Pathname } from '$app/types';
 	import { toast } from 'svelte-sonner';
 	import {
 		Activity,
@@ -47,7 +50,14 @@
 	// The active tab keeps its label; the rest collapse to icons (fits phones).
 	// `id` is the stable key the native Liquid Glass bar reports on tap; `sf`
 	// is its SF Symbol (iOS/macOS render the real symbol, not the Lucide glyph).
-	const tabs = [
+	const tabs: {
+		id: string;
+		href: Pathname;
+		label: string;
+		icon: Component;
+		sf: string;
+		exact: boolean;
+	}[] = [
 		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
 		{ id: 'goals', href: '/goals', label: 'Goals', icon: Goal, sf: 'target', exact: false },
 		{
@@ -191,7 +201,7 @@
 			return;
 		}
 		const t = tabs.find((x) => x.id === id);
-		if (t) void goto(t.href);
+		if (t) void goto(resolve(t.href));
 	}
 
 	// The account menu as native sheet rows (iOS). Maps 1:1 to the web menu.
@@ -262,7 +272,7 @@
 				remindersOpen = true;
 				break;
 			case 'settings':
-				void goto('/settings');
+				void goto(resolve('/settings'));
 				break;
 			case 'recreate':
 				confirmOpen = true;
@@ -275,7 +285,7 @@
 				break;
 			case 'health-setup':
 			case 'health':
-				void goto('/settings/health');
+				void goto(resolve('/settings/health'));
 				break;
 		}
 	}
@@ -348,9 +358,11 @@
 	// untracked so this never fires per-route (which would reintroduce the
 	// selection flicker).
 	$effect(() => {
-		avatarData; // track
-		prefs.current.accent; // track — accent drives the selected-tab tint
-		prefs.current.theme;
+		// Track avatarData + the prefs that drive `--primary` (accent/theme), so
+		// the bar re-tints when any of them change. Reading them into a consumed
+		// const registers the dependencies without a bare expression statement.
+		const tracked = [avatarData, prefs.current.accent, prefs.current.theme];
+		void tracked;
 		if (!untrack(() => nativeReady)) return;
 		const selectedId = untrack(() => activeId) ?? 'today';
 		void nativeNav?.configure({
@@ -416,12 +428,12 @@
 	}
 	function openHealthSettings() {
 		menuOpen = false;
-		void goto('/settings/health');
+		void goto(resolve('/settings/health'));
 	}
 
 	function openSettings() {
 		menuOpen = false;
-		void goto('/settings');
+		void goto(resolve('/settings'));
 	}
 	function openReminders() {
 		menuOpen = false;
@@ -434,7 +446,7 @@
 	async function logout() {
 		menuOpen = false;
 		await auth.logout();
-		void goto('/');
+		void goto(resolve('/'));
 	}
 
 	async function recreate() {
@@ -457,7 +469,7 @@
 	{@const active = isActive(t)}
 	{@const Icon = t.icon}
 	<a
-		href={t.href}
+		href={resolve(t.href)}
 		aria-label={t.label}
 		title={t.label}
 		aria-current={active ? 'page' : undefined}

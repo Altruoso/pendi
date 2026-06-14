@@ -111,8 +111,8 @@
 
 		<div class="relative size-44 rounded-xl border bg-white p-2">
 			{#if svg}
-				<!-- eslint-disable-next-line svelte/no-at-html-tags — trusted, locally generated SVG -->
 				<div class="size-full [&>svg]:size-full" class:opacity-20={status !== 'waiting'}>
+					<!-- eslint-disable-next-line svelte/no-at-html-tags — trusted, locally generated SVG -->
 					{@html svg}
 				</div>
 			{/if}

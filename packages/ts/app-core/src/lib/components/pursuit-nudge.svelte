@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import type { Pursuit } from '@pendi/types';
 	import {
 		goalDistanceOf,
@@ -77,7 +78,10 @@
 				candidate
 			)} to go.
 		</p>
-		<a href="/goals?tab=pursuits" class="shrink-0 text-xs font-medium text-primary hover:underline">
+		<a
+			href={resolve('/goals?tab=pursuits')}
+			class="shrink-0 text-xs font-medium text-primary hover:underline"
+		>
 			Plan a finish push?
 		</a>
 		<button

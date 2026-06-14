@@ -3,6 +3,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Form from '@pendi/ui/form';
@@ -29,7 +30,7 @@
 				await auth.deleteAccount(f.data.password);
 				open = false;
 				toast.success('Your account has been deleted.');
-				await goto('/');
+				await goto(resolve('/'));
 			} catch (e) {
 				toast.error(e instanceof Error ? e.message : 'Could not delete account');
 			}

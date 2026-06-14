@@ -2,6 +2,7 @@
 	import { OnboardingProfile, type Amenity, type Sex, type SignupRequest } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { cn } from '@pendi/ui';
@@ -68,7 +69,7 @@
 		async onUpdate({ form: f }) {
 			if (f.valid) {
 				await saveProfile(f.data);
-				await goto('/');
+				await goto(resolve('/'));
 			}
 		}
 	});
@@ -124,7 +125,7 @@
 		<AccountForm submitLabel="Create account & continue" onsubmit={onAccount} />
 		<p class="mt-6 text-sm text-muted-foreground">
 			Already have an account?
-			<a class="text-primary underline-offset-4 hover:underline" href="/login">Log in</a>
+			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
 		<form method="POST" use:enhance class="space-y-8">

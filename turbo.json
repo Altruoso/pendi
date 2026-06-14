@@ -29,6 +29,7 @@
 			"cache": false
 		},
 		"format:check": {
+			"dependsOn": ["^build"],
 			"outputs": []
 		},
 		"test": {

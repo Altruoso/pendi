@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import { ChevronLeft } from '@lucide/svelte';
@@ -60,7 +61,12 @@
 		</div>
 	{:else if profile}
 		{#if !isHub}
-			<Button variant="ghost" size="sm" class="mb-4 -ml-2" onclick={() => goto('/settings')}>
+			<Button
+				variant="ghost"
+				size="sm"
+				class="mb-4 -ml-2"
+				onclick={() => goto(resolve('/settings'))}
+			>
 				<ChevronLeft class="mr-1 size-4" /> Settings
 			</Button>
 		{/if}

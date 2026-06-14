@@ -2,6 +2,7 @@
 	import { ForgotPasswordRequest } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
@@ -46,7 +47,9 @@
 			</p>
 		</div>
 		<p class="mt-6 text-center text-sm text-muted-foreground">
-			<a class="text-primary underline-offset-4 hover:underline" href="/login">Back to log in</a>
+			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}
+				>Back to log in</a
+			>
 		</p>
 	{:else}
 		<form method="POST" use:enhance class="space-y-4">
@@ -75,8 +78,9 @@
 		</form>
 
 		<p class="mt-6 text-center text-sm text-muted-foreground">
-			Remembered it? <a class="text-primary underline-offset-4 hover:underline" href="/login"
-				>Log in</a
+			Remembered it? <a
+				class="text-primary underline-offset-4 hover:underline"
+				href={resolve('/login')}>Log in</a
 			>
 		</p>
 	{/if}

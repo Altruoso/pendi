@@ -182,7 +182,7 @@
 							<a
 								href={item.url}
 								target="_blank"
-								rel="noreferrer"
+								rel="external noreferrer"
 								class="font-medium underline-offset-2 hover:underline">{item.cite}</a
 							>
 							<span class="block text-xs text-muted-foreground">{item.grounds}</span>
@@ -247,7 +247,7 @@
 					<a
 						href={s.url}
 						target="_blank"
-						rel="noreferrer"
+						rel="external noreferrer"
 						class="font-medium underline-offset-2 hover:underline">{s.name}</a
 					>
 					<span class="block text-xs text-muted-foreground">{s.provides}</span>
@@ -264,7 +264,7 @@
 				<a
 					href={tool.url}
 					target="_blank"
-					rel="noreferrer"
+					rel="external noreferrer"
 					class="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
 					>{tool.name}</a
 				>{#if i < stack.length - 1}<span class="text-muted-foreground/50">·</span>{/if}

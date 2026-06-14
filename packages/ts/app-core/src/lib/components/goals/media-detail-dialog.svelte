@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
 	import type { MediaDetail, MediaKind, TrackedMedia } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -63,7 +64,7 @@
 
 	function toggleEpisode(n: number) {
 		if (!t) return;
-		const cur = new Set(t.watchedEpisodes);
+		const cur = new SvelteSet(t.watchedEpisodes);
 		if (cur.has(n)) cur.delete(n);
 		else cur.add(n);
 		void patchProgress({ watchedEpisodes: [...cur] });
@@ -165,7 +166,7 @@
 						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
 					</div>
 					<div class="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pt-1">
-						{#each Array(eps) as _, idx (idx)}
+						{#each Array(eps), idx (idx)}
 							{@const n = idx + 1}
 							<button
 								type="button"

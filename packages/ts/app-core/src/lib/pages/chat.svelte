@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
@@ -257,7 +258,7 @@
 							{/if}
 							{#if b.planUpdated}
 								<a
-									href="/"
+									href={resolve('/')}
 									class="flex w-fit items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"
 								>
 									<CalendarCheck class="size-3" /> Plan updated — view Today

@@ -2,6 +2,7 @@
 // the ACCOUNT (the api), so the reader follows the user across devices. The
 // store keeps an optimistic in-memory mirror with the same interface the
 // reader page has always used; every mutation syncs to the server.
+import { SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import type { FeedItem, FeedSubscription } from '@pendi/types';
 import { api } from './api.js';
@@ -137,7 +138,7 @@ class ReaderStore {
 
 	/** Seed the mirror from server-flagged items (read flags ride GET /items). */
 	seedRead(items: Pick<FeedItem, 'guid' | 'read'>[]): void {
-		const next = new Set(this.#read);
+		const next = new SvelteSet(this.#read);
 		for (const i of items) if (i.read) next.add(i.guid);
 		this.#read = next;
 	}
@@ -148,7 +149,7 @@ class ReaderStore {
 
 	markRead(_feedUrl: string, guids: string[]): void {
 		if (!guids.length) return;
-		const next = new Set(this.#read);
+		const next = new SvelteSet(this.#read);
 		const fresh = guids.filter((g) => !next.has(g));
 		if (!fresh.length) return;
 		for (const g of fresh) next.add(g);

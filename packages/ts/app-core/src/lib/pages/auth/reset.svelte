@@ -4,6 +4,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
@@ -27,7 +28,7 @@
 			error = '';
 			try {
 				await auth.resetPassword(f.data.password, token);
-				await goto('/login');
+				await goto(resolve('/login'));
 			} catch {
 				error = 'That reset link is invalid or has expired. Request a new one.';
 			}

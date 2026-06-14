@@ -4,6 +4,7 @@
 // result so the avatar menu and Today render instantly offline. Raw samples
 // never leave this module — only the snapshot does.
 
+import { SvelteDate } from 'svelte/reactivity';
 import type { HealthInsight, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import { buildHealthSnapshot, healthInsights } from '@pendi/engine';
 import { runtime } from './runtime.js';
@@ -203,7 +204,7 @@ class HealthStore {
 		const mine = ++this.reqId;
 		this.refreshing = true;
 		try {
-			const midnight = new Date(now);
+			const midnight = new SvelteDate(now);
 			midnight.setHours(0, 0, 0, 0);
 			const todayStart = midnight.getTime();
 

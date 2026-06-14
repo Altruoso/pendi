@@ -3,6 +3,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
@@ -20,7 +21,7 @@
 			error = '';
 			try {
 				await auth.login(f.data);
-				await goto('/');
+				await goto(resolve('/'));
 			} catch {
 				error = 'That email and password don’t match.';
 			}
@@ -58,7 +59,7 @@
 						<Form.Label>Password</Form.Label>
 						<a
 							class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-							href="/forgot-password">Forgot password?</a
+							href={resolve('/forgot-password')}>Forgot password?</a
 						>
 					</div>
 					<Input {...props} type="password" bind:value={$formData.password} />
@@ -77,8 +78,9 @@
 	</form>
 
 	<p class="mt-6 text-center text-sm text-muted-foreground">
-		New to Pendi? <a class="text-primary underline-offset-4 hover:underline" href="/onboarding"
-			>Create an account</a
+		New to Pendi? <a
+			class="text-primary underline-offset-4 hover:underline"
+			href={resolve('/onboarding')}>Create an account</a
 		>
 	</p>
 </main>
