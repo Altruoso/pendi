@@ -4,10 +4,13 @@
 	"version": "0.0.1",
 	"type": "module",
 	"scripts": {
+		"build:plugins": "pnpm --filter tauri-plugin-health-api --filter tauri-plugin-system-components-api run build",
+		"predev": "pnpm build:plugins",
 		"dev": "vite dev --port 5176 --strictPort",
 		"tauri": "bash ./scripts/tauri.sh",
 		"tauri:dev": "tauri dev",
 		"tauri:build": "tauri build",
+		"prebuild": "pnpm build:plugins",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
