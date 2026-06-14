@@ -896,48 +896,48 @@
 	description="Paste any RSS/Atom URL — news sites, blogs, a RoyalRoad fiction, a Webtoon title, a Steam game's news feed."
 	class="sm:max-w-md"
 >
-		<form
-			class="space-y-3 px-2 pt-3"
-			onsubmit={(e) => {
-				e.preventDefault();
-				if (addUrl.trim()) void subscribe(addUrl.trim(), addFolderId || undefined);
-			}}
-		>
-			<Input bind:value={addUrl} placeholder="https://example.com/feed.xml" type="url" required />
-			{#if reader.folders.length}
-				<Select.Root type="single" bind:value={addFolderId}>
-					<Select.Trigger class="w-full min-w-0">
-						<span class="truncate"
-							>{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}</span
-						>
-					</Select.Trigger>
-					<Select.Content>
-						<Select.Item value="" label="No folder" />
-						{#each reader.folders as folder (folder.id)}
-							<Select.Item value={folder.id} label={folder.name} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			{/if}
-			{#if recommendations.length && reader.subs.length}
-				<div class="max-h-44 space-y-1.5 overflow-y-auto">
-					{#each recommendations.filter((r) => !reader.isSubscribed(r.url)).slice(0, 6) as r (r.id)}
-						<button
-							type="button"
-							class="flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
-							onclick={() => subscribe(r.url, addFolderId || undefined)}
-						>
-							<Rss class="size-3.5 shrink-0 text-muted-foreground" />
-							<span class="truncate">{r.title}</span>
-						</button>
+	<form
+		class="space-y-3 px-2 pt-3"
+		onsubmit={(e) => {
+			e.preventDefault();
+			if (addUrl.trim()) void subscribe(addUrl.trim(), addFolderId || undefined);
+		}}
+	>
+		<Input bind:value={addUrl} placeholder="https://example.com/feed.xml" type="url" required />
+		{#if reader.folders.length}
+			<Select.Root type="single" bind:value={addFolderId}>
+				<Select.Trigger class="w-full min-w-0">
+					<span class="truncate"
+						>{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}</span
+					>
+				</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="" label="No folder" />
+					{#each reader.folders as folder (folder.id)}
+						<Select.Item value={folder.id} label={folder.name} />
 					{/each}
-				</div>
-			{/if}
-			<div class="flex justify-end gap-2">
-				<Button type="button" variant="ghost" onclick={() => (addOpen = false)}>Cancel</Button>
-				<Button type="submit" disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Button>
+				</Select.Content>
+			</Select.Root>
+		{/if}
+		{#if recommendations.length && reader.subs.length}
+			<div class="max-h-44 space-y-1.5 overflow-y-auto">
+				{#each recommendations.filter((r) => !reader.isSubscribed(r.url)).slice(0, 6) as r (r.id)}
+					<button
+						type="button"
+						class="flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+						onclick={() => subscribe(r.url, addFolderId || undefined)}
+					>
+						<Rss class="size-3.5 shrink-0 text-muted-foreground" />
+						<span class="truncate">{r.title}</span>
+					</button>
+				{/each}
 			</div>
-		</form>
+		{/if}
+		<div class="flex justify-end gap-2">
+			<Button type="button" variant="ghost" onclick={() => (addOpen = false)}>Cancel</Button>
+			<Button type="submit" disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Button>
+		</div>
+	</form>
 </ContextSheet>
 
 <!-- New/rename folder sheet -->
@@ -952,25 +952,25 @@
 	description="Group feeds the way you think about them."
 	class="sm:max-w-sm"
 >
-		<form
-			class="space-y-3 px-2 pt-3"
-			onsubmit={(e) => {
-				e.preventDefault();
-				saveFolder();
-			}}
-		>
-			<Input bind:value={folderDialog.name} placeholder="Tech, Fiction, News…" required />
-			<div class="flex justify-end gap-2">
-				<Button
-					type="button"
-					variant="ghost"
-					onclick={() => (folderDialog = { open: false, name: '', editingId: null })}
-				>
-					Cancel
-				</Button>
-				<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
-			</div>
-		</form>
+	<form
+		class="space-y-3 px-2 pt-3"
+		onsubmit={(e) => {
+			e.preventDefault();
+			saveFolder();
+		}}
+	>
+		<Input bind:value={folderDialog.name} placeholder="Tech, Fiction, News…" required />
+		<div class="flex justify-end gap-2">
+			<Button
+				type="button"
+				variant="ghost"
+				onclick={() => (folderDialog = { open: false, name: '', editingId: null })}
+			>
+				Cancel
+			</Button>
+			<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
+		</div>
+	</form>
 </ContextSheet>
 
 <!-- Article view — rich HTML/video, so it stays a web sheet (bottom sheet on
@@ -985,29 +985,28 @@
 		: undefined}
 	class="sm:max-w-xl"
 >
-		{#if reading}
-			{#if reading.videoUrl}
-				<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
-				{#if reading.videoType?.startsWith('audio/')}
-					<audio controls preload="metadata" src={reading.videoUrl} class="w-full"></audio>
-				{:else}
-					<!-- svelte-ignore a11y_media_has_caption — feeds don't ship captions -->
-					<video controls preload="metadata" src={reading.videoUrl} class="w-full rounded-lg"
-					></video>
-				{/if}
-			{/if}
-			<article
-				class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_iframe]:aspect-video [&_iframe]:w-full [&_iframe]:rounded-lg [&_img]:rounded-lg [&_video]:w-full [&_video]:rounded-lg"
-			>
-				<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized server-side AND client-side -->
-				{@html cleanForReading(reading.content || reading.summary)}
-			</article>
-			{#if reading.link}
-				<div class="flex justify-end">
-					<Button variant="outline" size="sm" class="gap-1.5" href={reading.link} target="_blank">
-						<ExternalLink class="size-3.5" /> Open original
-					</Button>
-				</div>
+	{#if reading}
+		{#if reading.videoUrl}
+			<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
+			{#if reading.videoType?.startsWith('audio/')}
+				<audio controls preload="metadata" src={reading.videoUrl} class="w-full"></audio>
+			{:else}
+				<!-- svelte-ignore a11y_media_has_caption — feeds don't ship captions -->
+				<video controls preload="metadata" src={reading.videoUrl} class="w-full rounded-lg"></video>
 			{/if}
 		{/if}
+		<article
+			class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_iframe]:aspect-video [&_iframe]:w-full [&_iframe]:rounded-lg [&_img]:rounded-lg [&_video]:w-full [&_video]:rounded-lg"
+		>
+			<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized server-side AND client-side -->
+			{@html cleanForReading(reading.content || reading.summary)}
+		</article>
+		{#if reading.link}
+			<div class="flex justify-end">
+				<Button variant="outline" size="sm" class="gap-1.5" href={reading.link} target="_blank">
+					<ExternalLink class="size-3.5" /> Open original
+				</Button>
+			</div>
+		{/if}
+	{/if}
 </ContextSheet>

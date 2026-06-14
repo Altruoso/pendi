@@ -178,7 +178,9 @@
 							<Form.Label>Measured in</Form.Label>
 							<Select.Root type="single" bind:value={$formData.progress.unit} name={props.name}>
 								<Select.Trigger {...props} class="w-full min-w-0">
-									<span class="truncate">{UNITS.find((u) => u.v === $formData.progress.unit)?.l}</span>
+									<span class="truncate"
+										>{UNITS.find((u) => u.v === $formData.progress.unit)?.l}</span
+									>
 								</Select.Trigger>
 								<Select.Content>
 									{#each UNITS as u (u.v)}

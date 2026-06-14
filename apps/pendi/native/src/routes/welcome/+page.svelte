@@ -124,7 +124,9 @@
 							>
 								{#if pingState === 'checking'}…{:else if pingState === 'ok'}<Check
 										class="size-4 text-primary"
-									/>{:else if pingState === 'fail'}<X class="size-4 text-destructive" />{:else}Check{/if}
+									/>{:else if pingState === 'fail'}<X
+										class="size-4 text-destructive"
+									/>{:else}Check{/if}
 							</Button>
 						</div>
 						{#if pingState === 'fail'}

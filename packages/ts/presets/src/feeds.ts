@@ -166,11 +166,16 @@ export function recommendFeeds(opts: {
   const excluded = new Set((opts.exclude ?? []).map((u) => u.toLowerCase()));
   return (opts.presets ?? FEED_PRESETS)
     .filter((f) => !excluded.has(f.url.toLowerCase()))
-    .filter((f) => !f.regions || (opts.region && f.regions.includes(opts.region)))
+    .filter(
+      (f) => !f.regions || (opts.region && f.regions.includes(opts.region)),
+    )
     .map((f) => ({
       feed: f,
       score:
-        f.tags.reduce((n, t) => n + (interests.has(t.toLowerCase()) ? 1 : 0), 0) +
+        f.tags.reduce(
+          (n, t) => n + (interests.has(t.toLowerCase()) ? 1 : 0),
+          0,
+        ) +
         // General news is a reasonable default even with no tag overlap.
         (f.tags.includes("news") ? 0.5 : 0),
     }))

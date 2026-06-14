@@ -7,3 +7,7 @@ bun.lockb
 
 # Miscellaneous
 /static/
+
+# Tauri: the Rust crate + generated Android/Apple projects (.rs/.kt/.swift/…)
+# aren't Prettier's domain — prettier errors with "no parser" on them.
+/src-tauri/

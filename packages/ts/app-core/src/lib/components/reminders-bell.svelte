@@ -157,7 +157,12 @@
 	// ── Native new-reminder FORM (iOS) — fields live natively until submit, so
 	// these rows depend only on the openCreate defaults (no per-keystroke churn).
 	const createRows = $derived.by<NativeSheetRow[]>(() => [
-		{ id: 'header', header: true, label: 'New reminder', detail: 'Pendi nudges you here — and by email if you like.' },
+		{
+			id: 'header',
+			header: true,
+			label: 'New reminder',
+			detail: 'Pendi nudges you here — and by email if you like.'
+		},
 		{
 			id: 'message',
 			kind: 'textfield',
@@ -183,7 +188,11 @@
 			return;
 		}
 		try {
-			await api.createReminder({ message, dueAt: dueAt.toISOString(), email: values.email === 'true' });
+			await api.createReminder({
+				message,
+				dueAt: dueAt.toISOString(),
+				email: values.email === 'true'
+			});
 			toast.success(`Reminder set for ${when(dueAt.toISOString())}.`);
 			createOpen = false;
 			await load();

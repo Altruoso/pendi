@@ -40,9 +40,8 @@
 	async function scanQr() {
 		errorMsg = '';
 		try {
-			const { scan, Format, checkPermissions, requestPermissions } = await import(
-				'@tauri-apps/plugin-barcode-scanner'
-			);
+			const { scan, Format, checkPermissions, requestPermissions } =
+				await import('@tauri-apps/plugin-barcode-scanner');
 			let perm = await checkPermissions();
 			if (perm !== 'granted') perm = await requestPermissions();
 			if (perm !== 'granted') {
@@ -191,9 +190,7 @@
 	{:else if stage === 'done'}
 		<div class="space-y-5 text-center">
 			<MonitorCheck class="mx-auto size-10 text-primary" />
-			<p class="text-sm">
-				Done — your other device is logging in now. You can close this screen.
-			</p>
+			<p class="text-sm">Done — your other device is logging in now. You can close this screen.</p>
 			<Button type="button" variant="outline" onclick={() => goto('/')}>Back to my day</Button>
 		</div>
 	{:else if stage === 'denied'}

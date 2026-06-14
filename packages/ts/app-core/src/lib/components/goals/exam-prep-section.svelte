@@ -283,7 +283,9 @@
 					<Label class="text-xs">Your slot</Label>
 					<Select.Root type="single" bind:value={confirmSlot}>
 						<Select.Trigger class="w-full min-w-0">
-							<span class="truncate">{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}</span>
+							<span class="truncate"
+								>{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}</span
+							>
 						</Select.Trigger>
 						<Select.Content>
 							{#each slots as s (s.label)}

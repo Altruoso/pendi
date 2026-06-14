@@ -177,191 +177,185 @@
 	);
 </script>
 
-<ContextSheet
-	bind:open
-	headed
-	title={block ? 'Edit event' : 'Add event'}
-	class="px-5 sm:max-w-md"
->
+<ContextSheet bind:open headed title={block ? 'Edit event' : 'Add event'} class="px-5 sm:max-w-md">
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Title</Form.Label>
+					<Input {...props} bind:value={$formData.title} placeholder="What is it?" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
-		<form method="POST" use:enhance class="space-y-4">
-			<Form.Field {form} name="title">
+		<div class="grid grid-cols-2 gap-3">
+			<Form.Field {form} name="start">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Title</Form.Label>
-						<Input {...props} bind:value={$formData.title} placeholder="What is it?" />
+						<Form.Label>Start</Form.Label>
+						<Input {...props} type="time" bind:value={$formData.start} />
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
 			</Form.Field>
+			<Form.Field {form} name="durationMin">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Minutes</Form.Label>
+						<Input
+							{...props}
+							type="number"
+							min="5"
+							max="1440"
+							step="5"
+							bind:value={$formData.durationMin}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		</div>
 
-			<div class="grid grid-cols-2 gap-3">
-				<Form.Field {form} name="start">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Start</Form.Label>
-							<Input {...props} type="time" bind:value={$formData.start} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-				<Form.Field {form} name="durationMin">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Minutes</Form.Label>
-							<Input
-								{...props}
-								type="number"
-								min="5"
-								max="1440"
-								step="5"
-								bind:value={$formData.durationMin}
-							/>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label>Counts as</Label>
-					<Select.Root type="single" bind:value={$formData.kind}>
-						<Select.Trigger class="w-full min-w-0">
-							<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
-						</Select.Trigger>
-						<Select.Content>
-							{#each KINDS as k (k.v)}
-								<Select.Item value={k.v} label={k.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-				<div class="space-y-1">
-					<Label>Its character</Label>
-					<Select.Root type="single" bind:value={$formData.activityType}>
-						<Select.Trigger class="w-full min-w-0">
-							<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
-						</Select.Trigger>
-						<Select.Content>
-							{#each ACTS as a (a.v)}
-								<Select.Item value={a.v} label={a.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-			</div>
-
+		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
-				<Label>
-					Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
-				</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each NATURES as n (n.v)}
-						{@const on = natures.includes(n.v)}
-						<button
-							type="button"
-							title={n.d}
-							aria-pressed={on}
-							class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-								? 'border-primary/50 bg-primary/10 font-medium'
-								: 'text-muted-foreground hover:bg-muted'}"
-							onclick={() => toggleNature(n.v)}
-						>
-							{n.l}
-						</button>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
-					read these.
-				</p>
+				<Label>Counts as</Label>
+				<Select.Root type="single" bind:value={$formData.kind}>
+					<Select.Trigger class="w-full min-w-0">
+						<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
+					</Select.Trigger>
+					<Select.Content>
+						{#each KINDS as k (k.v)}
+							<Select.Item value={k.v} label={k.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
-
 			<div class="space-y-1">
-				<Label>Goal (optional)</Label>
-				<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
+				<Label>Its character</Label>
+				<Select.Root type="single" bind:value={$formData.activityType}>
+					<Select.Trigger class="w-full min-w-0">
+						<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
+					</Select.Trigger>
+					<Select.Content>
+						{#each ACTS as a (a.v)}
+							<Select.Item value={a.v} label={a.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
+		</div>
 
-			<!-- Repeat (add) / scope (edit a recurring event) -->
-			{#if !block}
-				<div class="flex gap-2">
-					<Button
+		<div class="space-y-1">
+			<Label>
+				Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each NATURES as n (n.v)}
+					{@const on = natures.includes(n.v)}
+					<button
 						type="button"
-						variant={repeat === 'once' ? 'default' : 'outline'}
-						size="sm"
-						onclick={() => (repeat = 'once')}>One-time</Button
+						title={n.d}
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => toggleNature(n.v)}
 					>
-					<Button
-						type="button"
-						variant={repeat === 'repeat' ? 'default' : 'outline'}
-						size="sm"
-						onclick={() => (repeat = 'repeat')}>Repeats</Button
-					>
-				</div>
-			{:else if block.recurring}
-				<div class="flex gap-2">
-					<Button
-						type="button"
-						variant={scope === 'day' ? 'default' : 'outline'}
-						size="sm"
-						onclick={() => (scope = 'day')}>This day</Button
-					>
-					<Button
-						type="button"
-						variant={scope === 'all' ? 'default' : 'outline'}
-						size="sm"
-						onclick={() => (scope = 'all')}>All upcoming</Button
-					>
-				</div>
-			{/if}
+						{n.l}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
+				read these.
+			</p>
+		</div>
 
-			{#if showDays}
-				<div class="flex flex-wrap gap-1.5">
-					{#each WEEKDAYS as d (d.v)}
-						<button
-							type="button"
-							onclick={() => toggleDay(d.v)}
-							class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-								(days.includes(d.v)
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'bg-muted text-muted-foreground hover:bg-muted/70')}
-						>
-							{d.l}
-						</button>
-					{/each}
-				</div>
-			{/if}
+		<div class="space-y-1">
+			<Label>Goal (optional)</Label>
+			<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
+		</div>
 
-			<Form.Button disabled={$submitting || busy} class="w-full">
-				{block ? 'Save changes' : 'Add event'}
-			</Form.Button>
-		</form>
+		<!-- Repeat (add) / scope (edit a recurring event) -->
+		{#if !block}
+			<div class="flex gap-2">
+				<Button
+					type="button"
+					variant={repeat === 'once' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => (repeat = 'once')}>One-time</Button
+				>
+				<Button
+					type="button"
+					variant={repeat === 'repeat' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => (repeat = 'repeat')}>Repeats</Button
+				>
+			</div>
+		{:else if block.recurring}
+			<div class="flex gap-2">
+				<Button
+					type="button"
+					variant={scope === 'day' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => (scope = 'day')}>This day</Button
+				>
+				<Button
+					type="button"
+					variant={scope === 'all' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => (scope = 'all')}>All upcoming</Button
+				>
+			</div>
+		{/if}
 
-		{#if block}
-			<div class="mt-2 flex flex-wrap gap-2 border-t pt-3">
+		{#if showDays}
+			<div class="flex flex-wrap gap-1.5">
+				{#each WEEKDAYS as d (d.v)}
+					<button
+						type="button"
+						onclick={() => toggleDay(d.v)}
+						class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+							(days.includes(d.v)
+								? 'border-primary bg-primary text-primary-foreground'
+								: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+					>
+						{d.l}
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		<Form.Button disabled={$submitting || busy} class="w-full">
+			{block ? 'Save changes' : 'Add event'}
+		</Form.Button>
+	</form>
+
+	{#if block}
+		<div class="mt-2 flex flex-wrap gap-2 border-t pt-3">
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				class="text-destructive"
+				disabled={busy}
+				onclick={() => remove(false)}
+			>
+				{block.recurring ? 'Remove this day' : 'Delete'}
+			</Button>
+			{#if block.recurring}
 				<Button
 					type="button"
 					variant="ghost"
 					size="sm"
 					class="text-destructive"
 					disabled={busy}
-					onclick={() => remove(false)}
+					onclick={() => remove(true)}
 				>
-					{block.recurring ? 'Remove this day' : 'Delete'}
+					Remove from all days
 				</Button>
-				{#if block.recurring}
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						class="text-destructive"
-						disabled={busy}
-						onclick={() => remove(true)}
-					>
-						Remove from all days
-					</Button>
-				{/if}
-			</div>
-		{/if}
+			{/if}
+		</div>
+	{/if}
 </ContextSheet>

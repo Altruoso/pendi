@@ -2,9 +2,7 @@
 	"$schema": "../gen/schemas/desktop-schema.json",
 	"identifier": "default",
 	"description": "Store + outbound HTTP for every platform. http scopes stay broad on purpose: self-hosted Pendi instances live on arbitrary LAN/https origins.",
-	"windows": [
-		"main"
-	],
+	"windows": ["main"],
 	"permissions": [
 		"core:default",
 		"store:default",

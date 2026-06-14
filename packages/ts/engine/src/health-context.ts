@@ -1,4 +1,4 @@
-import type { HealthSnapshot } from '@pendi/types';
+import type { HealthSnapshot } from "@pendi/types";
 
 /**
  * The compact, prompt-ready view of a HealthSnapshot — what Claude (copy
@@ -11,7 +11,7 @@ export interface HealthContext {
   lastNight?: { sleptH: number; efficiency: number; wokeAt: string };
   naps: { min: number; endedAt: string }[];
   workouts: { type: string; min: number; endedAt: string; kcal?: number }[];
-  readiness?: 'strained' | 'ok';
+  readiness?: "strained" | "ok";
   /** Observed rhythm — when stable, "night" means THEIR night, not the
    *  wall clock's (shift workers). */
   pattern?: { sleepsAt: string; wakesAt: string; stable: boolean };
@@ -22,7 +22,7 @@ const clockOf = (epochMs: number, tzOffsetMin: number): string =>
 
 /** "HH:MM" from clock minutes (mod 1440). */
 export const hhmmOfMin = (m: number): string =>
-  `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String((((m % 1440) + 1440) % 1440) % 60).padStart(2, '0')}`;
+  `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String((((m % 1440) + 1440) % 1440) % 60).padStart(2, "0")}`;
 
 export function healthContextFor(
   health?: HealthSnapshot,
@@ -62,7 +62,7 @@ export function healthContextFor(
       endedAt: clockOf(w.end, tz),
       ...(w.kcal != null ? { kcal: Math.round(w.kcal) } : {}),
     })),
-    readiness: r ? (strained ? 'strained' : 'ok') : undefined,
+    readiness: r ? (strained ? "strained" : "ok") : undefined,
     pattern: health.pattern
       ? {
           sleepsAt: hhmmOfMin(health.pattern.onsetMin),

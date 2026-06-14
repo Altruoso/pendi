@@ -363,7 +363,7 @@ export class PlansService {
       }
       patch = Object.fromEntries(
         Object.entries(patch ?? {}).filter(([, v]) => v != null),
-      ) as DayOverride['patch'];
+      );
       // A modify with nothing left to say is no override at all.
       if (op === 'modify' && Object.keys(patch ?? {}).length === 0) {
         await this.overrides.remove(userId, req.date, req.uid).catch(() => {});

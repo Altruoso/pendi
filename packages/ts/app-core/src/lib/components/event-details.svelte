@@ -100,7 +100,11 @@
 	// ── Native sheet rows (iOS) — mirror the web body below ──────────────────
 	const metaDetail = $derived.by(() => {
 		if (!block) return '';
-		const parts = [`${hm(block.start)}–${hm(block.end)} · ${durationLabel}`, block.kind, `${block.energy} energy`];
+		const parts = [
+			`${hm(block.start)}–${hm(block.end)} · ${durationLabel}`,
+			block.kind,
+			`${block.energy} energy`
+		];
 		if (block.outcome === 'success') parts.push('✓ done');
 		else if (block.outcome === 'fail') parts.push('skipped');
 		return parts.join(' · ');
@@ -173,128 +177,128 @@
 	class="gap-4 px-5 sm:max-w-md"
 >
 	{#if block}
-			<div class="space-y-1.5">
-				<div class="flex items-center gap-2">
-					<span
-						class="size-2.5 shrink-0 rounded-full"
-						style="background: var(--kind-{block.kind})"
-						aria-hidden="true"
-					></span>
-					<h2 class="min-w-0 text-left text-lg font-semibold tracking-tight">{block.title}</h2>
-				</div>
-				<div
-					class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm"
-				>
-					<span class="flex items-center gap-1">
-						<Clock class="size-3.5" />
-						{hm(block.start)}–{hm(block.end)} · {durationLabel}
+		<div class="space-y-1.5">
+			<div class="flex items-center gap-2">
+				<span
+					class="size-2.5 shrink-0 rounded-full"
+					style="background: var(--kind-{block.kind})"
+					aria-hidden="true"
+				></span>
+				<h2 class="min-w-0 text-left text-lg font-semibold tracking-tight">{block.title}</h2>
+			</div>
+			<div
+				class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm"
+			>
+				<span class="flex items-center gap-1">
+					<Clock class="size-3.5" />
+					{hm(block.start)}–{hm(block.end)} · {durationLabel}
+				</span>
+				<span class="capitalize">{block.kind}</span>
+				<span class="capitalize">{block.energy} energy</span>
+				{#if block.outcome === 'success'}
+					<span class="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+						<CircleCheck class="size-3.5" /> done
 					</span>
-					<span class="capitalize">{block.kind}</span>
-					<span class="capitalize">{block.energy} energy</span>
-					{#if block.outcome === 'success'}
-						<span class="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-							<CircleCheck class="size-3.5" /> done
-						</span>
-					{:else if block.outcome === 'fail'}
-						<span class="text-muted-foreground flex items-center gap-1">
-							<CircleX class="size-3.5" /> skipped
-						</span>
+				{:else if block.outcome === 'fail'}
+					<span class="text-muted-foreground flex items-center gap-1">
+						<CircleX class="size-3.5" /> skipped
+					</span>
+				{/if}
+			</div>
+		</div>
+
+		{#if block.recommendation}
+			<p class="text-sm leading-relaxed">{block.recommendation}</p>
+		{/if}
+		{#if block.interest}
+			<p class="text-muted-foreground flex items-center gap-1.5 text-xs">
+				<Sparkles class="size-3.5" /> Featuring {block.interest}
+			</p>
+		{/if}
+		{#if block.notes}
+			<p class="text-muted-foreground text-sm leading-relaxed">{block.notes}</p>
+		{/if}
+
+		{#if pursuit && sessionDelta != null && !logged}
+			<button
+				type="button"
+				class="group flex w-full items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+				disabled={logBusy}
+				onclick={logSession}
+			>
+				<Flag class="size-4 shrink-0 text-primary" />
+				<span class="min-w-0 flex-1 text-sm">
+					Log this session toward <span class="font-medium">{pursuit.title}</span>
+					<span class="text-muted-foreground"> (+{sessionDelta} {pursuit.progress.unit})</span>
+				</span>
+			</button>
+		{/if}
+
+		{#if isFact}
+			<p class="text-muted-foreground text-xs">
+				Detected from your health data — this one's a fact, not a plan.
+			</p>
+		{:else}
+			<div class="flex items-center justify-between gap-2 pt-1">
+				{#if onRemove}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="text-destructive"
+						onclick={() => {
+							open = false;
+							onRemove?.(block!);
+						}}
+					>
+						<Trash2 class="size-4" /> Remove
+					</Button>
+				{:else}
+					<span></span>
+				{/if}
+				<div class="flex items-center gap-2">
+					{#if onOutcome && !isFact}
+						<!-- Reality, one tap away — and one tap back: tapping the
+							     active state again unmarks it (mistaken clicks happen). -->
+						<Button
+							type="button"
+							size="sm"
+							variant={block.outcome === 'success' ? 'default' : 'outline'}
+							title={block.outcome === 'success' ? 'Tap again to unmark' : undefined}
+							onclick={() => {
+								open = false;
+								onOutcome?.(block!, block!.outcome === 'success' ? null : 'success');
+							}}
+						>
+							<CircleCheck class="size-4" /> Done
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant={block.outcome === 'fail' ? 'default' : 'outline'}
+							title={block.outcome === 'fail' ? 'Tap again to unmark' : undefined}
+							onclick={() => {
+								open = false;
+								onOutcome?.(block!, block!.outcome === 'fail' ? null : 'fail');
+							}}
+						>
+							<CircleX class="size-4" /> Didn't happen
+						</Button>
+					{/if}
+					{#if onEdit}
+						<Button
+							type="button"
+							size="sm"
+							onclick={() => {
+								open = false;
+								onEdit?.(block!);
+							}}
+						>
+							<Pencil class="size-4" /> Edit
+						</Button>
 					{/if}
 				</div>
 			</div>
-
-			{#if block.recommendation}
-				<p class="text-sm leading-relaxed">{block.recommendation}</p>
-			{/if}
-			{#if block.interest}
-				<p class="text-muted-foreground flex items-center gap-1.5 text-xs">
-					<Sparkles class="size-3.5" /> Featuring {block.interest}
-				</p>
-			{/if}
-			{#if block.notes}
-				<p class="text-muted-foreground text-sm leading-relaxed">{block.notes}</p>
-			{/if}
-
-			{#if pursuit && sessionDelta != null && !logged}
-				<button
-					type="button"
-					class="group flex w-full items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-					disabled={logBusy}
-					onclick={logSession}
-				>
-					<Flag class="size-4 shrink-0 text-primary" />
-					<span class="min-w-0 flex-1 text-sm">
-						Log this session toward <span class="font-medium">{pursuit.title}</span>
-						<span class="text-muted-foreground"> (+{sessionDelta} {pursuit.progress.unit})</span>
-					</span>
-				</button>
-			{/if}
-
-			{#if isFact}
-				<p class="text-muted-foreground text-xs">
-					Detected from your health data — this one's a fact, not a plan.
-				</p>
-			{:else}
-				<div class="flex items-center justify-between gap-2 pt-1">
-					{#if onRemove}
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							class="text-destructive"
-							onclick={() => {
-								open = false;
-								onRemove?.(block!);
-							}}
-						>
-							<Trash2 class="size-4" /> Remove
-						</Button>
-					{:else}
-						<span></span>
-					{/if}
-					<div class="flex items-center gap-2">
-						{#if onOutcome && !isFact}
-							<!-- Reality, one tap away — and one tap back: tapping the
-							     active state again unmarks it (mistaken clicks happen). -->
-							<Button
-								type="button"
-								size="sm"
-								variant={block.outcome === 'success' ? 'default' : 'outline'}
-								title={block.outcome === 'success' ? 'Tap again to unmark' : undefined}
-								onclick={() => {
-									open = false;
-									onOutcome?.(block!, block!.outcome === 'success' ? null : 'success');
-								}}
-							>
-								<CircleCheck class="size-4" /> Done
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant={block.outcome === 'fail' ? 'default' : 'outline'}
-								title={block.outcome === 'fail' ? 'Tap again to unmark' : undefined}
-								onclick={() => {
-									open = false;
-									onOutcome?.(block!, block!.outcome === 'fail' ? null : 'fail');
-								}}
-							>
-								<CircleX class="size-4" /> Didn't happen
-							</Button>
-						{/if}
-						{#if onEdit}
-							<Button
-								type="button"
-								size="sm"
-								onclick={() => {
-									open = false;
-									onEdit?.(block!);
-								}}
-							>
-								<Pencil class="size-4" /> Edit
-							</Button>
-						{/if}
-					</div>
-				</div>
-			{/if}
 		{/if}
+	{/if}
 </ContextSheet>

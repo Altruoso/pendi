@@ -607,9 +607,10 @@ function computeBalance(
     const label = b.interest ?? b.title;
     practiceByStream.set(label, (practiceByStream.get(label) ?? 0) + durOf(b));
   }
-  const practice = [...practiceByStream.entries()].map(
-    ([label, minutes]) => ({ label, minutes }),
-  );
+  const practice = [...practiceByStream.entries()].map(([label, minutes]) => ({
+    label,
+    minutes,
+  }));
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,

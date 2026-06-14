@@ -94,9 +94,7 @@ export function kindForNatures(
 /** Mechanical nature defaults by goal category — shown in the form, never
  *  silently authoritative: the user's own tags always win (leetcode is work
  *  for most and leisure for some). */
-export function natureDefaultsForCategory(
-  category: GoalCategory,
-): NatureTag[] {
+export function natureDefaultsForCategory(category: GoalCategory): NatureTag[] {
   switch (category) {
     case "social":
       return ["social", "leisure"];

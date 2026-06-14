@@ -41,10 +41,9 @@
 				return;
 			}
 			userCode = data.user_code;
-			svg = renderSVG(
-				`pendi://link?v=1&code=${data.user_code}&api=${encodeURIComponent(apiUrl)}`,
-				{ ecc: 'M' }
-			);
+			svg = renderSVG(`pendi://link?v=1&code=${data.user_code}&api=${encodeURIComponent(apiUrl)}`, {
+				ecc: 'M'
+			});
 			status = 'waiting';
 
 			let intervalMs = (data.interval ?? 5) * 1000;
@@ -70,7 +69,8 @@
 						return;
 					}
 					const code = (err as { error?: string } | null)?.error;
-					if (code === 'slow_down') intervalMs += 5000; // RFC 8628 backoff
+					if (code === 'slow_down')
+						intervalMs += 5000; // RFC 8628 backoff
 					else if (code === 'expired_token') {
 						status = 'expired';
 						return;

@@ -1,10 +1,10 @@
-import type { MediaRelease, TrackedMedia } from '@pendi/types';
+import type { MediaRelease, TrackedMedia } from "@pendi/types";
 
 /** One series' catch-up state: aired episodes the user hasn't watched. */
 export interface SeriesBacklog {
   trackedId: string;
   title: string;
-  kind: TrackedMedia['kind'];
+  kind: TrackedMedia["kind"];
   /** Episode/chapter numbers that are out but unwatched, ascending. */
   unwatched: number[];
   /** Minutes per episode when known (provider metadata / kind default). */
@@ -13,7 +13,7 @@ export interface SeriesBacklog {
   totalMin: number | null;
 }
 
-const KIND_DEFAULT_MIN: Partial<Record<TrackedMedia['kind'], number>> = {
+const KIND_DEFAULT_MIN: Partial<Record<TrackedMedia["kind"], number>> = {
   anime: 24,
   tv: 40,
 };
