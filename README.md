@@ -41,9 +41,14 @@ docker compose up
 - SurrealDB → `ws://localhost:8000/rpc`
 - Surrealist (DB UI) → http://localhost:8190
 
-Source is bind-mounted, so edits to the API and web client hot-reload. Edit a shared
-`@pendi/*` package and rebuild it (`pnpm --filter @pendi/<pkg> build`) to pick it up.
-The native (Tauri) app is not containerised — run it on the host with `pnpm dev:native`.
+Source is bind-mounted, so edits to the API and web client hot-reload. The shared
+`@pendi/*` packages are built automatically on every `docker compose up` by a one-shot
+`packages` service (the API and web wait for it), so a fresh checkout just works and new
+packages are picked up with no extra wiring. To rebuild a shared package while the stack
+is already running, run `docker compose up packages` (or `pnpm --filter @pendi/<pkg>
+build` on the host). After dependency changes, rebuild the image with `docker compose up
+--build`. The native (Tauri) app is not containerised — run it on the host with `pnpm
+dev:native`.
 
 ## Run it (local toolchain)
 

@@ -9,39 +9,22 @@ ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable && corepack prepare pnpm@10.29.3 --activate
 
-# Copy workspace + per-package manifests first so `pnpm install` is cached
-# across source changes.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json .npmrc ./
-COPY apps/pendi/api/package.json ./apps/pendi/api/
-COPY apps/pendi/web/package.json ./apps/pendi/web/
-COPY apps/pendi/native/package.json ./apps/pendi/native/
-COPY packages/ts/types/package.json ./packages/ts/types/
-COPY packages/ts/client/package.json ./packages/ts/client/
-COPY packages/ts/app-core/package.json ./packages/ts/app-core/
-COPY packages/ts/ui/package.json ./packages/ts/ui/
-COPY packages/ts/engine/package.json ./packages/ts/engine/
-COPY packages/ts/hltb/package.json ./packages/ts/hltb/
-COPY packages/ts/presets/package.json ./packages/ts/presets/
-COPY packages/ts/data/package.json ./packages/ts/data/
-COPY packages/ts/surreal-better-auth/package.json ./packages/ts/surreal-better-auth/
+# Warm the pnpm store from the lockfile alone. `pnpm fetch` reads only
+# pnpm-lock.yaml — no per-package manifest enumeration to keep in sync (the
+# old hand-maintained COPY list silently dropped new packages like
+# @pendi/agent, breaking the frozen-lockfile install). This layer stays cached
+# until dependencies change, so source edits never trigger a re-fetch.
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
 
-RUN pnpm install --frozen-lockfile
-
-# Copy the rest of the source (node_modules/dist excluded via .dockerignore).
+# Bring in the full workspace (node_modules/dist/build excluded via
+# .dockerignore) and link everything from the warm store, offline.
 COPY . .
+RUN pnpm install --frozen-lockfile --offline
 
-# Pre-build the shared @pendi/* packages so the API and web can resolve them
-# on first boot. Their dist/ dirs are kept by anonymous volumes at runtime
-# (see docker-compose.yml) so they survive the source bind-mount.
-RUN pnpm exec turbo build \
-	--filter=@pendi/types \
-	--filter=@pendi/client \
-	--filter=@pendi/app-core \
-	--filter=@pendi/ui \
-	--filter=@pendi/engine \
-	--filter=@pendi/hltb \
-	--filter=@pendi/presets \
-	--filter=@pendi/data \
-	--filter=@pendi/surreal-better-auth
+# The shared @pendi/* packages are NOT pre-built into the image. The one-shot
+# `packages` service (see docker-compose.yml) builds them into the bind-mounted
+# source on every `docker compose up`, so they are always fresh and any
+# newly-added package is picked up automatically — no per-package wiring here.
 
 EXPOSE 3000 5173

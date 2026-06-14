@@ -10,6 +10,7 @@
 		"dev:api": "pnpm --filter @pendi/api dev",
 		"dev:native": "pnpm --filter @pendi/native tauri:dev",
 		"build": "turbo build",
+		"build:packages": "turbo build --filter='./packages/ts/*'",
 		"preview": "turbo preview",
 		"format": "turbo format",
 		"format:check": "turbo format:check",

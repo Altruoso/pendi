@@ -1,5 +1,6 @@
-# Pendi — dev stack. `docker compose up` builds and runs the whole project
-# (API + web client) against a local SurrealDB, reading config from `.env`.
+# Pendi — dev stack. `docker compose up` builds the shared @pendi/* packages
+# and runs the whole project (API + web client) against a local SurrealDB,
+# reading config from `.env`.
 #
 #   cp .env.example .env   # if you don't have one
 #   docker compose up
@@ -9,41 +10,50 @@
 #   db  → ws://localhost:8000/rpc   (Surrealist UI on http://localhost:8190)
 name: pendi
 
-# Source is bind-mounted for hot reload; node_modules and the shared packages'
-# dist/ are kept as anonymous volumes so the image's installed/built copies
-# survive the mount (host may be a different OS/arch, or have no build yet).
+# Source is bind-mounted for hot reload. Each package's node_modules is an
+# anonymous volume so the image's install (right OS/arch, native binaries)
+# survives the mount. The shared packages' dist/ dirs are NOT volumes — they
+# live in the bind-mount and are (re)built into it on every `up` by the
+# one-shot `packages` service below, so they're always fresh and any
+# newly-added package under packages/ts/* is picked up automatically (its
+# only wiring is one node_modules line here).
 #
-# Rebuilding a shared package while the stack runs happens INSIDE a container
-# (host dist/ dirs are pinned as mountpoints), e.g.:
-#   docker compose exec api pnpm --filter @pendi/engine build
-#   docker compose exec web pnpm --filter @pendi/ui run build:in-place
-# (ui needs build:in-place — svelte-package tries to rm the dist mountpoint.)
-# After big dependency changes: docker compose up --build --renew-anon-volumes
+# After dependency changes, rebuild the image: docker compose up --build
 x-app-volumes: &app-volumes
   - .:/app
   - /app/node_modules
   - /app/apps/pendi/api/node_modules
   - /app/apps/pendi/web/node_modules
-  - /app/packages/ts/types/node_modules
-  - /app/packages/ts/types/dist
-  - /app/packages/ts/client/node_modules
-  - /app/packages/ts/client/dist
+  - /app/packages/ts/agent/node_modules
   - /app/packages/ts/app-core/node_modules
-  - /app/packages/ts/app-core/dist
-  - /app/packages/ts/ui/node_modules
-  - /app/packages/ts/ui/dist
-  - /app/packages/ts/engine/node_modules
-  - /app/packages/ts/engine/dist
-  - /app/packages/ts/hltb/node_modules
-  - /app/packages/ts/hltb/dist
-  - /app/packages/ts/presets/node_modules
-  - /app/packages/ts/presets/dist
+  - /app/packages/ts/client/node_modules
   - /app/packages/ts/data/node_modules
-  - /app/packages/ts/data/dist
+  - /app/packages/ts/engine/node_modules
+  - /app/packages/ts/hltb/node_modules
+  - /app/packages/ts/presets/node_modules
   - /app/packages/ts/surreal-better-auth/node_modules
-  - /app/packages/ts/surreal-better-auth/dist
+  - /app/packages/ts/types/node_modules
+  - /app/packages/ts/ui/node_modules
 
 services:
+  # One-shot builder — compiles the shared @pendi/* packages into their dist/
+  # dirs (in the bind-mounted source) before the API and web start. Runs on
+  # every `docker compose up`; turbo's cache makes unchanged packages instant.
+  # The `./packages/ts/*` filter auto-discovers new packages — nothing to wire.
+  packages:
+    container_name: pendi-packages
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm build:packages
+    env_file: .env
+    environment:
+      # Non-interactive pnpm auto-install (no TTY in containers) — see api.
+      CI: "true"
+    volumes: *app-volumes
+    restart: "no"
+
   # NestJS API — default hosted backend (also self-hostable).
   api:
     container_name: pendi-api
@@ -65,8 +75,12 @@ services:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes
     depends_on:
-      - surrealdb
-      - valkey
+      packages:
+        condition: service_completed_successfully
+      surrealdb:
+        condition: service_started
+      valkey:
+        condition: service_started
     restart: unless-stopped
 
   # SvelteKit web client (SPA).
@@ -84,7 +98,10 @@ services:
       - "${WEB_PORT:-5173}:5173"
     volumes: *app-volumes
     depends_on:
-      - api
+      packages:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
     restart: unless-stopped
 
   # SurrealDB — default database (v3). RocksDB is the proven on-disk backend
