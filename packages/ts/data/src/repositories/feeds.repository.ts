@@ -97,7 +97,7 @@ export class FeedItemRepository extends BaseRepository {
     before?: string,
   ): Promise<Record<string, unknown>[]> {
     if (!feedIds.length) return [];
-    const cursor = before ? ' AND publishedAt <= $before' : '';
+    const cursor = before ? " AND publishedAt <= $before" : "";
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT feedId, guid, title, link, summary, content, imageUrl, videoUrl,
               videoType, publishedAt

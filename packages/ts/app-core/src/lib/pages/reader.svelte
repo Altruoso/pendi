@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SvelteDate } from 'svelte/reactivity';
+	import { SvelteDate, SvelteSet } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { FeedItem, FeedRecommendation } from '@pendi/types';
@@ -49,7 +49,7 @@
 	let loadingMore = $state(false);
 	let hasMore = $state(true);
 	let cursor: string | undefined; // oldest publishedAt loaded so far
-	let seen = new Set<string>(); // feedId\0guid — dedupes the inclusive cursor boundary
+	let seen = new SvelteSet<string>(); // feedId\0guid — dedupes the inclusive cursor boundary
 	// Feeds the server is currently failing to poll (carried on the feed record),
 	// not "feeds with no loaded items" — paging means absence is normal now.
 	const failedFeeds = $derived(reader.subs.filter((s) => s.lastError).map((s) => s.url));
@@ -134,7 +134,7 @@
 				.catch(() => [] as FeedItem[]);
 			if (reset) {
 				itemsByFeed = {};
-				seen = new Set();
+				seen = new SvelteSet();
 				cursor = undefined;
 				hasMore = true;
 			}
