@@ -81,9 +81,36 @@
 		if (auth.isLoggedIn) step = 2;
 	});
 
+	// When email verification is required (prod), signup creates no session, so
+	// we can't proceed to the (authenticated) profile steps — gate on a
+	// verify-email screen instead. Verifying then logging in resumes setup.
+	let awaitingVerification = $state(false);
+	let signupEmail = $state('');
+	let resending = $state(false);
+	let resent = $state(false);
+
 	async function onAccount(req: SignupRequest) {
-		await auth.signup(req); // throws (e.g. email taken) → surfaced by AccountForm
-		step = 2;
+		// throws (e.g. email taken) → surfaced by AccountForm
+		const signedIn = await auth.signup(req);
+		if (signedIn) {
+			step = 2;
+		} else {
+			signupEmail = req.email;
+			awaitingVerification = true;
+		}
+	}
+
+	async function resend() {
+		resending = true;
+		resent = false;
+		try {
+			await auth.resendVerification(signupEmail);
+			resent = true;
+		} catch {
+			/* non-critical — the blocked sign-in also re-sends */
+		} finally {
+			resending = false;
+		}
 	}
 
 	// The only step with required, non-defaulted fields is "About you"; gate it so
@@ -102,57 +129,80 @@
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
-	<header class="mb-8 space-y-4">
-		<!-- Slim segmented progress: one bar per step, filled as you go. -->
-		<div class="space-y-1.5">
-			<div class="flex gap-1.5">
-				{#each steps as label, i (label)}
-					<div class={cn('h-1.5 flex-1 rounded-full', i < step ? 'bg-primary' : 'bg-muted')}></div>
-				{/each}
-			</div>
-			<p class="text-xs text-muted-foreground">
-				Step {step} of {TOTAL} · {steps[step - 1]}
+	{#if awaitingVerification}
+		<div class="space-y-3">
+			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
+			<p class="text-muted-foreground">
+				We sent a verification link to <span class="font-medium text-foreground">{signupEmail}</span
+				>. Click it to verify your email, then log in to finish setting up Pendi.
 			</p>
-		</div>
-
-		<div class="space-y-2">
-			<h1 class="font-display text-3xl font-semibold tracking-tight">{COPY[step][0]}</h1>
-			<p class="text-muted-foreground">{COPY[step][1]}</p>
-		</div>
-	</header>
-
-	{#if step === 1}
-		<AccountForm submitLabel="Create account & continue" onsubmit={onAccount} />
-		<p class="mt-6 text-sm text-muted-foreground">
-			Already have an account?
-			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
-		</p>
-	{:else}
-		<form method="POST" use:enhance class="space-y-8">
-			{#if step === 2}
-				<PersonalFields {form} />
-			{:else if step === 3}
-				<CommitmentsEditor {form} />
-			{:else if step === 4}
-				<AmenitiesEditor {form} />
-			{:else if step === 5}
-				<GoalsEditor {form} />
-			{/if}
-
-			<div class="flex items-center justify-between border-t pt-5">
-				<Button type="button" variant="ghost" onclick={back} disabled={step === minStep}>
-					<ChevronLeft class="mr-1 size-4" /> Back
+			<div class="flex flex-wrap items-center gap-3 pt-2">
+				<Button href={resolve('/login')}>Go to log in</Button>
+				<Button variant="ghost" onclick={resend} disabled={resending}>
+					{resending ? 'Sending…' : 'Resend email'}
 				</Button>
-				{#if step < TOTAL}
-					<Button type="button" onclick={next}>
-						Continue <ChevronRight class="ml-1 size-4" />
-					</Button>
-				{:else}
-					<Form.Button disabled={$submitting}>
-						{$submitting ? 'Saving…' : 'Finish setup'}
-					</Form.Button>
-				{/if}
 			</div>
-		</form>
+			{#if resent}
+				<p class="text-sm text-muted-foreground">Sent — check your inbox (and spam).</p>
+			{/if}
+		</div>
+	{:else}
+		<header class="mb-8 space-y-4">
+			<!-- Slim segmented progress: one bar per step, filled as you go. -->
+			<div class="space-y-1.5">
+				<div class="flex gap-1.5">
+					{#each steps as label, i (label)}
+						<div
+							class={cn('h-1.5 flex-1 rounded-full', i < step ? 'bg-primary' : 'bg-muted')}
+						></div>
+					{/each}
+				</div>
+				<p class="text-xs text-muted-foreground">
+					Step {step} of {TOTAL} · {steps[step - 1]}
+				</p>
+			</div>
+
+			<div class="space-y-2">
+				<h1 class="font-display text-3xl font-semibold tracking-tight">{COPY[step][0]}</h1>
+				<p class="text-muted-foreground">{COPY[step][1]}</p>
+			</div>
+		</header>
+
+		{#if step === 1}
+			<AccountForm submitLabel="Create account & continue" onsubmit={onAccount} />
+			<p class="mt-6 text-sm text-muted-foreground">
+				Already have an account?
+				<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}
+					>Log in</a
+				>
+			</p>
+		{:else}
+			<form method="POST" use:enhance class="space-y-8">
+				{#if step === 2}
+					<PersonalFields {form} />
+				{:else if step === 3}
+					<CommitmentsEditor {form} />
+				{:else if step === 4}
+					<AmenitiesEditor {form} />
+				{:else if step === 5}
+					<GoalsEditor {form} />
+				{/if}
+
+				<div class="flex items-center justify-between border-t pt-5">
+					<Button type="button" variant="ghost" onclick={back} disabled={step === minStep}>
+						<ChevronLeft class="mr-1 size-4" /> Back
+					</Button>
+					{#if step < TOTAL}
+						<Button type="button" onclick={next}>
+							Continue <ChevronRight class="ml-1 size-4" />
+						</Button>
+					{:else}
+						<Form.Button disabled={$submitting}>
+							{$submitting ? 'Saving…' : 'Finish setup'}
+						</Form.Button>
+					{/if}
+				</div>
+			</form>
+		{/if}
 	{/if}
 </main>

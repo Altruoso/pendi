@@ -47,10 +47,24 @@ class AuthStore {
 		this.loaded = true;
 	}
 
-	async signup(input: SignupInput): Promise<void> {
+	/**
+	 * Create an account. Returns true if a session was established (the caller
+	 * can proceed), false if email verification is required first — in that case
+	 * no session/token exists yet, so we DON'T mark the user logged in.
+	 */
+	async signup(input: SignupInput): Promise<boolean> {
 		const { data, error } = await getAuthClient().signUp.email(input);
 		if (error || !data) throw new Error(error?.message ?? 'Could not create account');
-		this.adopt(data.user);
+		if (getToken()) {
+			this.adopt(data.user);
+			return true;
+		}
+		return false;
+	}
+
+	/** Re-send the verification email (e.g. from the onboarding gate). */
+	async resendVerification(email: string): Promise<void> {
+		await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
 	}
 
 	async login(input: LoginInput): Promise<void> {
