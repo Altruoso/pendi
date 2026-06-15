@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { NativeNavBridge } from '@pendi/app-core';
-import type { CreateComponentOptions } from 'tauri-plugin-system-components-api';
+import type { CreateComponentOptions } from '@sosweetham/tauri-plugin-system-components-api';
 import { IS_APPLE, TAURI_PLATFORM } from './platform';
 
 /**
@@ -15,7 +15,7 @@ import { IS_APPLE, TAURI_PLATFORM } from './platform';
  */
 export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	if (!IS_APPLE || !isTauri()) return undefined;
-	const lg = await import('tauri-plugin-system-components-api');
+	const lg = await import('@sosweetham/tauri-plugin-system-components-api');
 
 	if (TAURI_PLATFORM === 'ios') {
 		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
