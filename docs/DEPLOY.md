@@ -33,26 +33,28 @@ avatars), `valkey` (persistent `valkey-data`), and `api` (built from
 
 ## 2. The three static apps
 
-Each is an `adapter-static` SvelteKit build. Create a Dokploy **Static** app per
-domain, all pointing at this repo, with:
+Each is an `adapter-static` SvelteKit build. Dokploy's **Static** build type can't
+run a monorepo build (no place for a filtered build command), so deploy each as a
+Dokploy **Application** with **Build Type = Dockerfile** pointing at the shared
+`docker/prod/Dockerfile.static` (builds the one app, serves `build/` via nginx).
 
-| App | Build command | Publish directory | Build-time env |
-|---|---|---|---|
-| **app** → `app.pendi.io` | `pnpm install --frozen-lockfile && pnpm exec turbo build --filter=@pendi/web` | `apps/pendi/web/build` | `PUBLIC_API_URL=https://app.pendi.io/api`, `PUBLIC_URL=https://app.pendi.io` |
-| **landing** → `pendi.io` | `pnpm install --frozen-lockfile && pnpm exec turbo build --filter=@pendi/landing` | `apps/pendi/landing/build` | — |
-| **showcase** → `showcase.pendi.io` | `pnpm install --frozen-lockfile && pnpm exec turbo build --filter=@pendi/showcase` | `apps/pendi/showcase/build` | — |
+Per app — repo `pendi`, branch `main`, **Build Type: Dockerfile**, **Docker File:
+`docker/prod/Dockerfile.static`**, **container port `80`**, and **Build Args**:
+
+| App | Domain | Build Args |
+|---|---|---|
+| **landing** | `pendi.io` | `PKG=@pendi/landing` · `APP_DIR=apps/pendi/landing` |
+| **showcase** | `showcase.pendi.io` | `PKG=@pendi/showcase` · `APP_DIR=apps/pendi/showcase` |
+| **app** | `app.pendi.io` | `PKG=@pendi/web` · `APP_DIR=apps/pendi/web` · `PUBLIC_API_URL=https://app.pendi.io/api` · `PUBLIC_URL=https://app.pendi.io` |
 
 Notes:
-- **`PUBLIC_API_URL` is compiled into the app build** (it's `$env/static/public`).
-  Changing the API URL means **rebuilding** the app static app.
-- The **app is an SPA** (`adapter-static` with `fallback: index.html`) — enable
-  Dokploy's **SPA / fallback to `index.html`** option for it so deep links work.
-  Landing and showcase are prerendered (no fallback needed).
-- `turbo build --filter=@pendi/<app>` builds the shared `@pendi/*` packages first
-  (via `dependsOn: ["^build"]`); `svelte-kit sync` runs from the install
-  `prepare` hook. If Dokploy's Nixpacks struggles with the pnpm monorepo, fall
-  back to a tiny Dockerfile that runs the same build and serves `build/` (e.g.
-  nginx with SPA fallback for the app).
+- **`PUBLIC_API_URL` is baked at build time** (`$env/static/public`) — it's a Build
+  Arg; changing it means a rebuild of the `app` service.
+- The nginx config in `Dockerfile.static` uses `try_files $uri $uri.html $uri/
+  /index.html`, which serves the prerendered pages (landing/showcase) **and** the
+  SPA fallback (web) — so no separate SPA toggle is needed.
+- `turbo build --filter=$PKG` builds the shared `@pendi/*` packages first (via
+  `dependsOn: ["^build"]`); `svelte-kit sync` runs from the install `prepare` hook.
 
 ## 3. DNS & TLS
 
