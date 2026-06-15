@@ -154,10 +154,12 @@
 			showCloseButton={false}
 			style={dragStyle}
 			class={cn(
-				// Cap height + scroll the body when it overflows; reserve the native
-				// bar's occluded height (iOS) so bottom controls clear the floating
-				// bar (falls back to the safe-area inset on web).
-				'flex max-h-[90dvh] flex-col gap-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-t-2xl px-3 pt-1 pb-[max(1rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+0.5rem))]',
+				// Stay inside the safe area on every edge: cap the height to the space
+				// below the notch (top), pad the sides for landscape/curved insets, and
+				// reserve the native bar's occluded height at the bottom (iOS) so
+				// content clears the floating bar — falling back to the safe-area inset
+				// on web. The body scrolls when it overflows.
+				'flex max-h-[calc(100dvh-env(safe-area-inset-top)-1rem)] flex-col gap-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-t-2xl pt-1 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(5.5rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))] pl-[max(0.75rem,env(safe-area-inset-left))]',
 				className
 			)}
 		>

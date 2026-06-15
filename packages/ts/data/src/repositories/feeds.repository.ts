@@ -84,18 +84,26 @@ export class FeedItemRepository extends BaseRepository {
     return fresh.length;
   }
 
-  /** Newest items across feeds (raw rows; the service adds feedTitle/read). */
+  /**
+   * Newest items across feeds (raw rows; the service adds feedTitle/read).
+   * `before` is a `publishedAt` cursor for keyset pagination — pass the oldest
+   * `publishedAt` already seen to fetch the next page. It's inclusive (`<=`) so
+   * items sharing the boundary timestamp are never skipped; the caller dedupes
+   * the repeated boundary row by (feedId, guid).
+   */
   async latestFor(
     feedIds: string[],
     limit: number,
+    before?: string,
   ): Promise<Record<string, unknown>[]> {
     if (!feedIds.length) return [];
+    const cursor = before ? ' AND publishedAt <= $before' : '';
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT feedId, guid, title, link, summary, content, imageUrl, videoUrl,
               videoType, publishedAt
-         FROM feed_item WHERE feedId INSIDE $ids
+         FROM feed_item WHERE feedId INSIDE $ids${cursor}
          ORDER BY publishedAt DESC LIMIT $limit;`,
-      { ids: feedIds, limit },
+      { ids: feedIds, limit, before },
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);

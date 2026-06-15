@@ -18,6 +18,8 @@ export type ReaderSub = {
 	imageUrl?: string;
 	folderId?: string;
 	addedAt: string;
+	/** Last poll error, if the feed is currently failing to refresh. */
+	lastError?: string;
 };
 
 function toSub(s: FeedSubscription): ReaderSub {
@@ -28,7 +30,8 @@ function toSub(s: FeedSubscription): ReaderSub {
 		siteUrl: s.feed.siteUrl,
 		imageUrl: s.feed.imageUrl,
 		folderId: s.folderId,
-		addedAt: s.addedAt
+		addedAt: s.addedAt,
+		lastError: s.feed.lastError
 	};
 }
 

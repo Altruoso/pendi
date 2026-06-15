@@ -195,10 +195,19 @@ export class FeedsService {
     return { folders, subs };
   }
 
-  /** Newest items across the user's subscriptions, with read flags. */
+  /**
+   * Newest items across the user's subscriptions, with read flags. `before` is
+   * a `publishedAt` cursor for infinite scroll — pass the oldest `publishedAt`
+   * already loaded to page backwards through the timeline.
+   */
   async itemsFor(
     userId: string,
-    query: { feedId?: string; unreadOnly?: boolean; limit?: number } = {},
+    query: {
+      feedId?: string;
+      unreadOnly?: boolean;
+      limit?: number;
+      before?: string;
+    } = {},
   ): Promise<FeedItem[]> {
     const limit = Math.min(query.limit ?? 200, 500);
     const state = await this.readerState(userId);
@@ -208,7 +217,7 @@ export class FeedsService {
     if (!feedIds.length) return [];
     const titles = new Map(state.subs.map((s) => [s.feed.id, s.feed.title]));
     const [rows, read] = await Promise.all([
-      this.items.latestFor(feedIds, limit * 2),
+      this.items.latestFor(feedIds, limit * 2, query.before),
       this.reads.guidsFor(userId),
     ]);
     return rows

@@ -184,11 +184,13 @@ export class FeedsController {
     @Query('feedId') feedId?: string,
     @Query('unread') unread?: string,
     @Query('limit') limit?: string,
+    @Query('before') before?: string,
   ): Promise<FeedItem[]> {
     return this.feeds.itemsFor(userId, {
       feedId: feedId || undefined,
       unreadOnly: unread === 'true' || unread === '1',
       limit: Number(limit) || undefined,
+      before: before || undefined,
     });
   }
 

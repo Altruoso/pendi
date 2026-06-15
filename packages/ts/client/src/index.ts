@@ -436,16 +436,22 @@ export class PendiClient {
     await this.postVoid(`/feeds/folders/reorder`, { ids });
   }
 
-  /** Newest items across the user's subscriptions, with read flags. */
+  /**
+   * Newest items across the user's subscriptions, with read flags. Pass
+   * `before` (the oldest `publishedAt` already loaded) to page backwards for
+   * infinite scroll; omit it for the first page.
+   */
   async getFeedItems(query?: {
     feedId?: string;
     unreadOnly?: boolean;
     limit?: number;
+    before?: string;
   }): Promise<FeedItem[]> {
     const params = new URLSearchParams();
     if (query?.feedId) params.set("feedId", query.feedId);
     if (query?.unreadOnly) params.set("unread", "true");
     if (query?.limit) params.set("limit", String(query.limit));
+    if (query?.before) params.set("before", query.before);
     const qs = params.size ? `?${params}` : "";
     return z.array(FeedItem).parse(await this.json(`/feeds/items${qs}`));
   }
