@@ -64,7 +64,8 @@ class AuthStore {
 
 	/** Re-send the verification email (e.g. from the onboarding gate). */
 	async resendVerification(email: string): Promise<void> {
-		await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
+		const { error } = await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
+		if (error) throw new Error(error.message ?? 'Could not resend the verification email');
 	}
 
 	async login(input: LoginInput): Promise<void> {
