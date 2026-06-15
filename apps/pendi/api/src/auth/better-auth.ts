@@ -19,6 +19,11 @@ export interface AuthDeps {
   /** Web app origin — where post-verification redirects should land. */
   webURL: string;
   trustedOrigins: string[];
+  /**
+   * Block sign-in until the user's email is verified (a fresh verification
+   * email is sent on the blocked attempt). Enabled in production.
+   */
+  requireEmailVerification?: boolean;
   /** Erase a user's app data just before Better Auth deletes the account. */
   onDeleteUser?: (userId: string) => Promise<void>;
   /**
@@ -87,6 +92,9 @@ export function createAuth(deps: AuthDeps) {
     },
     emailAndPassword: {
       enabled: true,
+      // When on, Better Auth rejects sign-in for unverified emails (403,
+      // code EMAIL_NOT_VERIFIED) and re-sends the verification email.
+      requireEmailVerification: deps.requireEmailVerification ?? false,
       sendResetPassword: async ({ user, url }) => {
         await deps.mail.send({
           to: user.email,
