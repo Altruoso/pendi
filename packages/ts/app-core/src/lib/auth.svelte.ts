@@ -47,15 +47,41 @@ class AuthStore {
 		this.loaded = true;
 	}
 
-	async signup(input: SignupInput): Promise<void> {
+	/**
+	 * Create an account. Returns true if a session was established (the caller
+	 * can proceed), false if email verification is required first — in that case
+	 * no session/token exists yet, so we DON'T mark the user logged in.
+	 */
+	async signup(input: SignupInput): Promise<boolean> {
 		const { data, error } = await getAuthClient().signUp.email(input);
 		if (error || !data) throw new Error(error?.message ?? 'Could not create account');
-		this.adopt(data.user);
+		if (getToken()) {
+			this.adopt(data.user);
+			return true;
+		}
+		return false;
+	}
+
+	/** Re-send the verification email (e.g. from the onboarding gate). */
+	async resendVerification(email: string): Promise<void> {
+		const { error } = await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
+		if (error) throw new Error(error.message ?? 'Could not resend the verification email');
 	}
 
 	async login(input: LoginInput): Promise<void> {
 		const { data, error } = await getAuthClient().signIn.email(input);
-		if (error || !data) throw new Error(error?.message ?? 'Invalid email or password');
+		if (error || !data) {
+			// Preserve the HTTP status + error code so callers can tell rejected
+			// credentials (401/403) from an unverified email (403 +
+			// EMAIL_NOT_VERIFIED) from a server/connection problem (404, 5xx, network).
+			const e = new Error(error?.message ?? 'Invalid email or password') as Error & {
+				status?: number;
+				code?: string;
+			};
+			e.status = error?.status;
+			e.code = error?.code;
+			throw e;
+		}
 		this.adopt(data.user);
 	}
 

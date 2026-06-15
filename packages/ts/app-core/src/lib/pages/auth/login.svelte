@@ -22,8 +22,17 @@
 			try {
 				await auth.login(f.data);
 				await goto(resolve('/'));
-			} catch {
-				error = 'That email and password don’t match.';
+			} catch (e) {
+				const { status, code } = e as { status?: number; code?: string };
+				// Distinguish: unverified email → verify prompt; rejected credentials
+				// (401/403) → password message; anything else (404, 5xx, or a thrown
+				// fetch error with no status) → server unreachable.
+				error =
+					code === 'EMAIL_NOT_VERIFIED'
+						? 'Please verify your email — we just sent you a fresh link.'
+						: status === 401 || status === 403
+							? 'That email and password don’t match.'
+							: 'Couldn’t reach the server. Check your connection and try again.';
 			}
 		}
 	});

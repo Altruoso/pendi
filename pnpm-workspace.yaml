@@ -1,11 +1,9 @@
 packages:
   - "apps/**/*"
   - "packages/ts/*"
-  # Tauri plugin submodules — their guest-js packages (tauri-plugin-health-api,
-  # tauri-plugin-system-components-api) are consumed by the native shell; the
-  # exact (non-recursive) globs keep each plugin's own examples/ out of this workspace.
-  - "packages/tauri/tauri-plugin-health"
-  - "packages/tauri/tauri-plugin-system-components"
+# The Tauri plugins (system-components, health) are consumed from npm/crates.io
+# (@sosweetham/tauri-plugin-*-api on npm, tauri-plugin-* on crates.io), not as
+# workspace submodules.
 # Rust packages live under packages/rust/ but are managed by Cargo, not pnpm.
 
 catalog:

@@ -10,7 +10,7 @@ import { IS_MOBILE } from './platform';
  */
 export async function nativeHealthBridge(): Promise<HealthBridge | undefined> {
 	if (!IS_MOBILE || !isTauri()) return undefined;
-	const h = await import('tauri-plugin-health-api');
+	const h = await import('@sosweetham/tauri-plugin-health-api');
 	return {
 		isAvailable: () => h.isAvailable(),
 		requestPermissions: (options) =>

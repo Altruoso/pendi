@@ -76,6 +76,11 @@ const AUTH_DB = Symbol('AUTH_DB');
             .get<string>('CORS_ORIGIN')
             ?.split(',')
             .map((o) => o.trim()) ?? ['http://localhost:5173'],
+          // Require verified emails in production (so devs aren't blocked by
+          // Mailpit locally); REQUIRE_EMAIL_VERIFICATION=true forces it anywhere.
+          requireEmailVerification:
+            config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
+            config.get<string>('NODE_ENV') === 'production',
         }),
     },
     AuthGuard,
