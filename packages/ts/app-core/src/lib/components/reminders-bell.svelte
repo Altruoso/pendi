@@ -143,7 +143,12 @@
 	});
 	function onSheetRow(rowId: string) {
 		if (rowId === 'new') {
-			openCreate();
+			// iOS won't present the create sheet while the list sheet is still
+			// dismissing (same race as the account→health prompt in nav-pill).
+			// Close the list now and defer the create sheet until the dismissal
+			// animation finishes.
+			open = false;
+			setTimeout(openCreate, 500);
 			return;
 		}
 		if (rowId.startsWith('del:')) {
