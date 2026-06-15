@@ -317,8 +317,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0
       '@sosweetham/tauri-plugin-system-components-api':
-        specifier: ^0.1.0
-        version: 0.1.0
+        specifier: ^0.1.2
+        version: 0.1.2
       '@surrealdb/wasm':
         specifier: ^3.0.3
         version: 3.0.3(surrealdb@2.0.3(tslib@2.8.1)(typescript@6.0.3))
@@ -2390,8 +2390,8 @@ packages:
     resolution: {integrity: sha512-TuOoIevb4Z7i6Vep8L8UBZy0WeZjhaeWV/0O8v6RMgVGZs84KlVzoC1QSSyOVJfEX9Ze3+gwIFOFySSTJIAO5Q==}
     engines: {node: '>=18'}
 
-  '@sosweetham/tauri-plugin-system-components-api@0.1.0':
-    resolution: {integrity: sha512-JzzqlSpJY3bvwKo8eW/FeUHyarVMenTNB5ctm0H/s/VJHC4AMj7Rom9Xn9kh1byqnawr8ploikIJxIChaG5Ilw==}
+  '@sosweetham/tauri-plugin-system-components-api@0.1.2':
+    resolution: {integrity: sha512-LdpjmEmDGKlQ4k+CWSJCtP6KYADqsrgkatfQLQO+cVebOWTL8FCPe4dy19l5bEOvpoqdDOod4nQGNQgY/L/mTA==}
     engines: {node: '>=18'}
 
   '@stablelib/base64@1.0.1':
@@ -7828,7 +7828,7 @@ snapshots:
     dependencies:
       '@tauri-apps/api': 2.11.0
 
-  '@sosweetham/tauri-plugin-system-components-api@0.1.0':
+  '@sosweetham/tauri-plugin-system-components-api@0.1.2':
     dependencies:
       '@tauri-apps/api': 2.11.0
 

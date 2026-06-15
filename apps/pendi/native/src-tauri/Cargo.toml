@@ -33,4 +33,4 @@ tauri-plugin-health = "0.1.0"
 
 # Apple-only: the Liquid Glass bottom nav (native UITabBar / macOS glass capsule).
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
-tauri-plugin-system-components = "0.1.0"
+tauri-plugin-system-components = "0.1.2"
