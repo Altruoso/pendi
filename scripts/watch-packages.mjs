@@ -1,0 +1,84 @@
+// Polling watcher for the shared @pendi/* packages.
+//
+// Why polling and not `turbo watch` / chokidar fsevents: inside the dev
+// containers the repo is a Docker bind mount, and host filesystem events
+// (fsevents/inotify) don't reliably reach the container — `turbo watch` fails
+// to initialize its watcher and crash-loops. Polling mtimes is slower but works
+// on every filesystem. `turbo build` is cached, so a rebuild after a single
+// edit only recompiles the package that changed (and its dependents, via the
+// build graph), and unchanged runs are near-instant.
+import { spawnSync } from 'node:child_process';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = process.cwd();
+const PKG_DIR = join(ROOT, 'packages', 'ts');
+const POLL_MS = Number(process.env.WATCH_POLL_MS || 1500);
+
+// Build outputs and tooling caches — never trigger a rebuild on these, or the
+// watcher would chase its own tail (a build touches dist/.turbo/.svelte-kit).
+const SKIP = new Set([
+	'node_modules',
+	'dist',
+	'dist-js',
+	'.svelte-kit',
+	'.turbo',
+	'build',
+	'.dist-staging'
+]);
+
+function latestMtime(dir) {
+	let max = 0;
+	let entries;
+	try {
+		entries = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return 0;
+	}
+	for (const e of entries) {
+		if (SKIP.has(e.name)) continue;
+		const p = join(dir, e.name);
+		try {
+			max = Math.max(max, e.isDirectory() ? latestMtime(p) : statSync(p).mtimeMs);
+		} catch {
+			/* file vanished mid-scan — ignore */
+		}
+	}
+	return max;
+}
+
+/** Newest mtime across every package's source + manifest/config files. */
+function scan() {
+	let max = 0;
+	let pkgs;
+	try {
+		pkgs = readdirSync(PKG_DIR, { withFileTypes: true });
+	} catch {
+		return 0;
+	}
+	for (const d of pkgs) {
+		if (!d.isDirectory()) continue;
+		max = Math.max(max, latestMtime(join(PKG_DIR, d.name)));
+	}
+	return max;
+}
+
+function build() {
+	const r = spawnSync('pnpm', ['build:packages'], { stdio: 'inherit', cwd: ROOT });
+	if (r.status !== 0) console.error('[watch-packages] build failed — will retry on next change');
+}
+
+console.log('[watch-packages] initial build of @pendi/* …');
+build();
+let last = scan();
+console.log(`[watch-packages] watching packages/ts/* (polling every ${POLL_MS}ms)`);
+
+setInterval(() => {
+	const now = scan();
+	if (now > last) {
+		console.log('[watch-packages] change detected → rebuilding…');
+		build();
+		// Re-baseline AFTER the build so files touched during it don't re-trigger.
+		last = scan();
+	}
+}, POLL_MS);

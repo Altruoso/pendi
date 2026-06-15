@@ -54,6 +54,28 @@ services:
     volumes: *app-volumes
     restart: "no"
 
+  # Long-running watcher — keeps the shared @pendi/* dist/ dirs fresh as you
+  # edit, so the API/web dev servers pick up package changes without a manual
+  # rebuild. `turbo watch build` reruns each package's build (cached, and in
+  # dependency order via ^build, so a @pendi/types edit cascades to its
+  # dependents) whenever its sources change. Starts after the one-shot initial
+  # build so the first dist is in place before anything watches.
+  packages-watch:
+    container_name: pendi-packages-watch
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm build:packages:watch
+    env_file: .env
+    environment:
+      CI: "true" # see api service — non-interactive pnpm auto-install
+    volumes: *app-volumes
+    depends_on:
+      packages:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   # NestJS API — default hosted backend (also self-hostable).
   api:
     container_name: pendi-api
