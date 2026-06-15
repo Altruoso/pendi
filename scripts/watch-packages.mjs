@@ -80,7 +80,11 @@ setInterval(() => {
 	if (now > last) {
 		console.log('[watch-packages] change detected → rebuilding…');
 		build();
-		// Re-baseline AFTER the build so files touched during it don't re-trigger.
-		last = scan();
+		// Baseline to the PRE-build snapshot, not a fresh scan: an edit made while
+		// the build was running has a newer mtime than `now`, so it still trips the
+		// next tick and gets compiled (a fresh scan here would swallow it). The
+		// build's own output (dist/.turbo) is excluded from scan(), so it can't
+		// self-trigger.
+		last = now;
 	}
 }, POLL_MS);
