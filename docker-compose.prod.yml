@@ -14,6 +14,10 @@ name: pendi
 services:
   surrealdb:
     image: surrealdb/surrealdb:v3.1.3
+    # The image runs as a non-root user, but the managed named volume is
+    # root-owned, so RocksDB can't write data/ (IO error: …data/LOG: Permission
+    # denied). Run as root so it can own/write its data dir on the volume.
+    user: root
     # RocksDB on a persistent volume. The experimental `files` cap + bucket
     # allowlist enable DEFINE BUCKET (profile-avatar object storage); without
     # them, avatars break. Mirrors the dev flags.
