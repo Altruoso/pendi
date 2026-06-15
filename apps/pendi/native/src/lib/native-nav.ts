@@ -18,11 +18,18 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	const lg = await import('tauri-plugin-system-components-api');
 
 	if (TAURI_PLATFORM === 'ios') {
+		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
+		// `button` components, and the Pendi nav is COMPOSED here in the app. We
+		// build one bottom container (a horizontal stack) holding the tab bar and,
+		// beside it, the account avatar as a separate button — not a tab. The
+		// avatar never opens a page; as a tab it would steal the selection from
+		// whatever page the user is on, so it's a sibling button whose tap just
+		// opens the account sheet (its id arrives via the component `click` event)
+		// while the bar's selected tab is left untouched. Sharing one container is
+		// what aligns the two on the same row (no per-view positioning).
 		const NAV_ID = 'pendi-nav';
 		const TABS_ID = 'pendi-nav-tabs';
 		const PROFILE_ID = 'pendi-nav-profile';
-		// The account button's id (from `accessory`), reported on its tap so the
-		// app opens the account menu — set whenever the nav is (re)composed.
 		let profileTapId: string | undefined;
 
 		const compose = (config: Parameters<NativeNavBridge['configure']>[0]) => {
@@ -31,7 +38,13 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 				{
 					id: TABS_ID,
 					kind: 'tabBar',
-					props: { items: config.items, tint: config.tint, selectedId: config.selectedId }
+					props: {
+						items: config.items,
+						tint: config.tint,
+						selectedId: config.selectedId,
+						// Spread the tabs across the full bar width.
+						itemPositioning: 'fill'
+					}
 				}
 			];
 			if (config.accessory) {
@@ -42,7 +55,6 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 						image: config.accessory.image,
 						sfSymbol: config.accessory.sfSymbol,
 						circular: true,
-						// A glass disc behind the SF Symbol when there's no avatar yet.
 						glass: !config.accessory.image,
 						width: 50,
 						height: 50
@@ -53,7 +65,15 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 				id: NAV_ID,
 				kind: 'container',
 				anchor: 'bottom',
-				props: { axis: 'horizontal', align: 'center', spacing: 10, inset: 0 },
+				// `inset` is the side margin; `dy` controls vertical (bottom offset =
+				// inset + dy; more negative dy = lower). `dx` nudges the whole bar
+				// horizontally — negative shifts left to offset the glass pill's
+				// built-in left inset (which the avatar on the right lacks), so the
+				// margins look balanced. `spacing` is the bar↔avatar gap (negative
+				// pulls the avatar into the pill's side inset).
+				dx: -10,
+				dy: -20,
+				props: { axis: 'horizontal', align: 'center', spacing: -8, inset: 10 },
 				children
 			});
 		};
@@ -68,18 +88,15 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 				});
 				return () => void sub.unregister();
 			},
-			// Re-highlight without rebuilding the bar.
+			// Re-highlight without rebuilding the bar (no event, no flicker).
 			select: (id) => lg.updateComponent(TABS_ID, { selectedId: id }),
 			setBadge: async () => {},
 			remove: () => lg.removeComponent(NAV_ID),
-			// The account button is the container's child (composed in `configure`),
-			// so the standalone-profile methods no-op on iOS; its tap arrives via
-			// `onSelected` as the accessory id.
+			// The avatar is the container's own child (composed above), so the
+			// standalone-profile methods no-op; its tap arrives via `onSelected`.
 			setProfileButton: async () => {},
 			onProfileTap: async () => () => {},
 			removeProfileButton: async () => {},
-			// TODO: report the container's occlusion (getComponentInsets) so sheets
-			// clear it. For now this reads the (unmounted) legacy bar → 0.
 			insets: () => lg.getTabBarInsets(),
 			presentSheet: (config) => lg.presentSheet(config),
 			dismissSheet: (id) => lg.dismissSheet(id),
