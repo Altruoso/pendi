@@ -11,6 +11,8 @@ export {
 } from './api.js';
 export { health, type HealthStatus } from './health.svelte';
 export type * from './health-bridge.js';
+export { appLock } from './lock.svelte';
+export type * from './lock-bridge.js';
 export type * from './native-nav.js';
 export { auth, type SignupInput, type LoginInput } from './auth.svelte';
 export { getAuthClient } from './auth-client.js';
