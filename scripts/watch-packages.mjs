@@ -13,7 +13,9 @@ import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const PKG_DIR = join(ROOT, 'packages', 'ts');
-const POLL_MS = Number(process.env.WATCH_POLL_MS || 1500);
+// Clamp to a sane floor: a bad/empty WATCH_POLL_MS (NaN, 0, negative) would
+// otherwise make setInterval fire continuously and peg a CPU in the container.
+const POLL_MS = Math.max(250, Number(process.env.WATCH_POLL_MS) || 1500);
 
 // Build outputs and tooling caches — never trigger a rebuild on these, or the
 // watcher would chase its own tail (a build touches dist/.turbo/.svelte-kit).

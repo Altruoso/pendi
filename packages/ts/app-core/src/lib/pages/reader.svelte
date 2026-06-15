@@ -48,8 +48,8 @@
 	const PAGE_SIZE = 50;
 	let loadingMore = $state(false);
 	let hasMore = $state(true);
-	let cursor: string | undefined; // oldest publishedAt loaded so far
-	let seen = new SvelteSet<string>(); // feedId\0guid — dedupes the inclusive cursor boundary
+	let cursor: { publishedAt: string; guid: string } | undefined; // oldest item loaded
+	let seen = new SvelteSet<string>(); // feedId\0guid — guards against any overlap
 	// Feeds the server is currently failing to poll (carried on the feed record),
 	// not "feeds with no loaded items" — paging means absence is normal now.
 	const failedFeeds = $derived(reader.subs.filter((s) => s.lastError).map((s) => s.url));
@@ -129,9 +129,14 @@
 		loadingMore = true;
 		try {
 			const before = reset ? undefined : cursor;
-			const items = await api
-				.getFeedItems({ limit: PAGE_SIZE, before })
-				.catch(() => [] as FeedItem[]);
+			let items: FeedItem[];
+			try {
+				items = await api.getFeedItems({ limit: PAGE_SIZE, before });
+			} catch {
+				// Transient fetch failure — don't treat it as the end of the
+				// timeline; leave hasMore so the next scroll/observer hit retries.
+				return;
+			}
 			if (reset) {
 				itemsByFeed = {};
 				seen = new SvelteSet();
@@ -141,7 +146,6 @@
 			reader.seedRead(items);
 			const urlByFeedId = new Map(reader.subs.map((s) => [s.feedId, s.url]));
 			const next: Record<string, FeedItem[]> = { ...itemsByFeed };
-			let added = 0;
 			for (const item of items) {
 				const key = `${item.feedId}\u0000${item.guid}`;
 				if (seen.has(key)) continue;
@@ -149,14 +153,13 @@
 				const url = urlByFeedId.get(item.feedId);
 				if (!url) continue;
 				(next[url] ??= []).push(item);
-				added++;
 			}
 			itemsByFeed = next;
-			// Advance the cursor to the oldest item this page; stop when the page is
-			// short, undated (can't keyset past nulls), or yielded nothing new.
+			// Advance the keyset cursor to the oldest item this page; stop when the
+			// page is short or its tail item is undated (can't keyset past nulls).
 			const last = items.at(-1);
-			if (items.length < PAGE_SIZE || !last?.publishedAt || added === 0) hasMore = false;
-			else cursor = last.publishedAt;
+			if (items.length < PAGE_SIZE || !last?.publishedAt) hasMore = false;
+			else cursor = { publishedAt: last.publishedAt, guid: last.guid };
 		} finally {
 			loadingMore = false;
 		}

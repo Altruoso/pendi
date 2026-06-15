@@ -197,8 +197,9 @@ export class FeedsService {
 
   /**
    * Newest items across the user's subscriptions, with read flags. `before` is
-   * a `publishedAt` cursor for infinite scroll — pass the oldest `publishedAt`
-   * already loaded to page backwards through the timeline.
+   * a keyset cursor (the oldest item already loaded) for infinite scroll —
+   * pass the last item's publishedAt + guid to page backwards through the
+   * timeline.
    */
   async itemsFor(
     userId: string,
@@ -206,7 +207,7 @@ export class FeedsService {
       feedId?: string;
       unreadOnly?: boolean;
       limit?: number;
-      before?: string;
+      before?: { publishedAt: string; guid: string };
     } = {},
   ): Promise<FeedItem[]> {
     const limit = Math.min(query.limit ?? 200, 500);

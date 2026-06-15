@@ -185,12 +185,17 @@ export class FeedsController {
     @Query('unread') unread?: string,
     @Query('limit') limit?: string,
     @Query('before') before?: string,
+    @Query('beforeId') beforeId?: string,
   ): Promise<FeedItem[]> {
     return this.feeds.itemsFor(userId, {
       feedId: feedId || undefined,
       unreadOnly: unread === 'true' || unread === '1',
       limit: Number(limit) || undefined,
-      before: before || undefined,
+      // Keyset cursor: both parts required, or no cursor (first page).
+      before:
+        before && beforeId
+          ? { publishedAt: before, guid: beforeId }
+          : undefined,
     });
   }
 
