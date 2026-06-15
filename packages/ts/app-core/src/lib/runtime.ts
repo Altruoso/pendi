@@ -2,6 +2,7 @@ import type { ConnectivityMode } from '@pendi/types';
 import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
+import type { LockBridge } from './lock-bridge.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -41,6 +42,11 @@ export interface AppRuntime {
 	 * HTML nav pill renders instead.
 	 */
 	nativeNav?: NativeNavBridge;
+	/**
+	 * Native biometric app-lock bridge. Provided by the mobile shell; web/desktop
+	 * leave it undefined and app lock shows as unavailable.
+	 */
+	lock?: LockBridge;
 }
 
 const TOKEN_KEY = 'pendi_token';
@@ -88,5 +94,6 @@ export const runtime = {
 	authInvalid: () => current.onAuthInvalid?.(),
 	createApi: (): PendiApi | undefined => current.createApi?.(),
 	health: (): HealthBridge | undefined => current.health,
-	nativeNav: (): NativeNavBridge | undefined => current.nativeNav
+	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
+	lock: (): LockBridge | undefined => current.lock
 };

@@ -94,6 +94,11 @@
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 	// The lit tab id, or null on routes with no tab of their own (e.g. settings).
 	const activeId = $derived(tabs.find(isActive)?.id ?? null);
+	// What the native bar highlights: the active tab; empty on Settings (a real
+	// page with no tab, so nothing is lit); otherwise the first tab. Defaulting
+	// to the first tab keeps Home lit on open even before the route resolves,
+	// while Settings still clears the selection.
+	const navSelectedId = $derived(activeId ?? (onSettings ? '' : tabs[0].id));
 
 	const initials = $derived(
 		(auth.user?.name ?? '')
@@ -132,6 +137,19 @@
 	let nativeFailed = $state(false);
 	// Show the HTML pill unless the native bar is genuinely up.
 	const showPill = $derived(!hasNativeNav || nativeFailed);
+
+	// When the HTML pill is the nav (all web, plus the native fallback), it floats
+	// over the bottom of the page — so reserve its occluded height the same way
+	// applyInsets() does for the native bar. Without this, bottom sheets/dialogs
+	// (which pad by --sysnav-inset-bottom) tuck their footer under the pill.
+	// Height: pill (~3.25rem) + its bottom offset, over the safe-area inset.
+	$effect(() => {
+		if (!showPill) return;
+		document.documentElement.style.setProperty(
+			'--sysnav-inset-bottom',
+			'calc(env(safe-area-inset-bottom) + 5rem)'
+		);
+	});
 
 	let avatarData = $state<string | null>(null);
 	let reminderCount = $state(0);
@@ -196,8 +214,8 @@
 	function onNativeSelect(id: string) {
 		if (id === ACCOUNT_ID) {
 			void openAccount();
-			// "You" isn't a page — keep the real tab highlighted.
-			if (activeId) void nativeNav?.select(activeId);
+			// The avatar isn't a tab; keep the page's current tab state.
+			void nativeNav?.select(navSelectedId);
 			return;
 		}
 		const t = tabs.find((x) => x.id === id);
@@ -281,7 +299,10 @@
 				void logout();
 				break;
 			case 'health-connect':
-				void connectHealth();
+				// iOS won't present HealthKit's authorization sheet while the account
+				// sheet is still dismissing, so the prompt silently never appears.
+				// Defer until the dismissal animation finishes.
+				setTimeout(() => void connectHealth(), 500);
 				break;
 			case 'health-setup':
 			case 'health':
@@ -291,7 +312,13 @@
 	}
 
 	onMount(async () => {
-		if (!nativeNav) return;
+		console.warn(
+			`[pendi-nav] mount: hasNativeNav=${hasNativeNav} supportsNativeSheet=${supportsNativeSheet} showPill(initial)=${showPill}`
+		);
+		if (!nativeNav) {
+			console.warn('[pendi-nav] no native bridge → rendering HTML pill (this is NOT native Swift)');
+			return;
+		}
 		try {
 			avatarData = await fetchAvatarDataUrl();
 		} catch {
@@ -303,7 +330,7 @@
 			// back to the first tab before landing on the right one.
 			await nativeNav.configure({
 				items: navItems(),
-				selectedId: activeId ?? 'today',
+				selectedId: navSelectedId,
 				tint: accentHex(),
 				accessory: accountButton()
 			});
@@ -321,6 +348,7 @@
 					if (sheetId === 'account') onAccountRow(rowId);
 				});
 			nativeReady = true;
+			console.warn('[pendi-nav] native bar configured OK → native Swift IS the bar you see');
 			void applyInsets();
 			// The bar's occluded height changes with rotation / safe-area shifts.
 			const onResize = () => void applyInsets();
@@ -330,8 +358,9 @@
 				window.removeEventListener('resize', onResize);
 				window.removeEventListener('orientationchange', onResize);
 			};
-		} catch {
+		} catch (err) {
 			// Unexpected (the bridge is Apple-gated) — fall back to the HTML pill.
+			console.error('[pendi-nav] native configure FAILED → falling back to HTML pill:', err);
 			nativeFailed = true;
 		}
 	});
@@ -349,9 +378,11 @@
 	});
 
 	// Keep the bar's highlight in sync with SvelteKit routing. select() emits no
-	// event and does no rebuild, so it neither loops nor flickers.
+	// event and does no rebuild, so it neither loops nor flickers. An empty id on
+	// a non-tab page (e.g. Settings) clears the highlight instead of leaving the
+	// previous tab lit.
 	$effect(() => {
-		if (nativeReady && activeId) void nativeNav?.select(activeId);
+		if (nativeReady) void nativeNav?.select(navSelectedId);
 	});
 	// Re-tint / refresh the bar when the avatar OR the accent/theme changes.
 	// Tracks avatarData + the prefs that drive `--primary`; activeId is read
@@ -364,7 +395,7 @@
 		const tracked = [avatarData, prefs.current.accent, prefs.current.theme];
 		void tracked;
 		if (!untrack(() => nativeReady)) return;
-		const selectedId = untrack(() => activeId) ?? 'today';
+		const selectedId = untrack(() => navSelectedId);
 		void nativeNav?.configure({
 			items: navItems(),
 			selectedId,

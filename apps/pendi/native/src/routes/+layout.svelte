@@ -10,13 +10,12 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
-	import { auth, health, prefs } from '@pendi/app-core';
+	import { appLock, auth, health, prefs } from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
 	import { byok } from '$lib/byok.svelte';
 	import { initNativeRuntime } from '$lib/runtime';
-	import { appLock } from '$lib/lock.svelte';
 	import { IS_APPLE } from '$lib/platform';
 
 	let { children } = $props();

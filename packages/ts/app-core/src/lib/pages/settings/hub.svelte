@@ -20,7 +20,6 @@
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
-	import { runtime } from '$lib/runtime.js';
 	import { health } from '$lib/health.svelte.js';
 	import { getSettingsCtx } from '$lib/components/settings/context.js';
 
@@ -102,11 +101,10 @@
 					: 'Use your sleep & activity to shape your day.'
 		},
 		{
-			// On-device only — filtered out below in hosted/self-hosted mode.
 			href: '/settings/advanced',
 			icon: KeyRound,
 			title: 'Advanced',
-			desc: 'Bring your own keys — your Anthropic key powers on-device chat.'
+			desc: 'App lock, devices, and on-device keys.'
 		},
 		{
 			href: '/settings/about',
@@ -124,12 +122,7 @@
 
 	const text = (d: string | (() => string)) => (typeof d === 'function' ? d() : d);
 	const visibleSections = $derived(
-		sections.filter(
-			(s) =>
-				(s.href !== '/settings/health' || health.visible) &&
-				// BYOK is on-device only — hosted/self-hosted keep keys on the server.
-				(s.href !== '/settings/advanced' || runtime.mode() === 'on-device')
-		)
+		sections.filter((s) => s.href !== '/settings/health' || health.visible)
 	);
 
 	async function logout() {

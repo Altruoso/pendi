@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SvelteDate } from 'svelte/reactivity';
+	import { SvelteDate, SvelteSet } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { FeedItem, FeedRecommendation } from '@pendi/types';
@@ -43,8 +43,16 @@
 	// Subscriptions/folders/read marks live in the local reader store; the API
 	// only proxies the actual feed fetches. Items are session state.
 	let itemsByFeed = $state<Record<string, FeedItem[]>>({});
-	let failedFeeds = $state<string[]>([]);
 	let refreshing = $state(false);
+	// ── Infinite scroll (keyset pagination over publishedAt) ─────────────────────
+	const PAGE_SIZE = 50;
+	let loadingMore = $state(false);
+	let hasMore = $state(true);
+	let cursor: { publishedAt: string; guid: string } | undefined; // oldest item loaded
+	let seen = new SvelteSet<string>(); // feedId\0guid — guards against any overlap
+	// Feeds the server is currently failing to poll (carried on the feed record),
+	// not "feeds with no loaded items" — paging means absence is normal now.
+	const failedFeeds = $derived(reader.subs.filter((s) => s.lastError).map((s) => s.url));
 	let recommendations = $state<FeedRecommendation[]>([]);
 	let unreadOnly = $state(false);
 	let scope = $state<
@@ -68,17 +76,6 @@
 
 	const topLevelSubs = $derived(reader.subs.filter((s) => !s.folderId));
 	const subsOfFolder = (folderId: string) => reader.subs.filter((s) => s.folderId === folderId);
-
-	const unreadByFeed = $derived.by(() => {
-		const m: Record<string, number> = {};
-		for (const s of reader.subs) {
-			m[s.url] = (itemsByFeed[s.url] ?? []).filter((i) => !reader.isRead(s.url, i.guid)).length;
-		}
-		return m;
-	});
-	const unreadOfFolder = (folderId: string) =>
-		subsOfFolder(folderId).reduce((n, s) => n + (unreadByFeed[s.url] ?? 0), 0);
-	const unreadTotal = $derived(Object.values(unreadByFeed).reduce((a, b) => a + b, 0));
 
 	const scopedUrls = $derived(
 		scope.kind === 'all'
@@ -115,24 +112,69 @@
 
 	// ── Fetching ───────────────────────────────────────────────────────────────
 
-	/** Items live server-side now: one call returns everything, read flags included. */
-	async function loadItems() {
+	/**
+	 * Items live server-side; we page newest-first over `publishedAt`. `reset`
+	 * starts a fresh stream (first open, refresh, new subscription); otherwise we
+	 * append the next page. Pages merge into `itemsByFeed`, so every existing
+	 * scope/day-group/unread-count derivation keeps working unchanged.
+	 */
+	async function loadItems(reset = false) {
+		if (loadingMore) return;
+		if (!reset && !hasMore) return;
 		if (!reader.subs.length) {
 			itemsByFeed = {};
+			hasMore = false;
 			return;
 		}
-		const items = await api.getFeedItems({ limit: 400 }).catch(() => [] as FeedItem[]);
-		reader.seedRead(items);
-		const urlByFeedId = new Map(reader.subs.map((s) => [s.feedId, s.url]));
-		const grouped: Record<string, FeedItem[]> = {};
-		for (const item of items) {
-			const url = urlByFeedId.get(item.feedId);
-			if (!url) continue;
-			(grouped[url] ??= []).push(item);
+		loadingMore = true;
+		try {
+			const before = reset ? undefined : cursor;
+			let items: FeedItem[];
+			try {
+				items = await api.getFeedItems({ limit: PAGE_SIZE, before });
+			} catch {
+				// Transient fetch failure — don't treat it as the end of the
+				// timeline; leave hasMore so the next scroll/observer hit retries.
+				return;
+			}
+			if (reset) {
+				itemsByFeed = {};
+				seen = new SvelteSet();
+				cursor = undefined;
+				hasMore = true;
+			}
+			reader.seedRead(items);
+			const urlByFeedId = new Map(reader.subs.map((s) => [s.feedId, s.url]));
+			const next: Record<string, FeedItem[]> = { ...itemsByFeed };
+			for (const item of items) {
+				const key = `${item.feedId}\u0000${item.guid}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				const url = urlByFeedId.get(item.feedId);
+				if (!url) continue;
+				(next[url] ??= []).push(item);
+			}
+			itemsByFeed = next;
+			// Advance the keyset cursor to the oldest item this page; stop when the
+			// page is short or its tail item is undated (can't keyset past nulls).
+			const last = items.at(-1);
+			if (items.length < PAGE_SIZE || !last?.publishedAt) hasMore = false;
+			else cursor = { publishedAt: last.publishedAt, guid: last.guid };
+		} finally {
+			loadingMore = false;
 		}
-		itemsByFeed = grouped;
-		// Feed titles refresh server-side on poll; mirror them into the sidebar.
-		failedFeeds = reader.subs.filter((sub) => !(sub.url in grouped)).map((sub) => sub.url);
+	}
+
+	/** Sentinel action: load the next page as the bottom of the list nears. */
+	function infiniteScroll(node: HTMLElement) {
+		const io = new IntersectionObserver(
+			(entries) => {
+				if (entries[0]?.isIntersecting) void loadItems();
+			},
+			{ rootMargin: '800px' }
+		);
+		io.observe(node);
+		return { destroy: () => io.disconnect() };
 	}
 
 	async function refreshAll() {
@@ -143,7 +185,7 @@
 		} catch {
 			/* a failed poll still leaves the stored items below */
 		}
-		await loadItems();
+		await loadItems(true);
 		await reader.load(true); // pick up refreshed titles/art
 		refreshing = false;
 	}
@@ -162,7 +204,7 @@
 		adding = true;
 		try {
 			const sub = await reader.subscribe(url, folderId || undefined);
-			await loadItems();
+			await loadItems(true);
 			toast.success(`Subscribed to ${sub.title}.`);
 			addUrl = '';
 			addOpen = false;
@@ -466,7 +508,7 @@
 		view = 'ready';
 		await reader.load().catch(() => {});
 		await Promise.all([
-			loadItems(),
+			loadItems(true),
 			reader.subs.length ? Promise.resolve() : loadRecommendations()
 		]);
 	});
@@ -510,11 +552,6 @@
 				{/if}
 				<span class="truncate text-sm">{sub.title}</span>
 			</button>
-			{#if unreadByFeed[sub.url]}
-				<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-					>{unreadByFeed[sub.url]}</span
-				>
-			{/if}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
 					class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
@@ -578,9 +615,6 @@
 			>
 				<Inbox class="size-4 shrink-0" />
 				<span class="flex-1 text-sm font-medium">All items</span>
-				{#if unreadTotal}
-					<span class="text-xs tabular-nums text-muted-foreground">{unreadTotal}</span>
-				{/if}
 			</button>
 
 			{#each reader.folders as folder (folder.id)}
@@ -626,11 +660,6 @@
 								<Folder class="size-4 shrink-0 text-muted-foreground" />
 								<span class="truncate text-sm font-medium">{folder.name}</span>
 							</button>
-							{#if unreadOfFolder(folder.id)}
-								<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-									>{unreadOfFolder(folder.id)}</span
-								>
-							{/if}
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger
 									class="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:text-foreground"
@@ -687,7 +716,9 @@
 	</nav>
 {/snippet}
 
-<main class="mx-auto max-w-5xl px-5 py-10 pb-28">
+<main
+	class="mx-auto max-w-5xl px-5 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]"
+>
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<Rss class="size-8 text-muted-foreground" />
@@ -715,45 +746,53 @@
 						{@render sidebar()}
 					</aside>
 
-					<section class="min-w-0 flex-1 space-y-4">
-						<div class="flex items-center justify-between gap-2">
-							<div class="flex min-w-0 items-center gap-2">
-								<Button
-									variant="ghost"
-									size="icon"
-									class="size-8 md:hidden"
-									aria-label="Feeds and folders"
-									onclick={() => (sidebarOpen = true)}
-								>
-									<PanelLeft class="size-4" />
-								</Button>
-								<h2 class="truncate font-medium">{scopeTitle}</h2>
-							</div>
-							<div class="flex shrink-0 items-center gap-2">
-								<div class="mr-1 flex items-center gap-1.5">
-									<Switch id="unread-only" bind:checked={unreadOnly} />
-									<Label for="unread-only" class="text-xs text-muted-foreground">Unread</Label>
+					<section class="min-w-0 flex-1 space-y-3">
+						<!-- The scope title + controls stay pinned at the top; each day label
+						     (Today / Yesterday / …) pins just beneath them so the current day
+						     stays visible while its items scroll under it. Top padding clears the
+						     device notch on native. -->
+						<div class="sticky top-0 z-30 -mx-5">
+							<div
+								class="flex items-center justify-between gap-2 bg-background px-5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2"
+							>
+								<div class="flex min-w-0 items-center gap-2">
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8 md:hidden"
+										aria-label="Feeds and folders"
+										onclick={() => (sidebarOpen = true)}
+									>
+										<PanelLeft class="size-4" />
+									</Button>
+									<h2 class="truncate font-medium">{scopeTitle}</h2>
 								</div>
-								<Button
-									variant="ghost"
-									size="icon"
-									class="size-8"
-									aria-label="Refresh feeds"
-									disabled={refreshing}
-									onclick={refreshAll}
-								>
-									<RefreshCw class={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
-								</Button>
-								<Button
-									variant="ghost"
-									size="icon"
-									class="size-8"
-									aria-label="Mark all read"
-									title="Mark all read"
-									onclick={markScopeRead}
-								>
-									<CheckCheck class="size-4" />
-								</Button>
+								<div class="flex shrink-0 items-center gap-2">
+									<div class="mr-1 flex items-center gap-1.5">
+										<Switch id="unread-only" bind:checked={unreadOnly} />
+										<Label for="unread-only" class="text-xs text-muted-foreground">Unread</Label>
+									</div>
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8"
+										aria-label="Refresh feeds"
+										disabled={refreshing}
+										onclick={refreshAll}
+									>
+										<RefreshCw class={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-8"
+										aria-label="Mark all read"
+										title="Mark all read"
+										onclick={markScopeRead}
+									>
+										<CheckCheck class="size-4" />
+									</Button>
+								</div>
 							</div>
 						</div>
 
@@ -775,7 +814,7 @@
 							{#each dayGroups as group (group.label)}
 								<div class="space-y-2">
 									<p
-										class="sticky top-0 z-10 bg-background/95 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
+										class="sticky top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))] z-20 -mx-1 bg-background/95 px-1 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
 									>
 										{group.label}
 									</p>
@@ -838,6 +877,19 @@
 								{unreadOnly ? "You're all caught up." : 'Nothing here yet — hit refresh.'}
 							</p>
 						{/if}
+
+						<!-- Infinite scroll: the sentinel sits below the fold (rootMargin) and
+						     pulls the next page in before it's reached. Rendered whenever more
+						     pages remain — including under a sparse scope, so it keeps paging
+						     the global timeline until the scope fills or the stream runs dry. -->
+						{#if hasMore}
+							<div use:infiniteScroll aria-hidden="true"></div>
+							{#if loadingMore && scopedItems.length}
+								<div class="flex justify-center py-4">
+									<RefreshCw class="size-4 animate-spin text-muted-foreground" />
+								</div>
+							{/if}
+						{/if}
 					</section>
 				</div>
 			{:else}
@@ -882,7 +934,11 @@
 
 <!-- Mobile sidebar -->
 <Sheet.Root bind:open={sidebarOpen}>
-	<Sheet.Content side="left" class="w-72 p-4 pt-10">
+	<Sheet.Content
+		side="left"
+		showCloseButton={false}
+		class="flex w-72 flex-col overflow-y-auto py-4 pr-4 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1rem))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]"
+	>
 		{@render sidebar()}
 	</Sheet.Content>
 </Sheet.Root>
