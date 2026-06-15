@@ -72,6 +72,10 @@ services:
       PENDI_SUGGEST_MODEL: ${PENDI_SUGGEST_MODEL}
       # Reader background poll.
       FEED_POLL_CRON: ${FEED_POLL_CRON}
+      # Media data providers (optional): TMDB (movies/TV), IGDB via Twitch (games).
+      TMDB_API_KEY: ${TMDB_API_KEY}
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET}
     depends_on:
       - surrealdb
       - valkey
