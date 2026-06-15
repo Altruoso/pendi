@@ -55,7 +55,15 @@ class AuthStore {
 
 	async login(input: LoginInput): Promise<void> {
 		const { data, error } = await getAuthClient().signIn.email(input);
-		if (error || !data) throw new Error(error?.message ?? 'Invalid email or password');
+		if (error || !data) {
+			// Preserve the HTTP status so callers can tell rejected credentials
+			// (401/403) from a server/connection problem (404, 5xx, network).
+			const e = new Error(error?.message ?? 'Invalid email or password') as Error & {
+				status?: number;
+			};
+			e.status = error?.status;
+			throw e;
+		}
 		this.adopt(data.user);
 	}
 

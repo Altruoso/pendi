@@ -22,8 +22,15 @@
 			try {
 				await auth.login(f.data);
 				await goto(resolve('/'));
-			} catch {
-				error = 'That email and password don’t match.';
+			} catch (e) {
+				// 401/403 = the credentials were rejected; anything else (404, 5xx,
+				// or a thrown fetch error with no status) means we couldn't reach the
+				// API — don't blame the user's password for a server problem.
+				const status = (e as { status?: number }).status;
+				error =
+					status === 401 || status === 403
+						? 'That email and password don’t match.'
+						: 'Couldn’t reach the server. Check your connection and try again.';
 			}
 		}
 	});
