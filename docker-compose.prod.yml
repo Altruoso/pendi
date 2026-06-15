@@ -1,0 +1,101 @@
+# Pendi — production stack for Dokploy (or any Docker host).
+#
+# Brings up the data layer + API. The three FRONTENDS (app, landing, showcase)
+# are static SvelteKit builds deployed as separate Dokploy "Static" apps — see
+# docs/DEPLOY.md — so they are NOT containers here.
+#
+# Routing (Traefik): the API shares the app's domain at app.pendi.io/api/*.
+# Set that domain on the `api` service in Dokploy with Path Prefix `/api` and a
+# HIGHER priority than the static app's `/` router (so /api wins). The whole API
+# is served under /api (main.ts: setGlobalPrefix('api')), so no path stripping
+# is needed. Config comes from the environment (see .env.prod.example).
+name: pendi
+
+services:
+  surrealdb:
+    image: surrealdb/surrealdb:v3.1.3
+    # RocksDB on a persistent volume. The experimental `files` cap + bucket
+    # allowlist enable DEFINE BUCKET (profile-avatar object storage); without
+    # them, avatars break. Mirrors the dev flags.
+    command: >
+      start --log info
+      --username ${SURREALDB_USER}
+      --password ${SURREALDB_PASS}
+      rocksdb://data
+    environment:
+      SURREAL_CAPS_ALLOW_EXPERIMENTAL: files
+      SURREAL_BUCKET_FOLDER_ALLOWLIST: /data/buckets
+    volumes:
+      - surreal-data:/data
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    # Light snapshotting so cached sessions / AI results survive a restart.
+    command: valkey-server --save 60 1
+    volumes:
+      - valkey-data:/data
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/prod/Dockerfile.api
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # Data layer (in-network hostnames).
+      SURREALDB_URL: ws://surrealdb:8000/rpc
+      SURREALDB_NAMESPACE: ${SURREALDB_NAMESPACE}
+      SURREALDB_DATABASE: ${SURREALDB_DATABASE}
+      SURREALDB_USER: ${SURREALDB_USER}
+      SURREALDB_PASS: ${SURREALDB_PASS}
+      VALKEY_URL: redis://valkey:6379
+      # Auth — BETTER_AUTH_URL is the ORIGIN (auth basePath /api/auth is added).
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL}
+      # Web origin (email links) + CORS allowlist (web is same-origin; the
+      # native app calls cross-origin, hence the tauri origins).
+      PUBLIC_URL: ${PUBLIC_URL}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      # Mail — Resend in prod (you supply RESEND_API_KEY + MAIL_FROM).
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT}
+      MAIL_FROM: ${MAIL_FROM}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      # AI (optional — without it the deterministic planner/presets still work).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      PENDI_CHAT_MODEL: ${PENDI_CHAT_MODEL}
+      PENDI_SUGGEST_MODEL: ${PENDI_SUGGEST_MODEL}
+      # Reader background poll.
+      FEED_POLL_CRON: ${FEED_POLL_CRON}
+    depends_on:
+      - surrealdb
+      - valkey
+    restart: unless-stopped
+    # Up = the server is accepting connections (any HTTP response, incl. 404).
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/_health').then(()=>process.exit(0)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    # Dokploy: set the domain on this service (app.pendi.io, Path Prefix /api,
+    # priority above the static app). For a manual/standalone Traefik instead,
+    # uncomment and adjust the cert resolver name to your Traefik config:
+    # labels:
+    #   - traefik.enable=true
+    #   - "traefik.http.routers.pendi-api.rule=Host(`app.pendi.io`) && PathPrefix(`/api`)"
+    #   - traefik.http.routers.pendi-api.priority=100
+    #   - traefik.http.routers.pendi-api.entrypoints=websecure
+    #   - traefik.http.routers.pendi-api.tls.certresolver=letsencrypt
+    #   - traefik.http.services.pendi-api.loadbalancer.server.port=3000
+
+volumes:
+  surreal-data:
+  valkey-data:

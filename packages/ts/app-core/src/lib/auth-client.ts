@@ -19,8 +19,10 @@ export type PendiAuthClient = ReturnType<typeof createAuthClient>;
 let cached: { url: string; client: PendiAuthClient } | null = null;
 
 function build(apiUrl: string): PendiAuthClient {
+	// `apiUrl` is the API base including the `/api` prefix (e.g.
+	// https://app.pendi.io/api), so Better Auth lives at `${apiUrl}/auth`.
 	return createAuthClient({
-		baseURL: `${apiUrl}/api/auth`,
+		baseURL: `${apiUrl}/auth`,
 		fetchOptions: {
 			customFetchImpl: (...args: Parameters<typeof fetch>) => runtime.fetchImpl()(...args),
 			auth: {

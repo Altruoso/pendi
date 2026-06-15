@@ -18,6 +18,12 @@ async function bootstrap() {
   const origins = process.env.CORS_ORIGIN?.split(',').map((o) => o.trim());
   app.enableCors({ origin: origins ?? true, credentials: true });
 
+  // Serve the whole API under /api so it can share a domain with the web app
+  // (app.pendi.io/* → app, app.pendi.io/api/* → API). Better Auth is already
+  // mounted at /api/auth below, so every route lives under one prefix. Clients
+  // point their base URL at `<origin>/api`.
+  app.setGlobalPrefix('api');
+
   // Mount Better Auth on the raw Express instance as a ROUTE (`app.all`), not
   // mounted middleware (`app.use`). With `use`, Express folds the matched path
   // into `req.baseUrl` and better-call drops the query string (breaking e.g.

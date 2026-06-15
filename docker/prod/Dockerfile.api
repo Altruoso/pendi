@@ -1,0 +1,42 @@
+# Production image for the Pendi API (NestJS).
+#
+# Multi-stage: a build stage installs the full workspace and compiles the API
+# (and its @pendi/* workspace deps, in order, via turbo), then a slim runtime
+# stage runs `node dist/main`. Build from the REPO ROOT:
+#   docker build -f docker/prod/Dockerfile.api -t pendi-api .
+# (the docker-compose.prod.yml below sets context: . for you.)
+#
+# Debian slim (not alpine) so native binaries (rolldown, esbuild,
+# @tailwindcss/oxide) resolve cleanly, same as the dev image.
+
+# ── base ────────────────────────────────────────────────────────────────────
+FROM node:22-slim AS base
+WORKDIR /app
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+RUN corepack enable && corepack prepare pnpm@10.29.3 --activate
+
+# ── build ───────────────────────────────────────────────────────────────────
+FROM base AS build
+# Warm the store from the lockfile alone (cached until deps change).
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+# Full workspace (node_modules/dist/build excluded via .dockerignore), linked
+# offline from the warm store.
+COPY . .
+RUN pnpm install --frozen-lockfile --offline
+# Build @pendi/api and its workspace dependencies — turbo resolves the order
+# via each package's `dependsOn: ["^build"]`.
+RUN pnpm exec turbo build --filter=@pendi/api
+
+# ── runtime ─────────────────────────────────────────────────────────────────
+FROM base AS runtime
+ENV NODE_ENV=production
+# Bring the built workspace across: the API's dist, the shared @pendi/* dists,
+# and the linked node_modules that wire them together.
+COPY --from=build /app /app
+WORKDIR /app/apps/pendi/api
+EXPOSE 3000
+# The API reads all config from the environment (see docker-compose.prod.yml /
+# .env.prod.example); no .env file is baked into the image.
+CMD ["node", "dist/main"]
