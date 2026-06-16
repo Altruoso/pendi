@@ -15,6 +15,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
@@ -578,6 +579,7 @@
 				{recBedtime}
 				{recWake}
 				{recWakeHint}
+				hour12={prefs.current.clock === '12h'}
 				now
 				onEdit={openDetails}
 				onMove={commitMove}

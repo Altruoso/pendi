@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { ResetPasswordForm } from '@pendi/types';
+	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { page } from '$app/state';
@@ -17,12 +18,20 @@
 
 	let error = $state('');
 
-	const form = superForm(defaults(zod4(ResetPasswordForm)), {
+	// Form-only schema: confirm-password validated against the new password.
+	const ResetForm = ResetPasswordForm.extend({
+		confirmPassword: z.string()
+	}).refine((d) => d.password === d.confirmPassword, {
+		message: "Passwords don't match",
+		path: ['confirmPassword']
+	});
+
+	const form = superForm(defaults(zod4(ResetForm)), {
 		SPA: true,
 		// Keep what the user typed — never snap back to the seed, even on a
 		// failed save (superforms SPA resets to defaults otherwise).
 		resetForm: false,
-		validators: zod4Client(ResetPasswordForm),
+		validators: zod4Client(ResetForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			error = '';
@@ -57,7 +66,27 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>New password</Form.Label>
-						<Input {...props} type="password" bind:value={$formData.password} />
+						<Input
+							{...props}
+							type="password"
+							autocomplete="new-password"
+							bind:value={$formData.password}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="confirmPassword">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Confirm new password</Form.Label>
+						<Input
+							{...props}
+							type="password"
+							autocomplete="new-password"
+							bind:value={$formData.confirmPassword}
+						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />

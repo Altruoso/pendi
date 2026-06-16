@@ -8,6 +8,7 @@
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { Bell, CalendarClock, Link2, Plus, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { formatClock } from '$lib/time-format.js';
 
 	// To-dos in two honest piles: commitments & errands vs promises to
 	// yourself (linked to a hobby). "Find a slot" hands the todo to chat —
@@ -127,7 +128,7 @@
 		return (
 			d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' }) +
 			' ' +
-			d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false })
+			formatClock(d)
 		);
 	};
 </script>

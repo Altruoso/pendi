@@ -14,6 +14,7 @@
 	import { Bell, Plus, X } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import { api } from '$lib/api.js';
+	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
 	// `pill` (web / bottom nav) renders the bell + popover inline. `headless`
@@ -112,7 +113,7 @@
 		const d = new Date(iso);
 		const today = new Date().toISOString().slice(0, 10);
 		const day = iso.slice(0, 10);
-		const time = d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' });
+		const time = formatClock(d);
 		if (day === today) return time;
 		return d.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 	};

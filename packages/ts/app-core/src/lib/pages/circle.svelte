@@ -546,7 +546,10 @@
 				>A shared group — everyone in it can see each other and plan together.</Dialog.Description
 			>
 		</Dialog.Header>
-		<CreateCircleForm onCreated={onCircleCreated} />
+		<!-- Mounted only while open so the form is always fresh on reopen. -->
+		{#if showCreate}
+			<CreateCircleForm onCreated={onCircleCreated} />
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>
 
