@@ -39,7 +39,14 @@ const friendAvatarCache = new Map<string, Promise<string | null>>();
  */
 export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 	if (!userId) {
-		const res = await doFetch(`${apiUrl()}/profile/avatar`, { headers: authHeaders() });
+		// `no-store`: the owner's avatar changes in place (same URL), so a cached
+		// GET would keep showing the old image after an upload until a hard
+		// refresh. Skipping the HTTP cache makes re-fetches (nav menu, profile
+		// form remount) reflect a new upload immediately.
+		const res = await doFetch(`${apiUrl()}/profile/avatar`, {
+			headers: authHeaders(),
+			cache: 'no-store'
+		});
 		if (res.status === 404) return null;
 		if (!res.ok) throw new Error('Could not load avatar');
 		return URL.createObjectURL(await res.blob());
@@ -49,7 +56,8 @@ export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 	const pending = (async () => {
 		try {
 			const res = await doFetch(`${apiUrl()}/circles/users/${encodeURIComponent(userId)}/avatar`, {
-				headers: authHeaders()
+				headers: authHeaders(),
+				cache: 'no-store'
 			});
 			// 404 (none) / 403 (not allowed) cache as null — a real, stable answer.
 			if (!res.ok) return null;
@@ -78,7 +86,10 @@ export function clearFriendAvatarCache(): void {
  * base64 / data URLs — an object URL won't do.
  */
 export async function fetchAvatarDataUrl(): Promise<string | null> {
-	const res = await doFetch(`${apiUrl()}/profile/avatar`, { headers: authHeaders() });
+	const res = await doFetch(`${apiUrl()}/profile/avatar`, {
+		headers: authHeaders(),
+		cache: 'no-store'
+	});
 	if (res.status === 404) return null;
 	if (!res.ok) throw new Error('Could not load avatar');
 	const blob = await res.blob();

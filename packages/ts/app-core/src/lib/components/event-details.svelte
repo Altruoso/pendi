@@ -9,6 +9,7 @@
 	import ContextSheet from './context-sheet.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
+	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
 	let {
@@ -28,7 +29,7 @@
 		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail' | null) => void;
 	} = $props();
 
-	const hm = (iso: string) => iso.slice(11, 16);
+	const hm = (iso: string) => formatClock(iso.slice(11, 16));
 	// Detected workouts are device facts — viewable, never editable.
 	const isFact = $derived(block?.uid.startsWith('workout-') ?? false);
 

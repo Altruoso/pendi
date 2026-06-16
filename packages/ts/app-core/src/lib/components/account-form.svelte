@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { SignupRequest } from '@pendi/types';
+	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
@@ -15,17 +16,26 @@
 
 	let error = $state('');
 
-	const form = superForm(defaults(zod4(SignupRequest)), {
+	// Form-only schema: a confirm-password field validated against `password`.
+	// The extra field never leaves this component — we submit a SignupRequest.
+	const SignupForm = SignupRequest.extend({
+		confirmPassword: z.string()
+	}).refine((d) => d.password === d.confirmPassword, {
+		message: "Passwords don't match",
+		path: ['confirmPassword']
+	});
+
+	const form = superForm(defaults(zod4(SignupForm)), {
 		SPA: true,
 		// Keep what the user typed — never snap back to the seed, even on a
 		// failed save (superforms SPA resets to defaults otherwise).
 		resetForm: false,
-		validators: zod4Client(SignupRequest),
+		validators: zod4Client(SignupForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			error = '';
 			try {
-				await onsubmit(f.data);
+				await onsubmit({ name: f.data.name, email: f.data.email, password: f.data.password });
 			} catch (e) {
 				error = e instanceof Error ? e.message : 'Something went wrong';
 			}
@@ -62,8 +72,25 @@
 				<Input
 					{...props}
 					type="password"
+					autocomplete="new-password"
 					bind:value={$formData.password}
 					placeholder="At least 8 characters"
+				/>
+			{/snippet}
+		</Form.Control>
+		<Form.FieldErrors />
+	</Form.Field>
+
+	<Form.Field {form} name="confirmPassword">
+		<Form.Control>
+			{#snippet children({ props })}
+				<Form.Label>Confirm password</Form.Label>
+				<Input
+					{...props}
+					type="password"
+					autocomplete="new-password"
+					bind:value={$formData.confirmPassword}
+					placeholder="Re-enter your password"
 				/>
 			{/snippet}
 		</Form.Control>

@@ -8,6 +8,7 @@ export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast' | 'system';
 export type Accent = 'clementine' | 'sage' | 'terracotta' | 'sky' | 'lavender' | 'honey' | 'slate';
 // `apple` = the system font (SF Pro on macOS/iOS), for a native Apple feel.
 export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple';
+export type Clock = '12h' | '24h';
 
 export interface Prefs {
 	theme: Theme;
@@ -16,6 +17,8 @@ export interface Prefs {
 	appFont: AppFont;
 	/** Bionic reading: bold the leading fixation of each word. */
 	bionic: boolean;
+	/** Wall-clock display format for times across the app. */
+	clock: Clock;
 }
 
 const KEY = 'pendi_prefs';
@@ -44,6 +47,21 @@ export const APP_FONT_LABELS: Record<AppFont, string> = {
 	opendyslexic: 'OpenDyslexic',
 	apple: 'Apple (SF Pro)'
 };
+export const CLOCK_LABELS: Record<Clock, string> = {
+	'12h': '12-hour',
+	'24h': '24-hour'
+};
+
+/** The locale's native convention, used as the first-run default. */
+function localeClock(): Clock {
+	try {
+		return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12
+			? '12h'
+			: '24h';
+	} catch {
+		return '24h';
+	}
+}
 
 function systemPrefersDark(): boolean {
 	return typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
@@ -54,7 +72,8 @@ function defaults(): Prefs {
 		theme: systemPrefersDark() ? 'dusk' : 'dawn',
 		accent: 'clementine',
 		appFont: 'default',
-		bionic: false
+		bionic: false,
+		clock: localeClock()
 	};
 }
 

@@ -312,6 +312,9 @@
 				When members are in, it lands on their calendars as connection time.
 			</Dialog.Description>
 		</Dialog.Header>
-		<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
+		<!-- Mounted only while open so the form is always fresh on reopen. -->
+		{#if showPlan}
+			<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>

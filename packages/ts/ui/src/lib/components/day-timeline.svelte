@@ -47,7 +47,8 @@
 		onMove,
 		onResize,
 		onAdd,
-		onRemove
+		onRemove,
+		hour12 = false
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -85,6 +86,8 @@
 		onAdd?: (startMin: number) => void;
 		/** Quick per-block remove (the × on each block) — removes from this day. */
 		onRemove?: (block: PlanBlock) => void;
+		/** Render clock times on a 12-hour clock (AM/PM) instead of 24-hour. */
+		hour12?: boolean;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -162,8 +165,21 @@
 		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
 		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 	};
-	const hhmm = (min: number): string =>
-		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+	/** Format hours+minutes on the active clock (24h "HH:MM" or 12h "h:mm AM/PM"). */
+	const clock = (h: number, m: number): string => {
+		const mm = String(((m % 60) + 60) % 60).padStart(2, '0');
+		const hr = ((h % 24) + 24) % 24;
+		if (!hour12) return `${String(hr).padStart(2, '0')}:${mm}`;
+		const period = hr < 12 ? 'AM' : 'PM';
+		const h12 = hr % 12 === 0 ? 12 : hr % 12;
+		return `${h12}:${mm} ${period}`;
+	};
+	const hhmm = (min: number): string => clock(Math.floor(min / 60), min % 60);
+	/** Format an "HH:MM" string (e.g. weather stretches) on the same clock. */
+	const fmtHM = (s: string): string => {
+		const [h, m] = s.split(':').map(Number);
+		return Number.isFinite(h) && Number.isFinite(m) ? clock(h, m) : s;
+	};
 
 	const tz = getLocalTimeZone();
 	const isToday = $derived(today(tz).toString() === date);
@@ -556,7 +572,7 @@
 				<span class="text-muted-foreground flex items-center gap-1 text-[10px]">
 					<EarlyIcon class="size-3" />
 					{earlyWx.label}
-					{earlyWx.startLocal}–{earlyWx.endLocal}
+					{fmtHM(earlyWx.startLocal)}–{fmtHM(earlyWx.endLocal)}
 				</span>
 			{/if}
 		</div>
@@ -602,7 +618,7 @@
 					)}px; background: oklch(0.62 0.08 {WX_HUE[
 						w.kind
 					]} / 0.07); border-left: 2px solid oklch(0.62 0.1 {WX_HUE[w.kind]} / 0.4)"
-					title="{w.label} {w.startLocal}–{w.endLocal}"
+					title="{w.label} {fmtHM(w.startLocal)}–{fmtHM(w.endLocal)}"
 				></div>
 			{/each}
 
@@ -869,7 +885,7 @@
 				<span class="text-muted-foreground flex items-center gap-1 text-[10px]">
 					<LateIcon class="size-3" />
 					{lateWx.label}
-					{lateWx.startLocal}–{lateWx.endLocal}
+					{fmtHM(lateWx.startLocal)}–{fmtHM(lateWx.endLocal)}
 				</span>
 			{/if}
 		</div>

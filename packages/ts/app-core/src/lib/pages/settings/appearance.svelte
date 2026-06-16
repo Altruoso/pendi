@@ -8,8 +8,10 @@
 		THEME_LABELS,
 		ACCENT_LABELS,
 		APP_FONT_LABELS,
+		CLOCK_LABELS,
 		type Accent,
 		type AppFont,
+		type Clock,
 		type Theme
 	} from '$lib/prefs.svelte.js';
 	import { bionicText } from '$lib/bionic.js';
@@ -59,6 +61,11 @@
 	];
 
 	const PREVIEW = 'A calm morning, a good plan, and a day worth living.';
+
+	const clocks: { id: Clock; eg: string }[] = [
+		{ id: '24h', eg: '14:30' },
+		{ id: '12h', eg: '2:30 PM' }
+	];
 </script>
 
 <header class="mb-8 space-y-1">
@@ -185,5 +192,35 @@
 				{PREVIEW}
 			{/if}
 		</p>
+	</section>
+
+	<!-- Clock format -->
+	<section class="space-y-3">
+		<Label class="text-sm font-medium">Clock</Label>
+		<div class="grid grid-cols-2 gap-2 sm:max-w-xs">
+			{#each clocks as c (c.id)}
+				<button
+					type="button"
+					onclick={() => prefs.set('clock', c.id)}
+					aria-pressed={prefs.current.clock === c.id}
+					class={cn(
+						'rounded-lg border px-3 py-2.5 text-center transition',
+						prefs.current.clock === c.id
+							? 'border-primary bg-primary/5'
+							: 'border-border hover:bg-muted'
+					)}
+				>
+					<span
+						class={cn(
+							'block text-sm',
+							prefs.current.clock === c.id ? 'font-medium text-foreground' : 'text-muted-foreground'
+						)}
+					>
+						{CLOCK_LABELS[c.id]}
+					</span>
+					<span class="block text-xs tabular-nums text-muted-foreground">{c.eg}</span>
+				</button>
+			{/each}
+		</div>
 	</section>
 </div>

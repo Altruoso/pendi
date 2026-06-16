@@ -117,7 +117,13 @@ export function createAuth(deps: AuthDeps) {
           html: emailHtml(
             'Welcome to Pendi',
             `Hi ${user.name || 'there'}, confirm your email to finish setting up your account.`,
-            { url: redirectTo(url, `${deps.webURL}/`), label: 'Verify email' },
+            // Land on the sign-in page: the web client authenticates with a
+            // bearer token (not the cookie this redirect would set), so after
+            // verifying the user signs in there to get their token.
+            {
+              url: redirectTo(url, `${deps.webURL}/login`),
+              label: 'Verify email',
+            },
           ),
         });
       },
