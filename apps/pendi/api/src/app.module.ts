@@ -17,6 +17,7 @@ import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
 import { SocialModule } from './social/social.module';
+import { CirclesModule } from './circles/circles.module';
 import { ChatModule } from './chat/chat.module';
 import { HealthModule } from './health/health.module';
 
@@ -42,6 +43,7 @@ import { HealthModule } from './health/health.module';
     TodosModule,
     PursuitsModule,
     SocialModule,
+    CirclesModule,
     ChatModule,
     HealthModule,
   ],

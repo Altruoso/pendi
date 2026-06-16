@@ -20,6 +20,17 @@ import {
   FriendEdge,
   Meetup,
   MutualFreeWindow,
+  Circle,
+  IncomingInvite,
+  InviteResults,
+  Hangout,
+  AvailabilityWindow,
+  AvailabilityGrant,
+  FreeGap,
+  type AvailabilityWindowInput,
+  type AddAvailabilityGrantRequest,
+  type CreateCircleRequest,
+  type CreateHangoutRequest,
   FeedRecommendation,
   FocusSession,
   GeneratedDayPlan,
@@ -768,6 +779,190 @@ export class PendiClient {
         `/social/meetups/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`,
         {},
       ),
+    );
+  }
+
+  // ── Circles, invites, open hours & hangouts ──────────────────────────────
+
+  async getCircles(): Promise<Circle[]> {
+    return z.array(Circle).parse(await this.json(`/circles`));
+  }
+
+  async getCircle(id: string): Promise<Circle> {
+    return Circle.parse(await this.json(`/circles/${encodeURIComponent(id)}`));
+  }
+
+  async createCircle(input: CreateCircleRequest): Promise<Circle> {
+    return Circle.parse(await this.post(`/circles`, input));
+  }
+
+  async deleteCircle(id: string): Promise<void> {
+    const res = await this.request(`/circles/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for delete circle`);
+  }
+
+  async leaveCircle(id: string): Promise<void> {
+    await this.post(`/circles/${encodeURIComponent(id)}/leave`, {});
+  }
+
+  /** Invite many emails to a circle (existing users AND non-users). */
+  async inviteToCircle(id: string, emails: string[]): Promise<InviteResults> {
+    return InviteResults.parse(
+      await this.post(`/circles/${encodeURIComponent(id)}/invites`, { emails }),
+    );
+  }
+
+  async removeCircleMember(circleId: string, userId: string): Promise<void> {
+    const res = await this.request(
+      `/circles/${encodeURIComponent(circleId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for remove member`);
+  }
+
+  /** Share/unshare my open-hours availability with this circle. */
+  async setCircleSharing(id: string, share: boolean): Promise<void> {
+    await this.json(`/circles/${encodeURIComponent(id)}/sharing`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ share }),
+    });
+  }
+
+  /** Windows where every sharing circle member is free together. */
+  async getCircleAvailability(
+    id: string,
+    days = 7,
+  ): Promise<MutualFreeWindow[]> {
+    return z
+      .array(MutualFreeWindow)
+      .parse(
+        await this.json(
+          `/circles/${encodeURIComponent(id)}/availability?days=${days}`,
+        ),
+      );
+  }
+
+  /** Invite people as plain friends by email (no circle). */
+  async inviteFriends(emails: string[]): Promise<InviteResults> {
+    return InviteResults.parse(await this.post(`/invites`, { emails }));
+  }
+
+  /** Invites waiting on me — accept or decline whenever. */
+  async getInvites(): Promise<IncomingInvite[]> {
+    return z.array(IncomingInvite).parse(await this.json(`/invites`));
+  }
+
+  async respondInvite(id: string, accept: boolean): Promise<void> {
+    await this.post(
+      `/invites/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`,
+      {},
+    );
+  }
+
+  /** Accept an invite via the emailed link's token (after login/signup). */
+  async acceptInviteToken(token: string): Promise<void> {
+    await this.post(`/invites/token/${encodeURIComponent(token)}/accept`, {});
+  }
+
+  async getHangouts(circleId: string): Promise<Hangout[]> {
+    return z
+      .array(Hangout)
+      .parse(
+        await this.json(`/circles/${encodeURIComponent(circleId)}/hangouts`),
+      );
+  }
+
+  async createHangout(
+    circleId: string,
+    input: CreateHangoutRequest,
+  ): Promise<Hangout> {
+    return Hangout.parse(
+      await this.post(
+        `/circles/${encodeURIComponent(circleId)}/hangouts`,
+        input,
+      ),
+    );
+  }
+
+  /** RSVP "going" lands the hangout on my calendar as connection time. */
+  async respondHangout(
+    id: string,
+    status: "going" | "declined",
+  ): Promise<Hangout> {
+    return Hangout.parse(
+      await this.post(`/hangouts/${encodeURIComponent(id)}/rsvp`, { status }),
+    );
+  }
+
+  async deleteHangout(id: string): Promise<void> {
+    const res = await this.request(`/hangouts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for delete hangout`);
+  }
+
+  async getAvailabilityWindows(): Promise<AvailabilityWindow[]> {
+    return z
+      .array(AvailabilityWindow)
+      .parse(await this.json(`/availability-windows`));
+  }
+
+  /** Replace my open-hours windows (weekly + one-time, optionally committed). */
+  async setAvailabilityWindows(
+    windows: AvailabilityWindowInput[],
+  ): Promise<AvailabilityWindow[]> {
+    return z.array(AvailabilityWindow).parse(
+      await this.json(`/availability-windows`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ windows }),
+      }),
+    );
+  }
+
+  /** Append a single window (Days-tab "offer free time"). */
+  async addAvailabilityWindow(
+    window: AvailabilityWindowInput,
+  ): Promise<AvailabilityWindow[]> {
+    return z
+      .array(AvailabilityWindow)
+      .parse(await this.post(`/availability-windows`, window));
+  }
+
+  /** My own free gaps for a date — seeds the offer-slot list. */
+  async getFreeGaps(date: string): Promise<FreeGap[]> {
+    return z
+      .array(FreeGap)
+      .parse(
+        await this.json(
+          `/availability-windows/free-gaps?date=${encodeURIComponent(date)}`,
+        ),
+      );
+  }
+
+  /** Who can see my free/busy (everyone / circle / person grants). */
+  async getAvailabilityGrants(): Promise<AvailabilityGrant[]> {
+    return z
+      .array(AvailabilityGrant)
+      .parse(await this.json(`/availability-grants`));
+  }
+
+  async addAvailabilityGrant(
+    req: AddAvailabilityGrantRequest,
+  ): Promise<AvailabilityGrant[]> {
+    return z
+      .array(AvailabilityGrant)
+      .parse(await this.post(`/availability-grants`, req));
+  }
+
+  async removeAvailabilityGrant(id: string): Promise<AvailabilityGrant[]> {
+    return z.array(AvailabilityGrant).parse(
+      await this.json(`/availability-grants/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
     );
   }
 

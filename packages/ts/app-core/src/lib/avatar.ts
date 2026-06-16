@@ -26,12 +26,50 @@ export async function uploadAvatar(file: File): Promise<void> {
 	}
 }
 
-/** Fetch the current avatar as an object URL, or null when none is set. */
-export async function fetchAvatarUrl(): Promise<string | null> {
-	const res = await doFetch(`${apiUrl()}/profile/avatar`, { headers: authHeaders() });
-	if (res.status === 404) return null;
-	if (!res.ok) throw new Error('Could not load avatar');
-	return URL.createObjectURL(await res.blob());
+/** Per-user object-URL cache for friend/circle-mate avatars (one fetch each). */
+const friendAvatarCache = new Map<string, Promise<string | null>>();
+
+/**
+ * Fetch an avatar as an object URL, or null when none is set.
+ *  - no `userId` → the signed-in user's own avatar (`/profile/avatar`).
+ *  - `userId` → a friend/circle-mate's avatar (`/circles/users/:id/avatar`),
+ *    cached; the server 404s/403s when there's no avatar or no shared context.
+ * An `<img src>` can't carry the bearer token, so we fetch the bytes and hand
+ * the UI a local object URL.
+ */
+export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
+	if (!userId) {
+		const res = await doFetch(`${apiUrl()}/profile/avatar`, { headers: authHeaders() });
+		if (res.status === 404) return null;
+		if (!res.ok) throw new Error('Could not load avatar');
+		return URL.createObjectURL(await res.blob());
+	}
+	const cached = friendAvatarCache.get(userId);
+	if (cached) return cached;
+	const pending = (async () => {
+		try {
+			const res = await doFetch(`${apiUrl()}/circles/users/${encodeURIComponent(userId)}/avatar`, {
+				headers: authHeaders()
+			});
+			// 404 (none) / 403 (not allowed) cache as null — a real, stable answer.
+			if (!res.ok) return null;
+			return URL.createObjectURL(await res.blob());
+		} catch {
+			// Transient network error — drop the entry so the next render can retry.
+			friendAvatarCache.delete(userId);
+			return null;
+		}
+	})();
+	friendAvatarCache.set(userId, pending);
+	return pending;
+}
+
+/** Drop cached friend avatar object URLs (call on logout / hard refresh). */
+export function clearFriendAvatarCache(): void {
+	for (const pending of friendAvatarCache.values()) {
+		pending.then((url) => url && URL.revokeObjectURL(url)).catch(() => {});
+	}
+	friendAvatarCache.clear();
 }
 
 /**

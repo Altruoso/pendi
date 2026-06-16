@@ -21,6 +21,12 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS exam_plan SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS friendship SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS meetup SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS circle SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS circle_member SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS invite SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS availability_window SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS availability_grant SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS hangout SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS chat_message SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS feed SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS feed_item SCHEMALESS;
@@ -43,6 +49,14 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS friendship_addressee ON friendship FIELDS addressee;
     DEFINE INDEX IF NOT EXISTS meetup_proposer ON meetup FIELDS proposer;
     DEFINE INDEX IF NOT EXISTS meetup_invitee ON meetup FIELDS invitee;
+    DEFINE INDEX IF NOT EXISTS circle_owner ON circle FIELDS owner;
+    DEFINE INDEX IF NOT EXISTS circle_member_user ON circle_member FIELDS user;
+    DEFINE INDEX IF NOT EXISTS circle_member_circle ON circle_member FIELDS circle;
+    DEFINE INDEX IF NOT EXISTS invite_email ON invite FIELDS email;
+    DEFINE INDEX IF NOT EXISTS invite_invited ON invite FIELDS invitedUserId;
+    DEFINE INDEX IF NOT EXISTS invite_token ON invite FIELDS token;
+    DEFINE INDEX IF NOT EXISTS invite_circle ON invite FIELDS circle;
+    DEFINE INDEX IF NOT EXISTS hangout_circle ON hangout FIELDS circle;
     DEFINE INDEX IF NOT EXISTS chat_user ON chat_message FIELDS user;
     DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
     DEFINE INDEX IF NOT EXISTS feed_item_feed ON feed_item FIELDS feedId;

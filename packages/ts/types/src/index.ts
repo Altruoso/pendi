@@ -1440,6 +1440,8 @@ export const PublicUser = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string(),
+  /** Whether this user has an avatar image to fetch (gates Avatar.Image). */
+  hasAvatar: z.boolean().optional(),
 });
 export type PublicUser = z.infer<typeof PublicUser>;
 
@@ -1484,6 +1486,231 @@ export const ProposeMeetupRequest = z.object({
   title: z.string().min(1).max(120),
 });
 export type ProposeMeetupRequest = z.infer<typeof ProposeMeetupRequest>;
+
+// ── Circles: groups, invites, open-hours sharing, hangouts ───────────────────
+
+/**
+ * A window when I'm open to hang out. `kind:"weekly"` repeats on `days` and is
+ * my standing open hours; `kind:"once"` is a one-off offer on `date` (additive
+ * on top of the weekly baseline). Set `circleId` to COMMIT (reserve) the window
+ * to one circle — open to that circle, and blocked for every other circle and
+ * 1:1 friend. Mutual-free matching intersects these with my real calendar gaps.
+ * No overnight windows (end must be after start).
+ */
+const availabilityWindowShape = {
+  kind: z.enum(["weekly", "once"]).default("weekly"),
+  /** Weekdays this repeats on (weekly only). */
+  days: z.array(Weekday).default([]),
+  /** The single calendar date (once only). */
+  date: z.iso.date().optional(),
+  start: ClockTime,
+  end: ClockTime,
+  /** Reserve this window to one circle; unset = open to all circles. */
+  circleId: z.string().optional(),
+  label: z.string().max(40).optional(),
+};
+export const AvailabilityWindowInput = z
+  .object(availabilityWindowShape)
+  .refine((w) => w.end > w.start, {
+    message: "End must be after start",
+    path: ["end"],
+  })
+  .refine((w) => (w.kind === "once" ? !!w.date : w.days.length >= 1), {
+    message: "Pick at least one day, or a date for a one-time window",
+    path: ["days"],
+  });
+export type AvailabilityWindowInput = z.infer<typeof AvailabilityWindowInput>;
+
+export const AvailabilityWindow = z.object({
+  id: z.string(),
+  ...availabilityWindowShape,
+});
+export type AvailabilityWindow = z.infer<typeof AvailabilityWindow>;
+
+/** Replace-all the caller's open-hours windows (superform-friendly). */
+export const SetAvailabilityWindowsRequest = z.object({
+  windows: z.array(AvailabilityWindowInput).max(40),
+});
+export type SetAvailabilityWindowsRequest = z.infer<
+  typeof SetAvailabilityWindowsRequest
+>;
+
+/** Append a single window — the Days-tab "offer free time" flow. */
+export const AddAvailabilityWindowRequest = AvailabilityWindowInput;
+export type AddAvailabilityWindowRequest = z.infer<
+  typeof AddAvailabilityWindowRequest
+>;
+
+/** A free gap in my own day — seeds one-time availability slots. */
+export const FreeGap = z.object({ start: ClockTime, end: ClockTime });
+export type FreeGap = z.infer<typeof FreeGap>;
+
+/**
+ * Availability visibility is grant-based: my free/busy is visible to someone
+ * only if I've granted it — to EVERYONE I'm connected to, to a specific CIRCLE
+ * (its members), or to a specific PERSON. Each grant is forever or expires.
+ */
+export const AvailabilityScope = z.enum(["everyone", "circle", "person"]);
+export type AvailabilityScope = z.infer<typeof AvailabilityScope>;
+
+export const AvailabilityGrant = z.object({
+  id: z.string(),
+  scope: AvailabilityScope,
+  /** Present for scope "circle". */
+  circle: z
+    .object({ id: z.string(), name: z.string(), emoji: z.string().optional() })
+    .optional(),
+  /** Present for scope "person". */
+  person: PublicUser.optional(),
+  /** When access ends; unset = forever. */
+  expiresAt: z.iso.datetime().optional(),
+  createdAt: z.iso.datetime(),
+});
+export type AvailabilityGrant = z.infer<typeof AvailabilityGrant>;
+
+export const AddAvailabilityGrantRequest = z.object({
+  scope: AvailabilityScope,
+  /** The circle id (scope "circle") or user id (scope "person"). */
+  targetId: z.string().optional(),
+  /** ISO datetime; unset = forever. */
+  expiresAt: z.iso.datetime().optional(),
+});
+export type AddAvailabilityGrantRequest = z.infer<
+  typeof AddAvailabilityGrantRequest
+>;
+
+export const CircleRole = z.enum(["owner", "member"]);
+export type CircleRole = z.infer<typeof CircleRole>;
+
+export const CircleMember = z.object({
+  user: PublicUser,
+  role: CircleRole,
+});
+export type CircleMember = z.infer<typeof CircleMember>;
+
+/** An emailed invite that hasn't been accepted yet (shown greyed in a circle). */
+export const PendingInvite = z.object({
+  id: z.string(),
+  email: z.string(),
+  createdAt: z.iso.datetime(),
+});
+export type PendingInvite = z.infer<typeof PendingInvite>;
+
+/** A circle (shared group) from MY perspective. Members can see each other. */
+export const Circle = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  emoji: z.string().optional(),
+  color: z.string().optional(),
+  /** My role in this circle. */
+  role: CircleRole,
+  /** Whether I share my open-hours availability with this circle. */
+  shareAvailability: z.boolean(),
+  members: z.array(CircleMember),
+  pendingInvites: z.array(PendingInvite),
+  createdAt: z.iso.datetime(),
+});
+export type Circle = z.infer<typeof Circle>;
+
+export const CreateCircleRequest = z.object({
+  name: z.string().min(1).max(60),
+  emoji: z.string().max(8).optional(),
+  color: z.string().max(24).optional(),
+  inviteEmails: z.array(z.email()).max(50).optional(),
+});
+export type CreateCircleRequest = z.infer<typeof CreateCircleRequest>;
+
+/** Invite many people at once — fixes "can only invite a single person". */
+export const InviteToCircleRequest = z.object({
+  emails: z.array(z.email()).min(1).max(50),
+});
+export type InviteToCircleRequest = z.infer<typeof InviteToCircleRequest>;
+
+export const InviteResultStatus = z.enum([
+  "invited", // new/updated invite — emailed
+  "already-member", // already in this circle
+  "already-pending", // already had a pending invite here
+  "throttled", // invite recorded, email suppressed by the 24h cooldown
+  "self", // can't invite yourself
+]);
+export type InviteResultStatus = z.infer<typeof InviteResultStatus>;
+
+/** Per-email outcome so the UI can report exactly what happened to each address. */
+export const InviteResult = z.object({
+  email: z.string(),
+  status: InviteResultStatus,
+});
+export type InviteResult = z.infer<typeof InviteResult>;
+
+export const InviteResults = z.object({
+  results: z.array(InviteResult),
+});
+export type InviteResults = z.infer<typeof InviteResults>;
+
+/** An invite waiting on ME — accept or decline whenever. */
+export const IncomingInvite = z.object({
+  id: z.string(),
+  kind: z.enum(["friend", "circle"]),
+  from: PublicUser,
+  circle: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      emoji: z.string().optional(),
+    })
+    .optional(),
+  createdAt: z.iso.datetime(),
+});
+export type IncomingInvite = z.infer<typeof IncomingInvite>;
+
+export const RsvpStatus = z.enum(["pending", "going", "declined"]);
+export type RsvpStatus = z.infer<typeof RsvpStatus>;
+
+/** One-time on a date, or weekly on a set of weekdays (RRULE-friendly). */
+export const HangoutRecurrence = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("once"), date: z.iso.date() }),
+  z.object({
+    kind: z.literal("weekly"),
+    days: z.array(Weekday).min(1),
+    anchorDate: z.iso.date(),
+  }),
+]);
+export type HangoutRecurrence = z.infer<typeof HangoutRecurrence>;
+
+export const HangoutRsvp = z.object({
+  user: PublicUser,
+  status: RsvpStatus,
+});
+export type HangoutRsvp = z.infer<typeof HangoutRsvp>;
+
+/** A circle hangout — one-time or recurring — with per-member RSVP. */
+export const Hangout = z.object({
+  id: z.string(),
+  circleId: z.string(),
+  title: z.string().min(1),
+  organizer: PublicUser,
+  startLocal: ClockTime,
+  durationMin: z.number().int().min(15).max(720),
+  recurrence: HangoutRecurrence,
+  /** My RSVP. "going" lands it on my calendar as connection time. */
+  myRsvp: RsvpStatus,
+  rsvps: z.array(HangoutRsvp),
+  createdAt: z.iso.datetime(),
+});
+export type Hangout = z.infer<typeof Hangout>;
+
+export const CreateHangoutRequest = z.object({
+  title: z.string().min(1).max(120),
+  startLocal: ClockTime,
+  durationMin: z.number().int().min(15).max(720).default(90),
+  recurrence: HangoutRecurrence,
+});
+export type CreateHangoutRequest = z.infer<typeof CreateHangoutRequest>;
+
+export const RsvpRequest = z.object({
+  status: z.enum(["going", "declined"]),
+});
+export type RsvpRequest = z.infer<typeof RsvpRequest>;
 
 // ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
 

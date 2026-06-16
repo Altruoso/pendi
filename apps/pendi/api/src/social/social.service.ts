@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { parseClock } from '@pendi/engine';
 import type {
   FriendEdge,
   Meetup,
@@ -18,8 +17,9 @@ import {
   type MeetupRow,
 } from './social.repository';
 import { UserRepository } from '../auth/user.repository';
-import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
+import { AvailabilityService } from '../plans/availability.service';
+import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -39,15 +39,10 @@ export class SocialService {
     private readonly friendships: FriendshipRepository,
     private readonly meetupsRepo: MeetupRepository,
     private readonly users: UserRepository,
-    private readonly profiles: ProfileRepository,
+    private readonly availabilityService: AvailabilityService,
+    private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
   ) {}
-
-  private shareOf(row: FriendshipRow, userId: string): boolean {
-    return row.requester === userId
-      ? row.shareByRequester
-      : row.shareByAddressee;
-  }
 
   private otherOf(row: FriendshipRow, userId: string): string {
     return row.requester === userId ? row.addressee : row.requester;
@@ -93,8 +88,10 @@ export class SocialService {
             : row.requester === userId
               ? 'pending-out'
               : 'pending-in',
-        iShare: this.shareOf(row, userId),
-        theyShare: this.shareOf(row, otherId),
+        // Visibility is grant-based: I share if I've granted them (or everyone /
+        // a shared circle); they share if they've granted me.
+        iShare: await this.visibility.canSee(userId, otherId),
+        theyShare: await this.visibility.canSee(otherId, userId),
         createdAt: row.createdAt,
       });
     }
@@ -122,41 +119,8 @@ export class SocialService {
   ): Promise<void> {
     const row = await this.friendships.between(userId, otherId);
     if (!row) throw new NotFoundException('Not friends');
-    const patch =
-      row.requester === userId
-        ? { shareByRequester: share }
-        : { shareByAddressee: share };
-    await this.friendships.save({ ...row, ...patch });
-  }
-
-  /** Free intervals (minutes, waking window) for a user's day — busy = every block. */
-  private async freeIntervals(
-    userId: string,
-    date: string,
-  ): Promise<[number, number][] | null> {
-    const profile = await this.profiles.get(userId);
-    if (!profile) return null;
-    const plan = await this.plans.generateForDate(userId, date, { profile });
-    const wake = parseClock(profile.wake);
-    let sleep = parseClock(profile.sleep);
-    if (sleep <= wake) sleep += 1440;
-    const unfold = (m: number) => (m < wake ? m + 1440 : m);
-    const busy = plan.blocks
-      .map((b) => {
-        const s = unfold(parseClock(b.start.slice(11, 16)));
-        const e = Math.max(s + 5, unfold(parseClock(b.end.slice(11, 16))));
-        return [s, e] as [number, number];
-      })
-      .sort((a, b) => a[0] - b[0]);
-    const free: [number, number][] = [];
-    let cursor = wake;
-    for (const [s, e] of busy) {
-      if (s > cursor) free.push([cursor, Math.min(s, sleep)]);
-      cursor = Math.max(cursor, e);
-      if (cursor >= sleep) break;
-    }
-    if (cursor < sleep) free.push([cursor, sleep]);
-    return free.filter(([s, e]) => e - s >= 45);
+    // The toggle writes a person grant (no expiry); the grants UI adds expiry.
+    await this.visibility.setPersonGrant(userId, otherId, share);
   }
 
   /** Mutual free windows over the next `days` (both friends, both sharing). */
@@ -169,9 +133,10 @@ export class SocialService {
     if (!row || row.status !== 'accepted') {
       throw new NotFoundException('Not friends');
     }
-    if (!this.shareOf(row, userId) || !this.shareOf(row, otherId)) {
+    // I can see our mutual windows only if they've granted me their free/busy.
+    if (!(await this.visibility.canSee(otherId, userId))) {
       throw new ForbiddenException(
-        'Free-time sharing is paused on one side of this friendship.',
+        'They are not sharing their free time with you right now.',
       );
     }
     const windows: MutualFreeWindow[] = [];
@@ -179,8 +144,12 @@ export class SocialService {
     for (let i = 0; i < Math.min(days, 7); i++) {
       const date = addDays(start, i);
       const [mine, theirs] = await Promise.all([
-        this.freeIntervals(userId, date).catch(() => null),
-        this.freeIntervals(otherId, date).catch(() => null),
+        this.availabilityService
+          .windowedFreeIntervals(userId, date)
+          .catch(() => null),
+        this.availabilityService
+          .windowedFreeIntervals(otherId, date)
+          .catch(() => null),
       ]);
       if (!mine || !theirs) continue;
       for (const [as, ae] of mine) {
