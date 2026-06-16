@@ -14,11 +14,12 @@ export interface AdminAuthDeps {
 }
 
 /**
- * A minimal Better Auth instance used ONLY to validate sessions — it never
- * mounts routes or sends mail. Because it shares the main API's secret and the
- * same SurrealDB (where sessions are persisted), it can verify the bearer token
- * the admin web obtained by logging into the normal Pendi backend. The
- * allowlist check on top (AdminGuard) is what actually grants admin access.
+ * A minimal Better Auth instance used ONLY to validate sessions via
+ * `auth.api.getSession` — it never mounts routes, exposes sign-in/sign-up, or
+ * sends mail (hence no `emailAndPassword`). Because it shares the main API's
+ * secret and the same SurrealDB (where sessions are persisted), it can verify
+ * the bearer token the admin web obtained by logging into the normal Pendi
+ * backend. The allowlist check on top (AdminGuard) is what grants admin access.
  */
 export function createAdminAuth(deps: AdminAuthDeps) {
   return betterAuth({
@@ -27,7 +28,6 @@ export function createAdminAuth(deps: AdminAuthDeps) {
     baseURL: deps.baseURL,
     basePath: '/api/auth',
     trustedOrigins: deps.trustedOrigins,
-    emailAndPassword: { enabled: true },
     plugins: [bearer()],
   });
 }

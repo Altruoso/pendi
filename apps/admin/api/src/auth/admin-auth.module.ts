@@ -1,4 +1,10 @@
-import { Global, Logger, Module } from '@nestjs/common';
+import {
+  Global,
+  Inject,
+  Logger,
+  Module,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { connectSurreal } from '@pendi/data';
 import { defineSchema } from '@pendi/surreal-better-auth';
@@ -63,4 +69,12 @@ const ADMIN_AUTH_DB = Symbol('ADMIN_AUTH_DB');
   ],
   exports: [ADMIN_BETTER_AUTH, AdminGuard],
 })
-export class AdminAuthModule {}
+export class AdminAuthModule implements OnModuleDestroy {
+  constructor(@Inject(ADMIN_AUTH_DB) private readonly authDb: Surreal) {}
+
+  /** Close the dedicated Better Auth connection on shutdown (see main.ts
+   *  enableShutdownHooks). */
+  async onModuleDestroy(): Promise<void> {
+    await this.authDb.close();
+  }
+}
