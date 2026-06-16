@@ -5,7 +5,7 @@
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { api } from '$lib/api.js';
-	import EmailChipsInput from './email-chips-input.svelte';
+	import MemberPicker from './member-picker.svelte';
 
 	let { onCreated }: { onCreated: (c: Circle) => void } = $props();
 
@@ -66,9 +66,10 @@
 		<span class="text-sm font-medium"
 			>Invite people <span class="text-muted-foreground">(optional)</span></span
 		>
-		<EmailChipsInput bind:value={emails} />
+		<MemberPicker bind:value={emails} />
 		<p class="text-xs text-muted-foreground">
-			Add emails — we'll invite anyone, even if they're not on Pendi yet.
+			Pick friends you've already added, or type any email — we'll invite anyone, even if they're
+			not on Pendi yet.
 		</p>
 	</div>
 
