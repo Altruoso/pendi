@@ -1,0 +1,89 @@
+<script lang="ts">
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { z } from 'zod';
+	import * as Form from '@pendi/ui/form';
+	import { Input } from '@pendi/ui/input';
+	import { Button } from '@pendi/ui/button';
+	import { ShieldCheck } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { auth } from '$lib/auth.svelte';
+
+	const schema = z.object({
+		email: z.string().email('Enter a valid email'),
+		password: z.string().min(1, 'Password is required')
+	});
+
+	let formError = $state<string | null>(null);
+
+	const form = superForm(defaults(zod4(schema)), {
+		SPA: true,
+		dataType: 'json',
+		validators: zod4Client(schema),
+		resetForm: false,
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			formError = null;
+			try {
+				await auth.login(f.data.email, f.data.password);
+				await goto('/');
+			} catch (e) {
+				const err = e as Error & { code?: string };
+				formError =
+					err.code === 'EMAIL_NOT_VERIFIED'
+						? 'Verify your email before signing in.'
+						: err.message || 'Sign in failed';
+			}
+		}
+	});
+	const { form: formData, enhance, submitting } = form;
+</script>
+
+<div class="flex min-h-screen items-center justify-center p-4">
+	<div class="w-full max-w-sm rounded-2xl bg-card p-6 ring-1 ring-border">
+		<div class="mb-5 flex items-center gap-2">
+			<ShieldCheck class="size-6 text-primary" />
+			<div>
+				<h1 class="font-semibold">Pendi Admin</h1>
+				<p class="text-xs text-muted-foreground">Sign in with your Pendi account.</p>
+			</div>
+		</div>
+
+		<form method="POST" use:enhance class="space-y-4">
+			<Form.Field {form} name="email">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Email</Form.Label>
+						<Input {...props} type="email" autocomplete="email" bind:value={$formData.email} />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="password">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Password</Form.Label>
+						<Input
+							{...props}
+							type="password"
+							autocomplete="current-password"
+							bind:value={$formData.password}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			{#if formError}<p class="text-sm text-destructive">{formError}</p>{/if}
+
+			<Button type="submit" class="w-full" disabled={$submitting}>
+				{$submitting ? 'Signing in…' : 'Sign in'}
+			</Button>
+		</form>
+
+		<p class="mt-4 text-xs text-muted-foreground">
+			Access is limited to allowlisted admin accounts.
+		</p>
+	</div>
+</div>

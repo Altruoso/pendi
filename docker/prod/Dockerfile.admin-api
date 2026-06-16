@@ -1,0 +1,34 @@
+# Production image for the Pendi Admin API (NestJS) — internal cross-user tool.
+#
+# Mirrors Dockerfile.api: a build stage compiles @pendi/admin-api (and its
+# @pendi/* workspace deps, in order, via turbo), then a slim runtime stage runs
+# `node dist/main`. Build from the REPO ROOT:
+#   docker build -f docker/prod/Dockerfile.admin-api -t pendi-admin-api .
+#
+# SECURITY: this service can read/write every user's data. Do NOT expose it on a
+# public network — put it behind a VPN / IP allowlist / internal reverse proxy,
+# in addition to the ADMIN_EMAILS allowlist it enforces.
+
+# ── base ────────────────────────────────────────────────────────────────────
+FROM node:22-slim AS base
+WORKDIR /app
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+RUN corepack enable && corepack prepare pnpm@10.29.3 --activate
+
+# ── build ───────────────────────────────────────────────────────────────────
+FROM base AS build
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+COPY . .
+RUN pnpm install --frozen-lockfile --offline
+RUN pnpm exec turbo build --filter=@pendi/admin-api
+
+# ── runtime ─────────────────────────────────────────────────────────────────
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=build /app /app
+WORKDIR /app/apps/admin/api
+EXPOSE 3001
+# All config comes from the environment (see .env.prod.example).
+CMD ["node", "dist/main"]

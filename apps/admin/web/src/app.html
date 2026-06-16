@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-theme="dawn" data-accent="clementine">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<script>
+			// Apply saved prefs (or OS color-scheme on first visit) before paint to
+			// avoid a flash of the wrong theme. Mirrors the main app. See DESIGN.md.
+			try {
+				const p = JSON.parse(localStorage.getItem('pendi_admin_prefs') || '{}');
+				const root = document.documentElement;
+				const osDark = matchMedia('(prefers-color-scheme: dark)').matches;
+				const theme = p.theme || (osDark ? 'dusk' : 'dawn');
+				const resolved = theme === 'system' ? (osDark ? 'dark' : 'light') : theme;
+				const dark = resolved === 'dusk' || resolved === 'dark';
+				root.setAttribute('data-theme', resolved);
+				root.setAttribute('data-accent', p.accent || 'clementine');
+				root.classList.toggle('dark', dark);
+			} catch (e) {}
+		</script>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

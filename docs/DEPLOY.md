@@ -76,3 +76,73 @@ Let's Encrypt certs per domain. `app.pendi.io` has two routers (the static app a
 The `/api` prefix also applies in dev — `.env`'s `PUBLIC_API_URL` is now
 `http://localhost:3000/api`. If you have an existing `.env`, update it (and the
 native app's `PUBLIC_API_URL`) to include `/api`, then restart.
+
+## Admin console (`apps/admin`) — internal tool
+
+A separate, **god-mode** console: a NestJS API (`apps/admin/api`, served under
+`/admin/api`, :3001) plus a SvelteKit SPA (`apps/admin/web`, :5174) that read/write
+the **same** SurrealDB across every user. Every mutation is recorded in the
+`admin_audit` table.
+
+> ⚠️ This tool can read and modify every user's data. Treat it like a database
+> root console: keep it on an **internal network / VPN / IP allowlist**, never on
+> a public domain. The `ADMIN_EMAILS` allowlist is a second layer, not the only one.
+
+**Auth model.** Admins sign in with their normal Pendi account. The admin API
+validates that Better Auth session (it shares the API's `BETTER_AUTH_SECRET` and
+SurrealDB) and authorizes only emails in `ADMIN_EMAILS` (empty ⇒ everyone denied).
+Because admins log into the **main API** from the admin web's origin, that origin
+**must** be in the main API's `CORS_ORIGIN` or Better Auth rejects the login with
+`Invalid origin`.
+
+### Local dev
+
+```bash
+# In .env:
+ADMIN_EMAILS=you@example.com
+CORS_ORIGIN=http://localhost:5173,http://localhost:5174,tauri://localhost,http://tauri.localhost
+
+pnpm dev:admin        # admin-api :3001 + admin-web :5174 (or the compose services)
+```
+
+Open `http://localhost:5174` and sign in with an allowlisted account.
+
+### Dokploy (production)
+
+The admin **API** ships as a service in `docker-compose.prod.yml` (built from
+`docker/prod/Dockerfile.admin-api`). It runs in-network and is **not routed by
+default** — you must give it a domain and an IP allowlist. The admin **web** is a
+static app deployed like the other frontends.
+
+1. **Compose env** — in the Compose service's environment, set:
+   - `ADMIN_EMAILS=you@example.com,teammate@example.com`
+   - `ADMIN_CORS_ORIGIN=https://admin.pendi.io` (the admin web origin)
+   - add the admin web origin to `CORS_ORIGIN` on the **main API**, e.g.
+     `CORS_ORIGIN=https://app.pendi.io,https://admin.pendi.io,tauri://localhost,http://tauri.localhost`
+     (without it, admin login fails with `Invalid origin`).
+
+2. **Route `admin-api` (internal only)** — set a domain on the `admin-api`
+   service (e.g. `admin.pendi.io`, **Path Prefix `/admin/api`**, priority above
+   the static app) and attach an **IP-allowlist middleware**. The
+   `docker-compose.prod.yml` block has ready-to-uncomment Traefik labels
+   (`ipallowlist` on Traefik v3 / `ipwhitelist` on v2) — fill in your office/VPN
+   CIDRs and cert resolver. The healthcheck hits `/admin/api/_health`.
+
+3. **Deploy the admin web (Static / Dockerfile)** — new Dokploy app, Build Type
+   = Dockerfile → `docker/prod/Dockerfile.static`, container port `80`, and Build
+   Args:
+   - `PKG=@pendi/admin-web`
+   - `APP_DIR=apps/admin/web`
+   - `PUBLIC_PENDI_API_URL=https://app.pendi.io/api` (where admins log in)
+   - `PUBLIC_ADMIN_API_URL=https://admin.pendi.io/admin/api` (the admin API)
+
+   Set its domain to `admin.pendi.io` at `/` and put it behind the **same IP
+   allowlist**. Both `PUBLIC_*` are baked at build time — changing them means a
+   rebuild.
+
+4. **Verify:** from an allowlisted IP, `https://admin.pendi.io` loads, login
+   succeeds, and `https://admin.pendi.io/admin/api/_health` returns
+   `{"ok":true}`. From any other IP, both should be blocked at the edge.
+
+**Routing recap (`admin.pendi.io`):** `/admin/api/*` → `admin-api` service
+(higher priority), `/` → admin-web static app — both gated by the IP allowlist.

@@ -1,0 +1,54 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { CurrentAdmin } from '../auth/current-admin.decorator';
+import type { AdminContext } from '../common/admin-request';
+import { UsersService } from './users.service';
+
+@Controller('users')
+export class UsersController {
+  constructor(private readonly users: UsersService) {}
+
+  @Get()
+  list(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+    @Query('sort') sort?: string,
+    @Query('dir') dir?: string,
+  ) {
+    return this.users.list({ page, pageSize, q, sort, dir });
+  }
+
+  /** Batch-resolve user ids → {email, name} for user-column links. */
+  @Post('resolve')
+  resolve(@Body() body: { ids?: string[] }) {
+    return this.users.resolve(Array.isArray(body?.ids) ? body.ids : []);
+  }
+
+  @Get(':id')
+  detail(@Param('id') id: string) {
+    return this.users.detail(id);
+  }
+
+  @Post(':id/verify-email')
+  verifyEmail(@Param('id') id: string, @CurrentAdmin() admin: AdminContext) {
+    return this.users.verifyEmail(id, admin);
+  }
+
+  @Post(':id/revoke-sessions')
+  revokeSessions(@Param('id') id: string, @CurrentAdmin() admin: AdminContext) {
+    return this.users.revokeSessions(id, admin);
+  }
+
+  @Delete(':id')
+  purge(@Param('id') id: string, @CurrentAdmin() admin: AdminContext) {
+    return this.users.purge(id, admin);
+  }
+}

@@ -1,0 +1,136 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { adminApi } from '$lib/admin-client';
+	import { fmtDate } from '$lib/format';
+	import type { Overview } from '$lib/types';
+	import KpiCard from '$lib/components/kpi-card.svelte';
+	import SignalList from '$lib/components/signal-list.svelte';
+	import TimeSeries from '$lib/components/charts/time-series.svelte';
+	import Donut from '$lib/components/charts/donut.svelte';
+	import Funnel from '$lib/components/charts/funnel.svelte';
+	import BarChart from '$lib/components/charts/bar-chart.svelte';
+
+	let data = $state<Overview | null>(null);
+	let error = $state<string | null>(null);
+	let loading = $state(true);
+
+	onMount(async () => {
+		try {
+			data = await adminApi.overview();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			loading = false;
+		}
+	});
+
+	const signalItems = $derived(
+		data
+			? [
+					{
+						label: 'Unverified emails',
+						count: data.signals.unverifiedUsers,
+						href: '/users',
+						severity: 'warning' as const
+					},
+					{
+						label: 'Onboarding incomplete',
+						count: data.signals.noProfileUsers,
+						href: '/users',
+						severity: 'warning' as const
+					},
+					{
+						label: 'Inactive (30d+)',
+						count: data.signals.inactiveUsers,
+						href: '/users',
+						severity: 'info' as const
+					},
+					{
+						label: 'Feeds erroring',
+						count: data.signals.feedsErroring,
+						href: '/feeds',
+						severity: 'warning' as const
+					},
+					{
+						label: 'Invites stuck (14d+)',
+						count: data.signals.stuckInvites,
+						href: '/data/invite',
+						severity: 'info' as const
+					},
+					{
+						label: 'Reminders overdue',
+						count: data.signals.remindersOverdue,
+						href: '/data/reminder',
+						severity: 'warning' as const
+					}
+				]
+			: []
+	);
+</script>
+
+<div class="space-y-6">
+	<div class="flex items-baseline justify-between">
+		<h1 class="text-xl font-semibold">Overview</h1>
+		{#if data}<p class="text-xs text-muted-foreground">Updated {fmtDate(data.generatedAt)}</p>{/if}
+	</div>
+
+	{#if loading}
+		<p class="text-sm text-muted-foreground">Loading metrics…</p>
+	{:else if error}
+		<p class="text-sm text-destructive">{error}</p>
+	{:else if data}
+		<!-- KPIs -->
+		<div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+			<KpiCard
+				label="Total users"
+				value={data.kpis.totalUsers}
+				sub={`+${data.kpis.newUsers7d} this week`}
+			/>
+			<KpiCard label="Active (7d)" value={data.kpis.wau} sub={`${data.kpis.dau} today`} />
+			<KpiCard
+				label="Verified"
+				value={`${data.kpis.verifiedPct}%`}
+				sub={`${data.kpis.verifiedUsers} accounts`}
+			/>
+			<KpiCard label="New (30d)" value={data.kpis.newUsers30d} />
+			<KpiCard label="Circles" value={data.kpis.totalCircles} />
+			<KpiCard label="Feeds" value={data.kpis.totalFeeds} />
+			<KpiCard label="Pursuits" value={data.kpis.totalPursuits} />
+			<KpiCard label="Chat messages" value={data.kpis.totalChat} />
+		</div>
+
+		<!-- Trends -->
+		<section class="rounded-xl bg-card p-4 ring-1 ring-border">
+			<h2 class="mb-3 text-sm font-semibold">Trends · last 30 days</h2>
+			<div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+				<TimeSeries data={data.series.signups} label="Signups" />
+				<TimeSeries data={data.series.activeSessions} label="Active sessions" />
+				<TimeSeries data={data.series.chatMessages} label="Chat messages" />
+				<TimeSeries data={data.series.focusSessions} label="Focus sessions" />
+			</div>
+		</section>
+
+		<!-- Funnel + signals -->
+		<div class="grid gap-4 lg:grid-cols-2">
+			<section class="rounded-xl bg-card p-4 ring-1 ring-border">
+				<h2 class="mb-3 text-sm font-semibold">Engagement funnel</h2>
+				<Funnel data={data.funnel} />
+			</section>
+			<SignalList items={signalItems} />
+		</div>
+
+		<!-- Distributions -->
+		<section class="rounded-xl bg-card p-4 ring-1 ring-border">
+			<h2 class="mb-4 text-sm font-semibold">Distributions</h2>
+			<div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+				<Donut data={data.distributions.pursuitByStatus} label="Pursuits" />
+				<Donut data={data.distributions.todoByStatus} label="Todos" />
+				<Donut data={data.distributions.mediaByKind} label="Media" />
+				<Donut data={data.distributions.inviteByStatus} label="Invites" />
+				<div class="sm:col-span-2 lg:col-span-1">
+					<BarChart data={data.distributions.circleMembership} label="Circles per member" />
+				</div>
+			</div>
+		</section>
+	{/if}
+</div>

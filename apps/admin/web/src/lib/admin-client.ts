@@ -1,0 +1,101 @@
+import { ADMIN_API_URL } from './config';
+import { getToken, clearToken } from './token';
+import type { ListParams, ListResult, Overview, ResourceMeta, Row, UserDetail } from './types';
+
+export class AdminApiError extends Error {
+	status: number;
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+		this.name = 'AdminApiError';
+	}
+}
+
+function qs(params: Record<string, unknown>): string {
+	const u = new URLSearchParams();
+	for (const [k, v] of Object.entries(params)) {
+		if (v !== undefined && v !== null && v !== '') u.set(k, String(v));
+	}
+	const s = u.toString();
+	return s ? `?${s}` : '';
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+	const token = getToken();
+	const res = await fetch(`${ADMIN_API_URL}${path}`, {
+		...init,
+		headers: {
+			'Content-Type': 'application/json',
+			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			...(init.headers ?? {})
+		}
+	});
+
+	if (res.status === 401) {
+		// Session is gone — bounce to login.
+		clearToken();
+		if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+			window.location.href = '/login';
+		}
+		throw new AdminApiError(401, 'Session expired');
+	}
+	if (!res.ok) {
+		let msg = `Request failed (${res.status})`;
+		try {
+			const body = await res.json();
+			const m = (body as { message?: unknown })?.message;
+			if (Array.isArray(m)) msg = m.join(', ');
+			else if (typeof m === 'string') msg = m;
+		} catch {
+			/* non-JSON error body */
+		}
+		throw new AdminApiError(res.status, msg);
+	}
+	if (res.status === 204) return undefined as T;
+	return (await res.json()) as T;
+}
+
+const keyParam = (key: unknown) => qs({ key: JSON.stringify(key) });
+
+export const adminApi = {
+	// Metadata + analytics
+	meta: () => request<ResourceMeta[]>('/meta'),
+	overview: () => request<Overview>('/overview'),
+
+	// Generic resources
+	list: (table: string, params: ListParams = {}) =>
+		request<ListResult>(`/resources/${table}${qs(params as Record<string, unknown>)}`),
+	getRecord: (table: string, key: unknown) =>
+		request<Row>(`/resources/${table}/item${keyParam(key)}`),
+	createRecord: (table: string, body: unknown) =>
+		request<Row>(`/resources/${table}`, { method: 'POST', body: JSON.stringify(body) }),
+	updateRecord: (table: string, key: unknown, body: unknown) =>
+		request<Row>(`/resources/${table}/item${keyParam(key)}`, {
+			method: 'PATCH',
+			body: JSON.stringify(body)
+		}),
+	deleteRecord: (table: string, key: unknown) =>
+		request<{ ok: true }>(`/resources/${table}/item${keyParam(key)}`, { method: 'DELETE' }),
+
+	// Users
+	users: (params: ListParams = {}) =>
+		request<ListResult>(`/users${qs(params as Record<string, unknown>)}`),
+	user: (id: string) => request<UserDetail>(`/users/${encodeURIComponent(id)}`),
+	resolveUsers: (ids: string[]) =>
+		request<Record<string, { email: string; name: string }>>('/users/resolve', {
+			method: 'POST',
+			body: JSON.stringify({ ids })
+		}),
+	verifyEmail: (id: string) =>
+		request<{ ok: true }>(`/users/${encodeURIComponent(id)}/verify-email`, { method: 'POST' }),
+	revokeSessions: (id: string) =>
+		request<{ ok: true; revoked: number }>(`/users/${encodeURIComponent(id)}/revoke-sessions`, {
+			method: 'POST'
+		}),
+	purgeUser: (id: string) =>
+		request<{ ok: true }>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+	// Audit
+	audit: (params: { page?: number; pageSize?: number; entity?: string } = {}) =>
+		request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`)
+};
