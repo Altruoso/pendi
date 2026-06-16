@@ -11,7 +11,7 @@
 	import { api } from '$lib/api.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
-	import EmailChipsInput from './email-chips-input.svelte';
+	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 	import HangoutRow from './hangout-row.svelte';
 
@@ -38,6 +38,11 @@
 	let planSuggestion = $state<MutualFreeWindow | undefined>(undefined);
 
 	const isOwner = $derived(circle.role === 'owner');
+	// Don't suggest people who are already members or already invited.
+	const alreadyHere = $derived([
+		...circle.members.map((m) => m.user.email),
+		...circle.pendingInvites.map((p) => p.email)
+	]);
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
 	const dayLabel = (date: string) => {
 		if (date === localDateStr()) return 'Today';
@@ -197,7 +202,7 @@
 	<!-- Invite more -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Invite people</h3>
-		<EmailChipsInput bind:value={inviteEmails} />
+		<MemberPicker bind:value={inviteEmails} exclude={alreadyHere} />
 		<Button size="sm" class="gap-1.5" disabled={inviting || !inviteEmails.length} onclick={invite}>
 			<UserPlus class="size-4" /> Send invites
 		</Button>
