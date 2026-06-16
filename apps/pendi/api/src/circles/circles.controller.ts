@@ -1,0 +1,305 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import { z } from 'zod';
+import {
+  AddAvailabilityGrantRequest,
+  AddAvailabilityWindowRequest,
+  CreateCircleRequest,
+  CreateHangoutRequest,
+  InviteToCircleRequest,
+  RsvpRequest,
+  SetAvailabilityWindowsRequest,
+  type AvailabilityGrant,
+  type AvailabilityWindow,
+  type Circle,
+  type FreeGap,
+  type Hangout,
+  type IncomingInvite,
+  type InviteResults,
+  type MutualFreeWindow,
+} from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { CirclesService } from './circles.service';
+
+const SharingBody = z.object({ share: z.boolean() });
+
+@Controller()
+@UseGuards(AuthGuard)
+export class CirclesController {
+  constructor(private readonly circles: CirclesService) {}
+
+  // ── Availability windows (open hours) ────────────────────────────────────
+
+  @Get('availability-windows')
+  windows(@CurrentUserId() userId: string): Promise<AvailabilityWindow[]> {
+    return this.circles.getWindows(userId);
+  }
+
+  @Put('availability-windows')
+  setWindows(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<AvailabilityWindow[]> {
+    const parsed = SetAvailabilityWindowsRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.setWindows(userId, parsed.data);
+  }
+
+  /** Append one window (Days-tab "offer free time"). */
+  @Post('availability-windows')
+  addWindow(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<AvailabilityWindow[]> {
+    const parsed = AddAvailabilityWindowRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.addWindow(userId, parsed.data);
+  }
+
+  /** My own free gaps for a date — seeds the offer-slot list. */
+  @Get('availability-windows/free-gaps')
+  freeGaps(
+    @CurrentUserId() userId: string,
+    @Query('date') date?: string,
+  ): Promise<FreeGap[]> {
+    if (!date) throw new BadRequestException('date is required');
+    return this.circles.freeGaps(userId, date);
+  }
+
+  // ── Availability visibility grants ───────────────────────────────────────
+
+  @Get('availability-grants')
+  grants(@CurrentUserId() userId: string): Promise<AvailabilityGrant[]> {
+    return this.circles.getGrants(userId);
+  }
+
+  @Post('availability-grants')
+  addGrant(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<AvailabilityGrant[]> {
+    const parsed = AddAvailabilityGrantRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.addGrant(
+      userId,
+      parsed.data.scope,
+      parsed.data.targetId,
+      parsed.data.expiresAt,
+    );
+  }
+
+  @Delete('availability-grants/:id')
+  removeGrant(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<AvailabilityGrant[]> {
+    return this.circles.removeGrant(userId, id);
+  }
+
+  // ── Invites ──────────────────────────────────────────────────────────────
+
+  @Get('invites')
+  invites(@CurrentUserId() userId: string): Promise<IncomingInvite[]> {
+    return this.circles.listIncoming(userId);
+  }
+
+  /** Invite people as plain friends (no circle). */
+  @Post('invites')
+  async inviteFriends(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<InviteResults> {
+    const parsed = InviteToCircleRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const results = await this.circles.invite(userId, null, parsed.data.emails);
+    return { results };
+  }
+
+  @Post('invites/:id/accept')
+  async acceptInvite(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.respondInvite(userId, id, true);
+    return { ok: true };
+  }
+
+  @Post('invites/:id/decline')
+  async declineInvite(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.respondInvite(userId, id, false);
+    return { ok: true };
+  }
+
+  /** Accept via the emailed link's token (after login/signup). */
+  @Post('invites/token/:token/accept')
+  async acceptToken(
+    @Param('token') token: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.acceptByToken(userId, token);
+    return { ok: true };
+  }
+
+  // ── Hangouts (id-scoped) ─────────────────────────────────────────────────
+
+  @Post('hangouts/:id/rsvp')
+  rsvp(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Hangout> {
+    const parsed = RsvpRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.rsvp(userId, id, parsed.data.status);
+  }
+
+  @Delete('hangouts/:id')
+  async deleteHangout(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.deleteHangout(userId, id);
+    return { ok: true };
+  }
+
+  // ── Friend / circle-mate avatar (static path BEFORE circles/:id) ─────────
+
+  @Get('circles/users/:userId/avatar')
+  async userAvatar(
+    @Param('userId') targetId: string,
+    @CurrentUserId() userId: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const avatar = await this.circles.avatarFor(userId, targetId);
+    if (!avatar) throw new NotFoundException('No avatar set');
+    res.setHeader('Content-Type', avatar.mime);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.send(Buffer.from(avatar.bytes));
+  }
+
+  // ── Circles ──────────────────────────────────────────────────────────────
+
+  @Get('circles')
+  list(@CurrentUserId() userId: string): Promise<Circle[]> {
+    return this.circles.listCircles(userId);
+  }
+
+  @Post('circles')
+  create(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Circle> {
+    const parsed = CreateCircleRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.createCircle(userId, parsed.data);
+  }
+
+  @Get('circles/:id')
+  get(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<Circle> {
+    return this.circles.getCircle(userId, id);
+  }
+
+  @Delete('circles/:id')
+  async remove(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.deleteCircle(userId, id);
+    return { ok: true };
+  }
+
+  @Post('circles/:id/leave')
+  async leave(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.leaveCircle(userId, id);
+    return { ok: true };
+  }
+
+  @Post('circles/:id/invites')
+  async inviteToCircle(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<InviteResults> {
+    const parsed = InviteToCircleRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const results = await this.circles.invite(userId, id, parsed.data.emails);
+    return { results };
+  }
+
+  @Delete('circles/:id/members/:userId')
+  async removeMember(
+    @Param('id') id: string,
+    @Param('userId') targetId: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.circles.removeMember(userId, id, targetId);
+    return { ok: true };
+  }
+
+  @Patch('circles/:id/sharing')
+  async sharing(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    const parsed = SharingBody.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.circles.setSharing(userId, id, parsed.data.share);
+    return { ok: true };
+  }
+
+  @Get('circles/:id/availability')
+  availability(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+    @Query('days') days?: string,
+  ): Promise<MutualFreeWindow[]> {
+    return this.circles.circleAvailability(
+      userId,
+      id,
+      Math.min(Number(days) || 7, 7),
+    );
+  }
+
+  @Get('circles/:id/hangouts')
+  hangouts(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<Hangout[]> {
+    return this.circles.listHangouts(userId, id);
+  }
+
+  @Post('circles/:id/hangouts')
+  createHangout(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Hangout> {
+    const parsed = CreateHangoutRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.createHangout(userId, id, parsed.data);
+  }
+}

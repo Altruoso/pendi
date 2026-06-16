@@ -42,7 +42,16 @@ export class PurgeService {
        DELETE chat_message WHERE ${USER_WHERE};
        DELETE feed_sub WHERE ${USER_WHERE};
        DELETE reader_folder WHERE ${USER_WHERE};
-       DELETE item_read WHERE ${USER_WHERE};`,
+       DELETE item_read WHERE ${USER_WHERE};
+       DELETE availability_window WHERE ${USER_WHERE};
+       DELETE availability_grant WHERE ${USER_WHERE};
+       DELETE hangout WHERE organizer = $uid
+         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
+       DELETE invite WHERE inviter = $uid OR invitedUserId = $uid
+         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
+       DELETE circle_member WHERE user = $uid
+         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
+       DELETE circle WHERE owner = $uid;`,
       { uid: userId },
     );
     await this.friendships.purgeFor(userId);

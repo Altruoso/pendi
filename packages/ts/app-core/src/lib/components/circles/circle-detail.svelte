@@ -1,0 +1,308 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import type { Circle, Hangout, MutualFreeWindow } from '@pendi/types';
+	import { Button } from '@pendi/ui/button';
+	import { Switch } from '@pendi/ui/switch';
+	import { Label } from '@pendi/ui/label';
+	import { Separator } from '@pendi/ui/separator';
+	import * as Dialog from '@pendi/ui/dialog';
+	import { UserPlus, Clock, CalendarHeart, LogOut, Trash2, X } from '@lucide/svelte';
+	import { api } from '$lib/api.js';
+	import AvatarChip from './avatar-chip.svelte';
+	import EmailChipsInput from './email-chips-input.svelte';
+	import HangoutForm from './hangout-form.svelte';
+	import HangoutRow from './hangout-row.svelte';
+
+	let {
+		circle,
+		currentUserId,
+		onChanged,
+		onClose
+	}: {
+		circle: Circle;
+		currentUserId: string;
+		onChanged: () => void;
+		onClose: () => void;
+	} = $props();
+
+	let inviteEmails = $state<string[]>([]);
+	let inviting = $state(false);
+	let share = $state(circle.shareAvailability);
+	let windows = $state<MutualFreeWindow[]>([]);
+	let windowsLoaded = $state(false);
+	let windowsLoading = $state(false);
+	let hangouts = $state<Hangout[]>([]);
+	let showPlan = $state(false);
+	let planSuggestion = $state<MutualFreeWindow | undefined>(undefined);
+
+	const isOwner = $derived(circle.role === 'owner');
+	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
+	const dayLabel = (date: string) => {
+		const today = new Date().toISOString().slice(0, 10);
+		if (date === today) return 'Today';
+		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
+			weekday: 'short',
+			month: 'short',
+			day: 'numeric'
+		});
+	};
+
+	async function loadHangouts() {
+		hangouts = await api.getHangouts(circle.id).catch(() => []);
+	}
+	onMount(loadHangouts);
+
+	async function invite() {
+		if (!inviteEmails.length) return;
+		inviting = true;
+		try {
+			const { results } = await api.inviteToCircle(circle.id, inviteEmails);
+			const n = (s: string) => results.filter((r) => r.status === s).length;
+			const parts: string[] = [];
+			if (n('invited')) parts.push(`${n('invited')} invited`);
+			if (n('throttled')) parts.push(`${n('throttled')} emailed recently — try later`);
+			if (n('already-member')) parts.push(`${n('already-member')} already in`);
+			toast.success(parts.join(' · ') || 'Done');
+			inviteEmails = [];
+			onChanged();
+		} catch {
+			toast.error("Couldn't send those invites.");
+		} finally {
+			inviting = false;
+		}
+	}
+
+	async function toggleShare(v: boolean) {
+		share = v;
+		try {
+			await api.setCircleSharing(circle.id, v);
+			onChanged();
+		} catch {
+			toast.error("Couldn't change sharing.");
+			share = !v;
+		}
+	}
+
+	async function findTimes() {
+		windowsLoading = true;
+		windowsLoaded = true;
+		try {
+			windows = await api.getCircleAvailability(circle.id);
+		} catch {
+			windows = [];
+			toast.error("Couldn't compute shared free time.");
+		} finally {
+			windowsLoading = false;
+		}
+	}
+
+	async function removeMember(userId: string) {
+		try {
+			await api.removeCircleMember(circle.id, userId);
+			onChanged();
+		} catch {
+			toast.error("Couldn't remove that member.");
+		}
+	}
+
+	async function respond(h: Hangout, status: 'going' | 'declined') {
+		try {
+			await api.respondHangout(h.id, status);
+			await loadHangouts();
+		} catch {
+			toast.error("Couldn't update your RSVP.");
+		}
+	}
+
+	async function deleteHangout(h: Hangout) {
+		try {
+			await api.deleteHangout(h.id);
+			await loadHangouts();
+		} catch {
+			toast.error("Couldn't delete that hangout.");
+		}
+	}
+
+	async function leave() {
+		try {
+			await api.leaveCircle(circle.id);
+			onClose();
+			onChanged();
+		} catch {
+			toast.error("Couldn't leave the circle.");
+		}
+	}
+
+	async function deleteCircle() {
+		try {
+			await api.deleteCircle(circle.id);
+			onClose();
+			onChanged();
+		} catch {
+			toast.error("Couldn't delete the circle.");
+		}
+	}
+
+	function onHangoutCreated() {
+		showPlan = false;
+		planSuggestion = undefined;
+		loadHangouts();
+	}
+</script>
+
+<div class="space-y-6">
+	<!-- Members -->
+	<section class="space-y-2">
+		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+			Members · {circle.members.length}
+		</h3>
+		<div class="space-y-1.5">
+			{#each circle.members as m (m.user.id)}
+				<div class="flex items-center gap-3 rounded-lg border p-2">
+					<AvatarChip user={m.user} class="size-8" />
+					<div class="min-w-0 flex-1">
+						<p class="truncate text-sm font-medium">
+							{m.user.name}{m.user.id === currentUserId ? ' (you)' : ''}
+						</p>
+						{#if m.role === 'owner'}<p class="text-xs text-muted-foreground">Owner</p>{/if}
+					</div>
+					{#if isOwner && m.role !== 'owner' && m.user.id !== currentUserId}
+						<Button
+							size="icon"
+							variant="ghost"
+							class="size-7 text-muted-foreground"
+							aria-label="Remove {firstName(m.user.name)}"
+							onclick={() => removeMember(m.user.id)}
+						>
+							<X class="size-3.5" />
+						</Button>
+					{/if}
+				</div>
+			{/each}
+			{#each circle.pendingInvites as p (p.id)}
+				<div class="flex items-center gap-3 rounded-lg border border-dashed p-2 opacity-70">
+					<div class="flex size-8 items-center justify-center rounded-full bg-muted text-xs">✉️</div>
+					<div class="min-w-0 flex-1">
+						<p class="truncate text-sm">{p.email}</p>
+						<p class="text-xs text-muted-foreground">Invited — waiting on them</p>
+					</div>
+				</div>
+			{/each}
+		</div>
+	</section>
+
+	<!-- Invite more -->
+	<section class="space-y-2">
+		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Invite people</h3>
+		<EmailChipsInput bind:value={inviteEmails} />
+		<Button size="sm" class="gap-1.5" disabled={inviting || !inviteEmails.length} onclick={invite}>
+			<UserPlus class="size-4" /> Send invites
+		</Button>
+	</section>
+
+	<Separator />
+
+	<!-- Sharing + availability -->
+	<section class="space-y-3">
+		<div class="flex items-center gap-2">
+			<Switch id="circle-share-{circle.id}" checked={share} onCheckedChange={toggleShare} />
+			<Label for="circle-share-{circle.id}" class="text-sm">Share my open hours with this circle</Label>
+		</div>
+		<Button size="sm" variant="outline" class="gap-1.5" onclick={findTimes}>
+			<Clock class="size-4" /> Find a time we're all free
+		</Button>
+		{#if windowsLoaded}
+			<div class="space-y-1.5 rounded-xl border p-3">
+				{#if windowsLoading}
+					<p class="text-xs text-muted-foreground">Comparing calendars…</p>
+				{:else if windows.length === 0}
+					<p class="text-xs text-muted-foreground">
+						No window where everyone's both free and open this week — try widening your open hours.
+					</p>
+				{:else}
+					{#each windows.slice(0, 8) as w (w.date + w.start)}
+						<div class="flex items-center gap-2 text-sm">
+							<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
+							<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
+							<Button
+								size="sm"
+								variant="ghost"
+								class="h-7 gap-1 px-2 text-xs"
+								onclick={() => {
+									planSuggestion = w;
+									showPlan = true;
+								}}
+							>
+								<CalendarHeart class="size-3.5" /> Plan it
+							</Button>
+						</div>
+					{/each}
+				{/if}
+			</div>
+		{/if}
+	</section>
+
+	<Separator />
+
+	<!-- Hangouts -->
+	<section class="space-y-2">
+		<div class="flex items-center justify-between">
+			<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Hangouts</h3>
+			<Button
+				size="sm"
+				variant="outline"
+				class="gap-1.5"
+				onclick={() => {
+					planSuggestion = undefined;
+					showPlan = true;
+				}}
+			>
+				<CalendarHeart class="size-4" /> Plan
+			</Button>
+		</div>
+		{#if hangouts.length}
+			{#each hangouts as h (h.id)}
+				<HangoutRow
+					hangout={h}
+					{currentUserId}
+					onRespond={(s) => respond(h, s)}
+					onDelete={() => deleteHangout(h)}
+				/>
+			{/each}
+		{:else}
+			<p class="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">
+				No hangouts yet. Plan a one-time meetup or a weekly ritual — it lands on every member's
+				calendar when they're in.
+			</p>
+		{/if}
+	</section>
+
+	<Separator />
+
+	<!-- Danger zone -->
+	<section>
+		{#if isOwner}
+			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={deleteCircle}>
+				<Trash2 class="size-4" /> Delete circle
+			</Button>
+		{:else}
+			<Button variant="ghost" class="gap-1.5 text-muted-foreground" onclick={leave}>
+				<LogOut class="size-4" /> Leave circle
+			</Button>
+		{/if}
+	</section>
+</div>
+
+<!-- Plan a hangout -->
+<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Plan a hangout</Dialog.Title>
+			<Dialog.Description>
+				When members are in, it lands on their calendars as connection time.
+			</Dialog.Description>
+		</Dialog.Header>
+		<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
+	</Dialog.Content>
+</Dialog.Root>

@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { WeatherModule } from '../weather/weather.module';
 import { PlansController } from './plans.controller';
 import { PlansService } from './plans.service';
+import { AvailabilityService } from './availability.service';
+import { AvailabilityVisibilityService } from './availability-visibility.service';
 import { ReflectionService } from './reflection.service';
 import {
   HeuristicGenerator,
@@ -16,6 +18,8 @@ import { ClaudeGenerator } from './claude.generator';
   controllers: [PlansController],
   providers: [
     PlansService,
+    AvailabilityService,
+    AvailabilityVisibilityService,
     ReflectionService,
     {
       provide: PLAN_GENERATOR,
@@ -26,6 +30,6 @@ import { ClaudeGenerator } from './claude.generator';
       },
     },
   ],
-  exports: [PlansService],
+  exports: [PlansService, AvailabilityService, AvailabilityVisibilityService],
 })
 export class PlansModule {}

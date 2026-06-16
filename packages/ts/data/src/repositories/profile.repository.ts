@@ -107,4 +107,18 @@ export class AvatarRepository extends BaseRepository {
       uid: userId,
     });
   }
+
+  /** Which of these users have an avatar set — batches `hasAvatar` for circles. */
+  async hasAvatarFor(userIds: string[]): Promise<Set<string>> {
+    if (!userIds.length) return new Set();
+    const [rows] = await this.db.query<[{ id?: unknown; mime?: unknown }[]]>(
+      `SELECT meta::id(id) AS id, mime FROM avatar WHERE meta::id(id) IN $ids;`,
+      { ids: userIds },
+    );
+    const out = new Set<string>();
+    for (const r of rows ?? []) {
+      if (r?.id && r.mime) out.add(String(r.id));
+    }
+    return out;
+  }
 }

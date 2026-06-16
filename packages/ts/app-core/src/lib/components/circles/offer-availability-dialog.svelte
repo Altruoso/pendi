@@ -1,0 +1,130 @@
+<script lang="ts">
+	import { toast } from 'svelte-sonner';
+	import type { Circle, FreeGap } from '@pendi/types';
+	import * as Dialog from '@pendi/ui/dialog';
+	import { Button } from '@pendi/ui/button';
+	import { Clock, Check } from '@lucide/svelte';
+	import { api } from '$lib/api.js';
+
+	let { open = $bindable(false), date }: { open?: boolean; date: string } = $props();
+
+	type Row = FreeGap & { selected: boolean };
+	let rows = $state<Row[]>([]);
+	let circles = $state<Circle[]>([]);
+	let circleId = $state('');
+	let loading = $state(false);
+	let saving = $state(false);
+
+	const dateLabel = $derived(
+		date === new Date().toISOString().slice(0, 10)
+			? 'today'
+			: new Date(`${date}T00:00:00`).toLocaleDateString('en', {
+					weekday: 'long',
+					month: 'short',
+					day: 'numeric'
+				})
+	);
+	const selectedCount = $derived(rows.filter((r) => r.selected).length);
+
+	// Load this day's free gaps + my circles whenever the dialog opens.
+	$effect(() => {
+		if (!open) return;
+		loading = true;
+		rows = [];
+		Promise.all([api.getFreeGaps(date), api.getCircles().catch(() => [])])
+			.then(([gaps, cs]) => {
+				rows = gaps.map((g) => ({ ...g, selected: false }));
+				circles = cs;
+			})
+			.catch(() => toast.error("Couldn't read your free time."))
+			.finally(() => (loading = false));
+	});
+
+	async function offer() {
+		const chosen = rows.filter((r) => r.selected);
+		if (!chosen.length) return;
+		saving = true;
+		try {
+			for (const g of chosen) {
+				await api.addAvailabilityWindow({
+					kind: 'once',
+					days: [],
+					date,
+					start: g.start,
+					end: g.end,
+					...(circleId ? { circleId } : {})
+				});
+			}
+			toast.success(
+				`Offered ${chosen.length} slot${chosen.length === 1 ? '' : 's'}${circleId ? ' to that circle' : ''}.`
+			);
+			open = false;
+		} catch {
+			toast.error("Couldn't offer that free time.");
+		} finally {
+			saving = false;
+		}
+	}
+</script>
+
+<Dialog.Root bind:open>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Offer free time {dateLabel}</Dialog.Title>
+			<Dialog.Description>
+				Turn open gaps in your day into availability others can plan around.
+			</Dialog.Description>
+		</Dialog.Header>
+
+		{#if loading}
+			<p class="py-6 text-center text-sm text-muted-foreground">Reading your day…</p>
+		{:else if rows.length === 0}
+			<p class="py-6 text-center text-sm text-muted-foreground">
+				No open gaps in this day — it's fully booked.
+			</p>
+		{:else}
+			<div class="space-y-1.5">
+				{#each rows as r (r.start)}
+					<button
+						type="button"
+						class="flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition hover:bg-accent/40"
+						aria-pressed={r.selected}
+						onclick={() => (r.selected = !r.selected)}
+					>
+						<div
+							class="flex size-5 items-center justify-center rounded border {r.selected
+								? 'border-primary bg-primary text-primary-foreground'
+								: 'border-input'}"
+						>
+							{#if r.selected}<Check class="size-3.5" />{/if}
+						</div>
+						<Clock class="size-4 text-muted-foreground" />
+						<span class="flex-1 tabular-nums text-sm">{r.start}–{r.end}</span>
+					</button>
+				{/each}
+			</div>
+
+			{#if circles.length}
+				<label class="flex items-center gap-2 text-xs text-muted-foreground">
+					Open to
+					<select
+						class="flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-sm text-foreground"
+						bind:value={circleId}
+					>
+						<option value="">All circles</option>
+						{#each circles as c (c.id)}
+							<option value={c.id}>Only {c.emoji ? `${c.emoji} ` : ''}{c.name}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+
+			<div class="flex justify-end gap-2">
+				<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+				<Button disabled={saving || selectedCount === 0} onclick={offer}>
+					{saving ? 'Offering…' : `Offer ${selectedCount || ''} slot${selectedCount === 1 ? '' : 's'}`}
+				</Button>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

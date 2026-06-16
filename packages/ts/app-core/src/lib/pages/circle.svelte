@@ -1,39 +1,65 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { FriendEdge, Meetup, MutualFreeWindow } from '@pendi/types';
+	import type {
+		FriendEdge,
+		Meetup,
+		MutualFreeWindow,
+		Circle as CircleType,
+		IncomingInvite,
+		AvailabilityWindow
+	} from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import * as Sheet from '@pendi/ui/sheet';
+	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
-	import * as Avatar from '@pendi/ui/avatar';
 	import {
 		Users,
 		UserPlus,
 		Check,
 		X,
 		CalendarHeart,
+		Clock,
 		ChevronDown,
 		ChevronUp,
-		Clock
+		Plus,
+		Eye
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import CircleCard from '$lib/components/circles/circle-card.svelte';
+	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
+	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
+	import AvailabilityWindowsEditor from '$lib/components/circles/availability-windows-editor.svelte';
+	import VisibilityManager from '$lib/components/circles/visibility-manager.svelte';
+	import CircleDetail from '$lib/components/circles/circle-detail.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let friends = $state<FriendEdge[]>([]);
 	let meetups = $state<Meetup[]>([]);
-	let inviteEmail = $state('');
+	let circles = $state<CircleType[]>([]);
+	let invites = $state<IncomingInvite[]>([]);
+	let openHours = $state<AvailabilityWindow[]>([]);
+
+	let friendEmails = $state<string[]>([]);
 	let inviting = $state(false);
 
-	// Per-friend availability expansion.
-	let expanded = $state<string | null>(null);
-	let windows = $state<MutualFreeWindow[]>([]);
-	let windowsLoading = $state(false);
-	let windowsError = $state<string | null>(null);
+	let showCreate = $state(false);
+	let hoursOpen = $state(false);
+	let visibilityOpen = $state(false);
+	let selectedCircle = $state<CircleType | null>(null);
 
-	// Meetup proposal dialog.
+	// Per-friend 1:1 availability ("Free together").
+	let expanded = $state<string | null>(null);
+	let friendWindows = $state<MutualFreeWindow[]>([]);
+	let friendWindowsLoading = $state(false);
+	let friendWindowsError = $state<string | null>(null);
+
+	// 1:1 meetup proposal dialog.
 	let planFor = $state<FriendEdge | null>(null);
 	let planDate = $state('');
 	let planStart = $state('17:00');
@@ -41,9 +67,9 @@
 	let planTitle = $state('');
 	let planning = $state(false);
 
+	const currentUserId = $derived(auth.user?.id ?? '');
 	const accepted = $derived(friends.filter((f) => f.status === 'accepted'));
 	const pendingIn = $derived(friends.filter((f) => f.status === 'pending-in'));
-	const pendingOut = $derived(friends.filter((f) => f.status === 'pending-out'));
 	const pendingMeetups = $derived(meetups.filter((m) => m.status === 'pending'));
 	const upcomingMeetups = $derived(
 		meetups
@@ -51,61 +77,98 @@
 			.sort((a, b) => a.date.localeCompare(b.date))
 	);
 
-	const initialsOf = (name: string) =>
-		name
-			.trim()
-			.split(/\s+/)
-			.map((s) => s[0])
-			.filter(Boolean)
-			.slice(0, 2)
-			.join('')
-			.toUpperCase() || '🙂';
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 	const dayLabel = (date: string) => {
 		const today = new Date().toISOString().slice(0, 10);
 		if (date === today) return 'Today';
-		const d = new Date(date + 'T00:00:00');
-		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
+		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
+			weekday: 'short',
+			month: 'short',
+			day: 'numeric'
+		});
 	};
 
 	async function load() {
 		try {
-			[friends, meetups] = await Promise.all([api.getFriends(), api.getMeetups()]);
+			[friends, meetups, circles, invites, openHours] = await Promise.all([
+				api.getFriends(),
+				api.getMeetups(),
+				api.getCircles(),
+				api.getInvites(),
+				api.getAvailabilityWindows()
+			]);
 		} catch {
 			toast.error("Couldn't load your circle.");
 		}
 	}
 
-	async function invite() {
-		const email = inviteEmail.trim();
-		if (!email) return;
+	/** Reload the social graph after a mutation; keep the open sheet fresh. */
+	async function refresh() {
+		try {
+			[circles, invites, friends] = await Promise.all([
+				api.getCircles(),
+				api.getInvites(),
+				api.getFriends()
+			]);
+			if (selectedCircle) {
+				selectedCircle = circles.find((c) => c.id === selectedCircle?.id) ?? null;
+			}
+		} catch {
+			/* a transient reload failure is fine — the next action retries */
+		}
+	}
+
+	async function inviteFriends() {
+		if (!friendEmails.length) return;
 		inviting = true;
 		try {
-			await api.sendFriendRequest(email);
-			inviteEmail = '';
-			toast.success("Invite sent — they'll see it next time they open Pendi.");
-			await load();
+			const { results } = await api.inviteFriends(friendEmails);
+			const n = (s: string) => results.filter((r) => r.status === s).length;
+			const parts: string[] = [];
+			if (n('invited')) parts.push(`${n('invited')} invited`);
+			if (n('throttled')) parts.push(`${n('throttled')} emailed recently — try later`);
+			toast.success(parts.join(' · ') || 'Invites sent');
+			friendEmails = [];
+			await refresh();
 		} catch {
-			toast.error("Couldn't send that invite.");
+			toast.error("Couldn't send those invites.");
 		} finally {
 			inviting = false;
 		}
 	}
 
-	async function accept(f: FriendEdge) {
+	async function respondInvite(inv: IncomingInvite, accept: boolean) {
+		try {
+			await api.respondInvite(inv.id, accept);
+			toast.success(accept ? "You're connected 🧡" : 'Declined gently.');
+			await refresh();
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
+	async function onCircleCreated(c: CircleType) {
+		showCreate = false;
+		await refresh();
+		selectedCircle = circles.find((x) => x.id === c.id) ?? c;
+	}
+
+	// ── Friends (1:1) ─────────────────────────────────────────────────────────
+
+	async function acceptFriend(f: FriendEdge) {
 		try {
 			await api.acceptFriend(f.user.id);
 			toast.success(`You and ${firstName(f.user.name)} are connected.`);
-			await load();
+			await refresh();
 		} catch {
 			toast.error("Couldn't accept just now.");
 		}
 	}
 
-	async function remove(f: FriendEdge) {
+	async function removeFriend(f: FriendEdge) {
 		try {
 			await api.removeFriend(f.user.id);
-			await load();
+			await refresh();
 		} catch {
 			toast.error("Couldn't remove that.");
 		}
@@ -117,30 +180,30 @@
 			await api.setFriendSharing(f.user.id, share);
 		} catch {
 			toast.error("Couldn't change sharing.");
-			await load();
+			await refresh();
 		}
 	}
 
-	async function toggleWindows(f: FriendEdge) {
+	async function toggleFriendWindows(f: FriendEdge) {
 		if (expanded === f.user.id) {
 			expanded = null;
 			return;
 		}
 		expanded = f.user.id;
-		windows = [];
-		windowsError = null;
-		windowsLoading = true;
+		friendWindows = [];
+		friendWindowsError = null;
+		friendWindowsLoading = true;
 		try {
-			windows = await api.getMutualAvailability(f.user.id);
-			if (!windows.length) {
-				windowsError = 'No overlapping free time this week — next week might be kinder.';
+			friendWindows = await api.getMutualAvailability(f.user.id);
+			if (!friendWindows.length) {
+				friendWindowsError = 'No overlapping free time this week — next week might be kinder.';
 			}
 		} catch {
-			windowsError = f.theyShare
+			friendWindowsError = f.theyShare
 				? "Couldn't compute shared free time (you both need a profile)."
 				: `${firstName(f.user.name)} has sharing paused right now.`;
 		} finally {
-			windowsLoading = false;
+			friendWindowsLoading = false;
 		}
 	}
 
@@ -165,7 +228,7 @@
 			});
 			toast.success(`Invite sent to ${firstName(planFor.user.name)}.`);
 			planFor = null;
-			await load();
+			meetups = await api.getMeetups();
 		} catch {
 			toast.error("Couldn't send the invite.");
 		} finally {
@@ -173,16 +236,19 @@
 		}
 	}
 
-	async function respond(m: Meetup, acceptIt: boolean) {
+	async function respondMeetup(m: Meetup, acceptIt: boolean) {
 		try {
 			await api.respondMeetup(m.id, acceptIt);
-			toast.success(
-				acceptIt ? `Locked in — it's on both your calendars now. 🧡` : 'Declined gently.'
-			);
-			await load();
+			toast.success(acceptIt ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.');
+			meetups = await api.getMeetups();
 		} catch {
 			toast.error("Couldn't respond just now.");
 		}
+	}
+
+	function onHoursSaved(w: AvailabilityWindow[]) {
+		openHours = w;
+		toast.success('Open hours saved.');
 	}
 
 	onMount(async () => {
@@ -202,7 +268,7 @@
 			<Users class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your circle</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				See when you and your people are actually both free — and make it a plan.
+				Build circles of friends, see when you're all actually free, and make it a plan.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
@@ -210,25 +276,98 @@
 		<header class="mb-6 space-y-1">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Circle</h1>
 			<p class="text-sm text-muted-foreground">
-				Friends share <strong>free/busy only</strong> — never what you're doing. Pause sharing per-friend
-				anytime.
+				Circles of friends share <strong>free/busy only</strong> — never what you're doing.
 			</p>
 		</header>
 
-		<!-- Invite -->
-		<div class="mb-6 flex gap-2">
-			<Input
-				type="email"
-				bind:value={inviteEmail}
-				placeholder="friend@email.com"
-				onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), invite())}
-			/>
-			<Button class="shrink-0 gap-1.5" disabled={inviting} onclick={invite}>
-				<UserPlus class="size-4" /> Invite
-			</Button>
-		</div>
+		<!-- Open hours -->
+		<Collapsible.Root bind:open={hoursOpen} class="mb-6 rounded-xl border">
+			<Collapsible.Trigger class="flex w-full items-center gap-3 p-4 text-left">
+				<Clock class="size-5 shrink-0 text-primary" />
+				<div class="min-w-0 flex-1">
+					<p class="text-sm font-medium">When I'm open to hang out</p>
+					<p class="text-xs text-muted-foreground">
+						{openHours.length
+							? `${openHours.length} window${openHours.length === 1 ? '' : 's'} set`
+							: 'Open all waking hours — tap to set windows'}
+					</p>
+				</div>
+				{#if hoursOpen}<ChevronUp class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
+			</Collapsible.Trigger>
+			<Collapsible.Content class="border-t p-4">
+				<AvailabilityWindowsEditor windows={openHours} {circles} onSaved={onHoursSaved} />
+			</Collapsible.Content>
+		</Collapsible.Root>
 
-		<!-- Meetup invites for me -->
+		<!-- Who can see my free time -->
+		<Collapsible.Root bind:open={visibilityOpen} class="mb-6 rounded-xl border">
+			<Collapsible.Trigger class="flex w-full items-center gap-3 p-4 text-left">
+				<Eye class="size-5 shrink-0 text-primary" />
+				<div class="min-w-0 flex-1">
+					<p class="text-sm font-medium">Who can see my free time</p>
+					<p class="text-xs text-muted-foreground">
+						Everyone, a circle, or specific people — always or until a date.
+					</p>
+				</div>
+				{#if visibilityOpen}<ChevronUp class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
+			</Collapsible.Trigger>
+			<Collapsible.Content class="border-t p-4">
+				<VisibilityManager friends={accepted.map((f) => f.user)} onChanged={refresh} />
+			</Collapsible.Content>
+		</Collapsible.Root>
+
+		<!-- Circles -->
+		<section class="mb-6 space-y-2">
+			<div class="flex items-center justify-between">
+				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Circles</h2>
+				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (showCreate = true)}>
+					<Plus class="size-4" /> New circle
+				</Button>
+			</div>
+			{#if circles.length}
+				<div class="space-y-2">
+					{#each circles as c (c.id)}
+						<CircleCard circle={c} onclick={() => (selectedCircle = c)} />
+					{/each}
+				</div>
+			{:else}
+				<div class="rounded-xl border border-dashed p-6 text-center">
+					<p class="text-sm font-medium">No circles yet</p>
+					<p class="mt-1 text-xs text-muted-foreground">
+						Make a circle — your climbing crew, your family, your study group — and plan hangouts
+						together.
+					</p>
+				</div>
+			{/if}
+		</section>
+
+		<!-- Invites waiting on me -->
+		{#if invites.length}
+			<section class="mb-6 space-y-2">
+				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Invites</h2>
+				{#each invites as inv (inv.id)}
+					<div class="flex items-center gap-3 rounded-xl border p-3">
+						<AvatarChip user={inv.from} class="size-9" />
+						<div class="min-w-0 flex-1">
+							<p class="truncate text-sm font-medium">
+								{inv.kind === 'circle' && inv.circle
+									? `${firstName(inv.from.name)} invited you to ${inv.circle.emoji ?? ''} ${inv.circle.name}`
+									: `${firstName(inv.from.name)} wants to connect`}
+							</p>
+							<p class="truncate text-xs text-muted-foreground">{inv.from.email}</p>
+						</div>
+						<Button size="sm" class="gap-1" onclick={() => respondInvite(inv, true)}>
+							<Check class="size-3.5" /> Accept
+						</Button>
+						<Button size="sm" variant="ghost" aria-label="Decline" onclick={() => respondInvite(inv, false)}>
+							<X class="size-3.5" />
+						</Button>
+					</div>
+				{/each}
+			</section>
+		{/if}
+
+		<!-- Plans waiting on me (1:1 meetups) -->
 		{#if pendingMeetups.length}
 			<section class="mb-6 space-y-2">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -240,15 +379,15 @@
 						<div class="min-w-0 flex-1">
 							<p class="truncate text-sm font-medium">{m.title}</p>
 							<p class="text-xs text-muted-foreground">
-								{m.direction === 'in' ? `${firstName(m.with.name)} proposed` : `You proposed`} ·
+								{m.direction === 'in' ? `${firstName(m.with.name)} proposed` : 'You proposed'} ·
 								{dayLabel(m.date)} · {m.startLocal} · {m.durationMin} min
 							</p>
 						</div>
 						{#if m.direction === 'in'}
-							<Button size="sm" class="gap-1" onclick={() => respond(m, true)}>
+							<Button size="sm" class="gap-1" onclick={() => respondMeetup(m, true)}>
 								<Check class="size-3.5" /> Accept
 							</Button>
-							<Button size="sm" variant="ghost" onclick={() => respond(m, false)}>
+							<Button size="sm" variant="ghost" onclick={() => respondMeetup(m, false)}>
 								<X class="size-3.5" />
 							</Button>
 						{:else}
@@ -259,54 +398,47 @@
 			</section>
 		{/if}
 
-		<!-- Friend requests -->
-		{#if pendingIn.length || pendingOut.length}
-			<section class="mb-6 space-y-2">
-				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Requests</h2>
-				{#each pendingIn as f (f.user.id)}
-					<div class="flex items-center gap-3 rounded-xl border p-3">
-						<Avatar.Root class="size-9">
-							<Avatar.Fallback class="text-xs">{initialsOf(f.user.name)}</Avatar.Fallback>
-						</Avatar.Root>
-						<div class="min-w-0 flex-1">
-							<p class="truncate text-sm font-medium">{f.user.name}</p>
-							<p class="truncate text-xs text-muted-foreground">{f.user.email}</p>
-						</div>
-						<Button size="sm" class="gap-1" onclick={() => accept(f)}>
-							<Check class="size-3.5" /> Accept
-						</Button>
-						<Button size="sm" variant="ghost" aria-label="Decline" onclick={() => remove(f)}>
-							<X class="size-3.5" />
-						</Button>
-					</div>
-				{/each}
-				{#each pendingOut as f (f.user.id)}
-					<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
-						<Avatar.Root class="size-9">
-							<Avatar.Fallback class="text-xs">{initialsOf(f.user.name)}</Avatar.Fallback>
-						</Avatar.Root>
-						<div class="min-w-0 flex-1">
-							<p class="truncate text-sm font-medium">{f.user.name}</p>
-							<p class="text-xs text-muted-foreground">Invited — waiting on them</p>
-						</div>
-						<Button size="sm" variant="ghost" aria-label="Cancel invite" onclick={() => remove(f)}>
-							<X class="size-3.5" />
-						</Button>
-					</div>
-				{/each}
-			</section>
-		{/if}
-
 		<!-- Friends -->
 		<section class="space-y-2">
 			<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Friends</h2>
+
+			<!-- Invite by email (many at once) -->
+			<div class="space-y-2 rounded-xl border p-3">
+				<div class="flex items-center gap-2 text-sm font-medium">
+					<UserPlus class="size-4" /> Invite friends
+				</div>
+				<EmailChipsInput bind:value={friendEmails} />
+				<div class="flex items-center justify-between">
+					<p class="text-xs text-muted-foreground">
+						We'll email anyone — even if they're not on Pendi yet.
+					</p>
+					<Button size="sm" disabled={inviting || !friendEmails.length} onclick={inviteFriends}>
+						Send
+					</Button>
+				</div>
+			</div>
+
+			{#each pendingIn as f (f.user.id)}
+				<div class="flex items-center gap-3 rounded-xl border p-3">
+					<AvatarChip user={f.user} class="size-9" />
+					<div class="min-w-0 flex-1">
+						<p class="truncate text-sm font-medium">{f.user.name}</p>
+						<p class="truncate text-xs text-muted-foreground">wants to connect</p>
+					</div>
+					<Button size="sm" class="gap-1" onclick={() => acceptFriend(f)}>
+						<Check class="size-3.5" /> Accept
+					</Button>
+					<Button size="sm" variant="ghost" aria-label="Decline" onclick={() => removeFriend(f)}>
+						<X class="size-3.5" />
+					</Button>
+				</div>
+			{/each}
+
 			{#if accepted.length}
 				{#each accepted as f (f.user.id)}
 					<div class="rounded-xl border">
 						<div class="flex items-center gap-3 p-3">
-							<Avatar.Root class="size-9">
-								<Avatar.Fallback class="text-xs">{initialsOf(f.user.name)}</Avatar.Fallback>
-							</Avatar.Root>
+							<AvatarChip user={f.user} class="size-9" />
 							<div class="min-w-0 flex-1">
 								<p class="truncate text-sm font-medium">{f.user.name}</p>
 								<div class="flex items-center gap-1.5">
@@ -324,9 +456,9 @@
 								size="sm"
 								variant="outline"
 								class="gap-1"
-								onclick={() => toggleWindows(f)}
-								disabled={!f.iShare || !f.theyShare}
-								title={!f.iShare || !f.theyShare ? 'Sharing is paused on one side' : undefined}
+								onclick={() => toggleFriendWindows(f)}
+								disabled={!f.theyShare}
+								title={!f.theyShare ? `${firstName(f.user.name)} isn't sharing their free time with you` : undefined}
 							>
 								<Clock class="size-3.5" /> Free together
 								{#if expanded === f.user.id}<ChevronUp class="size-3.5" />{:else}<ChevronDown
@@ -336,16 +468,14 @@
 						</div>
 						{#if expanded === f.user.id}
 							<div class="space-y-1.5 border-t px-3 py-2.5">
-								{#if windowsLoading}
+								{#if friendWindowsLoading}
 									<p class="text-xs text-muted-foreground">Comparing calendars…</p>
-								{:else if windowsError}
-									<p class="text-xs text-muted-foreground">{windowsError}</p>
+								{:else if friendWindowsError}
+									<p class="text-xs text-muted-foreground">{friendWindowsError}</p>
 								{:else}
-									{#each windows.slice(0, 6) as w (w.date + w.start)}
+									{#each friendWindows.slice(0, 6) as w (w.date + w.start)}
 										<div class="flex items-center gap-2 text-sm">
-											<span class="w-24 shrink-0 text-xs text-muted-foreground"
-												>{dayLabel(w.date)}</span
-											>
+											<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
 											<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
 											<Button
 												size="sm"
@@ -366,14 +496,14 @@
 				<div class="rounded-xl border border-dashed p-6 text-center">
 					<p class="text-sm font-medium">No friends on Pendi yet</p>
 					<p class="mt-1 text-xs text-muted-foreground">
-						Invite someone — when you're both on Pendi, it spots the windows where you're both
+						Invite someone above — when you're both on Pendi, it spots the windows where you're both
 						actually free.
 					</p>
 				</div>
 			{/if}
 		</section>
 
-		<!-- Upcoming accepted plans -->
+		<!-- Upcoming accepted 1:1 plans -->
 		{#if upcomingMeetups.length}
 			<section class="mt-6 space-y-2">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -395,7 +525,40 @@
 	{/if}
 </main>
 
-<!-- Propose meetup -->
+<!-- Create circle -->
+<Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>New circle</Dialog.Title>
+			<Dialog.Description>A shared group — everyone in it can see each other and plan together.</Dialog.Description>
+		</Dialog.Header>
+		<CreateCircleForm onCreated={onCircleCreated} />
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Circle detail -->
+<Sheet.Root open={selectedCircle !== null} onOpenChange={(v) => !v && (selectedCircle = null)}>
+	<Sheet.Content side="right" class="w-full overflow-y-auto sm:max-w-md">
+		{#if selectedCircle}
+			<Sheet.Header>
+				<Sheet.Title class="flex items-center gap-2">
+					<span class="text-xl">{selectedCircle.emoji || '👥'}</span>
+					{selectedCircle.name}
+				</Sheet.Title>
+			</Sheet.Header>
+			<div class="px-4 pb-8">
+				<CircleDetail
+					circle={selectedCircle}
+					{currentUserId}
+					onChanged={refresh}
+					onClose={() => (selectedCircle = null)}
+				/>
+			</div>
+		{/if}
+	</Sheet.Content>
+</Sheet.Root>
+
+<!-- Propose 1:1 meetup -->
 <Dialog.Root open={planFor !== null} onOpenChange={(v) => !v && (planFor = null)}>
 	<Dialog.Content class="sm:max-w-md">
 		{#if planFor}
@@ -421,14 +584,7 @@
 					</div>
 					<div class="space-y-1">
 						<Label for="plan-dur" class="text-xs">Minutes</Label>
-						<Input
-							id="plan-dur"
-							type="number"
-							min="15"
-							max="720"
-							step="15"
-							bind:value={planDuration}
-						/>
+						<Input id="plan-dur" type="number" min="15" max="720" step="15" bind:value={planDuration} />
 					</div>
 				</div>
 				<div class="flex justify-end gap-2">

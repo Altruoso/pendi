@@ -21,6 +21,14 @@ import {
   FriendshipRepository,
   MeetupRepository,
 } from "./repositories/social.repository";
+import {
+  AvailabilityGrantRepository,
+  AvailabilityWindowRepository,
+  CircleMembershipRepository,
+  CircleRepository,
+  HangoutRepository,
+  InviteRepository,
+} from "./repositories/circles.repository";
 import { ChatMessageRepository } from "./repositories/chat.repository";
 import { HealthSnapshotRepository } from "./repositories/health.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
@@ -51,6 +59,12 @@ export interface PendiRepositories {
   cycleLogs: CycleLogRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
+  circles: CircleRepository;
+  circleMembers: CircleMembershipRepository;
+  invites: InviteRepository;
+  availabilityWindows: AvailabilityWindowRepository;
+  availabilityGrants: AvailabilityGrantRepository;
+  hangouts: HangoutRepository;
   chatMessages: ChatMessageRepository;
   healthSnapshots: HealthSnapshotRepository;
   dayCopies: DayCopyRepository;
@@ -79,6 +93,12 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     cycleLogs: new CycleLogRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
+    circles: new CircleRepository(handle),
+    circleMembers: new CircleMembershipRepository(handle),
+    invites: new InviteRepository(handle),
+    availabilityWindows: new AvailabilityWindowRepository(handle),
+    availabilityGrants: new AvailabilityGrantRepository(handle),
+    hangouts: new HangoutRepository(handle),
     chatMessages: new ChatMessageRepository(handle),
     healthSnapshots: new HealthSnapshotRepository(handle),
     dayCopies: new DayCopyRepository(handle),

@@ -1,0 +1,89 @@
+<script lang="ts">
+	import type { Hangout, Weekday } from '@pendi/types';
+	import { Button } from '@pendi/ui/button';
+	import { CalendarHeart, Repeat, Check, Trash2 } from '@lucide/svelte';
+
+	let {
+		hangout,
+		currentUserId,
+		onRespond,
+		onDelete
+	}: {
+		hangout: Hangout;
+		currentUserId: string;
+		onRespond: (status: 'going' | 'declined') => void;
+		onDelete: () => void;
+	} = $props();
+
+	const WD_LABEL: Record<Weekday, string> = {
+		MO: 'Mon',
+		TU: 'Tue',
+		WE: 'Wed',
+		TH: 'Thu',
+		FR: 'Fri',
+		SA: 'Sat',
+		SU: 'Sun'
+	};
+
+	const dayLabel = (date: string) => {
+		const today = new Date().toISOString().slice(0, 10);
+		if (date === today) return 'Today';
+		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
+			weekday: 'short',
+			month: 'short',
+			day: 'numeric'
+		});
+	};
+
+	const when = $derived(
+		hangout.recurrence.kind === 'once'
+			? dayLabel(hangout.recurrence.date)
+			: `Weekly · ${hangout.recurrence.days.map((d) => WD_LABEL[d]).join(', ')}`
+	);
+	const recurring = $derived(hangout.recurrence.kind === 'weekly');
+	const goingCount = $derived(hangout.rsvps.filter((r) => r.status === 'going').length);
+	const isOrganizer = $derived(hangout.organizer.id === currentUserId);
+</script>
+
+<div class="flex items-center gap-3 rounded-xl border p-3">
+	<div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection">
+		{#if recurring}<Repeat class="size-4" />{:else}<CalendarHeart class="size-4" />{/if}
+	</div>
+	<div class="min-w-0 flex-1">
+		<p class="truncate text-sm font-medium">{hangout.title}</p>
+		<p class="truncate text-xs text-muted-foreground">
+			{when} · {hangout.startLocal} · {hangout.durationMin} min
+			{#if goingCount}· {goingCount} going{/if}
+		</p>
+	</div>
+
+	{#if hangout.myRsvp === 'going'}
+		<span class="inline-flex items-center gap-1 text-xs font-medium text-kind-connection">
+			<Check class="size-3.5" /> Going
+		</span>
+		<Button size="sm" variant="ghost" class="text-xs" onclick={() => onRespond('declined')}>
+			Can't
+		</Button>
+	{:else}
+		<Button size="sm" class="gap-1" onclick={() => onRespond('going')}>
+			<Check class="size-3.5" /> I'm in
+		</Button>
+		{#if hangout.myRsvp !== 'declined'}
+			<Button size="sm" variant="ghost" class="text-xs" onclick={() => onRespond('declined')}>
+				No
+			</Button>
+		{/if}
+	{/if}
+
+	{#if isOrganizer}
+		<Button
+			size="icon"
+			variant="ghost"
+			class="size-8 text-muted-foreground"
+			aria-label="Delete hangout"
+			onclick={onDelete}
+		>
+			<Trash2 class="size-4" />
+		</Button>
+	{/if}
+</div>

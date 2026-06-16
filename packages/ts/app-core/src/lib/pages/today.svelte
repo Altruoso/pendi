@@ -9,7 +9,7 @@
 		DateFormatter,
 		type CalendarDate
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Plus } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Plus, Clock } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
@@ -19,6 +19,7 @@
 	import { loadProfile } from '$lib/profile.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
+	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import {
@@ -42,6 +43,7 @@
 	// The day whose schedule we're viewing — navigable into the past and future.
 	let selectedDate = $state<CalendarDate>(todayDate);
 	const dateStr = $derived(selectedDate.toString());
+	let offerOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
@@ -554,7 +556,10 @@
 				<TodosCard />
 				<PursuitNudge />
 			{/if}
-			<div class="mb-3 flex justify-end">
+			<div class="mb-3 flex justify-end gap-2">
+				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
+					<Clock class="size-4" /> Offer free time
+				</Button>
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
 					<Plus class="size-4" /> Add event
 				</Button>
@@ -594,6 +599,7 @@
 				defaultStartMin={editorStart}
 				onsaved={buildDay}
 			/>
+			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<p class="font-medium">Let's finish setting up your days.</p>

@@ -90,6 +90,9 @@ services:
       PORT: "3000"
       SURREALDB_URL: ws://surrealdb:8000/rpc
       VALKEY_URL: redis://valkey:6379
+      # Reach Mailpit over the compose network (the .env default `localhost`
+      # is for host-run dev). Powers verification, reminder & invite emails.
+      SMTP_HOST: mailpit
       # pnpm's verify-deps-before-run auto-install must run non-interactively
       # (no TTY in containers) instead of aborting into a restart loop.
       CI: "true"
@@ -102,6 +105,8 @@ services:
       surrealdb:
         condition: service_started
       valkey:
+        condition: service_started
+      mailpit:
         condition: service_started
     restart: unless-stopped
 

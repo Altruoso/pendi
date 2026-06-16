@@ -38,6 +38,22 @@ export {
   type FriendshipRow,
   type MeetupRow,
 } from "./repositories/social.repository";
+export {
+  CircleRepository,
+  CircleMembershipRepository,
+  InviteRepository,
+  AvailabilityWindowRepository,
+  AvailabilityGrantRepository,
+  HangoutRepository,
+  type CircleRow,
+  type CircleMemberRow,
+  type InviteRow,
+  type HangoutRow,
+  type HangoutRsvpRow,
+  type HangoutRecurrenceRow,
+  type StoredAvailabilityWindow,
+  type StoredGrant,
+} from "./repositories/circles.repository";
 export { ChatMessageRepository } from "./repositories/chat.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
