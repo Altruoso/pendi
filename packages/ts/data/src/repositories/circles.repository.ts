@@ -102,7 +102,9 @@ export class CircleRepository extends BaseRepository {
   }
 
   async remove(id: string): Promise<void> {
-    await this.db.query(`DELETE circle WHERE meta::id(id) = $cid;`, { cid: id });
+    await this.db.query(`DELETE circle WHERE meta::id(id) = $cid;`, {
+      cid: id,
+    });
   }
 }
 
@@ -164,10 +166,10 @@ export class CircleMembershipRepository extends BaseRepository {
   }
 
   async remove(circleId: string, userId: string): Promise<void> {
-    await this.db.query(
-      `DELETE type::record('circle_member', [$cid, $uid]);`,
-      { cid: circleId, uid: userId },
-    );
+    await this.db.query(`DELETE type::record('circle_member', [$cid, $uid]);`, {
+      cid: circleId,
+      uid: userId,
+    });
   }
 
   async removeAllForCircle(circleId: string): Promise<void> {
@@ -290,7 +292,9 @@ export class InviteRepository extends BaseRepository {
   }
 
   async removeForCircle(circleId: string): Promise<void> {
-    await this.db.query(`DELETE invite WHERE circle = $cid;`, { cid: circleId });
+    await this.db.query(`DELETE invite WHERE circle = $cid;`, {
+      cid: circleId,
+    });
   }
 
   async purgeForUser(userId: string): Promise<void> {
@@ -343,10 +347,9 @@ export class AvailabilityWindowRepository extends BaseRepository {
   }
 
   async purgeFor(userId: string): Promise<void> {
-    await this.db.query(
-      `DELETE type::record('availability_window', $uid);`,
-      { uid: userId },
-    );
+    await this.db.query(`DELETE type::record('availability_window', $uid);`, {
+      uid: userId,
+    });
   }
 }
 
@@ -383,10 +386,9 @@ export class AvailabilityGrantRepository extends BaseRepository {
   }
 
   async purgeFor(userId: string): Promise<void> {
-    await this.db.query(
-      `DELETE type::record('availability_grant', $uid);`,
-      { uid: userId },
-    );
+    await this.db.query(`DELETE type::record('availability_grant', $uid);`, {
+      uid: userId,
+    });
   }
 }
 
@@ -420,11 +422,12 @@ export class HangoutRepository extends BaseRepository {
     });
   }
 
-  /** Every weekly hangout across all circles — the cron materializes these. */
+  /** Every weekly hangout across all circles — the cron materializes these.
+   *  No LIMIT: the daily cron must see them all (truncation would silently drop
+   *  occurrences). */
   async listActiveRecurring(): Promise<HangoutRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT *, meta::id(id) AS id FROM hangout
-         WHERE recurrence.kind = 'weekly' LIMIT 1000;`,
+      `SELECT *, meta::id(id) AS id FROM hangout WHERE recurrence.kind = 'weekly';`,
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);

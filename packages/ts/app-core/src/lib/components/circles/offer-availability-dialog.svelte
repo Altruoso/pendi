@@ -5,6 +5,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Clock, Check } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { localDateStr } from '$lib/local-date.js';
 
 	let { open = $bindable(false), date }: { open?: boolean; date: string } = $props();
 
@@ -16,7 +17,7 @@
 	let saving = $state(false);
 
 	const dateLabel = $derived(
-		date === new Date().toISOString().slice(0, 10)
+		date === localDateStr()
 			? 'today'
 			: new Date(`${date}T00:00:00`).toLocaleDateString('en', {
 					weekday: 'long',
@@ -122,7 +123,9 @@
 			<div class="flex justify-end gap-2">
 				<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
 				<Button disabled={saving || selectedCount === 0} onclick={offer}>
-					{saving ? 'Offering…' : `Offer ${selectedCount || ''} slot${selectedCount === 1 ? '' : 's'}`}
+					{saving
+						? 'Offering…'
+						: `Offer ${selectedCount || ''} slot${selectedCount === 1 ? '' : 's'}`}
 				</Button>
 			</div>
 		{/if}

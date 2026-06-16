@@ -47,12 +47,18 @@ export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 	const cached = friendAvatarCache.get(userId);
 	if (cached) return cached;
 	const pending = (async () => {
-		const res = await doFetch(
-			`${apiUrl()}/circles/users/${encodeURIComponent(userId)}/avatar`,
-			{ headers: authHeaders() }
-		);
-		if (!res.ok) return null; // 404 (none) / 403 (not allowed) → fall back to initials
-		return URL.createObjectURL(await res.blob());
+		try {
+			const res = await doFetch(`${apiUrl()}/circles/users/${encodeURIComponent(userId)}/avatar`, {
+				headers: authHeaders()
+			});
+			// 404 (none) / 403 (not allowed) cache as null — a real, stable answer.
+			if (!res.ok) return null;
+			return URL.createObjectURL(await res.blob());
+		} catch {
+			// Transient network error — drop the entry so the next render can retry.
+			friendAvatarCache.delete(userId);
+			return null;
+		}
 	})();
 	friendAvatarCache.set(userId, pending);
 	return pending;

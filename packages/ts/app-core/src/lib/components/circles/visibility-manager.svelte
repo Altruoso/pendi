@@ -4,17 +4,13 @@
 	import type { AvailabilityGrant, PublicUser } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
-	import { Label } from '@pendi/ui/label';
 	import { Input } from '@pendi/ui/input';
 	import { Separator } from '@pendi/ui/separator';
 	import { X, Globe } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import AvatarChip from './avatar-chip.svelte';
 
-	let {
-		friends = [],
-		onChanged
-	}: { friends?: PublicUser[]; onChanged?: () => void } = $props();
+	let { friends = [], onChanged }: { friends?: PublicUser[]; onChanged?: () => void } = $props();
 
 	let grants = $state<AvailabilityGrant[]>([]);
 	let everyoneUntil = $state('');
@@ -55,17 +51,26 @@
 
 	const toggleEveryone = (on: boolean) =>
 		on
-			? apply(() => api.addAvailabilityGrant({ scope: 'everyone', expiresAt: endOfDay(everyoneUntil) }))
+			? apply(() =>
+					api.addAvailabilityGrant({ scope: 'everyone', expiresAt: endOfDay(everyoneUntil) })
+				)
 			: everyone && apply(() => api.removeAvailabilityGrant(everyone.id));
 
+	// The server upserts one grant per (scope, target), so re-adding "everyone"
+	// just updates its expiry — it never creates a duplicate.
 	const reapplyEveryoneExpiry = () => {
-		if (everyone) apply(() => api.addAvailabilityGrant({ scope: 'everyone', expiresAt: endOfDay(everyoneUntil) }));
+		if (everyone)
+			apply(() =>
+				api.addAvailabilityGrant({ scope: 'everyone', expiresAt: endOfDay(everyoneUntil) })
+			);
 	};
 
 	function allowPerson() {
 		if (!pickFriend) return;
 		const until = endOfDay(personUntil);
-		apply(() => api.addAvailabilityGrant({ scope: 'person', targetId: pickFriend, expiresAt: until }));
+		apply(() =>
+			api.addAvailabilityGrant({ scope: 'person', targetId: pickFriend, expiresAt: until })
+		);
 		pickFriend = '';
 		personUntil = '';
 	}

@@ -9,6 +9,7 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import { UserPlus, Clock, CalendarHeart, LogOut, Trash2, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
 	import EmailChipsInput from './email-chips-input.svelte';
 	import HangoutForm from './hangout-form.svelte';
@@ -39,8 +40,7 @@
 	const isOwner = $derived(circle.role === 'owner');
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
 	const dayLabel = (date: string) => {
-		const today = new Date().toISOString().slice(0, 10);
-		if (date === today) return 'Today';
+		if (date === localDateStr()) return 'Today';
 		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
 			weekday: 'short',
 			month: 'short',
@@ -182,7 +182,9 @@
 			{/each}
 			{#each circle.pendingInvites as p (p.id)}
 				<div class="flex items-center gap-3 rounded-lg border border-dashed p-2 opacity-70">
-					<div class="flex size-8 items-center justify-center rounded-full bg-muted text-xs">✉️</div>
+					<div class="flex size-8 items-center justify-center rounded-full bg-muted text-xs">
+						✉️
+					</div>
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-sm">{p.email}</p>
 						<p class="text-xs text-muted-foreground">Invited — waiting on them</p>
@@ -207,7 +209,9 @@
 	<section class="space-y-3">
 		<div class="flex items-center gap-2">
 			<Switch id="circle-share-{circle.id}" checked={share} onCheckedChange={toggleShare} />
-			<Label for="circle-share-{circle.id}" class="text-sm">Share my open hours with this circle</Label>
+			<Label for="circle-share-{circle.id}" class="text-sm"
+				>Share my open hours with this circle</Label
+			>
 		</div>
 		<Button size="sm" variant="outline" class="gap-1.5" onclick={findTimes}>
 			<Clock class="size-4" /> Find a time we're all free

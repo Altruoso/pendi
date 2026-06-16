@@ -45,6 +45,11 @@ export class PurgeService {
        DELETE item_read WHERE ${USER_WHERE};
        DELETE availability_window WHERE ${USER_WHERE};
        DELETE availability_grant WHERE ${USER_WHERE};
+       LET $delHangoutUids = (SELECT VALUE string::concat('hangout-', string::slice(meta::id(id), 0, 12))
+         FROM hangout WHERE organizer = $uid
+           OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));
+       DELETE override WHERE uid IN $delHangoutUids;
+       UPDATE hangout SET rsvps = rsvps[WHERE user != $uid] WHERE $uid IN rsvps.user;
        DELETE hangout WHERE organizer = $uid
          OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
        DELETE invite WHERE inviter = $uid OR invitedUserId = $uid

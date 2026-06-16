@@ -115,7 +115,10 @@ export class AvailabilityService {
   ): Promise<{ start: string; end: string }[]> {
     const result = await this.freeGaps(userId, date);
     if (!result) return [];
-    return result.gaps.map(([s, e]) => ({ start: clockOf(s), end: clockOf(e) }));
+    return result.gaps.map(([s, e]) => ({
+      start: clockOf(s),
+      end: clockOf(e),
+    }));
   }
 
   /**
@@ -156,7 +159,9 @@ export class AvailabilityService {
     const globalWeekly = ivs(
       active.filter((w) => !w.circleId && kindOf(w) === 'weekly'),
     );
-    const globalOnce = ivs(active.filter((w) => !w.circleId && kindOf(w) === 'once'));
+    const globalOnce = ivs(
+      active.filter((w) => !w.circleId && kindOf(w) === 'once'),
+    );
     const committedHere = forCircleId
       ? ivs(active.filter((w) => w.circleId === forCircleId))
       : [];
@@ -168,7 +173,9 @@ export class AvailabilityService {
     const hasWeeklyGlobal = wins.some(
       (w) => !w.circleId && kindOf(w) === 'weekly',
     );
-    const base = hasWeeklyGlobal ? intersectIntervals(gaps, globalWeekly, 30) : gaps;
+    const base = hasWeeklyGlobal
+      ? intersectIntervals(gaps, globalWeekly, 30)
+      : gaps;
     // One-time globals + this circle's commitments add to the baseline.
     const open = unionIntervals([
       ...base,

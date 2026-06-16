@@ -13,6 +13,7 @@
 	import { cn } from '@pendi/ui/utils';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { localDateStr } from '$lib/local-date.js';
 
 	let {
 		windows = [],
@@ -33,7 +34,7 @@
 		{ code: 'SA', short: 'S' },
 		{ code: 'SU', short: 'S' }
 	];
-	const todayStr = new Date().toISOString().slice(0, 10);
+	const todayStr = localDateStr();
 
 	let error = $state('');
 	let saved = $state(false);
@@ -75,7 +76,12 @@
 	function addWindow() {
 		$formData.windows = [
 			...$formData.windows,
-			{ kind: 'weekly', days: ['MO', 'TU', 'WE', 'TH', 'FR'] as Weekday[], start: '18:00', end: '21:00' }
+			{
+				kind: 'weekly',
+				days: ['MO', 'TU', 'WE', 'TH', 'FR'] as Weekday[],
+				start: '18:00',
+				end: '21:00'
+			}
 		];
 	}
 	const removeWindow = (i: number) =>
@@ -121,7 +127,9 @@
 					type="button"
 					class={cn(
 						'rounded-md px-2.5 py-1 text-xs font-medium transition',
-						win.kind === 'weekly' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+						win.kind === 'weekly'
+							? 'bg-primary text-primary-foreground'
+							: 'bg-muted text-muted-foreground'
 					)}
 					onclick={() => setKind(i, 'weekly')}>Weekly</button
 				>
@@ -129,7 +137,9 @@
 					type="button"
 					class={cn(
 						'rounded-md px-2.5 py-1 text-xs font-medium transition',
-						win.kind === 'once' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+						win.kind === 'once'
+							? 'bg-primary text-primary-foreground'
+							: 'bg-muted text-muted-foreground'
 					)}
 					onclick={() => setKind(i, 'once')}>One-time</button
 				>
@@ -139,7 +149,7 @@
 				<Input type="date" bind:value={win.date} min={todayStr} class="w-44" />
 			{:else}
 				<div class="flex flex-wrap gap-1">
-					{#each WD as wd}
+					{#each WD as wd (wd.code)}
 						<button
 							type="button"
 							class={cn(

@@ -63,7 +63,9 @@
 	</div>
 
 	<div class="space-y-1.5">
-		<span class="text-sm font-medium">Invite people <span class="text-muted-foreground">(optional)</span></span>
+		<span class="text-sm font-medium"
+			>Invite people <span class="text-muted-foreground">(optional)</span></span
+		>
 		<EmailChipsInput bind:value={emails} />
 		<p class="text-xs text-muted-foreground">
 			Add emails — we'll invite anyone, even if they're not on Pendi yet.

@@ -28,7 +28,9 @@
 	});
 </script>
 
-<main class="mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center px-5 text-center">
+<main
+	class="mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center px-5 text-center"
+>
 	{#if phase === 'loading'}
 		<Users class="size-8 animate-pulse text-muted-foreground" />
 		<p class="mt-3 text-sm text-muted-foreground">Accepting your invite…</p>
@@ -43,14 +45,18 @@
 			<Button variant="outline" href="/signup">Sign up</Button>
 		</div>
 	{:else if phase === 'ok'}
-		<div class="flex size-12 items-center justify-center rounded-full bg-kind-connection/15 text-kind-connection">
+		<div
+			class="flex size-12 items-center justify-center rounded-full bg-kind-connection/15 text-kind-connection"
+		>
 			<Check class="size-6" />
 		</div>
 		<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">You're in 🧡</h1>
 		<p class="mt-2 text-sm text-muted-foreground">The invite is accepted. Welcome to the circle.</p>
 		<Button class="mt-6" onclick={() => goto(resolve('/circle'))}>Open your circle</Button>
 	{:else}
-		<div class="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+		<div
+			class="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive"
+		>
 			<X class="size-6" />
 		</div>
 		<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Couldn't accept</h1>

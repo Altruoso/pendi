@@ -25,13 +25,17 @@ export class AvailabilityVisibilityService {
     private readonly circles: CircleRepository,
   ) {}
 
-  /** Live grants (expired ones pruned from storage on read). */
+  private isLive(g: StoredGrant): boolean {
+    return !g.expiresAt || Date.parse(g.expiresAt) > Date.now();
+  }
+
+  /**
+   * Live grants. Read-only — expired grants are filtered here and physically
+   * dropped only by the explicit mutations (add/remove), so the read path never
+   * writes (avoids a read-modify-write race with a concurrent mutation).
+   */
   async activeGrants(userId: string): Promise<StoredGrant[]> {
-    const all = await this.grants.getFor(userId);
-    const now = Date.now();
-    const live = all.filter((g) => !g.expiresAt || Date.parse(g.expiresAt) > now);
-    if (live.length !== all.length) await this.grants.setFor(userId, live);
-    return live;
+    return (await this.grants.getFor(userId)).filter((g) => this.isLive(g));
   }
 
   /** Does `viewer` get to see `owner`'s free/busy right now? */
@@ -70,6 +74,17 @@ export class AvailabilityVisibilityService {
   /** My grants, enriched for display (dead person/circle refs dropped). */
   async getGrants(userId: string): Promise<AvailabilityGrant[]> {
     const grants = await this.activeGrants(userId);
+    // Batch the circle lookups (persons are few — resolved individually).
+    const circleIds = [
+      ...new Set(
+        grants
+          .filter((g) => g.scope === 'circle' && g.target)
+          .map((g) => g.target as string),
+      ),
+    ];
+    const circleMap = new Map(
+      (await this.circles.byIds(circleIds)).map((c) => [c.id, c]),
+    );
     const out: AvailabilityGrant[] = [];
     for (const g of grants) {
       const base = {
@@ -89,12 +104,16 @@ export class AvailabilityVisibilityService {
           });
         }
       } else if (g.scope === 'circle' && g.target) {
-        const c = await this.circles.byId(g.target);
+        const c = circleMap.get(g.target);
         if (c) {
           out.push({
             ...base,
             scope: 'circle',
-            circle: { id: c.id, name: c.name, ...(c.emoji ? { emoji: c.emoji } : {}) },
+            circle: {
+              id: c.id,
+              name: c.name,
+              ...(c.emoji ? { emoji: c.emoji } : {}),
+            },
           });
         }
       }
@@ -122,7 +141,9 @@ export class AvailabilityVisibilityService {
     } else {
       targetId = undefined; // everyone takes no target
     }
-    const all = await this.grants.getFor(userId);
+    const all = (await this.grants.getFor(userId)).filter((g) =>
+      this.isLive(g),
+    );
     // One grant per (scope, target) — re-granting just updates the expiry.
     const next = all.filter(
       (g) => !(g.scope === scope && (g.target ?? '') === (targetId ?? '')),
@@ -138,14 +159,11 @@ export class AvailabilityVisibilityService {
     return this.getGrants(userId);
   }
 
-  async removeGrant(
-    userId: string,
-    id: string,
-  ): Promise<AvailabilityGrant[]> {
+  async removeGrant(userId: string, id: string): Promise<AvailabilityGrant[]> {
     const all = await this.grants.getFor(userId);
     await this.grants.setFor(
       userId,
-      all.filter((g) => g.id !== id),
+      all.filter((g) => g.id !== id && this.isLive(g)),
     );
     return this.getGrants(userId);
   }
@@ -164,7 +182,10 @@ export class AvailabilityVisibilityService {
     const all = await this.grants.getFor(userId);
     await this.grants.setFor(
       userId,
-      all.filter((g) => !(g.scope === 'person' && g.target === personId)),
+      all.filter(
+        (g) =>
+          this.isLive(g) && !(g.scope === 'person' && g.target === personId),
+      ),
     );
   }
 
@@ -182,7 +203,10 @@ export class AvailabilityVisibilityService {
     const all = await this.grants.getFor(userId);
     await this.grants.setFor(
       userId,
-      all.filter((g) => !(g.scope === 'circle' && g.target === circleId)),
+      all.filter(
+        (g) =>
+          this.isLive(g) && !(g.scope === 'circle' && g.target === circleId),
+      ),
     );
   }
 }

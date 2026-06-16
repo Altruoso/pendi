@@ -144,8 +144,12 @@ export class SocialService {
     for (let i = 0; i < Math.min(days, 7); i++) {
       const date = addDays(start, i);
       const [mine, theirs] = await Promise.all([
-        this.availabilityService.windowedFreeIntervals(userId, date).catch(() => null),
-        this.availabilityService.windowedFreeIntervals(otherId, date).catch(() => null),
+        this.availabilityService
+          .windowedFreeIntervals(userId, date)
+          .catch(() => null),
+        this.availabilityService
+          .windowedFreeIntervals(otherId, date)
+          .catch(() => null),
       ]);
       if (!mine || !theirs) continue;
       for (const [as, ae] of mine) {

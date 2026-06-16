@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -61,6 +62,17 @@ const weekdayOf = (date: string): string =>
 const hangoutUid = (id: string): string => `hangout-${id.slice(0, 12)}`;
 const nowIso = (): string => new Date().toISOString();
 
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+/** Escape user-controlled text before interpolating into an HTML email. */
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+
 /**
  * Circles (shared groups) + email-backed invites with an accept-later state +
  * open-hours availability + one-time/recurring hangouts that land on each
@@ -70,6 +82,8 @@ const nowIso = (): string => new Date().toISOString();
  */
 @Injectable()
 export class CirclesService {
+  private readonly log = new Logger('CirclesService');
+
   constructor(
     private readonly circles: CircleRepository,
     private readonly members: CircleMembershipRepository,
@@ -281,7 +295,8 @@ export class CirclesService {
 
   async listIncoming(userId: string): Promise<IncomingInvite[]> {
     const me = await this.users.publicById(userId);
-    if (me?.email) await this.invites.claimByEmail(userId, me.email.toLowerCase());
+    if (me?.email)
+      await this.invites.claimByEmail(userId, me.email.toLowerCase());
     const rows = await this.invites.listIncomingForUser(userId);
     const fromUsers = await this.resolveUsers(rows.map((r) => r.inviter));
     const out: IncomingInvite[] = [];
@@ -437,9 +452,7 @@ export class CirclesService {
           : this.visibility.sharesWithCircle(m.user, circleId),
       ),
     );
-    const contributors = members
-      .filter((_, i) => shares[i])
-      .map((m) => m.user);
+    const contributors = members.filter((_, i) => shares[i]).map((m) => m.user);
     if (contributors.length < 2) return [];
 
     const out: MutualFreeWindow[] = [];
@@ -495,7 +508,7 @@ export class CirclesService {
       title: req.title.trim(),
       startLocal: req.startLocal,
       durationMin: req.durationMin,
-      recurrence: req.recurrence as HangoutRecurrenceRow,
+      recurrence: req.recurrence,
       rsvps,
       createdAt: nowIso(),
     });
@@ -529,7 +542,9 @@ export class CirclesService {
     const row = await this.hangoutsRepo.byId(hangoutId);
     if (!row) return;
     if (row.organizer !== userId) {
-      throw new ForbiddenException('Only the organizer can delete this hangout');
+      throw new ForbiddenException(
+        'Only the organizer can delete this hangout',
+      );
     }
     for (const r of row.rsvps) {
       if (r.status === 'going') await this.clearForMember(row, r.user);
@@ -584,10 +599,7 @@ export class CirclesService {
   }
 
   /** Pull a member out of every hangout in a circle (clear blocks + RSVP). */
-  private async detachMember(
-    circleId: string,
-    userId: string,
-  ): Promise<void> {
+  private async detachMember(circleId: string, userId: string): Promise<void> {
     const hangouts = await this.hangoutsRepo.listByCircle(circleId);
     for (const h of hangouts) {
       if (!h.rsvps.some((r) => r.user === userId)) continue;
@@ -645,7 +657,10 @@ export class CirclesService {
     const out: string[] = [];
     for (let i = 0; i < HORIZON_DAYS; i++) {
       const d = addDays(start, i);
-      if (d >= recurrence.anchorDate && recurrence.days.includes(weekdayOf(d))) {
+      if (
+        d >= recurrence.anchorDate &&
+        recurrence.days.includes(weekdayOf(d))
+      ) {
         out.push(d);
       }
     }
@@ -673,7 +688,11 @@ export class CirclesService {
               'Time with your circle — protect it like a meeting.',
           },
         })
-        .catch(() => undefined);
+        .catch((e) =>
+          this.log.warn(
+            `Hangout ${hangout.id}: failed to add block for ${memberId} on ${date}: ${String(e)}`,
+          ),
+        );
     }
   }
 
@@ -683,7 +702,13 @@ export class CirclesService {
   ): Promise<void> {
     const uid = hangoutUid(hangout.id);
     for (const date of this.occurrenceDates(hangout.recurrence)) {
-      await this.plans.removeOverride(memberId, date, uid).catch(() => undefined);
+      await this.plans
+        .removeOverride(memberId, date, uid)
+        .catch((e) =>
+          this.log.warn(
+            `Hangout ${hangout.id}: failed to clear block for ${memberId} on ${date}: ${String(e)}`,
+          ),
+        );
     }
   }
 
@@ -705,10 +730,14 @@ export class CirclesService {
     const lead = circleName
       ? `${inviterName} added you to their circle “${circleName}” on Pendi.`
       : `${inviterName} would like to connect with you on Pendi.`;
+    // Name & circle are user-controlled — escape before interpolating into HTML.
+    const leadHtml = circleName
+      ? `${escapeHtml(inviterName)} added you to their circle “${escapeHtml(circleName)}” on Pendi.`
+      : `${escapeHtml(inviterName)} would like to connect with you on Pendi.`;
     const cta = isUser ? 'Open Pendi' : 'Join Pendi';
     const html = `
       <div style="font-family:system-ui,sans-serif;max-width:480px">
-        <p>${lead}</p>
+        <p>${leadHtml}</p>
         <p>Pendi helps you and your people find time you're actually both free — and make it a plan.</p>
         <p><a href="${link}"
               style="display:inline-block;padding:10px 18px;border-radius:10px;background:#e8743b;color:#fff;text-decoration:none">${cta}</a></p>
@@ -723,9 +752,7 @@ export class CirclesService {
     }
   }
 
-  private async resolveUsers(
-    ids: string[],
-  ): Promise<Map<string, PublicUser>> {
+  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
     const uniq = [...new Set(ids)];
     const map = new Map<string, PublicUser>();
     for (const id of uniq) {
@@ -762,7 +789,10 @@ export class CirclesService {
       ...(row.emoji ? { emoji: row.emoji } : {}),
       ...(row.color ? { color: row.color } : {}),
       role: me?.role ?? 'member',
-      shareAvailability: await this.visibility.sharesWithCircle(viewerId, row.id),
+      shareAvailability: await this.visibility.sharesWithCircle(
+        viewerId,
+        row.id,
+      ),
       members,
       pendingInvites,
       createdAt: row.createdAt,

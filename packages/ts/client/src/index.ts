@@ -937,7 +937,9 @@ export class PendiClient {
     return z
       .array(FreeGap)
       .parse(
-        await this.json(`/availability-windows/free-gaps?date=${encodeURIComponent(date)}`),
+        await this.json(
+          `/availability-windows/free-gaps?date=${encodeURIComponent(date)}`,
+        ),
       );
   }
 

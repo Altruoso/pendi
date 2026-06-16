@@ -2,6 +2,7 @@
 	import type { Hangout, Weekday } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { CalendarHeart, Repeat, Check, Trash2 } from '@lucide/svelte';
+	import { localDateStr } from '$lib/local-date.js';
 
 	let {
 		hangout,
@@ -26,8 +27,7 @@
 	};
 
 	const dayLabel = (date: string) => {
-		const today = new Date().toISOString().slice(0, 10);
-		if (date === today) return 'Today';
+		if (date === localDateStr()) return 'Today';
 		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
 			weekday: 'short',
 			month: 'short',
@@ -46,7 +46,9 @@
 </script>
 
 <div class="flex items-center gap-3 rounded-xl border p-3">
-	<div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection">
+	<div
+		class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection"
+	>
 		{#if recurring}<Repeat class="size-4" />{:else}<CalendarHeart class="size-4" />{/if}
 	</div>
 	<div class="min-w-0 flex-1">

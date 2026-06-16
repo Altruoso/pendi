@@ -30,6 +30,7 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import CircleCard from '$lib/components/circles/circle-card.svelte';
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
@@ -73,13 +74,13 @@
 	const pendingMeetups = $derived(meetups.filter((m) => m.status === 'pending'));
 	const upcomingMeetups = $derived(
 		meetups
-			.filter((m) => m.status === 'accepted' && m.date >= new Date().toISOString().slice(0, 10))
+			.filter((m) => m.status === 'accepted' && m.date >= localDateStr())
 			.sort((a, b) => a.date.localeCompare(b.date))
 	);
 
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 	const dayLabel = (date: string) => {
-		const today = new Date().toISOString().slice(0, 10);
+		const today = localDateStr();
 		if (date === today) return 'Today';
 		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
 			weekday: 'short',
@@ -209,7 +210,7 @@
 
 	function openPlan(f: FriendEdge, w?: MutualFreeWindow) {
 		planFor = f;
-		planDate = w?.date ?? new Date().toISOString().slice(0, 10);
+		planDate = w?.date ?? localDateStr();
 		planStart = w?.start ?? '17:00';
 		planDuration = 90;
 		planTitle = `Catch up with ${firstName(f.user.name)}`;
@@ -239,7 +240,9 @@
 	async function respondMeetup(m: Meetup, acceptIt: boolean) {
 		try {
 			await api.respondMeetup(m.id, acceptIt);
-			toast.success(acceptIt ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.');
+			toast.success(
+				acceptIt ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.'
+			);
 			meetups = await api.getMeetups();
 		} catch {
 			toast.error("Couldn't respond just now.");
@@ -359,7 +362,12 @@
 						<Button size="sm" class="gap-1" onclick={() => respondInvite(inv, true)}>
 							<Check class="size-3.5" /> Accept
 						</Button>
-						<Button size="sm" variant="ghost" aria-label="Decline" onclick={() => respondInvite(inv, false)}>
+						<Button
+							size="sm"
+							variant="ghost"
+							aria-label="Decline"
+							onclick={() => respondInvite(inv, false)}
+						>
 							<X class="size-3.5" />
 						</Button>
 					</div>
@@ -458,7 +466,9 @@
 								class="gap-1"
 								onclick={() => toggleFriendWindows(f)}
 								disabled={!f.theyShare}
-								title={!f.theyShare ? `${firstName(f.user.name)} isn't sharing their free time with you` : undefined}
+								title={!f.theyShare
+									? `${firstName(f.user.name)} isn't sharing their free time with you`
+									: undefined}
 							>
 								<Clock class="size-3.5" /> Free together
 								{#if expanded === f.user.id}<ChevronUp class="size-3.5" />{:else}<ChevronDown
@@ -475,7 +485,9 @@
 								{:else}
 									{#each friendWindows.slice(0, 6) as w (w.date + w.start)}
 										<div class="flex items-center gap-2 text-sm">
-											<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
+											<span class="w-24 shrink-0 text-xs text-muted-foreground"
+												>{dayLabel(w.date)}</span
+											>
 											<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
 											<Button
 												size="sm"
@@ -530,7 +542,9 @@
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>New circle</Dialog.Title>
-			<Dialog.Description>A shared group — everyone in it can see each other and plan together.</Dialog.Description>
+			<Dialog.Description
+				>A shared group — everyone in it can see each other and plan together.</Dialog.Description
+			>
 		</Dialog.Header>
 		<CreateCircleForm onCreated={onCircleCreated} />
 	</Dialog.Content>
@@ -584,7 +598,14 @@
 					</div>
 					<div class="space-y-1">
 						<Label for="plan-dur" class="text-xs">Minutes</Label>
-						<Input id="plan-dur" type="number" min="15" max="720" step="15" bind:value={planDuration} />
+						<Input
+							id="plan-dur"
+							type="number"
+							min="15"
+							max="720"
+							step="15"
+							bind:value={planDuration}
+						/>
 					</div>
 				</div>
 				<div class="flex justify-end gap-2">

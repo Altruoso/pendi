@@ -15,6 +15,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import { api } from '$lib/api.js';
+	import { localDateStr } from '$lib/local-date.js';
 
 	let {
 		circleId,
@@ -36,7 +37,7 @@
 		{ code: 'SU', short: 'S' }
 	];
 
-	const todayStr = new Date().toISOString().slice(0, 10);
+	const todayStr = localDateStr();
 
 	// Flat form schema — the wire `recurrence` is a discriminated union, so we
 	// collect fields flatly and assemble it on submit.
@@ -139,7 +140,7 @@
 		<div class="space-y-1.5">
 			<span class="text-sm font-medium">Repeats on</span>
 			<div class="flex flex-wrap gap-1">
-				{#each WD as wd}
+				{#each WD as wd (wd.code)}
 					<button
 						type="button"
 						class={cn(
