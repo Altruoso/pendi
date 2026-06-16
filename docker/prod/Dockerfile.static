@@ -9,6 +9,9 @@
 #   showcase : PKG=@pendi/showcase  APP_DIR=apps/pendi/showcase
 #   web      : PKG=@pendi/web       APP_DIR=apps/pendi/web
 #              PUBLIC_API_URL=https://app.pendi.io/api  PUBLIC_URL=https://app.pendi.io
+#   admin    : PKG=@pendi/admin-web APP_DIR=apps/admin/web   (INTERNAL only)
+#              PUBLIC_PENDI_API_URL=https://app.pendi.io/api
+#              PUBLIC_ADMIN_API_URL=https://admin.internal.example/admin/api
 #
 # Build from the repo ROOT (Dokploy uses the repo root as context by default).
 
@@ -19,12 +22,17 @@ ARG APP_DIR
 FROM node:22-slim AS build
 ARG PKG
 ARG APP_DIR
-# SvelteKit bakes PUBLIC_* at build time ($env/static/public). Only the web app
-# uses these; landing/showcase ignore them (defaults keep the build env-free).
+# SvelteKit bakes PUBLIC_* at build time. The web app uses PUBLIC_API_URL/
+# PUBLIC_URL; the admin app uses PUBLIC_PENDI_API_URL/PUBLIC_ADMIN_API_URL;
+# landing/showcase ignore them all (defaults keep the build env-free).
 ARG PUBLIC_API_URL=""
 ARG PUBLIC_URL=""
+ARG PUBLIC_PENDI_API_URL=""
+ARG PUBLIC_ADMIN_API_URL=""
 ENV PUBLIC_API_URL=$PUBLIC_API_URL
 ENV PUBLIC_URL=$PUBLIC_URL
+ENV PUBLIC_PENDI_API_URL=$PUBLIC_PENDI_API_URL
+ENV PUBLIC_ADMIN_API_URL=$PUBLIC_ADMIN_API_URL
 WORKDIR /app
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH

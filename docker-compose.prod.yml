@@ -104,6 +104,61 @@ services:
     #   - traefik.http.routers.pendi-api.tls.certresolver=letsencrypt
     #   - traefik.http.services.pendi-api.loadbalancer.server.port=3000
 
+  # ── Admin console (internal) ────────────────────────────────────────────────
+  # God-mode cross-user admin & analytics API. Two layers of defense:
+  #   1. It only ever serves allowlisted admins (ADMIN_EMAILS), and
+  #   2. it MUST also be gated at the edge — never expose it on a public domain.
+  # The Traefik labels below stay commented so it does NOT auto-route; enable them
+  # in Dokploy on an internal/allowlisted host (see docs/DEPLOY.md). The admin WEB
+  # is a static SvelteKit app deployed like the other frontends (Dockerfile.static,
+  # PKG=@pendi/admin-web, APP_DIR=apps/admin/web) — also behind the allowlist.
+  admin-api:
+    build:
+      context: .
+      dockerfile: docker/prod/Dockerfile.admin-api
+    environment:
+      NODE_ENV: production
+      ADMIN_API_PORT: "3001"
+      # Data layer (in-network hostname) — same DB as the user-facing API.
+      SURREALDB_URL: ws://surrealdb:8000/rpc
+      SURREALDB_NAMESPACE: ${SURREALDB_NAMESPACE}
+      SURREALDB_DATABASE: ${SURREALDB_DATABASE}
+      SURREALDB_USER: ${SURREALDB_USER}
+      SURREALDB_PASS: ${SURREALDB_PASS}
+      # Must match the API so it validates the SAME Better Auth sessions.
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL}
+      # Allowlist of admin emails (EMPTY = deny everyone) + the admin web origin.
+      ADMIN_EMAILS: ${ADMIN_EMAILS}
+      ADMIN_CORS_ORIGIN: ${ADMIN_CORS_ORIGIN}
+    depends_on:
+      - surrealdb
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/admin/api/_health').then(()=>process.exit(0)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    # NOT routed by default. To expose it, set a domain on THIS service in Dokploy
+    # (Path Prefix /admin/api) AND attach an IP-allowlist middleware. Standalone
+    # Traefik example (Traefik v3 `ipallowlist`; v2 uses `ipwhitelist` — set your
+    # office/VPN CIDRs and cert resolver):
+    # labels:
+    #   - traefik.enable=true
+    #   - "traefik.http.routers.pendi-admin-api.rule=Host(`admin.pendi.io`) && PathPrefix(`/admin/api`)"
+    #   - traefik.http.routers.pendi-admin-api.entrypoints=websecure
+    #   - traefik.http.routers.pendi-admin-api.tls.certresolver=letsencrypt
+    #   - traefik.http.services.pendi-admin-api.loadbalancer.server.port=3001
+    #   - "traefik.http.routers.pendi-admin-api.middlewares=admin-allowlist@docker"
+    #   - "traefik.http.middlewares.admin-allowlist.ipallowlist.sourcerange=203.0.113.0/24,10.0.0.0/8"
+
 volumes:
   surreal-data:
   valkey-data:

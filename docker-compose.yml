@@ -24,6 +24,8 @@ x-app-volumes: &app-volumes
   - /app/node_modules
   - /app/apps/pendi/api/node_modules
   - /app/apps/pendi/web/node_modules
+  - /app/apps/admin/api/node_modules
+  - /app/apps/admin/web/node_modules
   - /app/packages/ts/agent/node_modules
   - /app/packages/ts/app-core/node_modules
   - /app/packages/ts/client/node_modules
@@ -128,6 +130,51 @@ services:
       packages:
         condition: service_completed_successfully
       api:
+        condition: service_started
+    restart: unless-stopped
+
+  # Admin API — internal cross-user admin & analytics backend (allowlist-gated).
+  admin-api:
+    container_name: pendi-admin-api
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm --filter @pendi/admin-api dev
+    env_file: .env
+    environment:
+      ADMIN_API_PORT: "3001"
+      SURREALDB_URL: ws://surrealdb:8000/rpc
+      # Validates Better Auth sessions against the same shared secret/DB as the API.
+      CI: "true"
+    ports:
+      - "${ADMIN_API_PORT:-3001}:3001"
+    volumes: *app-volumes
+    depends_on:
+      packages:
+        condition: service_completed_successfully
+      surrealdb:
+        condition: service_started
+    restart: unless-stopped
+
+  # Admin web — internal SvelteKit SPA console.
+  admin-web:
+    container_name: pendi-admin-web
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm --filter @pendi/admin-web dev
+    env_file: .env
+    environment:
+      CI: "true" # see api service — non-interactive pnpm auto-install
+    ports:
+      - "${ADMIN_WEB_PORT:-5174}:5174"
+    volumes: *app-volumes
+    depends_on:
+      packages:
+        condition: service_completed_successfully
+      admin-api:
         condition: service_started
     restart: unless-stopped
 
