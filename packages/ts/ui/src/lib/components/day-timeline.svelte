@@ -180,6 +180,16 @@
 		const [h, m] = s.split(':').map(Number);
 		return Number.isFinite(h) && Number.isFinite(m) ? clock(h, m) : s;
 	};
+	/** Compact label for the narrow time axis: in 12h, the hour shows "7 AM" and
+	 *  quarters show "7:15" (the period is implied by the hour above), so labels
+	 *  never wrap the gutter. 24h keeps "HH:MM". */
+	const axisLabel = (min: number, isHour: boolean): string => {
+		if (!hour12) return hhmm(min);
+		const hr = ((Math.floor(min / 60) % 24) + 24) % 24;
+		const h12 = hr % 12 === 0 ? 12 : hr % 12;
+		if (isHour) return `${h12} ${hr < 12 ? 'AM' : 'PM'}`;
+		return `${h12}:${String(min % 60).padStart(2, '0')}`;
+	};
 
 	const tz = getLocalTimeZone();
 	const isToday = $derived(today(tz).toString() === date);
@@ -584,12 +594,12 @@
 			{#each ticks as t (t.min)}
 				<span
 					class={cn(
-						'absolute right-1.5 -translate-y-1/2 text-[10px] tabular-nums',
+						'absolute right-1.5 -translate-y-1/2 text-[10px] whitespace-nowrap tabular-nums',
 						t.isHour ? 'text-muted-foreground font-medium' : 'text-muted-foreground/45'
 					)}
 					style="top:{y(t.min)}px"
 				>
-					{hhmm(t.min)}
+					{axisLabel(t.min, t.isHour)}
 				</span>
 			{/each}
 		</div>
