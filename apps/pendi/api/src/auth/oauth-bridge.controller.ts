@@ -81,7 +81,7 @@ export class OAuthBridgeController {
       !!this.config.get<string>(idKey) && !!this.config.get<string>(secretKey);
     return {
       discord: has('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET'),
-      google: has('GOOGLE_AUTH_CLIENT_ID', 'GOOGLE_AUTH_CLIENT_SECRET'),
+      google: has('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'),
     };
   }
 

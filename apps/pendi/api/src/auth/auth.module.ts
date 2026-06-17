@@ -103,10 +103,8 @@ const AUTH_DB = Symbol('AUTH_DB');
           })(),
           // Google OAuth: only enabled when both credentials are set.
           google: (() => {
-            const clientId = config.get<string>('GOOGLE_AUTH_CLIENT_ID');
-            const clientSecret = config.get<string>(
-              'GOOGLE_AUTH_CLIENT_SECRET',
-            );
+            const clientId = config.get<string>('GOOGLE_CLIENT_ID');
+            const clientSecret = config.get<string>('GOOGLE_CLIENT_SECRET');
             return clientId && clientSecret
               ? { clientId, clientSecret }
               : undefined;

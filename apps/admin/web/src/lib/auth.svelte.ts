@@ -39,9 +39,29 @@ class AdminAuth {
 	user = $state<AdminUser | null>(null);
 	/** True once the initial session check has settled. */
 	loaded = $state(false);
+	/** Whether the backend has Google OAuth configured — gates the login button
+	 *  so it never shows when a click would just error. */
+	googleAvailable = $state(false);
+	private providersChecked = false;
 
 	get isLoggedIn(): boolean {
 		return this.user !== null;
+	}
+
+	/** Ask the Pendi backend (once) which social providers are configured. On any
+	 *  failure the button stays hidden and a later call may retry. */
+	async ensureProviders(): Promise<void> {
+		if (this.providersChecked) return;
+		try {
+			const res = await fetch(`${PENDI_API_URL}/oauth/providers`);
+			if (res.ok) {
+				const data = (await res.json()) as { google?: boolean };
+				this.googleAvailable = !!data.google;
+				this.providersChecked = true;
+			}
+		} catch {
+			// Leave hidden; retried on the next mount.
+		}
 	}
 
 	async restore(): Promise<void> {

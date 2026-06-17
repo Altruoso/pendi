@@ -39,10 +39,15 @@
 	// Disconnecting a provider is safe as long as some OTHER login remains
 	// (another social account or the email/password `credential`).
 	const hasOtherLogin = (id: SocialProvider) => accounts.some((a) => a.providerId !== id);
+	// Show a provider only if it's already connected, or the server has it
+	// configured (so we never render a "Connect X" the backend would reject) —
+	// same gating the login/signup pages apply.
+	const visible = $derived(PROVIDERS.filter((p) => !!linkedOf(p.id) || auth.socialProviders[p.id]));
 
 	async function load() {
 		loading = true;
 		try {
+			await auth.ensureSocialProviders();
 			accounts = await auth.listLinkedAccounts();
 			// Fetch each connected provider's profile (avatar/name/handle/email) on
 			// demand; null if it can't be retrieved — the card still shows a basic
@@ -97,22 +102,21 @@
 	});
 </script>
 
-<section class="mt-10 space-y-3">
-	<div class="space-y-1">
-		<h2 class="font-medium">Connected accounts</h2>
-		<p class="text-sm text-muted-foreground">
-			Link Discord or Google to sign in with one tap. Your email and password keep working either
-			way.
-		</p>
-	</div>
-
-	{#if loading}
-		<div class="rounded-xl border p-4">
-			<p class="text-sm text-muted-foreground">Loading…</p>
+<!-- Render only once we know both the linked accounts and which providers the
+     server offers, and only when there's at least one to show (connected or
+     connectable) — otherwise the whole section stays hidden. -->
+{#if !loading && visible.length}
+	<section class="mt-10 space-y-3">
+		<div class="space-y-1">
+			<h2 class="font-medium">Connected accounts</h2>
+			<p class="text-sm text-muted-foreground">
+				Link a social account to sign in with one tap. Your email and password keep working either
+				way.
+			</p>
 		</div>
-	{:else}
+
 		<div class="space-y-3">
-			{#each PROVIDERS as p (p.id)}
+			{#each visible as p (p.id)}
 				{@const account = linkedOf(p.id)}
 				{@const profile = profiles[p.id]}
 				{@const initial = (profile?.name ?? p.name).trim().slice(0, 1).toUpperCase() || p.name[0]}
@@ -178,5 +182,5 @@
 				</div>
 			{/each}
 		</div>
-	{/if}
-</section>
+	</section>
+{/if}
