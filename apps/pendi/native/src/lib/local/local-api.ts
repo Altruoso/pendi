@@ -110,6 +110,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		respondHangout: () => serverOnly('Circles'),
 		deleteHangout: () => serverOnly('Circles'),
 		setAvailabilityWindows: () => serverOnly('Circles'),
+		// Live updates need a server to push from — standalone is single-device.
+		subscribeUpdates: () => serverOnly('Live updates'),
 		createExamPlan: () => serverOnly('Exam plans'),
 		updateExamPlan: () => serverOnly('Exam plans'),
 		confirmExamPlan: () => serverOnly('Exam plans'),

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Circle, Hangout, MutualFreeWindow } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -9,6 +9,7 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import { UserPlus, Clock, CalendarHeart, LogOut, Trash2, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
 	import MemberPicker from './member-picker.svelte';
@@ -57,6 +58,18 @@
 		hangouts = await api.getHangouts(circle.id).catch(() => []);
 	}
 	onMount(loadHangouts);
+
+	// Live: when anything in THIS circle changes (a member joins/leaves, a
+	// hangout, a sharing toggle), reload hangouts and drop any cached free-time
+	// result so the next "Find a time" recomputes against the new roster. The
+	// parent refreshes the circle object (members/invites) via onChanged.
+	const liveUnsub = onLive('circle.changed', (ev) => {
+		if (ev.circleId !== circle.id) return;
+		void loadHangouts();
+		windows = [];
+		windowsLoaded = false;
+	});
+	onDestroy(liveUnsub);
 
 	async function invite() {
 		if (!inviteEmails.length) return;
