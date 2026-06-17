@@ -109,8 +109,11 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
+          // Trim + `||` (not `??`): prod compose forwards an unset var as `""`,
+          // which is non-nullish — so `??` would pass an empty scheme through
+          // and the native deep-link origin would never be trusted.
           nativeRedirectScheme:
-            config.get<string>('OAUTH_NATIVE_REDIRECT') ??
+            config.get<string>('OAUTH_NATIVE_REDIRECT')?.trim() ||
             'pendi://auth/callback',
         }),
     },
