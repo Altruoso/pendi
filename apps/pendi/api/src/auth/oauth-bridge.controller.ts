@@ -25,9 +25,23 @@ export class OAuthBridgeController {
     private readonly config: ConfigService,
   ) {}
 
+  /**
+   * The native deep-link target. Defaults when the env var is unset OR empty:
+   * prod compose forwards it as `""` when not configured, and `""` is not
+   * nullish — so a plain `?? default` would leave the native scheme out of the
+   * allowlist, and the bridge would bounce native sign-ins to the web app
+   * instead of deep-linking back into the app. Trim + `||` covers both.
+   */
+  private nativeRedirect(): string {
+    return (
+      this.config.get<string>('OAUTH_NATIVE_REDIRECT')?.trim() ||
+      'pendi://auth/callback'
+    );
+  }
+
   /** Web/native callback targets we're willing to bounce a token to. */
   private allowedRedirects(): Set<string> {
-    const origins = [
+    const webTargets = [
       this.config.get<string>('PUBLIC_URL'),
       // The admin SPA is a separate origin that signs in through this same
       // backend, so its callback is a legitimate bounce target too.
@@ -37,11 +51,14 @@ export class OAuthBridgeController {
       .map((o) => o?.trim())
       .filter((o): o is string => !!o)
       .map((o) => `${o.replace(/\/+$/, '')}/auth/callback`);
-    const allowed = new Set(origins);
-    allowed.add(
-      this.config.get<string>('OAUTH_NATIVE_REDIRECT') ??
-        'pendi://auth/callback',
-    );
+    // Store canonical forms so the lookup (which canonicalizes the incoming
+    // redirect) compares like with like — query strings (the native `?new=1`
+    // deep link) and trailing slashes don't break the match.
+    const allowed = new Set<string>();
+    for (const t of [...webTargets, this.nativeRedirect()]) {
+      const c = this.canonical(t);
+      if (c) allowed.add(c);
+    }
     return allowed;
   }
 
