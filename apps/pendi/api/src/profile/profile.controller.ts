@@ -6,6 +6,7 @@ import {
   Get,
   Headers,
   HttpCode,
+  Inject,
   NotFoundException,
   Patch,
   PayloadTooLargeException,
@@ -15,6 +16,7 @@ import {
   UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
+import { fromNodeHeaders } from 'better-auth/node';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
@@ -26,6 +28,13 @@ import { buildBaseSchedule } from '@pendi/engine';
 import { AvatarRepository, ProfileRepository } from './profile.repository';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
+
+/** What `POST /profile/sync` pulled from the provider (null = not provided). */
+interface SyncedProfile {
+  name: string | null;
+  avatar: string | null;
+}
 
 /** Avatars: small, common web image types only. */
 const ALLOWED_AVATAR_MIME = new Set([
@@ -63,6 +72,7 @@ export class ProfileController {
     private readonly profiles: ProfileRepository,
     private readonly avatars: AvatarRepository,
     private readonly schedules: ScheduleRepository,
+    @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
   ) {}
 
   @Get()
@@ -133,7 +143,12 @@ export class ProfileController {
     await this.avatars.put(userId, bytes, mime);
   }
 
-  /** Stream the account avatar bytes (or 404 when none is set). */
+  /**
+   * The account avatar. Uploaded avatars stream as image bytes; an avatar synced
+   * from a connected account is a remote provider URL, returned as JSON
+   * `{ url }` so the client can use it directly in an `<img>` (provider CDNs are
+   * public, so no bearer token is needed). 404 when none is set.
+   */
   @Get('avatar')
   async getAvatar(
     @CurrentUserId() userId: string,
@@ -141,9 +156,68 @@ export class ProfileController {
   ): Promise<void> {
     const avatar = await this.avatars.get(userId);
     if (!avatar) throw new NotFoundException('No avatar set');
-    res.setHeader('Content-Type', avatar.mime);
     res.setHeader('Cache-Control', 'private, no-cache');
+    if (avatar.kind === 'url') {
+      res.json({ url: avatar.url });
+      return;
+    }
+    res.setHeader('Content-Type', avatar.mime);
     res.send(Buffer.from(avatar.bytes));
+  }
+
+  /**
+   * Pull the display name + avatar from a connected OAuth account into the Pendi
+   * profile. Name is stored verbatim (only if the provider gives one and a
+   * profile already exists); the avatar becomes the provider's URL (replacing any
+   * uploaded one). Email is never touched. Used by the "Sync profile" button and
+   * — to seed defaults — right after an OAuth sign-up. `provider` is optional;
+   * with one connected account we just use it.
+   */
+  @Post('sync')
+  async syncFromProvider(
+    @Body() body: { provider?: string },
+    @Req() req: Request,
+    @CurrentUserId() userId: string,
+  ): Promise<SyncedProfile> {
+    const headers = fromNodeHeaders(req.headers);
+    const accounts = await this.auth.api.listUserAccounts({ headers });
+    const social = accounts.filter((a) => a.providerId !== 'credential');
+    const account = body?.provider
+      ? social.find((a) => a.providerId === body.provider)
+      : social[0];
+    if (!account) {
+      throw new BadRequestException('No connected account to sync from');
+    }
+
+    let info: { user?: { name?: string; image?: string | null } };
+    try {
+      info = (await this.auth.api.accountInfo({
+        query: { accountId: account.accountId, providerId: account.providerId },
+        headers,
+      })) as { user?: { name?: string; image?: string | null } };
+    } catch {
+      throw new BadRequestException('Could not read the provider profile');
+    }
+
+    const result: SyncedProfile = { name: null, avatar: null };
+    const providerName = info?.user?.name?.trim();
+    const providerImage = info?.user?.image?.trim();
+
+    // Name → profile, only when the provider supplies one and a profile exists
+    // (a fresh OAuth sign-up has none yet — onboarding seeds the name instead).
+    if (providerName) {
+      const profile = await this.profiles.get(userId);
+      if (profile) {
+        await this.profiles.save(userId, { ...profile, name: providerName });
+        result.name = providerName;
+      }
+    }
+    // Avatar → the provider URL, replacing any previously-uploaded image.
+    if (providerImage) {
+      await this.avatars.putUrl(userId, providerImage);
+      result.avatar = providerImage;
+    }
+    return result;
   }
 
   /** Remove the account avatar. */

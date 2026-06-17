@@ -2,13 +2,50 @@
 	import { Credentials } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
+	import DiscordButton from '$lib/components/auth/discord-button.svelte';
+	import GoogleButton from '$lib/components/auth/google-button.svelte';
 
 	let error = $state('');
+	let discordBusy = $state(false);
+	let googleBusy = $state(false);
+
+	// Only show the social buttons the server can actually complete.
+	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	onMount(() => void auth.ensureSocialProviders());
+
+	// Social providers are available only when the server has them configured; the
+	// auth client exposes the methods regardless, so we just try and surface any
+	// failure (PROVIDER_NOT_FOUND → a friendly "not available" message).
+	async function signInDiscord() {
+		error = '';
+		discordBusy = true;
+		try {
+			// Web navigates the tab to Discord; native opens the system browser.
+			await auth.signInWithDiscord();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+		} finally {
+			discordBusy = false;
+		}
+	}
+
+	async function signInGoogle() {
+		error = '';
+		googleBusy = true;
+		try {
+			await auth.signInWithGoogle();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+		} finally {
+			googleBusy = false;
+		}
+	}
 
 	const form = superForm(defaults(zod4(Credentials)), {
 		SPA: true,
@@ -85,6 +122,23 @@
 			{$submitting ? 'Logging in…' : 'Log in'}
 		</Form.Button>
 	</form>
+
+	{#if showSocial}
+		<div class="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+			<span class="h-px flex-1 bg-border"></span>
+			or
+			<span class="h-px flex-1 bg-border"></span>
+		</div>
+
+		<div class="space-y-3">
+			{#if auth.socialProviders.google}
+				<GoogleButton loading={googleBusy} onclick={signInGoogle} />
+			{/if}
+			{#if auth.socialProviders.discord}
+				<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+			{/if}
+		</div>
+	{/if}
 
 	<p class="mt-6 text-center text-sm text-muted-foreground">
 		New to Pendi? <a

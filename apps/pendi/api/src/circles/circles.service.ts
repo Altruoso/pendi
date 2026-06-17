@@ -38,7 +38,7 @@ import {
   HangoutRepository,
   InviteRepository,
   UserRepository,
-  type AvatarData,
+  type AvatarResult,
   type CircleMemberRow,
   type CircleRow,
   type HangoutRecurrenceRow,
@@ -630,7 +630,7 @@ export class CirclesService {
   async avatarFor(
     viewerId: string,
     targetId: string,
-  ): Promise<AvatarData | null> {
+  ): Promise<AvatarResult | null> {
     if (!(await this.canSeeUser(viewerId, targetId))) {
       throw new ForbiddenException('Not allowed');
     }

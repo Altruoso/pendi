@@ -10,6 +10,8 @@
 		"barcode-scanner:allow-check-permissions",
 		"barcode-scanner:allow-request-permissions",
 		"biometric:default",
-		"health:default"
+		"health:default",
+		"deep-link:default",
+		"deep-link:allow-get-current"
 	]
 }

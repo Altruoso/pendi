@@ -5,6 +5,7 @@
 	import { Credentials, type SignupRequest } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
@@ -17,11 +18,48 @@
 	import { nativeFetch } from '$lib/native-fetch';
 	import { IS_MOBILE } from '$lib/platform';
 	import AccountForm from '@pendi/app-core/components/account-form';
+	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
+	import GoogleButton from '@pendi/app-core/components/auth/google-button';
+	import { auth } from '@pendi/app-core';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
 	import { reconfigureApi } from '$lib/runtime';
 
 	let signup = $state(false);
 	let error = $state('');
+	let discordBusy = $state(false);
+	let googleBusy = $state(false);
+
+	// Social sign-in opens the system browser; the pendi:// deep link finishes it
+	// (handled in the root layout), so there's nothing to await back here.
+	async function signInDiscord() {
+		error = '';
+		discordBusy = true;
+		try {
+			await auth.signInWithDiscord();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+		} finally {
+			// Native opens the system browser and returns (the deep link finishes
+			// sign-in), so clear here — otherwise the button stays disabled forever.
+			discordBusy = false;
+		}
+	}
+
+	async function signInGoogle() {
+		error = '';
+		googleBusy = true;
+		try {
+			await auth.signInWithGoogle();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+		} finally {
+			googleBusy = false;
+		}
+	}
+
+	// Only show the social buttons the server can actually complete.
+	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	onMount(() => void auth.ensureSocialProviders());
 
 	// ── Custom server (the tiny corner button) ────────────────────────────────
 	let customOpen = $state(conn.loaded && conn.mode === 'custom' && conn.apiUrl !== DEFAULT_API_URL);
@@ -180,6 +218,24 @@
 							{$submitting ? 'Logging in…' : 'Log in'}
 						</Form.Button>
 					</form>
+
+					{#if showSocial}
+						<div class="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+							<span class="h-px flex-1 bg-border"></span>
+							or
+							<span class="h-px flex-1 bg-border"></span>
+						</div>
+
+						<div class="space-y-3">
+							{#if auth.socialProviders.google}
+								<GoogleButton loading={googleBusy} onclick={signInGoogle} />
+							{/if}
+							{#if auth.socialProviders.discord}
+								<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+							{/if}
+						</div>
+					{/if}
+
 					<p class="mt-5 text-sm text-muted-foreground">
 						New to Pendi?
 						<button

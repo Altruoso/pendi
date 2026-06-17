@@ -20,6 +20,24 @@ export interface AuthDeps {
   webURL: string;
   trustedOrigins: string[];
   /**
+   * Discord OAuth credentials (Developer Portal). When absent, the Discord
+   * provider stays off and the UI hides "Continue with Discord" — email/password
+   * remains the always-on path.
+   */
+  discord?: { clientId: string; clientSecret: string };
+  /**
+   * Google OAuth credentials (Google Cloud Console → OAuth client). Same deal as
+   * Discord: absent → the provider stays off and "Continue with Google" hides;
+   * email/password is always available.
+   */
+  google?: { clientId: string; clientSecret: string };
+  /**
+   * Custom-scheme deep link the native shell registers (e.g.
+   * `pendi://auth/callback`). Added to trustedOrigins so Better Auth accepts it
+   * if it ever surfaces as a callback origin; the OAuth bridge also allowlists it.
+   */
+  nativeRedirectScheme?: string;
+  /**
    * Block sign-in until the user's email is verified (a fresh verification
    * email is sent on the blocked attempt). Enabled in production.
    */
@@ -70,7 +88,57 @@ export function createAuth(deps: AuthDeps) {
     secret: deps.secret,
     baseURL: deps.baseURL,
     basePath: '/api/auth',
-    trustedOrigins: deps.trustedOrigins,
+    trustedOrigins: [
+      ...deps.trustedOrigins,
+      // Let the native custom scheme through Better Auth's origin checks.
+      ...(deps.nativeRedirectScheme
+        ? [`${new URL(deps.nativeRedirectScheme).protocol}//`]
+        : []),
+    ],
+    // Social OAuth — each provider is wired only when its credentials are
+    // present, so any combination (Discord, Google, both, or neither) is valid
+    // and unconfigured providers stay dormant + hidden client-side.
+    ...(() => {
+      const socialProviders = {
+        ...(deps.discord
+          ? {
+              discord: {
+                clientId: deps.discord.clientId,
+                clientSecret: deps.discord.clientSecret,
+              },
+            }
+          : {}),
+        ...(deps.google
+          ? {
+              google: {
+                clientId: deps.google.clientId,
+                clientSecret: deps.google.clientSecret,
+                // Always show Google's account chooser so users with several
+                // Google accounts can pick (rather than being silently signed
+                // in with whichever session the browser already holds).
+                prompt: 'select_account' as const,
+              },
+            }
+          : {}),
+      };
+      return Object.keys(socialProviders).length ? { socialProviders } : {};
+    })(),
+    account: {
+      accountLinking: {
+        // Let signed-in users link a social account (Discord, Google) even when
+        // its email differs from their Pendi email (most people's do). New
+        // sign-ins still link to an existing account only via the provider's
+        // verified email.
+        enabled: true,
+        allowDifferentEmails: true,
+      },
+      // We authenticate with bearer tokens, not cookies, and OAuth round-trips
+      // through a separate browser/deep-link context — so the signed `state`
+      // cookie can't survive. CSRF protection still holds: the DB-stored,
+      // single-use, unguessable `state` record (looked up by the param Discord
+      // echoes back) is the source of truth.
+      skipStateCookieCheck: true,
+    },
     // With secondaryStorage set, session reads hit the cache instead of the
     // database on every authenticated request; the DB stays the durable copy.
     ...(deps.secondaryStorage

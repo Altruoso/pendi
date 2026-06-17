@@ -1,5 +1,6 @@
-import type { User } from '@pendi/types';
+import type { AuthProviders, User } from '@pendi/types';
 import { getAuthClient, getToken, clearToken } from './auth-client.js';
+import { setToken } from './token.js';
 import { runtime } from './runtime.js';
 
 export interface SignupInput {
@@ -12,14 +13,50 @@ export interface LoginInput {
 	password: string;
 }
 
+/** A social login provider Pendi supports linking. */
+export type SocialProvider = 'discord' | 'google';
+
+/** Display details for a linked social account (fetched from the provider on demand). */
+export interface SocialConnection {
+	/** Account email (may be null if the provider exposes none). */
+	email: string | null;
+	/** Display name — the provider's display/global name, falling back to the handle. */
+	name: string;
+	/** The @handle, without the @ (Discord has one; Google doesn't → ''). */
+	username: string;
+	/** Avatar URL (provider CDN), or null. */
+	avatar: string | null;
+}
+
 /** Reactive auth state for the web app (account required), backed by Better Auth. */
 class AuthStore {
 	user = $state<User | null>(null);
 	/** True once we've checked for an existing session on load. */
 	loaded = $state(false);
+	/** Which social providers the server has configured — drives button
+	 *  visibility so users never see one that would just error. */
+	socialProviders = $state<AuthProviders>({ discord: false, google: false });
+	private providersLoaded = false;
 
 	get isLoggedIn(): boolean {
 		return this.user !== null;
+	}
+
+	/** Fetch (once) which social providers the server offers. On any failure the
+	 *  defaults stay (both hidden) and we allow a retry on the next call — social
+	 *  is an accelerator, never a gate, so email/password is always present. */
+	async ensureSocialProviders(): Promise<void> {
+		if (this.providersLoaded) return;
+		try {
+			const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/oauth/providers`);
+			if (res.ok) {
+				const data = (await res.json()) as Partial<AuthProviders>;
+				this.socialProviders = { discord: !!data.discord, google: !!data.google };
+				this.providersLoaded = true;
+			}
+		} catch {
+			// Leave defaults (hidden); retried on the next mount.
+		}
 	}
 
 	private adopt(user: { id: string; email: string; name: string }): void {
@@ -116,6 +153,224 @@ class AuthStore {
 	async resetPassword(newPassword: string, token: string): Promise<void> {
 		const { error } = await getAuthClient().resetPassword({ newPassword, token });
 		if (error) throw new Error(error.message ?? 'Could not reset password');
+	}
+
+	/**
+	 * The OAuth → bearer bridge endpoint (relative so Better Auth treats it as a
+	 * trusted same-origin callback). `target` is where the bridge bounces the
+	 * browser afterwards, with the captured token in the URL fragment.
+	 */
+	private bridgeCallback(target: string): string {
+		return `/api/oauth/bridge?redirect=${encodeURIComponent(target)}`;
+	}
+
+	/**
+	 * Start "Continue with <provider>". On web we navigate the tab to the
+	 * provider and come back through the bridge → /auth/callback. On native we
+	 * can't navigate the webview to an external site, so we ask Better Auth for
+	 * the URL (`disableRedirect`) and open it in the system browser; the deep
+	 * link (`pendi://auth/callback`) brings the token home.
+	 */
+	private async signInSocial(provider: SocialProvider, friendly: string): Promise<void> {
+		const open = runtime.openExternal();
+		if (open) {
+			const scheme = 'pendi://auth/callback';
+			const { data, error } = await getAuthClient().signIn.social({
+				provider,
+				callbackURL: this.bridgeCallback(scheme),
+				newUserCallbackURL: this.bridgeCallback(`${scheme}?new=1`),
+				errorCallbackURL: this.bridgeCallback(scheme),
+				disableRedirect: true
+			});
+			if (error) throw new Error(this.socialError(friendly, error));
+			if (!data?.url) throw new Error(`Could not start ${friendly} sign-in.`);
+			await open(data.url);
+			return;
+		}
+		const origin = location.origin;
+		// On success the client navigates the tab to the provider; an error means
+		// it won't, so surface it rather than silently doing nothing.
+		const { error } = await getAuthClient().signIn.social({
+			provider,
+			callbackURL: this.bridgeCallback(`${origin}/auth/callback`),
+			newUserCallbackURL: this.bridgeCallback(`${origin}/auth/callback?new=1`),
+			// A failed flow (e.g. the email already exists) routes through the
+			// bridge too, so it lands back on /auth/callback with #error=… instead
+			// of Better Auth's default error page.
+			errorCallbackURL: this.bridgeCallback(`${origin}/auth/callback`)
+		});
+		if (error) throw new Error(this.socialError(friendly, error));
+	}
+
+	/** Start "Continue with Discord". */
+	signInWithDiscord(): Promise<void> {
+		return this.signInSocial('discord', 'Discord');
+	}
+
+	/** Start "Continue with Google". */
+	signInWithGoogle(): Promise<void> {
+		return this.signInSocial('google', 'Google');
+	}
+
+	/** Friendly copy for the common social sign-in failures. */
+	private socialError(friendly: string, error: { code?: string; message?: string }): string {
+		return error.code === 'PROVIDER_NOT_FOUND'
+			? `${friendly} sign-in isn’t available right now.`
+			: (error.message ?? `Could not start ${friendly} sign-in.`);
+	}
+
+	/** Link a social provider to the signed-in account (web redirects; native
+	 *  opens the system browser). The session/token already exists, so the return
+	 *  trip just refreshes the settings view. The `provider` query param rides the
+	 *  return URL so the callback knows which account just linked. */
+	private async linkSocial(provider: SocialProvider, friendly: string): Promise<void> {
+		const open = runtime.openExternal();
+		if (open) {
+			const { data, error } = await getAuthClient().linkSocial({
+				provider,
+				callbackURL: this.bridgeCallback(`pendi://auth/callback?link=1&provider=${provider}`),
+				disableRedirect: true
+			});
+			if (error) throw new Error(this.socialError(friendly, error));
+			if (!data?.url) throw new Error(`Could not start ${friendly} linking.`);
+			await open(data.url);
+			return;
+		}
+		const { error } = await getAuthClient().linkSocial({
+			provider,
+			callbackURL: `${location.origin}/settings/account?linked=${provider}`
+		});
+		if (error) throw new Error(this.socialError(friendly, error));
+	}
+
+	/** Link Discord to the signed-in account. */
+	linkDiscord(): Promise<void> {
+		return this.linkSocial('discord', 'Discord');
+	}
+
+	/** Link Google to the signed-in account. */
+	linkGoogle(): Promise<void> {
+		return this.linkSocial('google', 'Google');
+	}
+
+	/** Adopt a session from a bearer token captured after an OAuth redirect.
+	 *  Returns false (and clears) if the token doesn't resolve to a session. */
+	async completeOAuth(token: string): Promise<boolean> {
+		setToken(token);
+		const { data } = await getAuthClient().getSession();
+		if (data?.user) {
+			this.adopt(data.user);
+			return true;
+		}
+		clearToken();
+		this.user = null;
+		this.loaded = true;
+		return false;
+	}
+
+	/** List the auth providers linked to the current account (e.g. `credential`
+	 *  for email/password, `discord` for a linked Discord login). */
+	async listLinkedAccounts(): Promise<{ providerId: string; accountId: string }[]> {
+		const { data, error } = await getAuthClient().listAccounts();
+		if (error) throw new Error(error.message ?? 'Could not load linked accounts');
+		return (data ?? []).map((a) => ({ providerId: a.providerId, accountId: a.accountId }));
+	}
+
+	/**
+	 * Profile details for a linked social account, fetched from the provider via
+	 * Better Auth's account-info endpoint (it uses the stored OAuth token,
+	 * refreshing if needed). Returns null if it can't be retrieved — e.g. the
+	 * token was revoked, expired without a refresh token, or the network failed —
+	 * so the caller can still show a basic "Connected" card.
+	 */
+	async socialAccountInfo(
+		provider: SocialProvider,
+		accountId: string
+	): Promise<SocialConnection | null> {
+		try {
+			const { data, error } = await getAuthClient().accountInfo({
+				query: { accountId, providerId: provider }
+			});
+			if (error || !data) return null;
+			// `data` is `{ user: {...}, data: <raw provider profile> }`; the raw
+			// profile carries the @handle (Discord) the normalized `user` doesn't.
+			const u = (data.user ?? {}) as {
+				name?: string;
+				email?: string | null;
+				image?: string | null;
+			};
+			const raw = (data.data ?? {}) as { username?: string; global_name?: string | null };
+			return {
+				email: u.email ?? null,
+				name: u.name || raw.global_name || raw.username || 'Connected account',
+				username: raw.username ?? '',
+				avatar: u.image ?? null
+			};
+		} catch {
+			return null;
+		}
+	}
+
+	/** Profile details for a linked Discord account. */
+	discordAccountInfo(accountId: string): Promise<SocialConnection | null> {
+		return this.socialAccountInfo('discord', accountId);
+	}
+
+	/** Profile details for a linked Google account. */
+	googleAccountInfo(accountId: string): Promise<SocialConnection | null> {
+		return this.socialAccountInfo('google', accountId);
+	}
+
+	/** Unlink a social login from the current account. */
+	private async unlinkSocial(
+		provider: SocialProvider,
+		friendly: string,
+		accountId?: string
+	): Promise<void> {
+		const { error } = await getAuthClient().unlinkAccount({
+			providerId: provider,
+			accountId
+		});
+		if (error) throw new Error(error.message ?? `Could not disconnect ${friendly}`);
+	}
+
+	/** Unlink the Discord login from the current account. */
+	unlinkDiscord(accountId?: string): Promise<void> {
+		return this.unlinkSocial('discord', 'Discord', accountId);
+	}
+
+	/** Unlink the Google login from the current account. */
+	unlinkGoogle(accountId?: string): Promise<void> {
+		return this.unlinkSocial('google', 'Google', accountId);
+	}
+
+	/**
+	 * Set a password for an account that doesn't have one yet (e.g. signed up
+	 * with Discord), so the user can also sign in with email + password. Hits the
+	 * API's `/account/set-password`, which wraps Better Auth's server-only
+	 * `setPassword` — works on web and native, no email round-trip.
+	 */
+	async setPassword(newPassword: string): Promise<void> {
+		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/set-password`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization: `Bearer ${getToken() ?? ''}`
+			},
+			body: JSON.stringify({ newPassword })
+		});
+		if (!res.ok) {
+			let message = 'Could not set a password.';
+			try {
+				const body = (await res.json()) as { message?: string; code?: string };
+				if (body.code === 'SESSION_NOT_FRESH' || body.code === 'SESSION_EXPIRED')
+					message = 'For security, please sign in again, then set your password.';
+				else if (body.message) message = body.message;
+			} catch {
+				// non-JSON error body — keep the default message
+			}
+			throw new Error(message);
+		}
 	}
 }
 

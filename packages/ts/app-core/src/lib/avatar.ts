@@ -12,6 +12,20 @@ const authHeaders = (): Record<string, string> => {
 const apiUrl = () => runtime.apiUrl().replace(/\/+$/, '');
 const doFetch = (...args: Parameters<typeof fetch>) => runtime.fetchImpl()(...args);
 
+/**
+ * Resolve an avatar GET response to an `<img>`-usable src. An avatar synced from
+ * a connected account comes back as JSON `{ url }` (a public provider CDN link
+ * used directly); an uploaded one comes back as image bytes the bearer-token
+ * fetch turns into a local object URL.
+ */
+async function avatarSrc(res: Response): Promise<string> {
+	if ((res.headers.get('content-type') ?? '').includes('application/json')) {
+		const { url } = (await res.json()) as { url: string };
+		return url;
+	}
+	return URL.createObjectURL(await res.blob());
+}
+
 /** Upload/replace the avatar (raw image bytes; Content-Type carries the MIME). */
 export async function uploadAvatar(file: File): Promise<void> {
 	const res = await doFetch(`${apiUrl()}/profile/avatar`, {
@@ -49,7 +63,7 @@ export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 		});
 		if (res.status === 404) return null;
 		if (!res.ok) throw new Error('Could not load avatar');
-		return URL.createObjectURL(await res.blob());
+		return avatarSrc(res);
 	}
 	const cached = friendAvatarCache.get(userId);
 	if (cached) return cached;
@@ -61,7 +75,7 @@ export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 			});
 			// 404 (none) / 403 (not allowed) cache as null — a real, stable answer.
 			if (!res.ok) return null;
-			return URL.createObjectURL(await res.blob());
+			return avatarSrc(res);
 		} catch {
 			// Transient network error — drop the entry so the next render can retry.
 			friendAvatarCache.delete(userId);
@@ -92,6 +106,11 @@ export async function fetchAvatarDataUrl(): Promise<string | null> {
 	});
 	if (res.status === 404) return null;
 	if (!res.ok) throw new Error('Could not load avatar');
+	// A synced avatar is already a usable (provider CDN) URL — hand it back as-is.
+	if ((res.headers.get('content-type') ?? '').includes('application/json')) {
+		const { url } = (await res.json()) as { url: string };
+		return url;
+	}
 	const blob = await res.blob();
 	return await new Promise<string>((resolve, reject) => {
 		const reader = new FileReader();

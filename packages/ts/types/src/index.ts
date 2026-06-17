@@ -117,6 +117,18 @@ export const AuthResponse = z.object({
 });
 export type AuthResponse = z.infer<typeof AuthResponse>;
 
+/**
+ * Which social sign-in providers the server has configured (both client id +
+ * secret present). Drives button visibility — the UI only offers a provider the
+ * backend can actually complete, so no one sees a button that just errors.
+ * Email/password is always available and isn't listed here.
+ */
+export const AuthProviders = z.object({
+  discord: z.boolean(),
+  google: z.boolean(),
+});
+export type AuthProviders = z.infer<typeof AuthProviders>;
+
 /** "Forgot password" form: which account to email a reset link to. */
 export const ForgotPasswordRequest = z.object({
   email: z.email(),

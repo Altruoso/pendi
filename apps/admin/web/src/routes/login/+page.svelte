@@ -2,12 +2,17 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { z } from 'zod';
+	import { onMount } from 'svelte';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import { ShieldCheck } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/auth.svelte';
+	import GoogleButton from '$lib/components/google-button.svelte';
+
+	// Only show the Google button when the backend actually has it configured.
+	onMount(() => void auth.ensureProviders());
 
 	const schema = z.object({
 		email: z.string().email('Enter a valid email'),
@@ -15,6 +20,20 @@
 	});
 
 	let formError = $state<string | null>(null);
+	let googleBusy = $state(false);
+
+	// Google sign-in navigates the tab to Google on success (nothing to await);
+	// the allowlist still gates admin access on the return trip.
+	async function signInGoogle() {
+		formError = null;
+		googleBusy = true;
+		try {
+			await auth.signInWithGoogle();
+		} catch (e) {
+			formError = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+			googleBusy = false;
+		}
+	}
 
 	const form = superForm(defaults(zod4(schema)), {
 		SPA: true,
@@ -81,6 +100,16 @@
 				{$submitting ? 'Signing in…' : 'Sign in'}
 			</Button>
 		</form>
+
+		{#if auth.googleAvailable}
+			<div class="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+				<span class="h-px flex-1 bg-border"></span>
+				or
+				<span class="h-px flex-1 bg-border"></span>
+			</div>
+
+			<GoogleButton loading={googleBusy} onclick={signInGoogle} />
+		{/if}
 
 		<p class="mt-4 text-xs text-muted-foreground">
 			Access is limited to allowlisted admin accounts.

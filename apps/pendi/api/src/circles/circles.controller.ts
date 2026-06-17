@@ -189,8 +189,14 @@ export class CirclesController {
   ): Promise<void> {
     const avatar = await this.circles.avatarFor(userId, targetId);
     if (!avatar) throw new NotFoundException('No avatar set');
-    res.setHeader('Content-Type', avatar.mime);
     res.setHeader('Cache-Control', 'private, no-cache');
+    // A synced avatar is a public provider URL (used directly in <img>); an
+    // uploaded one streams as bytes.
+    if (avatar.kind === 'url') {
+      res.json({ url: avatar.url });
+      return;
+    }
+    res.setHeader('Content-Type', avatar.mime);
     res.send(Buffer.from(avatar.bytes));
   }
 

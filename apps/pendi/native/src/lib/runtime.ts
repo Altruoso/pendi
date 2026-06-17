@@ -1,4 +1,5 @@
 import { initRuntime, createRemoteApi, resetApi, type PendiApi } from '@pendi/app-core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
@@ -32,6 +33,9 @@ export async function initNativeRuntime(): Promise<void> {
 			clear: () => void conn.reset()
 		},
 		fetchImpl: () => f,
+		// OAuth runs in the system browser (the webview can't navigate to an
+		// external site), returning via the pendi:// deep link.
+		openExternal: (url) => openUrl(url),
 		health: healthBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,

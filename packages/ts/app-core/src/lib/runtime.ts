@@ -25,6 +25,13 @@ export interface AppRuntime {
 	/** Called when a stored session turns out to be invalid. */
 	onAuthInvalid?(): void;
 	/**
+	 * Open a URL outside the app's own view. Provided by the native shell (opens
+	 * the system browser via the opener plugin) so OAuth runs in a real browser
+	 * and returns via a deep link. Left undefined on web, where social sign-in
+	 * just navigates the current tab.
+	 */
+	openExternal?(url: string): Promise<void> | void;
+	/**
 	 * Centralized api factory — THE single communications layer. Defaults to
 	 * the remote PendiClient over apiUrl/token/fetch above; the native shell
 	 * returns its embedded-store adapter for local profiles. Call resetApi()
@@ -92,6 +99,8 @@ export const runtime = {
 	},
 	fetchImpl: () => current.fetchImpl(),
 	authInvalid: () => current.onAuthInvalid?.(),
+	/** The shell's external-URL opener, or undefined on web (uses redirects). */
+	openExternal: (): AppRuntime['openExternal'] => current.openExternal,
 	createApi: (): PendiApi | undefined => current.createApi?.(),
 	health: (): HealthBridge | undefined => current.health,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,

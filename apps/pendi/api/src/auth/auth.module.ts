@@ -8,6 +8,8 @@ import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
 import { AuthGuard } from './auth.guard';
+import { OAuthBridgeController } from './oauth-bridge.controller';
+import { AccountController } from './account.controller';
 
 /** Holds the Better Auth DB connection so we can close it on shutdown. */
 const AUTH_DB = Symbol('AUTH_DB');
@@ -72,19 +74,49 @@ const AUTH_DB = Symbol('AUTH_DB');
             config.get<string>('PUBLIC_URL') ??
             config.get<string>('CORS_ORIGIN')?.split(',')[0].trim() ??
             'http://localhost:5173',
-          trustedOrigins: config
-            .get<string>('CORS_ORIGIN')
-            ?.split(',')
-            .map((o) => o.trim()) ?? ['http://localhost:5173'],
+          // Origins Better Auth will accept requests from. The admin SPA logs in
+          // through this backend from its own origin, so fold ADMIN_WEB_URL in
+          // (otherwise Better Auth rejects it with "Invalid origin") without
+          // having to pin CORS_ORIGIN in dev, where CORS stays permissive.
+          trustedOrigins: (() => {
+            const origins = config
+              .get<string>('CORS_ORIGIN')
+              ?.split(',')
+              .map((o) => o.trim()) ?? ['http://localhost:5173'];
+            const admin = config.get<string>('ADMIN_WEB_URL')?.trim();
+            return admin && !origins.includes(admin)
+              ? [...origins, admin]
+              : origins;
+          })(),
           // Require verified emails in production (so devs aren't blocked by
           // Mailpit locally); REQUIRE_EMAIL_VERIFICATION=true forces it anywhere.
           requireEmailVerification:
             config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
             config.get<string>('NODE_ENV') === 'production',
+          // Discord OAuth: only enabled when both credentials are set.
+          discord: (() => {
+            const clientId = config.get<string>('DISCORD_CLIENT_ID');
+            const clientSecret = config.get<string>('DISCORD_CLIENT_SECRET');
+            return clientId && clientSecret
+              ? { clientId, clientSecret }
+              : undefined;
+          })(),
+          // Google OAuth: only enabled when both credentials are set.
+          google: (() => {
+            const clientId = config.get<string>('GOOGLE_CLIENT_ID');
+            const clientSecret = config.get<string>('GOOGLE_CLIENT_SECRET');
+            return clientId && clientSecret
+              ? { clientId, clientSecret }
+              : undefined;
+          })(),
+          nativeRedirectScheme:
+            config.get<string>('OAUTH_NATIVE_REDIRECT') ??
+            'pendi://auth/callback',
         }),
     },
     AuthGuard,
   ],
+  controllers: [OAuthBridgeController, AccountController],
   exports: [BETTER_AUTH, AuthGuard],
 })
 export class AuthModule {}
