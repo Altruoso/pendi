@@ -27,9 +27,9 @@
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "prettier --check . && eslint ."
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.104.1",
@@ -39,14 +39,10 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@eslint/js": "catalog:",
+    "@biomejs/biome": "2.5.0",
     "@types/node": "^22.10.7",
-    "eslint": "catalog:",
-    "eslint-config-prettier": "catalog:",
-    "prettier": "catalog:",
     "tsup": "^8.5.1",
     "typescript": "^5.9.2",
-    "typescript-eslint": "catalog:",
     "vitest": "^4.0.18"
   }
 }

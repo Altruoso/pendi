@@ -25,18 +25,14 @@
     "dev": "tsup --watch",
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "prettier --check . && eslint ."
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
   },
   "devDependencies": {
-    "@eslint/js": "catalog:",
-    "eslint": "catalog:",
-    "eslint-config-prettier": "catalog:",
-    "prettier": "catalog:",
+    "@biomejs/biome": "2.5.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.2",
-    "typescript-eslint": "catalog:",
     "vitest": "^4.0.18"
   }
 }

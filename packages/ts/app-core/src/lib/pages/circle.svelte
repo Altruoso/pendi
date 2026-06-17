@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type {
 		FriendEdge,
@@ -29,6 +29,7 @@
 		Eye
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { connectLive, disconnectLive, onLive } from '$lib/live.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -117,6 +118,39 @@
 		} catch {
 			/* a transient reload failure is fine — the next action retries */
 		}
+	}
+
+	// ── Live updates ────────────────────────────────────────────────────────
+	// One aggregate SSE stream pushes every change made by people I share state
+	// with (circle members joining/leaving, hangouts, invites, friend/meetup
+	// updates). Each event just triggers a debounced refetch of the social graph
+	// — coarse, but it keeps the page live without per-event state surgery.
+	let liveUnsubs: (() => void)[] = [];
+	let liveTimer: ReturnType<typeof setTimeout> | null = null;
+
+	async function refreshAll() {
+		try {
+			[friends, meetups, circles, invites] = await Promise.all([
+				api.getFriends(),
+				api.getMeetups(),
+				api.getCircles(),
+				api.getInvites()
+			]);
+			if (selectedCircle) {
+				selectedCircle = circles.find((c) => c.id === selectedCircle?.id) ?? null;
+			}
+		} catch {
+			/* transient — the next event or action retries */
+		}
+	}
+
+	/** Coalesce a burst of events into a single refetch. */
+	function liveRefresh() {
+		if (liveTimer) clearTimeout(liveTimer);
+		liveTimer = setTimeout(() => {
+			liveTimer = null;
+			void refreshAll();
+		}, 150);
 	}
 
 	async function inviteFriends() {
@@ -262,6 +296,21 @@
 		}
 		view = 'ready';
 		await load();
+		// Go live: every relevant change streams in and refetches the graph.
+		connectLive();
+		liveUnsubs = [
+			onLive('circle.changed', liveRefresh),
+			onLive('circle.removed', liveRefresh),
+			onLive('invites.changed', liveRefresh),
+			onLive('friends.changed', liveRefresh),
+			onLive('meetups.changed', liveRefresh)
+		];
+	});
+
+	onDestroy(() => {
+		for (const unsub of liveUnsubs) unsub();
+		if (liveTimer) clearTimeout(liveTimer);
+		disconnectLive();
 	});
 </script>
 

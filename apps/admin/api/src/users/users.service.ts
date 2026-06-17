@@ -168,9 +168,10 @@ export class UsersService {
     if (!clean.length) return {};
     const rows = await this.db
       .getDb()
-      .query<
-        [Array<{ id: string; email?: string; name?: string }>]
-      >(`SELECT meta::id(id) AS id, email, name FROM user WHERE meta::id(id) IN $ids;`, { ids: clean });
+      .query<[Array<{ id: string; email?: string; name?: string }>]>(
+        `SELECT meta::id(id) AS id, email, name FROM user WHERE meta::id(id) IN $ids;`,
+        { ids: clean },
+      );
     const out: Record<string, { email: string; name: string }> = {};
     for (const r of rows[0] ?? []) {
       out[r.id] = { email: r.email ?? '', name: r.name ?? '' };
@@ -272,9 +273,10 @@ export class UsersService {
     if (!ids.length) return new Set();
     const rows = await this.db
       .getDb()
-      .query<
-        [Array<{ id: string }>]
-      >(`SELECT meta::id(id) AS id FROM profile WHERE meta::id(id) IN $ids;`, { ids });
+      .query<[Array<{ id: string }>]>(
+        `SELECT meta::id(id) AS id FROM profile WHERE meta::id(id) IN $ids;`,
+        { ids },
+      );
     return new Set((rows[0] ?? []).map((r) => String(r.id)));
   }
 

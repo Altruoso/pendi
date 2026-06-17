@@ -1428,6 +1428,28 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
 ]);
 export type ChatStreamEvent = z.infer<typeof ChatStreamEvent>;
 
+/**
+ * Aggregate live-updates event (SSE). A single per-user stream carries every
+ * event whose audience includes that user — circle/social changes made by
+ * anyone they share state with. Events are intentionally coarse: the client
+ * refetches the relevant slice on receipt rather than patching state in place.
+ */
+export const RealtimeEvent = z.discriminatedUnion("type", [
+  /** Sent once when the stream opens (handshake). */
+  z.object({ type: z.literal("ready") }),
+  /** A circle's members / invites / hangouts / sharing changed — refetch it. */
+  z.object({ type: z.literal("circle.changed"), circleId: z.string() }),
+  /** A circle you were in was deleted, or you left / were removed — drop it. */
+  z.object({ type: z.literal("circle.removed"), circleId: z.string() }),
+  /** Your incoming invites changed — refetch them. */
+  z.object({ type: z.literal("invites.changed") }),
+  /** Your friends / connections changed — refetch them. */
+  z.object({ type: z.literal("friends.changed") }),
+  /** Your 1:1 meetups changed — refetch them. */
+  z.object({ type: z.literal("meetups.changed") }),
+]);
+export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
+
 export const ChatCapabilities = z.object({
   available: z.boolean(),
   model: z.string().optional(),
