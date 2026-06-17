@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { toast } from 'svelte-sonner';
 	import { auth } from '$lib/auth.svelte.js';
 
 	let message = $state('Finishing sign-in…');
@@ -18,7 +19,10 @@
 		// Drop the fragment so the token never lingers in the URL or history.
 		history.replaceState(null, '', location.pathname);
 
-		const fail = () => goto(`${resolve('/login')}?error=discord`);
+		const fail = () => {
+			toast.error('Discord sign-in didn’t finish. Try again, or use your email and password.');
+			return goto(resolve('/login'));
+		};
 		if (err || !token) {
 			await fail();
 			return;

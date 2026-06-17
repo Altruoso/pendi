@@ -35,7 +35,8 @@ export class OAuthBridgeController {
       .map((o) => `${o.replace(/\/+$/, '')}/auth/callback`);
     const allowed = new Set(origins);
     allowed.add(
-      this.config.get<string>('OAUTH_NATIVE_REDIRECT') ?? 'pendi://auth/callback',
+      this.config.get<string>('OAUTH_NATIVE_REDIRECT') ??
+        'pendi://auth/callback',
     );
     return allowed;
   }
@@ -75,9 +76,7 @@ export class OAuthBridgeController {
     // the first allowed web target so even a tampered link lands somewhere safe.
     const fallback = [...allowed].find((r) => r.startsWith('http')) ?? '/';
     const target =
-      redirect && allowed.has(this.canonical(redirect) ?? '')
-        ? redirect
-        : null;
+      redirect && allowed.has(this.canonical(redirect) ?? '') ? redirect : null;
     const base = target ?? fallback;
 
     // Confirm a real session exists for the cookie we're about to hand back.

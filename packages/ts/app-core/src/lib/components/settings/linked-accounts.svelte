@@ -7,10 +7,13 @@
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
+	import * as Avatar from '@pendi/ui/avatar';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
-	import { auth } from '$lib/auth.svelte.js';
+	import DiscordMark from '$lib/components/auth/discord-mark.svelte';
+	import { auth, type DiscordConnection } from '$lib/auth.svelte.js';
 
 	let accounts = $state<{ providerId: string; accountId: string }[]>([]);
+	let profile = $state<DiscordConnection | null>(null);
 	let loading = $state(true);
 	let busy = $state(false);
 
@@ -18,11 +21,17 @@
 	// Any non-Discord provider (e.g. `credential` for email/password) means
 	// disconnecting Discord still leaves a way in.
 	const hasOtherLogin = $derived(accounts.some((a) => a.providerId !== 'discord'));
+	// First letter for the avatar fallback when there's no image.
+	const initial = $derived((profile?.name ?? 'D').trim().slice(0, 1).toUpperCase() || 'D');
 
 	async function load() {
 		loading = true;
 		try {
 			accounts = await auth.listLinkedAccounts();
+			const d = accounts.find((a) => a.providerId === 'discord');
+			// Fetch the Discord profile (avatar/name/handle/email) on demand; null
+			// if it can't be retrieved — the card still shows a basic connected state.
+			profile = d ? await auth.discordAccountInfo(d.accountId) : null;
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : 'Could not load linked accounts');
 		} finally {
@@ -75,11 +84,33 @@
 			<p class="text-sm text-muted-foreground">Loading…</p>
 		{:else if discord}
 			<div class="flex items-center justify-between gap-3">
-				<div class="min-w-0">
-					<p class="font-medium">Discord</p>
-					<p class="text-sm text-muted-foreground">Connected</p>
+				<div class="flex min-w-0 items-center gap-3">
+					<Avatar.Root class="size-11 shrink-0">
+						{#if profile?.avatar}
+							<Avatar.Image src={profile.avatar} alt={profile.name} referrerpolicy="no-referrer" />
+						{/if}
+						<Avatar.Fallback class="bg-[#5865F2] text-white">{initial}</Avatar.Fallback>
+					</Avatar.Root>
+					<div class="min-w-0">
+						<div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+							<DiscordMark class="size-3.5 text-[#5865F2]" />
+							Discord
+						</div>
+						<p class="truncate font-medium leading-tight">{profile?.name ?? 'Connected'}</p>
+						<p class="truncate text-sm text-muted-foreground">
+							{#if profile?.username}@{profile.username}{/if}{#if profile?.username && profile?.email}
+								·
+							{/if}{profile?.email ?? ''}
+						</p>
+					</div>
 				</div>
-				<Button variant="outline" size="sm" onclick={disconnect} disabled={busy || !hasOtherLogin}>
+				<Button
+					variant="outline"
+					size="sm"
+					class="shrink-0"
+					onclick={disconnect}
+					disabled={busy || !hasOtherLogin}
+				>
 					Disconnect
 				</Button>
 			</div>

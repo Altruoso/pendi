@@ -13,6 +13,18 @@ export interface LoginInput {
 	password: string;
 }
 
+/** Display details for a linked Discord account (fetched from Discord on demand). */
+export interface DiscordConnection {
+	/** Discord account email (may be null if the account has none). */
+	email: string | null;
+	/** Display name — Discord's global/display name, falling back to the handle. */
+	name: string;
+	/** The @handle (Discord username), without the @. */
+	username: string;
+	/** Avatar URL (Discord CDN), or null. */
+	avatar: string | null;
+}
+
 /** Reactive auth state for the web app (account required), backed by Better Auth. */
 class AuthStore {
 	user = $state<User | null>(null);
@@ -212,6 +224,38 @@ class AuthStore {
 		const { data, error } = await getAuthClient().listAccounts();
 		if (error) throw new Error(error.message ?? 'Could not load linked accounts');
 		return (data ?? []).map((a) => ({ providerId: a.providerId, accountId: a.accountId }));
+	}
+
+	/**
+	 * Profile details for a linked Discord account, fetched from Discord via
+	 * Better Auth's account-info endpoint (it uses the stored OAuth token,
+	 * refreshing if needed). Returns null if it can't be retrieved — e.g. the
+	 * token was revoked, expired without a refresh token, or the network failed —
+	 * so the caller can still show a basic "Connected" card.
+	 */
+	async discordAccountInfo(accountId: string): Promise<DiscordConnection | null> {
+		try {
+			const { data, error } = await getAuthClient().accountInfo({
+				query: { accountId, providerId: 'discord' }
+			});
+			if (error || !data) return null;
+			// `data` is `{ user: {...}, data: <raw Discord profile> }`; the raw
+			// profile carries the @handle the normalized `user` doesn't.
+			const u = (data.user ?? {}) as {
+				name?: string;
+				email?: string | null;
+				image?: string | null;
+			};
+			const raw = (data.data ?? {}) as { username?: string; global_name?: string | null };
+			return {
+				email: u.email ?? null,
+				name: u.name || raw.global_name || raw.username || 'Discord account',
+				username: raw.username ?? '',
+				avatar: u.image ?? null
+			};
+		} catch {
+			return null;
+		}
 	}
 
 	/** Unlink the Discord login from the current account. */
