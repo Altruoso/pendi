@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { auth } from '$lib/auth.svelte.js';
+	import { syncProfileFromProvider } from '$lib/profile.js';
 
 	let message = $state('Finishing sign-in…');
 
@@ -34,7 +35,22 @@
 		}
 		try {
 			const ok = await auth.completeOAuth(token);
-			await (ok ? goto(resolve(isNew ? '/onboarding' : '/')) : fail());
+			if (!ok) {
+				await fail();
+				return;
+			}
+			if (isNew) {
+				// Seed profile defaults (avatar now; name once onboarding creates the
+				// profile) from the provider. Best-effort — never block sign-in.
+				try {
+					await syncProfileFromProvider();
+				} catch {
+					/* ignore — onboarding still works */
+				}
+				await goto(resolve('/onboarding'));
+			} else {
+				await goto(resolve('/'));
+			}
 		} catch {
 			await fail();
 		}

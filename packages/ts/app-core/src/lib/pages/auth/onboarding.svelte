@@ -46,7 +46,9 @@
 	const minStep = $derived(auth.isLoggedIn ? 2 : 1);
 
 	const initialData = {
-		name: '',
+		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
+		// the provider's display name, so the field arrives populated.
+		name: auth.user?.name ?? '',
 		age: 30,
 		sex: 'prefer_not_to_say' as Sex,
 		wake: '07:00',

@@ -17,6 +17,7 @@ export {
   ProfileRepository,
   AvatarRepository,
   type AvatarData,
+  type AvatarResult,
 } from "./repositories/profile.repository";
 export {
   ScheduleRepository,

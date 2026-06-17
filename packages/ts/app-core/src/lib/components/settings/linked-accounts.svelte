@@ -14,6 +14,7 @@
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 	import GoogleMark from '$lib/components/auth/google-mark.svelte';
 	import { auth, type SocialConnection, type SocialProvider } from '$lib/auth.svelte.js';
+	import { syncProfileFromProvider } from '$lib/profile.js';
 
 	interface ProviderMeta {
 		id: SocialProvider;
@@ -93,6 +94,25 @@
 		}
 	}
 
+	// Pull the provider's name + photo into the Pendi profile (email untouched);
+	// only fields the provider actually supplies are updated.
+	async function syncProfile(p: ProviderMeta) {
+		busy = p.id;
+		try {
+			const { name, avatar } = await syncProfileFromProvider(p.id);
+			const updated = [name && 'name', avatar && 'photo'].filter(Boolean);
+			toast.success(
+				updated.length
+					? `Synced your ${updated.join(' and ')} from ${p.name}.`
+					: `Nothing new to sync from ${p.name}.`
+			);
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : `Could not sync from ${p.name}`);
+		} finally {
+			busy = null;
+		}
+	}
+
 	onMount(() => {
 		// Web linking returns here with ?linked=<provider> — confirm it landed.
 		const linked = page.url.searchParams.get('linked');
@@ -151,15 +171,24 @@
 									</p>
 								</div>
 							</div>
-							<Button
-								variant="outline"
-								size="sm"
-								class="shrink-0"
-								onclick={() => disconnect(p)}
-								disabled={busy !== null || !hasOtherLogin(p.id)}
-							>
-								Disconnect
-							</Button>
+							<div class="flex shrink-0 flex-col gap-2">
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={() => syncProfile(p)}
+									disabled={busy !== null}
+								>
+									Sync profile
+								</Button>
+								<Button
+									variant="ghost"
+									size="sm"
+									onclick={() => disconnect(p)}
+									disabled={busy !== null || !hasOtherLogin(p.id)}
+								>
+									Disconnect
+								</Button>
+							</div>
 						</div>
 						{#if !hasOtherLogin(p.id)}
 							<p class="mt-2 text-xs text-muted-foreground">

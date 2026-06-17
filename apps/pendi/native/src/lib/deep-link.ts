@@ -6,7 +6,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { onOpenUrl, getCurrent } from '@tauri-apps/plugin-deep-link';
 import { goto } from '$app/navigation';
 import { toast } from '@pendi/ui/sonner';
-import { auth } from '@pendi/app-core';
+import { auth, syncProfileFromProvider } from '@pendi/app-core';
 import { conn } from './conn.svelte';
 import { reconfigureApi } from './runtime';
 
@@ -56,7 +56,20 @@ async function handle(raw: string): Promise<void> {
 	await conn.connectRemote(mode, conn.apiUrl, token);
 	await reconfigureApi();
 	const ok = await auth.completeOAuth(token);
-	await goto(ok ? (isNew ? '/onboarding' : '/') : '/welcome');
+	if (!ok) {
+		await goto('/welcome');
+		return;
+	}
+	if (isNew) {
+		// Seed profile defaults (avatar now; name via onboarding) from the
+		// provider. Best-effort — never block sign-in.
+		try {
+			await syncProfileFromProvider();
+		} catch {
+			/* ignore — onboarding still works */
+		}
+	}
+	await goto(isNew ? '/onboarding' : '/');
 }
 
 /** Wire deep-link handling. No-op outside Tauri (plain-browser dev). */
