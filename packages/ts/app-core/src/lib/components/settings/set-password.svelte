@@ -1,7 +1,7 @@
 <script lang="ts">
-	// For accounts without a password (e.g. signed up with Discord): set one so
-	// you can also sign in with email + password. Only rendered when there's no
-	// `credential` account yet.
+	// For accounts without a password (e.g. signed up with Discord or Google): set
+	// one so you can also sign in with email + password. Only rendered when there's
+	// no `credential` account yet.
 	import { onMount } from 'svelte';
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
@@ -63,8 +63,8 @@
 		<div class="space-y-1">
 			<h2 class="font-medium">Set a password</h2>
 			<p class="text-sm text-muted-foreground">
-				You sign in with Discord. Add a password to also sign in with your email ({auth.user
-					?.email}).
+				You sign in with a connected account. Add a password to also sign in with your email ({auth
+					.user?.email}).
 			</p>
 		</div>
 		<form method="POST" use:enhance class="max-w-sm space-y-4 rounded-xl border p-4">
