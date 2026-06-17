@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type {
   FriendEdge,
@@ -20,6 +21,7 @@ import { UserRepository } from '../auth/user.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { AvailabilityService } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -42,6 +44,7 @@ export class SocialService {
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
   private otherOf(row: FriendshipRow, userId: string): string {
@@ -59,6 +62,9 @@ export class SocialService {
       if (existing.requester === target.id) {
         // They already asked us — that's mutual intent; accept.
         await this.friendships.save({ ...existing, status: 'accepted' });
+        this.realtime?.emitToUsers([userId, target.id], {
+          type: 'friends.changed',
+        });
       }
       return { ok: true };
     }
@@ -69,6 +75,9 @@ export class SocialService {
       shareByRequester: true, // sender opts in by asking
       shareByAddressee: true, // recipient's default-on; they can pause anytime
       createdAt: new Date().toISOString(),
+    });
+    this.realtime?.emitToUsers([userId, target.id], {
+      type: 'friends.changed',
     });
     return { ok: true };
   }
@@ -104,12 +113,14 @@ export class SocialService {
       throw new NotFoundException('No pending request from them');
     }
     await this.friendships.save({ ...row, status: 'accepted' });
+    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
   }
 
   async remove(userId: string, otherId: string): Promise<void> {
     const row = await this.friendships.between(userId, otherId);
     if (!row) return;
     await this.friendships.remove(userId, otherId);
+    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
   }
 
   async setSharing(
@@ -121,6 +132,8 @@ export class SocialService {
     if (!row) throw new NotFoundException('Not friends');
     // The toggle writes a person grant (no expiry); the grants UI adds expiry.
     await this.visibility.setPersonGrant(userId, otherId, share);
+    // The other side's "they share with you" flips — refresh both friend lists.
+    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
   }
 
   /** Mutual free windows over the next `days` (both friends, both sharing). */
@@ -201,6 +214,9 @@ export class SocialService {
     });
     const wire = await this.toWire(meetup, userId);
     if (!wire) throw new NotFoundException('Friend account missing');
+    this.realtime?.emitToUsers([userId, req.friendUserId], {
+      type: 'meetups.changed',
+    });
     return wire;
   }
 
@@ -250,6 +266,9 @@ export class SocialService {
     }
     const wire = await this.toWire({ ...row, status }, userId);
     if (!wire) throw new NotFoundException('Friend account missing');
+    this.realtime?.emitToUsers([row.proposer, row.invitee], {
+      type: 'meetups.changed',
+    });
     return wire;
   }
 }

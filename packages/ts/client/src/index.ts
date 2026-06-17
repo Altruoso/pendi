@@ -6,6 +6,7 @@ import {
   ChatCapabilities,
   ChatMessage,
   ChatStreamEvent,
+  RealtimeEvent,
   ClassifyGameResponse,
   EnrichAmenityResponse,
   ExamPlan,
@@ -1037,6 +1038,62 @@ export class PendiClient {
           }
           if (!data) continue;
           const parsed = ChatStreamEvent.safeParse({
+            type: event,
+            ...(JSON.parse(data) as object),
+          });
+          if (parsed.success) yield parsed.data;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  /**
+   * The aggregate live-updates stream. Opens one long-lived SSE connection and
+   * yields typed events whose audience includes the signed-in user (circle /
+   * social changes made by anyone they share state with). Like {@link chatStream}
+   * this uses fetch (not EventSource) so it can carry the bearer token, which
+   * also makes it work in the Tauri shell. The generator ends when the stream
+   * closes or `signal` aborts; callers reconnect with backoff.
+   */
+  async *subscribeUpdates(
+    signal?: AbortSignal,
+  ): AsyncGenerator<RealtimeEvent> {
+    const headers = new Headers({ accept: "text/event-stream" });
+    const token = this.currentToken();
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    const res = await this.fetchImpl(`${this.resolveBaseUrl()}/realtime/stream`, {
+      method: "GET",
+      headers,
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for /realtime/stream`,
+      );
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let event = "message";
+          let data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event: ")) event = line.slice(7).trim();
+            else if (line.startsWith("data: ")) data += line.slice(6);
+          }
+          // Heartbeat comments (": ping") carry no data — skip them.
+          if (!data) continue;
+          const parsed = RealtimeEvent.safeParse({
             type: event,
             ...(JSON.parse(data) as object),
           });

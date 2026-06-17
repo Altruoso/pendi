@@ -20,6 +20,7 @@ import { SocialModule } from './social/social.module';
 import { CirclesModule } from './circles/circles.module';
 import { ChatModule } from './chat/chat.module';
 import { HealthModule } from './health/health.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { HealthModule } from './health/health.module';
     CirclesModule,
     ChatModule,
     HealthModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -24,6 +25,7 @@ import type {
   MutualFreeWindow,
   PendingInvite,
   PublicUser,
+  RealtimeEvent,
   SetAvailabilityWindowsRequest,
   Weekday,
 } from '@pendi/types';
@@ -53,6 +55,7 @@ import {
 } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 const HORIZON_DAYS = 56;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -98,7 +101,20 @@ export class CirclesService {
     private readonly plans: PlansService,
     private readonly config: ConfigService,
     @Inject(MAIL_SENDER) private readonly mail?: MailSender,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
+
+  // ── Live updates ───────────────────────────────────────────────────────────
+
+  /** Fan an event out to every current member of a circle. */
+  private async notifyCircle(
+    circleId: string,
+    event: RealtimeEvent,
+  ): Promise<void> {
+    if (!this.realtime) return;
+    const ids = (await this.members.listByCircle(circleId)).map((m) => m.user);
+    this.realtime.emitToUsers(ids, event);
+  }
 
   // ── Circles ────────────────────────────────────────────────────────────────
 
@@ -154,8 +170,12 @@ export class CirclesService {
     }
     await this.hangoutsRepo.removeForCircle(circleId);
     await this.invites.removeForCircle(circleId);
+    const memberIds = (await this.members.listByCircle(circleId)).map(
+      (m) => m.user,
+    );
     await this.members.removeAllForCircle(circleId);
     await this.circles.remove(circleId);
+    this.realtime?.emitToUsers(memberIds, { type: 'circle.removed', circleId });
   }
 
   async leaveCircle(userId: string, circleId: string): Promise<void> {
@@ -165,8 +185,16 @@ export class CirclesService {
         'Owners delete the circle instead of leaving',
       );
     }
+    const memberIds = (await this.members.listByCircle(circleId)).map(
+      (m) => m.user,
+    );
     await this.detachMember(circleId, userId);
     await this.members.remove(circleId, userId);
+    this.realtime?.emitToUser(userId, { type: 'circle.removed', circleId });
+    this.realtime?.emitToUsers(
+      memberIds.filter((id) => id !== userId),
+      { type: 'circle.changed', circleId },
+    );
   }
 
   async removeMember(
@@ -186,8 +214,16 @@ export class CirclesService {
     if (target.role === 'owner') {
       throw new BadRequestException('Cannot remove the owner');
     }
+    const memberIds = (await this.members.listByCircle(circleId)).map(
+      (m) => m.user,
+    );
     await this.detachMember(circleId, targetId);
     await this.members.remove(circleId, targetId);
+    this.realtime?.emitToUser(targetId, { type: 'circle.removed', circleId });
+    this.realtime?.emitToUsers(
+      memberIds.filter((id) => id !== targetId),
+      { type: 'circle.changed', circleId },
+    );
   }
 
   async setSharing(
@@ -198,6 +234,8 @@ export class CirclesService {
     await this.requireMember(circleId, userId);
     // The toggle writes a circle grant (no expiry); the grants UI adds expiry.
     await this.visibility.setCircleGrant(userId, circleId, share);
+    // Sharing changes who appears in "find a time we're all free" — refresh all.
+    await this.notifyCircle(circleId, { type: 'circle.changed', circleId });
   }
 
   // ── Availability visibility grants (passthrough to the authority) ────────
@@ -244,6 +282,8 @@ export class CirclesService {
 
     const results: InviteResult[] = [];
     const seen = new Set<string>();
+    // Existing users whose incoming-invite list changed → nudge them live.
+    const notifyUsers = new Set<string>();
     for (const raw of emails) {
       const email = raw.trim().toLowerCase();
       if (!email || seen.has(email)) continue;
@@ -274,6 +314,7 @@ export class CirclesService {
         await this.invites.claimByEmail(target.id, email);
       }
 
+      if (target) notifyUsers.add(target.id);
       const last = await this.invites.lastEmailedAt(email);
       const fresh = last ? Date.now() - Date.parse(last) >= COOLDOWN_MS : true;
       if (!fresh) {
@@ -289,6 +330,16 @@ export class CirclesService {
       );
       await this.invites.touchEmailed(row.id, nowIso());
       results.push({ email, status: 'invited' });
+    }
+    for (const uid of notifyUsers) {
+      this.realtime?.emitToUser(uid, { type: 'invites.changed' });
+    }
+    // A new pending invite shows on every member's circle view.
+    if (circle) {
+      await this.notifyCircle(circle, {
+        type: 'circle.changed',
+        circleId: circle,
+      });
     }
     return results;
   }
@@ -515,6 +566,10 @@ export class CirclesService {
     await this.materializeForMember(row, userId); // organizer auto-going
     const wire = await this.toHangoutWire(row, userId);
     if (!wire) throw new NotFoundException('Organizer account missing');
+    this.realtime?.emitToUsers(
+      members.map((m) => m.user),
+      { type: 'circle.changed', circleId },
+    );
     return wire;
   }
 
@@ -535,6 +590,10 @@ export class CirclesService {
     else await this.clearForMember(updated, userId);
     const wire = await this.toHangoutWire(updated, userId);
     if (!wire) throw new NotFoundException('Organizer account missing');
+    await this.notifyCircle(row.circle, {
+      type: 'circle.changed',
+      circleId: row.circle,
+    });
     return wire;
   }
 
@@ -550,6 +609,10 @@ export class CirclesService {
       if (r.status === 'going') await this.clearForMember(row, r.user);
     }
     await this.hangoutsRepo.remove(hangoutId);
+    await this.notifyCircle(row.circle, {
+      type: 'circle.changed',
+      circleId: row.circle,
+    });
   }
 
   /** Top up every weekly hangout's "going" members across the horizon (cron). */
@@ -647,6 +710,19 @@ export class CirclesService {
       }
     }
     await this.invites.setStatus(row.id, 'accepted', nowIso());
+    // Live: the new friendship + (maybe) circle membership land for both sides.
+    if (this.realtime) {
+      this.realtime.emitToUsers([row.inviter, userId], {
+        type: 'friends.changed',
+      });
+      this.realtime.emitToUser(userId, { type: 'invites.changed' });
+      if (row.circle) {
+        await this.notifyCircle(row.circle, {
+          type: 'circle.changed',
+          circleId: row.circle,
+        });
+      }
+    }
   }
 
   private occurrenceDates(recurrence: HangoutRecurrenceRow): string[] {
@@ -747,8 +823,11 @@ export class CirclesService {
     const text = `${lead}\n\n${cta}: ${link}\n\n— Pendi`;
     try {
       await this.mail.send({ to: email, subject, html, text });
-    } catch {
-      // Mail failures must not break the invite — it still lives in-app.
+    } catch (e) {
+      // Mail failures must not break the invite — it still lives in-app — but
+      // don't swallow them silently, or a misconfigured transport just looks
+      // like "nothing happens". Surface it so it's diagnosable.
+      this.log.warn(`Invite email to ${email} failed to send: ${String(e)}`);
     }
   }
 
