@@ -25,7 +25,7 @@
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
-	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset'];
+	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset', '/auth/callback'];
 	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname));
 
 	// Toasts at the bottom collide with the floating nav pill on phones —

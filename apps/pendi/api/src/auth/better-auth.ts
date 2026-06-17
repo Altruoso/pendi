@@ -20,6 +20,18 @@ export interface AuthDeps {
   webURL: string;
   trustedOrigins: string[];
   /**
+   * Discord OAuth credentials (Developer Portal). When absent, the Discord
+   * provider stays off and the UI hides "Continue with Discord" — email/password
+   * remains the always-on path.
+   */
+  discord?: { clientId: string; clientSecret: string };
+  /**
+   * Custom-scheme deep link the native shell registers (e.g.
+   * `pendi://auth/callback`). Added to trustedOrigins so Better Auth accepts it
+   * if it ever surfaces as a callback origin; the OAuth bridge also allowlists it.
+   */
+  nativeRedirectScheme?: string;
+  /**
    * Block sign-in until the user's email is verified (a fresh verification
    * email is sent on the blocked attempt). Enabled in production.
    */
@@ -70,7 +82,40 @@ export function createAuth(deps: AuthDeps) {
     secret: deps.secret,
     baseURL: deps.baseURL,
     basePath: '/api/auth',
-    trustedOrigins: deps.trustedOrigins,
+    trustedOrigins: [
+      ...deps.trustedOrigins,
+      // Let the native custom scheme through Better Auth's origin checks.
+      ...(deps.nativeRedirectScheme
+        ? [`${new URL(deps.nativeRedirectScheme).protocol}//`]
+        : []),
+    ],
+    // Discord OAuth — only wired when credentials are present, so the feature is
+    // dormant (and hidden client-side) on installs without a Discord app.
+    ...(deps.discord
+      ? {
+          socialProviders: {
+            discord: {
+              clientId: deps.discord.clientId,
+              clientSecret: deps.discord.clientSecret,
+            },
+          },
+        }
+      : {}),
+    account: {
+      accountLinking: {
+        // Let signed-in users link Discord even when their Discord email differs
+        // from their Pendi email (most people's do). New sign-ins still link to
+        // an existing account only via Discord's verified email.
+        enabled: true,
+        allowDifferentEmails: true,
+      },
+      // We authenticate with bearer tokens, not cookies, and OAuth round-trips
+      // through a separate browser/deep-link context — so the signed `state`
+      // cookie can't survive. CSRF protection still holds: the DB-stored,
+      // single-use, unguessable `state` record (looked up by the param Discord
+      // echoes back) is the source of truth.
+      skipStateCookieCheck: true,
+    },
     // With secondaryStorage set, session reads hit the cache instead of the
     // database on every authenticated request; the DB stays the durable copy.
     ...(deps.secondaryStorage

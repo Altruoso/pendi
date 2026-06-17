@@ -1,0 +1,95 @@
+import { Controller, Get, Inject, Query, Req, Res } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request, Response } from 'express';
+import { BETTER_AUTH, type AuthInstance } from './better-auth';
+
+/**
+ * OAuth → bearer-token bridge.
+ *
+ * Pendi authenticates with bearer tokens, not cookies, but Better Auth's social
+ * OAuth flow finishes with a top-level 302 to `callbackURL` and a session
+ * *cookie* set on the API origin — a navigation the SPA's JS can never read a
+ * header from. So we point the OAuth `callbackURL` at this endpoint (same API
+ * origin → the fresh cookie rides along), read the session-token cookie (whose
+ * value IS the bearer token Better Auth's bearer plugin would hand out), and
+ * bounce the browser to the app's callback URL with the token in the URL
+ * **fragment** (`#token=…`). Fragments aren't sent to / logged by servers, and
+ * the client strips it immediately after reading.
+ */
+@Controller('oauth')
+export class OAuthBridgeController {
+  constructor(
+    @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
+    private readonly config: ConfigService,
+  ) {}
+
+  /** Web/native callback targets we're willing to bounce a token to. */
+  private allowedRedirects(): Set<string> {
+    const origins = [
+      this.config.get<string>('PUBLIC_URL'),
+      ...(this.config.get<string>('CORS_ORIGIN')?.split(',') ?? []),
+    ]
+      .map((o) => o?.trim())
+      .filter((o): o is string => !!o)
+      .map((o) => `${o.replace(/\/+$/, '')}/auth/callback`);
+    const allowed = new Set(origins);
+    allowed.add(
+      this.config.get<string>('OAUTH_NATIVE_REDIRECT') ?? 'pendi://auth/callback',
+    );
+    return allowed;
+  }
+
+  /** Strip query + hash so we compare only scheme://host/path. */
+  private canonical(raw: string): string | null {
+    try {
+      const u = new URL(raw);
+      return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The session-token cookie value === the bearer token (see bearer plugin). */
+  private sessionToken(cookieHeader: string | undefined): string | null {
+    if (!cookieHeader) return null;
+    for (const part of cookieHeader.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq === -1) continue;
+      const name = part.slice(0, eq).trim();
+      if (name.toLowerCase().endsWith('session_token')) {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      }
+    }
+    return null;
+  }
+
+  @Get('bridge')
+  async bridge(
+    @Query('redirect') redirect: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    const allowed = this.allowedRedirects();
+    // Validate the redirect target up front (open-redirect guard). Fall back to
+    // the first allowed web target so even a tampered link lands somewhere safe.
+    const fallback = [...allowed].find((r) => r.startsWith('http')) ?? '/';
+    const target =
+      redirect && allowed.has(this.canonical(redirect) ?? '')
+        ? redirect
+        : null;
+    const base = target ?? fallback;
+
+    // Confirm a real session exists for the cookie we're about to hand back.
+    const session = await this.auth.api
+      .getSession({ headers: fromNodeHeaders(req.headers) })
+      .catch(() => null);
+    const token = session ? this.sessionToken(req.headers.cookie) : null;
+
+    if (!token) {
+      res.redirect(302, `${base}#error=oauth_failed`);
+      return;
+    }
+    res.redirect(302, `${base}#token=${encodeURIComponent(token)}`);
+  }
+}

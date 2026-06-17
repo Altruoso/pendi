@@ -1,5 +1,6 @@
 import type { User } from '@pendi/types';
 import { getAuthClient, getToken, clearToken } from './auth-client.js';
+import { setToken } from './token.js';
 import { runtime } from './runtime.js';
 
 export interface SignupInput {
@@ -116,6 +117,110 @@ class AuthStore {
 	async resetPassword(newPassword: string, token: string): Promise<void> {
 		const { error } = await getAuthClient().resetPassword({ newPassword, token });
 		if (error) throw new Error(error.message ?? 'Could not reset password');
+	}
+
+	/**
+	 * The OAuth → bearer bridge endpoint (relative so Better Auth treats it as a
+	 * trusted same-origin callback). `target` is where the bridge bounces the
+	 * browser afterwards, with the captured token in the URL fragment.
+	 */
+	private bridgeCallback(target: string): string {
+		return `/api/oauth/bridge?redirect=${encodeURIComponent(target)}`;
+	}
+
+	/**
+	 * Start "Continue with Discord". On web we navigate the tab to Discord and
+	 * come back through the bridge → /auth/callback. On native we can't navigate
+	 * the webview to an external site, so we ask Better Auth for the URL
+	 * (`disableRedirect`) and open it in the system browser; the deep link
+	 * (`pendi://auth/callback`) brings the token home.
+	 */
+	async signInWithDiscord(): Promise<void> {
+		const open = runtime.openExternal();
+		if (open) {
+			const scheme = 'pendi://auth/callback';
+			const { data, error } = await getAuthClient().signIn.social({
+				provider: 'discord',
+				callbackURL: this.bridgeCallback(scheme),
+				newUserCallbackURL: this.bridgeCallback(`${scheme}?new=1`),
+				disableRedirect: true
+			});
+			if (error) throw new Error(this.discordError(error));
+			if (!data?.url) throw new Error('Could not start Discord sign-in.');
+			await open(data.url);
+			return;
+		}
+		const origin = location.origin;
+		// On success the client navigates the tab to Discord; an error means it
+		// won't, so surface it rather than silently doing nothing.
+		const { error } = await getAuthClient().signIn.social({
+			provider: 'discord',
+			callbackURL: this.bridgeCallback(`${origin}/auth/callback`),
+			newUserCallbackURL: this.bridgeCallback(`${origin}/auth/callback?new=1`)
+		});
+		if (error) throw new Error(this.discordError(error));
+	}
+
+	/** Friendly copy for the common Discord failures. */
+	private discordError(error: { code?: string; message?: string }): string {
+		return error.code === 'PROVIDER_NOT_FOUND'
+			? 'Discord sign-in isn’t available right now.'
+			: (error.message ?? 'Could not start Discord sign-in.');
+	}
+
+	/** Link Discord to the signed-in account (web redirects; native opens the
+	 *  system browser). The session/token already exists, so the return trip just
+	 *  refreshes the settings view. */
+	async linkDiscord(): Promise<void> {
+		const open = runtime.openExternal();
+		if (open) {
+			const { data, error } = await getAuthClient().linkSocial({
+				provider: 'discord',
+				callbackURL: this.bridgeCallback('pendi://auth/callback?link=1'),
+				disableRedirect: true
+			});
+			if (error) throw new Error(this.discordError(error));
+			if (!data?.url) throw new Error('Could not start Discord linking.');
+			await open(data.url);
+			return;
+		}
+		const { error } = await getAuthClient().linkSocial({
+			provider: 'discord',
+			callbackURL: `${location.origin}/settings/account?linked=discord`
+		});
+		if (error) throw new Error(this.discordError(error));
+	}
+
+	/** Adopt a session from a bearer token captured after an OAuth redirect.
+	 *  Returns false (and clears) if the token doesn't resolve to a session. */
+	async completeOAuth(token: string): Promise<boolean> {
+		setToken(token);
+		const { data } = await getAuthClient().getSession();
+		if (data?.user) {
+			this.adopt(data.user);
+			return true;
+		}
+		clearToken();
+		this.user = null;
+		this.loaded = true;
+		return false;
+	}
+
+	/** List the auth providers linked to the current account (e.g. `credential`
+	 *  for email/password, `discord` for a linked Discord login). */
+	async listLinkedAccounts(): Promise<{ providerId: string; accountId: string }[]> {
+		const { data, error } = await getAuthClient().listAccounts();
+		if (error) throw new Error(error.message ?? 'Could not load linked accounts');
+		return (data ?? []).map((a) => ({ providerId: a.providerId, accountId: a.accountId }));
+	}
+
+	/** Unlink the Discord login from the current account. */
+	async unlinkDiscord(accountId?: string): Promise<void> {
+		const { error } = await getAuthClient().unlinkAccount({
+			providerId: 'discord',
+			accountId
+		});
+		if (error) throw new Error(error.message ?? 'Could not disconnect Discord');
 	}
 }
 

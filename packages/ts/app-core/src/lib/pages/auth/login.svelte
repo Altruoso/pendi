@@ -4,11 +4,35 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
+	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 
 	let error = $state('');
+	let discordBusy = $state(false);
+
+	// Discord is available only when the server has it configured; the auth client
+	// exposes the method regardless, so we just try and surface any failure.
+	async function signInDiscord() {
+		error = '';
+		discordBusy = true;
+		try {
+			// Web navigates the tab to Discord; native opens the system browser.
+			await auth.signInWithDiscord();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+			discordBusy = false;
+		}
+	}
+
+	// A failed OAuth round-trip bounces back here with ?error=discord.
+	const oauthError = $derived(
+		page.url.searchParams.get('error') === 'discord'
+			? 'Discord sign-in didn’t finish. Try again, or use your email and password.'
+			: ''
+	);
 
 	const form = superForm(defaults(zod4(Credentials)), {
 		SPA: true,
@@ -85,6 +109,18 @@
 			{$submitting ? 'Logging in…' : 'Log in'}
 		</Form.Button>
 	</form>
+
+	<div class="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+		<span class="h-px flex-1 bg-border"></span>
+		or
+		<span class="h-px flex-1 bg-border"></span>
+	</div>
+
+	<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+
+	{#if oauthError}
+		<p class="mt-3 text-center text-sm text-destructive">{oauthError}</p>
+	{/if}
 
 	<p class="mt-6 text-center text-sm text-muted-foreground">
 		New to Pendi? <a

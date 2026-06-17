@@ -4,6 +4,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { LogOut } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import LinkedAccounts from '$lib/components/settings/linked-accounts.svelte';
 	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
 	async function logout() {
@@ -23,5 +24,7 @@
 		<LogOut class="size-4" /> Log out
 	</Button>
 </div>
+
+<LinkedAccounts />
 
 <DeleteAccount />

@@ -5,6 +5,8 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { auth } from '$lib/auth.svelte.js';
+	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 
 	let {
 		submitLabel = 'Create account',
@@ -15,6 +17,21 @@
 	} = $props();
 
 	let error = $state('');
+	let discordBusy = $state(false);
+
+	// Sign-up via Discord is the same OAuth flow as sign-in — it creates the
+	// account if one doesn't exist, then the callback routes new users here into
+	// the profile steps (account step auto-skipped once signed in).
+	async function signUpDiscord() {
+		error = '';
+		discordBusy = true;
+		try {
+			await auth.signInWithDiscord();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Discord sign-up.';
+			discordBusy = false;
+		}
+	}
 
 	// Form-only schema: a confirm-password field validated against `password`.
 	// The extra field never leaves this component — we submit a SignupRequest.
@@ -105,3 +122,11 @@
 		{$submitting ? 'Creating…' : submitLabel}
 	</Form.Button>
 </form>
+
+<div class="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+	<span class="h-px flex-1 bg-border"></span>
+	or
+	<span class="h-px flex-1 bg-border"></span>
+</div>
+
+<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />

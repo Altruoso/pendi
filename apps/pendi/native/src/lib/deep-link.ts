@@ -1,0 +1,69 @@
+// Catch the OAuth return trip. Discord sign-in opens the system browser; the
+// server's bridge bounces it to `pendi://auth/callback#token=…`, and the OS
+// hands that URL to the running app via tauri-plugin-deep-link. We adopt the
+// token (sign-in) or refresh the linked state (linking) and route onward.
+import { isTauri } from '@tauri-apps/api/core';
+import { onOpenUrl, getCurrent } from '@tauri-apps/plugin-deep-link';
+import { goto } from '$app/navigation';
+import { toast } from '@pendi/ui/sonner';
+import { auth } from '@pendi/app-core';
+import { conn } from './conn.svelte';
+import { reconfigureApi } from './runtime';
+
+function isAuthCallback(u: URL): boolean {
+	// pendi://auth/callback → host "auth", pathname "/callback".
+	return `${u.host}${u.pathname}`.replace(/\/+$/, '') === 'auth/callback';
+}
+
+async function handle(raw: string): Promise<void> {
+	let u: URL;
+	try {
+		u = new URL(raw);
+	} catch {
+		return;
+	}
+	if (u.protocol !== 'pendi:' || !isAuthCallback(u)) return;
+
+	const hash = new URLSearchParams(u.hash.replace(/^#/, ''));
+	const token = hash.get('token');
+	const error = hash.get('error');
+	const isNew = u.searchParams.get('new') === '1';
+	const isLink = u.searchParams.get('link') === '1';
+
+	if (error || !token) {
+		toast.error('Discord sign-in didn’t finish. Try again, or use your email.');
+		if (!isLink) await goto('/welcome');
+		return;
+	}
+
+	if (isLink) {
+		// Already signed in; the token is the same session. Just refresh the view.
+		conn.setToken(token);
+		await goto('/settings/account?linked=discord');
+		return;
+	}
+
+	// Sign-in / sign-up: persist the session (preserving a custom server if set),
+	// rebuild the api client, then adopt the user into the shared auth store.
+	const mode = conn.mode === 'custom' ? 'custom' : 'hosted';
+	await conn.connectRemote(mode, conn.apiUrl, token);
+	await reconfigureApi();
+	const ok = await auth.completeOAuth(token);
+	await goto(ok ? (isNew ? '/onboarding' : '/') : '/welcome');
+}
+
+/** Wire deep-link handling. No-op outside Tauri (plain-browser dev). */
+export async function initDeepLinks(): Promise<void> {
+	if (!isTauri()) return;
+	// Links delivered while the app is already running.
+	await onOpenUrl((urls) => {
+		if (urls[0]) void handle(urls[0]);
+	});
+	// Launched cold via a deep link.
+	try {
+		const current = await getCurrent();
+		if (current?.[0]) await handle(current[0]);
+	} catch {
+		// getCurrent isn't available in every context — ignore.
+	}
+}

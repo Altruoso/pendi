@@ -17,11 +17,27 @@
 	import { nativeFetch } from '$lib/native-fetch';
 	import { IS_MOBILE } from '$lib/platform';
 	import AccountForm from '@pendi/app-core/components/account-form';
+	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
+	import { auth } from '@pendi/app-core';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
 	import { reconfigureApi } from '$lib/runtime';
 
 	let signup = $state(false);
 	let error = $state('');
+	let discordBusy = $state(false);
+
+	// Discord opens the system browser; the pendi:// deep link finishes sign-in
+	// (handled in the root layout), so there's nothing to await back here.
+	async function signInDiscord() {
+		error = '';
+		discordBusy = true;
+		try {
+			await auth.signInWithDiscord();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+			discordBusy = false;
+		}
+	}
 
 	// ── Custom server (the tiny corner button) ────────────────────────────────
 	let customOpen = $state(conn.loaded && conn.mode === 'custom' && conn.apiUrl !== DEFAULT_API_URL);
@@ -180,6 +196,15 @@
 							{$submitting ? 'Logging in…' : 'Log in'}
 						</Form.Button>
 					</form>
+
+					<div class="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+						<span class="h-px flex-1 bg-border"></span>
+						or
+						<span class="h-px flex-1 bg-border"></span>
+					</div>
+
+					<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+
 					<p class="mt-5 text-sm text-muted-foreground">
 						New to Pendi?
 						<button

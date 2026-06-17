@@ -16,6 +16,7 @@
 	import { conn } from '$lib/conn.svelte';
 	import { byok } from '$lib/byok.svelte';
 	import { initNativeRuntime } from '$lib/runtime';
+	import { initDeepLinks } from '$lib/deep-link';
 	import { IS_APPLE } from '$lib/platform';
 
 	let { children } = $props();
@@ -30,6 +31,7 @@
 		await conn.init(DEFAULT_API_URL);
 		await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
 		await initNativeRuntime();
+		void initDeepLinks(); // catch the Discord OAuth pendi:// return trip
 		// On Apple, open following the OS appearance in SF Pro by default (first
 		// run only — a saved choice always wins).
 		prefs.init(IS_APPLE ? { theme: 'system', appFont: 'apple' } : undefined);

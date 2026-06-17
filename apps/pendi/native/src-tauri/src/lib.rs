@@ -1,6 +1,23 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    // `mut` so the desktop block below can prepend single-instance; it's the
+    // first plugin so a second launch (the OS opening pendi://…) forwards the
+    // deep link to the running instance instead of starting a new process.
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder =
+            builder.plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {
+                // The "deep-link" feature re-emits the URL via onOpenUrl.
+            }));
+    }
+
+    let builder = builder
+        // Discord OAuth: open the system browser (opener) and receive the
+        // pendi://auth/callback#token=… return trip (deep-link).
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_http::init());
 
@@ -19,6 +36,15 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // Dev: custom schemes only fire for installed apps unless registered
+            // at runtime (Windows/Linux). macOS dev needs the bundled .app;
+            // iOS/Android pick up the scheme from the generated manifests.
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().register_all()?;
+            }
+
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

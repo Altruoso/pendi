@@ -8,6 +8,7 @@ import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
 import { AuthGuard } from './auth.guard';
+import { OAuthBridgeController } from './oauth-bridge.controller';
 
 /** Holds the Better Auth DB connection so we can close it on shutdown. */
 const AUTH_DB = Symbol('AUTH_DB');
@@ -81,10 +82,22 @@ const AUTH_DB = Symbol('AUTH_DB');
           requireEmailVerification:
             config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
             config.get<string>('NODE_ENV') === 'production',
+          // Discord OAuth: only enabled when both credentials are set.
+          discord: (() => {
+            const clientId = config.get<string>('DISCORD_CLIENT_ID');
+            const clientSecret = config.get<string>('DISCORD_CLIENT_SECRET');
+            return clientId && clientSecret
+              ? { clientId, clientSecret }
+              : undefined;
+          })(),
+          nativeRedirectScheme:
+            config.get<string>('OAUTH_NATIVE_REDIRECT') ??
+            'pendi://auth/callback',
         }),
     },
     AuthGuard,
   ],
+  controllers: [OAuthBridgeController],
   exports: [BETTER_AUTH, AuthGuard],
 })
 export class AuthModule {}
