@@ -1,13 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tauri wrapper for the native app. `pnpm tauri android dev` / `pnpm tauri ios
-# dev` gain a mobile testing pipeline: a Cloudflare quick tunnel to the dev API
-# container starts automatically and its https URL is baked into the build as
-# PUBLIC_API_URL — so the phone/emulator talks to your local API from anywhere.
-# Every other invocation (desktop dev, build, init, …) passes straight through.
+# Tauri wrapper for the native app. Two ways to point the build at an API:
+#
+#   1. PROD mode (PROD_ENABLED=true) — bakes PROD_URL in as PUBLIC_API_URL for
+#      every dev invocation (desktop + mobile). No tunnel, no local API needed;
+#      the client talks straight to the hosted/production API.
+#
+#   2. DEV mode (PROD_ENABLED unset/false) — for `tauri android|ios dev` a
+#      Cloudflare quick tunnel to the local dev API container starts
+#      automatically and its https URL is baked in as PUBLIC_API_URL, so the
+#      phone/emulator reaches your local API from anywhere. Desktop dev and
+#      every other invocation pass straight through (PUBLIC_API_URL from .env).
+#
+# PROD_ENABLED / PROD_URL are read from the monorepo-root .env (a shell env var
+# of the same name wins if set).
 
 cd "$(dirname "$0")/.."
+
+ROOT_ENV="$(cd ../../.. && pwd)/.env"
+
+# Read a single KEY=value from the root .env without sourcing it (values like
+# MAIL_FROM contain shell metacharacters, so a blanket `source` is unsafe).
+read_env() {
+	[[ -f "$ROOT_ENV" ]] || return 0
+	grep -E "^${1}=" "$ROOT_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true
+}
+
+PROD_ENABLED="${PROD_ENABLED:-$(read_env PROD_ENABLED)}"
+PROD_URL="${PROD_URL:-$(read_env PROD_URL)}"
+
+# Portable lowercase compare (macOS ships bash 3.2 — no ${var,,}).
+is_true() { [[ "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" =~ ^(1|true|yes|on)$ ]]; }
+
+if is_true "${PROD_ENABLED:-}"; then
+	if [[ -z "$PROD_URL" ]]; then
+		echo "✗ PROD_ENABLED is set but PROD_URL is empty — set PROD_URL in .env" >&2
+		exit 1
+	fi
+	echo "── Pendi prod-target dev ────────────────────────────"
+	echo "   API         $PROD_URL"
+	echo "   Baked in as PUBLIC_API_URL for this run (no tunnel)."
+	echo "─────────────────────────────────────────────────────"
+	export PUBLIC_API_URL="$PROD_URL"
+	exec pnpm exec tauri "$@"
+fi
 
 if [[ "${1:-}" =~ ^(android|ios)$ && "${2:-}" == "dev" ]]; then
 	command -v cloudflared >/dev/null 2>&1 || {
