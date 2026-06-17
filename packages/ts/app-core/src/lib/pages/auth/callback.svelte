@@ -19,12 +19,16 @@
 		// Drop the fragment so the token never lingers in the URL or history.
 		history.replaceState(null, '', location.pathname);
 
-		const fail = () => {
-			toast.error('Discord sign-in didn’t finish. Try again, or use your email and password.');
+		const messageFor = (code: string | null) =>
+			code === 'account_not_linked'
+				? 'An account with that email already exists. Log in, then connect Discord from Settings → Account.'
+				: 'Discord sign-in didn’t finish. Try again, or use your email and password.';
+		const fail = (code: string | null = null) => {
+			toast.error(messageFor(code));
 			return goto(resolve('/login'));
 		};
 		if (err || !token) {
-			await fail();
+			await fail(err);
 			return;
 		}
 		try {

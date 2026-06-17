@@ -9,6 +9,7 @@ import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
 import { AuthGuard } from './auth.guard';
 import { OAuthBridgeController } from './oauth-bridge.controller';
+import { AccountController } from './account.controller';
 
 /** Holds the Better Auth DB connection so we can close it on shutdown. */
 const AUTH_DB = Symbol('AUTH_DB');
@@ -97,7 +98,7 @@ const AUTH_DB = Symbol('AUTH_DB');
     },
     AuthGuard,
   ],
-  controllers: [OAuthBridgeController],
+  controllers: [OAuthBridgeController, AccountController],
   exports: [BETTER_AUTH, AuthGuard],
 })
 export class AuthModule {}

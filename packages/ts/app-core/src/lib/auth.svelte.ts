@@ -155,6 +155,7 @@ class AuthStore {
 				provider: 'discord',
 				callbackURL: this.bridgeCallback(scheme),
 				newUserCallbackURL: this.bridgeCallback(`${scheme}?new=1`),
+				errorCallbackURL: this.bridgeCallback(scheme),
 				disableRedirect: true
 			});
 			if (error) throw new Error(this.discordError(error));
@@ -168,7 +169,11 @@ class AuthStore {
 		const { error } = await getAuthClient().signIn.social({
 			provider: 'discord',
 			callbackURL: this.bridgeCallback(`${origin}/auth/callback`),
-			newUserCallbackURL: this.bridgeCallback(`${origin}/auth/callback?new=1`)
+			newUserCallbackURL: this.bridgeCallback(`${origin}/auth/callback?new=1`),
+			// A failed flow (e.g. the email already exists) routes through the
+			// bridge too, so it lands back on /auth/callback with #error=… instead
+			// of Better Auth's default error page.
+			errorCallbackURL: this.bridgeCallback(`${origin}/auth/callback`)
 		});
 		if (error) throw new Error(this.discordError(error));
 	}
@@ -265,6 +270,35 @@ class AuthStore {
 			accountId
 		});
 		if (error) throw new Error(error.message ?? 'Could not disconnect Discord');
+	}
+
+	/**
+	 * Set a password for an account that doesn't have one yet (e.g. signed up
+	 * with Discord), so the user can also sign in with email + password. Hits the
+	 * API's `/account/set-password`, which wraps Better Auth's server-only
+	 * `setPassword` — works on web and native, no email round-trip.
+	 */
+	async setPassword(newPassword: string): Promise<void> {
+		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/set-password`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization: `Bearer ${getToken() ?? ''}`
+			},
+			body: JSON.stringify({ newPassword })
+		});
+		if (!res.ok) {
+			let message = 'Could not set a password.';
+			try {
+				const body = (await res.json()) as { message?: string; code?: string };
+				if (body.code === 'SESSION_NOT_FRESH' || body.code === 'SESSION_EXPIRED')
+					message = 'For security, please sign in again, then set your password.';
+				else if (body.message) message = body.message;
+			} catch {
+				// non-JSON error body — keep the default message
+			}
+			throw new Error(message);
+		}
 	}
 }
 

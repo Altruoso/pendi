@@ -5,6 +5,7 @@
 	import { LogOut } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import LinkedAccounts from '$lib/components/settings/linked-accounts.svelte';
+	import SetPassword from '$lib/components/settings/set-password.svelte';
 	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
 	async function logout() {
@@ -26,5 +27,7 @@
 </div>
 
 <LinkedAccounts />
+
+<SetPassword />
 
 <DeleteAccount />

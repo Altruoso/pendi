@@ -68,6 +68,7 @@ export class OAuthBridgeController {
   @Get('bridge')
   async bridge(
     @Query('redirect') redirect: string | undefined,
+    @Query('error') error: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
@@ -78,6 +79,14 @@ export class OAuthBridgeController {
     const target =
       redirect && allowed.has(this.canonical(redirect) ?? '') ? redirect : null;
     const base = target ?? fallback;
+
+    // Better Auth routes a failed OAuth flow here (via errorCallbackURL) with a
+    // machine-readable `?error=` code; forward it in the fragment so the app can
+    // show a precise message instead of Better Auth's default error page.
+    if (error) {
+      res.redirect(302, `${base}#error=${encodeURIComponent(error)}`);
+      return;
+    }
 
     // Confirm a real session exists for the cookie we're about to hand back.
     const session = await this.auth.api

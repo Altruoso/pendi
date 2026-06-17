@@ -31,7 +31,11 @@ async function handle(raw: string): Promise<void> {
 	const isLink = u.searchParams.get('link') === '1';
 
 	if (error || !token) {
-		toast.error('Discord sign-in didn’t finish. Try again, or use your email.');
+		toast.error(
+			error === 'account_not_linked'
+				? 'An account with that email already exists. Sign in, then connect Discord from Settings.'
+				: 'Discord sign-in didn’t finish. Try again, or use your email.'
+		);
 		if (!isLink) await goto('/welcome');
 		return;
 	}
