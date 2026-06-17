@@ -52,24 +52,31 @@ async function handle(raw: string): Promise<void> {
 
 	// Sign-in / sign-up: persist the session (preserving a custom server if set),
 	// rebuild the api client, then adopt the user into the shared auth store.
-	const mode = conn.mode === 'custom' ? 'custom' : 'hosted';
-	await conn.connectRemote(mode, conn.apiUrl, token);
-	await reconfigureApi();
-	const ok = await auth.completeOAuth(token);
-	if (!ok) {
-		await goto('/welcome');
-		return;
-	}
-	if (isNew) {
-		// Seed profile defaults (avatar now; name via onboarding) from the
-		// provider. Best-effort — never block sign-in.
-		try {
-			await syncProfileFromProvider();
-		} catch {
-			/* ignore — onboarding still works */
+	// A network/API failure anywhere here must still resolve the flow (toast +
+	// back to /welcome) rather than leaving the app stuck on a half-done deep link.
+	try {
+		const mode = conn.mode === 'custom' ? 'custom' : 'hosted';
+		await conn.connectRemote(mode, conn.apiUrl, token);
+		await reconfigureApi();
+		const ok = await auth.completeOAuth(token);
+		if (!ok) {
+			await goto('/welcome');
+			return;
 		}
+		if (isNew) {
+			// Seed profile defaults (avatar now; name via onboarding) from the
+			// provider. Best-effort — never block sign-in.
+			try {
+				await syncProfileFromProvider();
+			} catch {
+				/* ignore — onboarding still works */
+			}
+		}
+		await goto(isNew ? '/onboarding' : '/');
+	} catch {
+		toast.error('Sign-in didn’t finish. Try again, or use your email.');
+		await goto('/welcome');
 	}
-	await goto(isNew ? '/onboarding' : '/');
 }
 
 /** Wire deep-link handling. No-op outside Tauri (plain-browser dev). */

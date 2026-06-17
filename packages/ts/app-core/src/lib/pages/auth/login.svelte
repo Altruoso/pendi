@@ -30,6 +30,7 @@
 			await auth.signInWithDiscord();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+		} finally {
 			discordBusy = false;
 		}
 	}
@@ -41,6 +42,7 @@
 			await auth.signInWithGoogle();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+		} finally {
 			googleBusy = false;
 		}
 	}

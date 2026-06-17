@@ -36,6 +36,9 @@
 			await auth.signInWithDiscord();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-up.';
+		} finally {
+			// Native opens the system browser and returns without navigating away,
+			// so clear here or the button would stay disabled forever.
 			discordBusy = false;
 		}
 	}
@@ -47,6 +50,7 @@
 			await auth.signInWithGoogle();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Google sign-up.';
+		} finally {
 			googleBusy = false;
 		}
 	}

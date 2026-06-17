@@ -74,6 +74,9 @@
 			else await auth.linkGoogle();
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : `Could not connect ${p.name}`);
+		} finally {
+			// Native returns here without navigating away (the deep link finishes
+			// linking), so always clear — else the button stays stuck.
 			busy = null;
 		}
 	}

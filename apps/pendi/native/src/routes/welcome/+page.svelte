@@ -38,6 +38,9 @@
 			await auth.signInWithDiscord();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+		} finally {
+			// Native opens the system browser and returns (the deep link finishes
+			// sign-in), so clear here — otherwise the button stays disabled forever.
 			discordBusy = false;
 		}
 	}
@@ -49,6 +52,7 @@
 			await auth.signInWithGoogle();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+		} finally {
 			googleBusy = false;
 		}
 	}

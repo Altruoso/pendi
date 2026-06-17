@@ -63,7 +63,14 @@ export class OAuthBridgeController {
       if (eq === -1) continue;
       const name = part.slice(0, eq).trim();
       if (name.toLowerCase().endsWith('session_token')) {
-        return decodeURIComponent(part.slice(eq + 1).trim());
+        const raw = part.slice(eq + 1).trim();
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          // Malformed percent-encoding → treat as no valid token (the bridge
+          // then redirects with an error instead of 500-ing).
+          return null;
+        }
       }
     }
     return null;
