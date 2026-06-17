@@ -8,6 +8,7 @@
 	import { ShieldCheck } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/auth.svelte';
+	import GoogleButton from '$lib/components/google-button.svelte';
 
 	const schema = z.object({
 		email: z.string().email('Enter a valid email'),
@@ -15,6 +16,20 @@
 	});
 
 	let formError = $state<string | null>(null);
+	let googleBusy = $state(false);
+
+	// Google sign-in navigates the tab to Google on success (nothing to await);
+	// the allowlist still gates admin access on the return trip.
+	async function signInGoogle() {
+		formError = null;
+		googleBusy = true;
+		try {
+			await auth.signInWithGoogle();
+		} catch (e) {
+			formError = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+			googleBusy = false;
+		}
+	}
 
 	const form = superForm(defaults(zod4(schema)), {
 		SPA: true,
@@ -81,6 +96,14 @@
 				{$submitting ? 'Signing in…' : 'Sign in'}
 			</Button>
 		</form>
+
+		<div class="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+			<span class="h-px flex-1 bg-border"></span>
+			or
+			<span class="h-px flex-1 bg-border"></span>
+		</div>
+
+		<GoogleButton loading={googleBusy} onclick={signInGoogle} />
 
 		<p class="mt-4 text-xs text-muted-foreground">
 			Access is limited to allowlisted admin accounts.

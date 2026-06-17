@@ -26,6 +26,12 @@ export interface AuthDeps {
    */
   discord?: { clientId: string; clientSecret: string };
   /**
+   * Google OAuth credentials (Google Cloud Console → OAuth client). Same deal as
+   * Discord: absent → the provider stays off and "Continue with Google" hides;
+   * email/password is always available.
+   */
+  google?: { clientId: string; clientSecret: string };
+  /**
    * Custom-scheme deep link the native shell registers (e.g.
    * `pendi://auth/callback`). Added to trustedOrigins so Better Auth accepts it
    * if it ever surfaces as a callback origin; the OAuth bridge also allowlists it.
@@ -89,23 +95,40 @@ export function createAuth(deps: AuthDeps) {
         ? [`${new URL(deps.nativeRedirectScheme).protocol}//`]
         : []),
     ],
-    // Discord OAuth — only wired when credentials are present, so the feature is
-    // dormant (and hidden client-side) on installs without a Discord app.
-    ...(deps.discord
-      ? {
-          socialProviders: {
-            discord: {
-              clientId: deps.discord.clientId,
-              clientSecret: deps.discord.clientSecret,
-            },
-          },
-        }
-      : {}),
+    // Social OAuth — each provider is wired only when its credentials are
+    // present, so any combination (Discord, Google, both, or neither) is valid
+    // and unconfigured providers stay dormant + hidden client-side.
+    ...(() => {
+      const socialProviders = {
+        ...(deps.discord
+          ? {
+              discord: {
+                clientId: deps.discord.clientId,
+                clientSecret: deps.discord.clientSecret,
+              },
+            }
+          : {}),
+        ...(deps.google
+          ? {
+              google: {
+                clientId: deps.google.clientId,
+                clientSecret: deps.google.clientSecret,
+                // Always show Google's account chooser so users with several
+                // Google accounts can pick (rather than being silently signed
+                // in with whichever session the browser already holds).
+                prompt: 'select_account' as const,
+              },
+            }
+          : {}),
+      };
+      return Object.keys(socialProviders).length ? { socialProviders } : {};
+    })(),
     account: {
       accountLinking: {
-        // Let signed-in users link Discord even when their Discord email differs
-        // from their Pendi email (most people's do). New sign-ins still link to
-        // an existing account only via Discord's verified email.
+        // Let signed-in users link a social account (Discord, Google) even when
+        // its email differs from their Pendi email (most people's do). New
+        // sign-ins still link to an existing account only via the provider's
+        // verified email.
         enabled: true,
         allowDifferentEmails: true,
       },

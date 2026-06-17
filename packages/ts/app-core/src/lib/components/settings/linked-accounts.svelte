@@ -1,8 +1,9 @@
 <script lang="ts">
-	// Connect / disconnect Discord on the account page. Email + password always
-	// keeps working; this is purely additive. Better Auth blocks unlinking the
-	// last sign-in method server-side — we mirror that here by disabling the
-	// button so a Discord-only user can't lock themselves out.
+	// Connect / disconnect social logins (Discord, Google) on the account page.
+	// Email + password always keeps working; this is purely additive. Better Auth
+	// blocks unlinking the last sign-in method server-side — we mirror that here by
+	// disabling a provider's button when it's the only way in, so a social-only
+	// user can't lock themselves out.
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
@@ -10,28 +11,48 @@
 	import * as Avatar from '@pendi/ui/avatar';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import DiscordMark from '$lib/components/auth/discord-mark.svelte';
-	import { auth, type DiscordConnection } from '$lib/auth.svelte.js';
+	import GoogleButton from '$lib/components/auth/google-button.svelte';
+	import GoogleMark from '$lib/components/auth/google-mark.svelte';
+	import { auth, type SocialConnection, type SocialProvider } from '$lib/auth.svelte.js';
+
+	interface ProviderMeta {
+		id: SocialProvider;
+		name: string;
+		/** Brand colour for the avatar fallback chip. */
+		brandClass: string;
+	}
+	const PROVIDERS: ProviderMeta[] = [
+		{ id: 'discord', name: 'Discord', brandClass: 'bg-[#5865F2] text-white' },
+		{ id: 'google', name: 'Google', brandClass: 'bg-[#1a73e8] text-white' }
+	];
 
 	let accounts = $state<{ providerId: string; accountId: string }[]>([]);
-	let profile = $state<DiscordConnection | null>(null);
+	let profiles = $state<Record<SocialProvider, SocialConnection | null>>({
+		discord: null,
+		google: null
+	});
 	let loading = $state(true);
-	let busy = $state(false);
+	/** Which provider, if any, has an in-flight connect/disconnect. */
+	let busy = $state<SocialProvider | null>(null);
 
-	const discord = $derived(accounts.find((a) => a.providerId === 'discord'));
-	// Any non-Discord provider (e.g. `credential` for email/password) means
-	// disconnecting Discord still leaves a way in.
-	const hasOtherLogin = $derived(accounts.some((a) => a.providerId !== 'discord'));
-	// First letter for the avatar fallback when there's no image.
-	const initial = $derived((profile?.name ?? 'D').trim().slice(0, 1).toUpperCase() || 'D');
+	const linkedOf = (id: SocialProvider) => accounts.find((a) => a.providerId === id);
+	// Disconnecting a provider is safe as long as some OTHER login remains
+	// (another social account or the email/password `credential`).
+	const hasOtherLogin = (id: SocialProvider) => accounts.some((a) => a.providerId !== id);
 
 	async function load() {
 		loading = true;
 		try {
 			accounts = await auth.listLinkedAccounts();
-			const d = accounts.find((a) => a.providerId === 'discord');
-			// Fetch the Discord profile (avatar/name/handle/email) on demand; null
-			// if it can't be retrieved — the card still shows a basic connected state.
-			profile = d ? await auth.discordAccountInfo(d.accountId) : null;
+			// Fetch each connected provider's profile (avatar/name/handle/email) on
+			// demand; null if it can't be retrieved — the card still shows a basic
+			// connected state.
+			const next: Record<SocialProvider, SocialConnection | null> = { discord: null, google: null };
+			for (const p of PROVIDERS) {
+				const a = linkedOf(p.id);
+				if (a) next[p.id] = await auth.socialAccountInfo(p.id, a.accountId);
+			}
+			profiles = next;
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : 'Could not load linked accounts');
 		} finally {
@@ -39,34 +60,39 @@
 		}
 	}
 
-	async function connect() {
-		busy = true;
+	async function connect(p: ProviderMeta) {
+		busy = p.id;
 		try {
-			// Web navigates the tab to Discord and back; native opens the browser.
-			await auth.linkDiscord();
+			// Web navigates the tab to the provider and back; native opens the browser.
+			if (p.id === 'discord') await auth.linkDiscord();
+			else await auth.linkGoogle();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not connect Discord');
-			busy = false;
+			toast.error(e instanceof Error ? e.message : `Could not connect ${p.name}`);
+			busy = null;
 		}
 	}
 
-	async function disconnect() {
-		if (!discord) return;
-		busy = true;
+	async function disconnect(p: ProviderMeta) {
+		const a = linkedOf(p.id);
+		if (!a) return;
+		busy = p.id;
 		try {
-			await auth.unlinkDiscord(discord.accountId);
-			toast.success('Discord disconnected.');
+			if (p.id === 'discord') await auth.unlinkDiscord(a.accountId);
+			else await auth.unlinkGoogle(a.accountId);
+			toast.success(`${p.name} disconnected.`);
 			await load();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not disconnect Discord');
+			toast.error(e instanceof Error ? e.message : `Could not disconnect ${p.name}`);
 		} finally {
-			busy = false;
+			busy = null;
 		}
 	}
 
 	onMount(() => {
-		// Web linking returns here with ?linked=discord — confirm it landed.
-		if (page.url.searchParams.get('linked') === 'discord') toast.success('Discord connected.');
+		// Web linking returns here with ?linked=<provider> — confirm it landed.
+		const linked = page.url.searchParams.get('linked');
+		const meta = PROVIDERS.find((p) => p.id === linked);
+		if (meta) toast.success(`${meta.name} connected.`);
 		void load();
 	});
 </script>
@@ -75,52 +101,82 @@
 	<div class="space-y-1">
 		<h2 class="font-medium">Connected accounts</h2>
 		<p class="text-sm text-muted-foreground">
-			Link Discord to sign in with one tap. Your email and password keep working either way.
+			Link Discord or Google to sign in with one tap. Your email and password keep working either
+			way.
 		</p>
 	</div>
 
-	<div class="rounded-xl border p-4">
-		{#if loading}
+	{#if loading}
+		<div class="rounded-xl border p-4">
 			<p class="text-sm text-muted-foreground">Loading…</p>
-		{:else if discord}
-			<div class="flex items-center justify-between gap-3">
-				<div class="flex min-w-0 items-center gap-3">
-					<Avatar.Root class="size-11 shrink-0">
-						{#if profile?.avatar}
-							<Avatar.Image src={profile.avatar} alt={profile.name} referrerpolicy="no-referrer" />
-						{/if}
-						<Avatar.Fallback class="bg-[#5865F2] text-white">{initial}</Avatar.Fallback>
-					</Avatar.Root>
-					<div class="min-w-0">
-						<div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-							<DiscordMark class="size-3.5 text-[#5865F2]" />
-							Discord
+		</div>
+	{:else}
+		<div class="space-y-3">
+			{#each PROVIDERS as p (p.id)}
+				{@const account = linkedOf(p.id)}
+				{@const profile = profiles[p.id]}
+				{@const initial = (profile?.name ?? p.name).trim().slice(0, 1).toUpperCase() || p.name[0]}
+				<div class="rounded-xl border p-4">
+					{#if account}
+						<div class="flex items-center justify-between gap-3">
+							<div class="flex min-w-0 items-center gap-3">
+								<Avatar.Root class="size-11 shrink-0">
+									{#if profile?.avatar}
+										<Avatar.Image
+											src={profile.avatar}
+											alt={profile.name}
+											referrerpolicy="no-referrer"
+										/>
+									{/if}
+									<Avatar.Fallback class={p.brandClass}>{initial}</Avatar.Fallback>
+								</Avatar.Root>
+								<div class="min-w-0">
+									<div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+										{#if p.id === 'discord'}
+											<DiscordMark class="size-3.5 text-[#5865F2]" />
+										{:else}
+											<GoogleMark class="size-3.5" />
+										{/if}
+										{p.name}
+									</div>
+									<p class="truncate font-medium leading-tight">{profile?.name ?? 'Connected'}</p>
+									<p class="truncate text-sm text-muted-foreground">
+										{#if profile?.username}@{profile.username}{/if}{#if profile?.username && profile?.email}
+											·
+										{/if}{profile?.email ?? ''}
+									</p>
+								</div>
+							</div>
+							<Button
+								variant="outline"
+								size="sm"
+								class="shrink-0"
+								onclick={() => disconnect(p)}
+								disabled={busy !== null || !hasOtherLogin(p.id)}
+							>
+								Disconnect
+							</Button>
 						</div>
-						<p class="truncate font-medium leading-tight">{profile?.name ?? 'Connected'}</p>
-						<p class="truncate text-sm text-muted-foreground">
-							{#if profile?.username}@{profile.username}{/if}{#if profile?.username && profile?.email}
-								·
-							{/if}{profile?.email ?? ''}
-						</p>
-					</div>
+						{#if !hasOtherLogin(p.id)}
+							<p class="mt-2 text-xs text-muted-foreground">
+								This is your only way to sign in, so it can't be disconnected.
+							</p>
+						{/if}
+					{:else if p.id === 'discord'}
+						<DiscordButton
+							label="Connect Discord"
+							loading={busy === 'discord'}
+							onclick={() => connect(p)}
+						/>
+					{:else}
+						<GoogleButton
+							label="Connect Google"
+							loading={busy === 'google'}
+							onclick={() => connect(p)}
+						/>
+					{/if}
 				</div>
-				<Button
-					variant="outline"
-					size="sm"
-					class="shrink-0"
-					onclick={disconnect}
-					disabled={busy || !hasOtherLogin}
-				>
-					Disconnect
-				</Button>
-			</div>
-			{#if !hasOtherLogin}
-				<p class="mt-2 text-xs text-muted-foreground">
-					This is your only way to sign in, so it can't be disconnected.
-				</p>
-			{/if}
-		{:else}
-			<DiscordButton label="Connect Discord" loading={busy} onclick={connect} />
-		{/if}
-	</div>
+			{/each}
+		</div>
+	{/if}
 </section>

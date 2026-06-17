@@ -3,10 +3,12 @@
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { onMount } from 'svelte';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
+	import GoogleButton from '$lib/components/auth/google-button.svelte';
 
 	let {
 		submitLabel = 'Create account',
@@ -18,10 +20,15 @@
 
 	let error = $state('');
 	let discordBusy = $state(false);
+	let googleBusy = $state(false);
 
-	// Sign-up via Discord is the same OAuth flow as sign-in — it creates the
-	// account if one doesn't exist, then the callback routes new users here into
-	// the profile steps (account step auto-skipped once signed in).
+	// Only show the social buttons the server can actually complete.
+	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	onMount(() => void auth.ensureSocialProviders());
+
+	// Social sign-up is the same OAuth flow as sign-in — it creates the account if
+	// one doesn't exist, then the callback routes new users here into the profile
+	// steps (account step auto-skipped once signed in).
 	async function signUpDiscord() {
 		error = '';
 		discordBusy = true;
@@ -30,6 +37,17 @@
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-up.';
 			discordBusy = false;
+		}
+	}
+
+	async function signUpGoogle() {
+		error = '';
+		googleBusy = true;
+		try {
+			await auth.signInWithGoogle();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Google sign-up.';
+			googleBusy = false;
 		}
 	}
 
@@ -123,10 +141,19 @@
 	</Form.Button>
 </form>
 
-<div class="my-6 flex items-center gap-3 text-xs text-muted-foreground">
-	<span class="h-px flex-1 bg-border"></span>
-	or
-	<span class="h-px flex-1 bg-border"></span>
-</div>
+{#if showSocial}
+	<div class="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+		<span class="h-px flex-1 bg-border"></span>
+		or
+		<span class="h-px flex-1 bg-border"></span>
+	</div>
 
-<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />
+	<div class="space-y-3">
+		{#if auth.socialProviders.google}
+			<GoogleButton label="Sign up with Google" loading={googleBusy} onclick={signUpGoogle} />
+		{/if}
+		{#if auth.socialProviders.discord}
+			<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />
+		{/if}
+	</div>
+{/if}

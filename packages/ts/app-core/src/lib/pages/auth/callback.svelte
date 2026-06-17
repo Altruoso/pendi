@@ -1,8 +1,9 @@
 <script lang="ts">
 	// Landing page for the OAuth → bearer bridge. The bridge bounced us here with
 	// the session token in the URL fragment (`#token=…`); we adopt it, scrub the
-	// fragment, and move the user on — new Discord users into onboarding (which
-	// auto-skips the account step when already signed in), everyone else home.
+	// fragment, and move the user on — new social users (Discord, Google) into
+	// onboarding (which auto-skips the account step when already signed in),
+	// everyone else home.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -21,8 +22,8 @@
 
 		const messageFor = (code: string | null) =>
 			code === 'account_not_linked'
-				? 'An account with that email already exists. Log in, then connect Discord from Settings → Account.'
-				: 'Discord sign-in didn’t finish. Try again, or use your email and password.';
+				? 'An account with that email already exists. Log in, then connect it from Settings → Account.'
+				: 'Sign-in didn’t finish. Try again, or use your email and password.';
 		const fail = (code: string | null = null) => {
 			toast.error(messageFor(code));
 			return goto(resolve('/login'));

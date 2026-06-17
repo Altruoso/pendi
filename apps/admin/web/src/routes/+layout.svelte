@@ -23,11 +23,18 @@
 		void auth.restore();
 	});
 
+	// Public pages that render bare (no shell) and aren't gated by the session:
+	// the login form and the OAuth callback (which needs to run while logged-out
+	// to adopt the bounced token).
+	const authPage = $derived(
+		page.url.pathname === '/login' || page.url.pathname === '/auth/callback'
+	);
+
 	// Redirect once the session check settles.
 	$effect(() => {
 		if (!auth.loaded) return;
 		const path = page.url.pathname;
-		if (!auth.isLoggedIn && path !== '/login') void goto('/login');
+		if (!auth.isLoggedIn && !authPage) void goto('/login');
 		else if (auth.isLoggedIn && path === '/login') void goto('/');
 	});
 
@@ -45,8 +52,6 @@
 		return href === '/' ? p === '/' : p === href || p.startsWith(href + '/');
 	}
 
-	const isLogin = $derived(page.url.pathname === '/login');
-
 	async function signOut() {
 		await auth.logout();
 		await goto('/login');
@@ -55,7 +60,7 @@
 
 <Toaster position="bottom-right" />
 
-{#if isLogin}
+{#if authPage}
 	{@render children()}
 {:else if !auth.loaded || !auth.isLoggedIn}
 	<div class="flex min-h-screen items-center justify-center text-sm text-muted-foreground">

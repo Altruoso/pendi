@@ -1,7 +1,7 @@
-// Catch the OAuth return trip. Discord sign-in opens the system browser; the
-// server's bridge bounces it to `pendi://auth/callback#token=…`, and the OS
-// hands that URL to the running app via tauri-plugin-deep-link. We adopt the
-// token (sign-in) or refresh the linked state (linking) and route onward.
+// Catch the OAuth return trip. Social sign-in (Discord, Google) opens the system
+// browser; the server's bridge bounces it to `pendi://auth/callback#token=…`, and
+// the OS hands that URL to the running app via tauri-plugin-deep-link. We adopt
+// the token (sign-in) or refresh the linked state (linking) and route onward.
 import { isTauri } from '@tauri-apps/api/core';
 import { onOpenUrl, getCurrent } from '@tauri-apps/plugin-deep-link';
 import { goto } from '$app/navigation';
@@ -29,12 +29,15 @@ async function handle(raw: string): Promise<void> {
 	const error = hash.get('error');
 	const isNew = u.searchParams.get('new') === '1';
 	const isLink = u.searchParams.get('link') === '1';
+	// Which provider just linked (so the settings view can confirm it by name).
+	// Sign-in doesn't carry it — the token is all we need there.
+	const provider = u.searchParams.get('provider') ?? 'discord';
 
 	if (error || !token) {
 		toast.error(
 			error === 'account_not_linked'
-				? 'An account with that email already exists. Sign in, then connect Discord from Settings.'
-				: 'Discord sign-in didn’t finish. Try again, or use your email.'
+				? 'An account with that email already exists. Sign in, then connect it from Settings.'
+				: 'Sign-in didn’t finish. Try again, or use your email.'
 		);
 		if (!isLink) await goto('/welcome');
 		return;
@@ -43,7 +46,7 @@ async function handle(raw: string): Promise<void> {
 	if (isLink) {
 		// Already signed in; the token is the same session. Just refresh the view.
 		conn.setToken(token);
-		await goto('/settings/account?linked=discord');
+		await goto(`/settings/account?linked=${provider}`);
 		return;
 	}
 
