@@ -7,10 +7,9 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
     #[cfg(desktop)]
     {
-        builder =
-            builder.plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {
-                // The "deep-link" feature re-emits the URL via onOpenUrl.
-            }));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {
+            // The "deep-link" feature re-emits the URL via onOpenUrl.
+        }));
     }
 
     let builder = builder
