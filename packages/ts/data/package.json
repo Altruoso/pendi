@@ -25,9 +25,9 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "check": "tsc --noEmit",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "prettier --check . && eslint ."
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
   },
   "dependencies": {
     "@pendi/types": "workspace:*",
@@ -37,13 +37,9 @@
     "surrealdb": ">=2.0.0"
   },
   "devDependencies": {
-    "@eslint/js": "catalog:",
-    "eslint": "catalog:",
-    "eslint-config-prettier": "catalog:",
-    "prettier": "catalog:",
+    "@biomejs/biome": "2.5.0",
     "surrealdb": "^2.0.3",
     "tsup": "^8.5.1",
-    "typescript": "^6.0.2",
-    "typescript-eslint": "catalog:"
+    "typescript": "^6.0.2"
   }
 }

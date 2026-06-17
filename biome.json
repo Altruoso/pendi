@@ -1,0 +1,66 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.0/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "apps/pendi/api/src/**",
+      "apps/pendi/api/test/**",
+      "apps/admin/api/src/**",
+      "packages/ts/agent/**",
+      "packages/ts/client/**",
+      "packages/ts/types/**",
+      "packages/ts/data/**",
+      "packages/ts/engine/**",
+      "packages/ts/presets/**",
+      "packages/ts/hltb/**",
+      "packages/ts/surreal-better-auth/**",
+      "!**/dist",
+      "!**/*.d.ts",
+      "!**/.svelte-kit"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 80
+  },
+  "javascript": {
+    "parser": { "unsafeParameterDecoratorsEnabled": true },
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "style": {
+        "useImportType": "off",
+        "noNonNullAssertion": "off",
+        "useTemplate": "off"
+      },
+      "suspicious": {
+        "noAssignInExpressions": "off",
+        "useIterableCallbackReturn": "off",
+        "noConfusingVoidType": "off"
+      },
+      "correctness": {
+        "noUnusedFunctionParameters": "off",
+        "noUnusedPrivateClassMembers": "off"
+      },
+      "complexity": {
+        "useOptionalChain": "off"
+      }
+    }
+  },
+  "assist": { "enabled": false },
+  "overrides": [
+    {
+      "includes": ["apps/pendi/api/**", "apps/admin/api/**"],
+      "javascript": { "formatter": { "quoteStyle": "single" } }
+    }
+  ]
+}
