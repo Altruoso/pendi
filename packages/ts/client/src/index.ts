@@ -1057,17 +1057,18 @@ export class PendiClient {
    * also makes it work in the Tauri shell. The generator ends when the stream
    * closes or `signal` aborts; callers reconnect with backoff.
    */
-  async *subscribeUpdates(
-    signal?: AbortSignal,
-  ): AsyncGenerator<RealtimeEvent> {
+  async *subscribeUpdates(signal?: AbortSignal): AsyncGenerator<RealtimeEvent> {
     const headers = new Headers({ accept: "text/event-stream" });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
-    const res = await this.fetchImpl(`${this.resolveBaseUrl()}/realtime/stream`, {
-      method: "GET",
-      headers,
-      signal,
-    });
+    const res = await this.fetchImpl(
+      `${this.resolveBaseUrl()}/realtime/stream`,
+      {
+        method: "GET",
+        headers,
+        signal,
+      },
+    );
     if (!res.ok || !res.body) {
       throw new Error(
         `Pendi API ${res.status} ${res.statusText} for /realtime/stream`,

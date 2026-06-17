@@ -27,7 +27,16 @@ function serverBacked(): boolean {
 function dispatch(ev: RealtimeEvent): void {
 	const set = listeners.get(ev.type);
 	if (!set) return;
-	for (const handler of set) handler(ev);
+	// Isolate each listener: a throwing callback must not bubble into the
+	// `for await` loop (that would tear down the SSE stream and force a
+	// reconnect, dropping events for every other subscriber).
+	for (const handler of set) {
+		try {
+			handler(ev);
+		} catch (err) {
+			console.error('[live] listener for', ev.type, 'threw:', err);
+		}
+	}
 }
 
 async function loop(): Promise<void> {
