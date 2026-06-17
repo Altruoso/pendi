@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Query, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { fromNodeHeaders } from 'better-auth/node';
+import type { AuthProviders } from '@pendi/types';
 import type { Request, Response } from 'express';
 import { BETTER_AUTH, type AuthInstance } from './better-auth';
 
@@ -28,6 +29,9 @@ export class OAuthBridgeController {
   private allowedRedirects(): Set<string> {
     const origins = [
       this.config.get<string>('PUBLIC_URL'),
+      // The admin SPA is a separate origin that signs in through this same
+      // backend, so its callback is a legitimate bounce target too.
+      this.config.get<string>('ADMIN_WEB_URL'),
       ...(this.config.get<string>('CORS_ORIGIN')?.split(',') ?? []),
     ]
       .map((o) => o?.trim())
@@ -63,6 +67,22 @@ export class OAuthBridgeController {
       }
     }
     return null;
+  }
+
+  /**
+   * Which social providers are configured (public — the login/signup pages call
+   * this before auth to decide which buttons to show). Mirrors the id+secret
+   * presence checks in AuthModule, so an unconfigured provider's button never
+   * renders instead of rendering and erroring on click.
+   */
+  @Get('providers')
+  providers(): AuthProviders {
+    const has = (idKey: string, secretKey: string): boolean =>
+      !!this.config.get<string>(idKey) && !!this.config.get<string>(secretKey);
+    return {
+      discord: has('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET'),
+      google: has('GOOGLE_AUTH_CLIENT_ID', 'GOOGLE_AUTH_CLIENT_SECRET'),
+    };
   }
 
   @Get('bridge')
