@@ -26,25 +26,21 @@
     "dev": "tsup --watch",
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "prettier --check . && eslint ."
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
   },
   "peerDependencies": {
     "better-auth": ">=1.6.0",
     "surrealdb": ">=2.0.0"
   },
   "devDependencies": {
-    "@eslint/js": "catalog:",
+    "@biomejs/biome": "2.5.0",
     "@types/node": "^22.10.7",
     "better-auth": "^1.6.15",
-    "eslint": "catalog:",
-    "eslint-config-prettier": "catalog:",
-    "prettier": "catalog:",
     "surrealdb": "^2.0.3",
     "tsup": "^8.5.1",
     "typescript": "^6.0.2",
-    "typescript-eslint": "catalog:",
     "vitest": "^4.0.18"
   }
 }

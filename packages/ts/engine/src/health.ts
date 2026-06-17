@@ -169,7 +169,7 @@ export function computeSleepDebt(
     const nightsAgo = Math.round(
       (newest - Date.parse(`${night.date}T00:00:00Z`)) / DAY_MS,
     );
-    const weight = Math.pow(0.5, nightsAgo / DEBT_HALF_LIFE_NIGHTS);
+    const weight = 0.5 ** (nightsAgo / DEBT_HALF_LIFE_NIGHTS);
     weightedDebtMin += Math.max(0, need - night.asleepMin) * weight;
   }
   const hours = weightedDebtMin / 60;
