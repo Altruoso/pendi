@@ -110,6 +110,14 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		respondHangout: () => serverOnly('Circles'),
 		deleteHangout: () => serverOnly('Circles'),
 		setAvailabilityWindows: () => serverOnly('Circles'),
+		// Messaging is a hosted, multi-user feature — standalone shows only the
+		// on-device AI conversation, so the list is empty here and sends/reads of
+		// human threads are server-bound (the unified tab gates them by mode).
+		getConversations: async () => [],
+		getMessages: () => serverOnly('Messages'),
+		sendDirectMessage: () => serverOnly('Messages'),
+		sendCircleMessage: () => serverOnly('Messages'),
+		markConversationRead: async () => {},
 		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
 		createExamPlan: () => serverOnly('Exam plans'),

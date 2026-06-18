@@ -163,7 +163,7 @@
 					variant="ghost"
 					size="sm"
 					class="gap-1 text-xs text-muted-foreground"
-					href="/chat?draft={encodeURIComponent(
+					href="/chat/pendi?draft={encodeURIComponent(
 						'Set up exam prep for me — ask me what exam, the date if I know it, and when it usually sits.'
 					)}"
 				>

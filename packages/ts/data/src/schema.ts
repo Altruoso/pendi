@@ -28,6 +28,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS availability_grant SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS hangout SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS chat_message SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS message SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS conversation_read SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS feed SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS feed_item SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS feed_sub SCHEMALESS;
@@ -58,6 +60,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS invite_circle ON invite FIELDS circle;
     DEFINE INDEX IF NOT EXISTS hangout_circle ON hangout FIELDS circle;
     DEFINE INDEX IF NOT EXISTS chat_user ON chat_message FIELDS user;
+    DEFINE INDEX IF NOT EXISTS message_conv_created ON message FIELDS conversation, createdAt;
+    DEFINE INDEX IF NOT EXISTS message_sender ON message FIELDS sender;
     DEFINE INDEX IF NOT EXISTS feed_url ON feed FIELDS url UNIQUE;
     DEFINE INDEX IF NOT EXISTS feed_item_feed ON feed_item FIELDS feedId;
     DEFINE INDEX IF NOT EXISTS feed_sub_user ON feed_sub FIELDS user;

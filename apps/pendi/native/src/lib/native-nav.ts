@@ -14,8 +14,17 @@ import { IS_APPLE, TAURI_PLATFORM } from './platform';
  * components land, at which point it switches to the same composition.
  */
 export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
-	if (!IS_APPLE || !isTauri()) return undefined;
+	if (!isTauri()) return undefined;
 	const lg = await import('@sosweetham/tauri-plugin-system-components-api');
+
+	// Android: no native tab bar, but the plugin DOES provide a native Material
+	// bottom sheet. Return a sheet-only bridge whose `configure()` rejects, so
+	// nav-pill keeps the HTML pill while the account / reminders ContextSheets
+	// render as native sheets (via `presentSheet`). Same JS contract as iOS.
+	if (TAURI_PLATFORM === 'android') return androidSheetBridge(lg);
+
+	// Beyond here is Apple-only (iOS composition / macOS tab bar).
+	if (!IS_APPLE) return undefined;
 
 	if (TAURI_PLATFORM === 'ios') {
 		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
@@ -146,5 +155,48 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 			return () => void sub.unregister();
 		},
 		removeProfileButton: () => lg.removeComponent(PROFILE_ID).catch(() => {})
+	};
+}
+
+type SystemComponentsApi = typeof import('@sosweetham/tauri-plugin-system-components-api');
+
+/**
+ * Android bridge: the plugin has no native tab bar there, only the native
+ * Material bottom sheet. The tab-bar methods are inert (and `configure` rejects,
+ * so nav-pill falls back to its HTML pill); the sheet methods forward to the
+ * plugin so the account / reminders ContextSheets present natively. The JS
+ * surface is identical to iOS's sheet methods.
+ */
+function androidSheetBridge(lg: SystemComponentsApi): NativeNavBridge {
+	const noopUnsub = async () => () => {};
+	return {
+		// No native bar on Android — reject so the shared HTML pill renders.
+		configure: () => Promise.reject(new Error('native tab bar is iOS-only')),
+		onSelected: noopUnsub,
+		select: async () => {},
+		setBadge: async () => {},
+		remove: async () => {},
+		setProfileButton: async () => {},
+		onProfileTap: noopUnsub,
+		removeProfileButton: async () => {},
+		// Native Material BottomSheetDialog — same contract as iOS.
+		presentSheet: (config) => lg.presentSheet(config),
+		dismissSheet: (id) => lg.dismissSheet(id),
+		onSheetRow: async (handler: (rowId: string, sheetId: string) => void) => {
+			const sub = await lg.onSheetRow((e) => handler(e.rowId, e.sheetId));
+			return () => void sub.unregister();
+		},
+		onSheetDismissed: async (handler: (sheetId: string) => void) => {
+			const sub = await lg.onSheetDismissed((e) => handler(e.sheetId));
+			return () => void sub.unregister();
+		},
+		onSheetField: async (handler: (sheetId: string, rowId: string, value: string) => void) => {
+			const sub = await lg.onSheetField((e) => handler(e.sheetId, e.rowId, e.value));
+			return () => void sub.unregister();
+		},
+		onSheetSubmit: async (handler: (sheetId: string, rowId: string, values: string) => void) => {
+			const sub = await lg.onSheetSubmit((e) => handler(e.sheetId, e.rowId, e.values));
+			return () => void sub.unregister();
+		}
 	};
 }

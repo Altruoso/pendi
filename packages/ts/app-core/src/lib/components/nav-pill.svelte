@@ -21,12 +21,10 @@
 		RefreshCw,
 		LogOut,
 		MessageCircle,
-		Users,
 		Newspaper
 	} from '@lucide/svelte';
 	import type { HealthInsight, OnboardingProfile } from '@pendi/types';
 	import { cn } from '@pendi/ui';
-	import * as Popover from '@pendi/ui/popover';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { Button } from '@pendi/ui/button';
 	import { auth } from '$lib/auth.svelte.js';
@@ -59,7 +57,6 @@
 		exact: boolean;
 	}[] = [
 		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
-		{ id: 'goals', href: '/goals', label: 'Goals', icon: Goal, sf: 'target', exact: false },
 		{
 			id: 'chat',
 			href: '/chat',
@@ -68,28 +65,12 @@
 			sf: 'bubble.left.fill',
 			exact: false
 		},
-		{
-			id: 'circle',
-			href: '/circle',
-			label: 'Circle',
-			icon: Users,
-			sf: 'person.2.fill',
-			exact: false
-		},
-		{
-			id: 'reader',
-			href: '/reader',
-			label: 'Reader',
-			icon: Newspaper,
-			sf: 'newspaper.fill',
-			exact: false
-		}
+		{ id: 'goals', href: '/goals', label: 'Goals', icon: Goal, sf: 'target', exact: false }
 	];
-	// The user sits at the center of the pill — avatar in the middle, not
-	// tucked at the side. Their own day, goals and companion to its left;
-	// the world arriving (circle, reader, the bell) to its right.
-	const leftTabs = tabs.slice(0, 3);
-	const rightTabs = tabs.slice(3);
+	// Three tabs (Today · Chat · Goals) followed by the avatar at the trailing
+	// end — matching iOS, where the account button is a separate accessory after
+	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
+	// keeping the bar to the three the user reaches for most.
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 	// The lit tab id, or null on routes with no tab of their own (e.g. settings).
@@ -126,13 +107,14 @@
 
 	// ── Native Liquid Glass bottom nav (iOS / macOS) ────────────────────────
 	// On Apple the native shell provides runtime.nativeNav; we float a real
-	// UITabBar / glass capsule over the webview for the five page tabs, and the
+	// UITabBar / glass capsule over the webview for the three page tabs, and the
 	// account avatar becomes a standalone glass button beside the bar (à la
-	// Apple Music's search button), opening the account menu as a dialog.
+	// Apple Music's search button). The account menu itself is an adaptive
+	// `ContextSheet` (native sheet on iOS/Android, web bottom sheet on phones,
+	// dialog on desktop) — it owns native-sheet detection, so the nav no longer
+	// special-cases it here.
 	const nativeNav = runtime.nativeNav?.();
 	const hasNativeNav = !!nativeNav;
-	// iOS provides native liquid-glass sheets; macOS/web fall back to a web sheet.
-	const supportsNativeSheet = !!nativeNav?.presentSheet;
 	let nativeReady = $state(false);
 	let nativeFailed = $state(false);
 	// Show the HTML pill unless the native bar is genuinely up.
@@ -155,7 +137,6 @@
 	let reminderCount = $state(0);
 	let remindersOpen = $state(false);
 	let navUnsub: (() => void) | undefined;
-	let sheetUnsub: (() => void) | undefined;
 	let profileUnsub: (() => void) | undefined;
 	let insetCleanup: (() => void) | undefined;
 
@@ -198,7 +179,7 @@
 		}
 	}
 
-	// The five page tabs live in the bar; the account avatar is a SEPARATE
+	// The three page tabs live in the bar; the account avatar is a SEPARATE
 	// button beside it — its own element in the nav "container", not a tab.
 	// iOS renders it as a native tab-bar accessory (passed in `configure`);
 	// macOS as an overlay button (`setProfileButton`).
@@ -222,8 +203,10 @@
 		if (t) void goto(resolve(t.href));
 	}
 
-	// The account menu as native sheet rows (iOS). Maps 1:1 to the web menu.
-	function accountRows(): NativeSheetRow[] {
+	// The account menu as native sheet rows (iOS/Android), rendered by the shared
+	// ContextSheet. Maps 1:1 to the web `accountMenu` body. Reactive so the sheet
+	// re-presents when the avatar, reminder count or health status change.
+	const accountRows = $derived.by<NativeSheetRow[]>(() => {
 		const rows: NativeSheetRow[] = [
 			{
 				id: 'header',
@@ -238,7 +221,8 @@
 				label: 'Reminders',
 				sfSymbol: 'bell',
 				badge: reminderCount ? String(reminderCount) : undefined
-			}
+			},
+			{ id: 'reader', label: 'Reader', sfSymbol: 'newspaper' }
 		];
 		if (health.visible) {
 			if (health.status === 'available')
@@ -267,42 +251,42 @@
 			destructive: true
 		});
 		return rows;
+	});
+
+	/** Open the account menu (the ContextSheet handles native vs web presentation). */
+	function openAccount() {
+		menuOpen = true;
 	}
 
-	async function openAccount() {
-		if (supportsNativeSheet && nativeNav?.presentSheet) {
-			try {
-				avatarData = await fetchAvatarDataUrl();
-			} catch {
-				/* keep prior */
-			}
-			await nativeNav.presentSheet({ id: 'account', tint: accentHex(), rows: accountRows() });
-		} else {
-			menuOpen = true;
-		}
-	}
-
-	// A native account-sheet row was tapped: dismiss the sheet, then act.
+	// A native account-sheet row was tapped. Close the sheet first; secondary
+	// sheets (reminders, recreate, the health prompt) can't present while the
+	// account sheet is still dismissing, so defer those a beat. Plain navigations
+	// are safe immediately.
 	function onAccountRow(rowId: string) {
-		void nativeNav?.dismissSheet?.('account');
+		menuOpen = false;
+		const afterDismiss = (fn: () => void) => setTimeout(fn, 350);
 		switch (rowId) {
 			case 'reminders':
-				remindersOpen = true;
+				afterDismiss(() => (remindersOpen = true));
+				break;
+			case 'reader':
+				void goto(resolve('/reader'));
 				break;
 			case 'settings':
 				void goto(resolve('/settings'));
 				break;
 			case 'recreate':
-				confirmOpen = true;
+				afterDismiss(() => (confirmOpen = true));
 				break;
 			case 'logout':
 				void logout();
 				break;
 			case 'health-connect':
-				// iOS won't present HealthKit's authorization sheet while the account
-				// sheet is still dismissing, so the prompt silently never appears.
-				// Defer until the dismissal animation finishes.
-				setTimeout(() => void connectHealth(), 500);
+				// HealthKit's authorization prompt is presented by the SYSTEM, not
+				// through our plugin's sheet sequencing, so it silently no-ops if it
+				// fires while the account sheet is still dismissing. Give it a longer
+				// beat than the other deferrals (which present OUR sheets safely).
+				setTimeout(() => void connectHealth(), 650);
 				break;
 			case 'health-setup':
 			case 'health':
@@ -312,9 +296,7 @@
 	}
 
 	onMount(async () => {
-		console.warn(
-			`[pendi-nav] mount: hasNativeNav=${hasNativeNav} supportsNativeSheet=${supportsNativeSheet} showPill(initial)=${showPill}`
-		);
+		console.warn(`[pendi-nav] mount: hasNativeNav=${hasNativeNav} showPill(initial)=${showPill}`);
 		if (!nativeNav) {
 			console.warn('[pendi-nav] no native bridge → rendering HTML pill (this is NOT native Swift)');
 			return;
@@ -343,10 +325,6 @@
 				tint: accentHex()
 			});
 			profileUnsub = await nativeNav.onProfileTap(() => void openAccount());
-			if (nativeNav.onSheetRow)
-				sheetUnsub = await nativeNav.onSheetRow((rowId, sheetId) => {
-					if (sheetId === 'account') onAccountRow(rowId);
-				});
 			nativeReady = true;
 			console.warn('[pendi-nav] native bar configured OK → native Swift IS the bar you see');
 			void applyInsets();
@@ -367,7 +345,6 @@
 
 	onDestroy(() => {
 		navUnsub?.();
-		sheetUnsub?.();
 		profileUnsub?.();
 		insetCleanup?.();
 		document.documentElement.style.removeProperty('--sysnav-inset-bottom');
@@ -470,6 +447,10 @@
 		menuOpen = false;
 		remindersOpen = true;
 	}
+	function openReader() {
+		menuOpen = false;
+		void goto(resolve('/reader'));
+	}
 	function openRecreate() {
 		menuOpen = false;
 		confirmOpen = true;
@@ -512,16 +493,16 @@
 		)}
 	>
 		<Icon class="size-4" />
-		<!-- Five tabs + bell + avatar: the label hides on very narrow phones;
-		     aria-label/title above keep the name available. -->
+		<!-- Three tabs + avatar: only the active tab shows its label (and even
+		     that hides on very narrow phones); aria-label/title keep the name. -->
 		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
 	</a>
 {/snippet}
 
-<!-- The account-menu body — shared by the web bottom popover and the native
-     account dialog. `native` adds the reminders row (the bell isn't in the
-     native bar — the account button is the only standalone control). -->
-{#snippet accountMenu(native: boolean)}
+<!-- The account-menu body — shared by the web bottom sheet / dialog and (on
+     iOS/Android) ignored in favour of natively-rendered `accountRows`. Reader &
+     Reminders live here now that they're no longer in the bar. -->
+{#snippet accountMenu()}
 	<div class="flex items-center gap-3 px-2 py-1.5">
 		<Avatar.Root class="size-9">
 			{#if avatarUrl}
@@ -537,24 +518,31 @@
 
 	<div class="my-1 border-t"></div>
 
-	{#if native}
-		<button
-			type="button"
-			onclick={openReminders}
-			class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-		>
-			<Bell class="size-4 shrink-0 text-muted-foreground" />
-			<span class="flex-1">Reminders</span>
-			{#if reminderCount}
-				<span
-					class="flex size-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
-				>
-					{reminderCount > 9 ? '9+' : reminderCount}
-				</span>
-			{/if}
-		</button>
-		<div class="my-1 border-t"></div>
-	{/if}
+	<button
+		type="button"
+		onclick={openReminders}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<Bell class="size-4 shrink-0 text-muted-foreground" />
+		<span class="flex-1">Reminders</span>
+		{#if reminderCount}
+			<span
+				class="flex size-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+			>
+				{reminderCount > 9 ? '9+' : reminderCount}
+			</span>
+		{/if}
+	</button>
+	<button
+		type="button"
+		onclick={openReader}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<Newspaper class="size-4 shrink-0 text-muted-foreground" />
+		<span class="flex-1">Reader</span>
+	</button>
+
+	<div class="my-1 border-t"></div>
 
 	{#if health.visible}
 		{#if health.status === 'available'}
@@ -650,56 +638,57 @@
 		aria-label="Primary"
 		class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
 	>
-		{#each leftTabs as t (t.href)}
+		{#each tabs as t (t.href)}
 			{@render tabLink(t)}
 		{/each}
 
-		<Popover.Root bind:open={menuOpen}>
-			<Popover.Trigger
-				aria-label="Account menu"
-				class={cn(
-					'flex min-h-11 items-center justify-center rounded-full px-1.5 transition-colors',
-					onSettings || menuOpen ? 'bg-primary/10' : 'hover:bg-muted'
-				)}
-			>
-				<Avatar.Root class="size-8">
-					{#if avatarUrl}
-						<Avatar.Image src={avatarUrl} alt="Your profile photo" />
-					{/if}
-					<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
-				</Avatar.Root>
-			</Popover.Trigger>
-			<Popover.Content
-				side="top"
-				align="center"
-				collisionPadding={12}
-				class="w-64 max-w-[calc(100vw-1.5rem)] p-1.5"
-			>
-				{@render accountMenu(false)}
-			</Popover.Content>
-		</Popover.Root>
-
-		{#each rightTabs as t (t.href)}
-			{@render tabLink(t)}
-		{/each}
-
-		<RemindersBell />
+		<!-- The avatar sits last (trailing), opening the account menu (the adaptive
+		     ContextSheet below); it carries the waiting-reminders count now that
+		     the bell moved in. -->
+		<button
+			type="button"
+			aria-label="Account menu"
+			onclick={openAccount}
+			class={cn(
+				'relative flex min-h-11 items-center justify-center rounded-full px-1.5 transition-colors',
+				onSettings || menuOpen ? 'bg-primary/10' : 'hover:bg-muted'
+			)}
+		>
+			<Avatar.Root class="size-8">
+				{#if avatarUrl}
+					<Avatar.Image src={avatarUrl} alt="Your profile photo" />
+				{/if}
+				<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
+			</Avatar.Root>
+			{#if reminderCount}
+				<span
+					class="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+				>
+					{reminderCount > 9 ? '9+' : reminderCount}
+				</span>
+			{/if}
+		</button>
 	</nav>
-{:else}
-	<!-- Native bar handles bottom page-nav. iOS opens the account menu as a real
-	     native liquid-glass sheet (the bridge); macOS/web fall back to a web
-	     bottom sheet. Reminders stay a web sheet for now. -->
-	{#if !supportsNativeSheet}
-		<ContextSheet bind:open={menuOpen} title="Account" class="gap-0 sm:max-w-sm">
-			{@render accountMenu(true)}
-		</ContextSheet>
-	{/if}
-	<RemindersBell
-		variant="headless"
-		bind:open={remindersOpen}
-		onCount={(n) => (reminderCount = n)}
-	/>
 {/if}
+
+<!-- The account menu — one adaptive surface for every platform: a native
+     liquid-glass / Material sheet on iOS & Android, a web bottom sheet on
+     phones, a dialog on desktop. Always mounted; both the web avatar (above)
+     and the native accessory open it via `menuOpen`. -->
+<ContextSheet
+	bind:open={menuOpen}
+	id="account"
+	rows={accountRows}
+	onRow={onAccountRow}
+	title="Account"
+	class="gap-0 sm:max-w-sm"
+>
+	{@render accountMenu()}
+</ContextSheet>
+
+<!-- Reminders live in the account menu now; the bell is headless and surfaces
+     its waiting count to the avatar badge. -->
+<RemindersBell bind:open={remindersOpen} onCount={(n) => (reminderCount = n)} />
 
 <ContextSheet
 	bind:open={confirmOpen}

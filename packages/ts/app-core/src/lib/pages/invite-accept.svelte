@@ -52,7 +52,7 @@
 		</div>
 		<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">You're in 🧡</h1>
 		<p class="mt-2 text-sm text-muted-foreground">The invite is accepted. Welcome to the circle.</p>
-		<Button class="mt-6" onclick={() => goto(resolve('/circle'))}>Open your circle</Button>
+		<Button class="mt-6" onclick={() => goto(resolve('/chat'))}>Open your chats</Button>
 	{:else}
 		<div
 			class="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive"
@@ -61,8 +61,8 @@
 		</div>
 		<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Couldn't accept</h1>
 		<p class="mt-2 text-sm text-muted-foreground">{message}</p>
-		<Button class="mt-6" variant="outline" onclick={() => goto(resolve('/circle'))}>
-			Go to your circle
+		<Button class="mt-6" variant="outline" onclick={() => goto(resolve('/chat'))}>
+			Go to your chats
 		</Button>
 	{/if}
 </main>

@@ -7,6 +7,9 @@ import {
   ChatMessage,
   ChatStreamEvent,
   RealtimeEvent,
+  ConversationSummary,
+  Message,
+  MessagePage,
   ClassifyGameResponse,
   EnrichAmenityResponse,
   ExamPlan,
@@ -981,6 +984,63 @@ export class PendiClient {
   async clearChat(): Promise<void> {
     const res = await this.request(`/chat`, { method: "DELETE" });
     if (!res.ok) throw new Error(`Pendi API ${res.status} for clear chat`);
+  }
+
+  // ── Messaging (friend DMs + circle threads) ──────────────────────────────
+
+  /** The unified chat list: the pinned AI summary, then friend/circle threads. */
+  async getConversations(): Promise<ConversationSummary[]> {
+    return z
+      .array(ConversationSummary)
+      .parse(await this.json(`/messages/conversations`));
+  }
+
+  /** A page of a thread, oldest→newest. `before` = ISO createdAt cursor (scroll-up). */
+  async getMessages(
+    conversationId: string,
+    before?: string,
+    limit = 30,
+  ): Promise<MessagePage> {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (before) q.set("before", before);
+    return MessagePage.parse(
+      await this.json(
+        `/messages/conversations/${encodeURIComponent(conversationId)}?${q.toString()}`,
+      ),
+    );
+  }
+
+  async sendDirectMessage(
+    userId: string,
+    text: string,
+    clientMsgId?: string,
+  ): Promise<Message> {
+    return Message.parse(
+      await this.post(`/messages/dm/${encodeURIComponent(userId)}`, {
+        text,
+        ...(clientMsgId ? { clientMsgId } : {}),
+      }),
+    );
+  }
+
+  async sendCircleMessage(
+    circleId: string,
+    text: string,
+    clientMsgId?: string,
+  ): Promise<Message> {
+    return Message.parse(
+      await this.post(`/messages/circle/${encodeURIComponent(circleId)}`, {
+        text,
+        ...(clientMsgId ? { clientMsgId } : {}),
+      }),
+    );
+  }
+
+  async markConversationRead(conversationId: string): Promise<void> {
+    await this.post(
+      `/messages/conversations/${encodeURIComponent(conversationId)}/read`,
+      {},
+    );
   }
 
   /**

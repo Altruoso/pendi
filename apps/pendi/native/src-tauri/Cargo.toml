@@ -41,6 +41,14 @@ tauri-plugin-health = "0.1.0"
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
-# Apple-only: the Liquid Glass bottom nav (native UITabBar / macOS glass capsule).
-[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+# Native system components: the Liquid Glass bottom nav + native sheets on Apple
+# (iOS UITabBar / macOS glass capsule), plus the native Material bottom sheet on
+# Android (sheets only — Android keeps the HTML pill).
+[target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
 tauri-plugin-system-components = "0.1.2"
+
+# Local override: the published 0.1.2 has no Android sheet support yet. Point at
+# the local plugin checkout (which adds the android/ Material BottomSheetDialog).
+# Remove once a release with Android ships and bump the version above.
+[patch.crates-io]
+tauri-plugin-system-components = { path = "/Users/sosweetham/projs/playground/tauri-plugin-liquid-glass" }

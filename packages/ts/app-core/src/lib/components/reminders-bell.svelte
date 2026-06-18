@@ -5,30 +5,24 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import type { Reminder } from '@pendi/types';
-	import * as Popover from '@pendi/ui/popover';
 	import ContextSheet from './context-sheet.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
-	import { Bell, Plus, X } from '@lucide/svelte';
-	import { cn } from '@pendi/ui';
+	import { Plus, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
-	// `pill` (web / bottom nav) renders the bell + popover inline. `headless`
-	// (native account menu) drops the trigger and shows the same content in a
-	// bottom sheet the parent opens, surfacing the waiting count via `onCount`.
-	// `side` controls which way the pill popover opens.
+	// Headless by design: the parent (the account menu) owns the trigger and binds
+	// `open`; this renders the reminders list + create form in an adaptive sheet
+	// (native on iOS/Android, bottom sheet on phones, dialog on desktop) and
+	// surfaces the waiting count via `onCount` for the avatar badge.
 	let {
-		variant = 'pill',
-		side = 'top',
 		open = $bindable(false),
 		onCount
 	}: {
-		variant?: 'pill' | 'headless';
-		side?: 'top' | 'bottom';
 		open?: boolean;
 		onCount?: (n: number) => void;
 	} = $props();
@@ -266,45 +260,16 @@
 	{/if}
 {/snippet}
 
-{#if variant === 'pill'}
-	<Popover.Root bind:open>
-		<Popover.Trigger
-			aria-label={delivered.length ? `Reminders (${delivered.length} waiting)` : 'Reminders'}
-			class={cn(
-				'relative flex min-h-11 items-center justify-center rounded-full px-2.5 transition-colors',
-				open ? 'bg-primary/10' : 'hover:bg-muted'
-			)}
-		>
-			<Bell class="size-4 text-muted-foreground" />
-			{#if delivered.length}
-				<span
-					class="absolute top-1.5 right-1 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
-				>
-					{delivered.length > 9 ? '9+' : delivered.length}
-				</span>
-			{/if}
-		</Popover.Trigger>
-		<Popover.Content
-			{side}
-			align="end"
-			collisionPadding={12}
-			class="w-80 max-w-[calc(100vw-1.5rem)] p-2"
-		>
-			{@render listBody()}
-		</Popover.Content>
-	</Popover.Root>
-{:else}
-	<ContextSheet
-		bind:open
-		id="reminders"
-		rows={sheetRows}
-		onRow={onSheetRow}
-		title="Reminders"
-		class="gap-0 sm:max-w-sm"
-	>
-		{@render listBody()}
-	</ContextSheet>
-{/if}
+<ContextSheet
+	bind:open
+	id="reminders"
+	rows={sheetRows}
+	onRow={onSheetRow}
+	title="Reminders"
+	class="gap-0 sm:max-w-sm"
+>
+	{@render listBody()}
+</ContextSheet>
 
 <!-- New-reminder sheet (bottom sheet on phones, dialog on desktop) -->
 <ContextSheet

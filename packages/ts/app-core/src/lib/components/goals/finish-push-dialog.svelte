@@ -145,7 +145,7 @@
 				<Button
 					variant="ghost"
 					size="sm"
-					href={`/chat?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}" — what would you move?`)}`}
+					href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}" — what would you move?`)}`}
 				>
 					Or ask Pendi to plan it
 				</Button>

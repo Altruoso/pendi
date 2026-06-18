@@ -1,0 +1,13 @@
+{
+	"$schema": "../gen/schemas/mobile-schema.json",
+	"identifier": "android-sheets",
+	"description": "Android-only: the native Material bottom sheet used for the account & reminders menus (sheets only — no native tab bar on Android).",
+	"platforms": ["android"],
+	"windows": ["main"],
+	"permissions": [
+		"system-components:allow-present-sheet",
+		"system-components:allow-dismiss-sheet",
+		"system-components:allow-register-listener",
+		"system-components:allow-remove-listener"
+	]
+}
