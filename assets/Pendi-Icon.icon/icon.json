@@ -1,0 +1,137 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill": {
+    "solid": "display-p3:0.05791,0.25903,0.51715,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "hidden": true,
+          "image-name": "teeth.svg",
+          "name": "teeth"
+        },
+        {
+          "image-name": "mouth.svg",
+          "name": "mouth"
+        },
+        {
+          "image-name": "eyes.svg",
+          "name": "eyes"
+        }
+      ],
+      "name": "Face",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.05
+      }
+    },
+    {
+      "blur-material": null,
+      "hidden": false,
+      "layers": [
+        {
+          "image-name": "bob.svg",
+          "name": "bob"
+        },
+        {
+          "image-name": "bar.svg",
+          "name": "bar",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-12.888999999999896, -40.35061499521407]
+          }
+        },
+        {
+          "blend-mode": "normal",
+          "fill": "none",
+          "glass": false,
+          "image-name": "motion.svg",
+          "name": "motion"
+        }
+      ],
+      "lighting": "individual",
+      "name": "Pendulum",
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "hidden": false,
+      "layers": [
+        {
+          "hidden": false,
+          "image-name": "bg-purple.svg",
+          "name": "bg-purple",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [15.186018387451327, 49.942994651238905]
+          }
+        },
+        {
+          "image-name": "bg-blue.svg",
+          "name": "bg-blue",
+          "position": {
+            "scale": 1.35,
+            "translation-in-points": [-45.901965806274575, -43.776162049177174]
+          }
+        },
+        {
+          "image-name": "bg-green.svg",
+          "name": "bg-green",
+          "position": {
+            "scale": 1.4,
+            "translation-in-points": [-37.44192686912754, -47.402024517566474]
+          }
+        },
+        {
+          "image-name": "bg-yellow.svg",
+          "name": "bg-yellow",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-36.0190900792868, -49.56200534876109]
+          }
+        },
+        {
+          "image-name": "bg-orange.svg",
+          "name": "bg-orange",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-42.89606932869674, -48.125]
+          }
+        },
+        {
+          "image-name": "bg-red.svg",
+          "name": "bg-red",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-36.409000000000106, -61.04549999999995]
+          }
+        }
+      ],
+      "name": "Bg",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}

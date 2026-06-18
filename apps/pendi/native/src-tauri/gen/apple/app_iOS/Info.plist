@@ -44,5 +44,16 @@
 		<string>UIInterfaceOrientationPortrait</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pendi</string>
+			</array>
+			<key>CFBundleURLName</key>
+			<string>pendi</string>
+		</dict>
+	</array>
 </dict>
 </plist>
