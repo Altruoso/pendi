@@ -1,0 +1,83 @@
+name: Android Release
+
+permissions:
+  contents: read
+
+# Build a signed release APK for closed testing. Trigger manually, or push a
+# tag like `android-v0.1.0`. The APK is uploaded as a workflow artifact —
+# download it from the run page and hand it to testers directly.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "android-v*"
+
+env:
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+  NDK_VERSION: "27.0.12077973"
+
+jobs:
+  android:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: sdkmanager "ndk;${{ env.NDK_VERSION }}"
+
+      - uses: ./.github/actions/setup-pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/pendi/native/src-tauri
+
+      # Build the @pendi/* workspace deps the native frontend imports. Tauri's
+      # beforeBuildCommand (`pnpm build`) then rebuilds the native frontend
+      # itself with PUBLIC_API_URL baked in (see below).
+      - name: Build workspace packages
+        run: pnpm turbo run build --filter=@pendi/native^...
+
+      # Per https://v2.tauri.app/distribute/sign/android/ — reconstruct the
+      # keystore + keystore.properties that app/build.gradle.kts reads.
+      - name: Setup Android signing
+        working-directory: apps/pendi/native/src-tauri/gen/android
+        run: |
+          echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
+          echo "password=${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
+          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/keystore.jks"
+          echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
+
+      - name: Build signed APK
+        working-directory: apps/pendi/native
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+          # Bake the hosted API URL in (scripts/tauri.sh honours these env
+          # vars over root .env). Set repo variable PROD_URL to your HTTPS API;
+          # release builds disable cleartext traffic, so it MUST be https.
+          PROD_ENABLED: "true"
+          PROD_URL: ${{ vars.PROD_URL }}
+        run: pnpm tauri android build --apk --target aarch64 --target armv7
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pendi-android-apk
+          path: apps/pendi/native/src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          if-no-files-found: error
