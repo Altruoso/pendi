@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import {
 		AI_CONVERSATION_ID,
@@ -175,6 +176,7 @@
 	async function onCircleCreated(c: Circle) {
 		showCreate = false;
 		await conversations.refreshSummaries();
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(`/chat/c/${c.id}`);
 	}
 
@@ -360,7 +362,7 @@
 
 			<!-- My availability -->
 			<a
-				href="/chat/availability"
+				href={resolve('/chat/availability')}
 				class="mt-5 flex items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent/40"
 			>
 				<Clock class="size-5 shrink-0 text-primary" />

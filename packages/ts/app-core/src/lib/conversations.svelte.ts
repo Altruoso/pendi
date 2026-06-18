@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { ConversationSummary, Message } from '@pendi/types';
 import { api } from './api.js';
 import { connectLive, disconnectLive, onLive } from './live.js';
@@ -183,7 +184,7 @@ class Conversations {
 		const confirmedClientIds = new Set(
 			[...a, ...b].filter((m) => !m.id.startsWith(TMP) && m.clientMsgId).map((m) => m.clientMsgId)
 		);
-		const byId = new Map<string, Message>();
+		const byId = new SvelteMap<string, Message>();
 		for (const m of [...a, ...b]) {
 			// Skip an optimistic temp once its real counterpart is present.
 			if (m.id.startsWith(TMP) && m.clientMsgId && confirmedClientIds.has(m.clientMsgId)) {

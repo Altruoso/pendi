@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import type { ConversationSummary } from '@pendi/types';
 	import { Sparkles } from '@lucide/svelte';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -7,9 +8,12 @@
 
 	let { summary }: { summary: ConversationSummary } = $props();
 
+	// Static AI route via resolve(); the dm/circle routes are dynamic and this
+	// route-less package can't type-resolve params, so they're built by hand and
+	// the anchor opts out of svelte/no-navigation-without-resolve below.
 	const href = $derived(
 		summary.kind === 'ai'
-			? '/chat/pendi'
+			? resolve('/chat/pendi')
 			: summary.kind === 'dm'
 				? `/chat/f/${summary.peer?.id ?? ''}`
 				: `/chat/c/${summary.circleId ?? ''}`
@@ -24,6 +28,7 @@
 	}
 </script>
 
+<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 <a {href} class="flex items-center gap-3 rounded-xl p-2.5 transition-colors hover:bg-accent/40">
 	{#if summary.kind === 'dm' && summary.peer}
 		<AvatarChip user={summary.peer} class="size-11" />

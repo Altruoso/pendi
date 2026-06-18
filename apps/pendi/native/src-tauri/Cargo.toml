@@ -45,10 +45,10 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # (iOS UITabBar / macOS glass capsule), plus the native Material bottom sheet on
 # Android (sheets only — Android keeps the HTML pill).
 [target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
-tauri-plugin-system-components = "0.1.2"
+tauri-plugin-system-components = "0.1.3"
 
-# Local override: the published 0.1.2 has no Android sheet support yet. Point at
-# the local plugin checkout (which adds the android/ Material BottomSheetDialog).
-# Remove once a release with Android ships and bump the version above.
+# Local override: 0.1.3 (which adds the android/ Material BottomSheetDialog) isn't
+# published yet. Point at the local plugin checkout until the release lands, then
+# delete this [patch] block — the version above already matches the release.
 [patch.crates-io]
 tauri-plugin-system-components = { path = "/Users/sosweetham/projs/playground/tauri-plugin-liquid-glass" }

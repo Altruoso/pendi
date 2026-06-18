@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import type { AvailabilityWindow, Circle, FriendEdge } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -53,7 +54,7 @@
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
 		<a
-			href="/chat"
+			href={resolve('/chat')}
 			aria-label="Back to chats"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>

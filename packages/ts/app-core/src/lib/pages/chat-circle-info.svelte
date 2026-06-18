@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { ChevronLeft } from '@lucide/svelte';
 	import type { Circle } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -38,6 +39,9 @@
 	});
 </script>
 
+<!-- Links to dynamic /chat/c/[circleId] routes — this route-less package can't
+     type-resolve route params, so opt the markup out of the resolve() rule. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
 		<a
@@ -69,6 +73,11 @@
 			<Button class="mt-2" variant="outline" href="/chat">Back to chats</Button>
 		</div>
 	{:else if circle}
-		<CircleDetail {circle} {currentUserId} onChanged={load} onClose={() => goto('/chat')} />
+		<CircleDetail
+			{circle}
+			{currentUserId}
+			onChanged={load}
+			onClose={() => goto(resolve('/chat'))}
+		/>
 	{/if}
 </main>

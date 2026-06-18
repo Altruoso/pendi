@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { ChevronLeft, Info } from '@lucide/svelte';
 	import type { Circle, PublicUser } from '@pendi/types';
 	import { dmConversationId, circleConversationId } from '@pendi/types';
@@ -21,6 +22,8 @@
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
 	const title = $derived(kind === 'dm' ? (peer?.name ?? 'Chat') : (circle?.name ?? 'Circle'));
+	// Dynamic info route built by hand (this route-less package can't type-resolve
+	// params); the anchor opts out of svelte/no-navigation-without-resolve below.
 	const infoHref = $derived(kind === 'dm' ? `/chat/f/${id}/info` : `/chat/c/${id}/info`);
 
 	onMount(async () => {
@@ -52,12 +55,15 @@
 	});
 </script>
 
+<!-- Links to dynamic /chat/{f,c}/[id]/info routes — this route-less package
+     can't type-resolve route params, so opt the markup out of the rule. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main
 	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6 pb-28"
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
 		<a
-			href="/chat"
+			href={resolve('/chat')}
 			aria-label="Back to chats"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>
