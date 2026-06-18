@@ -21,7 +21,8 @@
     "format:check": "turbo format:check",
     "lint": "turbo lint",
     "check": "turbo check",
-    "test": "turbo test"
+    "test": "turbo test",
+    "icons": "bash scripts/icons.sh"
   },
   "keywords": [],
   "author": "",

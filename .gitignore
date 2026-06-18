@@ -25,3 +25,6 @@ db/valkey
 
 # Build artifacts — never track; a stale one breaks every nest boot (see tsconfig.build.json)
 *.tsbuildinfo
+
+# Claude Code — personal, machine-specific settings (local paths, per-user allowlist)
+.claude/settings.local.json
