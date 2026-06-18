@@ -45,7 +45,7 @@
 		"sveltekit-superforms": "catalog:",
 		"tailwind-merge": "^3.3.1",
 		"@sosweetham/tauri-plugin-health-api": "^0.1.0",
-		"@sosweetham/tauri-plugin-system-components-api": "^0.1.2",
+		"@sosweetham/tauri-plugin-system-components-api": "^0.1.3",
 		"uqr": "^0.1.3",
 		"zod": "catalog:"
 	},
