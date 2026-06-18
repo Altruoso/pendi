@@ -20,7 +20,7 @@ env:
 
 jobs:
   android:
-    name: Build signed APK
+    name: Build signed AAB
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -74,7 +74,10 @@ jobs:
           # release builds disable cleartext traffic, so it MUST be https.
           PROD_ENABLED: "true"
           PROD_URL: ${{ vars.PROD_URL }}
-        run: pnpm tauri android build --aab --target aarch64 --target armv7
+        # No --target: Tauri builds all four ABIs (arm64-v8a, armeabi-v7a,
+        # x86, x86_64) into a universal bundle. Play splits it per device, so
+        # extra ABIs cost testers no download size — only CI build time.
+        run: pnpm tauri android build --aab
 
       - name: Upload AAB
         uses: actions/upload-artifact@v4
