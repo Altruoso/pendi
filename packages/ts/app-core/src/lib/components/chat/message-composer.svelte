@@ -1,0 +1,51 @@
+<script lang="ts">
+	import { Textarea } from '@pendi/ui/textarea';
+	import { Button } from '@pendi/ui/button';
+	import { Send } from '@lucide/svelte';
+
+	let {
+		onSend,
+		placeholder = 'Message…',
+		disabled = false
+	}: {
+		onSend: (text: string) => void;
+		placeholder?: string;
+		disabled?: boolean;
+	} = $props();
+
+	let draft = $state('');
+
+	function submit() {
+		const text = draft.trim();
+		if (!text || disabled) return;
+		draft = '';
+		onSend(text);
+	}
+</script>
+
+<!-- Pads by --sysnav-inset-bottom so the input clears the floating nav bar. -->
+<form
+	class="flex items-end gap-2 border-t pt-3"
+	style="padding-bottom: max(0px, var(--sysnav-inset-bottom, 0px))"
+	onsubmit={(e) => {
+		e.preventDefault();
+		submit();
+	}}
+>
+	<Textarea
+		bind:value={draft}
+		{placeholder}
+		rows={1}
+		class="max-h-32 min-h-11 flex-1 resize-none"
+		{disabled}
+		onkeydown={(e) => {
+			if (e.key === 'Enter' && !e.shiftKey) {
+				e.preventDefault();
+				submit();
+			}
+		}}
+	/>
+	<Button type="submit" size="icon" disabled={disabled || !draft.trim()} aria-label="Send">
+		<Send class="size-4" />
+	</Button>
+</form>

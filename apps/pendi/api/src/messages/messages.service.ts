@@ -1,0 +1,319 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
+import {
+  AI_CONVERSATION_ID,
+  circleConversationId,
+  dmConversationId,
+  parseConversationId,
+  type ConversationSummary,
+  type Message,
+  type MessagePage,
+  type PublicUser,
+} from '@pendi/types';
+import {
+  AvatarRepository,
+  ChatMessageRepository,
+  CircleMembershipRepository,
+  CircleRepository,
+  ConversationReadRepository,
+  FriendshipRepository,
+  MessageRepository,
+  UserRepository,
+  type MessageRow,
+} from '@pendi/data';
+import { RealtimeService } from '../realtime/realtime.service';
+
+/** Read marker for a conversation never opened — everything counts as unread. */
+const EPOCH = '1970-01-01T00:00:00.000Z';
+const PREVIEW_LEN = 140;
+
+/**
+ * Human↔human (friend DM) and circle group messaging. Conversations are derived
+ * ids (`dm:<lo>:<hi>` / `circle:<id>`), never a stored table. The AI assistant
+ * is synthesized as the pinned `ai:pendi` summary from `chat_message` and is
+ * NOT a message thread here. Server-only — like circles, it has no on-device
+ * counterpart. Free-time calculation is untouched.
+ */
+@Injectable()
+export class MessagesService {
+  constructor(
+    private readonly messages: MessageRepository,
+    private readonly reads: ConversationReadRepository,
+    private readonly friendships: FriendshipRepository,
+    private readonly members: CircleMembershipRepository,
+    private readonly circles: CircleRepository,
+    private readonly users: UserRepository,
+    private readonly avatars: AvatarRepository,
+    private readonly chatMessages: ChatMessageRepository,
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
+
+  // ── Conversation list ──────────────────────────────────────────────────────
+
+  async listConversationSummaries(
+    userId: string,
+  ): Promise<ConversationSummary[]> {
+    // Enumerate from CURRENT relationships, not the message table — so empty
+    // threads still list and dropped relationships disappear.
+    const friendRows = await this.friendships.listFor(userId);
+    const friendIds = friendRows
+      .filter((f) => f.status === 'accepted')
+      .map((f) => (f.requester === userId ? f.addressee : f.requester));
+    const memberRows = await this.members.listByUser(userId);
+    const circleRows = await this.circles.byIds(
+      memberRows.map((m) => m.circle),
+    );
+
+    const reads = await this.reads.getMany(userId);
+    const peers = await this.resolveUsers(friendIds);
+
+    const summaries: ConversationSummary[] = [];
+
+    for (const fid of friendIds) {
+      const peer = peers.get(fid);
+      if (!peer) continue;
+      const cid = dmConversationId(userId, fid);
+      summaries.push({
+        ...(await this.summaryStats(cid, reads, userId)),
+        conversationId: cid,
+        kind: 'dm',
+        title: peer.name,
+        peer,
+      });
+    }
+
+    for (const c of circleRows) {
+      const cid = circleConversationId(c.id);
+      summaries.push({
+        ...(await this.summaryStats(cid, reads, userId)),
+        conversationId: cid,
+        kind: 'circle',
+        title: c.name,
+        circleId: c.id,
+        ...(c.emoji ? { emoji: c.emoji } : {}),
+        ...(c.color ? { color: c.color } : {}),
+      });
+    }
+
+    // Most recently active first; never-messaged threads (no activity) sink down
+    // but stay listed so you can start a chat with any friend/circle.
+    summaries.sort((a, b) =>
+      (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''),
+    );
+
+    // The AI is always pinned at the very top — synthesized from chat history.
+    const aiLast = (await this.chatMessages.history(userId, 1))[0];
+    summaries.unshift({
+      conversationId: AI_CONVERSATION_ID,
+      kind: 'ai',
+      title: 'Pendi',
+      lastPreview:
+        aiLast?.text.slice(0, PREVIEW_LEN) ??
+        'Tell Pendi what changed — it adjusts your day with you.',
+      ...(aiLast?.createdAt ? { lastActivityAt: aiLast.createdAt } : {}),
+      unread: 0,
+    });
+
+    return summaries;
+  }
+
+  /** Last-message preview + unread for one conversation. */
+  private async summaryStats(
+    conversationId: string,
+    reads: Map<string, string>,
+    userId: string,
+  ): Promise<{
+    lastPreview: string;
+    lastSenderId?: string;
+    lastActivityAt?: string;
+    unread: number;
+  }> {
+    const last = await this.messages.lastMessage(conversationId);
+    if (!last) return { lastPreview: '', unread: 0 };
+    const since = reads.get(conversationId) ?? EPOCH;
+    const unread = await this.messages.unreadCount(
+      conversationId,
+      since,
+      userId,
+    );
+    return {
+      lastPreview: last.text.slice(0, PREVIEW_LEN),
+      lastSenderId: last.sender,
+      lastActivityAt: last.createdAt,
+      unread,
+    };
+  }
+
+  // ── Thread ─────────────────────────────────────────────────────────────────
+
+  async getThread(
+    userId: string,
+    conversationId: string,
+    before: string | undefined,
+    limit = 30,
+  ): Promise<MessagePage> {
+    await this.requireParticipant(userId, conversationId);
+    const { rows, hasMore } = await this.messages.historyPage(
+      conversationId,
+      before,
+      Math.min(Math.max(limit, 1), 100),
+    );
+    const senders = await this.resolveUsers(rows.map((r) => r.sender));
+    return { messages: rows.map((r) => this.toWire(r, senders)), hasMore };
+  }
+
+  async markRead(userId: string, conversationId: string): Promise<void> {
+    await this.requireParticipant(userId, conversationId);
+    await this.reads.markRead(userId, conversationId, new Date().toISOString());
+  }
+
+  // ── Sending ────────────────────────────────────────────────────────────────
+
+  async sendDirectMessage(
+    userId: string,
+    otherUserId: string,
+    text: string,
+    clientMsgId?: string,
+  ): Promise<Message> {
+    if (userId === otherUserId) {
+      throw new BadRequestException('You cannot message yourself');
+    }
+    const f = await this.friendships.between(userId, otherUserId);
+    if (!f || f.status !== 'accepted') {
+      throw new ForbiddenException('You can only message accepted friends');
+    }
+    const conversationId = dmConversationId(userId, otherUserId);
+    const row = await this.persist(
+      conversationId,
+      'dm',
+      userId,
+      text,
+      clientMsgId,
+    );
+    this.emitCreated([userId, otherUserId], row);
+    return this.toWireOne(row);
+  }
+
+  async sendCircleMessage(
+    userId: string,
+    circleId: string,
+    text: string,
+    clientMsgId?: string,
+  ): Promise<Message> {
+    if (!(await this.members.get(circleId, userId))) {
+      throw new ForbiddenException('You are not in this circle');
+    }
+    const conversationId = circleConversationId(circleId);
+    const row = await this.persist(
+      conversationId,
+      'circle',
+      userId,
+      text,
+      clientMsgId,
+    );
+    const memberIds = (await this.members.listByCircle(circleId)).map(
+      (m) => m.user,
+    );
+    this.emitCreated(memberIds, row);
+    return this.toWireOne(row);
+  }
+
+  private async persist(
+    conversationId: string,
+    scope: 'dm' | 'circle',
+    sender: string,
+    text: string,
+    clientMsgId?: string,
+  ): Promise<MessageRow> {
+    const row = await this.messages.append({
+      conversation: conversationId,
+      scope,
+      sender,
+      text,
+      ...(clientMsgId ? { clientMsgId } : {}),
+      createdAt: new Date().toISOString(),
+    });
+    // The sender's own send is never unread for them.
+    await this.reads.markRead(sender, conversationId, row.createdAt);
+    return row;
+  }
+
+  private emitCreated(userIds: string[], row: MessageRow): void {
+    this.realtime?.emitToUsers(userIds, {
+      type: 'message.created',
+      conversationId: row.conversation,
+      senderId: row.sender,
+      ...(row.clientMsgId ? { clientMsgId: row.clientMsgId } : {}),
+      preview: row.text.slice(0, PREVIEW_LEN),
+      createdAt: row.createdAt,
+    });
+  }
+
+  // ── Permission ─────────────────────────────────────────────────────────────
+
+  private async requireParticipant(
+    userId: string,
+    conversationId: string,
+  ): Promise<void> {
+    const ref = parseConversationId(conversationId, userId);
+    if (ref.kind === 'ai') {
+      throw new BadRequestException(
+        'The AI conversation is not a message thread',
+      );
+    }
+    if (ref.kind === 'dm') {
+      // Guards against a forged id whose pair does not include the caller.
+      if (dmConversationId(userId, ref.otherUserId) !== conversationId) {
+        throw new ForbiddenException('Not your conversation');
+      }
+      const f = await this.friendships.between(userId, ref.otherUserId);
+      if (!f || f.status !== 'accepted') {
+        throw new ForbiddenException('You are not friends');
+      }
+    } else if (!(await this.members.get(ref.circleId, userId))) {
+      throw new ForbiddenException('You are not in this circle');
+    }
+  }
+
+  // ── Wire mapping (resolve sender → PublicUser, with avatar flag) ────────────
+
+  private async toWireOne(row: MessageRow): Promise<Message> {
+    const users = await this.resolveUsers([row.sender]);
+    return this.toWire(row, users);
+  }
+
+  private toWire(row: MessageRow, users: Map<string, PublicUser>): Message {
+    const sender = users.get(row.sender) ?? {
+      id: row.sender,
+      name: 'Someone',
+      email: '',
+    };
+    return {
+      id: row.id,
+      conversationId: row.conversation,
+      scope: row.scope,
+      sender,
+      text: row.text,
+      ...(row.clientMsgId ? { clientMsgId: row.clientMsgId } : {}),
+      createdAt: row.createdAt,
+    };
+  }
+
+  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    const uniq = [...new Set(ids)];
+    const map = new Map<string, PublicUser>();
+    for (const id of uniq) {
+      const u = await this.users.publicById(id);
+      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
+    }
+    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
+    for (const [id, u] of map) {
+      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
+    }
+    return map;
+  }
+}

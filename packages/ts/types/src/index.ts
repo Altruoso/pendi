@@ -1459,6 +1459,22 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("friends.changed") }),
   /** Your 1:1 meetups changed — refetch them. */
   z.object({ type: z.literal("meetups.changed") }),
+  /**
+   * A new message landed in a conversation whose audience includes you. Coarse
+   * like the rest: it carries a sender + short preview so the conversation list
+   * patches in place (bump activity, set preview, bump unread) without a
+   * refetch; an OPEN thread refetches its tail for authoritative ordering. The
+   * sender receives their own echo too (multi-device) — clients dedup by
+   * `clientMsgId`.
+   */
+  z.object({
+    type: z.literal("message.created"),
+    conversationId: z.string(),
+    senderId: z.string(),
+    clientMsgId: z.string().optional(),
+    preview: z.string(),
+    createdAt: z.iso.datetime(),
+  }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -1520,6 +1536,94 @@ export const ProposeMeetupRequest = z.object({
   title: z.string().min(1).max(120),
 });
 export type ProposeMeetupRequest = z.infer<typeof ProposeMeetupRequest>;
+
+// ── Messaging: conversations & messages (friend DMs + circle threads) ────────
+
+/**
+ * A conversation id is DERIVED, never stored: `dm:<lowUserId>:<highUserId>`
+ * for a 1:1 (the sorted pair, so both sides compute the same id) or
+ * `circle:<circleId>` for a group thread. The AI assistant is the pseudo-id
+ * `ai:pendi`, which is NOT a real message thread — it keeps the dedicated
+ * `/chat` endpoints and the `chat_message` table. This mirrors the existing
+ * composite-natural-id style (friendship / circle_member) so unfriending or
+ * leaving a circle needs no conversation cleanup.
+ */
+export const AI_CONVERSATION_ID = "ai:pendi";
+export const dmConversationId = (a: string, b: string): string =>
+  `dm:${[a, b].sort().join(":")}`;
+export const circleConversationId = (circleId: string): string =>
+  `circle:${circleId}`;
+
+export type ConversationRef =
+  | { kind: "dm"; otherUserId: string }
+  | { kind: "circle"; circleId: string }
+  | { kind: "ai" };
+
+/**
+ * Parse a conversation id back to its referent. Pass `selfId` to resolve the
+ * "other" side of a DM; the caller MUST still verify participation (e.g. by
+ * recomputing `dmConversationId(selfId, otherUserId)` and comparing) — a bad
+ * `selfId` that isn't in the pair falls back to the second member.
+ */
+export function parseConversationId(
+  id: string,
+  selfId?: string,
+): ConversationRef {
+  if (id === AI_CONVERSATION_ID) return { kind: "ai" };
+  if (id.startsWith("circle:"))
+    return { kind: "circle", circleId: id.slice(7) };
+  if (id.startsWith("dm:")) {
+    const [a, b] = id.slice(3).split(":");
+    const otherUserId = selfId && b === selfId ? a : b;
+    return { kind: "dm", otherUserId };
+  }
+  throw new Error(`Unrecognized conversation id: ${id}`);
+}
+
+/** A single human/circle message. `clientMsgId` is the client's idempotency key. */
+export const Message = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  scope: z.enum(["dm", "circle"]),
+  sender: PublicUser,
+  text: z.string().min(1).max(4000),
+  clientMsgId: z.string().optional(),
+  createdAt: z.iso.datetime(),
+});
+export type Message = z.infer<typeof Message>;
+
+/** A page of thread history, oldest→newest, with a cursor flag. */
+export const MessagePage = z.object({
+  messages: z.array(Message),
+  hasMore: z.boolean(),
+});
+export type MessagePage = z.infer<typeof MessagePage>;
+
+/** One row in the unified chat list — the AI, a friend DM, or a circle. */
+export const ConversationSummary = z.object({
+  conversationId: z.string(),
+  kind: z.enum(["dm", "circle", "ai"]),
+  title: z.string(),
+  /** Circle emoji / color, when kind === "circle". */
+  emoji: z.string().optional(),
+  color: z.string().optional(),
+  /** The other person, when kind === "dm". */
+  peer: PublicUser.optional(),
+  /** The circle id, when kind === "circle" (for routing to its thread/info). */
+  circleId: z.string().optional(),
+  lastPreview: z.string().default(""),
+  lastSenderId: z.string().optional(),
+  lastActivityAt: z.iso.datetime().optional(),
+  unread: z.number().int().min(0).default(0),
+});
+export type ConversationSummary = z.infer<typeof ConversationSummary>;
+
+export const SendMessageRequest = z.object({
+  text: z.string().min(1).max(4000),
+  /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
+  clientMsgId: z.string().max(64).optional(),
+});
+export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
 
 // ── Circles: groups, invites, open-hours sharing, hangouts ───────────────────
 

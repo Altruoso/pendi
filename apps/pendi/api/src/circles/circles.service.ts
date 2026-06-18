@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
+import { circleConversationId } from '@pendi/types';
 import type {
   AvailabilityWindow,
   AvailabilityWindowInput,
@@ -34,9 +35,11 @@ import {
   AvatarRepository,
   CircleMembershipRepository,
   CircleRepository,
+  ConversationReadRepository,
   FriendshipRepository,
   HangoutRepository,
   InviteRepository,
+  MessageRepository,
   UserRepository,
   type AvatarResult,
   type CircleMemberRow,
@@ -96,6 +99,8 @@ export class CirclesService {
     private readonly friendships: FriendshipRepository,
     private readonly users: UserRepository,
     private readonly avatars: AvatarRepository,
+    private readonly messages: MessageRepository,
+    private readonly conversationReads: ConversationReadRepository,
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
@@ -175,6 +180,10 @@ export class CirclesService {
     );
     await this.members.removeAllForCircle(circleId);
     await this.circles.remove(circleId);
+    // The group thread dies with the circle — drop its messages + read markers.
+    const conversationId = circleConversationId(circleId);
+    await this.messages.removeForConversation(conversationId);
+    await this.conversationReads.removeForConversation(conversationId);
     this.realtime?.emitToUsers(memberIds, { type: 'circle.removed', circleId });
   }
 

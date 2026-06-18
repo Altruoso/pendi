@@ -56,6 +56,11 @@ export {
   type StoredGrant,
 } from "./repositories/circles.repository";
 export { ChatMessageRepository } from "./repositories/chat.repository";
+export {
+  MessageRepository,
+  ConversationReadRepository,
+  type MessageRow,
+} from "./repositories/messages.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
 export { CycleLogRepository } from "./repositories/cycle-log.repository";

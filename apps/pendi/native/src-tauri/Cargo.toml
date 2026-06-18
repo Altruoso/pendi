@@ -41,6 +41,8 @@ tauri-plugin-health = "0.1.0"
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
-# Apple-only: the Liquid Glass bottom nav (native UITabBar / macOS glass capsule).
-[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
-tauri-plugin-system-components = "0.1.2"
+# Native system components: the Liquid Glass bottom nav + native sheets on Apple
+# (iOS UITabBar / macOS glass capsule), plus the native Material bottom sheet on
+# Android (sheets only — Android keeps the HTML pill).
+[target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
+tauri-plugin-system-components = "0.1.3"

@@ -28,6 +28,8 @@ type AppCorePathname =
 	| '/forgot-password'
 	| '/reset'
 	| '/chat'
+	| '/chat/pendi'
+	| '/chat/availability'
 	| '/reader'
 	| '/goals'
 	| '/circle'

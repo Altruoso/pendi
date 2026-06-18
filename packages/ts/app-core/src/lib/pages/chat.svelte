@@ -1,318 +1,411 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
-	import { resolve } from '$app/paths';
-	import { marked } from 'marked';
-	import DOMPurify from 'dompurify';
-	import { toast } from 'svelte-sonner';
-	import type { ChatToolUse } from '@pendi/types';
-	import { Button } from '@pendi/ui/button';
-	import { Textarea } from '@pendi/ui/textarea';
-	import {
-		MessageCircle,
-		Send,
-		Square,
-		Trash2,
-		Wrench,
-		Check,
-		CalendarCheck
-	} from '@lucide/svelte';
-	import { page } from '$app/state';
+	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { toast } from 'svelte-sonner';
+	import {
+		AI_CONVERSATION_ID,
+		type Circle,
+		type ConversationSummary,
+		type FriendEdge,
+		type IncomingInvite,
+		type Meetup
+	} from '@pendi/types';
+	import * as Dialog from '@pendi/ui/dialog';
+	import * as Popover from '@pendi/ui/popover';
+	import { Button } from '@pendi/ui/button';
+	import {
+		Plus,
+		UserPlus,
+		Users,
+		Check,
+		X,
+		CalendarHeart,
+		Clock,
+		MessageCircle
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
-	import { runtime } from '$lib/runtime.js';
 	import { auth } from '$lib/auth.svelte.js';
-	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
-	import { health } from '$lib/health.svelte.js';
+	import { runtime } from '$lib/runtime.js';
+	import { conversations } from '$lib/conversations.svelte.js';
+	import { onLive } from '$lib/live.js';
+	import { localDateStr } from '$lib/local-date.js';
+	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
+	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
+	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 
-	type Bubble = {
-		role: 'user' | 'assistant';
-		text: string;
-		tools: ChatToolUse[];
-		pendingTool?: string | null;
-		planUpdated?: boolean;
+	let view = $state<'auth' | 'guest' | 'ready'>('auth');
+
+	// Requests inbox sources (kept here; summaries live in the store).
+	let invites = $state<IncomingInvite[]>([]);
+	let friends = $state<FriendEdge[]>([]);
+	let meetups = $state<Meetup[]>([]);
+
+	// Compose.
+	let composeOpen = $state(false);
+	let showCreate = $state(false);
+	let showInvite = $state(false);
+	let friendEmails = $state<string[]>([]);
+	let inviting = $state(false);
+
+	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
+
+	// The pinned AI conversation — from the server summary, or synthesized so the
+	// row is always present (standalone / before the list loads).
+	const aiFallback: ConversationSummary = {
+		conversationId: AI_CONVERSATION_ID,
+		kind: 'ai',
+		title: 'Pendi',
+		lastPreview: 'Tell Pendi what changed — it adjusts your day with you.',
+		unread: 0
+	};
+	const aiSummary = $derived(conversations.summaries.find((s) => s.kind === 'ai') ?? aiFallback);
+	const threads = $derived(conversations.summaries.filter((s) => s.kind !== 'ai'));
+
+	const pendingIn = $derived(friends.filter((f) => f.status === 'pending-in'));
+	const pendingMeetups = $derived(
+		meetups.filter((m) => m.status === 'pending' && m.direction === 'in')
+	);
+	const hasRequests = $derived(invites.length + pendingIn.length + pendingMeetups.length > 0);
+
+	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+	const dayLabel = (date: string) => {
+		if (date === localDateStr()) return 'Today';
+		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
+			weekday: 'short',
+			month: 'short',
+			day: 'numeric'
+		});
 	};
 
-	let view = $state<'auth' | 'guest' | 'unavailable' | 'ready'>('auth');
-	let bubbles = $state<Bubble[]>([]);
-	let draft = $state('');
-	let streaming = $state(false);
-	let abort: AbortController | null = null;
-	let scroller = $state<HTMLElement | null>(null);
-
-	const SUGGESTIONS = [
-		'My class runs 9–11 tonight — fix my evening',
-		"It's pouring outside, what about my run?",
-		"What's releasing this week — and when can I watch?",
-		'Move my reading to after dinner from now on',
-		'I have a surprise meeting at 3pm tomorrow for an hour'
-	];
-
-	const render = (text: string) =>
-		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
-
-	async function scrollDown() {
-		await tick();
-		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-	}
-
-	async function send(text?: string) {
-		const message = (text ?? draft).trim();
-		if (!message || streaming) return;
-		draft = '';
-		bubbles = [
-			...bubbles,
-			{ role: 'user', text: message, tools: [] },
-			{ role: 'assistant', text: '', tools: [], pendingTool: null }
-		];
-		void scrollDown();
-		streaming = true;
-		abort = new AbortController();
-		const patch = (fn: (b: Bubble) => Bubble) => {
-			bubbles = bubbles.map((b, i) => (i === bubbles.length - 1 ? fn(b) : b));
-		};
+	async function loadRequests() {
+		if (!serverBacked()) return;
 		try {
-			for await (const ev of api.chatStream(message, abort.signal, health.snapshotForPlanning())) {
-				if (ev.type === 'text') {
-					patch((b) => ({ ...b, text: b.text + ev.delta }));
-					void scrollDown();
-				} else if (ev.type === 'tool_start') {
-					patch((b) => ({ ...b, pendingTool: ev.name }));
-				} else if (ev.type === 'tool_result') {
-					patch((b) => ({
-						...b,
-						pendingTool: null,
-						tools: [...b.tools, { name: ev.name, summary: ev.summary }]
-					}));
-					void scrollDown();
-				} else if (ev.type === 'plan_updated') {
-					patch((b) => ({ ...b, planUpdated: true }));
-					bumpPlanSignal();
-					toast.success('Plan updated — Today reflects the change.');
-				} else if (ev.type === 'error') {
-					patch((b) => ({ ...b, text: b.text || ev.message }));
-				}
-			}
-		} catch (err) {
-			if ((err as Error).name !== 'AbortError') {
-				patch((b) => ({ ...b, text: b.text || "Couldn't reach Pendi just now." }));
-			}
-		} finally {
-			streaming = false;
-			abort = null;
-			patch((b) => ({ ...b, pendingTool: null }));
-			void scrollDown();
-		}
-	}
-
-	function stop() {
-		abort?.abort();
-	}
-
-	async function clearAll() {
-		try {
-			await api.clearChat();
-			bubbles = [];
+			[invites, friends, meetups] = await Promise.all([
+				api.getInvites(),
+				api.getFriends(),
+				api.getMeetups()
+			]);
 		} catch {
-			toast.error("Couldn't clear the conversation.");
+			/* transient — the next event or action retries */
 		}
+	}
+
+	let liveUnsubs: (() => void)[] = [];
+	let reqTimer: ReturnType<typeof setTimeout> | null = null;
+	function scheduleRequests() {
+		if (reqTimer) clearTimeout(reqTimer);
+		reqTimer = setTimeout(() => {
+			reqTimer = null;
+			void loadRequests();
+		}, 150);
 	}
 
 	onMount(async () => {
-		// Deep links may pre-fill the composer (?draft=… from the Goals tab —
-		// "find a slot", "plan a finish push"). Never auto-send: the user reads,
-		// edits, and decides.
-		const prefill = page.url.searchParams.get('draft');
-		if (prefill) {
-			draft = prefill;
-			void goto(page.url.pathname, { replaceState: true, keepFocus: true });
-		}
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
 			return;
 		}
-		try {
-			const caps = await api.getChatCapabilities();
-			if (!caps.available) {
-				view = 'unavailable';
-				return;
-			}
-			const history = await api.getChatHistory();
-			bubbles = history.map((m) => ({
-				role: m.role,
-				text: m.text,
-				tools: m.tools
-			}));
-			view = 'ready';
-			void scrollDown();
-		} catch {
-			view = 'unavailable';
+		view = 'ready';
+		if (serverBacked()) {
+			conversations.start();
+			void conversations.refreshSummaries();
+			void loadRequests();
+			liveUnsubs = [
+				onLive('invites.changed', scheduleRequests),
+				onLive('friends.changed', scheduleRequests),
+				onLive('meetups.changed', scheduleRequests)
+			];
 		}
 	});
+
+	onDestroy(() => {
+		for (const u of liveUnsubs) u();
+		if (reqTimer) clearTimeout(reqTimer);
+	});
+
+	// ── Requests inbox actions (lifted from the old Circle tab) ─────────────────
+
+	async function respondInvite(inv: IncomingInvite, accept: boolean) {
+		try {
+			await api.respondInvite(inv.id, accept);
+			toast.success(accept ? "You're connected 🧡" : 'Declined gently.');
+			await loadRequests();
+			void conversations.refreshSummaries();
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
+	async function acceptFriend(f: FriendEdge) {
+		try {
+			await api.acceptFriend(f.user.id);
+			toast.success(`You and ${firstName(f.user.name)} are connected.`);
+			await loadRequests();
+			void conversations.refreshSummaries();
+		} catch {
+			toast.error("Couldn't accept just now.");
+		}
+	}
+
+	async function declineFriend(f: FriendEdge) {
+		try {
+			await api.removeFriend(f.user.id);
+			await loadRequests();
+		} catch {
+			toast.error("Couldn't remove that.");
+		}
+	}
+
+	async function respondMeetup(m: Meetup, accept: boolean) {
+		try {
+			await api.respondMeetup(m.id, accept);
+			toast.success(
+				accept ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.'
+			);
+			await loadRequests();
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
+	// ── Compose ─────────────────────────────────────────────────────────────────
+
+	async function onCircleCreated(c: Circle) {
+		showCreate = false;
+		await conversations.refreshSummaries();
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(`/chat/c/${c.id}`);
+	}
+
+	async function inviteFriends() {
+		if (!friendEmails.length) return;
+		inviting = true;
+		try {
+			const { results } = await api.inviteFriends(friendEmails);
+			const n = (s: string) => results.filter((r) => r.status === s).length;
+			const parts: string[] = [];
+			if (n('invited')) parts.push(`${n('invited')} invited`);
+			if (n('throttled')) parts.push(`${n('throttled')} emailed recently — try later`);
+			toast.success(parts.join(' · ') || 'Invites sent');
+			friendEmails = [];
+			showInvite = false;
+			await loadRequests();
+		} catch {
+			toast.error("Couldn't send those invites.");
+		} finally {
+			inviting = false;
+		}
+	}
 </script>
 
-<main
-	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-8 pb-28"
->
+<main class="mx-auto max-w-2xl px-4 pt-8 pb-28">
 	{#if view === 'auth'}
-		<!-- Session check in flight — never render a fully blank page. -->
-		<div class="flex flex-1 items-center justify-center">
+		<div class="flex min-h-[60vh] items-center justify-center">
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else if view === 'guest'}
-		<div class="flex flex-1 flex-col items-center justify-center text-center">
+		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<MessageCircle class="size-8 text-muted-foreground" />
-			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat with Pendi</h1>
+			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				Tell Pendi what changed — it adjusts your day for you.
+				Talk to Pendi, your friends, and your circles — all in one place.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
-	{:else if view === 'unavailable'}
-		<div class="flex flex-1 flex-col items-center justify-center text-center">
-			<MessageCircle class="size-8 text-muted-foreground" />
-			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat with Pendi</h1>
-			{#if runtime.mode() === 'on-device'}
-				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-					On-device chat needs your own Anthropic key — the deterministic planner already works
-					without it. Add a key under Advanced settings to turn the chat on.
-				</p>
-				<Button class="mt-6" href="/settings/advanced">Open Advanced settings</Button>
-			{:else}
-				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-					This server doesn't have an AI key configured yet — the deterministic planner still works
-					everywhere else. Set <code class="rounded bg-muted px-1">ANTHROPIC_API_KEY</code> to turn the
-					chat on.
-				</p>
-			{/if}
-		</div>
-	{:else if view === 'ready'}
-		<header class="mb-4 flex items-center justify-between">
-			<div>
-				<h1 class="font-display text-2xl font-semibold tracking-tight">Chat</h1>
-				<p class="text-xs text-muted-foreground">
-					Mention what changed — Pendi edits the plan with you.
-				</p>
-			</div>
-			{#if bubbles.length}
-				<Button variant="ghost" size="sm" class="gap-1.5 text-xs" onclick={clearAll}>
-					<Trash2 class="size-3.5" /> Clear
-				</Button>
+	{:else}
+		<header class="mb-4 flex items-center justify-between px-1">
+			<h1 class="font-display text-2xl font-semibold tracking-tight">Chat</h1>
+			{#if serverBacked()}
+				<Popover.Root bind:open={composeOpen}>
+					<Popover.Trigger
+						aria-label="New chat"
+						class="flex size-9 items-center justify-center rounded-full border bg-card transition-colors hover:bg-muted"
+					>
+						<Plus class="size-5" />
+					</Popover.Trigger>
+					<Popover.Content align="end" class="w-52 p-1.5">
+						<button
+							type="button"
+							onclick={() => {
+								composeOpen = false;
+								showInvite = true;
+							}}
+							class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+						>
+							<UserPlus class="size-4 text-muted-foreground" /> Invite a friend
+						</button>
+						<button
+							type="button"
+							onclick={() => {
+								composeOpen = false;
+								showCreate = true;
+							}}
+							class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+						>
+							<Users class="size-4 text-muted-foreground" /> New circle
+						</button>
+					</Popover.Content>
+				</Popover.Root>
 			{/if}
 		</header>
 
-		<div bind:this={scroller} class="flex-1 space-y-4 overflow-y-auto pb-4">
-			{#if bubbles.length === 0}
-				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
-					<MessageCircle class="size-7 text-muted-foreground" />
-					<p class="max-w-xs text-sm text-muted-foreground">
-						Life happened? Say it like you'd tell a friend.
-					</p>
-					<div class="flex max-w-md flex-wrap justify-center gap-2">
-						{#each SUGGESTIONS as s (s)}
-							<button
-								type="button"
-								class="rounded-full border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-								onclick={() => send(s)}
+		<!-- Pinned AI, always first -->
+		<section class="space-y-0.5">
+			<ConversationRow summary={aiSummary} />
+		</section>
+
+		{#if !serverBacked()}
+			<p class="mt-6 rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground">
+				Friends &amp; circles live on a Pendi server — in on-device mode, Pendi the assistant is
+				here with you.
+			</p>
+		{:else}
+			<!-- Requests inbox -->
+			{#if hasRequests}
+				<section class="mt-5 space-y-2">
+					<h2 class="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Requests
+					</h2>
+					{#each invites as inv (inv.id)}
+						<div class="flex items-center gap-3 rounded-xl border p-3">
+							<AvatarChip user={inv.from} class="size-9" />
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">
+									{inv.kind === 'circle' && inv.circle
+										? `${firstName(inv.from.name)} invited you to ${inv.circle.emoji ?? ''} ${inv.circle.name}`
+										: `${firstName(inv.from.name)} wants to connect`}
+								</p>
+								<p class="truncate text-xs text-muted-foreground">{inv.from.email}</p>
+							</div>
+							<Button size="sm" class="gap-1" onclick={() => respondInvite(inv, true)}>
+								<Check class="size-3.5" /> Accept
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label="Decline"
+								onclick={() => respondInvite(inv, false)}
 							>
-								{s}
-							</button>
-						{/each}
-					</div>
-				</div>
+								<X class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
+
+					{#each pendingIn as f (f.user.id)}
+						<div class="flex items-center gap-3 rounded-xl border p-3">
+							<AvatarChip user={f.user} class="size-9" />
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">{f.user.name}</p>
+								<p class="truncate text-xs text-muted-foreground">wants to connect</p>
+							</div>
+							<Button size="sm" class="gap-1" onclick={() => acceptFriend(f)}>
+								<Check class="size-3.5" /> Accept
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label="Decline"
+								onclick={() => declineFriend(f)}
+							>
+								<X class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
+
+					{#each pendingMeetups as m (m.id)}
+						<div class="flex items-center gap-3 rounded-xl border p-3">
+							<CalendarHeart class="size-5 shrink-0 text-primary" />
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">{m.title}</p>
+								<p class="text-xs text-muted-foreground">
+									{firstName(m.with.name)} proposed · {dayLabel(m.date)} · {m.startLocal} ·
+									{m.durationMin} min
+								</p>
+							</div>
+							<Button size="sm" class="gap-1" onclick={() => respondMeetup(m, true)}>
+								<Check class="size-3.5" /> Accept
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label="Decline"
+								onclick={() => respondMeetup(m, false)}
+							>
+								<X class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
+				</section>
 			{/if}
 
-			{#each bubbles as b, i (i)}
-				{#if b.role === 'user'}
-					<div class="flex justify-end">
-						<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
-							{b.text}
-						</div>
-					</div>
-				{:else}
-					<div class="flex justify-start">
-						<div class="max-w-[90%] space-y-2">
-							{#if b.text}
-								<div
-									class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
-								>
-									<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
-									{@html render(b.text)}
-								</div>
-							{/if}
-							{#each b.tools as t, ti (ti)}
-								<div
-									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
-								>
-									<Check class="size-3 text-primary" />
-									{t.summary}
-								</div>
-							{/each}
-							{#if b.pendingTool}
-								<div
-									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
-								>
-									<Wrench class="size-3 animate-pulse" />
-									Working on it…
-								</div>
-							{/if}
-							{#if b.planUpdated}
-								<a
-									href={resolve('/')}
-									class="flex w-fit items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"
-								>
-									<CalendarCheck class="size-3" /> Plan updated — view Today
-								</a>
-							{/if}
-							{#if !b.text && !b.tools.length && !b.pendingTool && streaming && i === bubbles.length - 1}
-								<div class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5">
-									<span class="inline-flex gap-1">
-										<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"
-										></span>
-										<span
-											class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:120ms]"
-										></span>
-										<span
-											class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:240ms]"
-										></span>
-									</span>
-								</div>
-							{/if}
-						</div>
+			<!-- Conversations -->
+			<section class="mt-5 space-y-0.5">
+				{#if threads.length}
+					{#each threads as s (s.conversationId)}
+						<ConversationRow summary={s} />
+					{/each}
+				{:else if conversations.loaded}
+					<div class="rounded-xl border border-dashed p-6 text-center">
+						<p class="text-sm font-medium">No conversations yet</p>
+						<p class="mt-1 text-xs text-muted-foreground">
+							Invite a friend or start a circle — then find time you're all actually free.
+						</p>
+						<Button class="mt-4 gap-1.5" size="sm" onclick={() => (showInvite = true)}>
+							<UserPlus class="size-4" /> Invite a friend
+						</Button>
 					</div>
 				{/if}
-			{/each}
-		</div>
+			</section>
 
-		<form
-			class="flex items-end gap-2 border-t pt-3"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void send();
-			}}
-		>
-			<Textarea
-				bind:value={draft}
-				placeholder="My class runs till 11 tonight…"
-				rows={1}
-				class="max-h-32 min-h-11 flex-1 resize-none"
-				disabled={streaming}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' && !e.shiftKey) {
-						e.preventDefault();
-						void send();
-					}
-				}}
-			/>
-			{#if streaming}
-				<Button type="button" variant="outline" size="icon" onclick={stop} aria-label="Stop">
-					<Square class="size-4" />
-				</Button>
-			{:else}
-				<Button type="submit" size="icon" disabled={!draft.trim()} aria-label="Send">
-					<Send class="size-4" />
-				</Button>
-			{/if}
-		</form>
+			<!-- My availability -->
+			<a
+				href={resolve('/chat/availability')}
+				class="mt-5 flex items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent/40"
+			>
+				<Clock class="size-5 shrink-0 text-primary" />
+				<div class="min-w-0 flex-1">
+					<p class="text-sm font-medium">My availability</p>
+					<p class="text-xs text-muted-foreground">When I'm open, and who can see my free time.</p>
+				</div>
+			</a>
+		{/if}
 	{/if}
 </main>
+
+<!-- New circle -->
+<Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>New circle</Dialog.Title>
+			<Dialog.Description>
+				A shared group — everyone in it can see each other and plan together.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if showCreate}
+			<CreateCircleForm onCreated={onCircleCreated} />
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Invite a friend -->
+<Dialog.Root open={showInvite} onOpenChange={(v) => (showInvite = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Invite friends</Dialog.Title>
+			<Dialog.Description>
+				We'll email anyone — even if they're not on Pendi yet.
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="space-y-3">
+			<EmailChipsInput bind:value={friendEmails} />
+			<div class="flex justify-end">
+				<Button disabled={inviting || !friendEmails.length} onclick={inviteFriends}>
+					{inviting ? 'Sending…' : 'Send'}
+				</Button>
+			</div>
+		</div>
+	</Dialog.Content>
+</Dialog.Root>
