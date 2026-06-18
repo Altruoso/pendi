@@ -20,7 +20,7 @@ env:
 
 jobs:
   android:
-    name: Build signed APK
+    name: Build signed AAB
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
