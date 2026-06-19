@@ -10,6 +10,7 @@
 		type CalendarDate
 	} from '@internationalized/date';
 	import { ChevronLeft, ChevronRight, Plus, Clock } from '@lucide/svelte';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
@@ -479,6 +480,27 @@
 				<Button href="/onboarding">Get started</Button>
 			</div>
 		</div>
+		<footer
+			class="mt-8 flex flex-col items-center gap-2 border-t pt-6 text-center text-xs text-muted-foreground"
+		>
+			<p>
+				Pendi is an
+				<a
+					class="font-medium underline underline-offset-4 hover:text-foreground"
+					href="https://altruoso.com"
+					target="_blank"
+					rel="noreferrer">Altruoso</a
+				> product.
+			</p>
+			<nav class="flex items-center gap-4">
+				<a class="underline underline-offset-4 hover:text-foreground" href={resolve('/privacy')}>
+					Privacy
+				</a>
+				<a class="underline underline-offset-4 hover:text-foreground" href={resolve('/terms')}>
+					Terms
+				</a>
+			</nav>
+		</footer>
 	{:else if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>

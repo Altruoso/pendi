@@ -1797,9 +1797,10 @@ export const InviteToCircleRequest = z.object({
 export type InviteToCircleRequest = z.infer<typeof InviteToCircleRequest>;
 
 export const InviteResultStatus = z.enum([
-  "invited", // new/updated invite — emailed
+  "invited", // new/updated invite — emailed (someone not on Pendi yet)
+  "requested", // friend-only: a registered user got an in-app friend request
   "already-member", // already in this circle
-  "already-pending", // already had a pending invite here
+  "already-pending", // already had a pending invite / friend request here
   "throttled", // invite recorded, email suppressed by the 24h cooldown
   "self", // can't invite yourself
   "already-friend", // friend-only invite to someone you're already friends with

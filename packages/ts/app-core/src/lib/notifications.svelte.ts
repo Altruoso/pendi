@@ -88,12 +88,36 @@ class Notifications {
 		if (permission !== 'granted') return false;
 		const publicKey = await api.getVapidKey();
 		if (!publicKey) return false; // server has web push disabled
-		const reg = await navigator.serviceWorker.register(SW_URL);
-		await navigator.serviceWorker.ready;
-		const sub = await reg.pushManager.subscribe({
-			userVisibleOnly: true,
-			applicationServerKey: urlBase64ToUint8Array(publicKey)
-		});
+
+		let sub: PushSubscription;
+		try {
+			const reg = await navigator.serviceWorker.register(SW_URL);
+			await navigator.serviceWorker.ready;
+			const appServerKey = urlBase64ToUint8Array(publicKey);
+			// Reuse an existing subscription only if it was created with THIS VAPID
+			// key. Chrome & Firefox throw `InvalidStateError` if you re-subscribe with
+			// a different applicationServerKey (e.g. the server's key changed since an
+			// earlier attempt), whereas Safari tolerates it — which is exactly why
+			// this surfaced as "works in Safari, fails in Chrome/Firefox". Drop a
+			// stale subscription first so the new one always takes.
+			let existing = await reg.pushManager.getSubscription();
+			if (existing && !sameAppServerKey(existing, appServerKey)) {
+				await existing.unsubscribe().catch(() => {});
+				existing = null;
+			}
+			sub =
+				existing ??
+				(await reg.pushManager.subscribe({
+					userVisibleOnly: true,
+					applicationServerKey: appServerKey
+				}));
+		} catch (err) {
+			// Surface the real reason (bad/again key, blocked, insecure context)
+			// instead of failing mute — the settings toast only says "couldn't".
+			console.error('[pendi] Web Push subscribe failed:', err);
+			return false;
+		}
+
 		const json = sub.toJSON();
 		if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return false;
 		await api.registerDevice({
@@ -134,6 +158,18 @@ class Notifications {
 }
 
 export const notifications = new Notifications();
+
+/** Whether an existing subscription was created with this VAPID key (so we can
+ *  reuse it) — else it's stale and must be replaced (Chrome/Firefox reject a
+ *  re-subscribe with a different applicationServerKey). */
+function sameAppServerKey(sub: PushSubscription, key: Uint8Array): boolean {
+	const existing = sub.options?.applicationServerKey;
+	if (!existing) return false;
+	const a = new Uint8Array(existing);
+	if (a.length !== key.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== key[i]) return false;
+	return true;
+}
 
 /** Decode a base64url VAPID public key to the bytes PushManager wants. */
 function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {

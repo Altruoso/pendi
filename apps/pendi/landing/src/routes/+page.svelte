@@ -435,4 +435,26 @@
 		<p><span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth.</p>
 		<p>Hosted, self-hosted, or fully on-device. Your day, your data.</p>
 	</div>
+	<div
+		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-border px-5 py-6 text-sm text-muted-foreground sm:flex-row sm:px-8"
+	>
+		<p>
+			Pendi is an <a
+				href="https://altruoso.com"
+				target="_blank"
+				rel="noreferrer"
+				class="font-medium text-foreground underline-offset-4 hover:underline">Altruoso</a
+			> product.
+		</p>
+		<nav class="flex items-center gap-4">
+			<a
+				href="{APP_URL}/privacy"
+				class="underline-offset-4 transition-colors hover:text-foreground hover:underline">Privacy</a
+			>
+			<a
+				href="{APP_URL}/terms"
+				class="underline-offset-4 transition-colors hover:text-foreground hover:underline">Terms</a
+			>
+		</nav>
+	</div>
 </footer>

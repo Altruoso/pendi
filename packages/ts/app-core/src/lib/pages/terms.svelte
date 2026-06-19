@@ -5,7 +5,7 @@
 	// reviewed by counsel before relying on it.
 	import { resolve } from '$app/paths';
 	const effectiveDate = '19 June 2026';
-	const contactEmail = 'privacy@pendi.app';
+	const contactEmail = 'pr@altruoso.com';
 </script>
 
 <svelte:head>

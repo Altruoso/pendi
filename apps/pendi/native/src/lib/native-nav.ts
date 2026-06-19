@@ -104,6 +104,11 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 			// The avatar is the container's own child (composed above), so the
 			// standalone-profile methods no-op; its tap arrives via `onSelected`.
 			setProfileButton: async () => {},
+			// …but when the photo changes we patch that child button in place
+			// (configure() rebuilds the container and can't repaint an existing
+			// child, so updateComponent is the live-update path — same as `select`).
+			updateProfileButton: ({ image, sfSymbol }) =>
+				lg.updateComponent(PROFILE_ID, { image, sfSymbol, glass: !image }).catch(() => {}),
 			onProfileTap: async () => () => {},
 			removeProfileButton: async () => {},
 			insets: () => lg.getTabBarInsets(),
