@@ -99,7 +99,10 @@
 	function act(r: Reminder) {
 		if (r.entityRef?.kind === 'exam') {
 			open = false;
-			void goto(resolve('/settings/goals'));
+			// Exam prep lives under Goals → Pursuits now. Query-only deep link onto
+			// an already-resolved route.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			void goto(`${resolve('/goals')}?tab=pursuits`);
 		}
 	}
 

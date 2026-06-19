@@ -6,10 +6,7 @@
 	import { Button } from '@pendi/ui/button';
 	import {
 		User,
-		Guitar,
-		CalendarClock,
 		HeartPulse,
-		Home,
 		CalendarDays,
 		Info,
 		KeyRound,
@@ -54,37 +51,8 @@
 					: 'Breakfast, lunch & dinner times Pendi plans around.';
 			}
 		},
-		{
-			href: '/settings/commitments',
-			icon: CalendarClock,
-			title: 'Commitments',
-			desc: () => {
-				const n = ctx.profile.commitments.length;
-				return n
-					? `${n} fixed ${n === 1 ? 'anchor' : 'anchors'} in your week.`
-					: 'Work, school, classes, appointments.';
-			}
-		},
-		{
-			href: '/settings/amenities',
-			icon: Home,
-			title: 'Amenities',
-			desc: () => {
-				const n = ctx.profile.amenities.length;
-				return n ? `${n} available.` : 'Gym, kitchen, park, home office…';
-			}
-		},
-		{
-			href: '/settings/goals',
-			icon: Guitar,
-			title: 'Hobbies',
-			desc: () => {
-				const n = ctx.profile.goals.length;
-				return n
-					? `${n} recurring ${n === 1 ? 'practice' : 'practices'}, placed by energy & preference.`
-					: 'Recurring practices — cadence, length, preferred time.';
-			}
-		},
+		// Commitments, Amenities and Hobbies now live in the Goals view ("My world"
+		// + Pursuits → Recurring practices) — they're app-specific, not profile.
 		{
 			href: '/settings/appearance',
 			icon: Palette,

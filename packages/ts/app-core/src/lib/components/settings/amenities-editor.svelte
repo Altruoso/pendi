@@ -12,7 +12,9 @@
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 
-	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours');
+	// Distinct URL param so this nested tab never collides with an outer
+	// useSyncedTab when hosted under the Goals view's tabs.
+	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'amenityTab');
 	import { AMENITY_CATEGORIES, AMENITY_ICON } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 

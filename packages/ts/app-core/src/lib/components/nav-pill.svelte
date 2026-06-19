@@ -14,6 +14,7 @@
 		Goal,
 		HeartPulse,
 		House,
+		ListChecks,
 		Moon,
 		Settings,
 		Sparkles,
@@ -222,6 +223,7 @@
 				sfSymbol: 'bell',
 				badge: reminderCount ? String(reminderCount) : undefined
 			},
+			{ id: 'todos', label: 'To-dos', sfSymbol: 'checklist' },
 			{ id: 'reader', label: 'Reader', sfSymbol: 'newspaper' }
 		];
 		if (health.visible) {
@@ -268,6 +270,9 @@
 		switch (rowId) {
 			case 'reminders':
 				afterDismiss(() => (remindersOpen = true));
+				break;
+			case 'todos':
+				void goto(resolve('/todos'));
 				break;
 			case 'reader':
 				void goto(resolve('/reader'));
@@ -447,6 +452,10 @@
 		menuOpen = false;
 		remindersOpen = true;
 	}
+	function openTodos() {
+		menuOpen = false;
+		void goto(resolve('/todos'));
+	}
 	function openReader() {
 		menuOpen = false;
 		void goto(resolve('/reader'));
@@ -532,6 +541,14 @@
 				{reminderCount > 9 ? '9+' : reminderCount}
 			</span>
 		{/if}
+	</button>
+	<button
+		type="button"
+		onclick={openTodos}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<ListChecks class="size-4 shrink-0 text-muted-foreground" />
+		<span class="flex-1">To-dos</span>
 	</button>
 	<button
 		type="button"
