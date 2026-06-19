@@ -39,7 +39,11 @@ export class PurgeService {
        DELETE reminder WHERE ${USER_WHERE};
        DELETE focus_session WHERE ${USER_WHERE};
        DELETE exam_plan WHERE ${USER_WHERE};
+       DELETE pursuit WHERE ${USER_WHERE};
+       DELETE cycle_log WHERE ${USER_WHERE};
        DELETE chat_message WHERE ${USER_WHERE};
+       DELETE type::record('health_snapshot', $uid);
+       DELETE day_copy WHERE string::starts_with(meta::id(id), $uid + '_');
        DELETE message WHERE sender = $uid;
        DELETE conversation_read WHERE user = $uid;
        DELETE message WHERE conversation IN

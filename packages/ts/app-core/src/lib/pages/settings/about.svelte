@@ -3,6 +3,7 @@
 	// and the data sources it owes attribution to. The TMDB notice and logo
 	// follow their API terms (logo subordinate to our own branding, with the
 	// required non-endorsement statement) — an obligation, not decoration.
+	import { resolve } from '$app/paths';
 	const science: { group: string; items: { cite: string; grounds: string; url: string }[] }[] = [
 		{
 			group: "The day's shape",
@@ -273,5 +274,28 @@
 		<p class="text-xs text-muted-foreground">
 			Thank you to everyone who builds and maintains these — Pendi stands on a lot of generous work.
 		</p>
+	</section>
+
+	<!-- ── Legal ─────────────────────────────────────────────────────────── -->
+	<section class="space-y-3">
+		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Legal</p>
+		<ul class="space-y-1.5">
+			<li class="rounded-lg border px-3 py-2 text-sm">
+				<a href={resolve('/privacy')} class="font-medium underline-offset-2 hover:underline"
+					>Privacy Policy</a
+				>
+				<span class="block text-xs text-muted-foreground">
+					What Pendi collects, how it's used and shared, and your controls.
+				</span>
+			</li>
+			<li class="rounded-lg border px-3 py-2 text-sm">
+				<a href={resolve('/terms')} class="font-medium underline-offset-2 hover:underline"
+					>Terms of Service</a
+				>
+				<span class="block text-xs text-muted-foreground"
+					>The terms that govern your use of Pendi.</span
+				>
+			</li>
+		</ul>
 	</section>
 </div>

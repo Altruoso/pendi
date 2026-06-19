@@ -331,9 +331,26 @@ export type ProfileQuotas = z.infer<typeof ProfileQuotas>;
 export const Personality = z.enum(["introvert", "extrovert"]);
 export type Personality = z.infer<typeof Personality>;
 
+/**
+ * Versions of the legal documents the user accepted at signup. Bump when the
+ * Privacy Policy or Terms change materially so a fresh acceptance is recorded.
+ */
+export const PRIVACY_VERSION = "2026-06-19";
+export const TERMS_VERSION = "2026-06-19";
+
+/** Record of the user's signup-time consent — proof of acceptance for GDPR. */
+export const Consent = z.object({
+  acceptedAt: z.iso.datetime(),
+  privacyVersion: z.string(),
+  termsVersion: z.string(),
+});
+export type Consent = z.infer<typeof Consent>;
+
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
-  age: z.number().int().min(13).max(120),
+  // 16+ floor: covers the highest EU GDPR digital-consent age, so Pendi never
+  // needs verifiable parental consent. Enforced server-side via this schema.
+  age: z.number().int().min(16).max(120),
   sex: Sex,
   wake: ClockTime,
   sleep: ClockTime,
@@ -368,6 +385,9 @@ export const OnboardingProfile = z.object({
    *  introverts log social time (their deliberate spend), extroverts log
    *  you-time (theirs). Unset = in between / unsaid; nothing is asked. */
   personality: Personality.optional(),
+  /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
+   *  Optional so pre-existing profiles validate; new signups always set it. */
+  consent: Consent.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
