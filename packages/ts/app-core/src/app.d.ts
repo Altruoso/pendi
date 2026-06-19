@@ -31,18 +31,19 @@ type AppCorePathname =
 	| '/chat/pendi'
 	| '/chat/availability'
 	| '/reader'
+	| '/todos'
 	| '/goals'
 	| '/circle'
 	| '/settings'
 	| '/settings/profile'
 	| '/settings/essentials'
-	| '/settings/commitments'
-	| '/settings/amenities'
-	| '/settings/goals'
 	| '/settings/appearance'
+	| '/settings/notifications'
 	| '/settings/health'
 	| '/settings/advanced'
 	| '/settings/about'
-	| '/settings/account';
+	| '/settings/account'
+	| '/privacy'
+	| '/terms';
 
 export {};

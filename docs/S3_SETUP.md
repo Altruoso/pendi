@@ -1,0 +1,142 @@
+# S3 / Object Storage Setup
+
+Pendi stores **all user-uploaded media** — profile avatars and story photos/videos —
+in S3-compatible object storage. Two rules shape the whole design:
+
+1. **Everything is private.** There is no public bucket and no public-read policy.
+   Clients upload **directly to S3** with a short-lived presigned `PUT` URL, and
+   download via a short-lived presigned `GET` URL that the API mints **only after an
+   authorization check** (you can only fetch an avatar/story you're allowed to see).
+2. **The same code targets three backends** via `S3_PROVIDER`:
+   - `minio` — local dev (brought up by `docker compose`).
+   - `aws` — real AWS S3 in production.
+   - `seaweedfs` — a self-hosted S3-compatible alternative.
+
+The implementation lives in `apps/pendi/api/src/storage/` (`StorageService` +
+`object-store.ts` adapters). Keys are namespaced by user:
+`avatars/{userId}/{id}` and `stories/{userId}/{id}`.
+
+---
+
+## Dev — MinIO (default, zero config)
+
+`docker compose up` starts a `minio` service:
+
+- S3 API: `http://localhost:9000`
+- Console: `http://localhost:9001` (login with `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`)
+- Data persists under `./db/minio`.
+
+On API startup the bucket (`S3_BUCKET`, default `pendi`) is created automatically.
+**CORS** is handled by MinIO's `MINIO_API_CORS_ALLOW_ORIGIN` env var (community MinIO
+does not support per-bucket CORS rules), wired in `docker-compose.yml` to
+`S3_CORS_ORIGINS` (falling back to the web/admin/Tauri origins).
+
+Inside compose the API talks to MinIO at `http://minio:9000` (`S3_ENDPOINT` is
+overridden in the compose file), while `S3_PUBLIC_URL=http://localhost:9000` is what
+presigned URLs are signed against — it must be reachable by the browser. Nothing else
+to configure; the defaults in `.env.example` line up with the `minio` service.
+
+Verify:
+
+```bash
+docker compose up
+# Upload an avatar in the app, then in the MinIO console confirm an object exists
+# under  pendi/avatars/<userId>/...  and that GET /profile/avatar returns a working URL.
+```
+
+---
+
+## Production — real AWS S3
+
+1. **Create a private bucket** (e.g. `pendi-media`) in your region. Keep **Block Public
+   Access ON** and **ACLs disabled** (Bucket owner enforced). No public policy is needed
+   — presigned URLs work against a fully private bucket.
+
+2. **Set env** (see `.env.prod.example`): `S3_PROVIDER=aws`, `S3_BUCKET`, `S3_REGION`,
+   `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. **Leave `S3_ENDPOINT` and `S3_PUBLIC_URL`
+   empty** — the client uses the regional AWS endpoint and virtual-hosted-style URLs.
+
+3. **IAM policy** for the API's access key — least privilege, scoped to the media prefixes:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "PendiMediaObjects",
+         "Effect": "Allow",
+         "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+         "Resource": [
+           "arn:aws:s3:::pendi-media/avatars/*",
+           "arn:aws:s3:::pendi-media/stories/*"
+         ]
+       },
+       {
+         "Sid": "PendiMediaList",
+         "Effect": "Allow",
+         "Action": ["s3:ListBucket"],
+         "Resource": "arn:aws:s3:::pendi-media",
+         "Condition": {
+           "StringLike": { "s3:prefix": ["avatars/*", "stories/*"] }
+         }
+       }
+     ]
+   }
+   ```
+
+   `ListBucket` is only needed for prefix cleanup on account deletion. The API never
+   creates the bucket or sets CORS in `aws` mode (so it needs no `CreateBucket`/
+   `PutBucketCors` rights) — do those once, by hand, in step 1 and 4.
+
+4. **Bucket CORS** — required so the browser and the Tauri webview can `PUT`/`GET`
+   directly. In the bucket's _Permissions → CORS_ set:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": [
+         "https://app.pendi.io",
+         "tauri://localhost",
+         "http://tauri.localhost"
+       ],
+       "AllowedMethods": ["GET", "PUT", "HEAD"],
+       "AllowedHeaders": ["*"],
+       "ExposeHeaders": ["ETag"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+   List every origin that uploads/views media (production web origin, admin if used,
+   and the Tauri origins for the native app). Native requests via `tauri-plugin-http`
+   carry no `Origin` header and bypass CORS, but the iOS/macOS webview `fetch` may send
+   one — including the Tauri origins is safe.
+
+> Presigned uploads pin `Content-Type` (and an optional SHA-256 checksum) in the
+> signature, so the client must send exactly the `requiredHeaders` returned by the
+> presign call. Object **size** is enforced server-side at finalize via `HeadObject`.
+
+---
+
+## Self-hosted — SeaweedFS
+
+Set `S3_PROVIDER=seaweedfs`, `S3_ENDPOINT` (the SeaweedFS S3 gateway), `S3_PUBLIC_URL`
+(browser-reachable host), and the access keys. The API creates the bucket and applies
+CORS via the S3 API on startup. SeaweedFS is eventually consistent, so the finalize
+step retries `HeadObject` a few times before giving up (handled automatically).
+
+---
+
+## Environment reference
+
+| Var                    | Required        | Notes                                                                      |
+| ---------------------- | --------------- | -------------------------------------------------------------------------- |
+| `S3_PROVIDER`          | yes             | `minio` (dev) \| `aws` \| `seaweedfs`                                      |
+| `S3_ENDPOINT`          | minio/seaweedfs | S3 API the **server** talks to. Empty for AWS.                             |
+| `S3_PUBLIC_URL`        | minio/seaweedfs | Host presigned URLs are signed against (browser-reachable). Empty for AWS. |
+| `S3_ACCESS_KEY_ID`     | yes             | API credential.                                                            |
+| `S3_SECRET_ACCESS_KEY` | yes             | API credential.                                                            |
+| `S3_BUCKET`            | yes             | Bucket name.                                                               |
+| `S3_REGION`            | yes             | `us-east-1` for MinIO/SeaweedFS.                                           |
+| `S3_PRESIGN_TTL`       | no              | Presigned URL lifetime in seconds (default `3600`).                        |
+| `S3_CORS_ORIGINS`      | no              | Comma-separated. Empty = fall back to `CORS_ORIGIN`.                       |

@@ -92,6 +92,18 @@ services:
       PORT: "3000"
       SURREALDB_URL: ws://surrealdb:8000/rpc
       VALKEY_URL: redis://valkey:6379
+      # Object storage (avatars + story media). The API reaches MinIO over the
+      # compose network (S3_ENDPOINT), but presigned URLs are SIGNED against the
+      # browser-reachable host (S3_PUBLIC_URL) — otherwise the browser gets a
+      # `minio:9000` URL it can't resolve. Pinned here with defaults so dev works
+      # without these vars in .env.
+      S3_PROVIDER: ${S3_PROVIDER:-minio}
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://localhost:9000}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-pendi-access-key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-pendi-secret-key}
+      S3_BUCKET: ${S3_BUCKET:-pendi}
+      S3_REGION: ${S3_REGION:-us-east-1}
       # Reach Mailpit over the compose network (the .env default `localhost`
       # is for host-run dev). Powers verification, reminder & invite emails.
       SMTP_HOST: mailpit
@@ -109,6 +121,8 @@ services:
       valkey:
         condition: service_started
       mailpit:
+        condition: service_started
+      minio:
         condition: service_started
     restart: unless-stopped
 
@@ -183,21 +197,36 @@ services:
   surrealdb:
     container_name: pendi-surrealdb
     image: surrealdb/surrealdb:v3.1.3
-    # The `files` experimental capability + the bucket allowlist enable DEFINE
-    # BUCKET with a file backend, used for profile-avatar object storage
-    # (file::put/get). The bucket dir lives under the persisted /data volume.
     command: >
       start --log info
       --username ${SURREALDB_USER:-root}
       --password ${SURREALDB_PASS:-pendi-dev-password}
       rocksdb://data
-    environment:
-      SURREAL_CAPS_ALLOW_EXPERIMENTAL: files
-      SURREAL_BUCKET_FOLDER_ALLOWLIST: /data/buckets
     ports:
       - "8000:8000"
     volumes:
       - ./db/data:/data
+    restart: unless-stopped
+
+  # MinIO — S3-compatible object storage for user-uploaded media (avatars +
+  # story photos/videos). All objects are PRIVATE; the API mints short-lived
+  # presigned URLs. The bucket is created on API startup. CORS is configured
+  # here (community MinIO only honors the env var) to allow browser/webview
+  # PUT + GET directly against :9000.
+  #   S3 API → http://localhost:9000   console → http://localhost:9001
+  minio:
+    container_name: pendi-minio
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-pendi-access-key}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-pendi-secret-key}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${S3_CORS_ORIGINS:-http://localhost:5173,http://localhost:5174,tauri://localhost,http://tauri.localhost}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - ./db/minio:/data
     restart: unless-stopped
 
   # Surrealist — visual IDE for SurrealDB.

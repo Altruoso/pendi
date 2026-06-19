@@ -9,6 +9,7 @@
 		"deep-link:default",
 		"deep-link:allow-get-current",
 		"opener:default",
+		"notifications:default",
 		{
 			"identifier": "http:default",
 			"allow": [

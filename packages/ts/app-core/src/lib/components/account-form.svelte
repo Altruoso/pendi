@@ -3,10 +3,13 @@
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Checkbox } from '@pendi/ui/checkbox';
 	import { auth } from '$lib/auth.svelte.js';
+	import { consentNow, setPendingConsent } from '$lib/consent.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 
@@ -30,9 +33,12 @@
 	// one doesn't exist, then the callback routes new users here into the profile
 	// steps (account step auto-skipped once signed in).
 	async function signUpDiscord() {
+		if (!canSocial) return;
 		error = '';
 		discordBusy = true;
 		try {
+			// Persist consent before the OAuth redirect reloads the app.
+			setPendingConsent(consentNow());
 			await auth.signInWithDiscord();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-up.';
@@ -44,9 +50,11 @@
 	}
 
 	async function signUpGoogle() {
+		if (!canSocial) return;
 		error = '';
 		googleBusy = true;
 		try {
+			setPendingConsent(consentNow());
 			await auth.signInWithGoogle();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Google sign-up.';
@@ -55,10 +63,17 @@
 		}
 	}
 
-	// Form-only schema: a confirm-password field validated against `password`.
-	// The extra field never leaves this component — we submit a SignupRequest.
+	// Form-only schema: confirm-password plus the age + legal consent the user
+	// must affirm to create an account. These extra fields never leave this
+	// component — we submit a SignupRequest plus a separate Consent record.
 	const SignupForm = SignupRequest.extend({
-		confirmPassword: z.string()
+		confirmPassword: z.string(),
+		over13: z
+			.boolean()
+			.refine((v) => v === true, { message: 'You must be 13 or older to use Pendi.' }),
+		acceptedLegal: z.boolean().refine((v) => v === true, {
+			message: 'Please accept the Privacy Policy and Terms of Service.'
+		})
 	}).refine((d) => d.password === d.confirmPassword, {
 		message: "Passwords don't match",
 		path: ['confirmPassword']
@@ -74,6 +89,7 @@
 			if (!f.valid) return;
 			error = '';
 			try {
+				setPendingConsent(consentNow());
 				await onsubmit({ name: f.data.name, email: f.data.email, password: f.data.password });
 			} catch (e) {
 				error = e instanceof Error ? e.message : 'Something went wrong';
@@ -81,6 +97,10 @@
 		}
 	});
 	const { form: formData, enhance, submitting } = form;
+
+	// Social sign-up also creates an account, so it must clear the same bar as
+	// email: both boxes ticked before the OAuth buttons do anything.
+	const canSocial = $derived($formData.over13 === true && $formData.acceptedLegal === true);
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
@@ -136,6 +156,47 @@
 		<Form.FieldErrors />
 	</Form.Field>
 
+	<!-- Age + legal consent: required to create an account, and a prerequisite
+	     for the social buttons below. Pendi is 13+ (see Privacy Policy §10). -->
+	<Form.Field {form} name="over13">
+		<Form.Control>
+			{#snippet children({ props })}
+				<div class="flex items-start gap-2.5">
+					<Checkbox {...props} bind:checked={$formData.over13} class="mt-0.5" />
+					<Form.Label class="font-normal">I am 13 or older.</Form.Label>
+				</div>
+			{/snippet}
+		</Form.Control>
+		<Form.FieldErrors />
+	</Form.Field>
+
+	<Form.Field {form} name="acceptedLegal">
+		<Form.Control>
+			{#snippet children({ props })}
+				<div class="flex items-start gap-2.5">
+					<Checkbox {...props} bind:checked={$formData.acceptedLegal} class="mt-0.5" />
+					<Form.Label class="font-normal">
+						I agree to the
+						<a
+							href={resolve('/privacy')}
+							target="_blank"
+							rel="noreferrer"
+							class="text-primary underline underline-offset-4">Privacy Policy</a
+						>
+						and
+						<a
+							href={resolve('/terms')}
+							target="_blank"
+							rel="noreferrer"
+							class="text-primary underline underline-offset-4">Terms of Service</a
+						>.
+					</Form.Label>
+				</div>
+			{/snippet}
+		</Form.Control>
+		<Form.FieldErrors />
+	</Form.Field>
+
 	{#if error}
 		<p class="text-sm text-destructive">{error}</p>
 	{/if}
@@ -154,10 +215,26 @@
 
 	<div class="space-y-3">
 		{#if auth.socialProviders.google}
-			<GoogleButton label="Sign up with Google" loading={googleBusy} onclick={signUpGoogle} />
+			<GoogleButton
+				label="Sign up with Google"
+				loading={googleBusy}
+				disabled={!canSocial}
+				onclick={signUpGoogle}
+			/>
 		{/if}
 		{#if auth.socialProviders.discord}
-			<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />
+			<DiscordButton
+				label="Sign up with Discord"
+				loading={discordBusy}
+				disabled={!canSocial}
+				onclick={signUpDiscord}
+			/>
 		{/if}
 	</div>
+	{#if !canSocial}
+		<p class="mt-3 text-xs text-muted-foreground">
+			Confirm your age and accept the Privacy Policy and Terms above to continue with Google or
+			Discord.
+		</p>
+	{/if}
 {/if}

@@ -3,6 +3,7 @@ import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
 import type { LockBridge } from './lock-bridge.js';
+import type { NotificationsBridge } from './notifications-bridge.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -54,6 +55,11 @@ export interface AppRuntime {
 	 * leave it undefined and app lock shows as unavailable.
 	 */
 	lock?: LockBridge;
+	/**
+	 * Native push bridge (FCM/APNs token registration). Provided by the mobile
+	 * shell; web uses Web Push instead and desktop leaves it undefined.
+	 */
+	notifications?: NotificationsBridge;
 }
 
 const TOKEN_KEY = 'pendi_token';
@@ -104,5 +110,6 @@ export const runtime = {
 	createApi: (): PendiApi | undefined => current.createApi?.(),
 	health: (): HealthBridge | undefined => current.health,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
-	lock: (): LockBridge | undefined => current.lock
+	lock: (): LockBridge | undefined => current.lock,
+	notifications: (): NotificationsBridge | undefined => current.notifications
 };

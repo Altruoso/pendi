@@ -318,6 +318,22 @@
 		}
 	});
 
+	// Logging out flips auth.isLoggedIn, but this page already mounted with a
+	// loaded plan — react to the transition so the day's events don't linger in
+	// the logged-out state (only the nav was clearing before).
+	let wasLoggedIn = false;
+	$effect(() => {
+		if (auth.isLoggedIn) {
+			wasLoggedIn = true;
+		} else if (wasLoggedIn) {
+			wasLoggedIn = false;
+			view = 'guest';
+			plan = null;
+			profile = null;
+			started = false;
+		}
+	});
+
 	// The chat bumps this after a mutating tool runs — refresh the visible day
 	// in place (no skeleton, no AI call; the chat already made the decisions).
 	let handledPlanVersion = planSignal.version;

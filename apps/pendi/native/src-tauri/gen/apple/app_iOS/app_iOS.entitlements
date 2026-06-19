@@ -4,5 +4,8 @@
 <dict>
 	<key>com.apple.developer.healthkit</key>
 	<true/>
+	<!-- APNs push. Switch to "production" for App Store / TestFlight builds. -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

@@ -22,6 +22,7 @@ import { PlansService, addDays, today } from '../plans/plans.service';
 import { AvailabilityService } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -45,6 +46,7 @@ export class SocialService {
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private otherOf(row: FriendshipRow, userId: string): string {
@@ -54,8 +56,15 @@ export class SocialService {
   /** Send (or auto-accept a reciprocal) friend request by email. */
   async request(userId: string, email: string): Promise<{ ok: true }> {
     const target = await this.users.findByEmail(email);
-    // Non-revealing: same response whether or not the account exists.
-    if (!target || target.id === userId) return { ok: true };
+    // Your own email isn't a privacy concern — reject it honestly rather than
+    // silently no-op (which looked like you'd friended yourself).
+    if (target && target.id === userId) {
+      throw new BadRequestException(
+        "You can't send a friend request to yourself",
+      );
+    }
+    // Non-revealing: same response whether or not someone else's account exists.
+    if (!target) return { ok: true };
     const existing = await this.friendships.between(userId, target.id);
     if (existing?.status === 'accepted') return { ok: true };
     if (existing?.status === 'pending') {
@@ -65,6 +74,7 @@ export class SocialService {
         this.realtime?.emitToUsers([userId, target.id], {
           type: 'friends.changed',
         });
+        void this.pushFriend(target.id, userId, 'friendAccepted');
       }
       return { ok: true };
     }
@@ -79,7 +89,38 @@ export class SocialService {
     this.realtime?.emitToUsers([userId, target.id], {
       type: 'friends.changed',
     });
+    void this.pushFriend(target.id, userId, 'friendRequest');
     return { ok: true };
+  }
+
+  /** Notify the other party of a friend request / acceptance (best-effort). */
+  private async pushFriend(
+    recipientId: string,
+    actorId: string,
+    kind: 'friendRequest' | 'friendAccepted',
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const actor = await this.users.publicById(actorId);
+      const who = actor?.name || 'Someone';
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title:
+            kind === 'friendAccepted'
+              ? `${who} accepted your request`
+              : `${who} wants to connect`,
+          body:
+            kind === 'friendAccepted'
+              ? "You're connected on Pendi 🧡"
+              : 'Tap to see their request.',
+          data: { kind, actorId },
+        },
+        'friendRequests',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async friends(userId: string): Promise<FriendEdge[]> {
@@ -114,6 +155,7 @@ export class SocialService {
     }
     await this.friendships.save({ ...row, status: 'accepted' });
     this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
+    void this.pushFriend(otherId, userId, 'friendAccepted');
   }
 
   async remove(userId: string, otherId: string): Promise<void> {
@@ -128,6 +170,9 @@ export class SocialService {
     otherId: string,
     share: boolean,
   ): Promise<void> {
+    if (userId === otherId) {
+      throw new BadRequestException('You cannot change sharing with yourself');
+    }
     const row = await this.friendships.between(userId, otherId);
     if (!row) throw new NotFoundException('Not friends');
     // The toggle writes a person grant (no expiry); the grants UI adds expiry.
@@ -142,6 +187,11 @@ export class SocialService {
     otherId: string,
     days = 7,
   ): Promise<MutualFreeWindow[]> {
+    if (userId === otherId) {
+      throw new BadRequestException(
+        'You cannot compare availability with yourself',
+      );
+    }
     const row = await this.friendships.between(userId, otherId);
     if (!row || row.status !== 'accepted') {
       throw new NotFoundException('Not friends');
@@ -198,6 +248,9 @@ export class SocialService {
   }
 
   async propose(userId: string, req: ProposeMeetupRequest): Promise<Meetup> {
+    if (userId === req.friendUserId) {
+      throw new BadRequestException('You cannot plan a meetup with yourself');
+    }
     const row = await this.friendships.between(userId, req.friendUserId);
     if (!row || row.status !== 'accepted') {
       throw new BadRequestException('You can only plan with accepted friends');

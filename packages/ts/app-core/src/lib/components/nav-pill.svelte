@@ -9,11 +9,11 @@
 	import {
 		Activity,
 		AlarmClock,
-		Bell,
 		ChevronRight,
 		Goal,
 		HeartPulse,
 		House,
+		ListChecks,
 		Moon,
 		Settings,
 		Sparkles,
@@ -35,7 +35,6 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import type { NativeNavItem, NativeNavAccessory, NativeSheetRow } from '$lib/native-nav.js';
-	import RemindersBell from './reminders-bell.svelte';
 	import ContextSheet from './context-sheet.svelte';
 
 	let menuOpen = $state(false);
@@ -134,11 +133,33 @@
 	});
 
 	let avatarData = $state<string | null>(null);
+	// Unacknowledged ("sent") reminder/nudge count — badges the To-dos row + the
+	// avatar. Sourced here directly now that the reminders live on the To-dos
+	// page (no bell). Refreshed on login + every 90s.
 	let reminderCount = $state(0);
-	let remindersOpen = $state(false);
 	let navUnsub: (() => void) | undefined;
 	let profileUnsub: (() => void) | undefined;
 	let insetCleanup: (() => void) | undefined;
+
+	async function loadReminderCount() {
+		try {
+			const rs = await api.getReminders();
+			reminderCount = rs.filter((r) => r.status === 'sent').length;
+		} catch {
+			/* non-critical — logged out / standalone has no reminders */
+		}
+	}
+
+	// Keep the badge fresh: load on login, poll every 90s, reset on logout.
+	$effect(() => {
+		if (!auth.isLoggedIn) {
+			reminderCount = 0;
+			return;
+		}
+		void loadReminderCount();
+		const id = setInterval(() => void loadReminderCount(), 90_000);
+		return () => clearInterval(id);
+	});
 
 	// Tell the web layer how much the native bar occludes at the bottom (bar
 	// height + safe area, iOS only) via a CSS var, so bottom sheets / scrollable
@@ -217,9 +238,9 @@
 				header: true
 			},
 			{
-				id: 'reminders',
-				label: 'Reminders',
-				sfSymbol: 'bell',
+				id: 'todos',
+				label: 'To-dos',
+				sfSymbol: 'checklist',
 				badge: reminderCount ? String(reminderCount) : undefined
 			},
 			{ id: 'reader', label: 'Reader', sfSymbol: 'newspaper' }
@@ -266,8 +287,8 @@
 		menuOpen = false;
 		const afterDismiss = (fn: () => void) => setTimeout(fn, 350);
 		switch (rowId) {
-			case 'reminders':
-				afterDismiss(() => (remindersOpen = true));
+			case 'todos':
+				void goto(resolve('/todos'));
 				break;
 			case 'reader':
 				void goto(resolve('/reader'));
@@ -443,9 +464,9 @@
 		menuOpen = false;
 		void goto(resolve('/settings'));
 	}
-	function openReminders() {
+	function openTodos() {
 		menuOpen = false;
-		remindersOpen = true;
+		void goto(resolve('/todos'));
 	}
 	function openReader() {
 		menuOpen = false;
@@ -520,11 +541,11 @@
 
 	<button
 		type="button"
-		onclick={openReminders}
+		onclick={openTodos}
 		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
 	>
-		<Bell class="size-4 shrink-0 text-muted-foreground" />
-		<span class="flex-1">Reminders</span>
+		<ListChecks class="size-4 shrink-0 text-muted-foreground" />
+		<span class="flex-1">To-dos</span>
 		{#if reminderCount}
 			<span
 				class="flex size-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
@@ -685,10 +706,6 @@
 >
 	{@render accountMenu()}
 </ContextSheet>
-
-<!-- Reminders live in the account menu now; the bell is headless and surfaces
-     its waiting count to the avatar badge. -->
-<RemindersBell bind:open={remindersOpen} onCount={(n) => (reminderCount = n)} />
 
 <ContextSheet
 	bind:open={confirmOpen}

@@ -4,7 +4,9 @@
 	import { goto } from '$app/navigation';
 	import { Badge } from '@pendi/ui/badge';
 	import { Button } from '@pendi/ui/button';
-	import { ArrowLeft, MailCheck, LogOut, Trash2 } from '@lucide/svelte';
+	import { Textarea } from '@pendi/ui/textarea';
+	import * as Dialog from '@pendi/ui/dialog';
+	import { ArrowLeft, MailCheck, LogOut, Trash2, Ban, ShieldCheck } from '@lucide/svelte';
 	import { adminApi } from '$lib/admin-client';
 	import { fmtDate, relTime } from '$lib/format';
 	import type { ResourceMeta, UserDetail } from '$lib/types';
@@ -23,6 +25,9 @@
 
 	let revokeOpen = $state(false);
 	let purgeOpen = $state(false);
+	let suspendOpen = $state(false);
+	let reinstateOpen = $state(false);
+	let suspendReason = $state('');
 
 	const scoped = $derived(meta.filter((m) => m.userScoped && m.table !== 'user'));
 	const activeMeta = $derived(scoped.find((m) => m.table === activeTable));
@@ -92,6 +97,39 @@
 			busy = false;
 		}
 	}
+
+	function openSuspend() {
+		suspendReason = '';
+		suspendOpen = true;
+	}
+
+	async function suspendUser() {
+		busy = true;
+		try {
+			await adminApi.banUser(id, suspendReason.trim() || undefined);
+			suspendOpen = false;
+			toast.success('Account suspended');
+			await reload();
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function reinstateUser() {
+		busy = true;
+		try {
+			await adminApi.unbanUser(id);
+			reinstateOpen = false;
+			toast.success('Account reinstated');
+			await reload();
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <div class="space-y-5">
@@ -119,6 +157,9 @@
 						{:else}
 							<Badge variant="secondary" class="text-destructive">unverified</Badge>
 						{/if}
+						{#if u.banned}
+							<Badge variant="secondary" class="text-destructive">suspended</Badge>
+						{/if}
 					</div>
 					<p class="text-sm text-muted-foreground">{u.email}</p>
 					<p class="mt-1 font-mono text-xs text-muted-foreground">{id}</p>
@@ -138,6 +179,20 @@
 					<Button variant="outline" size="sm" disabled={busy} onclick={() => (revokeOpen = true)}>
 						<LogOut /> Revoke sessions
 					</Button>
+					{#if u.banned}
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							onclick={() => (reinstateOpen = true)}
+						>
+							<ShieldCheck /> Reinstate
+						</Button>
+					{:else}
+						<Button variant="outline" size="sm" disabled={busy} onclick={openSuspend}>
+							<Ban /> Suspend
+						</Button>
+					{/if}
 					<Button
 						variant="destructive"
 						size="sm"
@@ -223,4 +278,35 @@
 	destructive
 	loading={busy}
 	onConfirm={purgeUser}
+/>
+
+<Dialog.Root bind:open={suspendOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Suspend this account?</Dialog.Title>
+			<Dialog.Description>
+				Signs them out everywhere and blocks sign-in until reinstated. Their data is kept.
+			</Dialog.Description>
+		</Dialog.Header>
+		<Textarea
+			bind:value={suspendReason}
+			placeholder="Reason (optional, for the audit log)"
+			rows={2}
+		/>
+		<Dialog.Footer>
+			<Button variant="ghost" disabled={busy} onclick={() => (suspendOpen = false)}>Cancel</Button>
+			<Button variant="destructive" disabled={busy} onclick={suspendUser}>
+				{busy ? 'Working…' : 'Suspend'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+	bind:open={reinstateOpen}
+	title="Reinstate this account?"
+	description="Restores access. They can sign in again."
+	confirmLabel="Reinstate"
+	loading={busy}
+	onConfirm={reinstateUser}
 />

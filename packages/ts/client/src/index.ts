@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AssessPlanResponse,
+  AvatarUrlResponse,
   BalanceDay,
   BalanceReflectionResponse,
   ChatCapabilities,
@@ -22,6 +23,8 @@ import {
   ReaderFolder,
   ReaderState,
   FriendEdge,
+  BlockedUser,
+  type CreateReportRequest,
   Meetup,
   MutualFreeWindow,
   Circle,
@@ -42,7 +45,19 @@ import {
   MediaRelease,
   MediaSearchResponse,
   OnboardingProfile,
+  PresignedUpload,
   Reminder,
+  MyStory,
+  StoryFeed,
+  StoryPresignResponse,
+  StorySlide,
+  type CreateStoryPresignRequest,
+  type FinalizeStoryRequest,
+  InAppNotification,
+  NotificationPrefs,
+  VapidKeyResponse,
+  type RegisterDeviceRequest,
+  type UnregisterDeviceRequest,
   SuggestResponse,
   Todo,
   TrackedMedia,
@@ -96,6 +111,9 @@ export interface PendiClientOptions {
   token?: TokenSource;
   /** Override the fetch implementation (e.g. Tauri's, or a test double). */
   fetch?: typeof fetch;
+  /** Called when the API reports the account is suspended (403
+   *  ACCOUNT_SUSPENDED) — the host app should sign the user out. */
+  onSuspended?: () => void;
 }
 
 /** Minimal, typed client for the Pendi API. Responses are validated with Zod. */
@@ -104,12 +122,15 @@ export class PendiClient {
   private readonly mode: ConnectivityMode;
   private readonly token?: TokenSource;
   private readonly fetchImpl: typeof fetch;
+  private readonly onSuspended?: () => void;
+  private suspendedFired = false;
 
   constructor(options: PendiClientOptions) {
     this.baseUrl = options.baseUrl;
     this.mode = options.mode ?? "hosted";
     this.token = options.token;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.onSuspended = options.onSuspended;
   }
 
   private currentToken(): string | undefined {
@@ -127,10 +148,24 @@ export class PendiClient {
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", "application/json");
-    return this.fetchImpl(`${this.resolveBaseUrl()}${path}`, {
+    const res = await this.fetchImpl(`${this.resolveBaseUrl()}${path}`, {
       ...init,
       headers,
     });
+    // A suspended account 403s every domain endpoint with this code — sign the
+    // user out (once) so they see the suspended state instead of error spam.
+    if (res.status === 403 && this.onSuspended && !this.suspendedFired) {
+      try {
+        const body = (await res.clone().json()) as { code?: string };
+        if (body?.code === "ACCOUNT_SUSPENDED") {
+          this.suspendedFired = true;
+          this.onSuspended();
+        }
+      } catch {
+        /* non-JSON 403 — ignore */
+      }
+    }
+    return res;
   }
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
@@ -159,6 +194,14 @@ export class PendiClient {
     if (!res.ok) {
       throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
     }
+  }
+
+  private put(path: string, body: unknown): Promise<unknown> {
+    return this.json(path, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   }
 
   /** Liveness check — resolves true if the API base URL is reachable. */
@@ -200,6 +243,150 @@ export class PendiClient {
   /** Upsert the signed-in user's profile. */
   async saveProfile(profile: OnboardingProfile): Promise<OnboardingProfile> {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
+  }
+
+  // ── Profile avatar (private S3; presigned upload + presigned GET) ─────────
+
+  /** Upload/replace the account avatar: presign → direct PUT to S3 → finalize.
+   *  The bytes never proxy through the API. `file` is a Blob/File. */
+  async uploadAvatar(file: Blob): Promise<void> {
+    const presigned = PresignedUpload.parse(
+      await this.post(`/profile/avatar/presign`, {
+        contentType: file.type,
+        size: file.size,
+      }),
+    );
+    const put = await this.fetchImpl(presigned.uploadUrl, {
+      method: "PUT",
+      headers: presigned.requiredHeaders,
+      body: file,
+    });
+    if (!put.ok) throw new Error(`Avatar upload failed (${put.status})`);
+    await this.post(`/profile/avatar/finalize`, { key: presigned.key });
+  }
+
+  /** A directly-usable avatar URL (presigned S3 or provider CDN), or null when
+   *  none is set. With `userId`, a friend/circle-mate's avatar — 403 (not
+   *  allowed) and 404 (none) both resolve to null. */
+  async getAvatarUrl(userId?: string): Promise<string | null> {
+    const path = userId
+      ? `/circles/users/${encodeURIComponent(userId)}/avatar`
+      : `/profile/avatar`;
+    const res = await this.request(path, { method: "GET" });
+    if (res.status === 404 || res.status === 403) return null;
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+    }
+    return AvatarUrlResponse.parse(await res.json()).url;
+  }
+
+  /** Remove the account avatar. */
+  async deleteAvatar(): Promise<void> {
+    const res = await this.request(`/profile/avatar`, { method: "DELETE" });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for /profile/avatar`,
+      );
+    }
+  }
+
+  // ── Stories (ephemeral 24h, per-story audience ACL) ───────────────────────
+
+  /** Presign a story media upload (step 1). The caller PUTs to `uploadUrl`,
+   *  then calls {@link finalizeStory} to publish. */
+  async presignStory(
+    input: CreateStoryPresignRequest,
+  ): Promise<StoryPresignResponse> {
+    return StoryPresignResponse.parse(
+      await this.post(`/stories/presign`, input),
+    );
+  }
+
+  /** Publish a story (step 2): set metadata, caption and audience. */
+  async finalizeStory(input: FinalizeStoryRequest): Promise<StorySlide> {
+    return StorySlide.parse(await this.post(`/stories/finalize`, input));
+  }
+
+  /** The viewer's story feed (connections' active stories, grouped by author). */
+  async getStoryFeed(): Promise<StoryFeed> {
+    return StoryFeed.parse(await this.json(`/stories/feed`));
+  }
+
+  /** The signed-in user's own active stories + viewer counts. */
+  async getMyStory(): Promise<MyStory> {
+    return MyStory.parse(await this.json(`/stories/mine`));
+  }
+
+  /** One author's active slides the viewer is allowed to see (empty when none). */
+  async getAuthorStory(userId: string): Promise<StorySlide[]> {
+    const res = await this.request(
+      `/stories/author/${encodeURIComponent(userId)}`,
+      { method: "GET" },
+    );
+    if (res.status === 404 || res.status === 403) return [];
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for stories`);
+    }
+    return z.array(StorySlide).parse(await res.json());
+  }
+
+  /** Mark a story seen. */
+  async markStorySeen(id: string): Promise<void> {
+    await this.postVoid(`/stories/${encodeURIComponent(id)}/seen`, {});
+  }
+
+  /** Delete one of your own stories. */
+  async deleteStory(id: string): Promise<void> {
+    const res = await this.request(`/stories/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for stories`);
+    }
+  }
+
+  // ── Push notifications (multi-device: FCM / APNs / Web Push) ──────────────
+
+  /** Register/refresh this device's push target (idempotent). */
+  async registerDevice(req: RegisterDeviceRequest): Promise<void> {
+    await this.post(`/notifications/devices`, req);
+  }
+
+  /** Drop a device's token (logout / web unsubscribe). */
+  async unregisterDevice(req: UnregisterDeviceRequest): Promise<void> {
+    await this.postVoid(`/notifications/devices/unregister`, req);
+  }
+
+  async getNotificationPrefs(): Promise<NotificationPrefs> {
+    return NotificationPrefs.parse(await this.json(`/notifications/prefs`));
+  }
+
+  async setNotificationPrefs(
+    prefs: NotificationPrefs,
+  ): Promise<NotificationPrefs> {
+    return NotificationPrefs.parse(
+      await this.put(`/notifications/prefs`, prefs),
+    );
+  }
+
+  /** The server's VAPID public key for web push (null when web push is off). */
+  async getVapidKey(): Promise<string | null> {
+    return VapidKeyResponse.parse(await this.json(`/notifications/vapid`))
+      .publicKey;
+  }
+
+  /** Recent in-app notifications (audit / future inbox UI). */
+  async getNotificationInbox(limit = 50): Promise<InAppNotification[]> {
+    return z
+      .array(InAppNotification)
+      .parse(await this.json(`/notifications/inbox?limit=${limit}`));
+  }
+
+  async markNotificationRead(id: string): Promise<void> {
+    await this.postVoid(
+      `/notifications/inbox/${encodeURIComponent(id)}/read`,
+      {},
+    );
   }
 
   /** Resolve + expand a day (schedule + overrides → energy curve + blocks).
@@ -752,6 +939,31 @@ export class PendiClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ share }),
     });
+  }
+
+  // ── Moderation: blocking & reporting ────────────────────────────────────────
+
+  /** The accounts you've blocked. */
+  async getBlocks(): Promise<BlockedUser[]> {
+    return z.array(BlockedUser).parse(await this.json(`/moderation/blocks`));
+  }
+
+  /** Block a user — severs the friendship and stops messaging both ways. */
+  async blockUser(userId: string): Promise<void> {
+    await this.postVoid(`/moderation/blocks/${encodeURIComponent(userId)}`, {});
+  }
+
+  async unblockUser(userId: string): Promise<void> {
+    const res = await this.request(
+      `/moderation/blocks/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for unblock`);
+  }
+
+  /** Report a message, user, or circle for staff review. */
+  async reportContent(input: CreateReportRequest): Promise<void> {
+    await this.postVoid(`/moderation/reports`, input);
   }
 
   /** Windows where you're BOTH free this week (free/busy only, no titles). */

@@ -57,6 +57,15 @@ export class MessageRepository extends BaseRepository {
     return { rows: list.reverse(), hasMore };
   }
 
+  /** A single message by its record id, or null. */
+  async byId(id: string): Promise<MessageRow | null> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT *, meta::id(id) AS id FROM type::record('message', $id);`,
+      { id },
+    );
+    return (this.plain(rows?.[0]) as MessageRow | null) ?? null;
+  }
+
   /** The most recent message in a conversation, or null. */
   async lastMessage(conversationId: string): Promise<MessageRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(

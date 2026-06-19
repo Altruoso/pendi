@@ -537,6 +537,65 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     defaultSort: { field: 'createdAt', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
   },
+  {
+    // Human↔human DM & circle messages — moderators read & remove reported text.
+    table: 'message',
+    label: 'Messages (DM/circle)',
+    group: 'Chat',
+    owner: { kind: 'plain', fields: ['sender'] },
+    searchFields: ['text'],
+    columns: [
+      user('sender', 'Sender'),
+      { key: 'scope', label: 'Scope', type: 'badge' },
+      { key: 'conversation', label: 'Conversation' },
+      { key: 'text', label: 'Text' },
+      dt('createdAt', 'Created'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+
+  // ── Moderation ────────────────────────────────────────────────────────────
+  {
+    // The report queue. Filter by status; set status/resolutionNote to action.
+    table: 'content_report',
+    label: 'Reports',
+    group: 'Moderation',
+    owner: { kind: 'plain', fields: ['reporter'] },
+    searchFields: ['targetId', 'note'],
+    columns: [
+      { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'kind', label: 'Kind', type: 'badge' },
+      { key: 'reason', label: 'Reason', type: 'badge' },
+      user('reporter', 'Reporter'),
+      { key: 'targetId', label: 'Target' },
+      { key: 'conversation', label: 'Conversation' },
+      dt('createdAt', 'Created'),
+    ],
+    heavy: ['note', 'resolutionNote'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    // update → set status (open/reviewing/resolved/dismissed) + resolutionNote.
+    caps: { create: false, update: true, delete: true },
+  },
+  {
+    table: 'user_block',
+    label: 'Blocks',
+    group: 'Moderation',
+    owner: { kind: 'plain', fields: ['blocker', 'blocked'] },
+    searchFields: [],
+    columns: [
+      user('blocker', 'Blocker'),
+      user('blocked', 'Blocked'),
+      dt('createdAt', 'Created'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
 
   // ── Feeds & Reader ────────────────────────────────────────────────────────
   {

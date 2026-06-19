@@ -1,27 +1,61 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { OnboardingProfile, Pursuit, TrackedMedia } from '@pendi/types';
+	import { OnboardingProfile, type Pursuit, type TrackedMedia } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
 	import { Goal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
-	import { loadProfile } from '$lib/profile.js';
+	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import BalanceSection from '$lib/components/goals/balance-section.svelte';
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
+	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
-	import PlateSection from '$lib/components/goals/plate-section.svelte';
+	import WorldSection from '$lib/components/goals/world-section.svelte';
 
 	// The Goals hub: what you're tending. Balance (quotas + how the cycles
-	// landed), Pursuits (finite quests with pace), Lists (the tracker, moved
-	// here from Reader), and the plate (to-dos & reminders). Hobbies — the
-	// recurring practices that seed the schedule — stay in Settings.
+	// landed), Pursuits (finite quests with pace + your recurring practices),
+	// Lists (the tracker), and My world (the fixed commitments + amenities Pendi
+	// plans around). The plate (to-dos & reminders) lives in the account sheet.
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
 
-	const tab = useSyncedTab(['balance', 'pursuits', 'lists', 'todos'] as const, 'balance');
+	const tab = useSyncedTab(['balance', 'pursuits', 'lists', 'world'] as const, 'balance');
+
+	// One profile form shared by the tabs that edit it (My world: commitments +
+	// amenities; Pursuits: recurring practices). A single source of truth so
+	// saving from either tab persists the whole profile without clobbering the
+	// other's edits. Seeded once the profile loads.
+	const form = superForm(defaults(zod4(OnboardingProfile)), {
+		SPA: true,
+		resetForm: false,
+		dataType: 'json',
+		validators: zod4Client(OnboardingProfile)
+	});
+	const { form: formData } = form;
+	let saving = $state(false);
+
+	async function persistProfile() {
+		saving = true;
+		try {
+			const r = await form.validateForm({ update: true });
+			if (!r.valid) {
+				toast.error('Please fix the highlighted fields.');
+				return;
+			}
+			await saveProfile($formData);
+			profile = { ...$formData };
+			toast.success('Saved');
+		} catch {
+			toast.error("Couldn't save just now — try again.");
+		} finally {
+			saving = false;
+		}
+	}
 
 	// Pursuits live here so Lists can show the "pursuit" tag and promote into it.
 	let pursuits = $state<Pursuit[]>([]);
@@ -57,7 +91,12 @@
 		}
 		view = 'ready';
 		try {
-			profile = await loadProfile();
+			const loaded = await loadProfile();
+			profile = loaded;
+			// Seed the shared edit form with the real profile (the My world +
+			// recurring-practices editors are gated on `profile` so they never
+			// render the empty schema defaults).
+			if (loaded) form.reset({ data: loaded });
 		} catch {
 			/* the sections handle a missing profile below */
 		}
@@ -86,7 +125,7 @@
 				<Tabs.Trigger value="balance">Balance</Tabs.Trigger>
 				<Tabs.Trigger value="pursuits">Pursuits</Tabs.Trigger>
 				<Tabs.Trigger value="lists">Lists</Tabs.Trigger>
-				<Tabs.Trigger value="todos">To-dos</Tabs.Trigger>
+				<Tabs.Trigger value="world">My world</Tabs.Trigger>
 			</Tabs.List>
 
 			<Tabs.Content value="balance" class="pt-4">
@@ -99,7 +138,10 @@
 
 			<Tabs.Content value="pursuits" class="pt-4">
 				{#if profile}
-					<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
+					<div class="space-y-10">
+						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
+						<HobbiesSection {form} {saving} onsave={persistProfile} />
+					</div>
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 				{/if}
@@ -109,9 +151,9 @@
 				<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
 			</Tabs.Content>
 
-			<Tabs.Content value="todos" class="pt-4">
+			<Tabs.Content value="world" class="pt-4">
 				{#if profile}
-					<PlateSection {profile} />
+					<WorldSection {form} {saving} onsave={persistProfile} />
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 				{/if}

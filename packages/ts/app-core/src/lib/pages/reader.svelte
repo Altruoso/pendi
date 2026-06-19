@@ -3,7 +3,7 @@
 	import { SvelteDate, SvelteSet } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import type { FeedItem, FeedRecommendation } from '@pendi/types';
+	import { ADULT_AGE, type FeedItem, type FeedRecommendation } from '@pendi/types';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
 	import ContextSheet from '$lib/components/context-sheet.svelte';
@@ -30,6 +30,7 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { loadProfile } from '$lib/profile.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -503,6 +504,13 @@
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
+			return;
+		}
+		// The Reader surfaces unfiltered external content — 18+ only. Under-18
+		// accounts are redirected (the API also 403s these requests).
+		const profile = await loadProfile().catch(() => null);
+		if (profile && profile.age < ADULT_AGE) {
+			void goto(resolve('/'), { replaceState: true });
 			return;
 		}
 		view = 'ready';

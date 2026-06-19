@@ -40,12 +40,24 @@ import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
 import {
+  UserBlockRepository,
+  ContentReportRepository,
+} from "./repositories/moderation.repository";
+import {
   FeedRepository,
   FeedItemRepository,
   FeedSubscriptionRepository,
   ItemReadRepository,
   ReaderFolderRepository,
 } from "./repositories/feeds.repository";
+import {
+  StoryRepository,
+  StoryViewRepository,
+} from "./repositories/stories.repository";
+import {
+  DeviceTokenRepository,
+  NotificationRepository,
+} from "./repositories/notifications.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -80,6 +92,12 @@ export interface PendiRepositories {
   feedSubs: FeedSubscriptionRepository;
   readerFolders: ReaderFolderRepository;
   itemReads: ItemReadRepository;
+  userBlocks: UserBlockRepository;
+  contentReports: ContentReportRepository;
+  stories: StoryRepository;
+  storyViews: StoryViewRepository;
+  deviceTokens: DeviceTokenRepository;
+  notifications: NotificationRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -116,5 +134,11 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     feedSubs: new FeedSubscriptionRepository(handle),
     readerFolders: new ReaderFolderRepository(handle),
     itemReads: new ItemReadRepository(handle),
+    userBlocks: new UserBlockRepository(handle),
+    contentReports: new ContentReportRepository(handle),
+    stories: new StoryRepository(handle),
+    storyViews: new StoryViewRepository(handle),
+    deviceTokens: new DeviceTokenRepository(handle),
+    notifications: new NotificationRepository(handle),
   };
 }

@@ -10,9 +10,4 @@ import type { Surreal } from "surrealdb";
 export interface DbHandle {
   /** Return the live connection; implementations may throw until connected. */
   getDb(): Surreal;
-  /**
-   * True when SurrealDB file buckets are usable (the server's experimental
-   * `files` capability). When false/absent, avatars store inline base64.
-   */
-  readonly avatarsEnabled?: boolean;
 }

@@ -331,8 +331,32 @@ export type ProfileQuotas = z.infer<typeof ProfileQuotas>;
 export const Personality = z.enum(["introvert", "extrovert"]);
 export type Personality = z.infer<typeof Personality>;
 
+/**
+ * Versions of the legal documents the user accepted at signup. Bump when the
+ * Privacy Policy or Terms change materially so a fresh acceptance is recorded.
+ */
+export const PRIVACY_VERSION = "2026-06-19";
+export const TERMS_VERSION = "2026-06-19";
+
+/** Minimum account age (COPPA "child" line). */
+export const MIN_AGE = 13;
+/** Age at which adult-only features (e.g. the RSS reader's external content)
+ *  unlock. Used to keep unfiltered external content away from minors. */
+export const ADULT_AGE = 18;
+
+/** Record of the user's signup-time consent — proof of acceptance for GDPR. */
+export const Consent = z.object({
+  acceptedAt: z.iso.datetime(),
+  privacyVersion: z.string(),
+  termsVersion: z.string(),
+});
+export type Consent = z.infer<typeof Consent>;
+
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
+  // 13+ floor: COPPA's "child" line. Pendi targets a teen+ (student) audience
+  // and does not knowingly serve under-13s, so it avoids COPPA verifiable
+  // parental consent. Enforced server-side via this schema.
   age: z.number().int().min(13).max(120),
   sex: Sex,
   wake: ClockTime,
@@ -368,6 +392,9 @@ export const OnboardingProfile = z.object({
    *  introverts log social time (their deliberate spend), extroverts log
    *  you-time (theirs). Unset = in between / unsaid; nothing is asked. */
   personality: Personality.optional(),
+  /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
+   *  Optional so pre-existing profiles validate; new signups always set it. */
+  consent: Consent.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -1475,6 +1502,9 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
     preview: z.string(),
     createdAt: z.iso.datetime(),
   }),
+  /** A connection whose story you're allowed to see posted one — refetch the
+   *  rings. Coarse like the rest; the client refetches the feed on receipt. */
+  z.object({ type: z.literal("story.created"), authorId: z.string() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -1619,7 +1649,9 @@ export const ConversationSummary = z.object({
 export type ConversationSummary = z.infer<typeof ConversationSummary>;
 
 export const SendMessageRequest = z.object({
-  text: z.string().min(1).max(4000),
+  // Trim first so whitespace-only messages ("   ") are rejected, and stored
+  // text has no leading/trailing padding.
+  text: z.string().trim().min(1).max(4000),
   /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
   clientMsgId: z.string().max(64).optional(),
 });
@@ -1770,6 +1802,7 @@ export const InviteResultStatus = z.enum([
   "already-pending", // already had a pending invite here
   "throttled", // invite recorded, email suppressed by the 24h cooldown
   "self", // can't invite yourself
+  "already-friend", // friend-only invite to someone you're already friends with
 ]);
 export type InviteResultStatus = z.infer<typeof InviteResultStatus>;
 
@@ -2105,3 +2138,330 @@ export const ReaderState = z.object({
   subs: z.array(FeedSubscription).default([]),
 });
 export type ReaderState = z.infer<typeof ReaderState>;
+
+// ── Moderation: blocking & reporting ─────────────────────────────────────────
+// Pendi serves a teen audience; per the Play content-rating declarations users
+// can block others and report users/content, and staff moderate via the admin
+// console.
+
+/** What a report is about. */
+export const ReportTargetKind = z.enum(["message", "user", "circle"]);
+export type ReportTargetKind = z.infer<typeof ReportTargetKind>;
+
+/** Why something is being reported (maps to a fixed, auditable taxonomy). */
+export const ReportReason = z.enum([
+  "spam",
+  "harassment",
+  "hate",
+  "sexual",
+  "violence",
+  "self_harm",
+  "personal_info",
+  "other",
+]);
+export type ReportReason = z.infer<typeof ReportReason>;
+
+export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
+  spam: "Spam or scam",
+  harassment: "Harassment or bullying",
+  hate: "Hate speech",
+  sexual: "Sexual or explicit content",
+  violence: "Violence or threats",
+  self_harm: "Self-harm",
+  personal_info: "Sharing personal information",
+  other: "Something else",
+};
+
+/** Create a report (user-facing). `conversation` carries context for messages. */
+export const CreateReportRequest = z.object({
+  kind: ReportTargetKind,
+  targetId: z.string().min(1),
+  conversation: z.string().optional(),
+  reason: ReportReason,
+  note: z.string().max(1000).optional(),
+});
+export type CreateReportRequest = z.infer<typeof CreateReportRequest>;
+
+/** Moderation lifecycle of a report (admin-driven). */
+export const ReportStatus = z.enum([
+  "open",
+  "reviewing",
+  "resolved",
+  "dismissed",
+]);
+export type ReportStatus = z.infer<typeof ReportStatus>;
+
+/** The list of accounts the current user has blocked. */
+export const BlockedUser = z.object({
+  user: PublicUser,
+  createdAt: z.string(),
+});
+export type BlockedUser = z.infer<typeof BlockedUser>;
+
+// ── Media uploads (S3, presigned) ────────────────────────────────────────────
+// All user media (avatars, story photos/videos) lives in PRIVATE S3 storage.
+// Clients upload directly to S3 with a presigned PUT, then call finalize;
+// downloads are short-lived presigned GET URLs the API mints only after an
+// access check. The limits below are the single source of truth shared by the
+// API (validation) and the client (pre-flight + pickers).
+
+/** Avatars: small, common web image types only. */
+export const AVATAR_MIME = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+
+/** Ask the API for a presigned upload. `size` is the exact byte length; `sha256`
+ *  (lowercase hex) is optional — when present it's bound into the signature and
+ *  re-checked on finalize. */
+export const PresignUploadRequest = z.object({
+  contentType: z.string().min(1),
+  size: z.number().int().positive(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+export type PresignUploadRequest = z.infer<typeof PresignUploadRequest>;
+
+/** Where + how to PUT the bytes. `requiredHeaders` MUST be sent verbatim on the
+ *  PUT or the signature won't validate. */
+export const PresignedUpload = z.object({
+  key: z.string(),
+  uploadUrl: z.url(),
+  requiredHeaders: z.record(z.string(), z.string()),
+  expiresAt: z.iso.datetime(),
+});
+export type PresignedUpload = z.infer<typeof PresignedUpload>;
+
+/** Confirm an upload landed — the server HEADs the object, checks size, and
+ *  promotes the staged record to live. */
+export const FinalizeUploadRequest = z.object({ key: z.string().min(1) });
+export type FinalizeUploadRequest = z.infer<typeof FinalizeUploadRequest>;
+
+/** A resolved avatar: either a presigned S3 GET URL (`kind: "s3"`, has
+ *  `expiresAt`) or a provider CDN URL synced from a linked OAuth account
+ *  (`kind: "url"`). Both are usable directly in `<img src>`. */
+export const AvatarUrlResponse = z.object({
+  kind: z.enum(["s3", "url"]),
+  url: z.string(),
+  expiresAt: z.iso.datetime().optional(),
+});
+export type AvatarUrlResponse = z.infer<typeof AvatarUrlResponse>;
+
+// ── Stories (ephemeral 24h photo/video, per-story audience ACL) ──────────────
+// A story is a photo or short video that's visible for 24h to an audience the
+// creator picks per post: all friends, specific circles, and/or specific
+// friends. Media is private S3 (presigned upload + presigned GET). Viewing is
+// authorized by resolving the audience against the viewer.
+
+/** Allowed story media. Images render as <img>, video/mp4 as <video>. */
+export const STORY_IMAGE_MIME = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const;
+export const STORY_VIDEO_MIME = ["video/mp4"] as const;
+export const STORY_MIME = [...STORY_IMAGE_MIME, ...STORY_VIDEO_MIME] as const;
+export const STORY_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
+export const STORY_MAX_VIDEO_SECONDS = 60;
+export const STORY_CAPTION_MAX = 280;
+/** Stories are visible for 24h after publishing. */
+export const STORY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const StoryMime = z.enum([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "video/mp4",
+]);
+export type StoryMime = z.infer<typeof StoryMime>;
+
+export const StoryKind = z.enum(["image", "video"]);
+export type StoryKind = z.infer<typeof StoryKind>;
+
+/** Per-story audience. At least one selector must be set; `circleIds`/`userIds`
+ *  are validated server-side against the creator's real circles/friends. */
+export const StoryAudience = z
+  .object({
+    allFriends: z.boolean().default(false),
+    circleIds: z.array(z.string()).default([]),
+    userIds: z.array(z.string()).default([]),
+  })
+  .refine(
+    (a) => a.allFriends || a.circleIds.length > 0 || a.userIds.length > 0,
+    { message: "Choose who can see this story" },
+  );
+export type StoryAudience = z.infer<typeof StoryAudience>;
+
+/** Request a presigned upload for a story's media. */
+export const CreateStoryPresignRequest = z.object({
+  contentType: StoryMime,
+  size: z.number().int().positive().max(STORY_MAX_BYTES),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+export type CreateStoryPresignRequest = z.infer<
+  typeof CreateStoryPresignRequest
+>;
+
+/** Presign response — the upload target plus the draft story id to finalize. */
+export const StoryPresignResponse = PresignedUpload.extend({
+  storyId: z.string(),
+});
+export type StoryPresignResponse = z.infer<typeof StoryPresignResponse>;
+
+/** Publish a story after its media uploaded: metadata + caption + audience. */
+export const FinalizeStoryRequest = z.object({
+  storyId: z.string(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  durationSeconds: z
+    .number()
+    .positive()
+    .max(STORY_MAX_VIDEO_SECONDS)
+    .optional(),
+  caption: z.string().trim().max(STORY_CAPTION_MAX).optional(),
+  audience: StoryAudience,
+});
+export type FinalizeStoryRequest = z.infer<typeof FinalizeStoryRequest>;
+
+/** One viewable slide — the server mints `mediaUrl` (presigned GET) post-ACL. */
+export const StorySlide = z.object({
+  id: z.string(),
+  kind: StoryKind,
+  mediaUrl: z.url(),
+  mimeType: StoryMime,
+  width: z.number().optional(),
+  height: z.number().optional(),
+  durationSeconds: z.number().optional(),
+  caption: z.string().optional(),
+  publishedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  seen: z.boolean(),
+});
+export type StorySlide = z.infer<typeof StorySlide>;
+
+/** The feed, grouped by author (slides oldest→newest within a group). */
+export const StoryGroup = z.object({
+  author: PublicUser,
+  slides: z.array(StorySlide),
+  hasUnseen: z.boolean(),
+  latestAt: z.iso.datetime(),
+});
+export type StoryGroup = z.infer<typeof StoryGroup>;
+
+export const StoryFeed = z.array(StoryGroup);
+export type StoryFeed = z.infer<typeof StoryFeed>;
+
+/** Your own active story slides, each with a viewer count. */
+export const MyStorySlide = StorySlide.extend({
+  viewerCount: z.number().int().nonnegative(),
+});
+export type MyStorySlide = z.infer<typeof MyStorySlide>;
+
+export const MyStory = z.object({ slides: z.array(MyStorySlide) });
+export type MyStory = z.infer<typeof MyStory>;
+
+// ── Push notifications (multi-device: FCM / APNs / Web Push) ──────────────────
+// One user can register many devices; a notification broadcasts to all of them.
+// fcm = Android, apns = iOS, webpush = browser (VAPID + service worker). Each
+// transport is independent and optional (gated by server env). Stale tokens are
+// pruned automatically on a permanent send failure.
+
+export const PushTransport = z.enum(["fcm", "apns", "webpush"]);
+export type PushTransport = z.infer<typeof PushTransport>;
+
+export const DevicePlatform = z.enum(["android", "ios", "web", "desktop"]);
+export type DevicePlatform = z.infer<typeof DevicePlatform>;
+
+/** A Web Push subscription (endpoint + the two keys the browser exposes). */
+export const WebPushSubscription = z.object({
+  endpoint: z.url(),
+  p256dh: z.string(),
+  auth: z.string(),
+});
+export type WebPushSubscription = z.infer<typeof WebPushSubscription>;
+
+/** Register/refresh a device for push. fcm/apns carry `token`; webpush carries
+ *  `subscription`. Idempotent server-side (keyed by token/endpoint). */
+export const RegisterDeviceRequest = z
+  .object({
+    transport: PushTransport,
+    platform: DevicePlatform,
+    deviceId: z.string().optional(),
+    token: z.string().optional(),
+    subscription: WebPushSubscription.optional(),
+  })
+  .refine((v) => (v.transport === "webpush" ? !!v.subscription : !!v.token), {
+    message: "token required for fcm/apns; subscription required for webpush",
+  });
+export type RegisterDeviceRequest = z.infer<typeof RegisterDeviceRequest>;
+
+/** Drop a device (logout / unsubscribe). fcm/apns pass `token`, webpush `endpoint`. */
+export const UnregisterDeviceRequest = z
+  .object({
+    token: z.string().optional(),
+    endpoint: z.string().optional(),
+  })
+  .refine((v) => !!v.token || !!v.endpoint, {
+    message: "token or endpoint required",
+  });
+export type UnregisterDeviceRequest = z.infer<typeof UnregisterDeviceRequest>;
+
+/** What a user can be notified about (per-category opt-out, default on). */
+export const NotificationCategory = z.enum([
+  "messages",
+  "friendRequests",
+  "circleInvites",
+  "stories",
+]);
+export type NotificationCategory = z.infer<typeof NotificationCategory>;
+
+export const NotificationPrefs = z.object({
+  messages: z.boolean().default(true),
+  friendRequests: z.boolean().default(true),
+  circleInvites: z.boolean().default(true),
+  stories: z.boolean().default(true),
+});
+export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
+
+/** The web-subscribe flow needs the server's VAPID public key (null = web push
+ *  disabled on this server). */
+export const VapidKeyResponse = z.object({ publicKey: z.string().nullable() });
+export type VapidKeyResponse = z.infer<typeof VapidKeyResponse>;
+
+/** Deep-link payload carried with a push (all values are strings — FCM/APNs/Web
+ *  Push only allow string data). Drives tap routing on every client. */
+export const PushNotificationData = z.object({
+  kind: z.enum([
+    "message",
+    "friendRequest",
+    "friendAccepted",
+    "circleInvite",
+    "story",
+  ]),
+  conversationId: z.string().optional(),
+  circleId: z.string().optional(),
+  actorId: z.string().optional(),
+  storyId: z.string().optional(),
+  collapseKey: z.string().optional(),
+});
+export type PushNotificationData = z.infer<typeof PushNotificationData>;
+
+/** A lightweight in-app notification record (audit + future inbox UI). */
+export const InAppNotification = z.object({
+  id: z.string(),
+  type: z.string(),
+  title: z.string(),
+  body: z.string(),
+  data: z.record(z.string(), z.string()).optional(),
+  createdAt: z.iso.datetime(),
+  readAt: z.iso.datetime().optional(),
+});
+export type InAppNotification = z.infer<typeof InAppNotification>;

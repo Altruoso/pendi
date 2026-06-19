@@ -1,0 +1,113 @@
+name: iOS Release
+
+permissions:
+  contents: read
+
+# Build a signed iOS IPA for TestFlight / App Store. Trigger manually, or push a
+# tag like `ios-v0.1.0`. The IPA is uploaded as a workflow artifact — download it
+# and upload to App Store Connect (or wire the optional upload step below).
+#
+# NOT this release's focus (we ship Android first) — this is pre-wired so iOS
+# push is ready when we turn it on. APNs itself is a SERVER credential (the .p8
+# auth key lives on the API, see docs/NOTIFICATIONS_SETUP.md); this workflow only
+# builds/signs the app. For push to work the App ID (io.pendi.app) must have the
+# Push Notifications capability enabled and the provisioning profile must include
+# it; release builds use the `production` APNs environment (set below).
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "ios-v*"
+
+env:
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+jobs:
+  ios:
+    name: Build signed IPA
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: ./.github/actions/setup-pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/pendi/native/src-tauri
+
+      # Import the Apple distribution certificate (.p12) into a temporary
+      # keychain and install the provisioning profile. The profile MUST be
+      # generated from an App ID that has Push Notifications enabled.
+      - name: Import signing certificate
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Install provisioning profile
+        run: |
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          base64 -d <<< "${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}" \
+            > "$HOME/Library/MobileDevice/Provisioning Profiles/pendi.mobileprovision"
+
+      # Release/TestFlight builds talk to the PRODUCTION APNs gateway, so the
+      # entitlement must say "production" (the committed default is "development"
+      # for `tauri ios dev`). Flip it for this build only.
+      - name: Use production APNs environment
+        working-directory: apps/pendi/native/src-tauri/gen/apple/app_iOS
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :aps-environment production" app_iOS.entitlements \
+            || /usr/libexec/PlistBuddy -c "Add :aps-environment string production" app_iOS.entitlements
+
+      # Build the @pendi/* workspace deps the native frontend imports. Tauri's
+      # beforeBuildCommand (`pnpm build`) then rebuilds the frontend with
+      # PUBLIC_API_URL baked in.
+      - name: Build workspace packages
+        run: pnpm turbo run build --filter=@pendi/native^...
+
+      - name: Build signed IPA
+        working-directory: apps/pendi/native
+        env:
+          # Bake the hosted API URL in (scripts/tauri.sh honours these over root
+          # .env). PROD_URL must be HTTPS — release builds disable cleartext.
+          PROD_ENABLED: "true"
+          PROD_URL: ${{ vars.PROD_URL }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        # app-store-connect export = a TestFlight/App Store-signed IPA. Use
+        # `ad-hoc` instead for direct-install test builds.
+        run: pnpm tauri ios build --export-method app-store-connect
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: pendi-ios-ipa
+          path: apps/pendi/native/src-tauri/gen/apple/build/**/*.ipa
+          if-no-files-found: error
+
+      # Optional: upload straight to TestFlight instead of downloading the
+      # artifact. Provide an App Store Connect API key and uncomment.
+      # - name: Upload to TestFlight
+      #   env:
+      #     APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      #     APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+      #     APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+      #   run: |
+      #     KEY_DIR="$HOME/.appstoreconnect/private_keys"
+      #     mkdir -p "$KEY_DIR"
+      #     base64 -d <<< "$APP_STORE_CONNECT_API_KEY_BASE64" \
+      #       > "$KEY_DIR/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+      #     xcrun altool --upload-app -f apps/pendi/native/src-tauri/gen/apple/build/**/*.ipa \
+      #       --type ios --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
+      #       --apiIssuer "$APP_STORE_CONNECT_API_ISSUER_ID"

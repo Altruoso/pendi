@@ -59,6 +59,7 @@ import {
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const HORIZON_DAYS = 56;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -107,6 +108,7 @@ export class CirclesService {
     private readonly config: ConfigService,
     @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   // ── Live updates ───────────────────────────────────────────────────────────
@@ -307,6 +309,15 @@ export class CirclesService {
         results.push({ email, status: 'already-member' });
         continue;
       }
+      // Friend-only invite (no circle) to someone already an accepted friend —
+      // don't create a redundant pending invite.
+      if (!circle && target) {
+        const f = await this.friendships.between(userId, target.id);
+        if (f?.status === 'accepted') {
+          results.push({ email, status: 'already-friend' });
+          continue;
+        }
+      }
 
       let row = await this.invites.findOpen(userId, email, circle);
       if (!row) {
@@ -343,6 +354,13 @@ export class CirclesService {
     for (const uid of notifyUsers) {
       this.realtime?.emitToUser(uid, { type: 'invites.changed' });
     }
+    void this.pushInvites(
+      [...notifyUsers],
+      userId,
+      circle || null,
+      circleName,
+      inviterName,
+    );
     // A new pending invite shows on every member's circle view.
     if (circle) {
       await this.notifyCircle(circle, {
@@ -351,6 +369,37 @@ export class CirclesService {
       });
     }
     return results;
+  }
+
+  /** Push an invite to existing users (best-effort). Circle invites use the
+   *  circle category; bare friend invites use the friend-request category. */
+  private async pushInvites(
+    recipientIds: string[],
+    actorId: string,
+    circleId: string | null,
+    circleName: string | undefined,
+    inviterName: string,
+  ): Promise<void> {
+    if (!this.notifications || !recipientIds.length) return;
+    try {
+      await this.notifications.notifyUsers(
+        recipientIds,
+        {
+          title: circleName
+            ? `${inviterName} invited you to ${circleName}`
+            : `${inviterName} invited you to connect`,
+          body: 'Tap to see the invite.',
+          data: {
+            kind: circleId ? 'circleInvite' : 'friendRequest',
+            actorId,
+            ...(circleId ? { circleId } : {}),
+          },
+        },
+        circleId ? 'circleInvites' : 'friendRequests',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async listIncoming(userId: string): Promise<IncomingInvite[]> {
@@ -385,14 +434,18 @@ export class CirclesService {
     accept: boolean,
   ): Promise<void> {
     const row = await this.invites.byId(inviteId);
-    if (!row || row.status !== 'pending') {
-      throw new NotFoundException('No such pending invite');
-    }
+    if (!row) throw new NotFoundException('No such pending invite');
     const me = await this.users.publicById(userId);
     const mine =
       row.invitedUserId === userId ||
       (!!me && row.email === me.email.toLowerCase());
     if (!mine) throw new ForbiddenException('Not your invite');
+    // Idempotent: re-accepting an already-accepted invite is a no-op (mirrors
+    // acceptByToken), rather than a confusing "no such pending invite" error.
+    if (accept && row.status === 'accepted') return;
+    if (row.status !== 'pending') {
+      throw new NotFoundException('No such pending invite');
+    }
     if (accept) await this.acceptInvite(row, userId);
     else await this.invites.setStatus(row.id, 'declined', nowIso());
   }
@@ -643,7 +696,13 @@ export class CirclesService {
     if (!(await this.canSeeUser(viewerId, targetId))) {
       throw new ForbiddenException('Not allowed');
     }
-    return this.avatars.get(targetId);
+    const stored = await this.avatars.get(targetId);
+    if (stored) return stored;
+    // OAuth users whose provider picture lives only on the Better Auth
+    // `user.image` (never explicitly synced into the avatar table) — serve it
+    // directly so friends/circle-mates still see their photo.
+    const image = await this.users.imageById(targetId);
+    return image ? { kind: 'url', url: image } : null;
   }
 
   private async canSeeUser(

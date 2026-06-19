@@ -85,3 +85,11 @@ dependencies {
 }
 
 apply(from = "tauri.build.gradle.kts")
+
+// FCM (push): apply the google-services plugin ONLY when google-services.json is
+// present, so builds without Firebase configured still succeed. Drop the file
+// from the Firebase console (Android app "io.pendi.app") into this directory to
+// enable Android push. See docs/NOTIFICATIONS_SETUP.md.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}

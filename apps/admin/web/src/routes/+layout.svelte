@@ -12,6 +12,7 @@
 		Rss,
 		Database,
 		ScrollText,
+		Flag,
 		LogOut,
 		ShieldCheck
 	} from '@lucide/svelte';
@@ -41,6 +42,7 @@
 	const nav = [
 		{ href: '/', label: 'Overview', icon: LayoutDashboard },
 		{ href: '/users', label: 'Users', icon: Users },
+		{ href: '/moderation', label: 'Moderation', icon: Flag },
 		{ href: '/circles', label: 'Circles', icon: Boxes },
 		{ href: '/feeds', label: 'Feeds', icon: Rss },
 		{ href: '/data', label: 'Data', icon: Database },

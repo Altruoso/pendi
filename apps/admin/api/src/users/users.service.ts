@@ -224,6 +224,37 @@ export class UsersService {
     return { ok: true, revoked };
   }
 
+  /** Suspend or reinstate an account. Suspending also revokes sessions; the
+   *  main API's AuthGuard + Better Auth session hook keep them locked out. */
+  async setBanned(
+    userId: string,
+    banned: boolean,
+    reason: string | undefined,
+    admin: AdminContext,
+  ): Promise<{ ok: true }> {
+    const data = banned
+      ? {
+          banned: true,
+          bannedReason: reason ?? null,
+          bannedAt: new Date().toISOString(),
+        }
+      : { banned: false, bannedReason: null, bannedAt: null };
+    const sql = banned
+      ? `UPDATE type::record('user', $uid) MERGE $data;
+         DELETE session WHERE userId = $uid;`
+      : `UPDATE type::record('user', $uid) MERGE $data;`;
+    await this.db.getDb().query(sql, { uid: userId, data });
+    await this.audit.record({
+      admin,
+      action: 'update',
+      entity: 'user',
+      recordId: `user:${userId}`,
+      before: null,
+      after: { banned, bannedReason: reason ?? null },
+    });
+    return { ok: true };
+  }
+
   /** Full erase: every user-scoped table plus the auth user/session/account. */
   async purge(userId: string, admin: AdminContext): Promise<{ ok: true }> {
     const deletes = SCOPED.map(

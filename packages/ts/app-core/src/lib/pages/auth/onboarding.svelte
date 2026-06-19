@@ -16,6 +16,7 @@
 	import GoalsEditor from '$lib/components/settings/goals-editor.svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { saveProfile } from '$lib/profile.js';
+	import { takePendingConsent } from '$lib/consent.js';
 
 	// One gentle step at a time so the setup never feels like a wall of fields.
 	const steps = ['Account', 'About you', 'Commitments', 'Amenities', 'Hobbies'];
@@ -70,7 +71,10 @@
 		validators: zod4Client(OnboardingProfile),
 		async onUpdate({ form: f }) {
 			if (f.valid) {
-				await saveProfile(f.data);
+				// Attach the consent captured at signup (email or OAuth) so the
+				// profile carries proof of Privacy/Terms acceptance.
+				const consent = takePendingConsent();
+				await saveProfile(consent ? { ...f.data, consent } : f.data);
 				await goto(resolve('/'));
 			}
 		}

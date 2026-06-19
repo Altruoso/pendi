@@ -94,6 +94,30 @@ export const adminApi = {
 		}),
 	purgeUser: (id: string) =>
 		request<{ ok: true }>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	banUser: (id: string, reason?: string) =>
+		request<{ ok: true }>(`/users/${encodeURIComponent(id)}/ban`, {
+			method: 'POST',
+			body: JSON.stringify({ reason })
+		}),
+	unbanUser: (id: string) =>
+		request<{ ok: true }>(`/users/${encodeURIComponent(id)}/unban`, { method: 'POST' }),
+
+	// Moderation (reports queue)
+	reports: (params: { status?: string; page?: number; pageSize?: number } = {}) =>
+		request<ListResult>(`/moderation/reports${qs(params as Record<string, unknown>)}`),
+	resolveReport: (
+		id: string,
+		body: { note?: string; deleteMessage?: boolean; banUser?: boolean }
+	) =>
+		request<{ ok: true }>(`/moderation/reports/${encodeURIComponent(id)}/resolve`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	dismissReport: (id: string, body: { note?: string } = {}) =>
+		request<{ ok: true }>(`/moderation/reports/${encodeURIComponent(id)}/dismiss`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
 
 	// Audit
 	audit: (params: { page?: number; pageSize?: number; entity?: string } = {}) =>

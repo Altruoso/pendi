@@ -1,0 +1,88 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  InAppNotification,
+  NotificationPrefs,
+  RegisterDeviceRequest,
+  UnregisterDeviceRequest,
+  type VapidKeyResponse,
+} from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { NotificationsService } from './notifications.service';
+
+/** Device registration, notification preferences, the VAPID key, and inbox. */
+@Controller('notifications')
+@UseGuards(AuthGuard)
+export class NotificationsController {
+  constructor(private readonly notifications: NotificationsService) {}
+
+  /** Register/refresh this device's push target (idempotent). */
+  @Post('devices')
+  async register(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    const parsed = RegisterDeviceRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.notifications.registerDevice(userId, parsed.data);
+    return { ok: true };
+  }
+
+  /** Drop a device's token (logout / web unsubscribe). */
+  @Post('devices/unregister')
+  @HttpCode(204)
+  async unregister(@Body() body: unknown): Promise<void> {
+    const parsed = UnregisterDeviceRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.notifications.unregisterDevice(parsed.data);
+  }
+
+  @Get('prefs')
+  getPrefs(@CurrentUserId() userId: string): Promise<NotificationPrefs> {
+    return this.notifications.getPrefs(userId);
+  }
+
+  @Put('prefs')
+  async setPrefs(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<NotificationPrefs> {
+    const parsed = NotificationPrefs.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.notifications.setPrefs(userId, parsed.data);
+  }
+
+  /** The server's VAPID public key for web-push subscription (null = disabled). */
+  @Get('vapid')
+  vapid(): VapidKeyResponse {
+    return { publicKey: this.notifications.vapidPublicKey };
+  }
+
+  @Get('inbox')
+  inbox(
+    @CurrentUserId() userId: string,
+    @Query('limit') limit?: string,
+  ): Promise<InAppNotification[]> {
+    const n = limit ? Math.min(100, Math.max(1, Number(limit) || 50)) : 50;
+    return this.notifications.inbox(userId, n);
+  }
+
+  @Post('inbox/:id/read')
+  @HttpCode(204)
+  async read(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<void> {
+    await this.notifications.markRead(userId, id);
+  }
+}
