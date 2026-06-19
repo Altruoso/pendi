@@ -35,10 +35,12 @@ export class DeviceTokenRepository extends BaseRepository {
   async register(userId: string, input: RegisterDeviceInput): Promise<void> {
     const now = new Date().toISOString();
     await this.db.query(
-      `DELETE device_token WHERE token = $token;
+      // `$token` is a SurrealDB-protected variable (the session auth token), so
+      // the bind param is `$tok`; the `token` column itself is fine.
+      `DELETE device_token WHERE token = $tok;
        CREATE device_token CONTENT $data;`,
       {
-        token: input.token,
+        tok: input.token,
         data: {
           user: userId,
           transport: input.transport,
@@ -69,14 +71,16 @@ export class DeviceTokenRepository extends BaseRepository {
 
   /** Drop a single token (stale-token pruning). */
   async deleteByToken(token: string): Promise<void> {
-    await this.db.query(`DELETE device_token WHERE token = $token;`, { token });
+    await this.db.query(`DELETE device_token WHERE token = $tok;`, {
+      tok: token,
+    });
   }
 
   /** Unregister a token for a specific user (logout). */
   async deleteByTokenForUser(userId: string, token: string): Promise<void> {
     await this.db.query(
-      `DELETE device_token WHERE user = $uid AND token = $token;`,
-      { uid: userId, token },
+      `DELETE device_token WHERE user = $uid AND token = $tok;`,
+      { uid: userId, tok: token },
     );
   }
 
