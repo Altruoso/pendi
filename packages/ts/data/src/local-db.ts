@@ -1,6 +1,6 @@
 import { Surreal, type Engines } from "surrealdb";
 import { ensureNsDb } from "./connect";
-import { defineAvatarBucket, defineCoreSchema } from "./schema";
+import { defineCoreSchema } from "./schema";
 import {
   createRepositories,
   type PendiRepositories,
@@ -22,8 +22,6 @@ export interface LocalDbOptions {
 export interface LocalDb {
   db: Surreal;
   repos: PendiRepositories;
-  /** True if the embedded engine accepted the avatar bucket (else inline). */
-  avatarsEnabled: boolean;
   close(): Promise<void>;
 }
 
@@ -37,21 +35,12 @@ export async function createLocalDb(opts: LocalDbOptions): Promise<LocalDb> {
   await ensureNsDb(db, opts.namespace ?? "pendi", opts.database ?? "pendi");
   await defineCoreSchema(db);
 
-  // Buckets are a server-side experimental capability; try anyway (per
-  // preference) and fall back to inline base64 avatar storage.
-  let avatarsEnabled = false;
-  try {
-    await defineAvatarBucket(db, { backend: "memory" });
-    avatarsEnabled = true;
-  } catch {
-    avatarsEnabled = false;
-  }
-
-  const handle: DbHandle = { getDb: () => db, avatarsEnabled };
+  // On-device avatars store inline base64 (no S3, no buckets) — single-user
+  // local volume, so the bytes live right on the `avatar` row.
+  const handle: DbHandle = { getDb: () => db };
   return {
     db,
     repos: createRepositories(handle),
-    avatarsEnabled,
     close: async () => {
       await db.close();
     },

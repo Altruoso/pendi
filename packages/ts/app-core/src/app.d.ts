@@ -40,6 +40,7 @@ type AppCorePathname =
 	| '/settings/amenities'
 	| '/settings/goals'
 	| '/settings/appearance'
+	| '/settings/notifications'
 	| '/settings/health'
 	| '/settings/advanced'
 	| '/settings/about'

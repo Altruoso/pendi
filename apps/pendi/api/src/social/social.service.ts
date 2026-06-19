@@ -22,6 +22,7 @@ import { PlansService, addDays, today } from '../plans/plans.service';
 import { AvailabilityService } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -45,6 +46,7 @@ export class SocialService {
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private otherOf(row: FriendshipRow, userId: string): string {
@@ -72,6 +74,7 @@ export class SocialService {
         this.realtime?.emitToUsers([userId, target.id], {
           type: 'friends.changed',
         });
+        void this.pushFriend(target.id, userId, 'friendAccepted');
       }
       return { ok: true };
     }
@@ -86,7 +89,38 @@ export class SocialService {
     this.realtime?.emitToUsers([userId, target.id], {
       type: 'friends.changed',
     });
+    void this.pushFriend(target.id, userId, 'friendRequest');
     return { ok: true };
+  }
+
+  /** Notify the other party of a friend request / acceptance (best-effort). */
+  private async pushFriend(
+    recipientId: string,
+    actorId: string,
+    kind: 'friendRequest' | 'friendAccepted',
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const actor = await this.users.publicById(actorId);
+      const who = actor?.name || 'Someone';
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title:
+            kind === 'friendAccepted'
+              ? `${who} accepted your request`
+              : `${who} wants to connect`,
+          body:
+            kind === 'friendAccepted'
+              ? "You're connected on Pendi 🧡"
+              : 'Tap to see their request.',
+          data: { kind, actorId },
+        },
+        'friendRequests',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async friends(userId: string): Promise<FriendEdge[]> {
@@ -121,6 +155,7 @@ export class SocialService {
     }
     await this.friendships.save({ ...row, status: 'accepted' });
     this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
+    void this.pushFriend(otherId, userId, 'friendAccepted');
   }
 
   async remove(userId: string, otherId: string): Promise<void> {

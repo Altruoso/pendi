@@ -4,29 +4,33 @@ import {
   Controller,
   Delete,
   Get,
-  Headers,
+  Header,
   HttpCode,
   Inject,
   NotFoundException,
   Patch,
-  PayloadTooLargeException,
   Post,
   Req,
-  Res,
-  UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
-import type { Request, Response } from 'express';
+import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
+  AVATAR_MAX_BYTES,
+  AVATAR_MIME,
+  AvatarUrlResponse,
+  FinalizeUploadRequest,
   OnboardingProfile,
+  PresignedUpload,
+  PresignUploadRequest,
   ProfileQuotas,
   type ScheduleVersion,
 } from '@pendi/types';
 import { buildBaseSchedule } from '@pendi/engine';
 import { AvatarRepository, ProfileRepository } from './profile.repository';
 import { ScheduleRepository } from '../plans/plans.repository';
+import { StorageService } from '../storage/storage.service';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
 
@@ -36,33 +40,10 @@ interface SyncedProfile {
   avatar: string | null;
 }
 
-/** Avatars: small, common web image types only. */
-const ALLOWED_AVATAR_MIME = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
-
-/** Read the raw request body (image bytes) up to a hard cap, without multer. */
-function readRawBody(req: Request, maxBytes: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > maxBytes) {
-        reject(new PayloadTooLargeException('Image must be 2 MB or smaller'));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
-}
+const ALLOWED_AVATAR_MIME: readonly string[] = AVATAR_MIME;
+/** Avatars are low-sensitivity and shown widely, so give their presigned GET a
+ *  long-ish life — long enough that a day-long session never sees a dead URL. */
+const AVATAR_GET_TTL = 24 * 60 * 60; // 24h
 
 /** Server-stored onboarding profiles for the signed-in account. */
 @Controller('profile')
@@ -72,6 +53,7 @@ export class ProfileController {
     private readonly profiles: ProfileRepository,
     private readonly avatars: AvatarRepository,
     private readonly schedules: ScheduleRepository,
+    private readonly storage: StorageService,
     @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
   ) {}
 
@@ -123,46 +105,90 @@ export class ProfileController {
     return this.profiles.save(userId, { ...profile, quotas: parsed.data });
   }
 
-  /** Upload/replace the account avatar. Body is the raw image bytes; the
-   *  `Content-Type` header is the image MIME (e.g. image/png). */
-  @Post('avatar')
-  @HttpCode(204)
-  async uploadAvatar(
-    @Headers('content-type') contentType: string | undefined,
-    @Req() req: Request,
+  /**
+   * Step 1 of an avatar upload: validate the type/size and hand back a presigned
+   * PUT URL the client uploads the bytes to directly (no backend byte-proxy).
+   * The key is staged on the avatar row until {@link finalizeAvatar} promotes it.
+   */
+  @Post('avatar/presign')
+  async presignAvatar(
+    @Body() body: unknown,
     @CurrentUserId() userId: string,
-  ): Promise<void> {
-    const mime = (contentType ?? '').split(';')[0].trim().toLowerCase();
-    if (!ALLOWED_AVATAR_MIME.has(mime)) {
-      throw new UnsupportedMediaTypeException(
+  ): Promise<PresignedUpload> {
+    const parsed = PresignUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { size, sha256 } = parsed.data;
+    const mime = parsed.data.contentType.split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_AVATAR_MIME.includes(mime)) {
+      throw new BadRequestException(
         'Avatar must be a PNG, JPEG, WebP or GIF image',
       );
     }
-    const bytes = await readRawBody(req, MAX_AVATAR_BYTES);
-    if (!bytes.length) throw new BadRequestException('Empty image');
-    await this.avatars.put(userId, bytes, mime);
+    if (size > AVATAR_MAX_BYTES) {
+      throw new BadRequestException('Image must be 2 MB or smaller');
+    }
+    const key = `avatars/${userId}/${randomUUID()}`;
+    await this.avatars.stagePending(userId, key);
+    const presigned = await this.storage.presignPut(key, mime, {
+      sha256Hex: sha256,
+    });
+    return {
+      key,
+      uploadUrl: presigned.url,
+      requiredHeaders: presigned.requiredHeaders,
+      expiresAt: presigned.expiresAt,
+    };
   }
 
   /**
-   * The account avatar. Uploaded avatars stream as image bytes; an avatar synced
-   * from a connected account is a remote provider URL, returned as JSON
-   * `{ url }` so the client can use it directly in an `<img>` (provider CDNs are
-   * public, so no bearer token is needed). 404 when none is set.
+   * Step 2: confirm the bytes landed. HEAD the object (size-checked), promote it
+   * to the live avatar, drop the previously-stored object, and return a fresh
+   * presigned GET URL for immediate display.
+   */
+  @Post('avatar/finalize')
+  async finalizeAvatar(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<AvatarUrlResponse> {
+    const parsed = FinalizeUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { key } = parsed.data;
+    if (!key.startsWith(`avatars/${userId}/`)) {
+      throw new BadRequestException('Key does not belong to this account');
+    }
+    const head = await this.storage.headObjectAfterUpload(key);
+    if (!head) throw new BadRequestException('Upload not found');
+    if (head.size > AVATAR_MAX_BYTES) {
+      await this.storage.deleteObject(key).catch(() => undefined);
+      throw new BadRequestException('Image must be 2 MB or smaller');
+    }
+    const prevKey = await this.avatars.promote(userId, key);
+    await this.avatars.clearPending(userId).catch(() => undefined);
+    if (prevKey)
+      await this.storage.deleteObject(prevKey).catch(() => undefined);
+    const got = await this.storage.presignGet(key, AVATAR_GET_TTL);
+    return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
+  }
+
+  /**
+   * The account avatar as a directly-usable `<img src>`: a presigned S3 GET URL
+   * (`kind: "s3"`) for an uploaded image, or a provider CDN URL (`kind: "url"`)
+   * for one synced from a connected account. 404 when none is set.
    */
   @Get('avatar')
-  async getAvatar(
-    @CurrentUserId() userId: string,
-    @Res() res: Response,
-  ): Promise<void> {
+  @Header('Cache-Control', 'private, no-cache')
+  async getAvatar(@CurrentUserId() userId: string): Promise<AvatarUrlResponse> {
     const avatar = await this.avatars.get(userId);
     if (!avatar) throw new NotFoundException('No avatar set');
-    res.setHeader('Cache-Control', 'private, no-cache');
-    if (avatar.kind === 'url') {
-      res.json({ url: avatar.url });
-      return;
+    if (avatar.kind === 'url') return { kind: 'url', url: avatar.url };
+    if (avatar.kind === 's3') {
+      const got = await this.storage.presignGet(avatar.key, AVATAR_GET_TTL);
+      return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
     }
-    res.setHeader('Content-Type', avatar.mime);
-    res.send(Buffer.from(avatar.bytes));
+    // Legacy/embedded inline bytes — never expected on the server, but hand back
+    // a data URL so any stale row still renders.
+    const b64 = Buffer.from(avatar.bytes).toString('base64');
+    return { kind: 'url', url: `data:${avatar.mime};base64,${b64}` };
   }
 
   /**
@@ -214,16 +240,20 @@ export class ProfileController {
     }
     // Avatar → the provider URL, replacing any previously-uploaded image.
     if (providerImage) {
-      await this.avatars.putUrl(userId, providerImage);
+      const prevKey = await this.avatars.putUrl(userId, providerImage);
+      if (prevKey)
+        await this.storage.deleteObject(prevKey).catch(() => undefined);
       result.avatar = providerImage;
     }
     return result;
   }
 
-  /** Remove the account avatar. */
+  /** Remove the account avatar (and its S3 object, if any). */
   @Delete('avatar')
   @HttpCode(204)
   async deleteAvatar(@CurrentUserId() userId: string): Promise<void> {
-    await this.avatars.remove(userId);
+    const prevKey = await this.avatars.remove(userId);
+    if (prevKey)
+      await this.storage.deleteObject(prevKey).catch(() => undefined);
   }
 }

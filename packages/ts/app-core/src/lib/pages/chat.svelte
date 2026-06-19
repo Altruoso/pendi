@@ -32,6 +32,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import StoryRings from '$lib/components/stories/story-rings.svelte';
 	import { forgetMissingAvatars } from '$lib/avatar.js';
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
@@ -257,6 +258,11 @@
 				</Popover.Root>
 			{/if}
 		</header>
+
+		<!-- Story rings (hosted only) -->
+		{#if serverBacked()}
+			<StoryRings />
+		{/if}
 
 		<!-- Pinned AI, always first -->
 		<section class="space-y-0.5">

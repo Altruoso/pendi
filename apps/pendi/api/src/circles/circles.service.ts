@@ -59,6 +59,7 @@ import {
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const HORIZON_DAYS = 56;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -107,6 +108,7 @@ export class CirclesService {
     private readonly config: ConfigService,
     @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   // ── Live updates ───────────────────────────────────────────────────────────
@@ -352,6 +354,13 @@ export class CirclesService {
     for (const uid of notifyUsers) {
       this.realtime?.emitToUser(uid, { type: 'invites.changed' });
     }
+    void this.pushInvites(
+      [...notifyUsers],
+      userId,
+      circle || null,
+      circleName,
+      inviterName,
+    );
     // A new pending invite shows on every member's circle view.
     if (circle) {
       await this.notifyCircle(circle, {
@@ -360,6 +369,37 @@ export class CirclesService {
       });
     }
     return results;
+  }
+
+  /** Push an invite to existing users (best-effort). Circle invites use the
+   *  circle category; bare friend invites use the friend-request category. */
+  private async pushInvites(
+    recipientIds: string[],
+    actorId: string,
+    circleId: string | null,
+    circleName: string | undefined,
+    inviterName: string,
+  ): Promise<void> {
+    if (!this.notifications || !recipientIds.length) return;
+    try {
+      await this.notifications.notifyUsers(
+        recipientIds,
+        {
+          title: circleName
+            ? `${inviterName} invited you to ${circleName}`
+            : `${inviterName} invited you to connect`,
+          body: 'Tap to see the invite.',
+          data: {
+            kind: circleId ? 'circleInvite' : 'friendRequest',
+            actorId,
+            ...(circleId ? { circleId } : {}),
+          },
+        },
+        circleId ? 'circleInvites' : 'friendRequests',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async listIncoming(userId: string): Promise<IncomingInvite[]> {

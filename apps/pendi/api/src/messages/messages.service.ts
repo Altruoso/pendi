@@ -27,6 +27,7 @@ import {
   type MessageRow,
 } from '@pendi/data';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 /** Read marker for a conversation never opened — everything counts as unread. */
 const EPOCH = '1970-01-01T00:00:00.000Z';
@@ -52,6 +53,7 @@ export class MessagesService {
     private readonly chatMessages: ChatMessageRepository,
     private readonly blocks: UserBlockRepository,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   // ── Conversation list ──────────────────────────────────────────────────────
@@ -200,6 +202,7 @@ export class MessagesService {
       clientMsgId,
     );
     this.emitCreated([userId, otherUserId], row);
+    void this.pushDirect(row, userId, otherUserId);
     return this.toWireOne(row);
   }
 
@@ -224,6 +227,7 @@ export class MessagesService {
       (m) => m.user,
     );
     this.emitCreated(memberIds, row);
+    void this.pushCircle(row, userId, circleId, memberIds);
     return this.toWireOne(row);
   }
 
@@ -256,6 +260,75 @@ export class MessagesService {
       preview: row.text.slice(0, PREVIEW_LEN),
       createdAt: row.createdAt,
     });
+  }
+
+  // ── Push (offline/other-device delivery; best-effort, never blocks send) ────
+  // Push recipient sets differ from the SSE emit: the actor is always excluded,
+  // and blocks are filtered. Failures are swallowed.
+
+  private async pushDirect(
+    row: MessageRow,
+    senderId: string,
+    recipientId: string,
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const sender = await this.users.publicById(senderId);
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title: sender?.name || 'New message',
+          body: row.text.slice(0, PREVIEW_LEN),
+          data: {
+            kind: 'message',
+            conversationId: row.conversation,
+            actorId: senderId,
+            collapseKey: row.conversation,
+          },
+        },
+        'messages',
+      );
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  private async pushCircle(
+    row: MessageRow,
+    senderId: string,
+    circleId: string,
+    memberIds: string[],
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const blocked = new Set(await this.blocks.blockedEitherWayIds(senderId));
+      const recipients = memberIds.filter(
+        (id) => id !== senderId && !blocked.has(id),
+      );
+      if (!recipients.length) return;
+      const [sender, circle] = await Promise.all([
+        this.users.publicById(senderId),
+        this.circles.byId(circleId),
+      ]);
+      const who = sender?.name || 'Someone';
+      await this.notifications.notifyUsers(
+        recipients,
+        {
+          title: circle ? `${who} · ${circle.name}` : who,
+          body: row.text.slice(0, PREVIEW_LEN),
+          data: {
+            kind: 'message',
+            conversationId: row.conversation,
+            circleId,
+            actorId: senderId,
+            collapseKey: row.conversation,
+          },
+        },
+        'messages',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   // ── Permission ─────────────────────────────────────────────────────────────

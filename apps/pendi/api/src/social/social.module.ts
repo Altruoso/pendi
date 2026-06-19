@@ -2,9 +2,10 @@ import { Module } from '@nestjs/common';
 import { PlansModule } from '../plans/plans.module';
 import { SocialController } from './social.controller';
 import { SocialService } from './social.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [PlansModule],
+  imports: [PlansModule, NotificationsModule],
   controllers: [SocialController],
   providers: [SocialService],
   exports: [SocialService],

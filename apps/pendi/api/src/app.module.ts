@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { DbModule } from './db/db.module';
+import { StorageModule } from './storage/storage.module';
 import { CacheModule } from './cache/cache.module';
 import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
@@ -23,6 +24,8 @@ import { MessagesModule } from './messages/messages.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { HealthModule } from './health/health.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { StoriesModule } from './stories/stories.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -35,6 +38,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     ScheduleModule.forRoot(),
     CacheModule,
     DbModule,
+    StorageModule,
     MailModule,
     AuthModule,
     WeatherModule,
@@ -52,6 +56,8 @@ import { RealtimeModule } from './realtime/realtime.module';
     ModerationModule,
     HealthModule,
     RealtimeModule,
+    StoriesModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

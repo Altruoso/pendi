@@ -4,7 +4,7 @@ export {
   ensureNsDb,
   type SurrealConnectConfig,
 } from "./connect";
-export { AVATAR_BUCKET, defineAvatarBucket, defineCoreSchema } from "./schema";
+export { defineCoreSchema } from "./schema";
 export { BaseRepository } from "./base.repository";
 export {
   createRepositories,
@@ -18,6 +18,7 @@ export {
   AvatarRepository,
   type AvatarData,
   type AvatarResult,
+  type PendingAvatar,
 } from "./repositories/profile.repository";
 export {
   ScheduleRepository,
@@ -85,3 +86,17 @@ export {
   type UserBlockRow,
   type ContentReportRow,
 } from "./repositories/moderation.repository";
+export {
+  StoryRepository,
+  StoryViewRepository,
+  type StoryRow,
+  type StoryAudienceRow,
+  type ReapedStory,
+} from "./repositories/stories.repository";
+export {
+  DeviceTokenRepository,
+  NotificationRepository,
+  type DeviceTokenRow,
+  type RegisterDeviceInput,
+  type NotificationRow,
+} from "./repositories/notifications.repository";

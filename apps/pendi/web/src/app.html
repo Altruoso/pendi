@@ -4,6 +4,10 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<!-- PWA: installability + iOS Safari Web Push (requires add-to-home-screen). -->
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<meta name="theme-color" content="#fbf7f0" />
 		<script>
 			// Apply saved prefs (or OS color-scheme on first visit) before paint to
 			// avoid a flash of the wrong theme. See DESIGN.md.

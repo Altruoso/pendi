@@ -65,6 +65,15 @@ jobs:
           base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/keystore.jks"
           echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
 
+      # FCM push: reconstruct google-services.json from a base64 secret so the
+      # google-services Gradle plugin activates (app/build.gradle.kts applies it
+      # only when the file exists). Skipped when the secret is unset — the build
+      # still succeeds, the app just ships without push.
+      - name: Setup FCM (google-services.json)
+        if: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '' }}
+        working-directory: apps/pendi/native/src-tauri/gen/android/app
+        run: base64 -d <<< "${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}" > google-services.json
+
       - name: Build signed AAB
         working-directory: apps/pendi/native
         env:

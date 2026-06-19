@@ -5,6 +5,7 @@ import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
 import { nativeLockBridge } from './lock-bridge';
 import { nativeNavBridge } from './native-nav';
+import { nativeNotificationsBridge } from './notifications-bridge';
 import { DEFAULT_API_URL } from './api';
 
 let localApi: PendiApi | null = null;
@@ -20,6 +21,7 @@ export async function initNativeRuntime(): Promise<void> {
 	const healthBridge = await nativeHealthBridge(); // undefined off mobile
 	const navBridge = await nativeNavBridge(); // undefined off iOS/macOS
 	const lockBridge = nativeLockBridge(); // undefined off mobile
+	const notificationsBridge = await nativeNotificationsBridge(); // undefined off mobile
 
 	initRuntime({
 		apiUrl: () => conn.apiUrl || DEFAULT_API_URL,
@@ -39,6 +41,7 @@ export async function initNativeRuntime(): Promise<void> {
 		health: healthBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,
+		notifications: notificationsBridge,
 		createApi: () => {
 			if (conn.mode === 'local') {
 				throw new Error('local api must be set before use'); // replaced below
@@ -63,6 +66,7 @@ export async function initNativeRuntime(): Promise<void> {
 			fetchImpl: () => f,
 			health: healthBridge,
 			lock: lockBridge,
+			notifications: notificationsBridge,
 			createApi: () => localApi!
 		});
 	}

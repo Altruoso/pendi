@@ -1,8 +1,5 @@
 import type { Surreal } from "surrealdb";
 
-/** Object-storage bucket for profile avatars (server file backend). */
-export const AVATAR_BUCKET = "avatars";
-
 /**
  * App-domain tables + indexes. Idempotent; safe on every boot. Everything in
  * here runs on both the server and the embedded wasm engine.
@@ -39,6 +36,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS cycle_log SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS user_block SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS content_report SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS story SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS story_view SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS device_token SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS notification SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS notification_prefs SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -76,20 +78,12 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS user_block_blocked ON user_block FIELDS blocked;
     DEFINE INDEX IF NOT EXISTS content_report_status ON content_report FIELDS status, createdAt;
     DEFINE INDEX IF NOT EXISTS content_report_reporter ON content_report FIELDS reporter;
+    DEFINE INDEX IF NOT EXISTS story_user ON story FIELDS user;
+    DEFINE INDEX IF NOT EXISTS story_active ON story FIELDS status, expiresAt;
+    DEFINE INDEX IF NOT EXISTS story_view_story ON story_view FIELDS story;
+    DEFINE INDEX IF NOT EXISTS story_view_viewer ON story_view FIELDS viewer;
+    DEFINE INDEX IF NOT EXISTS device_token_user ON device_token FIELDS user;
+    DEFINE INDEX IF NOT EXISTS device_token_token ON device_token FIELDS token UNIQUE;
+    DEFINE INDEX IF NOT EXISTS notification_user_created ON notification FIELDS user, createdAt;
   `);
-}
-
-/**
- * Define the avatar file bucket. Server-only in practice (needs the
- * experimental `files` capability); THROWS on failure so the caller decides —
- * the API logs a warning and falls back, the embedded path just tries.
- */
-export async function defineAvatarBucket(
-  db: Surreal,
-  opts: { backend: string; bucket?: string },
-): Promise<void> {
-  const bucket = opts.bucket ?? AVATAR_BUCKET;
-  await db.query(
-    `DEFINE BUCKET IF NOT EXISTS ${bucket} BACKEND "${opts.backend}";`,
-  );
 }

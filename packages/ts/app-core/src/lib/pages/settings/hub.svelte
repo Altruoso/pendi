@@ -14,6 +14,7 @@
 		Info,
 		KeyRound,
 		Palette,
+		Bell,
 		ShieldAlert,
 		UtensilsCrossed,
 		ChevronRight
@@ -89,6 +90,12 @@
 			icon: Palette,
 			title: 'Appearance & accessibility',
 			desc: 'Theme, accent, typeface, bionic reading.'
+		},
+		{
+			href: '/settings/notifications',
+			icon: Bell,
+			title: 'Notifications',
+			desc: 'What Pendi notifies you about, and on which devices.'
 		},
 		{
 			// Native mobile only — filtered out below when no health bridge.

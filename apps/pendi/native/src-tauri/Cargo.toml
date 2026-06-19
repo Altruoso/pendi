@@ -29,6 +29,9 @@ tauri-plugin-http = "2"
 # trip (deep-link). Both are all-platform.
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+# Notifications: local (notify-rust) on every platform + push tokens (FCM on
+# Android, APNs on iOS) via the choochmeque plugin — same as the metastate app.
+tauri-plugin-notifications = { version = "0.4", default-features = false, features = ["push-notifications", "notify-rust"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"

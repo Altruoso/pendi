@@ -14,6 +14,8 @@ export type * from './health-bridge.js';
 export { appLock } from './lock.svelte';
 export type * from './lock-bridge.js';
 export type * from './native-nav.js';
+export type * from './notifications-bridge.js';
+export { notifications } from './notifications.svelte';
 export { auth, type SignupInput, type LoginInput } from './auth.svelte';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';

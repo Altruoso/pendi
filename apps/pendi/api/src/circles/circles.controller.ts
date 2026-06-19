@@ -4,16 +4,15 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   NotFoundException,
   Param,
   Patch,
   Post,
   Put,
   Query,
-  Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Response } from 'express';
 import { z } from 'zod';
 import {
   AddAvailabilityGrantRequest,
@@ -25,6 +24,7 @@ import {
   SetAvailabilityWindowsRequest,
   type AvailabilityGrant,
   type AvailabilityWindow,
+  type AvatarUrlResponse,
   type Circle,
   type FreeGap,
   type Hangout,
@@ -34,13 +34,20 @@ import {
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { CirclesService } from './circles.service';
+import { StorageService } from '../storage/storage.service';
 
 const SharingBody = z.object({ share: z.boolean() });
+
+/** Friend/circle-mate avatars get a long-lived presigned GET (see ProfileController). */
+const AVATAR_GET_TTL = 24 * 60 * 60; // 24h
 
 @Controller()
 @UseGuards(AuthGuard)
 export class CirclesController {
-  constructor(private readonly circles: CirclesService) {}
+  constructor(
+    private readonly circles: CirclesService,
+    private readonly storage: StorageService,
+  ) {}
 
   // ── Availability windows (open hours) ────────────────────────────────────
 
@@ -182,22 +189,23 @@ export class CirclesController {
   // ── Friend / circle-mate avatar (static path BEFORE circles/:id) ─────────
 
   @Get('circles/users/:userId/avatar')
+  @Header('Cache-Control', 'private, no-cache')
   async userAvatar(
     @Param('userId') targetId: string,
     @CurrentUserId() userId: string,
-    @Res() res: Response,
-  ): Promise<void> {
+  ): Promise<AvatarUrlResponse> {
+    // avatarFor enforces visibility (friendship or shared circle); null = none
+    // OR not allowed to see it.
     const avatar = await this.circles.avatarFor(userId, targetId);
     if (!avatar) throw new NotFoundException('No avatar set');
-    res.setHeader('Cache-Control', 'private, no-cache');
-    // A synced avatar is a public provider URL (used directly in <img>); an
-    // uploaded one streams as bytes.
-    if (avatar.kind === 'url') {
-      res.json({ url: avatar.url });
-      return;
+    if (avatar.kind === 'url') return { kind: 'url', url: avatar.url };
+    if (avatar.kind === 's3') {
+      const got = await this.storage.presignGet(avatar.key, AVATAR_GET_TTL);
+      return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
     }
-    res.setHeader('Content-Type', avatar.mime);
-    res.send(Buffer.from(avatar.bytes));
+    // Inline bytes are an embedded-only path; never reached for friends.
+    const b64 = Buffer.from(avatar.bytes).toString('base64');
+    return { kind: 'url', url: `data:${avatar.mime};base64,${b64}` };
   }
 
   // ── Circles ──────────────────────────────────────────────────────────────

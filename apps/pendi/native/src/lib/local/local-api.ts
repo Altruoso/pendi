@@ -27,7 +27,7 @@ import { makeLocalChat } from './local-chat';
  * Anthropic client uses to reach the provider without CORS.
  */
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
-	const [{ createLocalDb }, { createWasmEngines }, engine] = await Promise.all([
+	const [{ createLocalDb, bytesToBase64 }, { createWasmEngines }, engine] = await Promise.all([
 		import('@pendi/data'),
 		import('@surrealdb/wasm'),
 		import('@pendi/engine')
@@ -120,6 +120,33 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		markConversationRead: async () => {},
 		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
+		// Stories are a hosted, multi-user feature — empty on standalone so the
+		// rings simply don't render; posting/viewing others' is server-bound.
+		getStoryFeed: async () => [],
+		getMyStory: async () => ({ slides: [] }),
+		getAuthorStory: async () => [],
+		markStorySeen: async () => {},
+		deleteStory: () => serverOnly('Stories'),
+		presignStory: () => serverOnly('Stories'),
+		finalizeStory: () => serverOnly('Stories'),
+		// Push notifications need a server to send from — no-ops on standalone.
+		registerDevice: async () => {},
+		unregisterDevice: async () => {},
+		getNotificationPrefs: async () => ({
+			messages: true,
+			friendRequests: true,
+			circleInvites: true,
+			stories: true
+		}),
+		setNotificationPrefs: async (prefs: {
+			messages: boolean;
+			friendRequests: boolean;
+			circleInvites: boolean;
+			stories: boolean;
+		}) => prefs,
+		getVapidKey: async () => null,
+		getNotificationInbox: async () => [],
+		markNotificationRead: async () => {},
 		createExamPlan: () => serverOnly('Exam plans'),
 		updateExamPlan: () => serverOnly('Exam plans'),
 		confirmExamPlan: () => serverOnly('Exam plans'),
@@ -140,6 +167,24 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		saveProfile: async (profile: OnboardingProfile) => {
 			await repos.profiles.save(LOCAL_USER, profile);
 			return profile;
+		},
+
+		// ── Avatar (on-device: inline base64, no S3) ───────────────────────────
+		uploadAvatar: async (file: Blob) => {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			await repos.avatars.putInline(LOCAL_USER, bytes, file.type || 'image/png');
+		},
+		getAvatarUrl: async (userId?: string) => {
+			// Standalone is single-user — no friends/circle-mates to resolve.
+			if (userId) return null;
+			const a = await repos.avatars.get(LOCAL_USER);
+			if (!a) return null;
+			if (a.kind === 'url') return a.url;
+			if (a.kind === 'bytes') return `data:${a.mime};base64,${bytesToBase64(a.bytes)}`;
+			return null;
+		},
+		deleteAvatar: async () => {
+			await repos.avatars.remove(LOCAL_USER);
 		},
 
 		// ── Day planning (the on-device core) ───────────────────────────────

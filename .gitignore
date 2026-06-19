@@ -21,7 +21,12 @@ target/
 # SeaweedFS / object storage data
 s3/data/
 db/valkey
+# MinIO object storage data (dev S3 for avatars + story media)
+db/minio
 .pnpm-store
+
+# FCM client config (Firebase) — provide per-environment, never commit secrets-adjacent config
+apps/pendi/native/src-tauri/gen/android/app/google-services.json
 
 # Build artifacts — never track; a stale one breaks every nest boot (see tsconfig.build.json)
 *.tsbuildinfo

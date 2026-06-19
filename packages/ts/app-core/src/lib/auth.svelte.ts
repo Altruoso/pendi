@@ -2,6 +2,7 @@ import type { AuthProviders, User } from '@pendi/types';
 import { getAuthClient, getToken, clearToken } from './auth-client.js';
 import { setToken } from './token.js';
 import { runtime } from './runtime.js';
+import { notifications } from './notifications.svelte.js';
 
 export interface SignupInput {
 	name: string;
@@ -62,6 +63,9 @@ class AuthStore {
 	private adopt(user: { id: string; email: string; name: string }): void {
 		this.user = { id: user.id, email: user.email, name: user.name };
 		this.loaded = true;
+		// Register this device for push (native FCM/APNs). No-op on web/on-device;
+		// fire-and-forget so a permission prompt never blocks the auth flow.
+		void notifications.registerIfEnabled();
 	}
 
 	/** Restore the session from a stored bearer token, if any. */
@@ -75,6 +79,7 @@ class AuthStore {
 					email: data.user.email,
 					name: data.user.name
 				};
+				void notifications.registerIfEnabled();
 			} else {
 				clearToken();
 				this.user = null;
@@ -123,6 +128,8 @@ class AuthStore {
 	}
 
 	async logout(): Promise<void> {
+		// Drop this device's push token first — needs the bearer still set.
+		await notifications.unregister().catch(() => {});
 		try {
 			await getAuthClient().signOut();
 		} finally {

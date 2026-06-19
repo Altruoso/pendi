@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { DbService } from './db.service';
 import {
   AvatarRepository,
@@ -12,12 +13,15 @@ import {
   FriendshipRepository,
   MeetupRepository,
 } from '../social/social.repository';
+import { StorageService } from '../storage/storage.service';
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /** Erases ALL app data for a user — called by Better Auth on account deletion. */
 @Injectable()
 export class PurgeService {
+  private readonly logger = new Logger(PurgeService.name);
+
   constructor(
     private readonly dbService: DbService,
     private readonly profiles: ProfileRepository,
@@ -26,10 +30,18 @@ export class PurgeService {
     private readonly overrides: OverrideRepository,
     private readonly friendships: FriendshipRepository,
     private readonly meetups: MeetupRepository,
+    private readonly storage: StorageService,
   ) {}
 
   async deleteAllUserData(userId: string): Promise<void> {
     await this.avatars.remove(userId).catch(() => undefined);
+    // Drop every media object this user owns (avatars + stories + staged uploads).
+    await this.storage
+      .deleteByPrefix(`avatars/${userId}/`)
+      .catch(() => undefined);
+    await this.storage
+      .deleteByPrefix(`stories/${userId}/`)
+      .catch(() => undefined);
     await this.profiles.remove(userId);
     await this.schedules.clearByUser(userId);
     await this.dbService.getDb().query(
@@ -43,6 +55,12 @@ export class PurgeService {
        DELETE cycle_log WHERE ${USER_WHERE};
        DELETE user_block WHERE blocker = $uid OR blocked = $uid;
        DELETE content_report WHERE reporter = $uid;
+       DELETE story_view WHERE viewer = $uid
+         OR story IN (SELECT VALUE meta::id(id) FROM story WHERE user = $uid);
+       DELETE story WHERE user = $uid;
+       DELETE device_token WHERE user = $uid;
+       DELETE notification WHERE user = $uid;
+       DELETE type::record('notification_prefs', $uid);
        DELETE chat_message WHERE ${USER_WHERE};
        DELETE type::record('health_snapshot', $uid);
        DELETE day_copy WHERE string::starts_with(meta::id(id), $uid + '_');
@@ -72,5 +90,25 @@ export class PurgeService {
     await this.friendships.purgeFor(userId);
     await this.meetups.purgeFor(userId);
     void this.overrides; // composite-id table purged above by user filter
+  }
+
+  /**
+   * Reclaim avatar uploads that were presigned but never finalized (client
+   * crashed / abandoned the picker). Reads-then-hides expired by the lazy
+   * filter elsewhere; here we just drop the orphaned S3 object + pending markers.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async sweepOrphanedUploads(): Promise<void> {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const pending = await this.avatars
+      .pendingUploadsOlderThan(cutoff)
+      .catch(() => []);
+    for (const p of pending) {
+      await this.storage.deleteObject(p.key).catch(() => undefined);
+      await this.avatars.clearPending(p.userId).catch(() => undefined);
+    }
+    if (pending.length) {
+      this.logger.log(`Swept ${pending.length} orphaned avatar upload(s).`);
+    }
   }
 }

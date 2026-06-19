@@ -79,6 +79,29 @@ export class UserBlockRepository extends BaseRepository {
     return (await this.listBlocked(blocker)).map((r) => r.blocked);
   }
 
+  /** Every userid blocked in EITHER direction relative to `userId` — for
+   *  filtering people out of feeds where the block can run either way. */
+  async blockedEitherWayIds(userId: string): Promise<string[]> {
+    const [rows] = await this.db.query<
+      [{ blocker?: unknown; blocked?: unknown }[]]
+    >(
+      `SELECT blocker, blocked FROM user_block WHERE blocker = $u OR blocked = $u;`,
+      {
+        u: userId,
+      },
+    );
+    const out = new Set<string>();
+    for (const r of rows ?? []) {
+      if (typeof r?.blocker === "string" && r.blocker !== userId) {
+        out.add(r.blocker);
+      }
+      if (typeof r?.blocked === "string" && r.blocked !== userId) {
+        out.add(r.blocked);
+      }
+    }
+    return [...out];
+  }
+
   async purgeFor(userId: string): Promise<void> {
     await this.db.query(
       `DELETE user_block WHERE blocker = $uid OR blocked = $uid;`,
