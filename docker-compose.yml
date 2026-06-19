@@ -93,9 +93,17 @@ services:
       SURREALDB_URL: ws://surrealdb:8000/rpc
       VALKEY_URL: redis://valkey:6379
       # Object storage (avatars + story media). The API reaches MinIO over the
-      # compose network; S3_PUBLIC_URL (from .env) is the browser-reachable host
-      # used to SIGN presigned URLs, so it must stay localhost:9000.
+      # compose network (S3_ENDPOINT), but presigned URLs are SIGNED against the
+      # browser-reachable host (S3_PUBLIC_URL) — otherwise the browser gets a
+      # `minio:9000` URL it can't resolve. Pinned here with defaults so dev works
+      # without these vars in .env.
+      S3_PROVIDER: ${S3_PROVIDER:-minio}
       S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://localhost:9000}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-pendi-access-key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-pendi-secret-key}
+      S3_BUCKET: ${S3_BUCKET:-pendi}
+      S3_REGION: ${S3_REGION:-us-east-1}
       # Reach Mailpit over the compose network (the .env default `localhost`
       # is for host-run dev). Powers verification, reminder & invite emails.
       SMTP_HOST: mailpit
