@@ -145,7 +145,8 @@ export class AvatarRepository extends BaseRepository {
     });
   }
 
-  /** Which of these users have an avatar set — batches `hasAvatar` for circles. */
+  /** Which of these users have an avatar set — batches `hasAvatar` for circles.
+   *  Counts both uploaded/synced avatars and an OAuth provider `user.image`. */
   async hasAvatarFor(userIds: string[]): Promise<Set<string>> {
     if (!userIds.length) return new Set();
     const [rows] = await this.db.query<
@@ -157,6 +158,17 @@ export class AvatarRepository extends BaseRepository {
     const out = new Set<string>();
     for (const r of rows ?? []) {
       if (r?.id && (r.mime || r.url)) out.add(String(r.id));
+    }
+    // OAuth users may have only a provider picture on the Better Auth `user`
+    // row — count that too so their photo shows in member/DM lists.
+    const [users] = await this.db.query<[{ id?: unknown; image?: unknown }[]]>(
+      `SELECT meta::id(id) AS id, image FROM user WHERE meta::id(id) IN $ids;`,
+      { ids: userIds },
+    );
+    for (const r of users ?? []) {
+      if (r?.id && typeof r.image === "string" && r.image.length > 0) {
+        out.add(String(r.id));
+      }
     }
     return out;
   }

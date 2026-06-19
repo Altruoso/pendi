@@ -86,6 +86,22 @@ export async function fetchAvatarUrl(userId?: string): Promise<string | null> {
 	return pending;
 }
 
+/**
+ * Forget cached *misses* (users we resolved to "no avatar", e.g. a 403 while
+ * they were still a pending request). Call when the social graph changes so a
+ * newly-accepted friend's photo is re-fetched instead of staying blank. Only
+ * drops null entries — never revokes a live object URL that's still on screen.
+ */
+export function forgetMissingAvatars(): void {
+	for (const [id, pending] of friendAvatarCache) {
+		void pending
+			.then((url) => {
+				if (!url) friendAvatarCache.delete(id);
+			})
+			.catch(() => friendAvatarCache.delete(id));
+	}
+}
+
 /** Drop cached friend avatar object URLs (call on logout / hard refresh). */
 export function clearFriendAvatarCache(): void {
 	for (const pending of friendAvatarCache.values()) {

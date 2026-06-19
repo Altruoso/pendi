@@ -656,7 +656,13 @@ export class CirclesService {
     if (!(await this.canSeeUser(viewerId, targetId))) {
       throw new ForbiddenException('Not allowed');
     }
-    return this.avatars.get(targetId);
+    const stored = await this.avatars.get(targetId);
+    if (stored) return stored;
+    // OAuth users whose provider picture lives only on the Better Auth
+    // `user.image` (never explicitly synced into the avatar table) — serve it
+    // directly so friends/circle-mates still see their photo.
+    const image = await this.users.imageById(targetId);
+    return image ? { kind: 'url', url: image } : null;
   }
 
   private async canSeeUser(

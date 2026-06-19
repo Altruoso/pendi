@@ -45,4 +45,14 @@ export class UserRepository extends BaseRepository {
   async emailById(userId: string): Promise<string | null> {
     return (await this.publicById(userId))?.email ?? null;
   }
+
+  /** The Better Auth `user.image` (an OAuth provider's picture URL), or null. */
+  async imageById(userId: string): Promise<string | null> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT image FROM type::record('user', $uid);`,
+      { uid: userId },
+    );
+    const img = rows?.[0]?.image;
+    return typeof img === "string" && img.length > 0 ? img : null;
+  }
 }
