@@ -194,9 +194,16 @@
 			const { results } = await api.inviteFriends(friendEmails);
 			const n = (s: string) => results.filter((r) => r.status === s).length;
 			const parts: string[] = [];
-			if (n('invited')) parts.push(`${n('invited')} invited`);
+			// People already on Pendi get an in-app friend request; the rest get an email.
+			if (n('requested'))
+				parts.push(
+					`${n('requested')} friend ${n('requested') === 1 ? 'request' : 'requests'} sent`
+				);
+			if (n('invited')) parts.push(`${n('invited')} invited by email`);
+			if (n('already-friend')) parts.push(`${n('already-friend')} already friends`);
+			if (n('already-pending')) parts.push(`${n('already-pending')} already pending`);
 			if (n('throttled')) parts.push(`${n('throttled')} emailed recently — try later`);
-			toast.success(parts.join(' · ') || 'Invites sent');
+			toast.success(parts.join(' · ') || 'Done');
 			friendEmails = [];
 			showInvite = false;
 			await loadRequests();
@@ -406,9 +413,10 @@
 <Dialog.Root open={showInvite} onOpenChange={(v) => (showInvite = v)}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
-			<Dialog.Title>Invite friends</Dialog.Title>
+			<Dialog.Title>Add friends</Dialog.Title>
 			<Dialog.Description>
-				We'll email anyone — even if they're not on Pendi yet.
+				We'll send a friend request to anyone already on Pendi — and email an invite to anyone who
+				isn't yet.
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="space-y-3">

@@ -106,7 +106,7 @@ export class CirclesService {
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
     private readonly config: ConfigService,
-    @Inject(MAIL_SENDER) private readonly mail?: MailSender,
+    @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
@@ -309,14 +309,43 @@ export class CirclesService {
         results.push({ email, status: 'already-member' });
         continue;
       }
-      // Friend-only invite (no circle) to someone already an accepted friend —
-      // don't create a redundant pending invite.
+      // Friend-only invite (no circle) to a REGISTERED user → a real in-app
+      // friend request, never an email. (Emails are only for people who aren't
+      // on Pendi yet — handled by the invite-row path below.)
       if (!circle && target) {
         const f = await this.friendships.between(userId, target.id);
         if (f?.status === 'accepted') {
           results.push({ email, status: 'already-friend' });
           continue;
         }
+        if (f?.status === 'pending') {
+          // They already asked us first → mutual intent, so accept it.
+          if (f.requester === target.id) {
+            await this.friendships.save({ ...f, status: 'accepted' });
+            this.realtime?.emitToUsers([userId, target.id], {
+              type: 'friends.changed',
+            });
+            void this.pushFriendRequest(target.id, userId, 'friendAccepted');
+            results.push({ email, status: 'requested' });
+          } else {
+            results.push({ email, status: 'already-pending' });
+          }
+          continue;
+        }
+        await this.friendships.save({
+          requester: userId,
+          addressee: target.id,
+          status: 'pending',
+          shareByRequester: true, // sender opts in by asking
+          shareByAddressee: true, // recipient default-on; can pause anytime
+          createdAt: nowIso(),
+        });
+        this.realtime?.emitToUsers([userId, target.id], {
+          type: 'friends.changed',
+        });
+        void this.pushFriendRequest(target.id, userId, 'friendRequest');
+        results.push({ email, status: 'requested' });
+        continue;
       }
 
       let row = await this.invites.findOpen(userId, email, circle);
@@ -853,6 +882,36 @@ export class CirclesService {
             `Hangout ${hangout.id}: failed to clear block for ${memberId} on ${date}: ${String(e)}`,
           ),
         );
+    }
+  }
+
+  /** Notify a registered user of a fresh friend request / acceptance (best-effort). */
+  private async pushFriendRequest(
+    recipientId: string,
+    actorId: string,
+    kind: 'friendRequest' | 'friendAccepted',
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const actor = await this.users.publicById(actorId);
+      const who = actor?.name || 'Someone';
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title:
+            kind === 'friendAccepted'
+              ? `${who} accepted your request`
+              : `${who} wants to connect`,
+          body:
+            kind === 'friendAccepted'
+              ? "You're connected on Pendi 🧡"
+              : 'Tap to see their request.',
+          data: { kind, actorId },
+        },
+        'friendRequests',
+      );
+    } catch {
+      /* best-effort */
     }
   }
 
