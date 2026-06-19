@@ -4,6 +4,8 @@
 	import { goto } from '$app/navigation';
 	import { Badge } from '@pendi/ui/badge';
 	import { Button } from '@pendi/ui/button';
+	import { Textarea } from '@pendi/ui/textarea';
+	import * as Dialog from '@pendi/ui/dialog';
 	import { ArrowLeft, MailCheck, LogOut, Trash2, Ban, ShieldCheck } from '@lucide/svelte';
 	import { adminApi } from '$lib/admin-client';
 	import { fmtDate, relTime } from '$lib/format';
@@ -25,6 +27,7 @@
 	let purgeOpen = $state(false);
 	let suspendOpen = $state(false);
 	let reinstateOpen = $state(false);
+	let suspendReason = $state('');
 
 	const scoped = $derived(meta.filter((m) => m.userScoped && m.table !== 'user'));
 	const activeMeta = $derived(scoped.find((m) => m.table === activeTable));
@@ -95,10 +98,15 @@
 		}
 	}
 
+	function openSuspend() {
+		suspendReason = '';
+		suspendOpen = true;
+	}
+
 	async function suspendUser() {
 		busy = true;
 		try {
-			await adminApi.banUser(id);
+			await adminApi.banUser(id, suspendReason.trim() || undefined);
 			suspendOpen = false;
 			toast.success('Account suspended');
 			await reload();
@@ -181,12 +189,7 @@
 							<ShieldCheck /> Reinstate
 						</Button>
 					{:else}
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={busy}
-							onclick={() => (suspendOpen = true)}
-						>
+						<Button variant="outline" size="sm" disabled={busy} onclick={openSuspend}>
 							<Ban /> Suspend
 						</Button>
 					{/if}
@@ -277,15 +280,27 @@
 	onConfirm={purgeUser}
 />
 
-<ConfirmDialog
-	bind:open={suspendOpen}
-	title="Suspend this account?"
-	description="Signs them out everywhere and blocks sign-in until reinstated. Their data is kept."
-	confirmLabel="Suspend"
-	destructive
-	loading={busy}
-	onConfirm={suspendUser}
-/>
+<Dialog.Root bind:open={suspendOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Suspend this account?</Dialog.Title>
+			<Dialog.Description>
+				Signs them out everywhere and blocks sign-in until reinstated. Their data is kept.
+			</Dialog.Description>
+		</Dialog.Header>
+		<Textarea
+			bind:value={suspendReason}
+			placeholder="Reason (optional, for the audit log)"
+			rows={2}
+		/>
+		<Dialog.Footer>
+			<Button variant="ghost" disabled={busy} onclick={() => (suspendOpen = false)}>Cancel</Button>
+			<Button variant="destructive" disabled={busy} onclick={suspendUser}>
+				{busy ? 'Working…' : 'Suspend'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
 
 <ConfirmDialog
 	bind:open={reinstateOpen}
