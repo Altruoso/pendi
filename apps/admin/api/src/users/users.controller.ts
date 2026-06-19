@@ -47,6 +47,20 @@ export class UsersController {
     return this.users.revokeSessions(id, admin);
   }
 
+  @Post(':id/ban')
+  ban(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @CurrentAdmin() admin: AdminContext,
+  ) {
+    return this.users.setBanned(id, true, body?.reason, admin);
+  }
+
+  @Post(':id/unban')
+  unban(@Param('id') id: string, @CurrentAdmin() admin: AdminContext) {
+    return this.users.setBanned(id, false, undefined, admin);
+  }
+
   @Delete(':id')
   purge(@Param('id') id: string, @CurrentAdmin() admin: AdminContext) {
     return this.users.purge(id, admin);

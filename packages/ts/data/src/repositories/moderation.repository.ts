@@ -117,6 +117,58 @@ export class ContentReportRepository extends BaseRepository {
     return (rows?.length ?? 0) > 0;
   }
 
+  async byId(id: string): Promise<ContentReportRow | null> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT *, meta::id(id) AS id FROM type::record('content_report', $id);`,
+      { id },
+    );
+    return (this.plain(rows?.[0]) as ContentReportRow | null) ?? null;
+  }
+
+  /** Paginated report queue, optionally filtered to one status (admin). */
+  async listByStatus(
+    status: string | undefined,
+    page: number,
+    pageSize: number,
+  ): Promise<{ rows: ContentReportRow[]; total: number }> {
+    const where = status ? `WHERE status = $status` : ``;
+    const [list] = await this.db.query<[unknown[]]>(
+      `SELECT *, meta::id(id) AS id FROM content_report ${where}
+         ORDER BY createdAt DESC LIMIT $limit START $start;`,
+      { status, limit: pageSize, start: Math.max(0, (page - 1) * pageSize) },
+    );
+    const [cnt] = await this.db.query<[{ total?: number }[]]>(
+      `SELECT count() AS total FROM content_report ${where} GROUP ALL;`,
+      { status },
+    );
+    const rows = (list ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as ContentReportRow] : [];
+    });
+    return { rows, total: cnt?.[0]?.total ?? 0 };
+  }
+
+  /** Move a report through its lifecycle (admin). */
+  async setStatus(
+    id: string,
+    status: ContentReportRow["status"],
+    resolvedBy: string,
+    note?: string,
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('content_report', $id) MERGE $data;`,
+      {
+        id,
+        data: {
+          status,
+          resolvedBy,
+          resolvedAt: new Date().toISOString(),
+          ...(note ? { resolutionNote: note } : {}),
+        },
+      },
+    );
+  }
+
   async purgeForReporter(userId: string): Promise<void> {
     await this.db.query(`DELETE content_report WHERE reporter = $uid;`, {
       uid: userId,

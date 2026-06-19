@@ -109,6 +109,8 @@ export interface UserDetail {
 		lastSeenAt?: string | null;
 		sessions?: number;
 		hasAvatar?: boolean;
+		banned?: boolean;
+		bannedReason?: string | null;
 	};
 	profile: Row | null;
 	counts: Record<string, number>;

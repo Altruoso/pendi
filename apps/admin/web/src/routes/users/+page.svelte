@@ -7,6 +7,7 @@
 		{ key: 'email', label: 'Email' },
 		{ key: 'name', label: 'Name' },
 		{ key: 'emailVerified', label: 'Verified', type: 'boolean' },
+		{ key: 'banned', label: 'Suspended', type: 'boolean' },
 		{ key: 'flags', label: 'Flags', type: 'badges' },
 		{ key: 'lastSeenAt', label: 'Last seen', type: 'datetime' },
 		{ key: 'createdAt', label: 'Joined', type: 'datetime' }

@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { bearer, deviceAuthorization } from 'better-auth/plugins';
 import { surrealAdapter } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
@@ -155,6 +156,27 @@ export function createAuth(deps: AuthDeps) {
         enabled: true,
         beforeDelete: async (user) => {
           await deps.onDeleteUser?.(user.id);
+        },
+      },
+    },
+    databaseHooks: {
+      // A suspended account can't mint a new session — blocks sign-in (email,
+      // OAuth, device-link) while it's banned. Active sessions are revoked at
+      // ban time, and the AuthGuard 403s any leftover token.
+      session: {
+        create: {
+          before: async (session) => {
+            const [rows] = await deps.db.query<[{ banned?: boolean }[]]>(
+              `SELECT banned FROM type::record('user', $uid);`,
+              { uid: session.userId },
+            );
+            if (rows?.[0]?.banned === true) {
+              throw new APIError('FORBIDDEN', {
+                code: 'ACCOUNT_SUSPENDED',
+                message: 'Your account has been suspended.',
+              });
+            }
+          },
         },
       },
     },

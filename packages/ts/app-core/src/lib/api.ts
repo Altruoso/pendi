@@ -27,7 +27,10 @@ export function createRemoteApi(): PendiApi {
 		baseUrl: () => runtime.apiUrl(),
 		mode: runtime.mode(),
 		token: () => runtime.token.get(),
-		fetch: (...args: Parameters<typeof fetch>) => runtime.fetchImpl()(...args)
+		fetch: (...args: Parameters<typeof fetch>) => runtime.fetchImpl()(...args),
+		// A suspended account is signed out app-wide; the login screen then shows
+		// the "account suspended" message Better Auth returns on re-sign-in.
+		onSuspended: () => runtime.authInvalid()
 	});
 }
 

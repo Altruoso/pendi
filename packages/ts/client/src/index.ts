@@ -98,6 +98,9 @@ export interface PendiClientOptions {
   token?: TokenSource;
   /** Override the fetch implementation (e.g. Tauri's, or a test double). */
   fetch?: typeof fetch;
+  /** Called when the API reports the account is suspended (403
+   *  ACCOUNT_SUSPENDED) — the host app should sign the user out. */
+  onSuspended?: () => void;
 }
 
 /** Minimal, typed client for the Pendi API. Responses are validated with Zod. */
@@ -106,12 +109,15 @@ export class PendiClient {
   private readonly mode: ConnectivityMode;
   private readonly token?: TokenSource;
   private readonly fetchImpl: typeof fetch;
+  private readonly onSuspended?: () => void;
+  private suspendedFired = false;
 
   constructor(options: PendiClientOptions) {
     this.baseUrl = options.baseUrl;
     this.mode = options.mode ?? "hosted";
     this.token = options.token;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.onSuspended = options.onSuspended;
   }
 
   private currentToken(): string | undefined {
@@ -129,10 +135,24 @@ export class PendiClient {
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", "application/json");
-    return this.fetchImpl(`${this.resolveBaseUrl()}${path}`, {
+    const res = await this.fetchImpl(`${this.resolveBaseUrl()}${path}`, {
       ...init,
       headers,
     });
+    // A suspended account 403s every domain endpoint with this code — sign the
+    // user out (once) so they see the suspended state instead of error spam.
+    if (res.status === 403 && this.onSuspended && !this.suspendedFired) {
+      try {
+        const body = (await res.clone().json()) as { code?: string };
+        if (body?.code === "ACCOUNT_SUSPENDED") {
+          this.suspendedFired = true;
+          this.onSuspended();
+        }
+      } catch {
+        /* non-JSON 403 — ignore */
+      }
+    }
+    return res;
   }
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
