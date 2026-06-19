@@ -119,6 +119,15 @@ export interface NativeNavBridge {
 	 * `image` (base64 / data URL) takes precedence over `sfSymbol`.
 	 */
 	setProfileButton(opts: { image?: string; sfSymbol?: string; tint?: string }): Promise<void>;
+	/**
+	 * Patch the profile button's photo/symbol in place — for when the avatar
+	 * changes (e.g. a new upload on the settings page). On iOS the avatar is the
+	 * nav container's child button, so {@link setProfileButton} is a no-op and
+	 * `configure()` can't repaint it; this updates the existing button without
+	 * rebuilding the bar. Optional/absent where setProfileButton already updates
+	 * (macOS) or there's no native button (Android → HTML pill).
+	 */
+	updateProfileButton?(opts: { image?: string; sfSymbol?: string; tint?: string }): Promise<void>;
 	/** Subscribe to taps on the profile button; resolves an unsubscribe fn. */
 	onProfileTap(handler: () => void): Promise<() => void>;
 	/** Remove the profile button. */

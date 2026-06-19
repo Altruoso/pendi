@@ -30,6 +30,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
 	import { fetchAvatarUrl, fetchAvatarDataUrl } from '$lib/avatar.js';
+	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { prefs } from '$lib/prefs.svelte.js';
@@ -405,6 +406,15 @@
 			sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
 			tint: accentHex()
 		});
+		// iOS: the avatar is the container's child button, so setProfileButton is a
+		// no-op there and configure() can't repaint the existing child — patch the
+		// button in place. (macOS has no updateProfileButton; setProfileButton above
+		// already re-creates its overlay button.)
+		void nativeNav?.updateProfileButton?.({
+			image: avatarData ?? undefined,
+			sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
+			tint: accentHex()
+		});
 		void applyInsets();
 	});
 	$effect(() => {
@@ -416,6 +426,24 @@
 				/* keep the prior icon */
 			}
 		})();
+	});
+	// When the avatar changes elsewhere (the settings page bumps `avatarSignal`),
+	// pull the fresh photo into the bar right away: the web <img> via loadAvatar(),
+	// and the native button via a fresh data URL (which feeds the re-config effect
+	// above). Skips the initial tick — onMount already did the first load.
+	$effect(() => {
+		const v = avatarSignal.version;
+		if (!v) return;
+		void loadAvatar();
+		if (hasNativeNav) {
+			void (async () => {
+				try {
+					avatarData = await fetchAvatarDataUrl();
+				} catch {
+					/* keep the prior icon */
+				}
+			})();
+		}
 	});
 
 	// ── Health insights (native mobile only — health.visible gates it) ──────

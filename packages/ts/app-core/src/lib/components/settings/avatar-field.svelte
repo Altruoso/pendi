@@ -6,6 +6,7 @@
 	import { Upload, LoaderCircle, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { uploadAvatar, fetchAvatarUrl, deleteAvatar } from '$lib/avatar.js';
+	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
 
 	let { name = '' }: { name?: string } = $props();
 
@@ -45,6 +46,7 @@
 			await uploadAvatar(file);
 			revoke();
 			url = URL.createObjectURL(file);
+			avatarSignal.bump(); // refresh the bottom-nav avatar (web + native)
 			toast.success('Photo updated');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Upload failed');
@@ -60,6 +62,7 @@
 			await deleteAvatar();
 			revoke();
 			url = null;
+			avatarSignal.bump(); // refresh the bottom-nav avatar (web + native)
 			toast.success('Photo removed');
 		} catch {
 			toast.error('Could not remove photo');
