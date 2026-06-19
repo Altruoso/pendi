@@ -71,7 +71,6 @@
 	<div class="space-y-4">
 		<div class="overflow-hidden rounded-xl border bg-muted">
 			{#if isVideo}
-				<!-- svelte-ignore a11y_media_has_caption -->
 				<video src={previewUrl} class="max-h-72 w-full object-contain" controls muted></video>
 			{:else}
 				<img src={previewUrl} alt="Story preview" class="max-h-72 w-full object-contain" />

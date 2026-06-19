@@ -102,7 +102,7 @@
 >
 	<!-- Per-slide progress bars -->
 	<div class="flex gap-1 px-3 pt-3">
-		{#each slides as _s, i (i)}
+		{#each slides as slide, i (slide.id)}
 			<div class="h-0.5 flex-1 overflow-hidden rounded-full bg-white/30">
 				<div
 					class="h-full bg-white transition-[width] duration-100 ease-linear"
@@ -150,7 +150,6 @@
 	<!-- Media -->
 	<div class="relative flex-1 overflow-hidden">
 		{#if current?.kind === 'video'}
-			<!-- svelte-ignore a11y_media_has_caption -->
 			<video
 				bind:this={videoEl}
 				src={current.mediaUrl}

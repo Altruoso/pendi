@@ -26,15 +26,15 @@
 	function setAllFriends(v: boolean) {
 		value = { ...value, allFriends: v };
 	}
-	function toggleCircle(id: string, v: boolean) {
-		const set = new Set(value.circleIds);
-		v ? set.add(id) : set.delete(id);
-		value = { ...value, circleIds: [...set] };
+	function withToggled(list: string[], id: string, on: boolean): string[] {
+		if (on) return list.includes(id) ? list : [...list, id];
+		return list.filter((x) => x !== id);
 	}
-	function toggleUser(id: string, v: boolean) {
-		const set = new Set(value.userIds);
-		v ? set.add(id) : set.delete(id);
-		value = { ...value, userIds: [...set] };
+	function toggleCircle(id: string, on: boolean) {
+		value = { ...value, circleIds: withToggled(value.circleIds, id, on) };
+	}
+	function toggleUser(id: string, on: boolean) {
+		value = { ...value, userIds: withToggled(value.userIds, id, on) };
 	}
 </script>
 
