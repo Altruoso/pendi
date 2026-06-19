@@ -58,6 +58,7 @@ import {
   DeviceTokenRepository,
   NotificationRepository,
 } from "./repositories/notifications.repository";
+import { ConfigRepository } from "./repositories/config.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -98,6 +99,7 @@ export interface PendiRepositories {
   storyViews: StoryViewRepository;
   deviceTokens: DeviceTokenRepository;
   notifications: NotificationRepository;
+  config: ConfigRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -140,5 +142,6 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     storyViews: new StoryViewRepository(handle),
     deviceTokens: new DeviceTokenRepository(handle),
     notifications: new NotificationRepository(handle),
+    config: new ConfigRepository(handle),
   };
 }

@@ -8,6 +8,7 @@ import { AdminAuthModule } from './auth/admin-auth.module';
 import { AdminGuard } from './auth/admin.guard';
 import { AuditModule } from './audit/audit.module';
 import { ResourcesModule } from './resources/resources.module';
+import { SettingsModule } from './settings/settings.module';
 import { UsersModule } from './users/users.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { OverviewModule } from './overview/overview.module';
@@ -24,6 +25,7 @@ import { OverviewModule } from './overview/overview.module';
     AdminAuthModule,
     AuditModule,
     ResourcesModule,
+    SettingsModule,
     UsersModule,
     ModerationModule,
     OverviewModule,

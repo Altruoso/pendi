@@ -4,6 +4,21 @@
 	// follow their API terms (logo subordinate to our own branding, with the
 	// required non-endorsement statement) — an obligation, not decoration.
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
+	import { MessageCircle } from '@lucide/svelte';
+	import { api } from '$lib/api.js';
+
+	// A community/support link (e.g. Discord) set in the admin console — shown
+	// only when one is configured and enabled.
+	let discordUrl = $state<string | undefined>(undefined);
+	onMount(async () => {
+		try {
+			discordUrl = (await api.getSupportConfig()).discordUrl;
+		} catch {
+			/* the support link is optional — stay quiet if it can't load */
+		}
+	});
+
 	const science: { group: string; items: { cite: string; grounds: string; url: string }[] }[] = [
 		{
 			group: "The day's shape",
@@ -143,6 +158,29 @@
 </p>
 
 <div class="space-y-8">
+	<!-- ── Community & support ───────────────────────────────────────────── -->
+	{#if discordUrl}
+		<section class="space-y-3">
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				Community &amp; support
+			</p>
+			<a
+				href={discordUrl}
+				target="_blank"
+				rel="external noreferrer"
+				class="flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors hover:bg-muted"
+			>
+				<MessageCircle class="size-5 shrink-0 text-primary" />
+				<span class="min-w-0">
+					<span class="block text-sm font-medium">Join us on Discord</span>
+					<span class="block text-xs text-muted-foreground">
+						Questions, feedback, and a friendly community — come say hi.
+					</span>
+				</span>
+			</a>
+		</section>
+	{/if}
+
 	<!-- ── How it plans ──────────────────────────────────────────────────── -->
 	<section class="space-y-3">
 		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</p>

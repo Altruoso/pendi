@@ -26,6 +26,7 @@ import { HealthModule } from './health/health.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { StoriesModule } from './stories/stories.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { AppConfigModule } from './config/config.module';
 
 @Module({
   imports: [
@@ -58,6 +59,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     RealtimeModule,
     StoriesModule,
     NotificationsModule,
+    AppConfigModule,
   ],
   controllers: [AppController],
   providers: [AppService],

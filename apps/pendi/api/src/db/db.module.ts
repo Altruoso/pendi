@@ -37,6 +37,7 @@ import {
   StoryViewRepository,
   DeviceTokenRepository,
   NotificationRepository,
+  ConfigRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -79,6 +80,7 @@ const simpleRepos = [
   StoryViewRepository,
   DeviceTokenRepository,
   NotificationRepository,
+  ConfigRepository,
 ] as const;
 
 /**
