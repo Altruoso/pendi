@@ -1,0 +1,116 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '@pendi/ui/button';
+	import { Input } from '@pendi/ui/input';
+	import { Label } from '@pendi/ui/label';
+	import { Switch } from '@pendi/ui/switch';
+	import { adminApi, AdminApiError, type DiscordConfig } from '$lib/admin-client';
+
+	let current = $state<DiscordConfig | null>(null);
+	let url = $state('');
+	let enabled = $state(true);
+	let loading = $state(true);
+	let busy = $state(false);
+
+	const errMsg = (e: unknown) =>
+		e instanceof AdminApiError || e instanceof Error ? e.message : 'Something went wrong';
+
+	async function load() {
+		loading = true;
+		try {
+			current = await adminApi.getDiscord();
+			url = current?.discordUrl ?? '';
+			enabled = current?.enabled ?? true;
+		} catch (e) {
+			toast.error(errMsg(e));
+		} finally {
+			loading = false;
+		}
+	}
+
+	async function save() {
+		if (!url.trim()) {
+			toast.error('Enter a Discord invite URL first.');
+			return;
+		}
+		busy = true;
+		try {
+			await adminApi.setDiscord(url.trim(), enabled);
+			await load();
+			toast.success('Saved');
+		} catch (e) {
+			toast.error(errMsg(e));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function remove() {
+		if (!confirm('Delete the Discord invite URL? The app will stop showing it.')) return;
+		busy = true;
+		try {
+			await adminApi.deleteDiscord();
+			await load();
+			toast.success('Deleted');
+		} catch (e) {
+			toast.error(errMsg(e));
+		} finally {
+			busy = false;
+		}
+	}
+
+	onMount(load);
+</script>
+
+<div class="space-y-6">
+	<div>
+		<h1 class="text-xl font-semibold">App settings</h1>
+		<p class="text-sm text-muted-foreground">Global configuration the app reads.</p>
+	</div>
+
+	{#if loading}
+		<p class="text-sm text-muted-foreground">Loading…</p>
+	{:else}
+		<div class="max-w-xl space-y-4 rounded-xl border bg-card p-5">
+			<div>
+				<h2 class="font-medium">Community Discord</h2>
+				<p class="text-sm text-muted-foreground">
+					Shown on the in-app About / support page. Turn off "Show it in the app" to keep the URL
+					but hide it; Delete removes it entirely.
+				</p>
+			</div>
+
+			<div class="space-y-1.5">
+				<Label for="discord-url">Invite URL</Label>
+				<Input
+					id="discord-url"
+					type="url"
+					placeholder="https://discord.gg/…"
+					bind:value={url}
+					disabled={busy}
+				/>
+			</div>
+
+			<div class="flex items-center gap-2">
+				<Switch id="discord-enabled" bind:checked={enabled} disabled={busy} />
+				<Label for="discord-enabled" class="text-sm">Show it in the app</Label>
+			</div>
+
+			{#if current?.updatedAt}
+				<p class="text-xs text-muted-foreground">
+					Last updated {new Date(current.updatedAt).toLocaleString()}{current.updatedBy
+						? ` by ${current.updatedBy}`
+						: ''}.
+				</p>
+			{/if}
+
+			<div class="flex gap-2 pt-1">
+				<Button onclick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
+				{#if current}
+					<Button variant="outline" onclick={remove} disabled={busy}>Delete</Button>
+				{/if}
+			</div>
+		</div>
+	{/if}
+</div>

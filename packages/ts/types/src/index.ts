@@ -2437,6 +2437,14 @@ export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 export const VapidKeyResponse = z.object({ publicKey: z.string().nullable() });
 export type VapidKeyResponse = z.infer<typeof VapidKeyResponse>;
 
+/** Public support/community config (admin-managed). A field is absent when it's
+ *  unset or disabled — the app then shows nothing for it. */
+export const SupportConfig = z.object({
+  /** A Discord invite URL to surface on the About / support page. */
+  discordUrl: z.string().optional(),
+});
+export type SupportConfig = z.infer<typeof SupportConfig>;
+
 /** Deep-link payload carried with a push (all values are strings — FCM/APNs/Web
  *  Push only allow string data). Drives tap routing on every client. */
 export const PushNotificationData = z.object({

@@ -2,6 +2,15 @@ import { ADMIN_API_URL } from './config';
 import { getToken, clearToken } from './token';
 import type { ListParams, ListResult, Overview, ResourceMeta, Row, UserDetail } from './types';
 
+/** The community/support Discord config singleton. */
+export interface DiscordConfig {
+	id: string;
+	discordUrl?: string;
+	enabled: boolean;
+	updatedAt: string;
+	updatedBy?: string;
+}
+
 export class AdminApiError extends Error {
 	status: number;
 	constructor(status: number, message: string) {
@@ -121,5 +130,14 @@ export const adminApi = {
 
 	// Audit
 	audit: (params: { page?: number; pageSize?: number; entity?: string } = {}) =>
-		request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`)
+		request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`),
+
+	// App settings — the community Discord invite URL
+	getDiscord: () => request<DiscordConfig | null>('/settings/discord'),
+	setDiscord: (url: string, enabled: boolean) =>
+		request<DiscordConfig>('/settings/discord', {
+			method: 'PUT',
+			body: JSON.stringify({ url, enabled })
+		}),
+	deleteDiscord: () => request<{ ok: true }>('/settings/discord', { method: 'DELETE' })
 };

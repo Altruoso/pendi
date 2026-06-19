@@ -100,3 +100,7 @@ export {
   type RegisterDeviceInput,
   type NotificationRow,
 } from "./repositories/notifications.repository";
+export {
+  ConfigRepository,
+  type ConfigRow,
+} from "./repositories/config.repository";

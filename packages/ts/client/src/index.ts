@@ -55,6 +55,7 @@ import {
   type FinalizeStoryRequest,
   InAppNotification,
   NotificationPrefs,
+  SupportConfig,
   VapidKeyResponse,
   type RegisterDeviceRequest,
   type UnregisterDeviceRequest,
@@ -373,6 +374,12 @@ export class PendiClient {
   async getVapidKey(): Promise<string | null> {
     return VapidKeyResponse.parse(await this.json(`/notifications/vapid`))
       .publicKey;
+  }
+
+  /** Public support/community config (e.g. a Discord invite) — admin-managed,
+   *  empty when nothing is set or it's disabled. */
+  async getSupportConfig(): Promise<SupportConfig> {
+    return SupportConfig.parse(await this.json(`/config/support`));
   }
 
   /** Recent in-app notifications (audit / future inbox UI). */
