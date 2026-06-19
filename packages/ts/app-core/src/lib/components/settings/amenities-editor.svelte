@@ -10,6 +10,7 @@
 	import { X, Plus, Search, Sparkles, Clock } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { media } from '$lib/media-store.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 
 	// Distinct URL param so this nested tab never collides with an outer
@@ -116,15 +117,10 @@
 		if (!r) return;
 		trackSuggestion = null;
 		try {
-			await api.trackMedia({
-				kind: r.kind,
-				provider: r.provider,
-				externalId: r.externalId,
-				title: r.title,
-				imageUrl: r.imageUrl,
-				url: r.url,
-				meta: r.meta
-			});
+			// Track via the shared media store (not api.trackMedia directly) so the
+			// Goals → Lists tab reflects it immediately — the store refreshes
+			// `media.tracked`, which that tab renders. A bare api call wouldn't.
+			await media.track(r);
 			toast.success(`Tracking "${r.title}" — it's in your Goals lists now.`);
 		} catch {
 			toast.error("Couldn't track that.");
