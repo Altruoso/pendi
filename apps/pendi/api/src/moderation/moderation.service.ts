@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type {
   BlockedUser,
   CreateReportRequest,
@@ -8,6 +12,7 @@ import {
   AvatarRepository,
   ContentReportRepository,
   FriendshipRepository,
+  MessageRepository,
   UserBlockRepository,
   UserRepository,
 } from '@pendi/data';
@@ -25,6 +30,7 @@ export class ModerationService {
     private readonly friendships: FriendshipRepository,
     private readonly users: UserRepository,
     private readonly avatars: AvatarRepository,
+    private readonly messages: MessageRepository,
   ) {}
 
   async block(blocker: string, blocked: string): Promise<void> {
@@ -67,8 +73,21 @@ export class ModerationService {
   }
 
   async report(reporter: string, req: CreateReportRequest): Promise<void> {
-    if (req.kind === 'user' && req.targetId === reporter) {
-      throw new BadRequestException('You cannot report yourself');
+    if (req.kind === 'user') {
+      if (req.targetId === reporter) {
+        throw new BadRequestException('You cannot report yourself');
+      }
+      // Don't queue reports against accounts that don't exist.
+      if (!(await this.users.publicById(req.targetId))) {
+        throw new NotFoundException('That account does not exist');
+      }
+    }
+    if (req.kind === 'message') {
+      const message = await this.messages.byId(req.targetId);
+      if (!message) throw new NotFoundException('That message does not exist');
+      if (message.sender === reporter) {
+        throw new BadRequestException('You cannot report your own message');
+      }
     }
     // Idempotent: one open report per (reporter, target). Quietly succeed so the
     // UI always confirms, without creating duplicate moderation work.

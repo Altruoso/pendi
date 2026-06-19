@@ -1646,7 +1646,9 @@ export const ConversationSummary = z.object({
 export type ConversationSummary = z.infer<typeof ConversationSummary>;
 
 export const SendMessageRequest = z.object({
-  text: z.string().min(1).max(4000),
+  // Trim first so whitespace-only messages ("   ") are rejected, and stored
+  // text has no leading/trailing padding.
+  text: z.string().trim().min(1).max(4000),
   /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
   clientMsgId: z.string().max(64).optional(),
 });
@@ -1797,6 +1799,7 @@ export const InviteResultStatus = z.enum([
   "already-pending", // already had a pending invite here
   "throttled", // invite recorded, email suppressed by the 24h cooldown
   "self", // can't invite yourself
+  "already-friend", // friend-only invite to someone you're already friends with
 ]);
 export type InviteResultStatus = z.infer<typeof InviteResultStatus>;
 

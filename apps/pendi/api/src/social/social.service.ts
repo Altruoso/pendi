@@ -54,8 +54,15 @@ export class SocialService {
   /** Send (or auto-accept a reciprocal) friend request by email. */
   async request(userId: string, email: string): Promise<{ ok: true }> {
     const target = await this.users.findByEmail(email);
-    // Non-revealing: same response whether or not the account exists.
-    if (!target || target.id === userId) return { ok: true };
+    // Your own email isn't a privacy concern — reject it honestly rather than
+    // silently no-op (which looked like you'd friended yourself).
+    if (target && target.id === userId) {
+      throw new BadRequestException(
+        "You can't send a friend request to yourself",
+      );
+    }
+    // Non-revealing: same response whether or not someone else's account exists.
+    if (!target) return { ok: true };
     const existing = await this.friendships.between(userId, target.id);
     if (existing?.status === 'accepted') return { ok: true };
     if (existing?.status === 'pending') {
@@ -128,6 +135,9 @@ export class SocialService {
     otherId: string,
     share: boolean,
   ): Promise<void> {
+    if (userId === otherId) {
+      throw new BadRequestException('You cannot change sharing with yourself');
+    }
     const row = await this.friendships.between(userId, otherId);
     if (!row) throw new NotFoundException('Not friends');
     // The toggle writes a person grant (no expiry); the grants UI adds expiry.
@@ -142,6 +152,11 @@ export class SocialService {
     otherId: string,
     days = 7,
   ): Promise<MutualFreeWindow[]> {
+    if (userId === otherId) {
+      throw new BadRequestException(
+        'You cannot compare availability with yourself',
+      );
+    }
     const row = await this.friendships.between(userId, otherId);
     if (!row || row.status !== 'accepted') {
       throw new NotFoundException('Not friends');
@@ -198,6 +213,9 @@ export class SocialService {
   }
 
   async propose(userId: string, req: ProposeMeetupRequest): Promise<Meetup> {
+    if (userId === req.friendUserId) {
+      throw new BadRequestException('You cannot plan a meetup with yourself');
+    }
     const row = await this.friendships.between(userId, req.friendUserId);
     if (!row || row.status !== 'accepted') {
       throw new BadRequestException('You can only plan with accepted friends');

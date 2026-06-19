@@ -307,6 +307,15 @@ export class CirclesService {
         results.push({ email, status: 'already-member' });
         continue;
       }
+      // Friend-only invite (no circle) to someone already an accepted friend —
+      // don't create a redundant pending invite.
+      if (!circle && target) {
+        const f = await this.friendships.between(userId, target.id);
+        if (f?.status === 'accepted') {
+          results.push({ email, status: 'already-friend' });
+          continue;
+        }
+      }
 
       let row = await this.invites.findOpen(userId, email, circle);
       if (!row) {
@@ -385,14 +394,18 @@ export class CirclesService {
     accept: boolean,
   ): Promise<void> {
     const row = await this.invites.byId(inviteId);
-    if (!row || row.status !== 'pending') {
-      throw new NotFoundException('No such pending invite');
-    }
+    if (!row) throw new NotFoundException('No such pending invite');
     const me = await this.users.publicById(userId);
     const mine =
       row.invitedUserId === userId ||
       (!!me && row.email === me.email.toLowerCase());
     if (!mine) throw new ForbiddenException('Not your invite');
+    // Idempotent: re-accepting an already-accepted invite is a no-op (mirrors
+    // acceptByToken), rather than a confusing "no such pending invite" error.
+    if (accept && row.status === 'accepted') return;
+    if (row.status !== 'pending') {
+      throw new NotFoundException('No such pending invite');
+    }
     if (accept) await this.acceptInvite(row, userId);
     else await this.invites.setStatus(row.id, 'declined', nowIso());
   }
