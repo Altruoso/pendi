@@ -45,7 +45,12 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debug"
+            // No applicationIdSuffix: debug keeps the base id `io.pendi.app` so the
+            // single-client google-services.json (one app: io.pendi.app) matches at
+            // build time and FCM works in `tauri android dev`. The google-services
+            // plugin matches on the running applicationId, so a `.debug` suffix would
+            // need a separate `io.pendi.app.debug` app registered in Firebase. Trade:
+            // a dev build can't be installed alongside a Play release on one device.
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
