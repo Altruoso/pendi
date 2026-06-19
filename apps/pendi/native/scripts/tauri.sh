@@ -52,7 +52,10 @@ if [[ "${1:-}" =~ ^(android|ios)$ && "${2:-}" == "dev" ]]; then
 		exit 1
 	}
 
-	if ! curl -sf -o /dev/null --max-time 3 http://localhost:3000/; then
+	# Any HTTP reply means the API is alive — `/` is unmapped and returns a Nest
+	# 404, which is fine. Don't use `curl -f` (it treats that 404 as a failure);
+	# a truly-down port gives connection-refused/timeout, which still fails here.
+	if ! curl -s -o /dev/null --max-time 3 http://localhost:3000/; then
 		echo "✗ The API isn't answering on :3000 — start it first (docker compose up -d)" >&2
 		exit 1
 	fi
