@@ -152,8 +152,11 @@
 	});
 </script>
 
+<!-- Fixed-height pane: the composer clears the bottom nav via its own
+     --sysnav-inset-bottom padding, so NO pb-28 here — that double-counted the
+     nav reservation and pushed the input ~7rem too high. -->
 <main
-	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-6 pb-28"
+	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-6"
 >
 	<!-- Back to the unified chat list. -->
 	<header class="mb-3 flex items-center gap-2">
