@@ -1,4 +1,5 @@
 import { recommendFeeds, inferRegion } from "@pendi/presets";
+import { ADULT_AGE } from "@pendi/types";
 import type { LlmTool } from "./types";
 
 export const recommendFeedsTool: LlmTool = {
@@ -9,6 +10,14 @@ export const recommendFeedsTool: LlmTool = {
     input_schema: { type: "object", properties: {} },
   },
   async run(ctx) {
+    // The RSS reader (and feed discovery) is 18+ only — Pendi never surfaces
+    // external content to minors. Refuse for under-18 accounts.
+    if (ctx.profile.age < ADULT_AGE) {
+      return {
+        result: [],
+        summary: "The Reader is available to users 18 and over.",
+      };
+    }
     // Subscriptions live client-side now — no exclusion list server-side.
     const recs = recommendFeeds({
       interests: [

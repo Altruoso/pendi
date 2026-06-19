@@ -22,6 +22,7 @@ import {
   ConversationReadRepository,
   FriendshipRepository,
   MessageRepository,
+  UserBlockRepository,
   UserRepository,
   type MessageRow,
 } from '@pendi/data';
@@ -49,6 +50,7 @@ export class MessagesService {
     private readonly users: UserRepository,
     private readonly avatars: AvatarRepository,
     private readonly chatMessages: ChatMessageRepository,
+    private readonly blocks: UserBlockRepository,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
@@ -185,6 +187,9 @@ export class MessagesService {
     const f = await this.friendships.between(userId, otherUserId);
     if (!f || f.status !== 'accepted') {
       throw new ForbiddenException('You can only message accepted friends');
+    }
+    if (await this.blocks.isBlockedEitherWay(userId, otherUserId)) {
+      throw new ForbiddenException('You cannot message this person');
     }
     const conversationId = dmConversationId(userId, otherUserId);
     const row = await this.persist(

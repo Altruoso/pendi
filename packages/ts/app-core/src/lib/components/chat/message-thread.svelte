@@ -8,6 +8,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import MessageBubble from './message-bubble.svelte';
 	import MessageComposer from './message-composer.svelte';
+	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
 
 	let {
 		conversationId,
@@ -23,6 +24,14 @@
 	const showSender = $derived(kind === 'circle');
 	const meId = $derived(auth.user?.id ?? '');
 	const messages = $derived(conversations.thread);
+
+	// Per-message reporting (other people's messages only).
+	let reportOpen = $state(false);
+	let reportMessageId = $state('');
+	function reportMessage(id: string) {
+		reportMessageId = id;
+		reportOpen = true;
+	}
 
 	let container = $state<HTMLElement | null>(null);
 	let inner = $state<HTMLElement | null>(null);
@@ -156,7 +165,14 @@
 							</span>
 						</div>
 					{/if}
-					<MessageBubble message={msg} {grouped} isOwn={msg.sender.id === meId} {showSender} />
+					{@const isOwn = msg.sender.id === meId}
+					<MessageBubble
+						message={msg}
+						{grouped}
+						{isOwn}
+						{showSender}
+						onreport={isOwn ? undefined : () => reportMessage(msg.id)}
+					/>
 				{/each}
 			</div>
 		{/if}
@@ -164,3 +180,11 @@
 
 	<MessageComposer onSend={send} />
 </div>
+
+<ReportDialog
+	bind:open={reportOpen}
+	kind="message"
+	targetId={reportMessageId}
+	conversation={conversationId}
+	title="Report message"
+/>

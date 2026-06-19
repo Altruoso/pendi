@@ -40,6 +40,10 @@ import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
 import {
+  UserBlockRepository,
+  ContentReportRepository,
+} from "./repositories/moderation.repository";
+import {
   FeedRepository,
   FeedItemRepository,
   FeedSubscriptionRepository,
@@ -80,6 +84,8 @@ export interface PendiRepositories {
   feedSubs: FeedSubscriptionRepository;
   readerFolders: ReaderFolderRepository;
   itemReads: ItemReadRepository;
+  userBlocks: UserBlockRepository;
+  contentReports: ContentReportRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -116,5 +122,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     feedSubs: new FeedSubscriptionRepository(handle),
     readerFolders: new ReaderFolderRepository(handle),
     itemReads: new ItemReadRepository(handle),
+    userBlocks: new UserBlockRepository(handle),
+    contentReports: new ContentReportRepository(handle),
   };
 }

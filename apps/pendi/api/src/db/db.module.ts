@@ -31,6 +31,8 @@ import {
   TodoRepository,
   TrackedMediaRepository,
   UserRepository,
+  UserBlockRepository,
+  ContentReportRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -67,6 +69,8 @@ const simpleRepos = [
   FeedSubscriptionRepository,
   ReaderFolderRepository,
   ItemReadRepository,
+  UserBlockRepository,
+  ContentReportRepository,
 ] as const;
 
 /**

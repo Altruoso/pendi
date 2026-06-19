@@ -20,6 +20,7 @@ import { SocialModule } from './social/social.module';
 import { CirclesModule } from './circles/circles.module';
 import { ChatModule } from './chat/chat.module';
 import { MessagesModule } from './messages/messages.module';
+import { ModerationModule } from './moderation/moderation.module';
 import { HealthModule } from './health/health.module';
 import { RealtimeModule } from './realtime/realtime.module';
 
@@ -48,6 +49,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     CirclesModule,
     ChatModule,
     MessagesModule,
+    ModerationModule,
     HealthModule,
     RealtimeModule,
   ],

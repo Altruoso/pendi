@@ -37,6 +37,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS pursuit SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS cycle_log SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS user_block SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS content_report SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -70,6 +72,10 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS pursuit_user ON pursuit FIELDS user;
     DEFINE INDEX IF NOT EXISTS pursuit_user_media ON pursuit FIELDS user, mediaId;
     DEFINE INDEX IF NOT EXISTS cycle_log_user_date ON cycle_log FIELDS user, date;
+    DEFINE INDEX IF NOT EXISTS user_block_blocker ON user_block FIELDS blocker;
+    DEFINE INDEX IF NOT EXISTS user_block_blocked ON user_block FIELDS blocked;
+    DEFINE INDEX IF NOT EXISTS content_report_status ON content_report FIELDS status, createdAt;
+    DEFINE INDEX IF NOT EXISTS content_report_reporter ON content_report FIELDS reporter;
   `);
 }
 

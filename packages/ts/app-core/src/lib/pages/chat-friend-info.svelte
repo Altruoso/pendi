@@ -10,11 +10,20 @@
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import { Separator } from '@pendi/ui/separator';
-	import { ChevronLeft, Clock, CalendarHeart, MessageCircle, UserMinus } from '@lucide/svelte';
+	import {
+		ChevronLeft,
+		Clock,
+		CalendarHeart,
+		MessageCircle,
+		UserMinus,
+		Flag,
+		Ban
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
 
 	let { id }: { id: string } = $props();
 
@@ -133,6 +142,30 @@
 			toast.error("Couldn't remove that.");
 		}
 	}
+
+	// ── Safety: report & block ─────────────────────────────────────────────────
+	let reportOpen = $state(false);
+	let blocking = $state(false);
+
+	async function block() {
+		if (!friend) return;
+		if (
+			!confirm(
+				`Block ${firstName(friend.user.name)}? They'll be removed as a friend and can no longer message you.`
+			)
+		)
+			return;
+		blocking = true;
+		try {
+			await api.blockUser(id);
+			toast.success('Blocked. You can manage blocked accounts in Settings.');
+			void goto(resolve('/chat'));
+		} catch {
+			toast.error("Couldn't block that person.");
+		} finally {
+			blocking = false;
+		}
+	}
 </script>
 
 <!-- Links to dynamic /chat/f/[friendUserId] routes — this route-less package
@@ -227,13 +260,28 @@
 
 		<Separator class="my-6" />
 
-		<section>
-			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={remove}>
+		<section class="flex flex-col items-start gap-1">
+			<Button variant="ghost" class="gap-1.5" onclick={remove}>
 				<UserMinus class="size-4" /> Remove friend
+			</Button>
+			<Button variant="ghost" class="gap-1.5" onclick={() => (reportOpen = true)}>
+				<Flag class="size-4" /> Report {firstName(friend.user.name)}
+			</Button>
+			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={block} disabled={blocking}>
+				<Ban class="size-4" /> Block {firstName(friend.user.name)}
 			</Button>
 		</section>
 	{/if}
 </main>
+
+{#if friend}
+	<ReportDialog
+		bind:open={reportOpen}
+		kind="user"
+		targetId={id}
+		title="Report {firstName(friend.user.name)}"
+	/>
+{/if}
 
 <!-- Propose 1:1 meetup -->
 <Dialog.Root open={planOpen} onOpenChange={(v) => (planOpen = v)}>

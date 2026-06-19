@@ -79,3 +79,9 @@ export {
   ReaderFolderRepository,
   ItemReadRepository,
 } from "./repositories/feeds.repository";
+export {
+  UserBlockRepository,
+  ContentReportRepository,
+  type UserBlockRow,
+  type ContentReportRow,
+} from "./repositories/moderation.repository";

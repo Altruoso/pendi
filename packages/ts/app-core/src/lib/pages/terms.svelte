@@ -39,9 +39,10 @@
 		<section>
 			<h2>1. Eligibility</h2>
 			<p>
-				You must be <strong>16 years or older</strong> to use Pendi. By using Pendi you confirm that you
-				meet this requirement. Pendi is not intended for children, and accounts found to belong to people
-				under 16 will be removed.
+				You must be <strong>13 years or older</strong> to use Pendi. By using Pendi you confirm that you
+				meet this requirement. Pendi is not intended for children under 13, and accounts found to belong
+				to them will be removed. Some features (such as the RSS reader) are restricted to users 18 and
+				over.
 			</p>
 		</section>
 

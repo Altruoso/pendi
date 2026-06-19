@@ -68,9 +68,9 @@
 	// component — we submit a SignupRequest plus a separate Consent record.
 	const SignupForm = SignupRequest.extend({
 		confirmPassword: z.string(),
-		over16: z
+		over13: z
 			.boolean()
-			.refine((v) => v === true, { message: 'You must be 16 or older to use Pendi.' }),
+			.refine((v) => v === true, { message: 'You must be 13 or older to use Pendi.' }),
 		acceptedLegal: z.boolean().refine((v) => v === true, {
 			message: 'Please accept the Privacy Policy and Terms of Service.'
 		})
@@ -100,7 +100,7 @@
 
 	// Social sign-up also creates an account, so it must clear the same bar as
 	// email: both boxes ticked before the OAuth buttons do anything.
-	const canSocial = $derived($formData.over16 === true && $formData.acceptedLegal === true);
+	const canSocial = $derived($formData.over13 === true && $formData.acceptedLegal === true);
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
@@ -157,13 +157,13 @@
 	</Form.Field>
 
 	<!-- Age + legal consent: required to create an account, and a prerequisite
-	     for the social buttons below. Pendi is 16+ (see Privacy Policy §10). -->
-	<Form.Field {form} name="over16">
+	     for the social buttons below. Pendi is 13+ (see Privacy Policy §10). -->
+	<Form.Field {form} name="over13">
 		<Form.Control>
 			{#snippet children({ props })}
 				<div class="flex items-start gap-2.5">
-					<Checkbox {...props} bind:checked={$formData.over16} class="mt-0.5" />
-					<Form.Label class="font-normal">I am 16 or older.</Form.Label>
+					<Checkbox {...props} bind:checked={$formData.over13} class="mt-0.5" />
+					<Form.Label class="font-normal">I am 13 or older.</Form.Label>
 				</div>
 			{/snippet}
 		</Form.Control>

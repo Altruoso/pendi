@@ -41,6 +41,8 @@ export class PurgeService {
        DELETE exam_plan WHERE ${USER_WHERE};
        DELETE pursuit WHERE ${USER_WHERE};
        DELETE cycle_log WHERE ${USER_WHERE};
+       DELETE user_block WHERE blocker = $uid OR blocked = $uid;
+       DELETE content_report WHERE reporter = $uid;
        DELETE chat_message WHERE ${USER_WHERE};
        DELETE type::record('health_snapshot', $uid);
        DELETE day_copy WHERE string::starts_with(meta::id(id), $uid + '_');

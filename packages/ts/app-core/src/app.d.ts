@@ -43,6 +43,8 @@ type AppCorePathname =
 	| '/settings/health'
 	| '/settings/advanced'
 	| '/settings/about'
-	| '/settings/account';
+	| '/settings/account'
+	| '/privacy'
+	| '/terms';
 
 export {};

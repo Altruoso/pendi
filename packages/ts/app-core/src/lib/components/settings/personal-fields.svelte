@@ -47,7 +47,7 @@
 		<Form.Control>
 			{#snippet children({ props })}
 				<Form.Label>Age</Form.Label>
-				<Input {...props} type="number" min="16" max="120" bind:value={$formData.age} />
+				<Input {...props} type="number" min="13" max="120" bind:value={$formData.age} />
 			{/snippet}
 		</Form.Control>
 		<Form.FieldErrors />

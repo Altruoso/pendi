@@ -98,7 +98,7 @@
 				</li>
 				<li>Login sessions (a bearer token and its expiry).</li>
 				<li>
-					Your confirmation that you are 16 or older and your acceptance of this policy and the
+					Your confirmation that you are 13 or older and your acceptance of this policy and the
 					Terms of Service, recorded at signup.
 				</li>
 			</ul>
@@ -281,13 +281,19 @@
 		<section>
 			<h2>10. Children &amp; minimum age</h2>
 			<p>
-				Pendi is for people aged <strong>16 and over</strong>. It is not directed to children, and
-				we do not knowingly collect personal data from anyone under 16. We chose 16 because it is
-				the highest "digital consent" age set by EU member states under the GDPR, so we never need
-				to rely on parental consent. At signup you must confirm you are 16 or older.
+				Pendi is for people aged <strong>13 and over</strong> and is intended for a teen and student audience.
+				It is not directed to children under 13, and we do not knowingly collect personal data from anyone
+				under 13 (the age defined as a "child" under the U.S. Children's Online Privacy Protection Act).
+				At signup you must confirm you are 13 or older.
 			</p>
 			<p>
-				If you believe someone under 16 has created an account or provided us personal information,
+				Some features that surface external content (such as the RSS reader) are available only to
+				users aged 18 and over. Where local law sets a higher age for consenting to data processing
+				(for example, 16 in some EU/EEA countries), you confirm you have permission from a parent or
+				guardian if you are under that age.
+			</p>
+			<p>
+				If you believe someone under 13 has created an account or provided us personal information,
 				contact us at
 				<a class="underline underline-offset-4" href="mailto:{contactEmail}">{contactEmail}</a> and we
 				will delete the account and its data.

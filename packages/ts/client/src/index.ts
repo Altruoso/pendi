@@ -22,6 +22,8 @@ import {
   ReaderFolder,
   ReaderState,
   FriendEdge,
+  BlockedUser,
+  type CreateReportRequest,
   Meetup,
   MutualFreeWindow,
   Circle,
@@ -752,6 +754,31 @@ export class PendiClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ share }),
     });
+  }
+
+  // ── Moderation: blocking & reporting ────────────────────────────────────────
+
+  /** The accounts you've blocked. */
+  async getBlocks(): Promise<BlockedUser[]> {
+    return z.array(BlockedUser).parse(await this.json(`/moderation/blocks`));
+  }
+
+  /** Block a user — severs the friendship and stops messaging both ways. */
+  async blockUser(userId: string): Promise<void> {
+    await this.postVoid(`/moderation/blocks/${encodeURIComponent(userId)}`, {});
+  }
+
+  async unblockUser(userId: string): Promise<void> {
+    const res = await this.request(
+      `/moderation/blocks/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for unblock`);
+  }
+
+  /** Report a message, user, or circle for staff review. */
+  async reportContent(input: CreateReportRequest): Promise<void> {
+    await this.postVoid(`/moderation/reports`, input);
   }
 
   /** Windows where you're BOTH free this week (free/busy only, no titles). */

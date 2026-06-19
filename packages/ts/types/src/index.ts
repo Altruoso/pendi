@@ -338,6 +338,12 @@ export type Personality = z.infer<typeof Personality>;
 export const PRIVACY_VERSION = "2026-06-19";
 export const TERMS_VERSION = "2026-06-19";
 
+/** Minimum account age (COPPA "child" line). */
+export const MIN_AGE = 13;
+/** Age at which adult-only features (e.g. the RSS reader's external content)
+ *  unlock. Used to keep unfiltered external content away from minors. */
+export const ADULT_AGE = 18;
+
 /** Record of the user's signup-time consent — proof of acceptance for GDPR. */
 export const Consent = z.object({
   acceptedAt: z.iso.datetime(),
@@ -348,9 +354,10 @@ export type Consent = z.infer<typeof Consent>;
 
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
-  // 16+ floor: covers the highest EU GDPR digital-consent age, so Pendi never
-  // needs verifiable parental consent. Enforced server-side via this schema.
-  age: z.number().int().min(16).max(120),
+  // 13+ floor: COPPA's "child" line. Pendi targets a teen+ (student) audience
+  // and does not knowingly serve under-13s, so it avoids COPPA verifiable
+  // parental consent. Enforced server-side via this schema.
+  age: z.number().int().min(13).max(120),
   sex: Sex,
   wake: ClockTime,
   sleep: ClockTime,
@@ -2125,3 +2132,62 @@ export const ReaderState = z.object({
   subs: z.array(FeedSubscription).default([]),
 });
 export type ReaderState = z.infer<typeof ReaderState>;
+
+// ── Moderation: blocking & reporting ─────────────────────────────────────────
+// Pendi serves a teen audience; per the Play content-rating declarations users
+// can block others and report users/content, and staff moderate via the admin
+// console.
+
+/** What a report is about. */
+export const ReportTargetKind = z.enum(["message", "user", "circle"]);
+export type ReportTargetKind = z.infer<typeof ReportTargetKind>;
+
+/** Why something is being reported (maps to a fixed, auditable taxonomy). */
+export const ReportReason = z.enum([
+  "spam",
+  "harassment",
+  "hate",
+  "sexual",
+  "violence",
+  "self_harm",
+  "personal_info",
+  "other",
+]);
+export type ReportReason = z.infer<typeof ReportReason>;
+
+export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
+  spam: "Spam or scam",
+  harassment: "Harassment or bullying",
+  hate: "Hate speech",
+  sexual: "Sexual or explicit content",
+  violence: "Violence or threats",
+  self_harm: "Self-harm",
+  personal_info: "Sharing personal information",
+  other: "Something else",
+};
+
+/** Create a report (user-facing). `conversation` carries context for messages. */
+export const CreateReportRequest = z.object({
+  kind: ReportTargetKind,
+  targetId: z.string().min(1),
+  conversation: z.string().optional(),
+  reason: ReportReason,
+  note: z.string().max(1000).optional(),
+});
+export type CreateReportRequest = z.infer<typeof CreateReportRequest>;
+
+/** Moderation lifecycle of a report (admin-driven). */
+export const ReportStatus = z.enum([
+  "open",
+  "reviewing",
+  "resolved",
+  "dismissed",
+]);
+export type ReportStatus = z.infer<typeof ReportStatus>;
+
+/** The list of accounts the current user has blocked. */
+export const BlockedUser = z.object({
+  user: PublicUser,
+  createdAt: z.string(),
+});
+export type BlockedUser = z.infer<typeof BlockedUser>;

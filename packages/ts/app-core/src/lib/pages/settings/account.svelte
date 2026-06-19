@@ -6,6 +6,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import LinkedAccounts from '$lib/components/settings/linked-accounts.svelte';
 	import SetPassword from '$lib/components/settings/set-password.svelte';
+	import BlockedAccounts from '$lib/components/settings/blocked-accounts.svelte';
 	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
 	async function logout() {
@@ -29,5 +30,7 @@
 <LinkedAccounts />
 
 <SetPassword />
+
+<BlockedAccounts />
 
 <DeleteAccount />

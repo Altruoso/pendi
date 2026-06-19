@@ -27,6 +27,7 @@ import {
   ReaderFolderRepository,
 } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { AdultGuard } from '../auth/adult.guard';
 import { ProfileRepository } from '../profile/profile.repository';
 import { FeedsService } from './feeds.service';
 
@@ -49,9 +50,11 @@ const MarkReadRequest = z.object({
 });
 
 /** Server-side reader: subscriptions, folders, items, and read marks follow
- *  the account — the same reader on every device. */
+ *  the account — the same reader on every device.
+ *  18+ only: the reader surfaces unfiltered external content, kept away from
+ *  the teen audience. AdultGuard runs after AuthGuard (which sets req.userId). */
 @Controller('feeds')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, AdultGuard)
 export class FeedsController {
   constructor(
     private readonly feeds: FeedsService,
