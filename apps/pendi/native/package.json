@@ -6,6 +6,7 @@
 	"scripts": {
 		"dev": "vite dev --port 5176 --strictPort",
 		"tauri": "bash ./scripts/tauri.sh",
+		"android:dev": "node scripts/gen-debug-google-services.mjs && bash ./scripts/tauri.sh android dev",
 		"tauri:dev": "tauri dev",
 		"tauri:build": "tauri build",
 		"build": "vite build",

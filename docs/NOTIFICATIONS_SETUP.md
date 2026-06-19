@@ -73,9 +73,26 @@ iOS Safari needs the PWA installed (Add to Home Screen — the manifest is wired
    # or inline (raw or base64) — handy for containers:
    # FCM_SERVICE_ACCOUNT_JSON=...
    ```
-4. Run `pnpm tauri android dev`, grant the notification prompt, sign in. The
-   device registers automatically; send yourself a DM from another account.
-   `POST_NOTIFICATIONS` is already declared (requested at runtime on Android 13+).
+4. Start the dev build with **`pnpm --filter @pendi/native android:dev`** (not the
+   bare `pnpm tauri android dev`). The debug build carries
+   `applicationIdSuffix = ".debug"` (`tauri.conf.json` →
+   `bundle.android.debugApplicationIdSuffix`, so a dev build can sit beside a Play
+   release on one device), making its id `io.pendi.app.debug`. The google-services
+   plugin matches the **running** applicationId, so it rejects a `google-services.json`
+   that only declares `io.pendi.app` ("No matching client found for package name
+   'io.pendi.app.debug'"). `android:dev` first runs
+   `scripts/gen-debug-google-services.mjs`, which derives
+   `gen/android/app/src/debug/google-services.json` — a `.debug`-packaged copy of your
+   supplied file (the plugin reads `src/<buildType>/google-services.json` in preference
+   to the app root for that build type) — then launches `tauri android dev`. The clone
+   reuses the release app's Firebase App ID, which is fine for receiving FCM in dev. No
+   second Firebase app needed; both generated files are gitignored.
+   _(Prefer a distinct debug App ID? Register an `io.pendi.app.debug` Android app in the
+   same Firebase project and re-download `google-services.json` instead — the generator
+   then finds the client already present and is a no-op.)_
+5. Grant the notification prompt, sign in. The device registers automatically; send
+   yourself a DM from another account. `POST_NOTIFICATIONS` is already declared
+   (requested at runtime on Android 13+).
 
 ### Apple (APNs) — pre-wired; not this release's focus
 
