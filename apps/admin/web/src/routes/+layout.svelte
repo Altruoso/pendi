@@ -13,6 +13,7 @@
 		Database,
 		ScrollText,
 		Flag,
+		Cpu,
 		Settings,
 		LogOut,
 		ShieldCheck
@@ -48,6 +49,7 @@
 		{ href: '/feeds', label: 'Feeds', icon: Rss },
 		{ href: '/data', label: 'Data', icon: Database },
 		{ href: '/audit', label: 'Audit log', icon: ScrollText },
+		{ href: '/model-hub', label: 'Model hub', icon: Cpu },
 		{ href: '/settings', label: 'Settings', icon: Settings }
 	];
 

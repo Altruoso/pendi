@@ -104,3 +104,12 @@ export {
   ConfigRepository,
   type ConfigRow,
 } from "./repositories/config.repository";
+export {
+  LlmHubRepository,
+  type LlmRouteOverride,
+  type LlmRoutesConfig,
+  type LlmProviderStatus,
+  type LlmHubStatus,
+  type LlmMetricRow,
+  type LlmMetricSample,
+} from "./repositories/llm-hub.repository";

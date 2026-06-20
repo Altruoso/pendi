@@ -1,57 +1,62 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Anthropic from '@anthropic-ai/sdk';
-import { GameDisposition, type ClassifyGameResponse } from '@pendi/types';
+import { z } from 'zod';
+import { ClassifyGameResponse } from '@pendi/types';
 import { classifyGameHeuristic } from '@pendi/engine';
 import { CacheService } from '../cache/cache.service';
+import { ModelHubService } from '../llm/model-hub.service';
+import { jsonSchemaBody } from '../llm/llm-provider';
+
+/** What the model returns for a game — we set aiAvailable / hltb ourselves. */
+const GameClassifyLlmOutput = ClassifyGameResponse.pick({
+  disposition: true,
+  reason: true,
+  tags: true,
+});
+const GAME_CLASSIFY_SCHEMA = jsonSchemaBody(
+  z.toJSONSchema(GameClassifyLlmOutput) as Record<string, unknown>,
+);
 
 /**
  * Is a game an open-ended setup (amenity) or a finishable story (pursuit)?
  * The serious-leisure criterion (docs/GOALS.md): an amenity is a repeatable
  * need-satisfaction engine without a terminal state — Gran Turismo on a sim
  * rig, Beat Saber on a headset; Silksong is a story with an ending. Keyword
- * heuristic floor works keyless; Claude refines when configured. Answers
- * cache by title — "Gran Turismo 7" is the same answer for everyone.
+ * heuristic floor works keyless; the configured provider (Sarvam by default,
+ * Claude as fallback) refines via the model hub. Answers cache by title —
+ * "Gran Turismo 7" is the same answer for everyone.
  */
 @Injectable()
 export class GameClassifierService {
   private readonly logger = new Logger(GameClassifierService.name);
-  private readonly client: Anthropic | null;
-  private readonly model: string;
 
   constructor(
-    config: ConfigService,
     private readonly cache: CacheService,
-  ) {
-    const key = config.get<string>('ANTHROPIC_API_KEY');
-    this.client = key ? new Anthropic({ apiKey: key }) : null;
-    this.model =
-      config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5';
-  }
+    private readonly hub: ModelHubService,
+  ) {}
 
   get aiAvailable(): boolean {
-    return this.client !== null;
+    return this.hub.isAvailable('game-classify');
   }
 
   async classify(title: string): Promise<ClassifyGameResponse> {
     const h = classifyGameHeuristic(title);
+    const aiAvailable = this.hub.isAvailable('game-classify');
     const heuristic: ClassifyGameResponse = {
       disposition: h.disposition,
       reason:
         h.disposition === 'amenity'
           ? 'Looks like a repeatable setup — sessions, not an ending.'
           : '',
-      aiAvailable: this.aiAvailable,
+      aiAvailable,
       tags: h.tags,
     };
-    if (!this.client) return heuristic;
+    if (!aiAvailable) return heuristic;
     const cacheKey = `game:classify:v1:${title.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<ClassifyGameResponse>(cacheKey);
     if (cached) return { ...cached, aiAvailable: true };
     try {
-      const msg = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 250,
+      const res = await this.hub.complete('game-classify', {
+        maxTokens: 250,
         system:
           'Classify a video game for a day-planning app using the serious-leisure criterion. ' +
           '"amenity" = a repeatable need-satisfaction engine with NO terminal state — racing/flight sims, ' +
@@ -63,27 +68,20 @@ export class GameClassifierService {
           'reason is one warm sentence; tags are lowercase capability markers (sim, racing, vr, cardio, ' +
           'sandbox, multiplayer, live-service, narrative, metroidvania…).',
         messages: [{ role: 'user', content: `Game: ${title}` }],
+        json: { name: 'game_classification', schema: GAME_CLASSIFY_SCHEMA },
       });
-      const text = msg.content
-        .map((c) => (c.type === 'text' ? c.text : ''))
-        .join('');
-      const json = JSON.parse(
-        text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1),
-      ) as { disposition?: string; reason?: string; tags?: string[] };
-      const disposition = GameDisposition.safeParse(json.disposition);
-      if (!disposition.success) return heuristic;
+      const out = GameClassifyLlmOutput.safeParse(res?.json);
+      if (!out.success) return heuristic;
       const merged: ClassifyGameResponse = {
-        // The LLM's "either" defers to a confident heuristic hit.
+        // The model's "either" defers to a confident heuristic hit.
         disposition:
-          disposition.data === 'either' && heuristic.disposition === 'amenity'
+          out.data.disposition === 'either' &&
+          heuristic.disposition === 'amenity'
             ? 'amenity'
-            : disposition.data,
-        reason: (json.reason ?? heuristic.reason).slice(0, 200),
+            : out.data.disposition,
+        reason: (out.data.reason || heuristic.reason).slice(0, 200),
         aiAvailable: true,
-        tags: [...new Set([...heuristic.tags, ...(json.tags ?? [])])].slice(
-          0,
-          8,
-        ),
+        tags: [...new Set([...heuristic.tags, ...out.data.tags])].slice(0, 8),
       };
       await this.cache.setJson(cacheKey, merged, 7 * 24 * 3600);
       return merged;
