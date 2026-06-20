@@ -32,6 +32,14 @@ import { NotificationsService } from '../notifications/notifications.service';
 /** Read marker for a conversation never opened — everything counts as unread. */
 const EPOCH = '1970-01-01T00:00:00.000Z';
 const PREVIEW_LEN = 140;
+/** How much of the parent message to snapshot into a reply quote. */
+const REPLY_PREVIEW_LEN = 200;
+
+/** Denormalized reply fields persisted on a message row. */
+type ReplySnapshot = Pick<
+  MessageRow,
+  'replyToId' | 'replyToSender' | 'replyToText'
+>;
 
 /**
  * Human↔human (friend DM) and circle group messaging. Conversations are derived
@@ -182,6 +190,7 @@ export class MessagesService {
     otherUserId: string,
     text: string,
     clientMsgId?: string,
+    replyToId?: string,
   ): Promise<Message> {
     if (userId === otherUserId) {
       throw new BadRequestException('You cannot message yourself');
@@ -194,12 +203,14 @@ export class MessagesService {
       throw new ForbiddenException('You cannot message this person');
     }
     const conversationId = dmConversationId(userId, otherUserId);
+    const reply = await this.resolveReply(conversationId, replyToId);
     const row = await this.persist(
       conversationId,
       'dm',
       userId,
       text,
       clientMsgId,
+      reply,
     );
     this.emitCreated([userId, otherUserId], row);
     void this.pushDirect(row, userId, otherUserId);
@@ -211,17 +222,20 @@ export class MessagesService {
     circleId: string,
     text: string,
     clientMsgId?: string,
+    replyToId?: string,
   ): Promise<Message> {
     if (!(await this.members.get(circleId, userId))) {
       throw new ForbiddenException('You are not in this circle');
     }
     const conversationId = circleConversationId(circleId);
+    const reply = await this.resolveReply(conversationId, replyToId);
     const row = await this.persist(
       conversationId,
       'circle',
       userId,
       text,
       clientMsgId,
+      reply,
     );
     const memberIds = (await this.members.listByCircle(circleId)).map(
       (m) => m.user,
@@ -237,6 +251,7 @@ export class MessagesService {
     sender: string,
     text: string,
     clientMsgId?: string,
+    reply?: ReplySnapshot,
   ): Promise<MessageRow> {
     const row = await this.messages.append({
       conversation: conversationId,
@@ -244,11 +259,32 @@ export class MessagesService {
       sender,
       text,
       ...(clientMsgId ? { clientMsgId } : {}),
+      ...(reply ?? {}),
       createdAt: new Date().toISOString(),
     });
     // The sender's own send is never unread for them.
     await this.reads.markRead(sender, conversationId, row.createdAt);
     return row;
+  }
+
+  /**
+   * Snapshot the parent message for a reply, frozen at send time. Returns
+   * undefined for a missing parent or one in another conversation — a bad
+   * replyToId just sends a normal message rather than failing the send.
+   */
+  private async resolveReply(
+    conversationId: string,
+    replyToId?: string,
+  ): Promise<ReplySnapshot | undefined> {
+    if (!replyToId) return undefined;
+    const parent = await this.messages.byId(replyToId);
+    if (!parent || parent.conversation !== conversationId) return undefined;
+    const users = await this.resolveUsers([parent.sender]);
+    return {
+      replyToId: parent.id,
+      replyToSender: users.get(parent.sender)?.name ?? 'Someone',
+      replyToText: parent.text.slice(0, REPLY_PREVIEW_LEN),
+    };
   }
 
   private emitCreated(userIds: string[], row: MessageRow): void {
@@ -376,6 +412,15 @@ export class MessagesService {
       scope: row.scope,
       sender,
       text: row.text,
+      ...(row.replyToId
+        ? {
+            replyTo: {
+              id: row.replyToId,
+              senderName: row.replyToSender ?? 'Someone',
+              text: row.replyToText ?? '',
+            },
+          }
+        : {}),
       ...(row.clientMsgId ? { clientMsgId: row.clientMsgId } : {}),
       createdAt: row.createdAt,
     };

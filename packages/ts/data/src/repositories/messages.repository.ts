@@ -11,6 +11,10 @@ export interface MessageRow {
   scope: "dm" | "circle";
   sender: string;
   text: string;
+  /** Reply target, denormalized at send: parent record id + author name + preview. */
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
   /** Client idempotency key — lets the optimistic bubble reconcile with the echo. */
   clientMsgId?: string;
   createdAt: string;
@@ -21,13 +25,11 @@ export class MessageRepository extends BaseRepository {
   protected tableName = "message";
 
   async append(row: Omit<MessageRow, "id">): Promise<MessageRow> {
-    // Omit an undefined clientMsgId so CONTENT never stores a null key.
-    const data: Omit<MessageRow, "id"> = row.clientMsgId
-      ? row
-      : (() => {
-          const { clientMsgId: _drop, ...rest } = row;
-          return rest as Omit<MessageRow, "id">;
-        })();
+    // Drop undefined optional keys (clientMsgId, reply snapshot) so CONTENT
+    // never stores null fields.
+    const data = Object.fromEntries(
+      Object.entries(row).filter(([, v]) => v !== undefined),
+    ) as Omit<MessageRow, "id">;
     const created = await this.create(data);
     return created as unknown as MessageRow;
   }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Message } from '@pendi/types';
-	import { Flag } from '@lucide/svelte';
+	import { Flag, Reply } from '@lucide/svelte';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import { formatClock } from '$lib/time-format.js';
 
@@ -9,6 +9,8 @@
 		grouped = false,
 		isOwn = false,
 		showSender = false,
+		onreply,
+		onjump,
 		onreport
 	}: {
 		message: Message;
@@ -17,6 +19,10 @@
 		isOwn?: boolean;
 		/** Show the sender's name above others' bubbles (circle group threads). */
 		showSender?: boolean;
+		/** Start a reply to this message. */
+		onreply?: () => void;
+		/** Jump to (scroll to) the quoted parent message by id. */
+		onjump?: (id: string) => void;
 		/** Report this message (only offered for other people's messages). */
 		onreport?: () => void;
 	} = $props();
@@ -26,15 +32,46 @@
 	const pending = $derived(message.id.startsWith('tmp-'));
 </script>
 
+{#snippet replyButton()}
+	{#if onreply && !pending}
+		<button
+			type="button"
+			onclick={onreply}
+			aria-label="Reply to this message"
+			title="Reply"
+			class="shrink-0 rounded-full p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+		>
+			<Reply class="size-3.5" />
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet quote()}
+	{#if message.replyTo}
+		{@const rep = message.replyTo}
+		<button
+			type="button"
+			onclick={() => onjump?.(rep.id)}
+			class="mb-1.5 block w-full rounded-md border-l-2 border-primary/60 bg-foreground/5 px-2 py-1 text-left transition-colors hover:bg-foreground/10"
+		>
+			<span class="block text-[11px] font-medium text-primary/90">{rep.senderName}</span>
+			<span class="block truncate text-xs text-muted-foreground">{rep.text}</span>
+		</button>
+	{/if}
+{/snippet}
+
 {#if isOwn}
-	<div class={['flex justify-end', grouped ? 'mt-0.5' : 'mt-2']}>
+	<div class={['group flex items-end justify-end gap-1.5', grouped ? 'mt-0.5' : 'mt-2']}>
+		{@render replyButton()}
 		<div class="max-w-[85%]">
 			<div
+				data-mid={message.id}
 				class={[
-					'rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm break-words whitespace-pre-wrap',
+					'rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm break-words whitespace-pre-wrap transition-shadow',
 					pending && 'opacity-60'
 				]}
 			>
+				{@render quote()}
 				{message.text}
 			</div>
 			{#if !grouped}
@@ -53,10 +90,13 @@
 			{/if}
 			<div class="flex items-center gap-1.5">
 				<div
-					class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm break-words whitespace-pre-wrap"
+					data-mid={message.id}
+					class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm break-words whitespace-pre-wrap transition-shadow"
 				>
+					{@render quote()}
 					{message.text}
 				</div>
+				{@render replyButton()}
 				{#if onreport}
 					<button
 						type="button"

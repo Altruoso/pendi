@@ -3,6 +3,7 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
+	import { formatClock } from '$lib/time-format.js';
 
 	// Tap a chart column → how that day holds (held / plans to hold) the
 	// tapped quota: the headline number against its band, then the blocks
@@ -72,7 +73,7 @@
 		const h = Math.round(min / 30) / 2;
 		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
 	};
-	const hm = (iso: string): string => iso.slice(11, 16);
+	const hm = (iso: string): string => formatClock(iso.slice(11, 16));
 
 	// The blocks that feed this metric — fetched lazily per open (the
 	// deterministic plan, no AI spend), filtered by the same rules the

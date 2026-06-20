@@ -16,6 +16,7 @@
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { Plus, Trash2, Info, Sparkles, Clock } from '@lucide/svelte';
+	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
@@ -308,15 +309,8 @@
 									/>
 								</div>
 								<div class="space-y-1">
-									<Label class="text-xs" for="commute-{g.label}">Commute (min)</Label>
-									<Input
-										id="commute-{g.label}"
-										type="number"
-										min="0"
-										max="240"
-										step="5"
-										bind:value={g.commuteMin}
-									/>
+									<Label class="text-xs" for="commute-{g.label}">Commute</Label>
+									<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
 								</div>
 							</div>
 							<div class="space-y-1">

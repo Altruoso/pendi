@@ -12,6 +12,7 @@
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
 	import ExamPlanDialog from './exam-plan-dialog.svelte';
+	import { formatClock } from '$lib/time-format.js';
 
 	// Exams are OBLIGATION PURSUITS — owed to self, parents, or career, never
 	// hobbies (Sheldon & Elliot 1999's self-concordance axis; docs/GOALS.md).
@@ -194,7 +195,7 @@
 							<span class="block text-xs text-muted-foreground">
 								{#if plan.status === 'confirmed'}
 									{plan.examDate}{plan.slot
-										? ` · ${plan.slot.label} (${plan.slot.start}–${plan.slot.end})`
+										? ` · ${plan.slot.label} (${formatClock(plan.slot.start)}–${formatClock(plan.slot.end)})`
 										: ''}
 								{:else}
 									Tentative — confirm your slot once admit cards are out.
@@ -289,7 +290,10 @@
 						</Select.Trigger>
 						<Select.Content>
 							{#each slots as s (s.label)}
-								<Select.Item value={s.label} label={`${s.label} (${s.start}–${s.end})`} />
+								<Select.Item
+									value={s.label}
+									label={`${s.label} (${formatClock(s.start)}–${formatClock(s.end)})`}
+								/>
 							{/each}
 						</Select.Content>
 					</Select.Root>

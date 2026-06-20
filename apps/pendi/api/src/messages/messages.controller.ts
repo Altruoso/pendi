@@ -64,6 +64,7 @@ export class MessagesController {
       otherUserId,
       parsed.data.text,
       parsed.data.clientMsgId,
+      parsed.data.replyToId,
     );
   }
 
@@ -80,6 +81,7 @@ export class MessagesController {
       circleId,
       parsed.data.text,
       parsed.data.clientMsgId,
+      parsed.data.replyToId,
     );
   }
 

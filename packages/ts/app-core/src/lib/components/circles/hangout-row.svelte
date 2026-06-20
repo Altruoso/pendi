@@ -3,6 +3,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { CalendarHeart, Repeat, Check, Trash2 } from '@lucide/svelte';
 	import { localDateStr } from '$lib/local-date.js';
+	import Time from '$lib/components/time.svelte';
 
 	let {
 		hangout,
@@ -54,7 +55,7 @@
 	<div class="min-w-0 flex-1">
 		<p class="truncate text-sm font-medium">{hangout.title}</p>
 		<p class="truncate text-xs text-muted-foreground">
-			{when} · {hangout.startLocal} · {hangout.durationMin} min
+			{when} · <Time value={hangout.startLocal} /> · {hangout.durationMin} min
 			{#if goingCount}· {goingCount} going{/if}
 		</p>
 	</div>
