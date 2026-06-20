@@ -83,11 +83,14 @@ if [[ "${1:-}" =~ ^(android|ios)$ && "${2:-}" == "dev" ]]; then
 		exit 1
 	fi
 
+	# The API serves under the `/api` global prefix (see api/src/main.ts), so the
+	# baked base URL must include it — exactly like the root .env PUBLIC_API_URL
+	# (http://localhost:3000/api). Without it every call 404s (e.g. /oauth/providers).
+	export PUBLIC_API_URL="$TUNNEL_URL/api"
 	echo "── Pendi mobile dev ─────────────────────────────────"
-	echo "   API tunnel  $TUNNEL_URL → http://localhost:3000"
+	echo "   API tunnel  $TUNNEL_URL/api → http://localhost:3000/api"
 	echo "   Baked in as PUBLIC_API_URL for this run."
 	echo "─────────────────────────────────────────────────────"
-	export PUBLIC_API_URL="$TUNNEL_URL"
 
 	# Child (not exec) so the trap still tears the tunnel down on exit.
 	pnpm exec tauri "$@"

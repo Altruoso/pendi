@@ -59,7 +59,7 @@ class ConnStore {
 		// tunnel) and heal the store — the token stays valid, since it's the
 		// same API behind a new hostname.
 		if (
-			/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(this.apiUrl) &&
+			/^https:\/\/[a-z0-9-]+\.trycloudflare\.com(\/api)?\/?$/i.test(this.apiUrl) &&
 			defaultApiUrl &&
 			this.apiUrl !== defaultApiUrl
 		) {
