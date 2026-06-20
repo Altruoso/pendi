@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   type LlmProvider,
@@ -23,6 +23,7 @@ interface SarvamChatResponse {
 @Injectable()
 export class SarvamProvider implements LlmProvider {
   readonly id = 'sarvam';
+  private readonly logger = new Logger(SarvamProvider.name);
   private readonly apiKey: string | undefined;
   private readonly baseUrl: string;
 
@@ -69,11 +70,21 @@ export class SarvamProvider implements LlmProvider {
       },
       body: JSON.stringify(body),
     });
+
+    // Read the body once and log everything Sarvam returned — status, the model
+    // we asked for, and the full raw response (success or error).
+    const raw = await res.text();
+    this.logger.log(`Sarvam ${res.status} (${req.model}) → ${raw}`);
+
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      throw new Error(`Sarvam ${res.status}: ${detail.slice(0, 200)}`);
+      throw new Error(`Sarvam ${res.status}: ${raw.slice(0, 200)}`);
     }
-    const data = (await res.json()) as SarvamChatResponse;
+    let data: SarvamChatResponse;
+    try {
+      data = JSON.parse(raw) as SarvamChatResponse;
+    } catch {
+      throw new Error('Sarvam: response body was not valid JSON');
+    }
     const text = data.choices?.[0]?.message?.content ?? '';
     return {
       text,
