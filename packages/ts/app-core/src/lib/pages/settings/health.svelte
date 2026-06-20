@@ -10,6 +10,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import { health } from '$lib/health.svelte.js';
+	import { formatClock } from '$lib/time-format.js';
 
 	let busy = $state(false);
 
@@ -49,8 +50,7 @@
 
 	const updatedLabel = $derived.by(() => {
 		if (!health.lastFetchedAt) return null;
-		const d = new Date(health.lastFetchedAt);
-		return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+		return formatClock(new Date(health.lastFetchedAt));
 	});
 
 	const hasData = $derived(

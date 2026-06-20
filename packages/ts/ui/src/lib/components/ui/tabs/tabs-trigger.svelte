@@ -17,8 +17,9 @@
 		'group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-active:bg-transparent dark:group-data-[variant=line]/tabs-list:data-active:border-transparent dark:group-data-[variant=line]/tabs-list:data-active:bg-transparent',
 		// Active state in Pendi's selection language (primary tint) — the shadcn
 		// default (bg-background / dark:bg-input/30) is nearly invisible against
-		// the muted list pill on the warm dark themes.
-		'data-active:bg-primary/15 data-active:text-primary data-active:border-primary/25 dark:data-active:bg-primary/20 dark:data-active:text-primary',
+		// the muted list pill on the warm dark themes. Kept deliberately strong
+		// (solid tint + visible border + shadow) so the selected tab is obvious.
+		'data-active:bg-primary/20 data-active:text-primary data-active:font-semibold data-active:border-primary/45 data-active:shadow-sm dark:data-active:bg-primary/30 dark:data-active:text-primary dark:data-active:border-primary/50',
 		'after:bg-foreground after:absolute after:opacity-0 after:transition-opacity group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:bottom-[-5px] group-data-[orientation=horizontal]/tabs:after:h-0.5 group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-1 group-data-[orientation=vertical]/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-active:after:opacity-100',
 		className
 	)}

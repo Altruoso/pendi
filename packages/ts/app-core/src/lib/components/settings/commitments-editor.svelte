@@ -8,6 +8,8 @@
 	import { Button } from '@pendi/ui/button';
 	import { Plus, Pencil, Trash2, MapPin } from '@lucide/svelte';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
+	import Time from '$lib/components/time.svelte';
+	import CommuteField from './commute-field.svelte';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -90,7 +92,9 @@
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-sm font-medium">{c.label}</p>
 						<p class="text-xs text-muted-foreground">
-							{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · {c.start}–{c.end}
+							{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · <Time value={c.start} />–<Time
+								value={c.end}
+							/>
 							{#if c.location}
 								<span class="inline-flex items-center gap-0.5"
 									>· <MapPin class="size-3" />{c.location}</span
@@ -188,15 +192,8 @@
 					<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
 				</div>
 				<div class="space-y-1">
-					<Label for="commit-commute">Commute (min)</Label>
-					<Input
-						id="commit-commute"
-						type="number"
-						min="0"
-						max="240"
-						step="5"
-						bind:value={draft.commuteMin}
-					/>
+					<Label for="commit-commute">Commute</Label>
+					<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
 				</div>
 			</div>
 

@@ -6,6 +6,7 @@
 	import { Clock, Check } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { localDateStr } from '$lib/local-date.js';
+	import Time from '$lib/components/time.svelte';
 
 	let { open = $bindable(false), date }: { open?: boolean; date: string } = $props();
 
@@ -100,7 +101,9 @@
 							{#if r.selected}<Check class="size-3.5" />{/if}
 						</div>
 						<Clock class="size-4 text-muted-foreground" />
-						<span class="flex-1 tabular-nums text-sm">{r.start}–{r.end}</span>
+						<span class="flex-1 tabular-nums text-sm"
+							><Time value={r.start} />–<Time value={r.end} /></span
+						>
 					</button>
 				{/each}
 			</div>

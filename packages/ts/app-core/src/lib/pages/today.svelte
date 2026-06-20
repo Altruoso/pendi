@@ -19,6 +19,7 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
+	import { formatClock } from '$lib/time-format.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
@@ -207,8 +208,7 @@
 		detailsBlock = block;
 		detailsOpen = true;
 	}
-	const hhmmOf = (min: number) =>
-		`${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+	const hhmmOf = (min: number) => formatClock(min);
 
 	/** Mark how a block actually went — or unmark it (null): the manual
 	 *  path, mistaken taps included. Chat mirrors it. */
