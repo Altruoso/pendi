@@ -45,7 +45,7 @@ describe('ModelHubService', () => {
     const res = await hub.complete('amenity-enrich', REQ);
     expect(sarvam.calls).toHaveLength(1);
     expect(anthropic.calls).toHaveLength(0);
-    expect(sarvam.calls[0].model).toBe('sarvam-m');
+    expect(sarvam.calls[0].model).toBe('sarvam-30b');
     expect(res?.provider).toBe('sarvam');
   });
 

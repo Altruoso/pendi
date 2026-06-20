@@ -46,7 +46,7 @@ export class ModelHubService {
     const models: Record<string, string> = {
       anthropic:
         config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5',
-      sarvam: config.get<string>('PENDI_SARVAM_MODEL') ?? 'sarvam-m',
+      sarvam: config.get<string>('PENDI_SARVAM_MODEL') ?? 'sarvam-30b',
     };
 
     // PENDI_CLASSIFY_PROVIDER flips the whole classification group; a per-feature
