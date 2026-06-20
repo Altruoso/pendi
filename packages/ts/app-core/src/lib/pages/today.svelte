@@ -9,7 +9,7 @@
 		DateFormatter,
 		type CalendarDate
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Plus, Clock } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
@@ -595,9 +595,21 @@
 				<TodosCard />
 				<PursuitNudge />
 			{/if}
-			<div class="mb-3 flex justify-end gap-2">
+			<div class="mb-3 flex flex-wrap justify-end gap-2">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
 					<Clock class="size-4" /> Offer free time
+				</Button>
+				<!-- AI is the optional fast path; "Add event" is the manual door. Opens the
+				     Pendi chat prefilled to suggest how to fill the viewed day's free time. -->
+				<Button
+					size="sm"
+					variant="outline"
+					class="gap-1.5"
+					href="/chat/pendi?draft={encodeURIComponent(
+						`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
+					)}"
+				>
+					<Sparkles class="size-4" /> Ask Pendi to plan
 				</Button>
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
 					<Plus class="size-4" /> Add event
