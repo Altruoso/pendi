@@ -202,6 +202,12 @@ export class ModelHubService implements OnApplicationBootstrap {
         outTokens: usage?.outputTokens ?? 0,
         day,
       })
-      .catch(() => {});
+      .catch((err: unknown) =>
+        // Never blocks a classification, but log it — a silently-swallowed
+        // write once hid the metrics from ever landing at all.
+        this.logger.warn(
+          `Could not record model-hub metric: ${(err as Error).message}`,
+        ),
+      );
   }
 }

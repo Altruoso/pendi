@@ -135,7 +135,7 @@ export class LlmHubRepository extends BaseRepository {
    *  of the day creates the row cleanly. */
   async record(m: LlmMetricSample): Promise<void> {
     await this.db.query(
-      `UPSERT type::thing('llm_metric', [$feature, $provider, $day]) SET
+      `UPSERT type::record('llm_metric', [$feature, $provider, $day]) SET
          feature = $feature, provider = $provider, model = $model, day = $day,
          calls = (calls ?? 0) + 1,
          ok = (ok ?? 0) + $okN,
