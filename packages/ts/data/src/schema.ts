@@ -7,6 +7,8 @@ import type { Surreal } from "surrealdb";
 export async function defineCoreSchema(db: Surreal): Promise<void> {
   await db.query(`
     DEFINE TABLE IF NOT EXISTS profile SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS day_copy SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS health_snapshot SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS schedule SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS override SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS avatar SCHEMALESS;
@@ -42,6 +44,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS notification SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS notification_prefs SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS config SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS llm_config SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS llm_metric SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -86,5 +90,6 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS device_token_user ON device_token FIELDS user;
     DEFINE INDEX IF NOT EXISTS device_token_token ON device_token FIELDS token UNIQUE;
     DEFINE INDEX IF NOT EXISTS notification_user_created ON notification FIELDS user, createdAt;
+    DEFINE INDEX IF NOT EXISTS llm_metric_day ON llm_metric FIELDS day;
   `);
 }
