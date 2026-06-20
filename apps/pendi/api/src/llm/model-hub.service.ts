@@ -1,5 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
 import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
@@ -11,10 +16,10 @@ import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
  * under per-feature provider control.
  *
  * Only the classification step is on the hub today. The streaming chat agent
- * and the free-form copy generators (plan refine, reflection, suggestions)
- * still call Anthropic directly — they can migrate onto this seam later.
+ * and the free-form copy generators still call Anthropic directly.
  */
 export type LlmFeature = 'amenity-enrich' | 'game-classify';
+const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify'];
 
 interface Route {
   provider: string;
@@ -22,36 +27,41 @@ interface Route {
 }
 
 const PROVIDERS = ['anthropic', 'sarvam'] as const;
+/** How long an admin route override is cached before re-reading the DB. */
+const OVERRIDES_TTL_MS = 15_000;
 
 /**
- * Routes each feature to providers and picks which one actually runs, so
- * provider/model is a config decision, not a code change. Per the integration,
- * the classification step prefers Sarvam, with Claude as an automatic fallback
- * when Sarvam isn't keyed and the deterministic engine below that — AI is a
- * feature, never a gate.
+ * Routes each feature to providers and picks which one runs. Provider/model is
+ * a config decision, not a code change: env sets the defaults, and an admin
+ * override in the shared DB (read here, cached briefly) repoints a feature at
+ * runtime. The non-preferred provider stays on as a fallback, and a fully
+ * unconfigured feature returns null so callers use their deterministic floor —
+ * AI is a feature, never a gate. Every call is metered (best-effort).
  */
 @Injectable()
-export class ModelHubService {
+export class ModelHubService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(ModelHubService.name);
   private readonly providers: Record<string, LlmProvider>;
+  private readonly models: Record<string, string>;
   private readonly routes: Record<LlmFeature, Route[]>;
+  private overrides: Record<string, LlmRouteOverride> = {};
+  private overridesAt = 0;
 
   constructor(
     config: ConfigService,
     anthropic: AnthropicProvider,
     sarvam: SarvamProvider,
+    private readonly hub: LlmHubRepository,
   ) {
     this.providers = { anthropic, sarvam };
 
     // Each provider's model for classification-style calls.
-    const models: Record<string, string> = {
+    this.models = {
       anthropic:
         config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5',
       sarvam: config.get<string>('PENDI_SARVAM_MODEL') ?? 'sarvam-30b',
     };
 
-    // PENDI_CLASSIFY_PROVIDER flips the whole classification group; a per-feature
-    // PENDI_LLM_<FEATURE>_PROVIDER overrides one feature. The non-preferred
-    // provider always stays on as a fallback when the preferred key is unset.
     const groupDefault =
       config.get<string>('PENDI_CLASSIFY_PROVIDER')?.toLowerCase() ?? 'sarvam';
 
@@ -60,11 +70,10 @@ export class ModelHubService {
       const preferred = (
         config.get<string>(envKey) ?? groupDefault
       ).toLowerCase();
-      // Preferred provider first, the rest after, in declared order.
       const ranked = [...PROVIDERS].sort((a, b) =>
         a === preferred ? -1 : b === preferred ? 1 : 0,
       );
-      return ranked.map((p) => ({ provider: p, model: models[p] }));
+      return ranked.map((p) => ({ provider: p, model: this.models[p] }));
     };
 
     this.routes = {
@@ -73,8 +82,37 @@ export class ModelHubService {
     };
   }
 
-  /** First configured (provider, model) for a feature, or null. */
-  private resolve(
+  /**
+   * Publish a capabilities snapshot (which providers are keyed + each feature's
+   * env default) so the admin console can render the switch UI without holding
+   * provider API keys. Best-effort — a DB hiccup must never block boot.
+   *
+   * Runs on `onApplicationBootstrap` (not `onModuleInit`) so the publish fires
+   * after DbService has connected — `onModuleInit` ordering across the global
+   * DbModule isn't guaranteed, and an early run threw "Pendi DB not connected".
+   */
+  async onApplicationBootstrap(): Promise<void> {
+    const providers: Record<string, { configured: boolean; model: string }> =
+      {};
+    for (const id of PROVIDERS) {
+      providers[id] = {
+        configured: this.providers[id].isConfigured(),
+        model: this.models[id],
+      };
+    }
+    const defaults: Record<string, LlmRouteOverride> = {};
+    for (const f of FEATURES) defaults[f] = this.routes[f][0];
+    try {
+      await this.hub.setStatus({ providers, features: FEATURES, defaults });
+    } catch (err) {
+      this.logger.warn(
+        `Could not publish model-hub status: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /** Default env candidate chain → first configured provider. */
+  private resolveDefault(
     feature: LlmFeature,
   ): { provider: LlmProvider; model: string } | null {
     for (const route of this.routes[feature]) {
@@ -84,23 +122,86 @@ export class ModelHubService {
     return null;
   }
 
-  /** Whether any provider can serve this feature (drives the AI-on/off flag). */
+  /** Apply the admin override when its provider is keyed; else env default. */
+  private resolve(
+    feature: LlmFeature,
+    override?: LlmRouteOverride,
+  ): { provider: LlmProvider; model: string } | null {
+    if (override) {
+      const provider = this.providers[override.provider];
+      if (provider?.isConfigured()) return { provider, model: override.model };
+    }
+    return this.resolveDefault(feature);
+  }
+
+  /** Whether any provider can serve this feature (drives the AI-on/off flag).
+   *  Independent of the override — it only narrows which keyed provider runs. */
   isAvailable(feature: LlmFeature): boolean {
-    return this.resolve(feature) !== null;
+    return this.resolveDefault(feature) !== null;
+  }
+
+  /** Per-feature override map, refreshed from the DB at most every 15s. */
+  private async currentOverrides(): Promise<Record<string, LlmRouteOverride>> {
+    const now = Date.now();
+    if (now - this.overridesAt < OVERRIDES_TTL_MS) return this.overrides;
+    this.overridesAt = now;
+    try {
+      const cfg = await this.hub.getRoutes();
+      this.overrides = cfg?.features ?? {};
+    } catch {
+      // Keep the last-known overrides on a transient read failure.
+    }
+    return this.overrides;
   }
 
   /**
    * Run a completion for a feature. Returns null when no provider is configured
    * — callers treat that exactly like "no API key" and use their deterministic
    * floor. Provider/transport errors propagate so the caller's try/catch can
-   * fall back the same way.
+   * fall back the same way. Every call is metered (best-effort, non-blocking).
    */
   async complete(
     feature: LlmFeature,
     req: Omit<LlmRequest, 'model'>,
   ): Promise<LlmResponse | null> {
-    const resolved = this.resolve(feature);
+    const overrides = await this.currentOverrides();
+    const resolved = this.resolve(feature, overrides[feature]);
     if (!resolved) return null;
-    return resolved.provider.complete({ ...req, model: resolved.model });
+    const day = new Date().toISOString().slice(0, 10);
+    const t0 = Date.now();
+    try {
+      const res = await resolved.provider.complete({
+        ...req,
+        model: resolved.model,
+      });
+      this.meter(feature, resolved, true, Date.now() - t0, res.usage, day);
+      return res;
+    } catch (err) {
+      this.meter(feature, resolved, false, Date.now() - t0, undefined, day);
+      throw err;
+    }
+  }
+
+  /** Fire-and-forget metric write — never delays or fails a classification. */
+  private meter(
+    feature: string,
+    resolved: { provider: LlmProvider; model: string },
+    ok: boolean,
+    latencyMs: number,
+    usage: LlmResponse['usage'],
+    day: string,
+  ): void {
+    void this.hub
+      .record({
+        feature,
+        provider: resolved.provider.id,
+        model: resolved.model,
+        ok,
+        latencyMs,
+        inTokens: usage?.inputTokens ?? 0,
+        outTokens: usage?.outputTokens ?? 0,
+        day,
+      })
+      .catch(() => {});
   }
 }

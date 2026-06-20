@@ -1,8 +1,16 @@
 import { ModelHubService } from './model-hub.service';
 import type { ConfigService } from '@nestjs/config';
+import type { LlmHubRepository } from '@pendi/data';
 import type { AnthropicProvider } from './anthropic.provider';
 import type { SarvamProvider } from './sarvam.provider';
 import type { LlmRequest, LlmResponse } from './llm-provider';
+
+// No DB-backed overrides in these tests — routing falls to the env defaults.
+const fakeHub = {
+  getRoutes: async () => null,
+  setStatus: async () => {},
+  record: async () => {},
+} as unknown as LlmHubRepository;
 
 function cfg(env: Record<string, string>): ConfigService {
   return { get: (k: string) => env[k] } as unknown as ConfigService;
@@ -32,6 +40,7 @@ function build(
     cfg(env),
     anthropic as unknown as AnthropicProvider,
     sarvam as unknown as SarvamProvider,
+    fakeHub,
   );
   return { hub, sarvam, anthropic };
 }

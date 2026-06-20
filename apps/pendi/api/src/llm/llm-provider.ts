@@ -41,6 +41,12 @@ export interface LlmRequest {
   json?: LlmJsonSchema;
 }
 
+/** Token usage for one completion, normalized across providers. */
+export interface LlmUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface LlmResponse {
   /** Raw assistant text (the model's reply — JSON or prose). */
   text: string;
@@ -50,6 +56,8 @@ export interface LlmResponse {
   provider: string;
   /** The model that served it. */
   model: string;
+  /** Token usage when the provider reports it. */
+  usage?: LlmUsage;
 }
 
 export interface LlmProvider {

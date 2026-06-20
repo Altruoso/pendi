@@ -61,6 +61,12 @@ export class AnthropicProvider implements LlmProvider {
       json: req.json ? parseJsonLoose(text) : undefined,
       provider: this.id,
       model: req.model,
+      usage: msg.usage
+        ? {
+            inputTokens: msg.usage.input_tokens,
+            outputTokens: msg.usage.output_tokens,
+          }
+        : undefined,
     };
   }
 }

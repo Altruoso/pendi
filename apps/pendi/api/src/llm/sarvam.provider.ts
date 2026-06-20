@@ -9,6 +9,7 @@ import {
 
 interface SarvamChatResponse {
   choices?: { message?: { content?: string | null } }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
 /**
@@ -91,6 +92,12 @@ export class SarvamProvider implements LlmProvider {
       json: req.json ? parseJsonLoose(text) : undefined,
       provider: this.id,
       model: req.model,
+      usage: data.usage
+        ? {
+            inputTokens: data.usage.prompt_tokens ?? 0,
+            outputTokens: data.usage.completion_tokens ?? 0,
+          }
+        : undefined,
     };
   }
 }
