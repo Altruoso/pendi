@@ -65,6 +65,21 @@
 		if (container) container.scrollTop = container.scrollHeight;
 	}
 
+	// Reply-to-message: the bubble being replied to (null = composing normally).
+	let replyingTo = $state<Message | null>(null);
+	function startReply(m: Message) {
+		// A not-yet-saved optimistic message has no server id to link to.
+		if (m.id.startsWith('tmp-')) return;
+		replyingTo = m;
+	}
+	function jumpToMessage(id: string) {
+		const el = container?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
+		if (!(el instanceof HTMLElement)) return;
+		el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		el.classList.add('ring-2', 'ring-primary/50');
+		setTimeout(() => el.classList.remove('ring-2', 'ring-primary/50'), 1200);
+	}
+
 	// Open (and switch) the thread. Re-runs whenever conversationId changes.
 	$effect(() => {
 		const id = conversationId;
@@ -112,6 +127,7 @@
 
 	async function send(text: string) {
 		const clientMsgId = crypto.randomUUID();
+		const replyTarget = replyingTo;
 		const me: PublicUser = auth.user
 			? { id: auth.user.id, name: auth.user.name, email: auth.user.email }
 			: { id: meId, name: 'You', email: '' };
@@ -121,17 +137,27 @@
 			scope: kind,
 			sender: me,
 			text,
+			...(replyTarget
+				? {
+						replyTo: {
+							id: replyTarget.id,
+							senderName: replyTarget.sender.name,
+							text: replyTarget.text.slice(0, 200)
+						}
+					}
+				: {}),
 			clientMsgId,
 			createdAt: new Date().toISOString()
 		};
 		conversations.appendOptimistic(conversationId, optimistic);
+		replyingTo = null;
 		stickToBottom = true;
 		void tick().then(scrollToBottom);
 		try {
 			const real =
 				kind === 'dm'
-					? await api.sendDirectMessage(targetId, text, clientMsgId)
-					: await api.sendCircleMessage(targetId, text, clientMsgId);
+					? await api.sendDirectMessage(targetId, text, clientMsgId, replyTarget?.id)
+					: await api.sendCircleMessage(targetId, text, clientMsgId, replyTarget?.id);
 			conversations.reconcile(conversationId, real);
 		} catch {
 			conversations.dropOptimistic(conversationId, clientMsgId);
@@ -171,6 +197,8 @@
 						{grouped}
 						{isOwn}
 						{showSender}
+						onreply={() => startReply(msg)}
+						onjump={jumpToMessage}
 						onreport={isOwn ? undefined : () => reportMessage(msg.id)}
 					/>
 				{/each}
@@ -178,7 +206,11 @@
 		{/if}
 	</div>
 
-	<MessageComposer onSend={send} />
+	<MessageComposer
+		onSend={send}
+		replyingTo={replyingTo ? { senderName: replyingTo.sender.name, text: replyingTo.text } : null}
+		onCancelReply={() => (replyingTo = null)}
+	/>
 </div>
 
 <ReportDialog

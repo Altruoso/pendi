@@ -1233,10 +1233,12 @@ export class PendiClient {
     userId: string,
     text: string,
     clientMsgId?: string,
+    replyToId?: string,
   ): Promise<Message> {
     return Message.parse(
       await this.post(`/messages/dm/${encodeURIComponent(userId)}`, {
         text,
+        ...(replyToId ? { replyToId } : {}),
         ...(clientMsgId ? { clientMsgId } : {}),
       }),
     );
@@ -1246,10 +1248,12 @@ export class PendiClient {
     circleId: string,
     text: string,
     clientMsgId?: string,
+    replyToId?: string,
   ): Promise<Message> {
     return Message.parse(
       await this.post(`/messages/circle/${encodeURIComponent(circleId)}`, {
         text,
+        ...(replyToId ? { replyToId } : {}),
         ...(clientMsgId ? { clientMsgId } : {}),
       }),
     );

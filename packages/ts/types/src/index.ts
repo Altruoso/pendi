@@ -1610,6 +1610,18 @@ export function parseConversationId(
   throw new Error(`Unrecognized conversation id: ${id}`);
 }
 
+/**
+ * A denormalized snapshot of the message being replied to — frozen at send time
+ * (like WhatsApp), so the quote renders with no extra fetch and survives the
+ * parent later being edited or deleted.
+ */
+export const MessageReply = z.object({
+  id: z.string(),
+  senderName: z.string(),
+  text: z.string(),
+});
+export type MessageReply = z.infer<typeof MessageReply>;
+
 /** A single human/circle message. `clientMsgId` is the client's idempotency key. */
 export const Message = z.object({
   id: z.string(),
@@ -1617,6 +1629,8 @@ export const Message = z.object({
   scope: z.enum(["dm", "circle"]),
   sender: PublicUser,
   text: z.string().min(1).max(4000),
+  /** Set when this message is a reply — a snapshot of its parent. */
+  replyTo: MessageReply.optional(),
   clientMsgId: z.string().optional(),
   createdAt: z.iso.datetime(),
 });
@@ -1652,6 +1666,8 @@ export const SendMessageRequest = z.object({
   // Trim first so whitespace-only messages ("   ") are rejected, and stored
   // text has no leading/trailing padding.
   text: z.string().trim().min(1).max(4000),
+  /** Record id of the message being replied to (same conversation). */
+  replyToId: z.string().max(256).optional(),
   /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
   clientMsgId: z.string().max(64).optional(),
 });
