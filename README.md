@@ -16,15 +16,15 @@ day) built on shadcn-svelte. Components live in `@pendi/ui`; calendars use
 
 pnpm + Turborepo monorepo.
 
-| Path                     | Package          | Tech                        |
-| ------------------------ | ---------------- | --------------------------- |
-| `apps/pendi/api`         | `@pendi/api`     | NestJS API                  |
-| `apps/pendi/web`         | `@pendi/web`     | SvelteKit (SPA)             |
-| `apps/pendi/native`      | `@pendi/native`  | Tauri + SvelteKit           |
-| `packages/ts/types`      | `@pendi/types`   | Shared Zod schemas (tsup)   |
-| `packages/ts/client`     | `@pendi/client`  | Backend-agnostic API client |
-| `packages/ts/app-core`   | `@pendi/app-core`| Shared cross-client logic   |
-| `packages/ts/ui`         | `@pendi/ui`      | Shared Svelte components     |
+| Path                   | Package           | Tech                        |
+| ---------------------- | ----------------- | --------------------------- |
+| `apps/pendi/api`       | `@pendi/api`      | NestJS API                  |
+| `apps/pendi/web`       | `@pendi/web`      | SvelteKit (SPA)             |
+| `apps/pendi/native`    | `@pendi/native`   | Tauri + SvelteKit           |
+| `packages/ts/types`    | `@pendi/types`    | Shared Zod schemas (tsup)   |
+| `packages/ts/client`   | `@pendi/client`   | Backend-agnostic API client |
+| `packages/ts/app-core` | `@pendi/app-core` | Shared cross-client logic   |
+| `packages/ts/ui`       | `@pendi/ui`       | Shared Svelte components    |
 
 ## Run it (Docker — the easy way)
 
@@ -72,8 +72,9 @@ switcher — to point it at a different API you change `PUBLIC_API_URL` and rebu
 its **default** endpoint, but may switch to a self-hosted instance at runtime.
 
 ```bash
-# .env
-PUBLIC_API_URL=http://localhost:3000
+# .env — must include the `/api` global prefix (see apps/pendi/api/src/main.ts);
+# without it every call 404s (e.g. /oauth/providers).
+PUBLIC_API_URL=http://localhost:3000/api
 ```
 
 ## Testing the web client against the API

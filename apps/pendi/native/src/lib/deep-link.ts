@@ -72,7 +72,9 @@ async function handle(raw: string): Promise<void> {
 				/* ignore — onboarding still works */
 			}
 		}
-		await goto(isNew ? '/onboarding' : '/');
+		// New social signups go to the native profile wizard (the shell hosts it
+		// at /welcome/profile, not the web shell's /onboarding).
+		await goto(isNew ? '/welcome/profile' : '/');
 	} catch {
 		toast.error('Sign-in didn’t finish. Try again, or use your email.');
 		await goto('/welcome');

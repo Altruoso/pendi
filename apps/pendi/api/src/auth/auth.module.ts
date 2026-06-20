@@ -79,6 +79,11 @@ const AUTH_DB = Symbol('AUTH_DB');
           // (otherwise Better Auth rejects it with "Invalid origin") without
           // having to pin CORS_ORIGIN in dev, where CORS stays permissive.
           trustedOrigins: (() => {
+            // In development, trust any origin — "*" matches any host in Better
+            // Auth's origin/callback check — so the rotating Cloudflare dev-tunnel
+            // hostname and arbitrary LAN/emulator origins are accepted without
+            // re-pinning CORS_ORIGIN each run. Production stays locked to the list.
+            if (config.get<string>('NODE_ENV') !== 'production') return ['*'];
             const origins = config
               .get<string>('CORS_ORIGIN')
               ?.split(',')

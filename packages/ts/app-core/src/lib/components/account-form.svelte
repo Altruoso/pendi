@@ -32,8 +32,21 @@
 	// Social sign-up is the same OAuth flow as sign-in — it creates the account if
 	// one doesn't exist, then the callback routes new users here into the profile
 	// steps (account step auto-skipped once signed in).
+	//
+	// Social sign-up also creates an account, so it must clear the same age +
+	// legal bar as email. We enforce that with validation, not a disabled button:
+	// the buttons stay live, and clicking without consent surfaces the checkbox
+	// errors (a greyed-out button reads as broken — see onboarding-no-extra-steps).
+	async function consentGiven(): Promise<boolean> {
+		const [age, legal] = await Promise.all([
+			form.validate('over13'),
+			form.validate('acceptedLegal')
+		]);
+		return !(age?.length || legal?.length);
+	}
+
 	async function signUpDiscord() {
-		if (!canSocial) return;
+		if (!(await consentGiven())) return;
 		error = '';
 		discordBusy = true;
 		try {
@@ -50,7 +63,7 @@
 	}
 
 	async function signUpGoogle() {
-		if (!canSocial) return;
+		if (!(await consentGiven())) return;
 		error = '';
 		googleBusy = true;
 		try {
@@ -97,10 +110,6 @@
 		}
 	});
 	const { form: formData, enhance, submitting } = form;
-
-	// Social sign-up also creates an account, so it must clear the same bar as
-	// email: both boxes ticked before the OAuth buttons do anything.
-	const canSocial = $derived($formData.over13 === true && $formData.acceptedLegal === true);
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
@@ -215,26 +224,10 @@
 
 	<div class="space-y-3">
 		{#if auth.socialProviders.google}
-			<GoogleButton
-				label="Sign up with Google"
-				loading={googleBusy}
-				disabled={!canSocial}
-				onclick={signUpGoogle}
-			/>
+			<GoogleButton label="Sign up with Google" loading={googleBusy} onclick={signUpGoogle} />
 		{/if}
 		{#if auth.socialProviders.discord}
-			<DiscordButton
-				label="Sign up with Discord"
-				loading={discordBusy}
-				disabled={!canSocial}
-				onclick={signUpDiscord}
-			/>
+			<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />
 		{/if}
 	</div>
-	{#if !canSocial}
-		<p class="mt-3 text-xs text-muted-foreground">
-			Confirm your age and accept the Privacy Policy and Terms above to continue with Google or
-			Discord.
-		</p>
-	{/if}
 {/if}
