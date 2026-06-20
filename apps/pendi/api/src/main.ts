@@ -13,10 +13,15 @@ async function bootstrap() {
   });
 
   // Allow the web/native clients (and self-hosted setups) to call the API from a
-  // different origin. CORS_ORIGIN is a comma-separated allowlist; defaults to any
-  // origin in development.
+  // different origin. In production CORS_ORIGIN is a comma-separated allowlist; in
+  // development we reflect any origin so the rotating Cloudflare dev-tunnel
+  // hostname (and arbitrary LAN/emulator origins) work without re-pinning the list.
+  const isProd = process.env.NODE_ENV === 'production';
   const origins = process.env.CORS_ORIGIN?.split(',').map((o) => o.trim());
-  app.enableCors({ origin: origins ?? true, credentials: true });
+  app.enableCors({
+    origin: isProd ? (origins ?? true) : true,
+    credentials: true,
+  });
 
   // Serve the whole API under /api so it can share a domain with the web app
   // (app.pendi.io/* → app, app.pendi.io/api/* → API). Better Auth is already
