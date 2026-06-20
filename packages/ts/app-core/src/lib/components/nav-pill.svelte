@@ -42,6 +42,12 @@
 	let confirmOpen = $state(false);
 	let busy = $state(false);
 	let avatarUrl = $state<string | null>(null);
+	// Whether the user has a saved profile yet. "Recreate schedule" rebuilds the
+	// standing schedule FROM that profile, so before onboarding creates one there
+	// is nothing to rebuild — offering it just yields "Couldn't recreate your
+	// schedule." We gate the row on this (starts false so a destructive action is
+	// never offered until we've confirmed a profile exists).
+	let hasProfile = $state(false);
 
 	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
 
@@ -103,6 +109,22 @@
 	// Refresh the photo each time the menu opens, so a new upload shows up here too.
 	$effect(() => {
 		if (menuOpen) void loadAvatar();
+	});
+
+	// Whether a profile exists drives the "Recreate schedule" row's visibility.
+	// A network/error blip leaves the previous answer untouched rather than
+	// hiding a valid action.
+	async function refreshProfilePresence() {
+		try {
+			hasProfile = !!(await loadProfile());
+		} catch {
+			// Keep the last-known answer on a transient failure.
+		}
+	}
+	onMount(refreshProfilePresence);
+	// Re-check when the menu opens so a freshly-completed onboarding reveals it.
+	$effect(() => {
+		if (menuOpen) void refreshProfilePresence();
 	});
 
 	// ── Native Liquid Glass bottom nav (iOS / macOS) ────────────────────────
@@ -265,7 +287,9 @@
 				rows.push({ id: 'health', label: 'Health details', sfSymbol: 'heart' });
 		}
 		rows.push({ id: 'settings', label: 'Settings', sfSymbol: 'gearshape' });
-		rows.push({ id: 'recreate', label: 'Recreate schedule', sfSymbol: 'arrow.clockwise' });
+		// Only when there's a profile to rebuild from (see hasProfile).
+		if (hasProfile)
+			rows.push({ id: 'recreate', label: 'Recreate schedule', sfSymbol: 'arrow.clockwise' });
 		rows.push({
 			id: 'logout',
 			label: 'Log out',
@@ -663,13 +687,15 @@
 	>
 		<Settings class="size-4 text-muted-foreground" /> Settings
 	</button>
-	<button
-		type="button"
-		onclick={openRecreate}
-		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
-	>
-		<RefreshCw class="size-4 text-muted-foreground" /> Recreate schedule
-	</button>
+	{#if hasProfile}
+		<button
+			type="button"
+			onclick={openRecreate}
+			class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+		>
+			<RefreshCw class="size-4 text-muted-foreground" /> Recreate schedule
+		</button>
+	{/if}
 
 	<div class="my-1 border-t"></div>
 
