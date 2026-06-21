@@ -214,7 +214,7 @@
 						{/each}
 					</Select.Content>
 				</Select.Root>
-				<Button type="button" variant="outline" size="icon" onclick={add}>
+				<Button type="button" variant="outline" size="icon" aria-label="Add hobby" onclick={add}>
 					<Plus class="size-4" />
 				</Button>
 			</div>
@@ -234,6 +234,7 @@
 									variant="ghost"
 									size="icon"
 									class="text-destructive"
+									aria-label="Remove {g.label}"
 									onclick={() => remove(g.label)}
 								>
 									<Trash2 class="size-4" />

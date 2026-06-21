@@ -105,7 +105,13 @@
 							{/if}
 						</p>
 					</div>
-					<Button type="button" variant="ghost" size="icon" onclick={() => openEdit(c)}>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						aria-label="Edit {c.label}"
+						onclick={() => openEdit(c)}
+					>
 						<Pencil class="size-4" />
 					</Button>
 					<Button
@@ -113,6 +119,7 @@
 						variant="ghost"
 						size="icon"
 						class="text-destructive"
+						aria-label="Remove {c.label}"
 						onclick={() => remove(c.id)}
 					>
 						<Trash2 class="size-4" />
