@@ -22,6 +22,13 @@ jobs:
     name: Onboarding E2E (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Layer the CI override so every `docker compose` call below uses ephemeral,
+    # in-memory stateful services (see docker-compose.ci.yml). The dev stack's
+    # on-disk ./db/* volumes are created root-owned in CI, and the non-root
+    # service images can't write them — which otherwise hangs the API forever on
+    # its startup DB connect.
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,7 +72,7 @@ jobs:
               sleep 2
             done
             echo "::error::$name never became ready ($url)"
-            docker compose logs --tail=150 packages api web
+            docker compose logs --tail=150 packages api web surrealdb valkey minio
             return 1
           }
           wait_for "API" "http://localhost:3000/api"
@@ -77,9 +84,9 @@ jobs:
       - name: Run onboarding E2E
         run: pnpm --filter @pendi/web test:e2e
 
-      - name: Dump API/web logs on failure
+      - name: Dump stack logs on failure
         if: failure()
-        run: docker compose logs --tail=200 packages api web
+        run: docker compose logs --tail=200 packages api web surrealdb valkey minio
 
       - name: Tear down the stack
         if: always()

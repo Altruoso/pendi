@@ -1,0 +1,26 @@
+# CI-only override for the E2E workflow. Layered on top of docker-compose.yml
+# (via COMPOSE_FILE in .github/workflows/e2e.yml).
+#
+# Why: the dev stack persists data under ./db/* (gitignored) with on-disk
+# backends. In CI those dirs are created fresh and ROOT-owned by the Docker
+# daemon, but the service images run as non-root (surrealdb is distroless
+# `nonroot`), so they can't write their stores — SurrealDB then never serves and
+# the API hangs forever on its startup DB connect. E2E runs want no persistence
+# anyway, so make every stateful service ephemeral: SurrealDB in-memory, and no
+# host volumes (data lives in each container's own writable layer). Fresh, fast,
+# and free of host-permission issues every run.
+services:
+  surrealdb:
+    # `memory` backend — no disk, no volume perms, ready almost instantly.
+    command: >
+      start --log info
+      --username ${SURREALDB_USER:-root}
+      --password ${SURREALDB_PASS:-pendi-dev-password}
+      memory
+    volumes: !override []
+
+  valkey:
+    volumes: !override []
+
+  minio:
+    volumes: !override []
