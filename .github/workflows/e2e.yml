@@ -1,0 +1,104 @@
+name: E2E
+
+permissions:
+  contents: read
+
+# End-to-end onboarding / auth tests (Playwright) against the real stack —
+# the same `docker compose` stack used for dev. Catches the regressions that
+# slip past unit tests: broken OAuth start, commitment editor, step navigation.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+jobs:
+  e2e:
+    name: Onboarding E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Layer the CI override so every `docker compose` call below uses ephemeral,
+    # in-memory stateful services (see docker-compose.ci.yml). The dev stack's
+    # on-disk ./db/* volumes are created root-owned in CI, and the non-root
+    # service images can't write them — which otherwise hangs the API forever on
+    # its startup DB connect.
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      # Installs Node + pnpm and seeds .env from .env.example (also what the
+      # compose stack reads), then installs deps on the runner so Playwright
+      # itself can run here against the containers.
+      - uses: ./.github/actions/setup-pnpm
+
+      # .env.example ships the OAuth providers commented out, so the social
+      # buttons wouldn't render. Add throwaway creds so the "hand-off" test
+      # exercises the real start flow — the values never reach a provider
+      # (the test intercepts the redirect before it leaves).
+      - name: Enable dummy OAuth providers for the test stack
+        run: |
+          {
+            echo "DISCORD_CLIENT_ID=ci-dummy-discord-id"
+            echo "DISCORD_CLIENT_SECRET=ci-dummy-discord-secret"
+            echo "GOOGLE_CLIENT_ID=ci-dummy-google-id"
+            echo "GOOGLE_CLIENT_SECRET=ci-dummy-google-secret"
+          } >> .env
+
+      # Brings up api + web and (via depends_on) surrealdb, valkey, minio,
+      # mailpit, and the one-shot package builder. Detached; readiness is polled
+      # below since the compose services have no healthchecks.
+      - name: Start the stack
+        run: docker compose up -d --build api web
+
+      - name: Wait for the stack to be ready
+        run: |
+          wait_for() {
+            local name="$1" url="$2"
+            echo "Waiting for $name at $url ..."
+            for i in $(seq 1 180); do
+              if [ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$url" || true)" = "200" ]; then
+                echo "$name is ready."
+                return 0
+              fi
+              sleep 2
+            done
+            echo "::error::$name never became ready ($url)"
+            docker compose logs --tail=150 packages api web surrealdb valkey minio
+            return 1
+          }
+          wait_for "API" "http://localhost:3000/api"
+          wait_for "Web app" "http://localhost:5173"
+
+      - name: Install Playwright browser
+        run: pnpm --filter @pendi/web exec playwright install --with-deps chromium
+
+      - name: Run onboarding E2E
+        run: pnpm --filter @pendi/web test:e2e
+
+      - name: Dump stack logs on failure
+        if: failure()
+        run: docker compose logs --tail=200 packages api web surrealdb valkey minio
+
+      - name: Tear down the stack
+        if: always()
+        run: docker compose down -v
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/pendi/web/playwright-report
+            apps/pendi/web/test-results
+          retention-days: 7
+          if-no-files-found: ignore

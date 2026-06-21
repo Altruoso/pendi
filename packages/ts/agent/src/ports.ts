@@ -25,6 +25,7 @@ import type {
   Reminder,
   Pursuit,
   CreatePursuitRequest,
+  Rhythm,
   LogPursuitProgressRequest,
   PursuitLogEntry,
   FinishPushRequest,
@@ -120,6 +121,18 @@ export interface ExamsPort {
   create(userId: string, req: CreateExamPlanRequest): Promise<ExamPlan>;
 }
 
+/** The "pick it back up" tracker. Mirrors RhythmRepository so both runtimes
+ *  satisfy it structurally — `track_rhythm` upserts by label over these. */
+export interface RhythmsPort {
+  listByUser(userId: string): Promise<Rhythm[]>;
+  createFor(userId: string, rhythm: Omit<Rhythm, "id">): Promise<Rhythm>;
+  patch(
+    userId: string,
+    id: string,
+    data: Partial<Omit<Rhythm, "id">>,
+  ): Promise<Rhythm | null>;
+}
+
 export interface GameClassifierPort {
   classify(title: string): Promise<ClassifyGameResponse>;
 }
@@ -148,6 +161,7 @@ export interface ToolCtx {
   reminders: RemindersPort;
   profiles: ProfilesPort;
   pursuits: PursuitsPort;
+  rhythms: RhythmsPort;
   exams: ExamsPort;
   gameClassifier: GameClassifierPort;
   weather: WeatherPort;

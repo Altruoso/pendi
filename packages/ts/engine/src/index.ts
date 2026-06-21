@@ -28,6 +28,7 @@ export * from "./health.js";
 export * from "./health-insights.js";
 export * from "./sleep-guidance.js";
 export * from "./pursuits.js";
+export * from "./rhythms.js";
 export * from "./backlog.js";
 export * from "./pursuit-context.js";
 export * from "./health-context.js";

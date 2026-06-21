@@ -20,7 +20,11 @@
 
 	$effect(() => {
 		const mins = unit === 'h' ? Math.round((amount ?? 0) * 60) : Math.round(amount ?? 0);
-		value = Math.max(0, Math.min(max, mins));
+		const clamped = Math.max(0, Math.min(max, mins));
+		// Only write on a real change. Writing unconditionally re-runs this effect
+		// via the bound `value` (especially when it's a store-backed field like a
+		// goal/commitment's commuteMin), looping until `effect_update_depth_exceeded`.
+		if (clamped !== value) value = clamped;
 	});
 
 	function setUnit(u: string) {

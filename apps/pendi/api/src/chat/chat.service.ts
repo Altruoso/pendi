@@ -12,7 +12,7 @@ import {
   type ToolCtx,
 } from '@pendi/agent';
 import { ProfileRepository } from '../profile/profile.repository';
-import { HealthSnapshotRepository } from '@pendi/data';
+import { HealthSnapshotRepository, RhythmRepository } from '@pendi/data';
 import { ChatMessageRepository } from './chat.repository';
 import {
   MediaReleaseRepository,
@@ -60,6 +60,7 @@ export class ChatService {
     private readonly pursuitsSvc: PursuitsService,
     private readonly gameClassifier: GameClassifierService,
     private readonly exams: ExamsService,
+    private readonly rhythms: RhythmRepository,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -95,6 +96,7 @@ export class ChatService {
       trackedMedia: this.trackedMedia,
       profiles: this.profiles,
       pursuits: this.pursuitsSvc,
+      rhythms: this.rhythms,
       gameClassifier: this.gameClassifier,
       exams: this.exams,
     };

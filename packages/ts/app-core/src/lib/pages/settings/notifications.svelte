@@ -9,6 +9,7 @@
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { notifications } from '$lib/notifications.svelte.js';
+	import { prefs as appPrefs } from '$lib/prefs.svelte.js';
 
 	const CATEGORIES: { key: keyof NotificationPrefs; title: string; desc: string }[] = [
 		{ key: 'messages', title: 'Messages', desc: 'New DMs and circle messages.' },
@@ -101,6 +102,24 @@
 	</h1>
 	<p class="text-muted-foreground">What Pendi tells you about, and on which devices.</p>
 </header>
+
+<!-- Local suggestion preferences — work in every mode (a client-side pref). -->
+<section class="mb-8 space-y-3">
+	<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggestions</h2>
+	<label class="flex items-center justify-between gap-4 rounded-xl border p-4">
+		<div class="min-w-0">
+			<Label class="font-medium">Pick-it-back-up nudges</Label>
+			<p class="text-sm text-muted-foreground">
+				A quiet line on Today when something you like coming back to — a hobby, a chore, a console —
+				has gone quiet. Snoozable any day; track these under Goals → Rhythms.
+			</p>
+		</div>
+		<Switch
+			checked={appPrefs.current.rhythmNudge}
+			onCheckedChange={(v) => appPrefs.set('rhythmNudge', v === true)}
+		/>
+	</label>
+</section>
 
 {#if !serverBacked()}
 	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">

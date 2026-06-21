@@ -1,0 +1,133 @@
+import { expect, test } from '@playwright/test';
+import { MOCK_PASSWORD, uniqueEmail } from './helpers';
+import * as ob from './onboarding.po';
+
+test.describe('onboarding — email + password', () => {
+	test('completes all 5 steps and lands on the day view', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Ada Lovelace',
+			email: uniqueEmail('e2e-onboard'),
+			password: MOCK_PASSWORD
+		});
+
+		await ob.aboutYouStep(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
+
+		// Commitments — the dialog editor that regresses most often.
+		await ob.addCommitment(page, {
+			type: 'Work',
+			label: 'Morning shift',
+			days: ['Mon', 'Wed', 'Fri'],
+			start: '08:00',
+			end: '16:00',
+			location: 'Office'
+		});
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 4);
+
+		await ob.addAmenity(page, 'Home gym');
+		// Removal works too, not only adding.
+		await ob.addAmenity(page, 'Standing desk');
+		await ob.removeAmenity(page, 'Standing desk');
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 5);
+
+		await ob.addGoal(page, 'Piano practice');
+		await ob.addGoal(page, 'Evening run');
+		await ob.removeGoal(page, 'Evening run');
+
+		await ob.finish(page);
+		// The saved profile must actually load into a built day plan (not the
+		// no-profile empty state) — "Add event" only renders in the ready view.
+		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
+	});
+
+	test('completes onboarding while skipping every optional step', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Skip User',
+			email: uniqueEmail('e2e-skip'),
+			password: MOCK_PASSWORD
+		});
+		await ob.aboutYouStep(page, { name: 'Skip User', location: 'Oslo' });
+
+		// Commitments, amenities, and hobbies are all optional — skip straight to finish.
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 4);
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 5);
+		await ob.finish(page);
+	});
+
+	test('add, edit, and remove commitments', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Grace Hopper',
+			email: uniqueEmail('e2e-commit'),
+			password: MOCK_PASSWORD
+		});
+		await ob.aboutYouStep(page, { name: 'Grace Hopper', location: 'Arlington' });
+
+		await ob.addCommitment(page, { type: 'Work', label: 'Day job', days: ['Mon', 'Tue'] });
+		await ob.addCommitment(page, {
+			type: 'Class / tuition',
+			label: 'Spanish class',
+			days: ['Sat']
+		});
+		await expect(ob.commitmentRow(page, 'Day job')).toBeVisible();
+		await expect(ob.commitmentRow(page, 'Spanish class')).toBeVisible();
+
+		await ob.editCommitment(page, 'Day job', { newLabel: 'Day job (remote)' });
+		await expect(ob.commitmentRow(page, 'Day job (remote)')).toBeVisible();
+		await expect(ob.commitmentRow(page, 'Day job')).toHaveCount(0);
+
+		await ob.removeCommitment(page, 'Spanish class');
+		await expect(ob.commitmentRow(page, 'Day job (remote)')).toBeVisible();
+	});
+});
+
+test.describe('onboarding — validation gates', () => {
+	test('account step blocks on password mismatch and missing consent', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await page.getByLabel('Your name').fill('Test User');
+		await page.getByLabel('Email').fill(uniqueEmail('e2e-valid'));
+		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
+		await page.getByLabel('Confirm password').fill('does-not-match-9');
+		await page.getByRole('button', { name: 'Create account & continue' }).click();
+
+		await expect(page.getByText("Passwords don't match")).toBeVisible();
+		await ob.expectStep(page, 1);
+
+		// Fix the password but leave consent unchecked → still blocked.
+		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
+		await page.getByRole('button', { name: 'Create account & continue' }).click();
+		await expect(page.getByText('You must be 13 or older to use Pendi.')).toBeVisible();
+		await ob.expectStep(page, 1);
+
+		// Consent given → advances.
+		await page.getByRole('checkbox', { name: /13 or older/ }).check();
+		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
+		await page.getByRole('button', { name: 'Create account & continue' }).click();
+		await ob.expectStep(page, 2);
+	});
+
+	test('about-you step requires a location before continuing', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Edith Clarke',
+			email: uniqueEmail('e2e-loc'),
+			password: MOCK_PASSWORD
+		});
+
+		// Name is required too — fill it so location is the only thing missing.
+		await page.getByLabel('What should we call you?').fill('Edith Clarke');
+
+		// Location starts empty; Continue should not advance.
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 2);
+
+		await page.getByLabel('Where are you?').fill('Berlin');
+		await ob.clickContinue(page);
+		await ob.expectStep(page, 3);
+	});
+});

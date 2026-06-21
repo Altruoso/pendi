@@ -1,0 +1,155 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { expectDayView } from './helpers';
+
+// Page object for the 5-step onboarding flow. Selectors lean on accessible
+// roles/labels (and the aria-labels on the icon-only commitment/goal buttons)
+// so the tests double as a light a11y check and survive copy/markup tweaks.
+
+const STEP_LABEL = ['Account', 'About you', 'Commitments', 'Amenities', 'Hobbies'] as const;
+
+/** Assert which step is on screen via the "Step N of 5 · Label" progress line. */
+export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
+	await expect(page.getByText(`Step ${n} of 5 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+}
+
+export async function gotoOnboarding(page: Page): Promise<void> {
+	await page.goto('/onboarding');
+	await expectStep(page, 1);
+}
+
+export interface Account {
+	name: string;
+	email: string;
+	password: string;
+}
+
+/** Step 1 — create the account (email + password) and land on step 2. */
+export async function accountStep(page: Page, acc: Account): Promise<void> {
+	await page.getByLabel('Your name').fill(acc.name);
+	await page.getByLabel('Email').fill(acc.email);
+	await page.getByLabel('Password', { exact: true }).fill(acc.password);
+	await page.getByLabel('Confirm password').fill(acc.password);
+	await page.getByRole('checkbox', { name: /13 or older/ }).check();
+	await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
+	await page.getByRole('button', { name: 'Create account & continue' }).click();
+	await expectStep(page, 2);
+}
+
+/** Step 2 — fill the required "about you" fields and continue to step 3.
+ *  Note: the name isn't carried over from the email sign-up step (only from
+ *  OAuth), so it starts empty here and must be filled. */
+export async function aboutYouStep(
+	page: Page,
+	opts: { name: string; location: string; sex?: string }
+): Promise<void> {
+	await page.getByLabel('What should we call you?').fill(opts.name);
+	await page.getByLabel('Where are you?').fill(opts.location);
+	if (opts.sex) {
+		// shadcn's Select renders the trigger as a button named for its label.
+		await page.getByRole('button', { name: 'Sex' }).click();
+		// exact so e.g. "Male" never also matches "Female" (strict-mode safety).
+		await page.getByRole('option', { name: opts.sex, exact: true }).click();
+	}
+	await clickContinue(page);
+	await expectStep(page, 3);
+}
+
+export function clickContinue(page: Page): Promise<void> {
+	return page.getByRole('button', { name: 'Continue' }).click();
+}
+
+export interface CommitmentInput {
+	type: string;
+	label: string;
+	days?: string[];
+	start?: string;
+	end?: string;
+	location?: string;
+}
+
+/** A commitment list row, matched by its exact label (so "Day job" never
+ *  matches "Day job (remote)"). */
+export function commitmentRow(page: Page, label: string): Locator {
+	return page.getByRole('listitem').filter({ has: page.getByText(label, { exact: true }) });
+}
+
+async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<void> {
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	// The type Select's trigger is a button labelled with the current value; a
+	// fresh dialog defaults to "Work", so only open it when a change is needed.
+	if (c.type !== 'Work') {
+		await dialog.getByRole('button', { name: 'Work', exact: true }).click();
+		await page.getByRole('option', { name: c.type, exact: true }).click();
+	}
+	await dialog.getByLabel('Label', { exact: true }).fill(c.label);
+	for (const day of c.days ?? []) {
+		await dialog.getByRole('button', { name: day, exact: true }).click();
+	}
+	if (c.start) await dialog.getByLabel('Start', { exact: true }).fill(c.start);
+	if (c.end) await dialog.getByLabel('End', { exact: true }).fill(c.end);
+	if (c.location) await dialog.getByLabel('Location (optional)').fill(c.location);
+}
+
+/** Open the dialog, add a commitment, and wait for its row to appear. */
+export async function addCommitment(page: Page, c: CommitmentInput): Promise<void> {
+	await page.getByRole('button', { name: 'Add a commitment' }).click();
+	await fillCommitmentDialog(page, c);
+	await page.getByRole('button', { name: 'Add commitment', exact: true }).click();
+	await expect(commitmentRow(page, c.label)).toBeVisible();
+}
+
+/** Edit an existing commitment's label (via its row's "Edit <label>" button). */
+export async function editCommitment(
+	page: Page,
+	currentLabel: string,
+	next: { newLabel: string }
+): Promise<void> {
+	await page.getByRole('button', { name: `Edit ${currentLabel}` }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Label', { exact: true }).fill(next.newLabel);
+	await page.getByRole('button', { name: 'Save commitment', exact: true }).click();
+	await expect(commitmentRow(page, next.newLabel)).toBeVisible();
+}
+
+/** Remove a commitment and wait for its row to disappear. */
+export async function removeCommitment(page: Page, label: string): Promise<void> {
+	await page.getByRole('button', { name: `Remove ${label}` }).click();
+	await expect(commitmentRow(page, label)).toHaveCount(0);
+}
+
+/** Step 4 — add an amenity by free text and wait for its chip. */
+export async function addAmenity(page: Page, label: string): Promise<void> {
+	await page.getByPlaceholder(/Add anything/).fill(label);
+	await page.getByRole('button', { name: 'Add amenity' }).click();
+	await expect(page.getByRole('button', { name: `Remove ${label}` })).toBeVisible();
+}
+
+/** Remove an amenity chip and wait for it to disappear. */
+export async function removeAmenity(page: Page, label: string): Promise<void> {
+	await page.getByRole('button', { name: `Remove ${label}` }).click();
+	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
+}
+
+/** Step 5 — add a hobby/goal via its labelled add button. Real keystrokes
+ *  (not fill) so the bound draft updates before the add click. */
+export async function addGoal(page: Page, label: string): Promise<void> {
+	const input = page.getByPlaceholder(/Add a hobby/);
+	await input.click();
+	await input.pressSequentially(label);
+	await page.getByRole('button', { name: 'Add hobby' }).click();
+	await expect(page.getByRole('button', { name: `Remove ${label}` })).toBeVisible();
+}
+
+/** Remove a hobby/goal and wait for it to disappear. */
+export async function removeGoal(page: Page, label: string): Promise<void> {
+	await page.getByRole('button', { name: `Remove ${label}` }).click();
+	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
+}
+
+/** Finish setup → the profile is saved and we land on the signed-in day view. */
+export async function finish(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Finish setup' }).click();
+	await expectDayView(page);
+}

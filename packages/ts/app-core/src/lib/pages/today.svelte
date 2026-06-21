@@ -1,5 +1,11 @@
 <script lang="ts">
-	import type { GeneratedDayPlan, OnboardingProfile, PlanBlock } from '@pendi/types';
+	import type {
+		ActivityType,
+		GeneratedDayPlan,
+		OnboardingProfile,
+		PlanBlock,
+		TimeKind
+	} from '@pendi/types';
 	import { groggyWindows, projectedSleepCycle, sleepGuidance } from '@pendi/engine';
 	import { onMount } from 'svelte';
 	import {
@@ -11,6 +17,8 @@
 	} from '@internationalized/date';
 	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
@@ -25,6 +33,7 @@
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
+	import RhythmNudge from '$lib/components/rhythm-nudge.svelte';
 	import {
 		moveBlock,
 		resizeBlock,
@@ -175,6 +184,12 @@
 	let editorOpen = $state(false);
 	let editorBlock = $state<PlanBlock | null>(null);
 	let editorStart = $state(540);
+	// Seed for a fresh add (e.g. "Plan it" from a rhythm) — cleared on edit.
+	let addPrefill = $state<{ title?: string; kind?: TimeKind; activityType?: ActivityType } | null>(
+		null
+	);
+	// Guard so the ?plan= deep-link (a rhythm "Plan it today") opens once.
+	let planConsumed = false;
 
 	const toMin = (hm?: string) => {
 		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
@@ -191,15 +206,36 @@
 		return Math.max(wake, Math.min(sleep - 45, base));
 	}
 
-	function openAdd(min?: number) {
+	function openAdd(
+		min?: number,
+		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType }
+	) {
 		editorBlock = null;
+		addPrefill = prefill ?? null;
 		editorStart = min ?? defaultAddMin();
 		editorOpen = true;
 	}
 	function openEdit(block: PlanBlock) {
 		editorBlock = block;
+		addPrefill = null;
 		editorOpen = true;
 	}
+
+	// A rhythm "Plan it today" from the Goals tab deep-links here as
+	// /?plan=<label>&kind=&act= — open the Add-Event door prefilled, once, then
+	// strip the params so a refresh doesn't reopen it.
+	$effect(() => {
+		if (view !== 'ready' || !plan || planConsumed) return;
+		const label = page.url.searchParams.get('plan');
+		if (!label) return;
+		planConsumed = true;
+		openAdd(undefined, {
+			title: label,
+			kind: (page.url.searchParams.get('kind') ?? 'personal') as TimeKind,
+			activityType: (page.url.searchParams.get('act') ?? 'leisure') as ActivityType
+		});
+		void goto(resolve('/'), { replaceState: true, keepFocus: true, noScroll: true });
+	});
 	// Tap = read first: the details dialog shows the full text the timeline
 	// clips; Edit is its explicit second step.
 	let detailsOpen = $state(false);
@@ -594,6 +630,7 @@
 			{#if isToday}
 				<TodosCard />
 				<PursuitNudge />
+				<RhythmNudge onPlan={(p) => openAdd(undefined, p)} />
 			{/if}
 			<div class="mb-3 flex flex-wrap justify-end gap-2">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
@@ -649,6 +686,7 @@
 				date={dateStr}
 				block={editorBlock}
 				defaultStartMin={editorStart}
+				prefill={addPrefill}
 				onsaved={buildDay}
 			/>
 			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />

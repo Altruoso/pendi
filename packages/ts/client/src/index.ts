@@ -18,6 +18,10 @@ import {
   FinishPushResponse,
   Pursuit,
   PursuitSuggestionsResponse,
+  Rhythm,
+  RhythmSuggestionsResponse,
+  type CreateRhythmRequest,
+  type UpdateRhythmRequest,
   FeedItem,
   FeedSubscription,
   ReaderFolder,
@@ -877,6 +881,45 @@ export class PendiClient {
   async classifyGame(title: string): Promise<ClassifyGameResponse> {
     return ClassifyGameResponse.parse(
       await this.post(`/pursuits/classify`, { title }),
+    );
+  }
+
+  // ── Rhythms (the "pick it back up" tracker — docs/GOALS.md) ───────────────
+
+  async getRhythms(): Promise<Rhythm[]> {
+    return z.array(Rhythm).parse(await this.json(`/rhythms`));
+  }
+
+  async createRhythm(input: CreateRhythmRequest): Promise<Rhythm> {
+    return Rhythm.parse(await this.post(`/rhythms`, input));
+  }
+
+  async updateRhythm(id: string, patch: UpdateRhythmRequest): Promise<Rhythm> {
+    return Rhythm.parse(
+      await this.json(`/rhythms/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
+  }
+
+  async deleteRhythm(id: string): Promise<void> {
+    const res = await this.request(`/rhythms/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete rhythm`);
+    }
+  }
+
+  /** "Pick it up?" suggestions — deterministic staleness ranking + seeded
+   *  amenities/practices. `date` is the user's local day (weather-awareness). */
+  async getRhythmSuggestions(
+    date?: string,
+  ): Promise<RhythmSuggestionsResponse> {
+    return RhythmSuggestionsResponse.parse(
+      await this.post(`/rhythms/suggest`, date ? { date } : {}),
     );
   }
 

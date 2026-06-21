@@ -11,7 +11,9 @@ import type {
 	SaveOverrideRequest,
 	ScheduleUpdateRequest,
 	ScheduleVersion,
-	UpdatePursuitRequest
+	UpdatePursuitRequest,
+	CreateRhythmRequest,
+	UpdateRhythmRequest
 } from '@pendi/types';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import { LOCAL_USER, makeLocalCore } from './local-core';
@@ -294,6 +296,32 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		},
 		planFinishPush: (id: string, input: FinishPushRequest) => core.planFinishPush(id, input),
 		cancelFinishPush: (id: string) => core.cancelFinishPush(id),
+
+		// ── Rhythms (the "pick it back up" tracker — fully on-device) ────────
+		getRhythms: () => repos.rhythms.listByUser(LOCAL_USER),
+		createRhythm: (input: CreateRhythmRequest) =>
+			repos.rhythms.createFor(LOCAL_USER, { ...input, createdAt: nowIso() }),
+		updateRhythm: async (id: string, patch: UpdateRhythmRequest) => {
+			const updated = await repos.rhythms.patch(LOCAL_USER, id, {
+				...patch,
+				updatedAt: nowIso()
+			});
+			if (!updated) throw new Error('No such rhythm');
+			return updated;
+		},
+		deleteRhythm: (id: string) => repos.rhythms.remove(LOCAL_USER, id),
+		// Keyless floor — the same engine ranking the server runs; aiAvailable
+		// stays honest (no on-device key polishes the copy).
+		getRhythmSuggestions: async (date?: string) => {
+			const day = date ?? todayStr();
+			const [rhythms, profile] = await Promise.all([
+				repos.rhythms.listByUser(LOCAL_USER),
+				repos.profiles.get(LOCAL_USER)
+			]);
+			const ranked = engine.rankRhythms(rhythms, day, {});
+			const seeded = profile ? engine.seedRhythmSuggestions(profile, rhythms) : [];
+			return { aiAvailable: false, suggestions: [...ranked, ...seeded].slice(0, 12) };
+		},
 		saveQuotas: async (quotas: ProfileQuotas) => {
 			const profile = await requireProfile();
 			const next = { ...profile, quotas };

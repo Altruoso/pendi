@@ -64,6 +64,7 @@ export {
 } from "./repositories/messages.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
+export { RhythmRepository } from "./repositories/rhythms.repository";
 export { CycleLogRepository } from "./repositories/cycle-log.repository";
 export {
   DayCopyRepository,
@@ -73,6 +74,7 @@ export {
   UserRepository,
   type PublicUserRow,
 } from "./repositories/user.repository";
+export { DeletedUserRepository } from "./repositories/deleted-user.repository";
 export {
   FeedRepository,
   FeedItemRepository,
