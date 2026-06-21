@@ -7,6 +7,7 @@ import { AppService } from './app.service';
 import { DbModule } from './db/db.module';
 import { StorageModule } from './storage/storage.module';
 import { CacheModule } from './cache/cache.module';
+import { LlmModule } from './llm/llm.module';
 import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
@@ -39,6 +40,7 @@ import { AppConfigModule } from './config/config.module';
     }),
     ScheduleModule.forRoot(),
     CacheModule,
+    LlmModule,
     DbModule,
     StorageModule,
     MailModule,

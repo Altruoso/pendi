@@ -1,0 +1,193 @@
+import { Injectable } from '@nestjs/common';
+import {
+  LlmHubRepository,
+  type LlmHubStatus,
+  type LlmRouteOverride,
+} from '@pendi/data';
+import { AuditService } from '../audit/audit.service';
+import type { AdminContext } from '../common/admin-request';
+
+const RECORD_ID = 'llm_config:routes';
+// Used only until the pendi API has published its capabilities snapshot.
+const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify'];
+const FALLBACK_PROVIDERS = ['anthropic', 'sarvam'];
+
+export interface LlmMetricSummary {
+  feature: string;
+  provider: string;
+  model: string;
+  calls: number;
+  ok: number;
+  errors: number;
+  avgLatencyMs: number;
+  inTokens: number;
+  outTokens: number;
+}
+
+export interface LlmMetrics {
+  totals: {
+    calls: number;
+    ok: number;
+    errors: number;
+    successRate: number;
+    avgLatencyMs: number;
+    inTokens: number;
+    outTokens: number;
+  };
+  rows: LlmMetricSummary[];
+  series: { day: string; n: number }[];
+  days: number;
+}
+
+export interface LlmOverview {
+  status: LlmHubStatus | null;
+  features: string[];
+  providers: string[];
+  overrides: Record<string, LlmRouteOverride>;
+  metrics: LlmMetrics;
+}
+
+/**
+ * Reads the model hub's capabilities + per-day metrics from the shared DB and
+ * writes the admin's per-feature routing overrides (audit-logged, like the rest
+ * of the console). The pendi API publishes status + metrics; this never calls
+ * it directly.
+ */
+@Injectable()
+export class LlmService {
+  constructor(
+    private readonly hub: LlmHubRepository,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Selectable features + providers — from the published snapshot, or the
+   *  static fallback before the pendi API has booted once. */
+  async capabilities(): Promise<{ features: string[]; providers: string[] }> {
+    const status = await this.hub.getStatus();
+    return {
+      features: status?.features ?? FALLBACK_FEATURES,
+      providers: status ? Object.keys(status.providers) : FALLBACK_PROVIDERS,
+    };
+  }
+
+  async overview(days = 14): Promise<LlmOverview> {
+    const [status, routes, metrics] = await Promise.all([
+      this.hub.getStatus(),
+      this.hub.getRoutes(),
+      this.metrics(days),
+    ]);
+    return {
+      status,
+      features: status?.features ?? FALLBACK_FEATURES,
+      providers: status ? Object.keys(status.providers) : FALLBACK_PROVIDERS,
+      overrides: routes?.features ?? {},
+      metrics,
+    };
+  }
+
+  async metrics(days = 14): Promise<LlmMetrics> {
+    const cutoff = new Date(Date.now() - days * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const rows = await this.hub.metricsSince(cutoff);
+
+    const byKey = new Map<
+      string,
+      LlmMetricSummary & { latencyMsSum: number }
+    >();
+    const byDay = new Map<string, number>();
+    const totals = {
+      calls: 0,
+      ok: 0,
+      errors: 0,
+      latencyMsSum: 0,
+      inTokens: 0,
+      outTokens: 0,
+    };
+
+    for (const r of rows) {
+      totals.calls += r.calls;
+      totals.ok += r.ok;
+      totals.errors += r.errors;
+      totals.latencyMsSum += r.latencyMsSum;
+      totals.inTokens += r.inTokens;
+      totals.outTokens += r.outTokens;
+      byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.calls);
+
+      const key = `${r.feature}:${r.provider}`;
+      const agg = byKey.get(key) ?? {
+        feature: r.feature,
+        provider: r.provider,
+        model: r.model,
+        calls: 0,
+        ok: 0,
+        errors: 0,
+        avgLatencyMs: 0,
+        inTokens: 0,
+        outTokens: 0,
+        latencyMsSum: 0,
+      };
+      agg.calls += r.calls;
+      agg.ok += r.ok;
+      agg.errors += r.errors;
+      agg.inTokens += r.inTokens;
+      agg.outTokens += r.outTokens;
+      agg.latencyMsSum += r.latencyMsSum;
+      agg.model = r.model;
+      byKey.set(key, agg);
+    }
+
+    const rowsOut: LlmMetricSummary[] = [...byKey.values()].map((a) => ({
+      feature: a.feature,
+      provider: a.provider,
+      model: a.model,
+      calls: a.calls,
+      ok: a.ok,
+      errors: a.errors,
+      avgLatencyMs: a.calls ? Math.round(a.latencyMsSum / a.calls) : 0,
+      inTokens: a.inTokens,
+      outTokens: a.outTokens,
+    }));
+
+    const series = [...byDay.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, n]) => ({ day, n }));
+
+    return {
+      totals: {
+        calls: totals.calls,
+        ok: totals.ok,
+        errors: totals.errors,
+        successRate: totals.calls
+          ? Math.round((totals.ok / totals.calls) * 100)
+          : 0,
+        avgLatencyMs: totals.calls
+          ? Math.round(totals.latencyMsSum / totals.calls)
+          : 0,
+        inTokens: totals.inTokens,
+        outTokens: totals.outTokens,
+      },
+      rows: rowsOut,
+      series,
+      days,
+    };
+  }
+
+  /** Replace the per-feature overrides (validated by the controller). */
+  async setRoutes(
+    features: Record<string, LlmRouteOverride>,
+    admin: AdminContext,
+  ): Promise<unknown> {
+    const before = await this.hub.getRoutes();
+    const after = await this.hub.setRoutes(features, admin.email);
+    await this.audit.record({
+      admin,
+      action: before ? 'update' : 'create',
+      entity: 'config',
+      recordId: RECORD_ID,
+      before: before ? { features: before.features } : null,
+      after: after ? { features: after.features } : null,
+    });
+    return after;
+  }
+}

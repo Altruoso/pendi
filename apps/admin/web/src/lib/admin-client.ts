@@ -11,6 +11,55 @@ export interface DiscordConfig {
 	updatedBy?: string;
 }
 
+// ── Model hub (LLM provider/model routing + usage metrics) ───────────────────
+
+export interface LlmRouteOverride {
+	provider: string;
+	model: string;
+}
+export interface LlmProviderStatus {
+	configured: boolean;
+	model: string;
+}
+export interface LlmHubStatus {
+	providers: Record<string, LlmProviderStatus>;
+	features: string[];
+	defaults: Record<string, LlmRouteOverride>;
+	updatedAt: string;
+}
+export interface LlmMetricSummary {
+	feature: string;
+	provider: string;
+	model: string;
+	calls: number;
+	ok: number;
+	errors: number;
+	avgLatencyMs: number;
+	inTokens: number;
+	outTokens: number;
+}
+export interface LlmMetrics {
+	totals: {
+		calls: number;
+		ok: number;
+		errors: number;
+		successRate: number;
+		avgLatencyMs: number;
+		inTokens: number;
+		outTokens: number;
+	};
+	rows: LlmMetricSummary[];
+	series: { day: string; n: number }[];
+	days: number;
+}
+export interface LlmOverview {
+	status: LlmHubStatus | null;
+	features: string[];
+	providers: string[];
+	overrides: Record<string, LlmRouteOverride>;
+	metrics: LlmMetrics;
+}
+
 export class AdminApiError extends Error {
 	status: number;
 	constructor(status: number, message: string) {
@@ -139,5 +188,13 @@ export const adminApi = {
 			method: 'PUT',
 			body: JSON.stringify({ url, enabled })
 		}),
-	deleteDiscord: () => request<{ ok: true }>('/settings/discord', { method: 'DELETE' })
+	deleteDiscord: () => request<{ ok: true }>('/settings/discord', { method: 'DELETE' }),
+
+	// Model hub — per-feature provider/model routing + usage metrics
+	llmOverview: (days?: number) => request<LlmOverview>(`/llm/overview${qs({ days })}`),
+	setLlmRoutes: (features: Record<string, LlmRouteOverride>) =>
+		request<unknown>('/llm/routes', {
+			method: 'PUT',
+			body: JSON.stringify({ features })
+		})
 };

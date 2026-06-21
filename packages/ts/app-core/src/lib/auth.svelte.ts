@@ -17,6 +17,28 @@ export interface LoginInput {
 /** A social login provider Pendi supports linking. */
 export type SocialProvider = 'discord' | 'google';
 
+/** localStorage key holding the last-known social-provider availability, so the
+ *  login screen can paint the right buttons on first render instead of flashing
+ *  them in once the async /oauth/providers fetch resolves. */
+const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
+
+/** Last-known provider availability from a previous session (both-off on a cold
+ *  start or unreadable storage). Seeds the initial paint only; the live fetch in
+ *  ensureSocialProviders() always runs and reconciles any change. */
+function cachedProviders(): AuthProviders {
+	if (typeof localStorage === 'undefined') return { discord: false, google: false };
+	try {
+		const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
+		if (raw) {
+			const data = JSON.parse(raw) as Partial<AuthProviders>;
+			return { discord: !!data.discord, google: !!data.google };
+		}
+	} catch {
+		// Corrupt or blocked storage — fall through to the hidden defaults.
+	}
+	return { discord: false, google: false };
+}
+
 /** Display details for a linked social account (fetched from the provider on demand). */
 export interface SocialConnection {
 	/** Account email (may be null if the provider exposes none). */
@@ -35,8 +57,9 @@ class AuthStore {
 	/** True once we've checked for an existing session on load. */
 	loaded = $state(false);
 	/** Which social providers the server has configured — drives button
-	 *  visibility so users never see one that would just error. */
-	socialProviders = $state<AuthProviders>({ discord: false, google: false });
+	 *  visibility so users never see one that would just error. Seeded from the
+	 *  last session's cache so returning users see the buttons on first paint. */
+	socialProviders = $state<AuthProviders>(cachedProviders());
 	private providersLoaded = false;
 
 	get isLoggedIn(): boolean {
@@ -54,6 +77,15 @@ class AuthStore {
 				const data = (await res.json()) as Partial<AuthProviders>;
 				this.socialProviders = { discord: !!data.discord, google: !!data.google };
 				this.providersLoaded = true;
+				// Cache for next time so the buttons render without a flash. Best
+				// effort — a full or blocked store just means we flash once again.
+				if (typeof localStorage !== 'undefined') {
+					try {
+						localStorage.setItem(PROVIDERS_CACHE_KEY, JSON.stringify(this.socialProviders));
+					} catch {
+						// ignore
+					}
+				}
 			}
 		} catch {
 			// Leave defaults (hidden); retried on the next mount.

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { z } from 'zod';
 import Anthropic from '@anthropic-ai/sdk';
 import {
   AmenityCategory,
@@ -16,6 +17,13 @@ import {
 } from '@pendi/types';
 import { inferAmenityTags } from '@pendi/engine';
 import { CacheService } from '../cache/cache.service';
+import { ModelHubService } from '../llm/model-hub.service';
+import { jsonSchemaBody } from '../llm/llm-provider';
+
+/** JSON Schema for the amenity-enrichment structured output (shared shape). */
+const AMENITY_ENRICH_SCHEMA = jsonSchemaBody(
+  z.toJSONSchema(EnrichAmenityResponse) as Record<string, unknown>,
+);
 
 /** Heuristic category for a free-text amenity label (AI refines when keyed). */
 function inferCategory(label: string): AmenityCategory {
@@ -58,6 +66,7 @@ export class SuggestService {
   constructor(
     config: ConfigService,
     private readonly cache: CacheService,
+    private readonly hub: ModelHubService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -269,20 +278,21 @@ export class SuggestService {
   }
 
   /** Capability tags + category for a free-text amenity (heuristics + AI).
-   *  AI results cache by label — "Beat Saber" is the same answer for everyone. */
+   *  Runs through the model hub — Sarvam by default, Claude as fallback — with
+   *  JSON-schema structured output. Results cache by label — "Beat Saber" is
+   *  the same answer for everyone. */
   async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
     };
-    if (!this.client) return heuristic;
+    if (!this.hub.isAvailable('amenity-enrich')) return heuristic;
     const cacheKey = `amenity:enrich:v1:${label.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);
     if (cached) return cached;
     try {
-      const msg = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 200,
+      const res = await this.hub.complete('amenity-enrich', {
+        maxTokens: 200,
         system:
           'Classify an amenity (space, gear, or game someone has access to) for a day-planning app. ' +
           'Return ONLY JSON: {"category":"home|fitness|outdoor|tech|game|other","tags":string[]}. ' +
@@ -290,13 +300,9 @@ export class SuggestService {
           'vr, console, pc, art, music, reading, cooking, social, relax, focus, cozy, rhythm, dance, ' +
           'daylight, cycling, gaming — plus at most one custom tag if essential.',
         messages: [{ role: 'user', content: `Amenity: ${label}` }],
+        json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
       });
-      const text = msg.content
-        .map((c) => (c.type === 'text' ? c.text : ''))
-        .join('');
-      const parsed = EnrichAmenityResponse.safeParse(
-        JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)),
-      );
+      const parsed = EnrichAmenityResponse.safeParse(res?.json);
       if (!parsed.success) return heuristic;
       const merged: EnrichAmenityResponse = {
         category:

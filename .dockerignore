@@ -1,5 +1,6 @@
 .git
 **/node_modules
+**/.pnpm-store
 **/dist
 **/build
 **/.svelte-kit
@@ -10,6 +11,7 @@
 **/.env.*
 !**/.env.example
 db/data
+db/minio
 db/valkey
 *.log
 .DS_Store
