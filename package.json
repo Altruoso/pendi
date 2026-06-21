@@ -22,6 +22,8 @@
     "lint": "turbo lint",
     "check": "turbo check",
     "test": "turbo test",
+    "test:e2e": "pnpm --filter @pendi/web test:e2e",
+    "e2e:up": "docker compose up -d",
     "icons": "bash scripts/icons.sh"
   },
   "keywords": [],

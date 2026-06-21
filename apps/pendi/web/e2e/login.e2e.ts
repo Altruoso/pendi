@@ -1,0 +1,27 @@
+import { expect, test } from '@playwright/test';
+import { expectDayView, mintSession, STRONG_PASSWORD } from './helpers';
+
+test.describe('login — email + password', () => {
+	test('an existing user can log in and reach the day view', async ({ page, request }) => {
+		const { email } = await mintSession(request, { name: 'Returning User' });
+
+		await page.goto('/login');
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password').fill(STRONG_PASSWORD);
+		await page.getByRole('button', { name: 'Log in' }).click();
+
+		await expectDayView(page);
+	});
+
+	test('a wrong password shows an error and stays on /login', async ({ page, request }) => {
+		const { email } = await mintSession(request);
+
+		await page.goto('/login');
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password').fill('not-the-password');
+		await page.getByRole('button', { name: 'Log in' }).click();
+
+		await expect(page.getByText(/don.t match/i)).toBeVisible();
+		await expect(page).toHaveURL(/\/login$/);
+	});
+});

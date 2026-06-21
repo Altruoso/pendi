@@ -1,0 +1,130 @@
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+
+// Endpoints — overridable so the same suite runs against a local compose stack
+// or a CI stack on different hosts/ports.
+export const API_URL = process.env.E2E_API_URL ?? 'http://localhost:3000/api';
+export const WEB_URL = process.env.E2E_WEB_URL ?? 'http://localhost:5173';
+export const MAILPIT_URL = process.env.E2E_MAILPIT_URL ?? 'http://localhost:8025';
+
+// Meets the SignupRequest rule (>= 8 chars). Reused everywhere a password is set.
+export const STRONG_PASSWORD = 'pendi-e2e-Pass1!';
+
+/** A fresh, collision-proof email so tests never clash in a shared database. */
+export function uniqueEmail(prefix = 'e2e'): string {
+	const rand = Math.random().toString(36).slice(2, 8);
+	return `${prefix}-${Date.now()}-${rand}@pendi.test`;
+}
+
+export interface AuthProviders {
+	discord: boolean;
+	google: boolean;
+}
+
+/** Which social providers the API has configured (drives button visibility). */
+export async function getProviders(ctx: APIRequestContext): Promise<AuthProviders> {
+	try {
+		const res = await ctx.get(`${API_URL}/oauth/providers`);
+		if (!res.ok()) return { discord: false, google: false };
+		const data = (await res.json()) as Partial<AuthProviders>;
+		return { discord: !!data.discord, google: !!data.google };
+	} catch {
+		return { discord: false, google: false };
+	}
+}
+
+export interface MintedSession {
+	/** Bearer token (the `set-auth-token` value) — what the OAuth bridge hands the app. */
+	token: string;
+	user: { id: string; email: string; name: string };
+	email: string;
+	password: string;
+}
+
+interface SignUpBody {
+	token?: string;
+	user: { id: string; email: string; name: string };
+}
+
+/**
+ * Create a real account through Better Auth and return a usable bearer token —
+ * the same kind the OAuth bridge produces. Lets us drive the `/auth/callback`
+ * token-adoption path and seed "existing user" scenarios without a real OAuth
+ * round-trip. Better Auth requires a trusted `Origin`; in dev it trusts the web
+ * origin. (Email verification is off in dev, so sign-up yields a live session.)
+ */
+export async function mintSession(
+	ctx: APIRequestContext,
+	opts: { name?: string; email?: string; password?: string } = {}
+): Promise<MintedSession> {
+	const email = opts.email ?? uniqueEmail('e2e-mint');
+	const password = opts.password ?? STRONG_PASSWORD;
+	const name = opts.name ?? 'E2E User';
+	const res = await ctx.post(`${API_URL}/auth/sign-up/email`, {
+		headers: { 'Content-Type': 'application/json', Origin: WEB_URL },
+		data: { name, email, password }
+	});
+	if (!res.ok()) {
+		throw new Error(`sign-up failed: HTTP ${res.status()} — ${await res.text()}`);
+	}
+	const token = res.headers()['set-auth-token'];
+	if (!token) throw new Error('sign-up succeeded but no set-auth-token header was returned');
+	const body = (await res.json()) as SignUpBody;
+	return { token, user: body.user, email, password };
+}
+
+interface MailpitSummary {
+	messages: { ID: string; To: { Address: string }[]; Subject: string }[];
+}
+interface MailpitMessage {
+	HTML: string;
+	Text: string;
+}
+
+/** Wait for the most recent Mailpit message addressed to `to` and return its HTML. */
+export async function waitForEmail(
+	ctx: APIRequestContext,
+	to: string,
+	timeoutMs = 15_000
+): Promise<string> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const list = await ctx.get(`${MAILPIT_URL}/api/v1/messages?limit=50`);
+		if (list.ok()) {
+			const { messages } = (await list.json()) as MailpitSummary;
+			const match = messages.find((m) =>
+				m.To.some((t) => t.Address.toLowerCase() === to.toLowerCase())
+			);
+			if (match) {
+				const full = await ctx.get(`${MAILPIT_URL}/api/v1/message/${match.ID}`);
+				const body = (await full.json()) as MailpitMessage;
+				return body.HTML || body.Text;
+			}
+		}
+		await new Promise((r) => setTimeout(r, 500));
+	}
+	throw new Error(`no email for ${to} within ${timeoutMs}ms`);
+}
+
+/** First URL in an HTML body whose href matches `pattern`. */
+export function firstLink(html: string, pattern: RegExp): string | null {
+	const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+	return hrefs.find((h) => pattern.test(h)) ?? null;
+}
+
+/**
+ * Assert we're on the SIGNED-IN day view — not the logged-out guest landing,
+ * which also lives at `/` (the app never redirects). Without this positive
+ * check, a silently-failed session would drop the user to the guest landing and
+ * still satisfy a bare `toHaveURL('/')`. With `{ ready: true }`, also assert the
+ * saved profile loaded into a built plan (the "Add event" control is ready-only).
+ */
+export async function expectDayView(page: Page, opts: { ready?: boolean } = {}): Promise<void> {
+	await expect(page).toHaveURL(`${WEB_URL}/`);
+	// The guest landing headline must be absent (it only renders when logged out).
+	await expect(page.getByText('Your day, tuned to you.')).toHaveCount(0);
+	// The day-navigation header renders for every authenticated day state.
+	await expect(page.getByRole('button', { name: 'Previous day' })).toBeVisible();
+	if (opts.ready) {
+		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
+	}
+}
