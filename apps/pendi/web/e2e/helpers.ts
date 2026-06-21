@@ -6,8 +6,9 @@ export const API_URL = process.env.E2E_API_URL ?? 'http://localhost:3000/api';
 export const WEB_URL = process.env.E2E_WEB_URL ?? 'http://localhost:5173';
 export const MAILPIT_URL = process.env.E2E_MAILPIT_URL ?? 'http://localhost:8025';
 
-// Meets the SignupRequest rule (>= 8 chars). Reused everywhere a password is set.
-export const STRONG_PASSWORD = 'pendi-e2e-Pass1!';
+// A throwaway placeholder for these test accounts — NOT a real credential.
+// Meets the SignupRequest rule (>= 8 chars).
+export const MOCK_PASSWORD = 'mock-password-1234';
 
 /** A fresh, collision-proof email so tests never clash in a shared database. */
 export function uniqueEmail(prefix = 'e2e'): string {
@@ -57,7 +58,7 @@ export async function mintSession(
 	opts: { name?: string; email?: string; password?: string } = {}
 ): Promise<MintedSession> {
 	const email = opts.email ?? uniqueEmail('e2e-mint');
-	const password = opts.password ?? STRONG_PASSWORD;
+	const password = opts.password ?? MOCK_PASSWORD;
 	const name = opts.name ?? 'E2E User';
 	const res = await ctx.post(`${API_URL}/auth/sign-up/email`, {
 		headers: { 'Content-Type': 'application/json', Origin: WEB_URL },

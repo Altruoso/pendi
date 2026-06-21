@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { STRONG_PASSWORD, uniqueEmail } from './helpers';
+import { MOCK_PASSWORD, uniqueEmail } from './helpers';
 import * as ob from './onboarding.po';
 
 test.describe('onboarding — email + password', () => {
@@ -8,7 +8,7 @@ test.describe('onboarding — email + password', () => {
 		await ob.accountStep(page, {
 			name: 'Ada Lovelace',
 			email: uniqueEmail('e2e-onboard'),
-			password: STRONG_PASSWORD
+			password: MOCK_PASSWORD
 		});
 
 		await ob.aboutYouStep(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
@@ -47,7 +47,7 @@ test.describe('onboarding — email + password', () => {
 		await ob.accountStep(page, {
 			name: 'Skip User',
 			email: uniqueEmail('e2e-skip'),
-			password: STRONG_PASSWORD
+			password: MOCK_PASSWORD
 		});
 		await ob.aboutYouStep(page, { name: 'Skip User', location: 'Oslo' });
 
@@ -64,7 +64,7 @@ test.describe('onboarding — email + password', () => {
 		await ob.accountStep(page, {
 			name: 'Grace Hopper',
 			email: uniqueEmail('e2e-commit'),
-			password: STRONG_PASSWORD
+			password: MOCK_PASSWORD
 		});
 		await ob.aboutYouStep(page, { name: 'Grace Hopper', location: 'Arlington' });
 
@@ -91,7 +91,7 @@ test.describe('onboarding — validation gates', () => {
 		await ob.gotoOnboarding(page);
 		await page.getByLabel('Your name').fill('Test User');
 		await page.getByLabel('Email').fill(uniqueEmail('e2e-valid'));
-		await page.getByLabel('Password', { exact: true }).fill(STRONG_PASSWORD);
+		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
 		await page.getByLabel('Confirm password').fill('does-not-match-9');
 		await page.getByRole('button', { name: 'Create account & continue' }).click();
 
@@ -99,7 +99,7 @@ test.describe('onboarding — validation gates', () => {
 		await ob.expectStep(page, 1);
 
 		// Fix the password but leave consent unchecked → still blocked.
-		await page.getByLabel('Confirm password').fill(STRONG_PASSWORD);
+		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
 		await page.getByRole('button', { name: 'Create account & continue' }).click();
 		await expect(page.getByText('You must be 13 or older to use Pendi.')).toBeVisible();
 		await ob.expectStep(page, 1);
@@ -116,7 +116,7 @@ test.describe('onboarding — validation gates', () => {
 		await ob.accountStep(page, {
 			name: 'Edith Clarke',
 			email: uniqueEmail('e2e-loc'),
-			password: STRONG_PASSWORD
+			password: MOCK_PASSWORD
 		});
 
 		// Name is required too — fill it so location is the only thing missing.

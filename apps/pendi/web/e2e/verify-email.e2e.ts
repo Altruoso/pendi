@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { firstLink, STRONG_PASSWORD, uniqueEmail, waitForEmail, WEB_URL } from './helpers';
+import { firstLink, MOCK_PASSWORD, uniqueEmail, waitForEmail, WEB_URL } from './helpers';
 
 // The production sign-up path: when the API runs with email verification on,
 // sign-up creates NO session — the user must click the emailed link, then log
@@ -15,8 +15,8 @@ describe('onboarding — email verification gate', () => {
 		await page.goto('/onboarding');
 		await page.getByLabel('Your name').fill('Verified User');
 		await page.getByLabel('Email').fill(email);
-		await page.getByLabel('Password', { exact: true }).fill(STRONG_PASSWORD);
-		await page.getByLabel('Confirm password').fill(STRONG_PASSWORD);
+		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
+		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
 		await page.getByRole('checkbox', { name: /13 or older/ }).check();
 		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
 		await page.getByRole('button', { name: 'Create account & continue' }).click();
@@ -32,7 +32,7 @@ describe('onboarding — email verification gate', () => {
 		// After verifying we can log in (web uses bearer tokens, not the cookie).
 		await page.goto('/login');
 		await page.getByLabel('Email').fill(email);
-		await page.getByLabel('Password').fill(STRONG_PASSWORD);
+		await page.getByLabel('Password').fill(MOCK_PASSWORD);
 		await page.getByRole('button', { name: 'Log in' }).click();
 		await expect(page).toHaveURL(`${WEB_URL}/`);
 	});

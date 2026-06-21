@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectDayView, mintSession, STRONG_PASSWORD } from './helpers';
+import { expectDayView, mintSession, MOCK_PASSWORD } from './helpers';
 
 test.describe('login — email + password', () => {
 	test('an existing user can log in and reach the day view', async ({ page, request }) => {
@@ -7,7 +7,7 @@ test.describe('login — email + password', () => {
 
 		await page.goto('/login');
 		await page.getByLabel('Email').fill(email);
-		await page.getByLabel('Password').fill(STRONG_PASSWORD);
+		await page.getByLabel('Password').fill(MOCK_PASSWORD);
 		await page.getByRole('button', { name: 'Log in' }).click();
 
 		await expectDayView(page);
