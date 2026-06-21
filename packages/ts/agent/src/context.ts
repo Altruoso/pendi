@@ -5,7 +5,7 @@
  * reads ports + engine helpers, so the server and the on-device client produce
  * an identical block from their own data.
  */
-import type { Todo, TrackedMedia, MediaRelease } from "@pendi/types";
+import type { Todo, TrackedMedia, MediaRelease, Rhythm } from "@pendi/types";
 import {
   today,
   addDays,
@@ -13,6 +13,7 @@ import {
   healthContextFor,
   hhmmOfMin,
   pursuitContextFor,
+  rhythmContextFor,
   sleepGuidance,
   weekdayOf,
 } from "@pendi/engine";
@@ -38,7 +39,7 @@ export async function buildContextBlock(
   // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
   const date = clock?.localTime.slice(0, 10) ?? today();
   const nowIso = new Date().toISOString();
-  const [plan, releases, todos, tracked, pastReleases, pursuits] =
+  const [plan, releases, todos, tracked, pastReleases, pursuits, rhythms] =
     await Promise.all([
       ctx.plans
         .generateForDate(userId, date, { profile, health })
@@ -54,6 +55,7 @@ export async function buildContextBlock(
         )
         .catch((): MediaRelease[] => []),
       ctx.pursuits.list(userId).catch(() => []),
+      ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
     ]);
   const backlog = computeBacklog(
     tracked,
@@ -163,6 +165,10 @@ export async function buildContextBlock(
           : undefined;
       return hltb ? { ...entry, hltb } : entry;
     }),
+    // Things they like coming back to that have gone quiet (overdue = days past
+    // their cadence). Surfaced so chat can gently mention one if it fits —
+    // never as a chore list. track_rhythm records/refreshes these.
+    staleRhythms: rhythmContextFor(rhythms, date) ?? undefined,
     quotas: (() => {
       const anchor = profile.quotas?.weekAnchor ?? "MO";
       const loggedToday = pursuits.some((p) =>

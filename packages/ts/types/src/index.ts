@@ -1368,6 +1368,82 @@ export type PursuitSuggestionsResponse = z.infer<
   typeof PursuitSuggestionsResponse
 >;
 
+/* ── Rhythms — the "pick it back up" tracker (docs/GOALS.md) ────────────────
+ * A first-class, user-form *and* AI-editable record of "last did X on date Y"
+ * for things you like to keep coming back to — a chore, a console, a hobby.
+ * Pursuits track a finish line; Goals track a weekly cadence; Rhythms track
+ * *recency*, so Pendi can gently surface what's gone quiet. Deterministic floor:
+ * the staleness ranking (@pendi/engine `rankRhythms`) needs no AI key. */
+export const RhythmCategory = z.enum([
+  "chore",
+  "hobby",
+  "play",
+  "movement",
+  "social",
+  "selfcare",
+  "outdoor",
+  "other",
+]);
+export type RhythmCategory = z.infer<typeof RhythmCategory>;
+
+export const Rhythm = z.object({
+  id: z.string(),
+  /** What it is — "Clean my desk", "Nintendo Switch", "Beat Saber". */
+  label: z.string().min(1).max(120),
+  category: RhythmCategory.default("other"),
+  /** Last time you did it (YYYY-MM-DD). Absent = never logged yet. */
+  lastDoneAt: z.iso.date().optional(),
+  /** Ideal gap between doings, days — staleness = daysSince − cadenceDays.
+   *  Absent → a gentle per-category default is used. */
+  cadenceDays: z.number().int().min(1).max(365).optional(),
+  /** Capability markers ("indoor","outdoor","vr","cardio"…) — the engine's
+   *  weather substitution vocabulary, shared with amenities. */
+  tags: z.array(z.string()).default([]),
+  /** Links to a profile Amenity by label, so seeding dedups against it. */
+  amenityLabel: z.string().optional(),
+  notes: z.string().max(500).optional(),
+  /** Soft-hidden without deleting — keeps the history, drops the nudge. */
+  archived: z.boolean().default(false),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type Rhythm = z.infer<typeof Rhythm>;
+
+/** Create/track form (client → API) and the `track_rhythm` tool input —
+ *  identical fields so the manual and AI doors can never drift. */
+export const CreateRhythmRequest = Rhythm.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type CreateRhythmRequest = z.infer<typeof CreateRhythmRequest>;
+
+export const UpdateRhythmRequest = CreateRhythmRequest.partial();
+export type UpdateRhythmRequest = z.infer<typeof UpdateRhythmRequest>;
+
+/** One "pick it up?" suggestion. Mirrors PursuitSuggestion. `rhythmId` is
+ *  absent when the item is *seeded* from an amenity/practice you have but
+ *  haven't tracked yet — opting in creates the Rhythm first. */
+export const RhythmSuggestion = z.object({
+  rhythmId: z.string().optional(),
+  label: z.string(),
+  category: RhythmCategory,
+  lastDoneAt: z.iso.date().optional(),
+  daysSince: z.number().int().optional(),
+  amenityLabel: z.string().optional(),
+  /** Warm one-liner the UI shows ("Last played 19 days ago — a session today?"). */
+  reason: z.string().default(""),
+});
+export type RhythmSuggestion = z.infer<typeof RhythmSuggestion>;
+
+export const RhythmSuggestionsResponse = z.object({
+  aiAvailable: z.boolean(),
+  suggestions: z.array(RhythmSuggestion).default([]),
+});
+export type RhythmSuggestionsResponse = z.infer<
+  typeof RhythmSuggestionsResponse
+>;
+
 /**
  * Is a game an open-ended setup (amenity) or a finishable story (pursuit)?
  * The serious-leisure criterion: amenity = repeatable need-satisfaction
@@ -1522,6 +1598,11 @@ export const PublicUser = z.object({
   email: z.string(),
   /** Whether this user has an avatar image to fetch (gates Avatar.Image). */
   hasAvatar: z.boolean().optional(),
+  /**
+   * A hard-deleted account whose content (e.g. circle messages) is retained.
+   * Rendered as a generic "Deleted user" tombstone rather than a live profile.
+   */
+  deleted: z.boolean().optional(),
 });
 export type PublicUser = z.infer<typeof PublicUser>;
 

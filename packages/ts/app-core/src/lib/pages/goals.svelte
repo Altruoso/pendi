@@ -13,6 +13,7 @@
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import BalanceSection from '$lib/components/goals/balance-section.svelte';
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
+	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
@@ -24,7 +25,10 @@
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
 
-	const tab = useSyncedTab(['balance', 'pursuits', 'lists', 'world'] as const, 'balance');
+	const tab = useSyncedTab(
+		['balance', 'pursuits', 'rhythms', 'lists', 'world'] as const,
+		'balance'
+	);
 
 	// One profile form shared by the tabs that edit it (My world: commitments +
 	// amenities; Pursuits: recurring practices). A single source of truth so
@@ -121,9 +125,10 @@
 		</header>
 
 		<Tabs.Root bind:value={tab.value} class="w-full">
-			<Tabs.List class="grid w-full grid-cols-4">
+			<Tabs.List class="grid w-full grid-cols-5">
 				<Tabs.Trigger value="balance">Balance</Tabs.Trigger>
 				<Tabs.Trigger value="pursuits">Pursuits</Tabs.Trigger>
+				<Tabs.Trigger value="rhythms">Rhythms</Tabs.Trigger>
 				<Tabs.Trigger value="lists">Lists</Tabs.Trigger>
 				<Tabs.Trigger value="world">My world</Tabs.Trigger>
 			</Tabs.List>
@@ -142,6 +147,14 @@
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
 						<HobbiesSection {form} {saving} onsave={persistProfile} />
 					</div>
+				{:else}
+					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
+				{/if}
+			</Tabs.Content>
+
+			<Tabs.Content value="rhythms" class="pt-4">
+				{#if profile}
+					<RhythmsSection {profile} />
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 				{/if}

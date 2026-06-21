@@ -54,6 +54,7 @@ export function makeLocalToolCtx(
 		todos: repos.todos,
 		reminders: repos.reminders,
 		profiles: repos.profiles,
+		rhythms: repos.rhythms,
 
 		// ── Provider-backed ports → graceful Phase 1 degradation ─────────────
 		releaseSync: {

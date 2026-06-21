@@ -19,6 +19,9 @@ export interface Prefs {
 	bionic: boolean;
 	/** Wall-clock display format for times across the app. */
 	clock: Clock;
+	/** Show the quiet "pick it back up" rhythm nudge on Today. On by default;
+	 *  one snoozable line, easily turned off for people with their own plans. */
+	rhythmNudge: boolean;
 }
 
 const KEY = 'pendi_prefs';
@@ -73,7 +76,8 @@ function defaults(): Prefs {
 		accent: 'clementine',
 		appFont: 'default',
 		bionic: false,
-		clock: localeClock()
+		clock: localeClock(),
+		rhythmNudge: true
 	};
 }
 

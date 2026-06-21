@@ -42,5 +42,5 @@
 	{#if src}
 		<Avatar.Image {src} alt={user.name} />
 	{/if}
-	<Avatar.Fallback class="text-xs">{initialsOf(user.name)}</Avatar.Fallback>
+	<Avatar.Fallback class="text-xs">{user.deleted ? 'D' : initialsOf(user.name)}</Avatar.Fallback>
 </Avatar.Root>

@@ -36,9 +36,11 @@ import {
 } from "./repositories/messages.repository";
 import { HealthSnapshotRepository } from "./repositories/health.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
+import { RhythmRepository } from "./repositories/rhythms.repository";
 import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
+import { DeletedUserRepository } from "./repositories/deleted-user.repository";
 import {
   UserBlockRepository,
   ContentReportRepository,
@@ -73,6 +75,7 @@ export interface PendiRepositories {
   focusSessions: FocusSessionRepository;
   examPlans: ExamPlanRepository;
   pursuits: PursuitRepository;
+  rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
@@ -88,6 +91,7 @@ export interface PendiRepositories {
   healthSnapshots: HealthSnapshotRepository;
   dayCopies: DayCopyRepository;
   users: UserRepository;
+  deletedUsers: DeletedUserRepository;
   feeds: FeedRepository;
   feedItems: FeedItemRepository;
   feedSubs: FeedSubscriptionRepository;
@@ -116,6 +120,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     focusSessions: new FocusSessionRepository(handle),
     examPlans: new ExamPlanRepository(handle),
     pursuits: new PursuitRepository(handle),
+    rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
@@ -131,6 +136,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     healthSnapshots: new HealthSnapshotRepository(handle),
     dayCopies: new DayCopyRepository(handle),
     users: new UserRepository(handle),
+    deletedUsers: new DeletedUserRepository(handle),
     feeds: new FeedRepository(handle),
     feedItems: new FeedItemRepository(handle),
     feedSubs: new FeedSubscriptionRepository(handle),

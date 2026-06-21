@@ -20,6 +20,7 @@ import {
   CircleMembershipRepository,
   CircleRepository,
   ConversationReadRepository,
+  DeletedUserRepository,
   FriendshipRepository,
   MessageRepository,
   UserBlockRepository,
@@ -57,6 +58,7 @@ export class MessagesService {
     private readonly members: CircleMembershipRepository,
     private readonly circles: CircleRepository,
     private readonly users: UserRepository,
+    private readonly deletedUsers: DeletedUserRepository,
     private readonly avatars: AvatarRepository,
     private readonly chatMessages: ChatMessageRepository,
     private readonly blocks: UserBlockRepository,
@@ -429,9 +431,20 @@ export class MessagesService {
   private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
     const uniq = [...new Set(ids)];
     const map = new Map<string, PublicUser>();
+    const missing: string[] = [];
     for (const id of uniq) {
       const u = await this.users.publicById(id);
       if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
+      else missing.push(id);
+    }
+    // A hard-deleted account keeps its circle messages but loses its `user`
+    // row — surface a tombstoned "Deleted user" (plain "D" avatar) so those
+    // messages still render with an identity instead of a live profile.
+    if (missing.length) {
+      const deleted = await this.deletedUsers.filterDeleted(missing);
+      for (const id of deleted) {
+        map.set(id, { id, name: 'Deleted user', email: '', deleted: true });
+      }
     }
     const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
     for (const [id, u] of map) {

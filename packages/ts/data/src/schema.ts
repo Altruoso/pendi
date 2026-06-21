@@ -33,6 +33,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS reader_folder SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS pursuit SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS rhythm SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS cycle_log SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS user_block SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS content_report SCHEMALESS;
@@ -42,12 +43,14 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS notification SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS notification_prefs SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS config SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS deleted_user SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
     DEFINE INDEX IF NOT EXISTS tracked_media_unique ON tracked_media FIELDS user, provider, externalId UNIQUE;
     DEFINE INDEX IF NOT EXISTS media_release_at ON media_release FIELDS releaseAt;
     DEFINE INDEX IF NOT EXISTS todo_user ON todo FIELDS user;
+    DEFINE INDEX IF NOT EXISTS rhythm_user ON rhythm FIELDS user;
     DEFINE INDEX IF NOT EXISTS reminder_user ON reminder FIELDS user;
     DEFINE INDEX IF NOT EXISTS reminder_due ON reminder FIELDS status, dueAt;
     DEFINE INDEX IF NOT EXISTS focus_user ON focus_session FIELDS user;
@@ -86,5 +89,6 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS device_token_user ON device_token FIELDS user;
     DEFINE INDEX IF NOT EXISTS device_token_token ON device_token FIELDS token UNIQUE;
     DEFINE INDEX IF NOT EXISTS notification_user_created ON notification FIELDS user, createdAt;
+    DEFINE INDEX IF NOT EXISTS deleted_user_user ON deleted_user FIELDS user UNIQUE;
   `);
 }

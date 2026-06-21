@@ -27,12 +27,15 @@
 		date,
 		block = null,
 		defaultStartMin = 540,
+		prefill = null,
 		onsaved
 	}: {
 		open?: boolean;
 		date: string;
 		block?: PlanBlock | null;
 		defaultStartMin?: number;
+		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
+		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		onsaved: () => void;
 	} = $props();
 
@@ -133,9 +136,9 @@
 		const f = block
 			? fieldsOf(block)
 			: {
-					title: '',
-					kind: 'personal' as TimeKind,
-					activityType: 'leisure' as ActivityType,
+					title: prefill?.title ?? '',
+					kind: prefill?.kind ?? ('personal' as TimeKind),
+					activityType: prefill?.activityType ?? ('leisure' as ActivityType),
 					start: hhmm(defaultStartMin),
 					durationMin: 45,
 					goal: undefined
