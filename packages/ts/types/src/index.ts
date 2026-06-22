@@ -1642,6 +1642,15 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
   /** A connection whose story you're allowed to see posted one — refetch the
    *  rings. Coarse like the rest; the client refetches the feed on receipt. */
   z.object({ type: z.literal("story.created"), authorId: z.string() }),
+  /**
+   * `userId` changed their availability *content* — open-hours windows or their
+   * day schedule (the free/busy that feeds mutual free-time). Sent to everyone
+   * who can see them (accepted friends + circle co-members). Carries the userId
+   * so a viewer recomputes only when it's the friend they're looking at or a
+   * member of the circle they're viewing — distinct from `friends.changed` /
+   * `circle.changed`, which signal relationship / sharing changes.
+   */
+  z.object({ type: z.literal("availability.changed"), userId: z.string() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 

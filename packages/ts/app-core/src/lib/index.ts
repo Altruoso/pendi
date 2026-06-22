@@ -19,6 +19,9 @@ export { notifications } from './notifications.svelte';
 export { auth, type SignupInput, type LoginInput } from './auth.svelte';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
+// Live SSE control — the shells open ONE app-wide stream for the signed-in
+// session (not just the chat list) so live updates reach every page.
+export { connectLive, disconnectLive } from './live.js';
 export * from './prefs.svelte';
 export { loadProfile, saveProfile, syncProfileFromProvider } from './profile.js';
 export * from './events.js';

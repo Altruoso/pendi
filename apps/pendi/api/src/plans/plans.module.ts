@@ -5,6 +5,7 @@ import { PlansController } from './plans.controller';
 import { PlansService } from './plans.service';
 import { AvailabilityService } from './availability.service';
 import { AvailabilityVisibilityService } from './availability-visibility.service';
+import { AvailabilityNotifierService } from './availability-notifier.service';
 import { ReflectionService } from './reflection.service';
 import {
   HeuristicGenerator,
@@ -20,6 +21,7 @@ import { ClaudeGenerator } from './claude.generator';
     PlansService,
     AvailabilityService,
     AvailabilityVisibilityService,
+    AvailabilityNotifierService,
     ReflectionService,
     {
       provide: PLAN_GENERATOR,
@@ -30,6 +32,11 @@ import { ClaudeGenerator } from './claude.generator';
       },
     },
   ],
-  exports: [PlansService, AvailabilityService, AvailabilityVisibilityService],
+  exports: [
+    PlansService,
+    AvailabilityService,
+    AvailabilityVisibilityService,
+    AvailabilityNotifierService,
+  ],
 })
 export class PlansModule {}

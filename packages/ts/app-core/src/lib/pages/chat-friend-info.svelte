@@ -167,13 +167,20 @@
 	// Live: if this friendship changes — including the other side toggling whether
 	// they share their free time with me — refetch so theyShare/iShare, the "find a
 	// time" button, and its reason update without a manual refresh.
-	const liveUnsub = onLive('friends.changed', () => {
-		if (!auth.isLoggedIn) return;
-		void load();
-		windowsLoaded = false;
-		windows = [];
-	});
-	onDestroy(liveUnsub);
+	const liveUnsubs = [
+		onLive('friends.changed', () => {
+			if (!auth.isLoggedIn) return;
+			void load();
+			windowsLoaded = false;
+			windows = [];
+		}),
+		// The friend I'm viewing moved their open hours / schedule — recompute the
+		// shared free-time in place if it's currently shown.
+		onLive('availability.changed', (ev) => {
+			if (ev.userId === id && windowsLoaded) void findTimes();
+		})
+	];
+	onDestroy(() => liveUnsubs.forEach((u) => u()));
 </script>
 
 <!-- Links to dynamic /chat/f/[friendUserId] routes — this route-less package

@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
-	import { initRuntime, auth, health, prefs } from '@pendi/app-core';
+	import { initRuntime, auth, health, prefs, connectLive, disconnectLive } from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 
 	// Module scope: configured before any page mounts. The web shell is the
@@ -22,6 +22,15 @@
 		// Health is read-only on the web — the phone syncs its snapshot, the
 		// fetch needs the session, so init after the auth restore settles.
 		void auth.restore().then(() => health.init());
+	});
+
+	// One app-wide SSE stream for the whole signed-in session — owned here, not by
+	// any single page — so live updates (messages, who's-sharing, availability)
+	// reach every route incl. the contact/circle info pages. Opens on login,
+	// closes on logout; connectLive is idempotent + a no-op on standalone modes.
+	$effect(() => {
+		if (auth.isLoggedIn) connectLive();
+		else disconnectLive();
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.

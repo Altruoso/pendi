@@ -80,13 +80,21 @@
 	// recompute it in place so who's sharing + the windows update live (keeping the
 	// slider where it is); otherwise drop the cache so the next open recomputes.
 	// The parent refreshes the circle object (members/invites) via onChanged.
-	const liveUnsub = onLive('circle.changed', (ev) => {
-		if (ev.circleId !== circle.id) return;
-		void loadHangouts();
-		if (windowsLoaded) void findTimes(false);
-		else avail = null;
-	});
-	onDestroy(liveUnsub);
+	const liveUnsubs = [
+		onLive('circle.changed', (ev) => {
+			if (ev.circleId !== circle.id) return;
+			void loadHangouts();
+			if (windowsLoaded) void findTimes(false);
+			else avail = null;
+		}),
+		// A member reorganized their open hours / schedule — recompute who's free in
+		// place (slider preserved) if the panel is open and they're in this circle.
+		onLive('availability.changed', (ev) => {
+			if (!windowsLoaded) return;
+			if (circle.members.some((m) => m.user.id === ev.userId)) void findTimes(false);
+		})
+	];
+	onDestroy(() => liveUnsubs.forEach((u) => u()));
 
 	async function invite() {
 		if (!inviteEmails.length) return;

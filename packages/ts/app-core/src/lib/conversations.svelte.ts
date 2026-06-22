@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { ConversationSummary, Message, ReactionKind, ReactionSummary } from '@pendi/types';
 import { api } from './api.js';
-import { connectLive, disconnectLive, onLive } from './live.js';
+import { connectLive, onLive } from './live.js';
 
 const PAGE = 30;
 const TMP = 'tmp-';
@@ -61,7 +61,9 @@ class Conversations {
 		this.#started = false;
 		if (this.#refreshTimer) clearTimeout(this.#refreshTimer);
 		this.#refreshTimer = null;
-		disconnectLive();
+		// NB: do NOT disconnectLive() here — the SSE stream is owned app-wide by the
+		// shell layout (so it stays open on the contact/circle info pages, not just
+		// while the chat list is mounted). This store only drops its own listeners.
 	}
 
 	// ── Conversation list ──────────────────────────────────────────────────────

@@ -58,6 +58,7 @@ import {
   freeGroupWindows,
 } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
+import { AvailabilityNotifierService } from '../plans/availability-notifier.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -105,6 +106,7 @@ export class CirclesService {
     private readonly conversationReads: ConversationReadRepository,
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
+    private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly plans: PlansService,
     private readonly config: ConfigService,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
@@ -573,6 +575,7 @@ export class CirclesService {
     const mine = await this.myCircleIds(userId);
     const stored = req.windows.map((w) => this.inputToStored(w, mine));
     await this.windows.replaceFor(userId, stored);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return this.getWindows(userId);
   }
 
@@ -585,6 +588,7 @@ export class CirclesService {
     const stored = await this.windows.getFor(userId);
     stored.push(this.inputToStored(input, mine));
     await this.windows.replaceFor(userId, stored);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return this.getWindows(userId);
   }
 
