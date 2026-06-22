@@ -42,11 +42,57 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	const chat = makeLocalChat(repos, engine, core, fetchImpl);
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
+	// Standalone has no server (so no Google key) — the location picker uses
+	// Open-Meteo's keyless geocoding directly through the host fetch. Results
+	// carry coords + timezone inline, so placeDetails is never needed locally.
+	interface OpenMeteoGeoResult {
+		id?: number;
+		name?: string;
+		latitude?: number;
+		longitude?: number;
+		country?: string;
+		admin1?: string;
+		admin2?: string;
+		timezone?: string;
+	}
+	const placesAutocomplete = async (
+		query: string,
+		opts: { session?: string; region?: string; language?: string } = {}
+	) => {
+		const q = query.trim();
+		const empty = { candidates: [], provider: 'open-meteo' as const };
+		if (q.length < 3) return empty;
+		try {
+			const url =
+				`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}` +
+				`&count=10&language=${opts.language ?? 'en'}&format=json`;
+			const res = await fetchImpl(url);
+			if (!res.ok) return empty;
+			const data = (await res.json()) as { results?: OpenMeteoGeoResult[] };
+			const candidates = (data.results ?? [])
+				.filter((r) => r.latitude != null && r.longitude != null && r.name)
+				.map((r) => ({
+					id: String(r.id ?? `${r.latitude},${r.longitude}`),
+					label: [r.name, r.admin1, r.country].filter(Boolean).join(', '),
+					secondary: r.admin2 || undefined,
+					lat: r.latitude,
+					lon: r.longitude,
+					timezone: r.timezone
+				}));
+			return { candidates, provider: 'open-meteo' as const };
+		} catch {
+			return empty;
+		}
+	};
+
 	// Server-bound surface: every method exists (PendiApi is the full client
 	// shape) but throws ServerRequiredError — the pages' existing error paths
 	// handle it. Implemented methods override below.
 	const base = {
 		ping: async () => true,
+		placesAutocomplete,
+		// Open-Meteo candidates already carry coords → no details round-trip.
+		placeDetails: async () => null,
 		// Local mode is single-device: the health bridge reads directly, so
 		// there is no server to mirror the snapshot to (and nothing to fetch).
 		saveHealthSnapshot: async () => {},

@@ -49,26 +49,42 @@ function hhmm(iso: string | null | undefined): string | undefined {
 export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
   private readonly cache = new Map<string, CacheEntry>();
-  private readonly ttl = 30 * 60 * 1000; // 30 min
+  private readonly ttl = 30 * 60 * 1000; // 30 min — past/future days
+  /** "Today" recomputes eagerly: the forecast refreshes and a now-clearing sky
+   *  must not keep showing a stale storm for half an hour. */
+  private readonly todayTtl = 10 * 60 * 1000;
   /** Failed lookups retry sooner — and never overwrite a known-good value. */
   private readonly negativeTtl = 5 * 60 * 1000;
 
   /** Weather for a specific ISO date (YYYY-MM-DD): live `current` for today, the
    *  daily forecast for upcoming days, the historical archive for past days.
+   *  `opts.refresh` forces a refetch (user pull-to-refresh) while still falling
+   *  back to last-known-good on an upstream outage.
    *  Returns undefined outside Open-Meteo's range (≈3 months back, 16 days ahead). */
   async forLocationOnDate(
     location: GeoLocation,
     isoDate: string,
+    opts: { refresh?: boolean } = {},
   ): Promise<WeatherSummary | undefined> {
     const serverToday = new Date().toISOString().slice(0, 10);
+    // Whether `isoDate` is "today" depends on the LOCATION's clock, not the
+    // server's UTC date (a Mohali 1am request for its local today hit the daily
+    // branch and read the day-aggregate "drizzle" as "now"). The ±1-day window
+    // is generous on purpose so the location's real local-today always lands on
+    // the live path — and on the eager TTL.
+    const dayDiff = (Date.parse(isoDate) - Date.parse(serverToday)) / 86400000;
+    const isTodayish = dayDiff >= -1 && dayDiff <= 1;
+    const freshTtl = isTodayish ? this.todayTtl : this.ttl;
     const base = (
       location.label ?? `${location.lat},${location.lon}`
     ).toLowerCase();
     const key = `${base}@${isoDate}`;
     const hit = this.cache.get(key);
-    if (hit) {
+    // A forced refresh skips the positive-cache read but KEEPS `hit` so the
+    // outage fallback below can still resurrect last-known-good.
+    if (hit && !opts.refresh) {
       const age = Date.now() - hit.at;
-      if (age < (hit.value ? this.ttl : this.negativeTtl)) return hit.value;
+      if (age < (hit.value ? freshTtl : this.negativeTtl)) return hit.value;
     }
 
     let value: WeatherSummary | undefined;
@@ -80,26 +96,22 @@ export class WeatherService {
         lon = geo?.lon;
       }
       if (lat != null && lon != null) {
-        // Whether `isoDate` is "today" depends on the LOCATION's clock, not
-        // the server's UTC date (a Mohali 1am request for its local today hit
-        // the daily branch and read the day-aggregate "drizzle" as "now").
         // Near-today dates go through a combined call that returns the
         // location's local time and lets us pick live-vs-forecast correctly.
-        const dayDiff =
-          (Date.parse(isoDate) - Date.parse(serverToday)) / 86400000;
-        value =
-          dayDiff >= -1 && dayDiff <= 1
-            ? await this.nearToday(lat, lon, isoDate)
-            : await this.daily(lat, lon, isoDate, isoDate < serverToday);
+        value = isTodayish
+          ? await this.nearToday(lat, lon, isoDate)
+          : await this.daily(lat, lon, isoDate, isoDate < serverToday);
       }
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
     }
     if (value === undefined && hit?.value) {
       // Upstream outage: serve the last-known-good summary instead of blank,
-      // and keep it alive so the next failure window does the same.
+      // and keep it alive so the next failure window does the same — backdated
+      // to this date's TTL so a resurrected "today" still retries on the eager
+      // cadence once upstream recovers.
       this.cache.set(key, {
-        at: Date.now() - this.ttl + this.negativeTtl,
+        at: Date.now() - freshTtl + this.negativeTtl,
         value: hit.value,
       });
       return hit.value;
@@ -111,14 +123,15 @@ export class WeatherService {
   /**
    * Hyperlocal rain (pre-monsoon convection, sea-breeze showers) routinely
    * slips past any single model — best_match said "clear" through a Mohali
-   * morning that demonstrably rained while GEM had it. Pull precipitation
-   * from several models and let the wettest credible signal mark the hour.
+   * morning that demonstrably rained while GEM had it. Pull precipitation from
+   * several models so a hour the headline model missed can still be marked —
+   * but only on genuine AGREEMENT (≥2 models), never on a lone outlier.
    */
   private async precipConsensus(
     lat: number,
     lon: number,
     isoDate: string,
-  ): Promise<{ maxPrecip: number[]; worstCode: number[] } | undefined> {
+  ): Promise<Consensus | undefined> {
     try {
       const models = 'ecmwf_ifs025,gfs_seamless,icon_seamless,gem_seamless';
       const url =
@@ -130,24 +143,7 @@ export class WeatherService {
       const data = (await res.json()) as {
         hourly?: Record<string, (number | null)[] | string[]>;
       };
-      const h = data.hourly;
-      if (!h?.time) return undefined;
-      const n = (h.time as string[]).length;
-      const maxPrecip = new Array<number>(n).fill(0);
-      const worstCode = new Array<number>(n).fill(0);
-      for (const key of Object.keys(h)) {
-        const isPrecip = key.startsWith('precipitation');
-        const isCode = key.startsWith('weather_code');
-        if (!isPrecip && !isCode) continue;
-        const vals = h[key] as (number | null)[];
-        for (let i = 0; i < n; i++) {
-          const v = vals[i];
-          if (v == null) continue;
-          if (isPrecip && v > maxPrecip[i]) maxPrecip[i] = v;
-          if (isCode && v > worstCode[i]) worstCode[i] = v;
-        }
-      }
-      return { maxPrecip, worstCode };
+      return computeConsensus(data.hourly);
     } catch {
       return undefined;
     }
@@ -212,7 +208,9 @@ export class WeatherService {
         isDaylight: c.is_day === 1,
         sunrise: hhmm(data.daily?.sunrise?.[0]),
         sunset: hhmm(data.daily?.sunset?.[0]),
-        events,
+        // The live observation wins for the hour happening NOW: a clear sky
+        // right now can't display a forecast storm right now.
+        events: reconcileCurrentHour(events, data.hourly, c),
       };
     }
     // Not today at the location — use the requested date's daily aggregate.
@@ -290,6 +288,135 @@ interface HourlyData {
   wind_gusts_10m?: (number | null)[];
 }
 
+/** Per-hour cross-model agreement. NOT a "worst of any model" — votes/median so
+ *  one outlier can't manufacture a storm. */
+export interface Consensus {
+  /** How many models report credible precip (≥0.2 mm/h) this hour. */
+  precipVotes: number[];
+  /** Consensus (median) precip amount among the models that voted wet. */
+  precipAmt: number[];
+  /** How many models call a thunderstorm (code ≥95) this hour. */
+  stormVotes: number[];
+}
+
+/** Credible precip — the same floor the legacy single-model rescue used. */
+const CREDIBLE_PRECIP_MM = 0.2;
+
+function median(xs: number[]): number {
+  const a = [...xs].sort((p, q) => p - q);
+  const m = a.length;
+  return m % 2 ? a[(m - 1) / 2] : (a[m / 2 - 1] + a[m / 2]) / 2;
+}
+
+/**
+ * Aggregate the multi-model hourly response into per-hour agreement. Open-Meteo
+ * flattens each model into `precipitation_<model>` / `weather_code_<model>`
+ * series; we count how many independently see precip / a storm and take the
+ * MEDIAN wet amount (a lone downpour can't inflate the kind). Null = a model
+ * doesn't cover this hour → a non-vote, never a "dry" vote. Pure + exported for
+ * tests.
+ */
+export function computeConsensus(
+  hourly: Record<string, (number | null)[] | string[]> | undefined,
+): Consensus | undefined {
+  const time = hourly?.time as string[] | undefined;
+  if (!time?.length) return undefined;
+  const n = time.length;
+  const precipSeries: (number | null)[][] = [];
+  const codeSeries: (number | null)[][] = [];
+  for (const key of Object.keys(hourly!)) {
+    if (key.startsWith('precipitation')) {
+      precipSeries.push(hourly![key] as (number | null)[]);
+    } else if (key.startsWith('weather_code')) {
+      codeSeries.push(hourly![key] as (number | null)[]);
+    }
+  }
+  const precipVotes = new Array<number>(n).fill(0);
+  const precipAmt = new Array<number>(n).fill(0);
+  const stormVotes = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    const wet: number[] = [];
+    for (const s of precipSeries) {
+      const v = s[i];
+      if (v != null && v >= CREDIBLE_PRECIP_MM) wet.push(v);
+    }
+    precipVotes[i] = wet.length;
+    precipAmt[i] = wet.length ? median(wet) : 0;
+    let storms = 0;
+    for (const s of codeSeries) {
+      const c = s[i];
+      if (c != null && c >= 95) storms++;
+    }
+    stormVotes[i] = storms;
+  }
+  return { precipVotes, precipAmt, stormVotes };
+}
+
+/** Precipitation/storm kinds — the ones a clear-sky observation contradicts. */
+const PRECIP_KINDS = new Set<WeatherEvent['kind']>([
+  'drizzle',
+  'rain',
+  'showers',
+  'snow',
+  'thunderstorm',
+]);
+
+/**
+ * The live `current` reading is an OBSERVATION, strictly better than the
+ * forecast for the hour happening now. When it's dry/clear right now, no
+ * forecast precip/storm band may cover the current hour — so a sunny "now" can
+ * never display a storm "now". Bands are trimmed/split/dropped only for that one
+ * hour; other hours and non-precip bands (wind/cloud/fog) are untouched. A live
+ * WET reading leaves the forecast alone (it already agrees, or the headline
+ * shows the live wet code). Pure + exported for tests.
+ *
+ * `current.time` and `hourly.time` are both LOCAL wall-clock (timezone=auto), so
+ * we match on the date+hour STRING — never Date.parse, which would reinterpret
+ * the offset-less string as UTC and shift the hour.
+ */
+export function reconcileCurrentHour(
+  events: WeatherEvent[] | undefined,
+  hourly: HourlyData | undefined,
+  current: { time?: string; weather_code: number } | undefined,
+): WeatherEvent[] | undefined {
+  if (!events || !current?.time) return events;
+  const times = hourly?.time;
+  if (!times?.length) return events;
+  // A trailing Z/offset would mean the clocks aren't comparable as local strings
+  // — fail safe and keep the forecast bands rather than mis-align the hour.
+  if (/[zZ+]/.test(current.time.slice(11))) return events;
+  const nowKey = current.time.slice(0, 13); // "YYYY-MM-DDTHH"
+  let idx = times.findIndex((t) => t.slice(0, 13) === nowKey);
+  if (idx < 0) {
+    // Exact hour absent (DST/rounding): the latest entry at or before now.
+    for (let k = 0; k < times.length; k++) {
+      if (times[k].slice(0, 13) <= nowKey) idx = k;
+    }
+  }
+  if (idx < 0) return events;
+  const liveKind = kindOf(current.weather_code);
+  if (liveKind != null && PRECIP_KINDS.has(liveKind)) return events; // live is wet
+  const winStart = hhmm(times[idx]);
+  const winEnd = idx + 1 < times.length ? hhmm(times[idx + 1]) : '23:59';
+  if (!winStart || !winEnd) return events;
+  const out: WeatherEvent[] = [];
+  for (const e of events) {
+    // Untouched: non-precip bands, and bands that don't overlap [winStart,winEnd).
+    if (
+      !PRECIP_KINDS.has(e.kind) ||
+      e.endLocal <= winStart ||
+      e.startLocal >= winEnd
+    ) {
+      out.push(e);
+      continue;
+    }
+    // Carve the now-clear hour out of the overlapping precip band.
+    if (e.startLocal < winStart) out.push({ ...e, endLocal: winStart });
+    if (e.endLocal > winEnd) out.push({ ...e, startLocal: winEnd });
+  }
+  return out.filter((e) => e.startLocal !== e.endLocal);
+}
+
 /** WMO code → timeline event kind; null = nothing worth marking. */
 function kindOf(code: number | null | undefined): WeatherEvent['kind'] | null {
   if (code == null) return null;
@@ -320,11 +447,11 @@ const EVENT_LABEL: Record<WeatherEvent['kind'], string> = {
  * Collapse the day's hourly codes + wind into contiguous marked stretches:
  * precipitation/sky kinds first, wind (gusty ≥ 45 km/h gusts, breezy ≥ 25 km/h
  * sustained) where nothing else is happening; gusty precipitation gets a
- * "· gusty" suffix on its label.
+ * "· gusty" suffix on its label. Pure + exported for tests.
  */
-function buildEvents(
+export function buildEvents(
   h?: HourlyData,
-  consensus?: { maxPrecip: number[]; worstCode: number[] },
+  consensus?: Consensus,
 ): WeatherEvent[] | undefined {
   const times = h?.time ?? [];
   if (!times.length) return undefined;
@@ -333,20 +460,24 @@ function buildEvents(
     const gust = h?.wind_gusts_10m?.[i] ?? 0;
     const wind = h?.wind_speed_10m?.[i] ?? 0;
     let sky = kindOf(h?.weather_code?.[i]);
-    // Cross-model rain rescue: if ANY model expects credible precipitation
-    // this hour (≥0.2 mm/h) and best_match marked nothing wet, trust the
-    // wetter signal — kind from the worst cross-model code, else by amount.
-    const wet =
-      sky === 'drizzle' ||
-      sky === 'rain' ||
-      sky === 'showers' ||
-      sky === 'snow' ||
-      sky === 'thunderstorm';
-    const mp = consensus?.maxPrecip[i] ?? 0;
-    if (!wet && mp >= 0.2) {
-      sky =
-        kindOf(consensus?.worstCode[i]) ??
-        (mp >= 2.5 ? 'showers' : mp >= 1 ? 'rain' : 'drizzle');
+    const wet = sky != null && PRECIP_KINDS.has(sky);
+    const votes = consensus?.precipVotes[i] ?? 0;
+    const amt = consensus?.precipAmt[i] ?? 0;
+    const storms = consensus?.stormVotes[i] ?? 0;
+    // Rain rescue, but only on AGREEMENT: best_match marked nothing wet yet ≥2
+    // models independently saw credible precip. Kind comes from the CONSENSUS
+    // amount (median) — never a single model's code — and only escalates to a
+    // thunderstorm when ≥2 models actually call one. One outlier changes nothing.
+    if (!wet && votes >= 2) {
+      sky = amt >= 2.5 ? 'showers' : amt >= 1 ? 'rain' : 'drizzle';
+      if (storms >= 2) sky = 'thunderstorm';
+    } else if (
+      (sky === 'rain' || sky === 'showers' || sky === 'drizzle') &&
+      storms >= 2
+    ) {
+      // best_match called rain but under-counted it, with corroborating storms.
+      // Only rain-like kinds escalate — never reclassify snow/fog as a storm.
+      sky = 'thunderstorm';
     }
     if (sky) return { kind: sky, windy: gust >= 45 };
     if (gust >= 45) return { kind: 'gusty', windy: false };

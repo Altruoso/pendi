@@ -7,6 +7,7 @@
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import AvatarField from './avatar-field.svelte';
+	import LocationField from './location-field.svelte';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -70,15 +71,7 @@
 		<Form.FieldErrors />
 	</Form.Field>
 
-	<Form.Field {form} name="location.label">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Where are you?</Form.Label>
-				<Input {...props} bind:value={$formData.location.label} placeholder="City or region" />
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
+	<LocationField {form} />
 
 	<Form.Field {form} name="wake">
 		<Form.Control>
