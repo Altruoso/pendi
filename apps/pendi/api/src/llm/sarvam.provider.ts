@@ -29,9 +29,12 @@ export class SarvamProvider implements LlmProvider {
   private readonly baseUrl: string;
 
   constructor(config: ConfigService) {
-    this.apiKey = config.get<string>('SARVAM_API_KEY');
+    // Empty-string-safe (prod forwards optional vars as `${VAR:-}`): an empty
+    // SARVAM_API_KEY must read as "no key", not a present-but-blank key.
+    this.apiKey = config.get<string>('SARVAM_API_KEY')?.trim() || undefined;
     this.baseUrl = (
-      config.get<string>('PENDI_SARVAM_BASE_URL') ?? 'https://api.sarvam.ai/v1'
+      config.get<string>('PENDI_SARVAM_BASE_URL')?.trim() ||
+      'https://api.sarvam.ai/v1'
     ).replace(/\/+$/, '');
   }
 
