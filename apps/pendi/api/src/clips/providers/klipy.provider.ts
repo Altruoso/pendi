@@ -113,11 +113,18 @@ export class KlipyProvider {
   private health: { at: number; kinds: ClipKind[] } | null = null;
 
   constructor(config: ConfigService) {
-    this.key = config.get<string>('KLIPY_WEB');
-    this.base = (config.get<string>('KLIPY_API_BASE') ?? DEFAULT_BASE).replace(
-      /\/$/,
-      '',
-    );
+    // The key is a URL PATH SEGMENT, so any stray whitespace/newline or wrapping
+    // quotes from a pasted prod secret would silently 404 every request (the
+    // picker shows empty tabs, not "not configured", since the key is still
+    // truthy). Normalize defensively. Empty after trim → treated as unset.
+    this.key =
+      config
+        .get<string>('KLIPY_WEB')
+        ?.trim()
+        .replace(/^["']|["']$/g, '') || undefined;
+    this.base = (config.get<string>('KLIPY_API_BASE')?.trim() || DEFAULT_BASE)
+      .replace(/\/$/, '')
+      .replace(/^["']|["']$/g, '');
   }
 
   /** True when a Klipy key is configured (else the picker shows a teach panel). */
