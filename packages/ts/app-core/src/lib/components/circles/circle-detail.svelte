@@ -76,14 +76,15 @@
 	onMount(loadHangouts);
 
 	// Live: when anything in THIS circle changes (a member joins/leaves, a
-	// hangout, a sharing toggle), reload hangouts and drop any cached free-time
-	// result so the next "Find a time" recomputes against the new roster. The
-	// parent refreshes the circle object (members/invites) via onChanged.
+	// hangout, a sharing toggle), reload hangouts. If the free-time panel is open,
+	// recompute it in place so who's sharing + the windows update live (keeping the
+	// slider where it is); otherwise drop the cache so the next open recomputes.
+	// The parent refreshes the circle object (members/invites) via onChanged.
 	const liveUnsub = onLive('circle.changed', (ev) => {
 		if (ev.circleId !== circle.id) return;
 		void loadHangouts();
-		avail = null;
-		windowsLoaded = false;
+		if (windowsLoaded) void findTimes(false);
+		else avail = null;
 	});
 	onDestroy(liveUnsub);
 
@@ -118,17 +119,18 @@
 		}
 	}
 
-	async function findTimes() {
+	async function findTimes(resetSlider = true) {
 		windowsLoading = true;
 		windowsLoaded = true;
 		try {
 			avail = await api.getCircleAvailability(circle.id);
-			// Default the slider to "everyone" (the strictest); the user drags left
-			// to surface windows where only a subset is free.
-			minFree = Math.max(
+			const max = Math.max(
 				2,
 				avail.members.filter((m) => m.shares || m.userId === currentUserId).length
 			);
+			// Manual "find" defaults the slider to "everyone" (strictest); a live
+			// refresh keeps the user's position, just clamped into the new range.
+			minFree = resetSlider ? max : Math.min(Math.max(2, minFree), max);
 		} catch {
 			avail = { members: [], windows: [] };
 			toast.error("Couldn't compute shared free time.");
@@ -253,7 +255,7 @@
 				>Share my open hours with this circle</Label
 			>
 		</div>
-		<Button size="sm" variant="outline" class="gap-1.5" onclick={findTimes}>
+		<Button size="sm" variant="outline" class="gap-1.5" onclick={() => findTimes()}>
 			<Clock class="size-4" /> Find a time we're all free
 		</Button>
 		{#if windowsLoaded}

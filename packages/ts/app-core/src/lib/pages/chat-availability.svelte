@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
 	import type { AvailabilityWindow, Circle, FriendEdge } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -44,6 +45,18 @@
 		view = 'ready';
 		await load();
 	});
+
+	// Live: keep the friend/circle lists (who I can grant visibility to, and the
+	// per-friend share state) fresh when connections or circles change elsewhere.
+	const liveUnsubs = [
+		onLive('friends.changed', () => {
+			if (auth.isLoggedIn && view === 'ready') void load();
+		}),
+		onLive('circle.changed', () => {
+			if (auth.isLoggedIn && view === 'ready') void load();
+		})
+	];
+	onDestroy(() => liveUnsubs.forEach((u) => u()));
 
 	function onHoursSaved(w: AvailabilityWindow[]) {
 		openHours = w;

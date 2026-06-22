@@ -124,6 +124,49 @@ export class CirclesService {
     this.realtime.emitToUsers(ids, event);
   }
 
+  /**
+   * A visibility grant changed — tell whoever it newly affects so their DM /
+   * circle "who's sharing" view updates live. `person` → that one friend;
+   * `circle` → that circle; `everyone` → every accepted friend + every circle
+   * I'm in. The per-friend / per-circle toggles already emit directly; this is
+   * for the settings-panel grants path, which otherwise stayed silent.
+   */
+  private async notifyGrantChange(
+    userId: string,
+    scope: 'everyone' | 'circle' | 'person',
+    targetId?: string,
+  ): Promise<void> {
+    if (!this.realtime) return;
+    if (scope === 'person' && targetId) {
+      this.realtime.emitToUsers([userId, targetId], {
+        type: 'friends.changed',
+      });
+      return;
+    }
+    if (scope === 'circle' && targetId) {
+      await this.notifyCircle(targetId, {
+        type: 'circle.changed',
+        circleId: targetId,
+      });
+      return;
+    }
+    // 'everyone' — fan out to every accepted friend and every circle I'm in.
+    const friendIds = (await this.friendships.listFor(userId))
+      .filter((r) => r.status === 'accepted')
+      .map((r) => (r.requester === userId ? r.addressee : r.requester));
+    if (friendIds.length) {
+      this.realtime.emitToUsers([userId, ...friendIds], {
+        type: 'friends.changed',
+      });
+    }
+    const circleIds = (await this.members.listByUser(userId)).map(
+      (m) => m.circle,
+    );
+    for (const cid of circleIds) {
+      await this.notifyCircle(cid, { type: 'circle.changed', circleId: cid });
+    }
+  }
+
   // ── Circles ────────────────────────────────────────────────────────────────
 
   async listCircles(userId: string): Promise<Circle[]> {
@@ -256,17 +299,36 @@ export class CirclesService {
     return this.visibility.getGrants(userId);
   }
 
-  addGrant(
+  async addGrant(
     userId: string,
     scope: 'everyone' | 'circle' | 'person',
     targetId: string | undefined,
     expiresAt: string | undefined,
   ) {
-    return this.visibility.addGrant(userId, scope, targetId, expiresAt);
+    const grants = await this.visibility.addGrant(
+      userId,
+      scope,
+      targetId,
+      expiresAt,
+    );
+    await this.notifyGrantChange(userId, scope, targetId);
+    return grants;
   }
 
-  removeGrant(userId: string, id: string) {
-    return this.visibility.removeGrant(userId, id);
+  async removeGrant(userId: string, id: string) {
+    // Resolve the grant's scope/target from the RAW grants before removal. (The
+    // display-enriched getGrants() drops any grant whose person/circle was
+    // deleted, which would skip the notify; the raw grant always carries
+    // scope + target.) So the owner's "who I'm sharing with" view still
+    // refreshes live even when the target behind the grant is gone.
+    const grant = (await this.visibility.activeGrants(userId)).find(
+      (g) => g.id === id,
+    );
+    const grants = await this.visibility.removeGrant(userId, id);
+    if (grant) {
+      await this.notifyGrantChange(userId, grant.scope, grant.target);
+    }
+    return grants;
   }
 
   // ── Invites ──────────────────────────────────────────────────────────────
