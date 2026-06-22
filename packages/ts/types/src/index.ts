@@ -1687,6 +1687,25 @@ export const MutualFreeWindow = z.object({
 });
 export type MutualFreeWindow = z.infer<typeof MutualFreeWindow>;
 
+/** A circle free window annotated with WHICH members are free in it — powers the
+ *  group view's avatars and the "at least N free" subset slider. */
+export const CircleFreeWindow = z.object({
+  date: z.iso.date(),
+  start: ClockTime,
+  end: ClockTime,
+  /** Member userIds free during this whole window. */
+  userIds: z.array(z.string()),
+});
+export type CircleFreeWindow = z.infer<typeof CircleFreeWindow>;
+
+/** Per-circle availability: each member's sharing status (so the UI can say who
+ *  has/hasn't shared) plus the candidate free windows with member attribution. */
+export const CircleAvailability = z.object({
+  members: z.array(z.object({ userId: z.string(), shares: z.boolean() })),
+  windows: z.array(CircleFreeWindow),
+});
+export type CircleAvailability = z.infer<typeof CircleAvailability>;
+
 export const Meetup = z.object({
   id: z.string(),
   with: PublicUser,

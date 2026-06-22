@@ -226,12 +226,20 @@
 				class="gap-1.5"
 				onclick={findTimes}
 				disabled={!friend.theyShare}
-				title={!friend.theyShare
-					? `${firstName(friend.user.name)} isn't sharing their free time with you`
-					: undefined}
 			>
 				<Clock class="size-4" /> Find a time you're both free
 			</Button>
+			{#if !friend.theyShare}
+				<p class="text-xs text-muted-foreground">
+					{firstName(friend.user.name)} hasn't shared their free time with you, so there's nothing to
+					compare yet — they'd need to turn on sharing with you from their side.
+				</p>
+			{:else if !friend.iShare}
+				<p class="text-xs text-muted-foreground">
+					You can compare times. Turn on sharing above so {firstName(friend.user.name)} can plan around
+					you too.
+				</p>
+			{/if}
 			{#if windowsLoaded}
 				<div class="space-y-1.5 rounded-xl border p-3">
 					{#if windowsLoading}

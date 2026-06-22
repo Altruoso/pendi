@@ -21,9 +21,10 @@ import type {
   Hangout,
   HangoutRecurrence,
   HangoutRsvp,
+  CircleAvailability,
+  CircleFreeWindow,
   IncomingInvite,
   InviteResult,
-  MutualFreeWindow,
   PendingInvite,
   PublicUser,
   RealtimeEvent,
@@ -54,7 +55,7 @@ import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import {
   AvailabilityService,
   clockOf,
-  intersectIntervals,
+  freeGroupWindows,
 } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
@@ -582,42 +583,51 @@ export class CirclesService {
     userId: string,
     circleId: string,
     days = 7,
-  ): Promise<MutualFreeWindow[]> {
+  ): Promise<CircleAvailability> {
     await this.requireMember(circleId, userId);
     const members = await this.members.listByCircle(circleId);
-    // A member contributes if it's me, or they share their free/busy with this
-    // circle (a circle grant for it, or an everyone grant).
-    const shares = await Promise.all(
-      members.map((m) =>
-        m.user === userId
-          ? Promise.resolve(true)
-          : this.visibility.sharesWithCircle(m.user, circleId),
-      ),
+    // Per-member sharing status — surfaced so the UI can say exactly who has
+    // (and hasn't) shared their free/busy with this circle.
+    const shareFlags = await Promise.all(
+      members.map((m) => this.visibility.sharesWithCircle(m.user, circleId)),
     );
-    const contributors = members.filter((_, i) => shares[i]).map((m) => m.user);
-    if (contributors.length < 2) return [];
+    const memberStatus = members.map((m, i) => ({
+      userId: m.user,
+      shares: shareFlags[i],
+    }));
+    // Contributors to the computation: me (I always see my own free/busy) plus
+    // anyone who shares with the circle. Each window then carries WHICH of them
+    // is free, so the group view shows avatars and the slider can ask for a
+    // subset ("a time when at least N are free").
+    const contributors = members
+      .filter((m, i) => m.user === userId || shareFlags[i])
+      .map((m) => m.user);
 
-    const out: MutualFreeWindow[] = [];
-    const start = today();
-    for (let i = 0; i < Math.min(days, 7); i++) {
-      const date = addDays(start, i);
-      const lists = await Promise.all(
-        contributors.map((uid) =>
-          this.availabilityService
-            .windowedFreeIntervals(uid, date, circleId)
-            .catch(() => null),
-        ),
-      );
-      if (lists.some((l) => l === null)) continue; // someone can't be computed
-      let acc = lists[0] as [number, number][];
-      for (let k = 1; k < lists.length && acc.length; k++) {
-        acc = intersectIntervals(acc, lists[k] as [number, number][], 1);
-      }
-      for (const [s, e] of acc) {
-        if (e - s >= 60) out.push({ date, start: clockOf(s), end: clockOf(e) });
+    const windows: CircleFreeWindow[] = [];
+    if (contributors.length >= 2) {
+      const start = today();
+      for (let i = 0; i < Math.min(days, 7); i++) {
+        const date = addDays(start, i);
+        const lists = await Promise.all(
+          contributors.map(async (uid) => ({
+            uid,
+            ivs:
+              (await this.availabilityService
+                .windowedFreeIntervals(uid, date, circleId)
+                .catch(() => null)) ?? [],
+          })),
+        );
+        for (const w of freeGroupWindows(lists, 60)) {
+          windows.push({
+            date,
+            start: clockOf(w.start),
+            end: clockOf(w.end),
+            userIds: w.uids,
+          });
+        }
       }
     }
-    return out;
+    return { members: memberStatus, windows };
   }
 
   // ── Hangouts ─────────────────────────────────────────────────────────────

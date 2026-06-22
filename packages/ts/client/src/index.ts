@@ -45,6 +45,7 @@ import {
   FriendEdge,
   BlockedUser,
   type CreateReportRequest,
+  CircleAvailability,
   Meetup,
   MutualFreeWindow,
   Circle,
@@ -1174,14 +1175,12 @@ export class PendiClient {
   async getCircleAvailability(
     id: string,
     days = 7,
-  ): Promise<MutualFreeWindow[]> {
-    return z
-      .array(MutualFreeWindow)
-      .parse(
-        await this.json(
-          `/circles/${encodeURIComponent(id)}/availability?days=${days}`,
-        ),
-      );
+  ): Promise<CircleAvailability> {
+    return CircleAvailability.parse(
+      await this.json(
+        `/circles/${encodeURIComponent(id)}/availability?days=${days}`,
+      ),
+    );
   }
 
   /** Invite people as plain friends by email (no circle). */

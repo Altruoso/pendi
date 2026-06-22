@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { Circle, Hangout, MutualFreeWindow } from '@pendi/types';
+	import type { Circle, CircleAvailability, Hangout, MutualFreeWindow } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -31,14 +31,30 @@
 	let inviteEmails = $state<string[]>([]);
 	let inviting = $state(false);
 	let share = $state(circle.shareAvailability);
-	let windows = $state<MutualFreeWindow[]>([]);
+	let avail = $state<CircleAvailability | null>(null);
 	let windowsLoaded = $state(false);
 	let windowsLoading = $state(false);
+	/** Slider: show windows where at least this many members are free. */
+	let minFree = $state(2);
 	let hangouts = $state<Hangout[]>([]);
 	let showPlan = $state(false);
 	let planSuggestion = $state<MutualFreeWindow | undefined>(undefined);
 
 	const isOwner = $derived(circle.role === 'owner');
+	// Free-time helpers: who shares, the max overlap achievable, and the windows
+	// passing the slider threshold (with the member objects for their avatars).
+	const memberById = $derived(new Map(circle.members.map((m) => [m.user.id, m.user])));
+	const sharers = $derived(avail ? avail.members.filter((m) => m.shares) : []);
+	const nonSharers = $derived(avail ? avail.members.filter((m) => !m.shares) : []);
+	const iAmNotSharing = $derived(nonSharers.some((m) => m.userId === currentUserId));
+	// Everyone whose free/busy feeds the computation (sharers + me — I always see
+	// my own); the slider tops out here ("a time when everyone's free").
+	const contributorCount = $derived(
+		avail ? avail.members.filter((m) => m.shares || m.userId === currentUserId).length : 0
+	);
+	const shownWindows = $derived(
+		(avail?.windows ?? []).filter((w) => w.userIds.length >= minFree).slice(0, 12)
+	);
 	// Don't suggest people who are already members or already invited.
 	const alreadyHere = $derived([
 		...circle.members.map((m) => m.user.email),
@@ -66,7 +82,7 @@
 	const liveUnsub = onLive('circle.changed', (ev) => {
 		if (ev.circleId !== circle.id) return;
 		void loadHangouts();
-		windows = [];
+		avail = null;
 		windowsLoaded = false;
 	});
 	onDestroy(liveUnsub);
@@ -106,9 +122,15 @@
 		windowsLoading = true;
 		windowsLoaded = true;
 		try {
-			windows = await api.getCircleAvailability(circle.id);
+			avail = await api.getCircleAvailability(circle.id);
+			// Default the slider to "everyone" (the strictest); the user drags left
+			// to surface windows where only a subset is free.
+			minFree = Math.max(
+				2,
+				avail.members.filter((m) => m.shares || m.userId === currentUserId).length
+			);
 		} catch {
-			windows = [];
+			avail = { members: [], windows: [] };
 			toast.error("Couldn't compute shared free time.");
 		} finally {
 			windowsLoading = false;
@@ -235,31 +257,98 @@
 			<Clock class="size-4" /> Find a time we're all free
 		</Button>
 		{#if windowsLoaded}
-			<div class="space-y-1.5 rounded-xl border p-3">
+			<div class="space-y-3 rounded-xl border p-3">
 				{#if windowsLoading}
 					<p class="text-xs text-muted-foreground">Comparing calendars…</p>
-				{:else if windows.length === 0}
-					<p class="text-xs text-muted-foreground">
-						No window where everyone's both free and open this week — try widening your open hours.
-					</p>
-				{:else}
-					{#each windows.slice(0, 8) as w (w.date + w.start)}
-						<div class="flex items-center gap-2 text-sm">
-							<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
-							<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
-							<Button
-								size="sm"
-								variant="ghost"
-								class="h-7 gap-1 px-2 text-xs"
-								onclick={() => {
-									planSuggestion = w;
-									showPlan = true;
-								}}
-							>
-								<CalendarHeart class="size-3.5" /> Plan it
-							</Button>
+				{:else if avail}
+					<!-- Who has / hasn't shared their free time with the circle -->
+					<div class="space-y-1.5">
+						{#if sharers.length}
+							<div class="flex flex-wrap items-center gap-1.5">
+								<span class="text-xs text-muted-foreground">Sharing free time:</span>
+								{#each sharers as s (s.userId)}
+									{@const u = memberById.get(s.userId)}
+									{#if u}
+										<AvatarChip user={u} class="size-6" />
+									{/if}
+								{/each}
+							</div>
+						{/if}
+						{#if nonSharers.length}
+							<p class="text-xs text-muted-foreground">
+								Not sharing yet: {nonSharers
+									.map((m) => firstName(memberById.get(m.userId)?.name ?? '…'))
+									.join(', ')}.
+								{#if iAmNotSharing}
+									Flip your switch above so the circle can plan around you.
+								{:else}
+									They won't appear below until they share.
+								{/if}
+							</p>
+						{/if}
+					</div>
+
+					{#if contributorCount < 2}
+						<p class="text-xs text-muted-foreground">
+							At least two people need to share their free time before there's anything to compare.
+						</p>
+					{:else}
+						<!-- Subset slider: default "everyone", drag left for a smaller group -->
+						<div class="space-y-1">
+							<div class="flex items-center justify-between text-xs">
+								<span class="text-muted-foreground">Find a time when</span>
+								<span class="font-medium">
+									{minFree >= contributorCount
+										? 'everyone'
+										: `at least ${minFree} of ${contributorCount}`}
+									{minFree >= contributorCount ? '' : 'are'} free
+								</span>
+							</div>
+							<input
+								type="range"
+								min="2"
+								max={contributorCount}
+								bind:value={minFree}
+								class="w-full accent-primary"
+								aria-label="Minimum people free"
+							/>
 						</div>
-					{/each}
+
+						{#if shownWindows.length === 0}
+							<p class="text-xs text-muted-foreground">
+								{minFree >= contributorCount
+									? "No window where everyone's free this week — drag the slider left to find when most are free."
+									: 'No window matches that this week — try a smaller group or widen your open hours.'}
+							</p>
+						{:else}
+							{#each shownWindows as w (w.date + w.start + w.userIds.join())}
+								<div class="flex items-center gap-2 text-sm">
+									<span class="w-16 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span
+									>
+									<span class="w-24 shrink-0 tabular-nums">{w.start}–{w.end}</span>
+									<div class="flex flex-1 -space-x-1.5">
+										{#each w.userIds as uid (uid)}
+											{@const u = memberById.get(uid)}
+											{#if u}
+												<AvatarChip user={u} class="size-6 ring-2 ring-background" />
+											{/if}
+										{/each}
+									</div>
+									<Button
+										size="sm"
+										variant="ghost"
+										class="h-7 gap-1 px-2 text-xs"
+										onclick={() => {
+											planSuggestion = w;
+											showPlan = true;
+										}}
+									>
+										<CalendarHeart class="size-3.5" /> Plan it
+									</Button>
+								</div>
+							{/each}
+						{/if}
+					{/if}
 				{/if}
 			</div>
 		{/if}
