@@ -81,12 +81,33 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       PENDI_CHAT_MODEL: ${PENDI_CHAT_MODEL}
       PENDI_SUGGEST_MODEL: ${PENDI_SUGGEST_MODEL}
+      # Lightweight classifier (natural language → structured input). Defaults to
+      # Sarvam; set PENDI_CLASSIFY_PROVIDER=anthropic to use Claude instead. All
+      # optional — without a key the deterministic paths still work.
+      PENDI_CLASSIFY_PROVIDER: ${PENDI_CLASSIFY_PROVIDER:-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      PENDI_SARVAM_MODEL: ${PENDI_SARVAM_MODEL:-}
+      PENDI_SARVAM_BASE_URL: ${PENDI_SARVAM_BASE_URL:-}
       # Reader background poll.
       FEED_POLL_CRON: ${FEED_POLL_CRON}
       # Media data providers (optional): TMDB (movies/TV), IGDB via Twitch (games).
       TMDB_API_KEY: ${TMDB_API_KEY}
       TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID}
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET}
+      # Klipy (chat GIF/sticker/clip/meme picker) — server-only path-segment key.
+      # Without KLIPY_WEB the picker reports "not configured" and degrades to a
+      # teach panel. Set KLIPY_CUSTOMER_SALT to a long random value so the per-user
+      # Klipy id/ad-id can't be precomputed from a userId. Base/hosts have defaults.
+      KLIPY_WEB: ${KLIPY_WEB:-}
+      KLIPY_CUSTOMER_SALT: ${KLIPY_CUSTOMER_SALT:-}
+      KLIPY_API_BASE: ${KLIPY_API_BASE:-}
+      KLIPY_MEDIA_HOSTS: ${KLIPY_MEDIA_HOSTS:-}
+      # Google Places (New) — the onboarding/weather location picker. Optional;
+      # without it location search falls back to Open-Meteo geocoding.
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      # Chat messaging tunables (optional; sensible defaults baked in).
+      MESSAGE_EMBEDS_ENABLED: ${MESSAGE_EMBEDS_ENABLED:-}
+      MESSAGE_ATTACHMENT_MAX_BYTES: ${MESSAGE_ATTACHMENT_MAX_BYTES:-}
       # Object storage (avatars + story media), all private/presigned. For real
       # AWS S3 set S3_PROVIDER=aws and leave S3_ENDPOINT empty. See docs/S3_SETUP.md.
       S3_PROVIDER: ${S3_PROVIDER:-aws}
