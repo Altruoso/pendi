@@ -124,6 +124,11 @@
 	}
 </script>
 
+<!-- Attachment / link-embed hrefs are absolute external URLs (target=_blank), not
+     app routes, so resolve() doesn't apply; the message body renders sanitized
+     (DOMPurify) markdown HTML. Both rules are false positives for this file. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve, svelte/no-at-html-tags -->
+
 {#snippet quotes()}
 	{#if message.replyTos?.length}
 		<div class="mb-1 flex flex-col gap-0.5">
@@ -164,7 +169,6 @@
 						class="overflow-hidden rounded-lg bg-muted"
 						aria-label="Open video"
 					>
-						<!-- svelte-ignore a11y_media_has_caption -->
 						<video
 							src={a.mp4Url ?? a.url}
 							muted

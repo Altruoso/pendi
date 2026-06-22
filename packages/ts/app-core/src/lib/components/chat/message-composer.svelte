@@ -219,7 +219,6 @@
 			{#each staged as s (s.id)}
 				<div class="relative size-20 overflow-hidden rounded-lg border bg-muted">
 					{#if s.preview.kind === 'video' || s.preview.kind === 'clip'}
-						<!-- svelte-ignore a11y_media_has_caption -->
 						<video
 							src={s.preview.mp4Url ?? s.preview.url}
 							muted

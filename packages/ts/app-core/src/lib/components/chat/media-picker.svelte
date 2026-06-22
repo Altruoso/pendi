@@ -379,7 +379,6 @@
 										style="aspect-ratio:{item.width}/{item.height}"
 									>
 										{#if item.kind === 'clip'}
-											<!-- svelte-ignore a11y_media_has_caption -->
 											<video
 												src={item.mp4Url ?? item.url}
 												muted
