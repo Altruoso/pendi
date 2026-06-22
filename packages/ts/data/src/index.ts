@@ -61,6 +61,9 @@ export {
   MessageRepository,
   ConversationReadRepository,
   type MessageRow,
+  type MessageMediaRow,
+  type MessageEmbedRow,
+  type MessageReplyRow,
 } from "./repositories/messages.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
@@ -115,3 +118,12 @@ export {
   type LlmMetricRow,
   type LlmMetricSample,
 } from "./repositories/llm-hub.repository";
+export {
+  LibraryRepository,
+  type LibraryItemRow,
+} from "./repositories/library.repository";
+export {
+  MessageReactionRepository,
+  type MessageReactionRow,
+  type ReactionSummaryRow,
+} from "./repositories/message-reaction.repository";

@@ -137,6 +137,32 @@ export abstract class ObjectStore {
     );
   }
 
+  /** Read an object's full bytes (server-side transcode of small library assets). */
+  async getObjectBytes(key: string): Promise<Buffer> {
+    const r = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!r.Body) throw new Error(`Empty object body for ${key}`);
+    const bytes = await r.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
+
+  /** Write bytes directly (the transcoded WebP rendition). */
+  async putObjectBytes(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
   /** Delete every object under a prefix (account deletion / media cleanup). */
   async deleteByPrefix(prefix: string): Promise<void> {
     let token: string | undefined;

@@ -21,6 +21,17 @@ declare module '$app/types' {
 	}
 }
 
+// Maintained unicode emoji dataset (auto-generated from Unicode CLDR), lazy-loaded
+// for the emoji pickers. Typed here so the dynamic JSON import stays type-safe.
+declare module 'unicode-emoji-json/data-by-group.json' {
+	const data: {
+		name: string;
+		slug: string;
+		emojis: { emoji: string; name: string; slug: string; skin_tone_support: boolean }[];
+	}[];
+	export default data;
+}
+
 type AppCorePathname =
 	| '/'
 	| '/login'
@@ -40,6 +51,7 @@ type AppCorePathname =
 	| '/settings/appearance'
 	| '/settings/notifications'
 	| '/settings/health'
+	| '/settings/library'
 	| '/settings/advanced'
 	| '/settings/about'
 	| '/settings/account'

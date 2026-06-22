@@ -14,6 +14,7 @@
 		Bell,
 		ShieldAlert,
 		UtensilsCrossed,
+		Smile,
 		ChevronRight
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
@@ -64,6 +65,12 @@
 			icon: Bell,
 			title: 'Notifications',
 			desc: 'What Pendi notifies you about, and on which devices.'
+		},
+		{
+			href: '/settings/library',
+			icon: Smile,
+			title: 'Emoji & stickers',
+			desc: 'Your custom emoji, stickers, and saved gifs.'
 		},
 		{
 			// Native mobile only — filtered out below when no health bridge.

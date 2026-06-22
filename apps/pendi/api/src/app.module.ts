@@ -16,6 +16,8 @@ import { ProfileModule } from './profile/profile.module';
 import { PlansModule } from './plans/plans.module';
 import { SuggestModule } from './suggest/suggest.module';
 import { MediaModule } from './media/media.module';
+import { ClipsModule } from './clips/clips.module';
+import { LibraryModule } from './library/library.module';
 import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
@@ -52,6 +54,8 @@ import { AppConfigModule } from './config/config.module';
     PlansModule,
     SuggestModule,
     MediaModule,
+    ClipsModule,
+    LibraryModule,
     FeedsModule,
     TodosModule,
     PursuitsModule,

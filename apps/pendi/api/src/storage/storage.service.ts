@@ -142,6 +142,22 @@ export class StorageService implements OnModuleInit {
     await store.deleteObject(key);
   }
 
+  /** Read an object's full bytes (e.g. to transcode an uploaded library asset). */
+  async getObjectBytes(key: string): Promise<Buffer> {
+    const store = await this.ensureReady();
+    return store.getObjectBytes(key);
+  }
+
+  /** Write bytes directly (e.g. the transcoded WebP rendition). */
+  async putObjectBytes(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<void> {
+    const store = await this.ensureReady();
+    await store.putObjectBytes(key, body, contentType);
+  }
+
   async deleteByPrefix(prefix: string): Promise<void> {
     const store = await this.ensureReady();
     await store.deleteByPrefix(prefix);

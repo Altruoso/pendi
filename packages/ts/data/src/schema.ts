@@ -48,6 +48,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS deleted_user SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS llm_config SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS llm_metric SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS library_item SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS message_reaction SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -95,5 +97,10 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS notification_user_created ON notification FIELDS user, createdAt;
     DEFINE INDEX IF NOT EXISTS deleted_user_user ON deleted_user FIELDS user UNIQUE;
     DEFINE INDEX IF NOT EXISTS llm_metric_day ON llm_metric FIELDS day;
+    DEFINE INDEX IF NOT EXISTS library_item_user ON library_item FIELDS user;
+    DEFINE INDEX IF NOT EXISTS library_item_scope_kind ON library_item FIELDS scope, kind;
+    DEFINE INDEX IF NOT EXISTS library_item_user_shortcode ON library_item FIELDS user, shortcode;
+    DEFINE INDEX IF NOT EXISTS reaction_message ON message_reaction FIELDS message;
+    DEFINE INDEX IF NOT EXISTS reaction_user ON message_reaction FIELDS user;
   `);
 }

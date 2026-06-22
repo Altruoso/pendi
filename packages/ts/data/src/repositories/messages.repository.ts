@@ -1,6 +1,50 @@
 import { BaseRepository } from "../base.repository";
 
 /**
+ * A media attachment stored on a message row. Provider-neutral (mirrors the
+ * `MessageMedia` wire shape in @pendi/types) and kept as a local interface so
+ * the data layer stays decoupled from the types package — like the flat reply
+ * snapshot fields below. The `message` table is SCHEMALESS, so this needs no
+ * migration; `SELECT *` round-trips it.
+ */
+export interface MessageMediaRow {
+  kind: "gif" | "sticker" | "clip" | "meme" | "image" | "video" | "file";
+  source: "klipy" | "upload";
+  /** Display url for klipy (CDN). OMITTED for uploads — stored as `key`, with a
+   *  presigned GET minted on read so the client never sees the raw key. */
+  url?: string;
+  previewUrl?: string;
+  mp4Url?: string;
+  width?: number;
+  height?: number;
+  blurPreview?: string;
+  title?: string;
+  mimeType?: string;
+  sourceId?: string;
+  /** S3 object key for uploads (server-only; never serialized to clients). */
+  key?: string;
+  filename?: string;
+  size?: number;
+}
+
+/** Resolved link preview persisted on a message row. */
+export interface MessageEmbedRow {
+  url: string;
+  title?: string;
+  description?: string;
+  thumbnailUrl?: string;
+  siteName?: string;
+  embedUrl?: string;
+}
+
+/** A frozen reply snapshot: parent record id + author name + text preview. */
+export interface MessageReplyRow {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
+/**
  * A stored human/circle message. `conversation` is the DERIVED id
  * (`dm:<lo>:<hi>` or `circle:<id>`); `sender` is a plain userId. The AI
  * assistant never writes here — it stays in `chat_message`.
@@ -10,14 +54,32 @@ export interface MessageRow {
   conversation: string;
   scope: "dm" | "circle";
   sender: string;
+  /** May be empty for an attachment-only message. */
   text: string;
-  /** Reply target, denormalized at send: parent record id + author name + preview. */
-  replyToId?: string;
-  replyToSender?: string;
-  replyToText?: string;
+  /** Attachments (Klipy picks + user uploads). */
+  attachments?: MessageMediaRow[];
+  /** Frozen snapshots of the parent message(s) this one replies to. */
+  replyTos?: MessageReplyRow[];
+  /** Resolved link previews (filled async after send). */
+  embeds?: MessageEmbedRow[];
+  /** Author explicitly removed previews — async resolution must not re-add them. */
+  embedsCleared?: boolean;
+  /** Set once edited. */
+  editedAt?: string;
+  /** Soft-delete tombstone. */
+  deleted?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
   /** Client idempotency key — lets the optimistic bubble reconcile with the echo. */
   clientMsgId?: string;
   createdAt: string;
+  // ── Legacy single-attachment / single-reply fields (rows written before the
+  //    parity refactor). Read-only; new writes use attachments[]/replyTos[].
+  //    toWire maps these forward so old messages still render. ──
+  media?: MessageMediaRow;
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
 }
 
 /** Messages use normal surreal record ids, indexed by (conversation, createdAt). */
@@ -32,6 +94,25 @@ export class MessageRepository extends BaseRepository {
     ) as Omit<MessageRow, "id">;
     const created = await this.create(data);
     return created as unknown as MessageRow;
+  }
+
+  /**
+   * Merge a partial patch onto a message — used for edit (text/editedAt),
+   * soft-delete (deleted/deletedAt/deletedBy), and embed resolution (embeds).
+   * Undefined keys are dropped so we never write nulls. Returns the updated row.
+   */
+  async update(
+    id: string,
+    patch: Partial<Omit<MessageRow, "id">>,
+  ): Promise<MessageRow | null> {
+    const data = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined),
+    );
+    await this.db.query(`UPDATE type::record('message', $id) MERGE $data;`, {
+      id,
+      data,
+    });
+    return this.byId(id);
   }
 
   /**

@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { ConversationSummary, Message } from '@pendi/types';
+import type { ConversationSummary, Message, ReactionKind, ReactionSummary } from '@pendi/types';
 import { api } from './api.js';
 import { connectLive, disconnectLive, onLive } from './live.js';
 
@@ -40,6 +40,12 @@ class Conversations {
 		connectLive();
 		this.#unsubs.push(
 			onLive('message.created', (ev) => this.#onMessage(ev.conversationId)),
+			// Edited / soft-deleted / embed-resolved — fetch that one message and
+			// patch the open thread by id; refresh the list preview too.
+			onLive('message.updated', (ev) => void this.#applyUpdate(ev.conversationId, ev.messageId)),
+			// A reaction was added/removed — refetch that message's authoritative
+			// grouped summary (no list refresh; reactions don't change the preview).
+			onLive('message.reaction', (ev) => void this.#applyReaction(ev.conversationId, ev.messageId)),
 			// SSE has no replay: on every (re)connect, resync the list + open thread
 			// so messages sent while disconnected aren't lost to pure live-append.
 			onLive('ready', () => this.#onReady()),
@@ -90,6 +96,152 @@ class Conversations {
 		if (this.activeId) void this.#refreshTail(this.activeId);
 	}
 
+	/** A message changed — refetch it and patch wherever it's loaded. */
+	async #applyUpdate(conversationId: string, messageId: string): Promise<void> {
+		this.#scheduleRefresh();
+		if (!this.#cache.has(conversationId)) return; // not loaded — patched on reopen
+		try {
+			const msg = await api.getMessage(messageId);
+			this.patchMessage(msg);
+		} catch {
+			/* deleted hard / no access — leave as is */
+		}
+	}
+
+	// ── Per-message actions (optimistic patch from the API response) ────────────
+
+	/** Edit a message and patch it in place. */
+	async editMessage(messageId: string, text: string): Promise<void> {
+		this.patchMessage(await api.editMessage(messageId, text));
+	}
+
+	/** Soft-delete a message; patch the masked tombstone in. */
+	async deleteMessage(messageId: string): Promise<void> {
+		await api.deleteMessage(messageId);
+		try {
+			this.patchMessage(await api.getMessage(messageId));
+		} catch {
+			/* fall back to the SSE event / next open */
+		}
+	}
+
+	/** Remove link previews from a message and patch it in place. */
+	async clearEmbeds(messageId: string): Promise<void> {
+		this.patchMessage(await api.clearMessageEmbeds(messageId));
+	}
+
+	// ── Reactions ────────────────────────────────────────────────────────────────
+
+	/** Toggle a reaction on a message, optimistically. The server's
+	 *  `message.reaction` SSE event then reconciles to the authoritative summary. */
+	async react(
+		messageId: string,
+		p: { value: string; kind: ReactionKind; imageUrl?: string; remove?: boolean }
+	): Promise<void> {
+		this.#patchReactions(messageId, p);
+		try {
+			if (p.remove) {
+				await api.removeReaction(messageId, p.value);
+			} else {
+				// The server re-resolves a custom reaction's image from the shortcode
+				// (`value`) against the library — never the client's optimistic url.
+				await api.addReaction(messageId, { value: p.value, kind: p.kind });
+			}
+		} catch {
+			// Revert to the server's truth on failure.
+			try {
+				this.#patchNoRefresh(await api.getMessage(messageId));
+			} catch {
+				/* deleted / no access */
+			}
+		}
+	}
+
+	/** Refetch one message's reactions on a live event (no list refresh). */
+	async #applyReaction(conversationId: string, messageId: string): Promise<void> {
+		if (!this.#cache.has(conversationId)) return;
+		try {
+			this.#patchNoRefresh(await api.getMessage(messageId));
+		} catch {
+			/* deleted hard / no access */
+		}
+	}
+
+	/** Optimistically toggle the viewer's reaction on a cached message. */
+	#patchReactions(
+		messageId: string,
+		p: { value: string; kind: ReactionKind; imageUrl?: string; remove?: boolean }
+	): void {
+		for (const [cid, msgs] of this.#cache) {
+			const idx = msgs.findIndex((m) => m.id === messageId);
+			if (idx < 0) continue;
+			const updated = {
+				...msgs[idx],
+				reactions: this.#toggleReactions(msgs[idx].reactions ?? [], p)
+			};
+			this.#commit(
+				cid,
+				msgs.map((m, i) => (i === idx ? updated : m))
+			);
+			return;
+		}
+	}
+
+	#toggleReactions(
+		reactions: ReactionSummary[],
+		p: { value: string; kind: ReactionKind; imageUrl?: string; remove?: boolean }
+	): ReactionSummary[] {
+		const out = reactions.map((r) => ({ ...r }));
+		const i = out.findIndex((r) => r.value === p.value && r.kind === p.kind);
+		if (p.remove) {
+			if (i >= 0) {
+				out[i].count = Math.max(0, out[i].count - 1);
+				out[i].me = false;
+				if (out[i].count === 0) out.splice(i, 1);
+			}
+			return out;
+		}
+		if (i >= 0) {
+			if (!out[i].me) {
+				out[i].count += 1;
+				out[i].me = true;
+			}
+			return out;
+		}
+		out.push({
+			value: p.value,
+			kind: p.kind,
+			count: 1,
+			me: true,
+			...(p.imageUrl ? { imageUrl: p.imageUrl } : {})
+		});
+		return out;
+	}
+
+	/** Like patchMessage but without scheduling a conversation-list refresh. */
+	#patchNoRefresh(message: Message): void {
+		const cached = this.#cache.get(message.conversationId);
+		if (cached) {
+			this.#commit(
+				message.conversationId,
+				cached.map((m) => (m.id === message.id ? message : m))
+			);
+		}
+	}
+
+	/** Replace a message by id wherever it's cached, and refresh the list. */
+	patchMessage(message: Message): void {
+		const cid = message.conversationId;
+		const cached = this.#cache.get(cid);
+		if (cached) {
+			this.#commit(
+				cid,
+				cached.map((m) => (m.id === message.id ? message : m))
+			);
+		}
+		this.#scheduleRefresh();
+	}
+
 	// ── Thread ─────────────────────────────────────────────────────────────────
 
 	/** Open a thread: show any cache instantly, then fetch a fresh first page. */
@@ -135,18 +287,22 @@ class Conversations {
 		this.#commit(conversationId, [...this.thread, msg]);
 	}
 
-	/** Replace the optimistic temp with the server's authoritative message. */
+	/** Replace the optimistic temp with the server's authoritative message.
+	 *  Targets the conversation's CACHE (not just the open thread) so switching
+	 *  away mid-send doesn't strand the temp. */
 	reconcile(conversationId: string, real: Message): void {
-		if (conversationId !== this.activeId) return;
-		this.#commit(conversationId, this.#merge(this.thread, [real]));
+		const base =
+			this.#cache.get(conversationId) ?? (conversationId === this.activeId ? this.thread : []);
+		this.#commit(conversationId, this.#merge(base, [real]));
 	}
 
 	/** Drop a failed optimistic message by its clientMsgId. */
 	dropOptimistic(conversationId: string, clientMsgId: string): void {
-		if (conversationId !== this.activeId) return;
+		const base = this.#cache.get(conversationId);
+		if (!base) return;
 		this.#commit(
 			conversationId,
-			this.thread.filter((m) => m.clientMsgId !== clientMsgId)
+			base.filter((m) => m.clientMsgId !== clientMsgId)
 		);
 	}
 
