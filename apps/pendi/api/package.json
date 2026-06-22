@@ -53,6 +53,7 @@
     "rss-parser": "^3.13.0",
     "rxjs": "^7.8.1",
     "sanitize-html": "^2.17.4",
+    "sharp": "^0.33.5",
     "surrealdb": "^2.0.3",
     "web-push": "^3.6.7",
     "zod": "catalog:"

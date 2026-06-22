@@ -47,10 +47,11 @@
 		}
 	},
 	"peerDependencies": {
-		"svelte": "^5.0.0",
-		"@sveltejs/kit": "^2.0.0"
+		"@sveltejs/kit": "^2.0.0",
+		"svelte": "^5.0.0"
 	},
 	"dependencies": {
+		"@floating-ui/dom": "^1.7.6",
 		"@internationalized/date": "^3.12.0",
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/client": "workspace:*",
@@ -58,6 +59,11 @@
 		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
+		"@tiptap/core": "3.27.1",
+		"@tiptap/markdown": "3.27.1",
+		"@tiptap/pm": "3.27.1",
+		"@tiptap/starter-kit": "3.27.1",
+		"@tiptap/suggestion": "3.27.1",
 		"better-auth": "^1.6.15",
 		"clsx": "^2.1.1",
 		"dompurify": "^3.4.9",
@@ -65,6 +71,7 @@
 		"svelte-sonner": "^1.1.0",
 		"sveltekit-superforms": "catalog:",
 		"tailwind-merge": "^3.3.1",
+		"unicode-emoji-json": "^0.9.0",
 		"zod": "catalog:"
 	},
 	"devDependencies": {

@@ -310,3 +310,84 @@
 b.bionic {
 	font-weight: 700;
 }
+
+/* Subtle, theme-aware scrollbar for scroll regions (chat thread, pickers) — a
+   thin rounded thumb that reads as a faint tint instead of the chunky default.
+   Apply with `class="scrollbar-subtle"` on the overflow container. */
+@utility scrollbar-subtle {
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent) transparent;
+	&::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+	&::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	&::-webkit-scrollbar-thumb {
+		background-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+		border-radius: 9999px;
+		border: 2px solid transparent;
+		background-clip: content-box;
+	}
+	&::-webkit-scrollbar-thumb:hover {
+		background-color: color-mix(in oklab, var(--foreground) 30%, transparent);
+	}
+}
+
+/* ── Chat message prose (inline Markdown rendered via {@html}) ──────────────
+   Svelte's scoped styles don't reach {@html} output, so these are global. */
+.message-prose a {
+	color: var(--primary);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.message-prose code {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 0.85em;
+	padding: 0.05em 0.3em;
+	border-radius: 0.3rem;
+	background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+
+/* Custom emoji / sticker images (TipTap editor + message bubble renderer). */
+.custom-emoji {
+	display: inline-block;
+	height: 1.4em;
+	width: auto;
+	object-fit: contain;
+	vertical-align: -0.2em;
+}
+.custom-sticker {
+	display: inline-block;
+	height: 7rem;
+	max-width: 8rem;
+	width: auto;
+	object-fit: contain;
+}
+
+/* ── TipTap chat composer (ProseMirror content is outside Svelte scoping) ──── */
+.tiptap-input {
+	outline: none;
+	font-size: 0.875rem;
+	line-height: 1.4;
+	max-height: 8rem;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.tiptap-input :where(p) {
+	margin: 0;
+}
+.tiptap-input code {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 0.85em;
+	padding: 0.05em 0.3em;
+	border-radius: 0.3rem;
+	background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.tiptap-input a {
+	color: var(--primary);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}

@@ -1,0 +1,316 @@
+<script lang="ts">
+	// Settings › Library — the shared upload/management panel for custom emoji,
+	// stickers, and saved gifs. An emoji and a sticker are the same asset (one
+	// upload, a kind that's only a size hint); the file is transcoded to WebP
+	// server-side. Keywords power the `:`-autocomplete in chat. Follows the
+	// project rule: superforms + shadcn Form for the metadata; the file + its
+	// presigned upload are handled imperatively alongside.
+	import { onMount } from 'svelte';
+	import { z } from 'zod';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import * as Form from '@pendi/ui/form';
+	import { Input } from '@pendi/ui/input';
+	import { Button } from '@pendi/ui/button';
+	import { cn } from '@pendi/ui/utils';
+	import { Trash2, Upload, LoaderCircle, Sticker, Smile } from '@lucide/svelte';
+	import { SHORTCODE_RE, type LibraryItem } from '@pendi/types';
+	import { api, ServerRequiredError } from '$lib/api.js';
+	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
+	import { uploadLibraryRaw, isLibraryAssetAccepted } from '$lib/message-attachments.js';
+
+	const KINDS = [
+		{ value: 'emoji' as const, label: 'Emoji', icon: Smile },
+		{ value: 'sticker' as const, label: 'Sticker', icon: Sticker },
+		{ value: 'gif' as const, label: 'GIF', icon: Sticker }
+	];
+
+	const AddForm = z
+		.object({
+			kind: z.enum(['emoji', 'sticker', 'gif']),
+			shortcode: z.string().trim().toLowerCase().default(''),
+			keywords: z.string().max(200).default('')
+		})
+		.superRefine((d, ctx) => {
+			if (d.kind !== 'gif' && !SHORTCODE_RE.test(d.shortcode)) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['shortcode'],
+					message: '2–32 chars: a–z, 0–9, _ + -'
+				});
+			}
+		});
+
+	const form = superForm(defaults({ kind: 'emoji', shortcode: '', keywords: '' }, zod4(AddForm)), {
+		SPA: true,
+		resetForm: false,
+		dataType: 'json',
+		validators: zod4Client(AddForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			if (!file) {
+				error = 'Choose an image first.';
+				return;
+			}
+			error = '';
+			uploading = true;
+			try {
+				const rawKey = await uploadLibraryRaw(file, (p) => (progress = p));
+				const keywords = f.data.keywords
+					.split(',')
+					.map((s) => s.trim())
+					.filter(Boolean);
+				const created = await api.createLibraryItem({
+					rawKey,
+					kind: f.data.kind,
+					scope: 'user',
+					...(f.data.kind !== 'gif' ? { shortcode: f.data.shortcode } : {}),
+					keywords
+				});
+				items = [created, ...items];
+				clearFile();
+				$formData.shortcode = '';
+				$formData.keywords = '';
+				void emojiCatalog.refreshSelf();
+			} catch (e) {
+				error = e instanceof Error ? e.message : 'Upload failed';
+			} finally {
+				uploading = false;
+				progress = 0;
+			}
+		}
+	});
+	const { form: formData, enhance, submitting } = form;
+
+	let items = $state<LibraryItem[]>([]);
+	let loading = $state(true);
+	let unavailable = $state(false);
+	let file = $state<File | null>(null);
+	let previewUrl = $state('');
+	let uploading = $state(false);
+	let progress = $state(0);
+	let error = $state('');
+
+	const emojiItems = $derived(items.filter((i) => i.kind !== 'gif'));
+	const gifItems = $derived(items.filter((i) => i.kind === 'gif'));
+
+	onMount(async () => {
+		try {
+			items = await api.listLibraryItems();
+		} catch (e) {
+			if (e instanceof ServerRequiredError) unavailable = true;
+		} finally {
+			loading = false;
+		}
+	});
+
+	function onFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (!f) return;
+		const rejection = isLibraryAssetAccepted(f);
+		if (rejection) {
+			error = rejection;
+			return;
+		}
+		error = '';
+		clearFile();
+		file = f;
+		previewUrl = URL.createObjectURL(f);
+	}
+
+	function clearFile() {
+		if (previewUrl) URL.revokeObjectURL(previewUrl);
+		previewUrl = '';
+		file = null;
+	}
+
+	async function remove(item: LibraryItem) {
+		const prev = items;
+		items = items.filter((i) => i.id !== item.id);
+		try {
+			await api.deleteLibraryItem(item.id);
+			void emojiCatalog.refreshSelf();
+		} catch {
+			items = prev; // restore on failure
+		}
+	}
+</script>
+
+<h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">Library</h1>
+<p class="mb-6 text-sm text-muted-foreground">
+	Your custom emoji, stickers, and saved gifs. Type <code class="rounded bg-muted px-1">:name:</code
+	>
+	for an emoji or <code class="rounded bg-muted px-1">::name::</code> for a sticker in chat. Uploads are
+	converted to WebP automatically.
+</p>
+
+{#if unavailable}
+	<div class="rounded-xl border bg-muted/40 p-6 text-center">
+		<Sticker class="mx-auto mb-2 size-6 text-muted-foreground" />
+		<p class="font-medium">The library needs a Pendi server.</p>
+		<p class="mt-1 text-sm text-muted-foreground">
+			Custom emoji & stickers sync through a hosted Pendi. Sign in to a server to manage them.
+		</p>
+	</div>
+{:else}
+	<!-- Upload form -->
+	<form method="POST" use:enhance class="mb-8 space-y-4 rounded-xl border p-4">
+		<div class="flex items-start gap-4">
+			<label
+				class="flex size-24 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed bg-muted/40 transition-colors hover:bg-muted"
+			>
+				{#if previewUrl}
+					<img src={previewUrl} alt="" class="size-full object-contain" />
+				{:else}
+					<span class="flex flex-col items-center gap-1 text-muted-foreground">
+						<Upload class="size-5" />
+						<span class="text-[10px]">Choose</span>
+					</span>
+				{/if}
+				<input
+					type="file"
+					accept="image/png,image/jpeg,image/gif,image/webp"
+					class="hidden"
+					onchange={onFile}
+				/>
+			</label>
+
+			<div class="min-w-0 flex-1 space-y-3">
+				<!-- Kind toggle (emoji = small sticker, sticker = large emoji) -->
+				<div class="flex gap-1.5">
+					{#each KINDS as k (k.value)}
+						<button
+							type="button"
+							onclick={() => ($formData.kind = k.value)}
+							class={cn(
+								'flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors',
+								$formData.kind === k.value
+									? 'border-primary bg-primary/10 text-primary'
+									: 'text-muted-foreground hover:bg-muted'
+							)}
+						>
+							<k.icon class="size-4" />
+							{k.label}
+						</button>
+					{/each}
+				</div>
+
+				{#if $formData.kind !== 'gif'}
+					<Form.Field {form} name="shortcode">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>Shortcode</Form.Label>
+								<Input
+									{...props}
+									bind:value={$formData.shortcode}
+									placeholder="partyblob"
+									class="font-mono"
+									autocapitalize="none"
+									autocorrect="off"
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.Description>
+							Used as <code>:{$formData.shortcode || 'name'}:</code> in chat.
+						</Form.Description>
+						<Form.FieldErrors />
+					</Form.Field>
+				{/if}
+
+				<Form.Field {form} name="keywords">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label>Keywords <span class="text-muted-foreground">(optional)</span></Form.Label
+							>
+							<Input {...props} bind:value={$formData.keywords} placeholder="happy, excited, yay" />
+						{/snippet}
+					</Form.Control>
+					<Form.Description>
+						Comma-separated. Surfaces this in the <code>:</code> autocomplete even when the name doesn’t
+						match.
+					</Form.Description>
+				</Form.Field>
+			</div>
+		</div>
+
+		{#if error}
+			<p class="text-sm text-destructive">{error}</p>
+		{/if}
+
+		<div class="flex items-center justify-end gap-3">
+			{#if uploading}
+				<span class="text-xs text-muted-foreground">{Math.round(progress * 100)}%</span>
+			{/if}
+			<Button type="submit" disabled={!file || uploading || $submitting}>
+				{#if uploading}
+					<LoaderCircle class="size-4 animate-spin" />
+				{/if}
+				Add to library
+			</Button>
+		</div>
+	</form>
+
+	<!-- Management -->
+	{#if loading}
+		<div class="flex justify-center py-10 text-muted-foreground">
+			<LoaderCircle class="size-5 animate-spin" />
+		</div>
+	{:else}
+		{#if emojiItems.length}
+			<h2 class="mb-2 text-sm font-semibold">Emoji & stickers</h2>
+			<div class="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3">
+				{#each emojiItems as item (item.id)}
+					<div class="flex items-center gap-2 rounded-lg border p-2">
+						<img src={item.url} alt={item.shortcode} class="size-9 shrink-0 object-contain" />
+						<span class="min-w-0 flex-1 truncate font-mono text-xs">
+							{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
+						</span>
+						{#if item.owned}
+							<button
+								type="button"
+								onclick={() => remove(item)}
+								aria-label="Delete"
+								class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
+							>
+								<Trash2 class="size-4" />
+							</button>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		{#if gifItems.length}
+			<h2 class="mb-2 text-sm font-semibold">Saved gifs</h2>
+			<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
+				{#each gifItems as item (item.id)}
+					<div class="group relative overflow-hidden rounded-lg border bg-muted">
+						<img
+							src={item.previewUrl ?? item.url}
+							alt=""
+							class="aspect-square w-full object-cover"
+						/>
+						{#if item.owned}
+							<button
+								type="button"
+								onclick={() => remove(item)}
+								aria-label="Delete"
+								class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
+							>
+								<Trash2 class="size-3.5" />
+							</button>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		{#if !emojiItems.length && !gifItems.length}
+			<p class="py-10 text-center text-sm text-muted-foreground">
+				Nothing in your library yet. Add an emoji or sticker above.
+			</p>
+		{/if}
+	{/if}
+{/if}

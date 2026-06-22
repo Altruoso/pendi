@@ -48,7 +48,8 @@
     "onlyBuiltDependencies": [
       "@pendi/types",
       "@tailwindcss/oxide",
-      "esbuild"
+      "esbuild",
+      "sharp"
     ]
   },
   "engines": {

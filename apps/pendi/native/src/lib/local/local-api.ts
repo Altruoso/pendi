@@ -166,6 +166,32 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		sendDirectMessage: () => serverOnly('Messages'),
 		sendCircleMessage: () => serverOnly('Messages'),
 		markConversationRead: async () => {},
+		// Per-message lifecycle + attachment upload are all server-bound (chat is
+		// server-gated). Stubbed to keep the api-port shape uniform.
+		getMessage: () => serverOnly('Messages'),
+		editMessage: () => serverOnly('Messages'),
+		deleteMessage: () => serverOnly('Messages'),
+		clearMessageEmbeds: () => serverOnly('Messages'),
+		presignMessageAttachment: () => serverOnly('Messages'),
+		// Reactions live on server-backed messages — stubbed for shape uniformity.
+		addReaction: () => serverOnly('Reactions'),
+		removeReaction: () => serverOnly('Reactions'),
+		// The GIF/sticker/clip/meme picker proxies a server-only Klipy key, and the
+		// picker only appears inside server-backed chat anyway — so these are
+		// server-bound. Stubbed to keep the api-port shape uniform.
+		getClipFeed: () => serverOnly('GIF picker'),
+		getClipCategories: () => serverOnly('GIF picker'),
+		trackClip: async () => {},
+		removeClipRecent: () => serverOnly('GIF picker'),
+		// The custom emoji/sticker/gif library needs S3 + the server DB — the whole
+		// feature is server-bound, so on-device shows the teach panel instead.
+		presignLibraryUpload: () => serverOnly('Emoji library'),
+		createLibraryItem: () => serverOnly('Emoji library'),
+		listLibraryItems: () => serverOnly('Emoji library'),
+		getEmojiCatalog: async () => [],
+		saveClipToLibrary: () => serverOnly('Emoji library'),
+		saveEmojiToLibrary: () => serverOnly('Emoji library'),
+		deleteLibraryItem: () => serverOnly('Emoji library'),
 		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
 		// Stories are a hosted, multi-user feature — empty on standalone so the

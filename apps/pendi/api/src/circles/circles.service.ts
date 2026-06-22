@@ -21,9 +21,10 @@ import type {
   Hangout,
   HangoutRecurrence,
   HangoutRsvp,
+  CircleAvailability,
+  CircleFreeWindow,
   IncomingInvite,
   InviteResult,
-  MutualFreeWindow,
   PendingInvite,
   PublicUser,
   RealtimeEvent,
@@ -54,9 +55,10 @@ import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import {
   AvailabilityService,
   clockOf,
-  intersectIntervals,
+  freeGroupWindows,
 } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
+import { AvailabilityNotifierService } from '../plans/availability-notifier.service';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -104,6 +106,7 @@ export class CirclesService {
     private readonly conversationReads: ConversationReadRepository,
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
+    private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly plans: PlansService,
     private readonly config: ConfigService,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
@@ -121,6 +124,49 @@ export class CirclesService {
     if (!this.realtime) return;
     const ids = (await this.members.listByCircle(circleId)).map((m) => m.user);
     this.realtime.emitToUsers(ids, event);
+  }
+
+  /**
+   * A visibility grant changed — tell whoever it newly affects so their DM /
+   * circle "who's sharing" view updates live. `person` → that one friend;
+   * `circle` → that circle; `everyone` → every accepted friend + every circle
+   * I'm in. The per-friend / per-circle toggles already emit directly; this is
+   * for the settings-panel grants path, which otherwise stayed silent.
+   */
+  private async notifyGrantChange(
+    userId: string,
+    scope: 'everyone' | 'circle' | 'person',
+    targetId?: string,
+  ): Promise<void> {
+    if (!this.realtime) return;
+    if (scope === 'person' && targetId) {
+      this.realtime.emitToUsers([userId, targetId], {
+        type: 'friends.changed',
+      });
+      return;
+    }
+    if (scope === 'circle' && targetId) {
+      await this.notifyCircle(targetId, {
+        type: 'circle.changed',
+        circleId: targetId,
+      });
+      return;
+    }
+    // 'everyone' — fan out to every accepted friend and every circle I'm in.
+    const friendIds = (await this.friendships.listFor(userId))
+      .filter((r) => r.status === 'accepted')
+      .map((r) => (r.requester === userId ? r.addressee : r.requester));
+    if (friendIds.length) {
+      this.realtime.emitToUsers([userId, ...friendIds], {
+        type: 'friends.changed',
+      });
+    }
+    const circleIds = (await this.members.listByUser(userId)).map(
+      (m) => m.circle,
+    );
+    for (const cid of circleIds) {
+      await this.notifyCircle(cid, { type: 'circle.changed', circleId: cid });
+    }
   }
 
   // ── Circles ────────────────────────────────────────────────────────────────
@@ -255,17 +301,36 @@ export class CirclesService {
     return this.visibility.getGrants(userId);
   }
 
-  addGrant(
+  async addGrant(
     userId: string,
     scope: 'everyone' | 'circle' | 'person',
     targetId: string | undefined,
     expiresAt: string | undefined,
   ) {
-    return this.visibility.addGrant(userId, scope, targetId, expiresAt);
+    const grants = await this.visibility.addGrant(
+      userId,
+      scope,
+      targetId,
+      expiresAt,
+    );
+    await this.notifyGrantChange(userId, scope, targetId);
+    return grants;
   }
 
-  removeGrant(userId: string, id: string) {
-    return this.visibility.removeGrant(userId, id);
+  async removeGrant(userId: string, id: string) {
+    // Resolve the grant's scope/target from the RAW grants before removal. (The
+    // display-enriched getGrants() drops any grant whose person/circle was
+    // deleted, which would skip the notify; the raw grant always carries
+    // scope + target.) So the owner's "who I'm sharing with" view still
+    // refreshes live even when the target behind the grant is gone.
+    const grant = (await this.visibility.activeGrants(userId)).find(
+      (g) => g.id === id,
+    );
+    const grants = await this.visibility.removeGrant(userId, id);
+    if (grant) {
+      await this.notifyGrantChange(userId, grant.scope, grant.target);
+    }
+    return grants;
   }
 
   // ── Invites ──────────────────────────────────────────────────────────────
@@ -510,6 +575,7 @@ export class CirclesService {
     const mine = await this.myCircleIds(userId);
     const stored = req.windows.map((w) => this.inputToStored(w, mine));
     await this.windows.replaceFor(userId, stored);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return this.getWindows(userId);
   }
 
@@ -522,6 +588,7 @@ export class CirclesService {
     const stored = await this.windows.getFor(userId);
     stored.push(this.inputToStored(input, mine));
     await this.windows.replaceFor(userId, stored);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return this.getWindows(userId);
   }
 
@@ -582,42 +649,51 @@ export class CirclesService {
     userId: string,
     circleId: string,
     days = 7,
-  ): Promise<MutualFreeWindow[]> {
+  ): Promise<CircleAvailability> {
     await this.requireMember(circleId, userId);
     const members = await this.members.listByCircle(circleId);
-    // A member contributes if it's me, or they share their free/busy with this
-    // circle (a circle grant for it, or an everyone grant).
-    const shares = await Promise.all(
-      members.map((m) =>
-        m.user === userId
-          ? Promise.resolve(true)
-          : this.visibility.sharesWithCircle(m.user, circleId),
-      ),
+    // Per-member sharing status — surfaced so the UI can say exactly who has
+    // (and hasn't) shared their free/busy with this circle.
+    const shareFlags = await Promise.all(
+      members.map((m) => this.visibility.sharesWithCircle(m.user, circleId)),
     );
-    const contributors = members.filter((_, i) => shares[i]).map((m) => m.user);
-    if (contributors.length < 2) return [];
+    const memberStatus = members.map((m, i) => ({
+      userId: m.user,
+      shares: shareFlags[i],
+    }));
+    // Contributors to the computation: me (I always see my own free/busy) plus
+    // anyone who shares with the circle. Each window then carries WHICH of them
+    // is free, so the group view shows avatars and the slider can ask for a
+    // subset ("a time when at least N are free").
+    const contributors = members
+      .filter((m, i) => m.user === userId || shareFlags[i])
+      .map((m) => m.user);
 
-    const out: MutualFreeWindow[] = [];
-    const start = today();
-    for (let i = 0; i < Math.min(days, 7); i++) {
-      const date = addDays(start, i);
-      const lists = await Promise.all(
-        contributors.map((uid) =>
-          this.availabilityService
-            .windowedFreeIntervals(uid, date, circleId)
-            .catch(() => null),
-        ),
-      );
-      if (lists.some((l) => l === null)) continue; // someone can't be computed
-      let acc = lists[0] as [number, number][];
-      for (let k = 1; k < lists.length && acc.length; k++) {
-        acc = intersectIntervals(acc, lists[k] as [number, number][], 1);
-      }
-      for (const [s, e] of acc) {
-        if (e - s >= 60) out.push({ date, start: clockOf(s), end: clockOf(e) });
+    const windows: CircleFreeWindow[] = [];
+    if (contributors.length >= 2) {
+      const start = today();
+      for (let i = 0; i < Math.min(days, 7); i++) {
+        const date = addDays(start, i);
+        const lists = await Promise.all(
+          contributors.map(async (uid) => ({
+            uid,
+            ivs:
+              (await this.availabilityService
+                .windowedFreeIntervals(uid, date, circleId)
+                .catch(() => null)) ?? [],
+          })),
+        );
+        for (const w of freeGroupWindows(lists, 60)) {
+          windows.push({
+            date,
+            start: clockOf(w.start),
+            end: clockOf(w.end),
+            userIds: w.uids,
+          });
+        }
       }
     }
-    return out;
+    return { members: memberStatus, windows };
   }
 
   // ── Hangouts ─────────────────────────────────────────────────────────────

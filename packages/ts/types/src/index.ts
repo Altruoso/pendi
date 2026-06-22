@@ -1617,9 +1617,40 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
     preview: z.string(),
     createdAt: z.iso.datetime(),
   }),
+  /**
+   * An existing message changed — edited, soft-deleted, or had its link embeds
+   * resolved. Coarse: carries only the id; the client refetches that one message
+   * (which comes back masked if deleted) and patches the open thread by id +
+   * refreshes the conversation list preview.
+   */
+  z.object({
+    type: z.literal("message.updated"),
+    conversationId: z.string(),
+    messageId: z.string(),
+  }),
+  /**
+   * A message's reactions changed (someone added/removed one). Coarse like the
+   * rest: carries only the ids; the client refetches that one message (which
+   * comes back with fresh `reactions[]`) and patches the open thread by id. The
+   * actor patches its own optimistic toggle locally and ignores its own echo.
+   */
+  z.object({
+    type: z.literal("message.reaction"),
+    conversationId: z.string(),
+    messageId: z.string(),
+  }),
   /** A connection whose story you're allowed to see posted one — refetch the
    *  rings. Coarse like the rest; the client refetches the feed on receipt. */
   z.object({ type: z.literal("story.created"), authorId: z.string() }),
+  /**
+   * `userId` changed their availability *content* — open-hours windows or their
+   * day schedule (the free/busy that feeds mutual free-time). Sent to everyone
+   * who can see them (accepted friends + circle co-members). Carries the userId
+   * so a viewer recomputes only when it's the friend they're looking at or a
+   * member of the circle they're viewing — distinct from `friends.changed` /
+   * `circle.changed`, which signal relationship / sharing changes.
+   */
+  z.object({ type: z.literal("availability.changed"), userId: z.string() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -1664,6 +1695,25 @@ export const MutualFreeWindow = z.object({
   end: ClockTime,
 });
 export type MutualFreeWindow = z.infer<typeof MutualFreeWindow>;
+
+/** A circle free window annotated with WHICH members are free in it — powers the
+ *  group view's avatars and the "at least N free" subset slider. */
+export const CircleFreeWindow = z.object({
+  date: z.iso.date(),
+  start: ClockTime,
+  end: ClockTime,
+  /** Member userIds free during this whole window. */
+  userIds: z.array(z.string()),
+});
+export type CircleFreeWindow = z.infer<typeof CircleFreeWindow>;
+
+/** Per-circle availability: each member's sharing status (so the UI can say who
+ *  has/hasn't shared) plus the candidate free windows with member attribution. */
+export const CircleAvailability = z.object({
+  members: z.array(z.object({ userId: z.string(), shares: z.boolean() })),
+  windows: z.array(CircleFreeWindow),
+});
+export type CircleAvailability = z.infer<typeof CircleAvailability>;
 
 export const Meetup = z.object({
   id: z.string(),
@@ -1730,6 +1780,134 @@ export function parseConversationId(
   throw new Error(`Unrecognized conversation id: ${id}`);
 }
 
+// ── Message media (provider-neutral attachment) ──────────────────────────────
+// A message can carry one attachment alongside (or instead of) its text. The
+// shape is deliberately provider-neutral: `source` says where it came from and
+// `kind` what it is, so the gif/sticker/clip/meme picker (source "klipy"), and
+// LATER user uploads (source "upload", kind image/video) and custom emoji, all
+// ride the same field, the same wire, and the same bubble renderer. `sourceId`
+// is the provider slug used for share/report tracking. Media renders directly
+// from the provider/CDN url (see ClipItem for the Klipy picker contract).
+
+export const MessageMediaKind = z.enum([
+  "gif",
+  "sticker",
+  "clip",
+  "meme",
+  "image",
+  "video",
+  "file",
+]);
+export type MessageMediaKind = z.infer<typeof MessageMediaKind>;
+
+/** Where a media attachment originated. Extend as new sources are added. */
+export const MessageMediaSource = z.enum(["klipy", "upload"]);
+export type MessageMediaSource = z.infer<typeof MessageMediaSource>;
+
+/**
+ * An attachment carried by a message. `url` is the display rendition (animated
+ * webp/gif, or mp4 for clips); `previewUrl` a lighter still/loop for lists.
+ * `width`/`height` drive the bubble's aspect box so it never reflows on load.
+ */
+export const MessageMedia = z.object({
+  kind: MessageMediaKind,
+  source: MessageMediaSource,
+  url: z.url(),
+  previewUrl: z.url().optional(),
+  mp4Url: z.url().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  /** base64 placeholder shown while the media loads (Klipy `blur_preview`). */
+  blurPreview: z.string().optional(),
+  title: z.string().max(200).optional(),
+  mimeType: z.string().max(100).optional(),
+  /** Provider slug for share/report tracking + de-dup (e.g. Klipy). */
+  sourceId: z.string().max(256).optional(),
+  /** Original filename + byte size, for uploaded image/video/file attachments. */
+  filename: z.string().max(256).optional(),
+  size: z.number().int().nonnegative().optional(),
+});
+export type MessageMedia = z.infer<typeof MessageMedia>;
+
+/** Short label for a media message in previews / notifications / realtime. */
+export function mediaPreviewLabel(kind: MessageMediaKind): string {
+  switch (kind) {
+    case "gif":
+      return "GIF";
+    case "sticker":
+      return "Sticker";
+    case "clip":
+      return "Clip";
+    case "meme":
+      return "Meme";
+    case "video":
+      return "Video";
+    case "image":
+      return "Photo";
+    case "file":
+      return "File";
+  }
+}
+
+/** Caps shared by client + server. */
+export const MAX_REPLIES = 5;
+export const MAX_ATTACHMENTS = 10;
+
+// ── Send-time attachment input ───────────────────────────────────────────────
+// What the client may send. Discriminated by `source`: a Klipy pick echoes its
+// CDN urls back; an upload references the server-side S3 KEY (never a client url)
+// which the server validates against the user's prefix + HEADs, then mints a
+// presigned GET on read. This is why uploads can't smuggle an arbitrary url.
+
+export const KlipyAttachmentInput = z.object({
+  source: z.literal("klipy"),
+  kind: z.enum(["gif", "sticker", "clip", "meme"]),
+  url: z.url(),
+  previewUrl: z.url().optional(),
+  mp4Url: z.url().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  blurPreview: z.string().optional(),
+  title: z.string().max(200).optional(),
+  sourceId: z.string().max(256).optional(),
+});
+
+export const UploadAttachmentInput = z.object({
+  source: z.literal("upload"),
+  // `gif`/`sticker` cover a self-uploaded animated WebP from the media library;
+  // the key then lives under `library/…` rather than `messages/…` (see the
+  // server's normalizeAttachments prefix allowlist).
+  kind: z.enum(["image", "video", "file", "gif", "sticker"]),
+  /** S3 object key under the sender's `messages/{userId}/…` (or `library/…`) prefix. */
+  key: z.string().min(1).max(512),
+  mimeType: z.string().max(100),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  filename: z.string().max(256).optional(),
+  size: z.number().int().nonnegative().optional(),
+});
+
+export const SendAttachment = z.discriminatedUnion("source", [
+  KlipyAttachmentInput,
+  UploadAttachmentInput,
+]);
+export type SendAttachment = z.infer<typeof SendAttachment>;
+
+/**
+ * A resolved link preview attached to a message. `embedUrl` is set only for
+ * video platforms (YouTube/Vimeo/…) — it's an iframe src; otherwise the embed is
+ * an OG card (title/description/thumbnail).
+ */
+export const MessageEmbed = z.object({
+  url: z.url(),
+  title: z.string().max(300).optional(),
+  description: z.string().max(1000).optional(),
+  thumbnailUrl: z.url().optional(),
+  siteName: z.string().max(200).optional(),
+  embedUrl: z.url().optional(),
+});
+export type MessageEmbed = z.infer<typeof MessageEmbed>;
+
 /**
  * A denormalized snapshot of the message being replied to — frozen at send time
  * (like WhatsApp), so the quote renders with no extra fetch and survives the
@@ -1742,15 +1920,54 @@ export const MessageReply = z.object({
 });
 export type MessageReply = z.infer<typeof MessageReply>;
 
+// ── Reactions ────────────────────────────────────────────────────────────────
+// A reaction is either a native `unicode` glyph or a `custom` library
+// emoji/sticker (referenced by its `:shortcode:`, with a resolved `imageUrl`).
+// Per message we send a grouped summary — one row per distinct value — so the
+// bubble can render `[👍 3] [:partyblob: 1]` and tint the viewer's own.
+
+export const ReactionKind = z.enum(["unicode", "custom"]);
+export type ReactionKind = z.infer<typeof ReactionKind>;
+
+/** Max distinct characters a reaction `value` may hold (a unicode emoji or a shortcode). */
+export const REACTION_VALUE_MAX = 64;
+
+/** A grouped reaction on a message (one entry per distinct value). */
+export const ReactionSummary = z.object({
+  /** Unicode glyph(s) for `unicode`; the `:shortcode:` for `custom`. */
+  value: z.string().max(REACTION_VALUE_MAX),
+  kind: ReactionKind,
+  count: z.number().int().nonnegative(),
+  /** Whether the requesting viewer is among the reactors. */
+  me: z.boolean(),
+  /** Resolved image for a `custom` emoji/sticker (absent for `unicode`). */
+  imageUrl: z.url().optional(),
+});
+export type ReactionSummary = z.infer<typeof ReactionSummary>;
+
 /** A single human/circle message. `clientMsgId` is the client's idempotency key. */
 export const Message = z.object({
   id: z.string(),
   conversationId: z.string(),
   scope: z.enum(["dm", "circle"]),
   sender: PublicUser,
-  text: z.string().min(1).max(4000),
-  /** Set when this message is a reply — a snapshot of its parent. */
-  replyTo: MessageReply.optional(),
+  // May be empty for an attachment-only message; capped otherwise. A message
+  // always has text OR an attachment — enforced on the send request, not here.
+  text: z.string().max(4000),
+  /** Attachments (Klipy picks + user uploads), with resolved urls. */
+  attachments: z.array(MessageMedia).default([]),
+  /** Snapshots of the message(s) this one replies to, frozen at send. */
+  replyTos: z.array(MessageReply).default([]),
+  /** Resolved link previews (OG cards + video iframes), filled async. */
+  embeds: z.array(MessageEmbed).default([]),
+  /** Grouped emoji/sticker reactions on this message, with the viewer's own flagged. */
+  reactions: z.array(ReactionSummary).default([]),
+  /** Set once the message has been edited. */
+  editedAt: z.iso.datetime().optional(),
+  /** Soft-delete tombstone — when true, text/attachments/embeds are masked. */
+  deleted: z.boolean().optional(),
+  deletedAt: z.iso.datetime().optional(),
+  deletedBy: z.string().optional(),
   clientMsgId: z.string().optional(),
   createdAt: z.iso.datetime(),
 });
@@ -1782,16 +1999,268 @@ export const ConversationSummary = z.object({
 });
 export type ConversationSummary = z.infer<typeof ConversationSummary>;
 
-export const SendMessageRequest = z.object({
-  // Trim first so whitespace-only messages ("   ") are rejected, and stored
-  // text has no leading/trailing padding.
-  text: z.string().trim().min(1).max(4000),
-  /** Record id of the message being replied to (same conversation). */
-  replyToId: z.string().max(256).optional(),
-  /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
-  clientMsgId: z.string().max(64).optional(),
-});
+export const SendMessageRequest = z
+  .object({
+    // Trim first so whitespace-only captions collapse to empty; stored text has
+    // no padding. Optional because an attachment-only message is allowed — the
+    // refine below requires text OR at least one attachment.
+    text: z.string().trim().max(4000).optional(),
+    /** Klipy picks and/or user uploads (max MAX_ATTACHMENTS). */
+    attachments: z.array(SendAttachment).max(MAX_ATTACHMENTS).optional(),
+    /** Record ids of the messages being replied to, same conversation (max MAX_REPLIES). */
+    replyToIds: z.array(z.string().max(256)).max(MAX_REPLIES).optional(),
+    /** Optional idempotency key echoed back so the optimistic bubble reconciles. */
+    clientMsgId: z.string().max(64).optional(),
+  })
+  .refine(
+    (d) => (d.text?.length ?? 0) > 0 || (d.attachments?.length ?? 0) > 0,
+    {
+      message: "A message needs text or an attachment",
+    },
+  );
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
+
+/** Edit a message's text in place (author only). Attachments are immutable. */
+export const EditMessageRequest = z.object({
+  text: z.string().trim().max(4000).optional(),
+});
+export type EditMessageRequest = z.infer<typeof EditMessageRequest>;
+
+/**
+ * Add (toggle on) a reaction to a message. For a `custom` reaction, `value` is
+ * the emoji/sticker shortcode; the server resolves and re-signs its image from
+ * the reactor's library (never trusting a client-supplied url), so the image is
+ * authentic, host-controlled, and never expires.
+ */
+export const AddReactionRequest = z.object({
+  value: z.string().trim().min(1).max(REACTION_VALUE_MAX),
+  kind: ReactionKind,
+});
+export type AddReactionRequest = z.infer<typeof AddReactionRequest>;
+
+/** Remove the viewer's own reaction matching `value` from a message. */
+export const RemoveReactionRequest = z.object({
+  value: z.string().trim().min(1).max(REACTION_VALUE_MAX),
+});
+export type RemoveReactionRequest = z.infer<typeof RemoveReactionRequest>;
+
+// ── Media library (custom emoji / sticker / saved gif) ───────────────────────
+// A personal (and optionally instance-`global`) library. An emoji and a sticker
+// are the SAME asset — `kind` is only the picker's default size hint; render
+// size is driven by `:code:` (inline) vs `::code::` (block) in message text.
+// Uploads are transcoded to WebP server-side; a saved Klipy gif keeps its CDN
+// url. `keywords` power the `:`-autocomplete (so `:amazed:` and `:surprised:`
+// can resolve the same art).
+
+export const LibraryItemKind = z.enum(["emoji", "sticker", "gif"]);
+export type LibraryItemKind = z.infer<typeof LibraryItemKind>;
+
+export const LibraryItemScope = z.enum(["user", "global"]);
+export type LibraryItemScope = z.infer<typeof LibraryItemScope>;
+
+/** Shortcodes are lowercased; matched as `:code:` / `::code::` in message text. */
+export const SHORTCODE_RE = /^[a-z0-9_+-]{2,32}$/;
+export const MAX_KEYWORDS = 16;
+export const MAX_KEYWORD_LEN = 32;
+/** Upload source allowlist for emoji/sticker/gif library assets (pre-transcode). */
+export const LIBRARY_UPLOAD_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+export const LIBRARY_MAX_BYTES = 8 * 1024 * 1024; // 8 MB pre-transcode
+
+const Keyword = z.string().trim().toLowerCase().min(1).max(MAX_KEYWORD_LEN);
+const Shortcode = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(SHORTCODE_RE, "2–32 chars: a–z, 0–9, _ + -");
+
+/** A resolved library entry as sent to clients. */
+export const LibraryItem = z.object({
+  id: z.string(),
+  kind: LibraryItemKind,
+  scope: LibraryItemScope,
+  /** Whether the requesting user owns it (can edit/delete it). */
+  owned: z.boolean(),
+  /** Present for emoji/sticker; absent for gif. */
+  shortcode: z.string().optional(),
+  keywords: z.array(z.string()).default([]),
+  source: z.enum(["upload", "klipy"]),
+  /** S3 key for `source:"upload"` items — lets the client re-send a saved gif as
+   *  an upload attachment (the server re-validates the prefix + HEADs it). */
+  key: z.string().optional(),
+  /** Display url — a freshly minted presigned GET for uploads, CDN url for klipy. */
+  url: z.url(),
+  previewUrl: z.url().optional(),
+  mp4Url: z.url().optional(),
+  blurPreview: z.string().optional(),
+  mimeType: z.string().max(100),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  size: z.number().int().nonnegative().optional(),
+  /** Klipy provider slug (for share/report tracking) when source === "klipy". */
+  sourceId: z.string().max(256).optional(),
+  createdAt: z.iso.datetime(),
+});
+export type LibraryItem = z.infer<typeof LibraryItem>;
+
+/** Presign a raw upload of an emoji/sticker/gif before server-side transcode. */
+export const LibraryPresignRequest = z.object({
+  contentType: z.string().max(100),
+  size: z.number().int().nonnegative(),
+  sha256: z.string().optional(),
+});
+export type LibraryPresignRequest = z.infer<typeof LibraryPresignRequest>;
+
+export const LibraryPresignResponse = z.object({
+  /** Temp key the client PUTs the original bytes to; the server transcodes from it. */
+  rawKey: z.string(),
+  uploadUrl: z.url(),
+  requiredHeaders: z.record(z.string(), z.string()),
+  expiresAt: z.iso.datetime(),
+});
+export type LibraryPresignResponse = z.infer<typeof LibraryPresignResponse>;
+
+/** Finalize an uploaded asset into a library item (server transcodes to WebP). */
+export const CreateLibraryItemRequest = z
+  .object({
+    rawKey: z.string().min(1).max(512),
+    kind: LibraryItemKind,
+    shortcode: Shortcode.optional(),
+    keywords: z.array(Keyword).max(MAX_KEYWORDS).default([]),
+    scope: LibraryItemScope.default("user"),
+  })
+  .refine((d) => d.kind === "gif" || !!d.shortcode, {
+    message: "Emoji and stickers need a shortcode",
+    path: ["shortcode"],
+  });
+export type CreateLibraryItemRequest = z.infer<typeof CreateLibraryItemRequest>;
+
+/** Save a Klipy pick into the library as a reusable gif (no transcode). */
+export const SaveClipToLibraryRequest = KlipyAttachmentInput.extend({
+  keywords: z.array(Keyword).max(MAX_KEYWORDS).default([]),
+  scope: LibraryItemScope.default("user"),
+});
+export type SaveClipToLibraryRequest = z.infer<typeof SaveClipToLibraryRequest>;
+
+/** Quick-add another user's custom emoji/sticker (seen in a message) into your
+ *  own library. The server copies their asset; `kind` is your choice (an emoji
+ *  and a sticker are the same art at a different size). */
+export const SaveEmojiToLibraryRequest = z.object({
+  fromUserId: z.string().min(1).max(256),
+  shortcode: Shortcode,
+  kind: z.enum(["emoji", "sticker"]).default("emoji"),
+});
+export type SaveEmojiToLibraryRequest = z.infer<
+  typeof SaveEmojiToLibraryRequest
+>;
+
+/** Lightweight catalog entry the composer + bubble renderer consume. */
+export const EmojiCatalogEntry = z.object({
+  shortcode: z.string(),
+  url: z.url(),
+  isSticker: z.boolean(),
+  keywords: z.array(z.string()).default([]),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+});
+export type EmojiCatalogEntry = z.infer<typeof EmojiCatalogEntry>;
+
+export const EmojiCatalog = z.array(EmojiCatalogEntry);
+export type EmojiCatalog = z.infer<typeof EmojiCatalog>;
+
+// ── Clip picker (GIFs / stickers / clips / memes via Klipy) ──────────────────
+// A server-proxied, key-gated media picker for the chat composer. The Klipy key
+// is server-only (it's a path segment in Klipy's URL), so the browser only ever
+// talks to our /clips proxy; a picked item then rides on a message as
+// MessageMedia { source: "klipy" }. Availability is reported IN the response
+// (`available` / `aliveKinds`) so the UI shows a precise "needs a key" state
+// without a separate capability call — same convention as media `providers[]`
+// and places `provider`. Klipy is one source; the shapes below are neutral so a
+// second provider (Giphy/Tenor) or an upload/emoji tab reuses them.
+
+/** What the picker browses. Maps to Klipy resource prefixes server-side
+ *  (gif→gifs, sticker→stickers, clip→clips, meme→static-memes). */
+export const ClipKind = z.enum(["gif", "sticker", "clip", "meme"]);
+export type ClipKind = z.infer<typeof ClipKind>;
+
+export const ClipFeedMode = z.enum(["trending", "search", "recent"]);
+export type ClipFeedMode = z.infer<typeof ClipFeedMode>;
+
+/** One browsable item, normalized across Klipy's tiered (gif/sticker/meme) and
+ *  single-file (clip) shapes. `url` is the best display rendition, `previewUrl`
+ *  a lighter grid rendition; `slug` is Klipy's id for view/share/report. */
+export const ClipItem = z.object({
+  kind: ClipKind,
+  slug: z.string(),
+  title: z.string().optional(),
+  url: z.url(),
+  previewUrl: z.url(),
+  mp4Url: z.url().optional(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  blurPreview: z.string().optional(),
+});
+export type ClipItem = z.infer<typeof ClipItem>;
+
+/** A sponsored cell Klipy injects inline (≈3rd/4th grid position). `url` is an
+ *  iframe source — the creative fires its own impression/click pixels — and it
+ *  carries no slug, so it is never selectable or trackable on our side. */
+export const ClipAd = z.object({
+  url: z.url(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type ClipAd = z.infer<typeof ClipAd>;
+
+/** Feed entries preserve Klipy's order so ads stay in their injected slots. */
+export const ClipFeedEntry = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("content"), item: ClipItem }),
+  z.object({ type: z.literal("ad"), ad: ClipAd }),
+]);
+export type ClipFeedEntry = z.infer<typeof ClipFeedEntry>;
+
+/** A page of the picker. No total count — page forward while `hasNext`. */
+export const ClipFeedResponse = z.object({
+  entries: z.array(ClipFeedEntry),
+  page: z.number().int().min(1),
+  hasNext: z.boolean(),
+  /** Masonry hints from Klipy (min content cell width; max ad upscaling %). */
+  gridMinWidth: z.number().int().positive().optional(),
+  adMaxResizePercent: z.number().int().min(0).optional(),
+  /** False when the server has no Klipy key — the UI shows a teach panel. */
+  available: z.boolean(),
+  /** Which kinds Klipy reports healthy right now (gates the picker tabs). */
+  aliveKinds: z.array(ClipKind).optional(),
+});
+export type ClipFeedResponse = z.infer<typeof ClipFeedResponse>;
+
+/** A browse category (Klipy `{category,query,preview_url}`). Tapping it searches `query`. */
+export const ClipCategory = z.object({
+  label: z.string(),
+  query: z.string(),
+  previewUrl: z.url().optional(),
+});
+export type ClipCategory = z.infer<typeof ClipCategory>;
+
+export const ClipCategoriesResponse = z.object({
+  categories: z.array(ClipCategory),
+  available: z.boolean(),
+});
+export type ClipCategoriesResponse = z.infer<typeof ClipCategoriesResponse>;
+
+/** Fire-and-forget engagement signal Klipy expects: `view` on preview, `share`
+ *  on pick/send (also populates the user's recents), `report` to flag. */
+export const ClipTrackRequest = z.object({
+  kind: ClipKind,
+  slug: z.string().max(256),
+  action: z.enum(["view", "share", "report"]),
+  reason: z.string().max(500).optional(),
+});
+export type ClipTrackRequest = z.infer<typeof ClipTrackRequest>;
 
 // ── Circles: groups, invites, open-hours sharing, hangouts ───────────────────
 

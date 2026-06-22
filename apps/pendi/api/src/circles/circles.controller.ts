@@ -28,9 +28,9 @@ import {
   type Circle,
   type FreeGap,
   type Hangout,
+  type CircleAvailability,
   type IncomingInvite,
   type InviteResults,
-  type MutualFreeWindow,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { CirclesService } from './circles.service';
@@ -290,7 +290,7 @@ export class CirclesController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
     @Query('days') days?: string,
-  ): Promise<MutualFreeWindow[]> {
+  ): Promise<CircleAvailability> {
     return this.circles.circleAvailability(
       userId,
       id,

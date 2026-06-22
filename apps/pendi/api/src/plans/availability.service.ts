@@ -42,6 +42,77 @@ export function unionIntervals(
   return out;
 }
 
+const popcount = (m: number): number => {
+  let n = 0;
+  for (let x = m; x; x &= x - 1) n++;
+  return n;
+};
+
+/**
+ * Every MAXIMAL mutually-free member group (size ≥ 2) and the span they're all
+ * free, across the members' free-interval lists. For a group `S`, its span is
+ * the intersection of its members' free time (≥ `minMin`); a smaller group's
+ * window is dropped when a strictly larger group is free for a superset span, so
+ * only the largest group free in each region survives (no `{A,B}` row hidden
+ * when `{A,B,C}` only overlaps briefly, and no redundant `{A,B}` when `{A,B,C}`
+ * is free the whole time). Each result carries the member ids — the group view's
+ * avatars + the "at least N free" slider read it directly. Enumeration is
+ * bounded: full subsets for ≤ 8 members, else only near-complete groups
+ * (everyone / all-but-one / all-but-two).
+ */
+export function freeGroupWindows(
+  lists: { uid: string; ivs: [number, number][] }[],
+  minMin: number,
+): { start: number; end: number; uids: string[] }[] {
+  const n = lists.length;
+  if (n < 2) return [];
+
+  const masks: number[] = [];
+  if (n <= 8) {
+    for (let m = 1; m < 1 << n; m++) if (popcount(m) >= 2) masks.push(m);
+  } else {
+    const full = (1 << n) - 1;
+    masks.push(full);
+    for (let i = 0; i < n; i++) masks.push(full & ~(1 << i));
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) masks.push(full & ~(1 << i) & ~(1 << j));
+    }
+  }
+
+  const found: { start: number; end: number; uids: string[]; mask: number }[] =
+    [];
+  for (const mask of masks) {
+    let acc: [number, number][] | null = null;
+    for (let i = 0; i < n; i++) {
+      if (!(mask & (1 << i))) continue;
+      acc =
+        acc === null ? lists[i].ivs : intersectIntervals(acc, lists[i].ivs, 1);
+      if (!acc.length) break;
+    }
+    if (!acc || !acc.length) continue;
+    const uids: string[] = [];
+    for (let i = 0; i < n; i++) if (mask & (1 << i)) uids.push(lists[i].uid);
+    for (const [s, e] of acc) {
+      if (e - s >= minMin) found.push({ start: s, end: e, uids, mask });
+    }
+  }
+
+  // Keep only windows not fully covered by a strictly larger group's window.
+  return found
+    .filter(
+      (w) =>
+        !found.some(
+          (o) =>
+            o !== w &&
+            (o.mask & w.mask) === w.mask && // o's group ⊇ w's group
+            o.mask !== w.mask && // strictly larger
+            o.start <= w.start &&
+            o.end >= w.end,
+        ),
+    )
+    .map(({ start, end, uids }) => ({ start, end, uids }));
+}
+
 /** `base` minus every interval in `cut` (the pieces that remain). */
 export function subtractIntervals(
   base: [number, number][],

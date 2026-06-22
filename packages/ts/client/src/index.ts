@@ -11,6 +11,22 @@ import {
   ConversationSummary,
   Message,
   MessagePage,
+  ClipFeedResponse,
+  ClipCategoriesResponse,
+  type ClipFeedMode,
+  type ClipKind,
+  type ClipTrackRequest,
+  type SendAttachment,
+  type PresignUploadRequest,
+  EmojiCatalog,
+  LibraryItem,
+  LibraryPresignResponse,
+  type AddReactionRequest,
+  type CreateLibraryItemRequest,
+  type LibraryItemKind,
+  type LibraryPresignRequest,
+  type SaveClipToLibraryRequest,
+  type SaveEmojiToLibraryRequest,
   ClassifyGameResponse,
   EnrichAmenityResponse,
   ExamPlan,
@@ -29,6 +45,7 @@ import {
   FriendEdge,
   BlockedUser,
   type CreateReportRequest,
+  CircleAvailability,
   Meetup,
   MutualFreeWindow,
   Circle,
@@ -95,6 +112,24 @@ import {
   type UpdateTodoRequest,
   type UpdateTrackedRequest,
 } from "@pendi/types";
+
+/** Body for sending a DM or circle message (text and/or attachments + replies). */
+export interface SendMessageBody {
+  text?: string;
+  attachments?: SendAttachment[];
+  replyToIds?: string[];
+  clientMsgId?: string;
+}
+
+/** Drop empty fields so the wire body stays minimal. */
+function sendPayload(b: SendMessageBody): Record<string, unknown> {
+  return {
+    ...(b.text ? { text: b.text } : {}),
+    ...(b.attachments?.length ? { attachments: b.attachments } : {}),
+    ...(b.replyToIds?.length ? { replyToIds: b.replyToIds } : {}),
+    ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
+  };
+}
 
 export type { ConnectivityMode } from "@pendi/types";
 
@@ -1140,14 +1175,12 @@ export class PendiClient {
   async getCircleAvailability(
     id: string,
     days = 7,
-  ): Promise<MutualFreeWindow[]> {
-    return z
-      .array(MutualFreeWindow)
-      .parse(
-        await this.json(
-          `/circles/${encodeURIComponent(id)}/availability?days=${days}`,
-        ),
-      );
+  ): Promise<CircleAvailability> {
+    return CircleAvailability.parse(
+      await this.json(
+        `/circles/${encodeURIComponent(id)}/availability?days=${days}`,
+      ),
+    );
   }
 
   /** Invite people as plain friends by email (no circle). */
@@ -1313,32 +1346,133 @@ export class PendiClient {
 
   async sendDirectMessage(
     userId: string,
-    text: string,
-    clientMsgId?: string,
-    replyToId?: string,
+    body: SendMessageBody,
   ): Promise<Message> {
     return Message.parse(
-      await this.post(`/messages/dm/${encodeURIComponent(userId)}`, {
-        text,
-        ...(replyToId ? { replyToId } : {}),
-        ...(clientMsgId ? { clientMsgId } : {}),
-      }),
+      await this.post(
+        `/messages/dm/${encodeURIComponent(userId)}`,
+        sendPayload(body),
+      ),
     );
   }
 
   async sendCircleMessage(
     circleId: string,
-    text: string,
-    clientMsgId?: string,
-    replyToId?: string,
+    body: SendMessageBody,
   ): Promise<Message> {
     return Message.parse(
-      await this.post(`/messages/circle/${encodeURIComponent(circleId)}`, {
-        text,
-        ...(replyToId ? { replyToId } : {}),
-        ...(clientMsgId ? { clientMsgId } : {}),
+      await this.post(
+        `/messages/circle/${encodeURIComponent(circleId)}`,
+        sendPayload(body),
+      ),
+    );
+  }
+
+  /** Fetch one message by id (used to patch the thread on `message.updated`). */
+  async getMessage(messageId: string): Promise<Message> {
+    return Message.parse(
+      await this.json(`/messages/item/${encodeURIComponent(messageId)}`),
+    );
+  }
+
+  /** Edit your own message's text. */
+  async editMessage(messageId: string, text: string): Promise<Message> {
+    return Message.parse(
+      await this.json(`/messages/item/${encodeURIComponent(messageId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
       }),
     );
+  }
+
+  /** Soft-delete your own message (tombstone). */
+  async deleteMessage(messageId: string): Promise<void> {
+    const res = await this.request(
+      `/messages/item/${encodeURIComponent(messageId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for delete`);
+    }
+  }
+
+  /** Remove link previews from your own message. */
+  async clearMessageEmbeds(messageId: string): Promise<Message> {
+    return Message.parse(
+      await this.json(
+        `/messages/item/${encodeURIComponent(messageId)}/embeds`,
+        { method: "DELETE" },
+      ),
+    );
+  }
+
+  /** Presign a direct S3 PUT for a message attachment. */
+  async presignMessageAttachment(
+    req: PresignUploadRequest,
+  ): Promise<PresignedUpload> {
+    return PresignedUpload.parse(
+      await this.post(`/messages/attachments/presign`, req),
+    );
+  }
+
+  // ── Clip picker (GIFs / stickers / clips / memes via Klipy) ───────────────
+
+  /** A page of the picker for one kind. `device` hints (viewport/screen) help
+   *  the server fill Klipy's inline ad slots; they never change which content is
+   *  returned. The response reports `available`/`aliveKinds` so the UI can show a
+   *  precise teach panel when the server has no Klipy key. */
+  async getClipFeed(opts: {
+    kind: ClipKind;
+    mode: ClipFeedMode;
+    q?: string;
+    page?: number;
+    lang?: string;
+    device?: {
+      width?: number;
+      deviceW?: number;
+      deviceH?: number;
+      dpr?: number;
+    };
+  }): Promise<ClipFeedResponse> {
+    const params = new URLSearchParams({ kind: opts.kind, mode: opts.mode });
+    if (opts.q) params.set("q", opts.q);
+    if (opts.page) params.set("page", String(opts.page));
+    if (opts.lang) params.set("lang", opts.lang);
+    if (opts.device?.width)
+      params.set("w", String(Math.round(opts.device.width)));
+    if (opts.device?.deviceW)
+      params.set("dw", String(Math.round(opts.device.deviceW)));
+    if (opts.device?.deviceH)
+      params.set("dh", String(Math.round(opts.device.deviceH)));
+    if (opts.device?.dpr) params.set("dpr", String(opts.device.dpr));
+    return ClipFeedResponse.parse(await this.json(`/clips/feed?${params}`));
+  }
+
+  /** Browse categories for a kind (tapping one searches its `query`). */
+  async getClipCategories(kind: ClipKind): Promise<ClipCategoriesResponse> {
+    const params = new URLSearchParams({ kind });
+    return ClipCategoriesResponse.parse(
+      await this.json(`/clips/categories?${params}`),
+    );
+  }
+
+  /** Fire-and-forget Klipy engagement signal (view on preview, share on send). */
+  async trackClip(input: ClipTrackRequest): Promise<void> {
+    await this.postVoid(`/clips/track`, input);
+  }
+
+  /** Remove an item from the user's Klipy recents. */
+  async removeClipRecent(kind: ClipKind, slug: string): Promise<void> {
+    const params = new URLSearchParams({ kind, slug });
+    const res = await this.request(`/clips/recent?${params}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for clips recent`,
+      );
+    }
   }
 
   async markConversationRead(conversationId: string): Promise<void> {
@@ -1346,6 +1480,89 @@ export class PendiClient {
       `/messages/conversations/${encodeURIComponent(conversationId)}/read`,
       {},
     );
+  }
+
+  // ── Reactions ──────────────────────────────────────────────────────────────
+
+  /** Add (toggle on) a reaction to a message. */
+  async addReaction(messageId: string, req: AddReactionRequest): Promise<void> {
+    await this.postVoid(
+      `/messages/item/${encodeURIComponent(messageId)}/reactions`,
+      req,
+    );
+  }
+
+  /** Remove your own reaction matching `value` from a message. */
+  async removeReaction(messageId: string, value: string): Promise<void> {
+    const res = await this.request(
+      `/messages/item/${encodeURIComponent(messageId)}/reactions`,
+      {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ value }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for remove reaction`,
+      );
+    }
+  }
+
+  // ── Media library (custom emoji / stickers / saved gifs) ────────────────────
+
+  /** Presign a direct S3 PUT for an emoji/sticker/gif upload (transcoded server-side). */
+  async presignLibraryUpload(
+    req: LibraryPresignRequest,
+  ): Promise<LibraryPresignResponse> {
+    return LibraryPresignResponse.parse(
+      await this.post(`/library/presign`, req),
+    );
+  }
+
+  /** Finalize an uploaded asset into a library item (server transcodes to WebP). */
+  async createLibraryItem(req: CreateLibraryItemRequest): Promise<LibraryItem> {
+    return LibraryItem.parse(await this.post(`/library/items`, req));
+  }
+
+  /** List the user's (+ global) library items, optionally filtered by kind. */
+  async listLibraryItems(kinds?: LibraryItemKind[]): Promise<LibraryItem[]> {
+    const q = kinds?.length
+      ? `?kind=${encodeURIComponent(kinds.join(","))}`
+      : "";
+    return z.array(LibraryItem).parse(await this.json(`/library/items${q}`));
+  }
+
+  /** The lightweight emoji+sticker catalog for a user (their own items + global).
+   *  Defaults to the current user; pass a `userId` to resolve a message sender's
+   *  emoji (so recipients render the sender's custom emoji, like syren). */
+  async getEmojiCatalog(userId?: string): Promise<EmojiCatalog> {
+    const q = userId ? `?userId=${encodeURIComponent(userId)}` : "";
+    return EmojiCatalog.parse(await this.json(`/library/catalog${q}`));
+  }
+
+  /** Save a Klipy pick into the library as a reusable gif. */
+  async saveClipToLibrary(req: SaveClipToLibraryRequest): Promise<LibraryItem> {
+    return LibraryItem.parse(await this.post(`/library/save-clip`, req));
+  }
+
+  /** Quick-add another user's custom emoji/sticker (seen in a message). */
+  async saveEmojiToLibrary(
+    req: SaveEmojiToLibraryRequest,
+  ): Promise<LibraryItem> {
+    return LibraryItem.parse(await this.post(`/library/save-emoji`, req));
+  }
+
+  /** Delete a library item you own (or a global one if you're an admin). */
+  async deleteLibraryItem(id: string): Promise<void> {
+    const res = await this.request(`/library/items/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for delete library item`,
+      );
+    }
   }
 
   /**

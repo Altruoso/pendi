@@ -41,6 +41,8 @@ import {
   NotificationRepository,
   ConfigRepository,
   LlmHubRepository,
+  LibraryRepository,
+  MessageReactionRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -87,6 +89,8 @@ const simpleRepos = [
   NotificationRepository,
   ConfigRepository,
   LlmHubRepository,
+  LibraryRepository,
+  MessageReactionRepository,
 ] as const;
 
 /**

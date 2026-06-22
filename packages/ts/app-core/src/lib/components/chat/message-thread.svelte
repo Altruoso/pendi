@@ -1,7 +1,14 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { Message, PublicUser } from '@pendi/types';
+	import {
+		mediaPreviewLabel,
+		MAX_REPLIES,
+		type Message,
+		type MessageMedia,
+		type PublicUser,
+		type SendAttachment
+	} from '@pendi/types';
 	import { conversations, optimisticId } from '$lib/conversations.svelte.js';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
@@ -9,6 +16,14 @@
 	import MessageBubble from './message-bubble.svelte';
 	import MessageComposer from './message-composer.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
+	import { setActiveMessageRow } from './active-message-row.svelte.js';
+	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
+
+	// Warm the viewer's own catalog for the composer's picker + autocomplete.
+	// Bubbles resolve each message's SENDER catalog on demand (the store de-dupes).
+	$effect(() => {
+		emojiCatalog.self();
+	});
 
 	let {
 		conversationId,
@@ -48,7 +63,9 @@
 			const within =
 				!!prev &&
 				new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_WINDOW_MS;
-			out.push({ msg: m, grouped: sameSender && within });
+			// A reply breaks grouping so its quotes are readable.
+			const hasReply = (m.replyTos?.length ?? 0) > 0;
+			out.push({ msg: m, grouped: sameSender && within && !hasReply });
 			prev = m;
 		}
 		return out;
@@ -65,13 +82,27 @@
 		if (container) container.scrollTop = container.scrollHeight;
 	}
 
-	// Reply-to-message: the bubble being replied to (null = composing normally).
-	let replyingTo = $state<Message | null>(null);
-	function startReply(m: Message) {
-		// A not-yet-saved optimistic message has no server id to link to.
-		if (m.id.startsWith('tmp-')) return;
-		replyingTo = m;
+	/** Short text for a reply quote (media-aware). */
+	function quoteText(m: Message, max = 200): string {
+		const base = m.text || (m.attachments?.[0] ? mediaPreviewLabel(m.attachments[0].kind) : '');
+		return base.slice(0, max);
 	}
+
+	// Multi-reply: the messages being replied to (empty = composing normally).
+	let replyingTo = $state<Message[]>([]);
+	function startReply(m: Message) {
+		if (m.id.startsWith('tmp-') || m.deleted) return; // no server id / nothing to quote
+		if (replyingTo.some((r) => r.id === m.id)) return;
+		if (replyingTo.length >= MAX_REPLIES) {
+			toast.error(`You can reply to at most ${MAX_REPLIES} messages at once.`);
+			return;
+		}
+		replyingTo = [...replyingTo, m];
+	}
+	function removeReply(id: string) {
+		replyingTo = replyingTo.filter((r) => r.id !== id);
+	}
+
 	function jumpToMessage(id: string) {
 		const el = container?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
 		if (!(el instanceof HTMLElement)) return;
@@ -84,6 +115,8 @@
 	$effect(() => {
 		const id = conversationId;
 		stickToBottom = true;
+		replyingTo = [];
+		setActiveMessageRow(null); // collapse any open mobile action row on switch
 		void conversations.openThread(id).then(() => {
 			if (conversations.activeId === id) void tick().then(scrollToBottom);
 		});
@@ -98,7 +131,7 @@
 		prevCount = count;
 	});
 
-	// Stay pinned while content height grows (wrapping text, avatars decoding).
+	// Stay pinned while content height grows (wrapping text, media decoding).
 	$effect(() => {
 		if (!inner || !container) return;
 		const ro = new ResizeObserver(() => {
@@ -125,9 +158,18 @@
 		}
 	}
 
-	async function send(text: string) {
+	async function send({
+		text,
+		attachments,
+		previews
+	}: {
+		text: string;
+		attachments: SendAttachment[];
+		previews: MessageMedia[];
+	}) {
 		const clientMsgId = crypto.randomUUID();
-		const replyTarget = replyingTo;
+		const replyTargets = replyingTo;
+		const replyToIds = replyTargets.map((m) => m.id);
 		const me: PublicUser = auth.user
 			? { id: auth.user.id, name: auth.user.name, email: auth.user.email }
 			: { id: meId, name: 'You', email: '' };
@@ -137,37 +179,74 @@
 			scope: kind,
 			sender: me,
 			text,
-			...(replyTarget
-				? {
-						replyTo: {
-							id: replyTarget.id,
-							senderName: replyTarget.sender.name,
-							text: replyTarget.text.slice(0, 200)
-						}
-					}
-				: {}),
+			attachments: previews,
+			replyTos: replyTargets.map((rt) => ({
+				id: rt.id,
+				senderName: rt.sender.name,
+				text: quoteText(rt)
+			})),
+			embeds: [],
+			reactions: [],
 			clientMsgId,
 			createdAt: new Date().toISOString()
 		};
 		conversations.appendOptimistic(conversationId, optimistic);
-		replyingTo = null;
+		replyingTo = [];
 		stickToBottom = true;
 		void tick().then(scrollToBottom);
 		try {
+			const body = {
+				text,
+				attachments,
+				...(replyToIds.length ? { replyToIds } : {}),
+				clientMsgId
+			};
 			const real =
 				kind === 'dm'
-					? await api.sendDirectMessage(targetId, text, clientMsgId, replyTarget?.id)
-					: await api.sendCircleMessage(targetId, text, clientMsgId, replyTarget?.id);
+					? await api.sendDirectMessage(targetId, body)
+					: await api.sendCircleMessage(targetId, body);
 			conversations.reconcile(conversationId, real);
 		} catch {
 			conversations.dropOptimistic(conversationId, clientMsgId);
 			toast.error("Couldn't send that message.");
+		} finally {
+			// The optimistic bubble has been replaced/dropped — free the local
+			// object URLs the previews held.
+			for (const p of previews) {
+				if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url);
+			}
+		}
+	}
+
+	async function editMessage(id: string, text: string) {
+		try {
+			await conversations.editMessage(id, text);
+		} catch {
+			toast.error("Couldn't edit that message.");
+		}
+	}
+	async function deleteMessage(id: string) {
+		try {
+			await conversations.deleteMessage(id);
+		} catch {
+			toast.error("Couldn't delete that message.");
+		}
+	}
+	async function clearEmbeds(id: string) {
+		try {
+			await conversations.clearEmbeds(id);
+		} catch {
+			toast.error("Couldn't remove the link preview.");
 		}
 	}
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-	<div bind:this={container} class="flex-1 overflow-y-auto px-1" onscroll={handleScroll}>
+	<div
+		bind:this={container}
+		class="scrollbar-subtle flex-1 overflow-y-auto px-1"
+		onscroll={handleScroll}
+	>
 		{#if loadingOlder}
 			<p class="py-2 text-center text-xs text-muted-foreground">Loading earlier…</p>
 		{/if}
@@ -198,8 +277,12 @@
 						{isOwn}
 						{showSender}
 						onreply={() => startReply(msg)}
+						onedit={isOwn ? (text) => editMessage(msg.id, text) : undefined}
+						ondelete={isOwn ? () => deleteMessage(msg.id) : undefined}
+						onclearembeds={isOwn ? () => clearEmbeds(msg.id) : undefined}
 						onjump={jumpToMessage}
 						onreport={isOwn ? undefined : () => reportMessage(msg.id)}
+						onreact={(p) => conversations.react(msg.id, p)}
 					/>
 				{/each}
 			</div>
@@ -208,8 +291,12 @@
 
 	<MessageComposer
 		onSend={send}
-		replyingTo={replyingTo ? { senderName: replyingTo.sender.name, text: replyingTo.text } : null}
-		onCancelReply={() => (replyingTo = null)}
+		replyingTo={replyingTo.map((r) => ({
+			id: r.id,
+			senderName: r.sender.name,
+			text: quoteText(r, 80)
+		}))}
+		onCancelReply={removeReply}
 	/>
 </div>
 

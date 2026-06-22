@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
 	import type { FriendEdge, MutualFreeWindow } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -145,19 +146,15 @@
 
 	// ── Safety: report & block ─────────────────────────────────────────────────
 	let reportOpen = $state(false);
+	let blockOpen = $state(false);
 	let blocking = $state(false);
 
-	async function block() {
+	async function doBlock() {
 		if (!friend) return;
-		if (
-			!confirm(
-				`Block ${firstName(friend.user.name)}? They'll be removed as a friend and can no longer message you.`
-			)
-		)
-			return;
 		blocking = true;
 		try {
 			await api.blockUser(id);
+			blockOpen = false;
 			toast.success('Blocked. You can manage blocked accounts in Settings.');
 			void goto(resolve('/chat'));
 		} catch {
@@ -166,6 +163,24 @@
 			blocking = false;
 		}
 	}
+
+	// Live: if this friendship changes — including the other side toggling whether
+	// they share their free time with me — refetch so theyShare/iShare, the "find a
+	// time" button, and its reason update without a manual refresh.
+	const liveUnsubs = [
+		onLive('friends.changed', () => {
+			if (!auth.isLoggedIn) return;
+			void load();
+			windowsLoaded = false;
+			windows = [];
+		}),
+		// The friend I'm viewing moved their open hours / schedule — recompute the
+		// shared free-time in place if it's currently shown.
+		onLive('availability.changed', (ev) => {
+			if (ev.userId === id && windowsLoaded) void findTimes();
+		})
+	];
+	onDestroy(() => liveUnsubs.forEach((u) => u()));
 </script>
 
 <!-- Links to dynamic /chat/f/[friendUserId] routes — this route-less package
@@ -226,12 +241,20 @@
 				class="gap-1.5"
 				onclick={findTimes}
 				disabled={!friend.theyShare}
-				title={!friend.theyShare
-					? `${firstName(friend.user.name)} isn't sharing their free time with you`
-					: undefined}
 			>
 				<Clock class="size-4" /> Find a time you're both free
 			</Button>
+			{#if !friend.theyShare}
+				<p class="text-xs text-muted-foreground">
+					{firstName(friend.user.name)} hasn't shared their free time with you, so there's nothing to
+					compare yet — they'd need to turn on sharing with you from their side.
+				</p>
+			{:else if !friend.iShare}
+				<p class="text-xs text-muted-foreground">
+					You can compare times. Turn on sharing above so {firstName(friend.user.name)} can plan around
+					you too.
+				</p>
+			{/if}
 			{#if windowsLoaded}
 				<div class="space-y-1.5 rounded-xl border p-3">
 					{#if windowsLoading}
@@ -267,7 +290,7 @@
 			<Button variant="ghost" class="gap-1.5" onclick={() => (reportOpen = true)}>
 				<Flag class="size-4" /> Report {firstName(friend.user.name)}
 			</Button>
-			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={block} disabled={blocking}>
+			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={() => (blockOpen = true)}>
 				<Ban class="size-4" /> Block {firstName(friend.user.name)}
 			</Button>
 		</section>
@@ -282,6 +305,29 @@
 		title="Report {firstName(friend.user.name)}"
 	/>
 {/if}
+
+<!-- Block confirmation -->
+<Dialog.Root open={blockOpen} onOpenChange={(v) => (blockOpen = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		{#if friend}
+			<Dialog.Header>
+				<Dialog.Title>Block {firstName(friend.user.name)}?</Dialog.Title>
+				<Dialog.Description>
+					They'll be removed as a friend and can no longer message you. You can manage blocked
+					accounts in Settings.
+				</Dialog.Description>
+			</Dialog.Header>
+			<div class="flex justify-end gap-2">
+				<Button variant="ghost" onclick={() => (blockOpen = false)} disabled={blocking}>
+					Cancel
+				</Button>
+				<Button variant="destructive" onclick={doBlock} disabled={blocking}>
+					{blocking ? 'Blocking…' : `Block ${firstName(friend.user.name)}`}
+				</Button>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- Propose 1:1 meetup -->
 <Dialog.Root open={planOpen} onOpenChange={(v) => (planOpen = v)}>

@@ -10,7 +10,7 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
-	import { appLock, auth, health, prefs } from '@pendi/app-core';
+	import { appLock, auth, health, prefs, connectLive, disconnectLive } from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -54,6 +54,14 @@
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
 		}
+	});
+
+	// One app-wide SSE stream for the signed-in session (not just the chat list)
+	// so live updates reach every page. connectLive is idempotent + a no-op off
+	// the server-backed modes (local/byok have no stream).
+	$effect(() => {
+		if (auth.isLoggedIn) connectLive();
+		else disconnectLive();
 	});
 
 	// The shared nav, once there's something to navigate: a signed-in remote

@@ -31,6 +31,7 @@ import {
 import { OverrideRepository, ScheduleRepository } from './plans.repository';
 import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
+import { AvailabilityNotifierService } from './availability-notifier.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 import {
   healthContextFor,
@@ -79,6 +80,7 @@ export class PlansService {
     private readonly pursuits: PursuitRepository,
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
+    private readonly availabilityNotifier: AvailabilityNotifierService,
   ) {}
 
   /**
@@ -370,6 +372,7 @@ export class PlansService {
       // A modify with nothing left to say is no override at all.
       if (op === 'modify' && Object.keys(patch ?? {}).length === 0) {
         await this.overrides.remove(userId, req.date, req.uid).catch(() => {});
+        void this.availabilityNotifier.availabilityChanged(userId);
         return {
           id: `${req.date}:${req.uid}`,
           date: req.date,
@@ -391,6 +394,7 @@ export class PlansService {
       createdAt: new Date().toISOString(),
     };
     await this.overrides.upsert(userId, override);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return override;
   }
 
@@ -401,6 +405,7 @@ export class PlansService {
     uid: string,
   ): Promise<void> {
     await this.overrides.remove(userId, date, uid);
+    void this.availabilityNotifier.availabilityChanged(userId);
   }
 
   /** The effective recurring schedule version for a date, or null. */
@@ -436,6 +441,7 @@ export class PlansService {
       createdAt: new Date().toISOString(),
     };
     await this.schedules.append(userId, version);
+    void this.availabilityNotifier.availabilityChanged(userId);
     return version;
   }
 

@@ -62,6 +62,8 @@ import {
 } from "./repositories/notifications.repository";
 import { ConfigRepository } from "./repositories/config.repository";
 import { LlmHubRepository } from "./repositories/llm-hub.repository";
+import { LibraryRepository } from "./repositories/library.repository";
+import { MessageReactionRepository } from "./repositories/message-reaction.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -106,6 +108,8 @@ export interface PendiRepositories {
   notifications: NotificationRepository;
   config: ConfigRepository;
   llmHub: LlmHubRepository;
+  library: LibraryRepository;
+  messageReactions: MessageReactionRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -152,5 +156,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     notifications: new NotificationRepository(handle),
     config: new ConfigRepository(handle),
     llmHub: new LlmHubRepository(handle),
+    library: new LibraryRepository(handle),
+    messageReactions: new MessageReactionRepository(handle),
   };
 }
