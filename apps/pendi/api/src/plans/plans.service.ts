@@ -180,9 +180,12 @@ export class PlansService {
       opts.health ??
       (await this.healthSnapshots.get(userId).catch(() => null)) ??
       undefined;
+    // A forced refresh (user pull-to-refresh) refetches live weather too, not
+    // just the AI copy — so a now-clearing sky updates on demand.
     const weather = await this.weather.forLocationOnDate(
       profile.location,
       date,
+      { refresh: opts.refresh },
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.overrides.byDate(userId, date);

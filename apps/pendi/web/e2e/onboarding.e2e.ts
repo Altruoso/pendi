@@ -126,7 +126,7 @@ test.describe('onboarding — validation gates', () => {
 		await ob.clickContinue(page);
 		await ob.expectStep(page, 2);
 
-		await page.getByLabel('Where are you?').fill('Berlin');
+		await ob.pickLocation(page, 'Berlin');
 		await ob.clickContinue(page);
 		await ob.expectStep(page, 3);
 	});

@@ -49,6 +49,8 @@ import {
   MediaRelease,
   MediaSearchResponse,
   OnboardingProfile,
+  PlacesAutocompleteResponse,
+  PlaceDetails,
   PresignedUpload,
   Reminder,
   MyStory,
@@ -248,6 +250,43 @@ export class PendiClient {
   /** Upsert the signed-in user's profile. */
   async saveProfile(profile: OnboardingProfile): Promise<OnboardingProfile> {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
+  }
+
+  // ── Location picker (geocoding) ──────────────────────────────────────────
+
+  /** Type-ahead location suggestions (Google Places when keyed, else Open-Meteo
+   *  geocoding). `session` groups an autocomplete burst with its later
+   *  `placeDetails` call for Google billing. */
+  async placesAutocomplete(
+    query: string,
+    opts: { session?: string; region?: string; language?: string } = {},
+  ): Promise<PlacesAutocompleteResponse> {
+    const params = new URLSearchParams({ q: query });
+    if (opts.session) params.set("session", opts.session);
+    if (opts.region) params.set("region", opts.region);
+    if (opts.language) params.set("lang", opts.language);
+    return PlacesAutocompleteResponse.parse(
+      await this.json(`/places/autocomplete?${params}`),
+    );
+  }
+
+  /** Resolve a picked candidate to coordinates. Only needed for candidates that
+   *  arrive without inline coords (Google); returns null otherwise. */
+  async placeDetails(
+    id: string,
+    opts: { session?: string; language?: string } = {},
+  ): Promise<PlaceDetails | null> {
+    const params = new URLSearchParams({ id });
+    if (opts.session) params.set("session", opts.session);
+    if (opts.language) params.set("lang", opts.language);
+    const res = await this.request(`/places/details?${params}`, {
+      method: "GET",
+    });
+    if (!res.ok) return null;
+    // The server answers an unresolved id with an empty body — tolerate it.
+    const text = await res.text();
+    if (!text) return null;
+    return PlaceDetails.parse(JSON.parse(text));
   }
 
   // ── Profile avatar (private S3; presigned upload + presigned GET) ─────────

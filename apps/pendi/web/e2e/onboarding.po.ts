@@ -43,7 +43,7 @@ export async function aboutYouStep(
 	opts: { name: string; location: string; sex?: string }
 ): Promise<void> {
 	await page.getByLabel('What should we call you?').fill(opts.name);
-	await page.getByLabel('Where are you?').fill(opts.location);
+	await pickLocation(page, opts.location);
 	if (opts.sex) {
 		// shadcn's Select renders the trigger as a button named for its label.
 		await page.getByRole('button', { name: 'Sex' }).click();
@@ -52,6 +52,19 @@ export async function aboutYouStep(
 	}
 	await clickContinue(page);
 	await expectStep(page, 3);
+}
+
+/** "Where are you?" is a combobox, not a plain input: open the picker, type,
+ *  and commit the typed text via the always-present "Use <text>" option. That's
+ *  the deterministic, offline path — no geocoder round-trip — and it stores a
+ *  bare label, exactly what the old plain text input did. */
+export async function pickLocation(page: Page, location: string): Promise<void> {
+	const trigger = page.getByLabel('Where are you?');
+	await trigger.click();
+	await page.getByPlaceholder(/Search for your city/).fill(location);
+	await page.getByRole('option', { name: `Use ${location}` }).click();
+	// Popover closed and the trigger now shows the chosen label.
+	await expect(trigger).toContainText(location);
 }
 
 export function clickContinue(page: Page): Promise<void> {

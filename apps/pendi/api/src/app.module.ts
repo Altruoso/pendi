@@ -11,6 +11,7 @@ import { LlmModule } from './llm/llm.module';
 import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
+import { PlacesModule } from './places/places.module';
 import { ProfileModule } from './profile/profile.module';
 import { PlansModule } from './plans/plans.module';
 import { SuggestModule } from './suggest/suggest.module';
@@ -46,6 +47,7 @@ import { AppConfigModule } from './config/config.module';
     MailModule,
     AuthModule,
     WeatherModule,
+    PlacesModule,
     ProfileModule,
     PlansModule,
     SuggestModule,
