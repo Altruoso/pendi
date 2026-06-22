@@ -34,14 +34,20 @@ export class ClipsService {
     private readonly klipy: KlipyProvider,
     config: ConfigService,
   ) {
-    this.salt = config.get<string>('KLIPY_CUSTOMER_SALT') ?? 'pendi-klipy';
-    if (this.klipy.available && !config.get<string>('KLIPY_CUSTOMER_SALT')) {
+    // `??` only falls back on null/undefined, but the prod compose forwards these
+    // optional vars as `${VAR:-}` — an EMPTY STRING when unset — so trim + `||` so
+    // an empty value still picks up the default. (An empty KLIPY_MEDIA_HOSTS
+    // otherwise emptied the allowlist, so every Klipy attachment url was rejected
+    // on send with a 400 "Unrecognized media url".)
+    const salt = config.get<string>('KLIPY_CUSTOMER_SALT')?.trim();
+    this.salt = salt || 'pendi-klipy';
+    if (this.klipy.available && !salt) {
       this.logger.warn(
         'KLIPY_CUSTOMER_SALT is unset — using a public default salt. Set a random value so the per-user Klipy id/ad-id cannot be precomputed from a userId.',
       );
     }
     this.mediaHosts = (
-      config.get<string>('KLIPY_MEDIA_HOSTS') ?? 'static.klipy.com'
+      config.get<string>('KLIPY_MEDIA_HOSTS')?.trim() || 'static.klipy.com'
     )
       .split(',')
       .map((h) => h.trim().toLowerCase())

@@ -56,14 +56,18 @@ export class ModelHubService implements OnApplicationBootstrap {
     this.providers = { anthropic, sarvam };
 
     // Each provider's model for classification-style calls.
+    // trim + `||` (not `??`): prod forwards these as `${VAR:-}`, i.e. an empty
+    // string when unset, which `??` would NOT replace — leaving an empty model
+    // name / provider that breaks the LLM call.
     this.models = {
       anthropic:
-        config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5',
-      sarvam: config.get<string>('PENDI_SARVAM_MODEL') ?? 'sarvam-30b',
+        config.get<string>('PENDI_SUGGEST_MODEL')?.trim() || 'claude-haiku-4-5',
+      sarvam: config.get<string>('PENDI_SARVAM_MODEL')?.trim() || 'sarvam-30b',
     };
 
     const groupDefault =
-      config.get<string>('PENDI_CLASSIFY_PROVIDER')?.toLowerCase() ?? 'sarvam';
+      config.get<string>('PENDI_CLASSIFY_PROVIDER')?.trim().toLowerCase() ||
+      'sarvam';
 
     const routeFor = (feature: LlmFeature): Route[] => {
       const envKey = `PENDI_LLM_${feature.toUpperCase().replace(/-/g, '_')}_PROVIDER`;

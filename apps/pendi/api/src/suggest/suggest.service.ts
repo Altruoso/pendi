@@ -71,7 +71,7 @@ export class SuggestService {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
     this.model =
-      config.get<string>('PENDI_SUGGEST_MODEL') ?? 'claude-haiku-4-5';
+      config.get<string>('PENDI_SUGGEST_MODEL')?.trim() || 'claude-haiku-4-5';
   }
 
   get aiAvailable(): boolean {
