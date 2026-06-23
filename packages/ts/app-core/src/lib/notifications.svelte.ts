@@ -1,4 +1,5 @@
 import { toast } from 'svelte-sonner';
+import { goto } from '$app/navigation';
 import { api } from './api.js';
 import { runtime } from './runtime.js';
 
@@ -23,6 +24,7 @@ class Notifications {
 	webEnabled = $state(false);
 
 	#foregroundUnsub: (() => void) | null = null;
+	#tapUnsub: (() => void) | null = null;
 	#nativeToken: string | null = null;
 
 	/** Native auto-registration after auth. No-op on web/desktop/on-device. */
@@ -45,6 +47,16 @@ class Notifications {
 					if (n.title || n.body) toast(n.title ?? 'Pendi', { description: n.body });
 				});
 			}
+			if (!this.#tapUnsub) {
+				// Tapping a notification (incl. a cold start) deep-links to the
+				// content it's about — the native counterpart of the web service
+				// worker's notificationclick handler.
+				this.#tapUnsub = await native.onNotificationTapped((n) => {
+					const path = deepLinkForPush(n.data);
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /chat/c|/f route, not in the typed route union
+					if (path) void goto(path);
+				});
+			}
 		} catch {
 			/* best-effort — a denied prompt or transient error just means no push */
 		}
@@ -55,6 +67,10 @@ class Notifications {
 		if (this.#foregroundUnsub) {
 			this.#foregroundUnsub();
 			this.#foregroundUnsub = null;
+		}
+		if (this.#tapUnsub) {
+			this.#tapUnsub();
+			this.#tapUnsub = null;
 		}
 		const token = this.#nativeToken;
 		this.#nativeToken = null;
@@ -181,4 +197,32 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 	const out = new Uint8Array(new ArrayBuffer(raw.length));
 	for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
 	return out;
+}
+
+/**
+ * Map a native push's data bag to an in-app route to open on tap. This is the
+ * native mirror of the web service worker's `deepLinkPath`
+ * (`apps/pendi/web/static/service-worker.js`) — keep the two in sync. Message
+ * pushes open the exact conversation (circle thread or friend DM); requests and
+ * story rings surface on the chat list. Returns null when there's nothing
+ * specific to open (don't yank the user off their current view).
+ */
+function deepLinkForPush(data?: Record<string, string>): string | null {
+	if (!data) return null;
+	if (data.kind === 'message') {
+		if (data.circleId) return `/chat/c/${data.circleId}`;
+		const convo = data.conversationId ?? '';
+		if (convo.startsWith('dm:')) return data.actorId ? `/chat/f/${data.actorId}` : '/chat';
+		if (convo.startsWith('ai:')) return '/chat/pendi';
+		return '/chat';
+	}
+	switch (data.kind) {
+		case 'friendRequest':
+		case 'friendAccepted':
+		case 'circleInvite':
+		case 'story':
+			return '/chat';
+		default:
+			return null;
+	}
 }

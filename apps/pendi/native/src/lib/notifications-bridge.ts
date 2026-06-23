@@ -34,6 +34,15 @@ export async function nativeNotificationsBridge(): Promise<NotificationsBridge |
 				});
 			});
 			return () => listener.unregister();
+		},
+		onNotificationTapped: async (handler) => {
+			// Fires when the user taps a notification (push or local), and replays
+			// a cold-start tap (app launched from a notification) as soon as we
+			// subscribe. `data` carries the server's deep-link fields verbatim.
+			const listener = await n.onNotificationClicked((evt) => {
+				handler({ data: evt.data ?? undefined });
+			});
+			return () => listener.unregister();
 		}
 	};
 }

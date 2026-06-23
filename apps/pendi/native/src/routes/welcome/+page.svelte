@@ -113,11 +113,15 @@
 			if (!f.valid) return;
 			error = '';
 			try {
-				const auth = makeAuthClient(activeApiUrl, await nativeFetch());
-				const { error: err } = await auth.signIn.email(f.data);
+				const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
+				const { error: err } = await authClient.signIn.email(f.data);
 				if (err || !conn.token) throw new Error(err?.message ?? 'login failed');
 				await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 				await reconfigureApi();
+				// Adopt the user into the shared app-core auth store, else the root
+				// layout guard sees auth.isLoggedIn === false and bounces back to
+				// /welcome (the OAuth deep-link path does the same via completeOAuth).
+				await auth.completeOAuth(conn.token);
 				await goto('/');
 			} catch {
 				error = 'That email and password don’t match.';
@@ -127,11 +131,12 @@
 	const { form: formData, enhance, submitting } = form;
 
 	async function onSignup(req: SignupRequest) {
-		const auth = makeAuthClient(activeApiUrl, await nativeFetch());
-		const { error: err } = await auth.signUp.email(req);
+		const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
+		const { error: err } = await authClient.signUp.email(req);
 		if (err || !conn.token) throw new Error(err?.message ?? 'Could not create account');
 		await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 		await reconfigureApi();
+		await auth.completeOAuth(conn.token);
 		await goto('/');
 	}
 </script>
