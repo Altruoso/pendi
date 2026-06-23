@@ -17,6 +17,12 @@ export interface NativeForegroundNotification {
 	data?: Record<string, string>;
 }
 
+export interface NativeNotificationTap {
+	/** The push's data bag (deep-link fields: kind, conversationId, circleId,
+	 *  actorId, …) — the same string map the server attaches to every transport. */
+	data?: Record<string, string>;
+}
+
 export interface NotificationsBridge {
 	/** Ensure notification permission (requesting if needed). */
 	requestPermission(): Promise<boolean>;
@@ -25,4 +31,8 @@ export interface NotificationsBridge {
 	/** Listen for push delivered while the app is foregrounded. Returns an
 	 *  unsubscribe function. */
 	onForeground(handler: (n: NativeForegroundNotification) => void): Promise<() => void>;
+	/** Listen for the user TAPPING a notification — fires for a warm tap and for
+	 *  a cold start (the app launched by the tap). Returns an unsubscribe
+	 *  function. Use the data bag to deep-link to the relevant content. */
+	onNotificationTapped(handler: (n: NativeNotificationTap) => void): Promise<() => void>;
 }
