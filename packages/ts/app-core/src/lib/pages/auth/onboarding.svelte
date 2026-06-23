@@ -6,7 +6,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { cn } from '@pendi/ui';
-	import * as Form from '@pendi/ui/form';
+	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Label } from '@pendi/ui/label';
@@ -164,6 +164,18 @@
 	function back() {
 		step = Math.max(step - 1, minStep);
 	}
+
+	// Finishing setup is the one irreversible-feeling moment — Pendi builds the
+	// first plan off this — so confirm before submitting. The dialog's confirm
+	// fires the real (enhanced) submit via the form ref; "Back"/escape just closes.
+	let confirmingFinish = $state(false);
+	let formEl = $state<HTMLFormElement>();
+	function confirmFinish() {
+		confirmingFinish = false;
+		// requestSubmit (not submit) so use:enhance intercepts and the SPA
+		// onUpdate save runs — a native submit() would bypass both.
+		formEl?.requestSubmit();
+	}
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
@@ -215,7 +227,7 @@
 				>
 			</p>
 		{:else}
-			<form method="POST" use:enhance class="space-y-8">
+			<form method="POST" use:enhance bind:this={formEl} class="space-y-8">
 				{#if step === 2}
 					<PersonalFields {form} />
 					{#if needsInlineConsent}
@@ -264,12 +276,32 @@
 							Continue <ChevronRight class="ml-1 size-4" />
 						</Button>
 					{:else}
-						<Form.Button disabled={$submitting}>
+						<Button type="button" onclick={() => (confirmingFinish = true)} disabled={$submitting}>
 							{$submitting ? 'Saving…' : 'Finish setup'}
-						</Form.Button>
+						</Button>
 					{/if}
 				</div>
 			</form>
+
+			<Dialog.Root bind:open={confirmingFinish}>
+				<Dialog.Content class="sm:max-w-md">
+					<Dialog.Header>
+						<Dialog.Title>Ready to start your days with Pendi?</Dialog.Title>
+						<Dialog.Description>
+							Pendi will build your first plan from everything you've set up. You can change any of
+							it later from settings.
+						</Dialog.Description>
+					</Dialog.Header>
+					<div class="flex justify-end gap-2">
+						<Button type="button" variant="ghost" onclick={() => (confirmingFinish = false)}>
+							Back
+						</Button>
+						<Button type="button" onclick={confirmFinish} disabled={$submitting}>
+							{$submitting ? 'Saving…' : 'Finish setup'}
+						</Button>
+					</div>
+				</Dialog.Content>
+			</Dialog.Root>
 		{/if}
 	{/if}
 </main>
