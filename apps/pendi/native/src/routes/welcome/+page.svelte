@@ -11,6 +11,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
+	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Server, Check, X } from '@lucide/svelte';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -208,6 +209,17 @@
 								{/snippet}
 							</Form.Control>
 							<Form.FieldErrors />
+						</Form.Field>
+
+						<Form.Field {form} name="rememberMe">
+							<Form.Control>
+								{#snippet children({ props })}
+									<div class="flex items-center gap-2.5">
+										<Checkbox {...props} bind:checked={$formData.rememberMe} />
+										<Form.Label class="font-normal">Keep me signed in</Form.Label>
+									</div>
+								{/snippet}
+							</Form.Control>
 						</Form.Field>
 
 						{#if error}

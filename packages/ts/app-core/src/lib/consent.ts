@@ -26,6 +26,18 @@ export function setPendingConsent(consent: Consent): void {
 	}
 }
 
+/** Whether a valid pending consent is stashed — checked without consuming it, so
+ *  onboarding knows whether it still needs to ask (a social login from the login
+ *  page, or a resumed/abandoned signup, never set one). */
+export function hasPendingConsent(): boolean {
+	try {
+		const raw = localStorage.getItem(KEY);
+		return !!raw && Consent.safeParse(JSON.parse(raw)).success;
+	} catch {
+		return false;
+	}
+}
+
 /** Read and clear the pending consent, if any and still valid. */
 export function takePendingConsent(): Consent | undefined {
 	try {

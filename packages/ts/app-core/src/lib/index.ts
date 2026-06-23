@@ -23,7 +23,15 @@ export { getToken, setToken, clearToken } from './token.js';
 // session (not just the chat list) so live updates reach every page.
 export { connectLive, disconnectLive } from './live.js';
 export * from './prefs.svelte';
-export { loadProfile, saveProfile, syncProfileFromProvider } from './profile.js';
+export {
+	loadProfile,
+	saveProfile,
+	syncProfileFromProvider,
+	ensureOnboarded,
+	markOnboarded,
+	resetOnboardingStatus
+} from './profile.js';
+export { consentNow, hasPendingConsent, setPendingConsent, takePendingConsent } from './consent.js';
 export * from './events.js';
 export { uploadAvatar, fetchAvatarUrl, fetchAvatarDataUrl, deleteAvatar } from './avatar.js';
 export { bionicText, applyBionic } from './bionic.js';

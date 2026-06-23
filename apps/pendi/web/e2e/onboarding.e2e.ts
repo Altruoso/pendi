@@ -119,8 +119,10 @@ test.describe('onboarding — validation gates', () => {
 			password: MOCK_PASSWORD
 		});
 
-		// Name is required too — fill it so location is the only thing missing.
+		// Name + date of birth are required too — fill them so location is the only
+		// thing missing.
 		await page.getByLabel('What should we call you?').fill('Edith Clarke');
+		await page.getByLabel('Date of birth').fill('1990-01-15');
 
 		// Location starts empty; Continue should not advance.
 		await ob.clickContinue(page);

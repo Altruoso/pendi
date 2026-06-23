@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Checkbox } from '@pendi/ui/checkbox';
 	import { auth } from '$lib/auth.svelte.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
@@ -112,6 +113,17 @@
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="rememberMe">
+			<Form.Control>
+				{#snippet children({ props })}
+					<div class="flex items-center gap-2.5">
+						<Checkbox {...props} bind:checked={$formData.rememberMe} />
+						<Form.Label class="font-normal">Keep me signed in</Form.Label>
+					</div>
+				{/snippet}
+			</Form.Control>
 		</Form.Field>
 
 		{#if error}

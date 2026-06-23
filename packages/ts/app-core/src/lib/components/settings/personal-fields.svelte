@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile, Sex } from '@pendi/types';
+	import { computeAge, MAX_AGE, MIN_AGE, type OnboardingProfile, type Sex } from '@pendi/types';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
@@ -11,6 +12,23 @@
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
+
+	// Date of birth is the source of truth; bound the picker to plausible ages.
+	const todayDate = today(getLocalTimeZone());
+	const maxDob = todayDate.subtract({ years: MIN_AGE }).toString(); // youngest allowed
+	const minDob = todayDate.subtract({ years: MAX_AGE }).toString(); // oldest allowed
+	const derivedAge = $derived($formData.dob ? computeAge($formData.dob) : null);
+
+	// Keep the (schema-required, engine-read) `age` a fresh mirror of `dob`, and
+	// never let an empty date input persist as "" (which would fail the date type).
+	$effect(() => {
+		if ($formData.dob === '') {
+			$formData.dob = undefined;
+		} else if ($formData.dob) {
+			const a = computeAge($formData.dob);
+			if (a >= MIN_AGE && a <= MAX_AGE && $formData.age !== a) $formData.age = a;
+		}
+	});
 
 	const SEX_LABEL: Record<Sex, string> = {
 		female: 'Female',
@@ -44,13 +62,20 @@
 		<Form.FieldErrors />
 	</Form.Field>
 
-	<Form.Field {form} name="age">
+	<Form.Field {form} name="dob">
 		<Form.Control>
 			{#snippet children({ props })}
-				<Form.Label>Age</Form.Label>
-				<Input {...props} type="number" min="13" max="120" bind:value={$formData.age} />
+				<Form.Label>Date of birth</Form.Label>
+				<Input {...props} type="date" min={minDob} max={maxDob} bind:value={$formData.dob} />
 			{/snippet}
 		</Form.Control>
+		<Form.Description>
+			{#if derivedAge !== null}
+				You're {derivedAge}. Pendi keeps this current as you grow older.
+			{:else}
+				Set your date of birth so Pendi keeps your age current.
+			{/if}
+		</Form.Description>
 		<Form.FieldErrors />
 	</Form.Field>
 

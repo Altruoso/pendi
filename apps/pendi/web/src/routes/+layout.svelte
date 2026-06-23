@@ -6,9 +6,20 @@
 	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
-	import { initRuntime, auth, health, prefs, connectLive, disconnectLive } from '@pendi/app-core';
+	import {
+		initRuntime,
+		auth,
+		health,
+		prefs,
+		connectLive,
+		disconnectLive,
+		ensureOnboarded,
+		resetOnboardingStatus
+	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 
 	// Module scope: configured before any page mounts. The web shell is the
@@ -30,12 +41,39 @@
 	// closes on logout; connectLive is idempotent + a no-op on standalone modes.
 	$effect(() => {
 		if (auth.isLoggedIn) connectLive();
-		else disconnectLive();
+		else {
+			disconnectLive();
+			resetOnboardingStatus();
+		}
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
 	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset', '/auth/callback'];
 	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname));
+
+	// Routes a signed-in-but-not-onboarded account may still see: the auth screens
+	// (avoid a redirect loop) and the legal docs (opened during the consent step).
+	const gateExempt = [...authRoutes, '/privacy', '/terms'];
+
+	// Send a signed-in account with no saved profile (hasn't finished onboarding,
+	// so never accepted Privacy/Terms) to /onboarding before it can reach the app
+	// — closes the social-login-from-login path that skips consent. Fail open on a
+	// fetch error so a network blip never traps the user.
+	$effect(() => {
+		const path = page.url.pathname;
+		if (!auth.loaded || !auth.isLoggedIn || gateExempt.includes(path)) return;
+		let cancelled = false;
+		void ensureOnboarded()
+			.then((complete) => {
+				if (!cancelled && !complete) goto(resolve('/onboarding'));
+			})
+			.catch(() => {
+				/* fail open — don't redirect on a failed profile fetch */
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
 
 	// Toasts at the bottom collide with the floating nav pill on phones —
 	// surface them from the top there, keep bottom-right on wide screens.

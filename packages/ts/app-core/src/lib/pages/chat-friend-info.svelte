@@ -23,6 +23,7 @@
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { localDateStr } from '$lib/local-date.js';
+	import { formatClock } from '$lib/time-format.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
 
@@ -265,7 +266,7 @@
 						{#each windows.slice(0, 8) as w (w.date + w.start)}
 							<div class="flex items-center gap-2 text-sm">
 								<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
-								<span class="flex-1 tabular-nums">{w.start}–{w.end}</span>
+								<span class="flex-1 tabular-nums">{formatClock(w.start)}–{formatClock(w.end)}</span>
 								<Button
 									size="sm"
 									variant="ghost"

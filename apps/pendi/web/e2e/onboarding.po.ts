@@ -40,9 +40,11 @@ export async function accountStep(page: Page, acc: Account): Promise<void> {
  *  OAuth), so it starts empty here and must be filled. */
 export async function aboutYouStep(
 	page: Page,
-	opts: { name: string; location: string; sex?: string }
+	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
 	await page.getByLabel('What should we call you?').fill(opts.name);
+	// Date of birth drives the (derived) age — required for new signups.
+	await page.getByLabel('Date of birth').fill(opts.dob ?? '2000-01-15');
 	await pickLocation(page, opts.location);
 	if (opts.sex) {
 		// shadcn's Select renders the trigger as a button named for its label.
