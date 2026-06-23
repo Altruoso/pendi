@@ -10,7 +10,11 @@ import { conn } from './conn.svelte';
  */
 export function makeAuthClient(apiUrl: string, fetchImpl: typeof fetch) {
 	return createAuthClient({
-		baseURL: `${apiUrl.replace(/\/+$/, '')}/api/auth`,
+		// `apiUrl` already includes the `/api` prefix (PUBLIC_API_URL is baked as
+		// `<origin>/api`, and tauri.sh appends `/api` to the dev tunnel), so Better
+		// Auth lives at `${apiUrl}/auth` — NOT `${apiUrl}/api/auth` (that double-
+		// prefixes to `/api/api/auth` and 404s). Matches @pendi/app-core's client.
+		baseURL: `${apiUrl.replace(/\/+$/, '')}/auth`,
 		plugins: [deviceAuthorizationClient()],
 		fetchOptions: {
 			customFetchImpl: fetchImpl,
