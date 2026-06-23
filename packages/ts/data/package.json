@@ -22,8 +22,8 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
     "check": "tsc --noEmit",
     "format": "biome format --write .",
     "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
@@ -39,7 +39,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.5.0",
     "surrealdb": "^2.0.3",
-    "tsup": "^8.5.1",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "tsdown": "^0.22.3"
   }
 }
