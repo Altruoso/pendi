@@ -303,6 +303,9 @@
 		background-color: var(--background);
 		color: var(--foreground);
 		font-family: var(--font-sans);
+		/* Safety net: a stray wide element must never make the whole page scroll
+		   sideways on mobile. App scroll regions manage their own overflow. */
+		overflow-x: hidden;
 	}
 }
 
@@ -337,6 +340,11 @@ b.bionic {
 
 /* ── Chat message prose (inline Markdown rendered via {@html}) ──────────────
    Svelte's scoped styles don't reach {@html} output, so these are global. */
+/* Long unbroken tokens (URLs, hashes) must wrap rather than widen the bubble and
+   push the layout past the viewport. overflow-wrap inherits, so links break too. */
+.message-prose {
+	overflow-wrap: anywhere;
+}
 .message-prose a {
 	color: var(--primary);
 	text-decoration: underline;
@@ -369,12 +377,19 @@ b.bionic {
 /* ── TipTap chat composer (ProseMirror content is outside Svelte scoping) ──── */
 .tiptap-input {
 	outline: none;
-	font-size: 0.875rem;
+	/* >=16px so focusing the composer never triggers mobile (Android/iOS) zoom;
+	   compacted back to 14px from `md` up, where focus-zoom isn't a concern. */
+	font-size: 1rem;
 	line-height: 1.4;
 	max-height: 8rem;
 	overflow-y: auto;
 	white-space: pre-wrap;
 	word-break: break-word;
+}
+@media (min-width: 768px) {
+	.tiptap-input {
+		font-size: 0.875rem;
+	}
 }
 .tiptap-input :where(p) {
 	margin: 0;

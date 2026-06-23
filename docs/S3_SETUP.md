@@ -1,7 +1,8 @@
 # S3 / Object Storage Setup
 
-Pendi stores **all user-uploaded media** — profile avatars and story photos/videos —
-in S3-compatible object storage. Two rules shape the whole design:
+Pendi stores **all user-uploaded media** — profile avatars, story photos/videos, chat
+attachments, and library items (custom emoji/stickers) — in S3-compatible object
+storage. Two rules shape the whole design:
 
 1. **Everything is private.** There is no public bucket and no public-read policy.
    Clients upload **directly to S3** with a short-lived presigned `PUT` URL, and
@@ -13,8 +14,10 @@ in S3-compatible object storage. Two rules shape the whole design:
    - `seaweedfs` — a self-hosted S3-compatible alternative.
 
 The implementation lives in `apps/pendi/api/src/storage/` (`StorageService` +
-`object-store.ts` adapters). Keys are namespaced by user:
-`avatars/{userId}/{id}` and `stories/{userId}/{id}`.
+`object-store.ts` adapters). Keys are namespaced by user, one prefix per media type:
+`avatars/{userId}/…`, `stories/{userId}/…`, `messages/{userId}/…` (chat attachments),
+and `library/{userId}/…` (custom emoji/stickers). **Any new media type adds a new
+prefix — the prod IAM policy below must cover it, or its uploads 403** (see step 3).
 
 ---
 
@@ -56,7 +59,11 @@ docker compose up
    `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. **Leave `S3_ENDPOINT` and `S3_PUBLIC_URL`
    empty** — the client uses the regional AWS endpoint and virtual-hosted-style URLs.
 
-3. **IAM policy** for the API's access key — least privilege, scoped to the media prefixes:
+3. **IAM policy** for the API's access key. Object actions are granted on the **whole
+   bucket** (`/*`) so every media prefix — `avatars/`, `stories/`, `messages/`,
+   `library/`, and any added later — works without revisiting this policy. The bucket
+   is fully private (Block Public Access ON, step 1) and the API is the only writer, so
+   a bucket-wide object grant is still least-privilege at the account level:
 
    ```json
    {
@@ -66,10 +73,7 @@ docker compose up
          "Sid": "PendiMediaObjects",
          "Effect": "Allow",
          "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
-         "Resource": [
-           "arn:aws:s3:::pendi-media/avatars/*",
-           "arn:aws:s3:::pendi-media/stories/*"
-         ]
+         "Resource": "arn:aws:s3:::pendi-media/*"
        },
        {
          "Sid": "PendiMediaList",
@@ -77,12 +81,21 @@ docker compose up
          "Action": ["s3:ListBucket"],
          "Resource": "arn:aws:s3:::pendi-media",
          "Condition": {
-           "StringLike": { "s3:prefix": ["avatars/*", "stories/*"] }
+           "StringLike": {
+             "s3:prefix": ["avatars/*", "stories/*", "messages/*", "library/*"]
+           }
          }
        }
      ]
    }
    ```
+
+   > **Why bucket-wide.** A presigned PUT is authorized by _this_ access key, so any
+   > prefix the policy omits returns **403 AccessDenied** on upload — not a 4xx from the
+   > API. The earlier per-prefix form (`avatars/*` + `stories/*` only) silently broke
+   > chat-attachment and sticker uploads once those prefixes were added. If you must
+   > pin per-prefix instead, list all four object prefixes above. Dev MinIO uses the
+   > root user (full access), so this class of gap only shows on real AWS.
 
    `ListBucket` is only needed for prefix cleanup on account deletion. The API never
    creates the bucket or sets CORS in `aws` mode (so it needs no `CreateBucket`/

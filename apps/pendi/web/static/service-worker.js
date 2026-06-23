@@ -76,11 +76,23 @@ self.addEventListener('pushsubscriptionchange', (event) => {
 	);
 });
 
-/** Map a push payload to an in-app route. All social surfaces live on /chat
- *  (conversations, requests, and story rings), so route there. */
+/** Map a push payload to an in-app route. Message pushes deep-link to the exact
+ *  conversation: a circle thread (`/chat/c/<circleId>`) or a friend DM
+ *  (`/chat/f/<actorId>` — in a DM the other party is the push actor). The
+ *  conversationId is the API's derived id (`circle:<id>` / `dm:<lo>:<hi>` /
+ *  `ai:pendi`); `circleId`/`actorId` match the ids the app uses in those routes.
+ *  Friend requests/accepts, circle invites, and story rings surface on the chat
+ *  list. */
 function deepLinkPath(data) {
-	switch (data && data.kind) {
-		case 'message':
+	if (!data) return '/';
+	if (data.kind === 'message') {
+		if (data.circleId) return '/chat/c/' + data.circleId;
+		const convo = data.conversationId || '';
+		if (convo.startsWith('dm:')) return data.actorId ? '/chat/f/' + data.actorId : '/chat';
+		if (convo.startsWith('ai:')) return '/chat/pendi';
+		return '/chat';
+	}
+	switch (data.kind) {
 		case 'friendRequest':
 		case 'friendAccepted':
 		case 'circleInvite':
