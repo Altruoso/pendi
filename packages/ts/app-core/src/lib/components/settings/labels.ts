@@ -31,7 +31,7 @@ export const GOAL_CATEGORIES: { v: GoalCategory; l: string; icon: typeof LucideI
 	{ v: 'exercise', l: 'Exercise', icon: Dumbbell },
 	{ v: 'practice', l: 'Practice', icon: GraduationCap },
 	{ v: 'create', l: 'Create', icon: Palette },
-	{ v: 'play', l: 'Play', icon: Gamepad2 },
+	{ v: 'play', l: 'Video games', icon: Gamepad2 },
 	{ v: 'read', l: 'Read', icon: BookOpen },
 	{ v: 'social', l: 'Social', icon: Users },
 	{ v: 'relax', l: 'Relax', icon: Coffee },
