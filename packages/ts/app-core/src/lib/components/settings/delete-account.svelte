@@ -2,7 +2,6 @@
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -15,23 +14,14 @@
 	import { auth } from '$lib/auth.svelte.js';
 
 	let open = $state(false);
-	let loading = $state(true);
-	// Assume the account has a password until we've checked, so the typed-phrase
-	// path never flashes for a password user (mirrors set-password.svelte).
-	let hasPassword = $state(true);
 
-	onMount(async () => {
-		try {
-			const accounts = await auth.listLinkedAccounts();
-			hasPassword = accounts.some((a) => a.providerId === 'credential');
-		} catch {
-			// On error, keep the safe default (password path) rather than offering
-			// the weaker typed-phrase path to someone who actually has a password.
-			hasPassword = true;
-		} finally {
-			loading = false;
-		}
-	});
+	// Whether the account has a password (a `credential` provider) decides which
+	// confirmation the dialog asks for. On any error, assume it does — so the
+	// weaker typed-phrase path is never offered to someone who has a password.
+	const passwordCheck = auth
+		.listLinkedAccounts()
+		.then((accounts) => accounts.some((a) => a.providerId === 'credential'))
+		.catch(() => true);
 
 	async function finishDeleted() {
 		open = false;
@@ -105,65 +95,69 @@
 			<Dialog.Title>Delete your account?</Dialog.Title>
 			<Dialog.Description>
 				This permanently erases your profile, schedule, day adjustments and photo. There's no undo.
-				{#if !loading && !hasPassword}
-					Type <span class="font-medium text-foreground">{DELETE_ACCOUNT_PHRASE}</span> to confirm.
-				{:else}
-					Enter your password to confirm.
-				{/if}
+				{#await passwordCheck then hasPassword}
+					{#if hasPassword}
+						Enter your password to confirm.
+					{:else}
+						Type <span class="font-medium text-foreground">{DELETE_ACCOUNT_PHRASE}</span> to confirm.
+					{/if}
+				{/await}
 			</Dialog.Description>
 		</Dialog.Header>
 
-		{#if loading}
+		{#await passwordCheck}
 			<p class="text-sm text-muted-foreground">One moment…</p>
-		{:else if hasPassword}
-			<form method="POST" use:pwEnhance class="space-y-4">
-				<Form.Field form={pwForm} name="password">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Password</Form.Label>
-							<Input
-								{...props}
-								type="password"
-								autocomplete="current-password"
-								bind:value={$pwData.password}
-								placeholder="Your password"
-							/>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
+		{:then hasPassword}
+			{#if hasPassword}
+				<form method="POST" use:pwEnhance class="space-y-4">
+					<Form.Field form={pwForm} name="password">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>Password</Form.Label>
+								<Input
+									{...props}
+									type="password"
+									autocomplete="current-password"
+									bind:value={$pwData.password}
+									placeholder="Your password"
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
 
-				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-					<Form.Button variant="destructive" disabled={$pwSubmitting}>
-						{$pwSubmitting ? 'Deleting…' : 'Delete my account'}
-					</Form.Button>
-				</div>
-			</form>
-		{:else}
-			<form method="POST" use:confirmEnhance class="space-y-4">
-				<Form.Field form={confirmForm} name="confirmation">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Type <span class="font-mono">{DELETE_ACCOUNT_PHRASE}</span></Form.Label>
-							<Input
-								{...props}
-								autocomplete="off"
-								bind:value={$confirmData.confirmation}
-								placeholder={DELETE_ACCOUNT_PHRASE}
-							/>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
+					<div class="flex justify-end gap-2">
+						<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+						<Form.Button variant="destructive" disabled={$pwSubmitting}>
+							{$pwSubmitting ? 'Deleting…' : 'Delete my account'}
+						</Form.Button>
+					</div>
+				</form>
+			{:else}
+				<form method="POST" use:confirmEnhance class="space-y-4">
+					<Form.Field form={confirmForm} name="confirmation">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>Type <span class="font-mono">{DELETE_ACCOUNT_PHRASE}</span></Form.Label>
+								<Input
+									{...props}
+									autocomplete="off"
+									bind:value={$confirmData.confirmation}
+									placeholder={DELETE_ACCOUNT_PHRASE}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
 
-				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-					<Form.Button variant="destructive" disabled={$confirmSubmitting}>
-						{$confirmSubmitting ? 'Deleting…' : 'Delete my account'}
-					</Form.Button>
-				</div>
-			</form>
-		{/if}
+					<div class="flex justify-end gap-2">
+						<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+						<Form.Button variant="destructive" disabled={$confirmSubmitting}>
+							{$confirmSubmitting ? 'Deleting…' : 'Delete my account'}
+						</Form.Button>
+					</div>
+				</form>
+			{/if}
+		{/await}
 	</Dialog.Content>
 </Dialog.Root>
