@@ -1,16 +1,15 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { Amenity, OnboardingProfile, MediaSearchResult } from '@pendi/types';
+	import type { Amenity, OnboardingProfile } from '@pendi/types';
 	import { filterAmenityPresets, type AmenityPreset } from '@pendi/presets';
 	import * as Form from '@pendi/ui/form';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { X, Plus, Search, Sparkles, Clock } from '@lucide/svelte';
+	import { X, Plus, Sparkles, Clock } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
-	import { media } from '$lib/media-store.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 
 	// Distinct URL param so this nested tab never collides with an outer
