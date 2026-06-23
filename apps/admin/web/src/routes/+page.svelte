@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { adminApi } from '$lib/admin-client';
 	import { fmtDate } from '$lib/format';
 	import type { Overview } from '$lib/types';
@@ -10,75 +9,60 @@
 	import Funnel from '$lib/components/charts/funnel.svelte';
 	import BarChart from '$lib/components/charts/bar-chart.svelte';
 
-	let data = $state<Overview | null>(null);
-	let error = $state<string | null>(null);
-	let loading = $state(true);
+	const overview = adminApi.overview();
 
-	onMount(async () => {
-		try {
-			data = await adminApi.overview();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			loading = false;
-		}
-	});
-
-	const signalItems = $derived(
-		data
-			? [
-					{
-						label: 'Unverified emails',
-						count: data.signals.unverifiedUsers,
-						href: '/users',
-						severity: 'warning' as const
-					},
-					{
-						label: 'Onboarding incomplete',
-						count: data.signals.noProfileUsers,
-						href: '/users',
-						severity: 'warning' as const
-					},
-					{
-						label: 'Inactive (30d+)',
-						count: data.signals.inactiveUsers,
-						href: '/users',
-						severity: 'info' as const
-					},
-					{
-						label: 'Feeds erroring',
-						count: data.signals.feedsErroring,
-						href: '/feeds',
-						severity: 'warning' as const
-					},
-					{
-						label: 'Invites stuck (14d+)',
-						count: data.signals.stuckInvites,
-						href: '/data/invite',
-						severity: 'info' as const
-					},
-					{
-						label: 'Reminders overdue',
-						count: data.signals.remindersOverdue,
-						href: '/data/reminder',
-						severity: 'warning' as const
-					}
-				]
-			: []
-	);
+	/** The "needs attention" signal rows, derived from the loaded overview. */
+	function signalsOf(data: Overview) {
+		return [
+			{
+				label: 'Unverified emails',
+				count: data.signals.unverifiedUsers,
+				href: '/users',
+				severity: 'warning' as const
+			},
+			{
+				label: 'Onboarding incomplete',
+				count: data.signals.noProfileUsers,
+				href: '/users',
+				severity: 'warning' as const
+			},
+			{
+				label: 'Inactive (30d+)',
+				count: data.signals.inactiveUsers,
+				href: '/users',
+				severity: 'info' as const
+			},
+			{
+				label: 'Feeds erroring',
+				count: data.signals.feedsErroring,
+				href: '/feeds',
+				severity: 'warning' as const
+			},
+			{
+				label: 'Invites stuck (14d+)',
+				count: data.signals.stuckInvites,
+				href: '/data/invite',
+				severity: 'info' as const
+			},
+			{
+				label: 'Reminders overdue',
+				count: data.signals.remindersOverdue,
+				href: '/data/reminder',
+				severity: 'warning' as const
+			}
+		];
+	}
 </script>
 
 <div class="space-y-6">
-	<div class="flex items-baseline justify-between">
-		<h1 class="text-xl font-semibold">Overview</h1>
-		{#if data}<p class="text-xs text-muted-foreground">Updated {fmtDate(data.generatedAt)}</p>{/if}
-	</div>
+	<h1 class="text-xl font-semibold">Overview</h1>
 
-	{#if loading}
+	{#await overview}
 		<p class="text-sm text-muted-foreground">Loading metrics…</p>
-	{:else if error}
-		<p class="text-sm text-destructive">{error}</p>
-	{:else if data}
+	{:then data}
+		{@const signalItems = signalsOf(data)}
+		<p class="text-xs text-muted-foreground">Updated {fmtDate(data.generatedAt)}</p>
+
 		<!-- KPIs -->
 		<div class="grid grid-cols-2 gap-3 md:grid-cols-4">
 			<KpiCard
@@ -132,5 +116,9 @@
 				</div>
 			</div>
 		</section>
-	{/if}
+	{:catch e}
+		<p class="text-sm text-destructive">
+			{e instanceof Error ? e.message : 'Failed to load metrics.'}
+		</p>
+	{/await}
 </div>

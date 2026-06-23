@@ -1,28 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { ArrowLeft } from '@lucide/svelte';
 	import { adminApi } from '$lib/admin-client';
-	import type { ResourceMeta } from '$lib/types';
 	import ResourceExplorer from '$lib/components/resource-explorer.svelte';
 
 	const table = $derived(page.params.table);
-
-	let meta = $state<ResourceMeta[]>([]);
-	let error = $state<string | null>(null);
-	let loading = $state(true);
-
-	onMount(async () => {
-		try {
-			meta = await adminApi.meta();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			loading = false;
-		}
-	});
-
-	const m = $derived(meta.find((x) => x.table === table));
+	// Fetched once; the resolved list is re-searched per `table` below (the route
+	// param can change without remounting this page).
+	const metaPromise = adminApi.meta();
 </script>
 
 <div class="space-y-4">
@@ -33,26 +18,29 @@
 		<ArrowLeft class="size-4" /> Data
 	</a>
 
-	{#if loading}
+	{#await metaPromise}
 		<p class="text-sm text-muted-foreground">Loading…</p>
-	{:else if error}
-		<p class="text-sm text-destructive">{error}</p>
-	{:else if !m}
-		<p class="text-sm text-muted-foreground">Unknown resource “{table}”.</p>
-	{:else}
-		<div>
-			<h1 class="text-xl font-semibold">{m.label}</h1>
-			<p class="font-mono text-xs text-muted-foreground">{m.table}</p>
-		</div>
-		{#key m.table}
-			<ResourceExplorer
-				table={m.table}
-				columns={m.columns}
-				caps={m.caps}
-				searchable={m.searchable}
-				searchPlaceholder="Search {m.label.toLowerCase()}…"
-				defaultSort={m.defaultSort}
-			/>
-		{/key}
-	{/if}
+	{:then meta}
+		{@const m = meta.find((x) => x.table === table)}
+		{#if !m}
+			<p class="text-sm text-muted-foreground">Unknown resource “{table}”.</p>
+		{:else}
+			<div>
+				<h1 class="text-xl font-semibold">{m.label}</h1>
+				<p class="font-mono text-xs text-muted-foreground">{m.table}</p>
+			</div>
+			{#key m.table}
+				<ResourceExplorer
+					table={m.table}
+					columns={m.columns}
+					caps={m.caps}
+					searchable={m.searchable}
+					searchPlaceholder="Search {m.label.toLowerCase()}…"
+					defaultSort={m.defaultSort}
+				/>
+			{/key}
+		{/if}
+	{:catch e}
+		<p class="text-sm text-destructive">{e instanceof Error ? e.message : 'Failed to load.'}</p>
+	{/await}
 </div>
