@@ -10,7 +10,16 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
-	import { appLock, auth, health, prefs, connectLive, disconnectLive } from '@pendi/app-core';
+	import {
+		appLock,
+		auth,
+		health,
+		prefs,
+		connectLive,
+		disconnectLive,
+		ensureOnboarded,
+		resetOnboardingStatus
+	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -50,10 +59,32 @@
 	// shared NavPill → token.clear → conn.reset) lands on /welcome.
 	const onWelcome = $derived(page.url.pathname.startsWith('/welcome'));
 	const onLink = $derived(page.url.pathname.startsWith('/link'));
+	// Legal docs are reachable during the consent step — never gate them.
+	const onLegal = $derived(page.url.pathname === '/privacy' || page.url.pathname === '/terms');
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
 		}
+	});
+
+	// Gate a signed-in REMOTE account that hasn't finished onboarding (no saved
+	// profile → never accepted Privacy/Terms) into the profile wizard. Local/BYOK
+	// have no account (auth.isLoggedIn is false) so they're never gated; /welcome*
+	// is already exempt, so the wizard target doesn't loop. Fail open on error.
+	$effect(() => {
+		if (!ready || !conn.configured || conn.mode === 'local' || !auth.isLoggedIn) return;
+		if (onWelcome || onLink || onLegal) return;
+		let cancelled = false;
+		void ensureOnboarded()
+			.then((complete) => {
+				if (!cancelled && !complete) void goto('/welcome/profile', { replaceState: true });
+			})
+			.catch(() => {
+				/* fail open */
+			});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	// One app-wide SSE stream for the signed-in session (not just the chat list)
@@ -61,7 +92,10 @@
 	// the server-backed modes (local/byok have no stream).
 	$effect(() => {
 		if (auth.isLoggedIn) connectLive();
-		else disconnectLive();
+		else {
+			disconnectLive();
+			resetOnboardingStatus();
+		}
 	});
 
 	// The shared nav, once there's something to navigate: a signed-in remote

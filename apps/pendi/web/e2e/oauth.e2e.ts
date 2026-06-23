@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectDayView, getProviders, mintSession } from './helpers';
+import { expectDayView, getProviders, mintSession, seedProfile } from './helpers';
 import * as ob from './onboarding.po';
 
 // Real Google/Discord login can't be driven in CI, so we cover the two parts
@@ -89,6 +89,9 @@ test.describe('social sign-in — callback bridge', () => {
 
 	test('a returning social user lands on the day view', async ({ page, request }) => {
 		const { token } = await mintSession(request);
+		// A returning user has already onboarded — seed a profile so the gate lets
+		// them into the app rather than routing them (profile-less) to onboarding.
+		await seedProfile(request, token);
 
 		await page.goto(`/auth/callback#token=${encodeURIComponent(token)}`);
 

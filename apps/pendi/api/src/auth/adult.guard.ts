@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import { ADULT_AGE } from '@pendi/types';
+import { ADULT_AGE, profileAge } from '@pendi/types';
 import { ProfileRepository } from '../profile/profile.repository';
 
 interface AuthedRequest {
@@ -25,7 +25,9 @@ export class AdultGuard implements CanActivate {
     const userId = req.userId;
     if (!userId) throw new ForbiddenException();
     const profile = await this.profiles.get(userId);
-    if (!profile || profile.age < ADULT_AGE) {
+    // Compute from dob so the gate is birthday-accurate (the repo already derives
+    // age, but read it through profileAge to stay correct if that ever changes).
+    if (!profile || profileAge(profile) < ADULT_AGE) {
       throw new ForbiddenException(
         'This feature is available to users 18 and over.',
       );

@@ -1,3 +1,9 @@
+import {
+  type CalendarDate,
+  getLocalTimeZone,
+  parseDate,
+  today,
+} from "@internationalized/date";
 import { z } from "zod";
 
 /**
@@ -99,6 +105,9 @@ export type User = z.infer<typeof User>;
 export const Credentials = z.object({
   email: z.email(),
   password: z.string().min(8, "At least 8 characters"),
+  /** "Keep me signed in": true → a long (30-day) session, false → a short
+   *  (7-day) one. Defaults on — gentler for a daily-use companion. */
+  rememberMe: z.boolean().default(true),
 });
 export type Credentials = z.infer<typeof Credentials>;
 
@@ -382,6 +391,36 @@ export const MIN_AGE = 13;
 /** Age at which adult-only features (e.g. the RSS reader's external content)
  *  unlock. Used to keep unfiltered external content away from minors. */
 export const ADULT_AGE = 18;
+/** Upper sanity bound for a stated age / derived age from a date of birth. */
+export const MAX_AGE = 120;
+
+/**
+ * Whole-years age from an ISO `YYYY-MM-DD` date of birth, computed against the
+ * current local date. Uses @internationalized/date — never raw `Date` math, per
+ * DESIGN.md — so it stays correct across DST/timezones and at the birthday edge.
+ */
+export function computeAge(dob: string, on?: CalendarDate): number {
+  const t = on ?? today(getLocalTimeZone());
+  const b = parseDate(dob);
+  let age = t.year - b.year;
+  if (t.month < b.month || (t.month === b.month && t.day < b.day)) age -= 1;
+  return age;
+}
+
+/**
+ * The profile's age. Derived from `dob` when present (so it's always current —
+ * a user who crosses 18 passes the adult gate on their actual birthday), else
+ * the legacy stored `age` (back-compat for profiles created before DOB).
+ */
+export function profileAge(p: { dob?: string; age: number }): number {
+  return p.dob ? computeAge(p.dob) : p.age;
+}
+
+/** Exact phrase an OAuth-only (passwordless) user must type to confirm account
+ *  deletion — the typed-confirmation stand-in for the password check. Shared so
+ *  the client prompt and the server validation can never drift. Compared
+ *  case-insensitively after trimming. */
+export const DELETE_ACCOUNT_PHRASE = "delete my account";
 
 /** Record of the user's signup-time consent — proof of acceptance for GDPR. */
 export const Consent = z.object({
@@ -393,10 +432,28 @@ export type Consent = z.infer<typeof Consent>;
 
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
+  /** Date of birth (`YYYY-MM-DD`) — the source of truth for the user's age.
+   *  Optional so legacy profiles (which carry only `age`) still parse; new
+   *  signups always set it. When present, `age` is derived from it at the data
+   *  boundary (see `profileAge` / ProfileRepository.get). */
+  dob: z.iso
+    .date()
+    .refine(
+      (d) => {
+        const a = computeAge(d);
+        return a >= MIN_AGE && a <= MAX_AGE;
+      },
+      {
+        message: `Enter a date of birth for an age between ${MIN_AGE} and ${MAX_AGE}.`,
+      },
+    )
+    .optional(),
   // 13+ floor: COPPA's "child" line. Pendi targets a teen+ (student) audience
   // and does not knowingly serve under-13s, so it avoids COPPA verifiable
-  // parental consent. Enforced server-side via this schema.
-  age: z.number().int().min(13).max(120),
+  // parental consent. Enforced server-side via this schema. A DERIVED MIRROR of
+  // `dob` when that's set (kept fresh at the data boundary); the raw stored value
+  // is the fallback for pre-DOB profiles.
+  age: z.number().int().min(MIN_AGE).max(MAX_AGE),
   sex: Sex,
   wake: ClockTime,
   sleep: ClockTime,

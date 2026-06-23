@@ -140,13 +140,20 @@ export function createAuth(deps: AuthDeps) {
       // echoes back) is the source of truth.
       skipStateCookieCheck: true,
     },
-    // With secondaryStorage set, session reads hit the cache instead of the
-    // database on every authenticated request; the DB stays the durable copy.
+    // Session lifetime. "Remember me" (the default) gives a 30-day session; the
+    // create hook below shortens an unchecked login to 7 days. Expiry is absolute
+    // (disableSessionRefresh) because our bearer tokens can't carry Better Auth's
+    // `dont_remember` cookie, so an auto-refresh would silently stretch every
+    // short session up to `expiresIn` on the first authenticated request.
+    session: {
+      expiresIn: 60 * 60 * 24 * 30, // 30 days (remember me)
+      disableSessionRefresh: true,
+      // With secondaryStorage set, session reads hit the cache instead of the
+      // database on every authenticated request; the DB stays the durable copy.
+      ...(deps.secondaryStorage ? { storeSessionInDatabase: true } : {}),
+    },
     ...(deps.secondaryStorage
-      ? {
-          secondaryStorage: deps.secondaryStorage,
-          session: { storeSessionInDatabase: true },
-        }
+      ? { secondaryStorage: deps.secondaryStorage }
       : {}),
     user: {
       // Account deletion: the user confirms with their password, then Better
@@ -175,6 +182,23 @@ export function createAuth(deps: AuthDeps) {
                 code: 'ACCOUNT_SUSPENDED',
                 message: 'Your account has been suspended.',
               });
+            }
+            // "Remember me" (default) keeps the 30-day `expiresIn`. When the user
+            // unchecked it, Better Auth stamps its hardcoded 24h short session —
+            // rewrite that to 7 days so an unchecked login still lasts a sensible
+            // week. Detected by the short remaining lifetime (the 30-day remember
+            // session is far above this threshold).
+            const SHORT_SESSION_MS = 25 * 60 * 60 * 1000; // 24h short branch + margin
+            const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+            const remaining =
+              new Date(session.expiresAt).getTime() - Date.now();
+            if (remaining <= SHORT_SESSION_MS) {
+              return {
+                data: {
+                  ...session,
+                  expiresAt: new Date(Date.now() + SEVEN_DAYS_MS),
+                },
+              };
             }
           },
         },

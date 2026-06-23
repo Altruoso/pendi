@@ -73,6 +73,35 @@ export async function mintSession(
 	return { token, user: body.user, email, password };
 }
 
+/**
+ * Seed a minimal saved profile (with consent) for a bearer token, making the
+ * account a genuinely onboarded "returning" user. The layout gate routes any
+ * signed-in account WITHOUT a profile to onboarding, so scenarios that expect to
+ * land in the app must seed one first.
+ */
+export async function seedProfile(ctx: APIRequestContext, token: string): Promise<void> {
+	const res = await ctx.post(`${API_URL}/profile`, {
+		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+		data: {
+			name: 'E2E User',
+			dob: '1995-05-15',
+			age: 30,
+			sex: 'prefer_not_to_say',
+			wake: '07:00',
+			sleep: '23:00',
+			location: { label: 'Lisbon' },
+			consent: {
+				acceptedAt: new Date().toISOString(),
+				privacyVersion: '2026-06-19',
+				termsVersion: '2026-06-19'
+			}
+		}
+	});
+	if (!res.ok()) {
+		throw new Error(`seedProfile failed: HTTP ${res.status()} — ${await res.text()}`);
+	}
+}
+
 interface MailpitSummary {
 	messages: { ID: string; To: { Address: string }[]; Subject: string }[];
 }

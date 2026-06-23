@@ -238,10 +238,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Profile ──────────────────────────────────────────────────────────
 		getProfile: () => repos.profiles.get(LOCAL_USER),
-		saveProfile: async (profile: OnboardingProfile) => {
-			await repos.profiles.save(LOCAL_USER, profile);
-			return profile;
-		},
+		// `save` returns the persisted profile with a fresh dob-derived age — hand
+		// that back (not the raw input) so callers/schedule builds use the current age.
+		saveProfile: (profile: OnboardingProfile) => repos.profiles.save(LOCAL_USER, profile),
 
 		// ── Avatar (on-device: inline base64, no S3) ───────────────────────────
 		uploadAvatar: async (file: Blob) => {

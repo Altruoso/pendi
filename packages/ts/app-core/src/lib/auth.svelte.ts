@@ -12,6 +12,8 @@ export interface SignupInput {
 export interface LoginInput {
 	email: string;
 	password: string;
+	/** Keep me signed in — a long session vs a short one (Better Auth rememberMe). */
+	rememberMe?: boolean;
 }
 
 /** A social login provider Pendi supports linking. */
@@ -175,6 +177,38 @@ class AuthStore {
 	async deleteAccount(password: string): Promise<void> {
 		const { error } = await getAuthClient().deleteUser({ password });
 		if (error) throw new Error(error.message ?? 'Could not delete account');
+		clearToken();
+		this.user = null;
+	}
+
+	/**
+	 * Permanently delete an account that has NO password (signed up with Discord/
+	 * Google) using a typed confirmation phrase instead. Hits the API's
+	 * `/account/delete` (Better Auth's password path doesn't apply with no
+	 * password); runs through the sensitive-session middleware, so a stale session
+	 * is rejected ("sign in again").
+	 */
+	async deleteAccountWithConfirmation(confirmation: string): Promise<void> {
+		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/delete`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization: `Bearer ${getToken() ?? ''}`
+			},
+			body: JSON.stringify({ confirmation })
+		});
+		if (!res.ok) {
+			let message = 'Could not delete account.';
+			try {
+				const body = (await res.json()) as { message?: string; code?: string };
+				if (body.code === 'SESSION_NOT_FRESH' || body.code === 'SESSION_EXPIRED')
+					message = 'For security, please sign in again, then delete your account.';
+				else if (body.message) message = body.message;
+			} catch {
+				// non-JSON error body — keep the default message
+			}
+			throw new Error(message);
+		}
 		clearToken();
 		this.user = null;
 	}

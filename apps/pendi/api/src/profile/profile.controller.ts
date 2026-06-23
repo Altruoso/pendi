@@ -71,7 +71,24 @@ export class ProfileController {
   ): Promise<OnboardingProfile> {
     const parsed = OnboardingProfile.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const profile = await this.profiles.save(userId, parsed.data);
+
+    const existing = await this.profiles.get(userId);
+    // A NEW profile must carry consent (Privacy/Terms acceptance) — this is the
+    // server-side backstop to the onboarding gate, so no path can create an
+    // account-with-profile that skipped the legal step. Pre-existing profiles are
+    // grandfathered; an update that omits consent keeps the recorded one rather
+    // than dropping it (e.g. a Settings edit).
+    if (!existing && !parsed.data.consent) {
+      throw new BadRequestException({
+        message: 'Please accept the Privacy Policy and Terms to continue.',
+        code: 'CONSENT_REQUIRED',
+      });
+    }
+    const toSave =
+      !parsed.data.consent && existing?.consent
+        ? { ...parsed.data, consent: existing.consent }
+        : parsed.data;
+    const profile = await this.profiles.save(userId, toSave);
 
     // Append a fresh base schedule version effective from today (append-only —
     // past schedules stay immutable). docs/SCHEDULING.md.

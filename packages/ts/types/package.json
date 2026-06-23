@@ -31,6 +31,7 @@
     "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
   },
   "dependencies": {
+    "@internationalized/date": "^3.12.0",
     "zod": "catalog:"
   },
   "devDependencies": {

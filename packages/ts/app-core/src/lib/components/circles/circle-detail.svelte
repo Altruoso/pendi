@@ -11,6 +11,7 @@
 	import { api } from '$lib/api.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
+	import { formatClock } from '$lib/time-format.js';
 	import AvatarChip from './avatar-chip.svelte';
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
@@ -335,7 +336,9 @@
 								<div class="flex items-center gap-2 text-sm">
 									<span class="w-16 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span
 									>
-									<span class="w-24 shrink-0 tabular-nums">{w.start}–{w.end}</span>
+									<span class="w-24 shrink-0 tabular-nums"
+										>{formatClock(w.start)}–{formatClock(w.end)}</span
+									>
 									<div class="flex flex-1 -space-x-1.5">
 										{#each w.userIds as uid (uid)}
 											{@const u = memberById.get(uid)}

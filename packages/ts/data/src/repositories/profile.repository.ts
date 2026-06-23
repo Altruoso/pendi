@@ -1,6 +1,13 @@
-import { OnboardingProfile } from "@pendi/types";
+import { OnboardingProfile, profileAge } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 import { base64ToBytes, bytesToBase64 } from "../internal/base64";
+
+/** `dob` is the source of truth for age; keep the stored/returned `age` a fresh
+ *  mirror of it so every consumer (engine, guards, services) reads a current
+ *  value without recomputing. Legacy profiles (no dob) keep their stored age. */
+function withDerivedAge(p: OnboardingProfile): OnboardingProfile {
+  return p.dob ? { ...p, age: profileAge(p) } : p;
+}
 
 /** Profiles are keyed by the user's id (`profile:⟨userId⟩` — one per account). */
 export class ProfileRepository extends BaseRepository {
@@ -13,18 +20,21 @@ export class ProfileRepository extends BaseRepository {
     );
     if (!rows?.[0]) return null;
     const parsed = OnboardingProfile.safeParse(rows[0]);
-    return parsed.success ? parsed.data : null;
+    return parsed.success ? withDerivedAge(parsed.data) : null;
   }
 
   async save(
     userId: string,
     profile: OnboardingProfile,
   ): Promise<OnboardingProfile> {
+    // Persist a fresh age so the stored row and the caller's return value (used
+    // to build the base schedule) both reflect the current dob-derived age.
+    const data = withDerivedAge(profile);
     await this.db.query(`UPSERT type::record('profile', $uid) CONTENT $data;`, {
       uid: userId,
-      data: profile,
+      data,
     });
-    return profile;
+    return data;
   }
 
   async remove(userId: string): Promise<void> {

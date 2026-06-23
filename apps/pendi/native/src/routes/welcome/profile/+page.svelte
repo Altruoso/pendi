@@ -11,18 +11,38 @@
 	import { cn } from '@pendi/ui';
 	import * as Form from '@pendi/ui/form';
 	import { Button } from '@pendi/ui/button';
+	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Label } from '@pendi/ui/label';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import PersonalFields from '@pendi/app-core/components/settings/personal-fields';
 	import CommitmentsEditor from '@pendi/app-core/components/settings/commitments-editor';
 	import AmenitiesEditor from '@pendi/app-core/components/settings/amenities-editor';
 	import GoalsEditor from '@pendi/app-core/components/settings/goals-editor';
-	import { api } from '@pendi/app-core';
+	import {
+		api,
+		auth,
+		consentNow,
+		hasPendingConsent,
+		setPendingConsent,
+		takePendingConsent
+	} from '@pendi/app-core';
 	import { conn } from '$lib/conn.svelte';
 
 	const steps = ['About you', 'Commitments', 'Amenities', 'Hobbies'];
 	const TOTAL = steps.length;
 	let step = $state(1);
 	let saveError = $state('');
+
+	// On remote modes the account step (in /welcome) normally captures consent. A
+	// social login from there sets none, so ask here before finishing. Local mode
+	// has no account, so it never needs consent. Keyed to `step` so it re-reads
+	// after we stash the acceptance and advance.
+	let over13 = $state(false);
+	let acceptedLegal = $state(false);
+	let consentError = $state('');
+	const needsInlineConsent = $derived(
+		conn.mode !== 'local' && auth.isLoggedIn && step >= 1 && !hasPendingConsent()
+	);
 
 	const COPY: Record<number, [string, string]> = {
 		1: [
@@ -42,7 +62,7 @@
 
 	const initialData = {
 		name: '',
-		age: 30,
+		// No age/dob default — the user picks a date of birth, which derives age.
 		sex: 'prefer_not_to_say' as Sex,
 		wake: '07:00',
 		sleep: '23:00',
@@ -62,7 +82,9 @@
 			if (!f.valid) return;
 			saveError = '';
 			try {
-				await api.saveProfile(f.data);
+				// Attach the consent accepted at the account step (or inline below).
+				const consent = takePendingConsent();
+				await api.saveProfile(consent ? { ...f.data, consent } : f.data);
 				await goto('/');
 			} catch {
 				saveError =
@@ -72,7 +94,7 @@
 			}
 		}
 	});
-	const { form: formData, enhance, submitting, validate } = form;
+	const { form: formData, errors, enhance, submitting, validate } = form;
 
 	onMount(async () => {
 		// Quick-start name from /welcome/local; an existing profile pre-fills.
@@ -87,9 +109,22 @@
 	});
 
 	// The only step with required, non-defaulted fields is "About you".
-	const STEP1_FIELDS = ['name', 'age', 'sex', 'wake', 'sleep', 'location.label'] as const;
+	const STEP1_FIELDS = ['name', 'dob', 'sex', 'wake', 'sleep', 'location.label'] as const;
 	async function next() {
 		if (step === 1) {
+			// `dob` is optional in the schema (legacy profiles lack it); require it
+			// explicitly here so an empty picker can't slip through.
+			if (!$formData.dob) {
+				$errors.dob = ['Please enter your date of birth.'];
+				return;
+			}
+			if (needsInlineConsent) {
+				if (!(over13 && acceptedLegal)) {
+					consentError = 'Please confirm your age and accept the Privacy Policy and Terms.';
+					return;
+				}
+				setPendingConsent(consentNow());
+			}
 			const results = await Promise.all(STEP1_FIELDS.map((f) => validate(f)));
 			if (results.some((errs) => errs && errs.length)) return;
 		}
@@ -123,6 +158,35 @@
 	<form method="POST" use:enhance class="space-y-8">
 		{#if step === 1}
 			<PersonalFields {form} />
+			{#if needsInlineConsent}
+				<div class="space-y-3 rounded-xl border p-4">
+					<p class="text-sm font-medium">One quick thing</p>
+					<div class="flex items-start gap-2.5">
+						<Checkbox bind:checked={over13} id="ob-over13" class="mt-0.5" />
+						<Label for="ob-over13" class="font-normal">I am 13 or older.</Label>
+					</div>
+					<div class="flex items-start gap-2.5">
+						<Checkbox bind:checked={acceptedLegal} id="ob-legal" class="mt-0.5" />
+						<Label for="ob-legal" class="font-normal">
+							I agree to the
+							<a
+								href="/privacy"
+								target="_blank"
+								rel="noreferrer"
+								class="text-primary underline underline-offset-4">Privacy Policy</a
+							>
+							and
+							<a
+								href="/terms"
+								target="_blank"
+								rel="noreferrer"
+								class="text-primary underline underline-offset-4">Terms of Service</a
+							>.
+						</Label>
+					</div>
+					{#if consentError}<p class="text-sm text-destructive">{consentError}</p>{/if}
+				</div>
+			{/if}
 		{:else if step === 2}
 			<CommitmentsEditor {form} />
 		{:else if step === 3}

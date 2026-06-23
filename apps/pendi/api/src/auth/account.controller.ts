@@ -9,10 +9,40 @@ import {
 } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
+import { DELETE_ACCOUNT_PHRASE } from '@pendi/types';
 import { BETTER_AUTH, type AuthInstance } from './better-auth';
 
 interface SetPasswordBody {
   newPassword?: unknown;
+}
+
+interface DeleteAccountBody {
+  confirmation?: unknown;
+}
+
+/** Forward a Better Auth APIError as an HttpException, preserving status + code
+ *  so the client can show a precise reason (already set / session not fresh /
+ *  session expired / unauthenticated). */
+function forwardAuthError(e: unknown, fallback: string): never {
+  const err = e as {
+    statusCode?: number;
+    status?: number | string;
+    body?: { message?: string; code?: string };
+    message?: string;
+  };
+  const status =
+    typeof err.statusCode === 'number'
+      ? err.statusCode
+      : typeof err.status === 'number'
+        ? err.status
+        : 400;
+  throw new HttpException(
+    {
+      message: err.body?.message ?? err.message ?? fallback,
+      code: err.body?.code,
+    },
+    status,
+  );
 }
 
 /**
@@ -43,27 +73,54 @@ export class AccountController {
       });
       return { status: true };
     } catch (e) {
-      // Forward Better Auth's APIError (status + message) so the client can show
-      // a precise reason (already set / session not fresh / unauthenticated).
-      const err = e as {
-        statusCode?: number;
-        status?: number | string;
-        body?: { message?: string; code?: string };
-        message?: string;
-      };
-      const status =
-        typeof err.statusCode === 'number'
-          ? err.statusCode
-          : typeof err.status === 'number'
-            ? err.status
-            : 400;
+      forwardAuthError(e, 'Could not set password');
+    }
+  }
+
+  /**
+   * Delete an OAuth-only (passwordless) account via a typed confirmation phrase
+   * — the stand-in for the password check that accounts with a `credential`
+   * provider use (those go through Better Auth's password path client-side).
+   * Runs under Better Auth's sensitive-session middleware (fresh session
+   * required) and reuses `deleteUser`'s `beforeDelete` hook, so the app-data
+   * purge (PurgeService) runs exactly once; no email round-trip.
+   */
+  @Post('delete')
+  @HttpCode(200)
+  async deleteAccount(
+    @Body() body: DeleteAccountBody,
+    @Req() req: Request,
+  ): Promise<{ status: true }> {
+    const headers = fromNodeHeaders(req.headers);
+    // Guard: accounts that HAVE a password must use the password path — never
+    // let the typed phrase bypass it. (delete-account.svelte only calls this for
+    // passwordless users, but enforce it server-side too.)
+    const accounts = await this.auth.api.listUserAccounts({ headers });
+    if (accounts.some((a) => a.providerId === 'credential')) {
       throw new HttpException(
         {
-          message: err.body?.message ?? err.message ?? 'Could not set password',
-          code: err.body?.code,
+          message: 'Enter your password to delete this account.',
+          code: 'PASSWORD_REQUIRED',
         },
-        status,
+        400,
       );
+    }
+    const confirmation =
+      typeof body?.confirmation === 'string' ? body.confirmation.trim() : '';
+    if (confirmation.toLowerCase() !== DELETE_ACCOUNT_PHRASE) {
+      throw new HttpException(
+        {
+          message: `Type "${DELETE_ACCOUNT_PHRASE}" to confirm.`,
+          code: 'CONFIRMATION_REQUIRED',
+        },
+        400,
+      );
+    }
+    try {
+      await this.auth.api.deleteUser({ body: {}, headers });
+      return { status: true };
+    } catch (e) {
+      forwardAuthError(e, 'Could not delete account');
     }
   }
 }
