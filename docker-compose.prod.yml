@@ -64,6 +64,8 @@ services:
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       # Native (Tauri) deep-link target the OAuth bridge bounces the token to.
       OAUTH_NATIVE_REDIRECT: ${OAUTH_NATIVE_REDIRECT:-}
       # Admin web origin — folded into the OAuth bridge's token-bounce allowlist

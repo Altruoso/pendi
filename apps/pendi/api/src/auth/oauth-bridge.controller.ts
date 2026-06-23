@@ -106,6 +106,7 @@ export class OAuthBridgeController {
     return {
       discord: has('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET'),
       google: has('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'),
+      github: has('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'),
     };
   }
 

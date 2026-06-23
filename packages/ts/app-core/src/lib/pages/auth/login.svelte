@@ -11,13 +11,17 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
+	import GithubButton from '$lib/components/auth/github-button.svelte';
 
 	let error = $state('');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
+	let githubBusy = $state(false);
 
 	// Only show the social buttons the server can actually complete.
-	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	const showSocial = $derived(
+		auth.socialProviders.google || auth.socialProviders.discord || auth.socialProviders.github
+	);
 	onMount(() => void auth.ensureSocialProviders());
 
 	// Social providers are available only when the server has them configured; the
@@ -45,6 +49,18 @@
 			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
 		} finally {
 			googleBusy = false;
+		}
+	}
+
+	async function signInGithub() {
+		error = '';
+		githubBusy = true;
+		try {
+			await auth.signInWithGitHub();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start GitHub sign-in.';
+		} finally {
+			githubBusy = false;
 		}
 	}
 
@@ -148,6 +164,9 @@
 			{/if}
 			{#if auth.socialProviders.discord}
 				<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+			{/if}
+			{#if auth.socialProviders.github}
+				<GithubButton loading={githubBusy} onclick={signInGithub} />
 			{/if}
 		</div>
 	{/if}

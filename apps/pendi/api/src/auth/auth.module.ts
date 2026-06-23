@@ -114,6 +114,14 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
+          // GitHub OAuth: only enabled when both credentials are set.
+          github: (() => {
+            const clientId = config.get<string>('GITHUB_CLIENT_ID');
+            const clientSecret = config.get<string>('GITHUB_CLIENT_SECRET');
+            return clientId && clientSecret
+              ? { clientId, clientSecret }
+              : undefined;
+          })(),
           // Trim + `||` (not `??`): prod compose forwards an unset var as `""`,
           // which is non-nullish — so `??` would pass an empty scheme through
           // and the native deep-link origin would never be trusted.

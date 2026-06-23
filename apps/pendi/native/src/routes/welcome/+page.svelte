@@ -21,6 +21,7 @@
 	import AccountForm from '@pendi/app-core/components/account-form';
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
+	import GithubButton from '@pendi/app-core/components/auth/github-button';
 	import { auth } from '@pendi/app-core';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
 	import { reconfigureApi } from '$lib/runtime';
@@ -29,6 +30,7 @@
 	let error = $state('');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
+	let githubBusy = $state(false);
 
 	// Social sign-in opens the system browser; the pendi:// deep link finishes it
 	// (handled in the root layout), so there's nothing to await back here.
@@ -58,8 +60,22 @@
 		}
 	}
 
+	async function signInGithub() {
+		error = '';
+		githubBusy = true;
+		try {
+			await auth.signInWithGitHub();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start GitHub sign-in.';
+		} finally {
+			githubBusy = false;
+		}
+	}
+
 	// Only show the social buttons the server can actually complete.
-	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	const showSocial = $derived(
+		auth.socialProviders.google || auth.socialProviders.discord || auth.socialProviders.github
+	);
 	onMount(() => void auth.ensureSocialProviders());
 
 	// ── Custom server (the tiny corner button) ────────────────────────────────
@@ -244,6 +260,9 @@
 							{/if}
 							{#if auth.socialProviders.discord}
 								<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+							{/if}
+							{#if auth.socialProviders.github}
+								<GithubButton loading={githubBusy} onclick={signInGithub} />
 							{/if}
 						</div>
 					{/if}

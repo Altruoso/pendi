@@ -17,7 +17,7 @@ export interface LoginInput {
 }
 
 /** A social login provider Pendi supports linking. */
-export type SocialProvider = 'discord' | 'google';
+export type SocialProvider = 'discord' | 'google' | 'github';
 
 /** localStorage key holding the last-known social-provider availability, so the
  *  login screen can paint the right buttons on first render instead of flashing
@@ -28,17 +28,17 @@ const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
  *  start or unreadable storage). Seeds the initial paint only; the live fetch in
  *  ensureSocialProviders() always runs and reconciles any change. */
 function cachedProviders(): AuthProviders {
-	if (typeof localStorage === 'undefined') return { discord: false, google: false };
+	if (typeof localStorage === 'undefined') return { discord: false, google: false, github: false };
 	try {
 		const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
 		if (raw) {
 			const data = JSON.parse(raw) as Partial<AuthProviders>;
-			return { discord: !!data.discord, google: !!data.google };
+			return { discord: !!data.discord, google: !!data.google, github: !!data.github };
 		}
 	} catch {
 		// Corrupt or blocked storage — fall through to the hidden defaults.
 	}
-	return { discord: false, google: false };
+	return { discord: false, google: false, github: false };
 }
 
 /** Display details for a linked social account (fetched from the provider on demand). */
@@ -77,7 +77,11 @@ class AuthStore {
 			const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/oauth/providers`);
 			if (res.ok) {
 				const data = (await res.json()) as Partial<AuthProviders>;
-				this.socialProviders = { discord: !!data.discord, google: !!data.google };
+				this.socialProviders = {
+					discord: !!data.discord,
+					google: !!data.google,
+					github: !!data.github
+				};
 				this.providersLoaded = true;
 				// Cache for next time so the buttons render without a flash. Best
 				// effort — a full or blocked store just means we flash once again.
@@ -285,6 +289,11 @@ class AuthStore {
 		return this.signInSocial('google', 'Google');
 	}
 
+	/** Start "Continue with GitHub". */
+	signInWithGitHub(): Promise<void> {
+		return this.signInSocial('github', 'GitHub');
+	}
+
 	/** Friendly copy for the common social sign-in failures. */
 	private socialError(friendly: string, error: { code?: string; message?: string }): string {
 		return error.code === 'PROVIDER_NOT_FOUND'
@@ -324,6 +333,11 @@ class AuthStore {
 	/** Link Google to the signed-in account. */
 	linkGoogle(): Promise<void> {
 		return this.linkSocial('google', 'Google');
+	}
+
+	/** Link GitHub to the signed-in account. */
+	linkGitHub(): Promise<void> {
+		return this.linkSocial('github', 'GitHub');
 	}
 
 	/** Adopt a session from a bearer token captured after an OAuth redirect.
@@ -394,6 +408,11 @@ class AuthStore {
 		return this.socialAccountInfo('google', accountId);
 	}
 
+	/** Profile details for a linked GitHub account. */
+	githubAccountInfo(accountId: string): Promise<SocialConnection | null> {
+		return this.socialAccountInfo('github', accountId);
+	}
+
 	/** Unlink a social login from the current account. */
 	private async unlinkSocial(
 		provider: SocialProvider,
@@ -415,6 +434,11 @@ class AuthStore {
 	/** Unlink the Google login from the current account. */
 	unlinkGoogle(accountId?: string): Promise<void> {
 		return this.unlinkSocial('google', 'Google', accountId);
+	}
+
+	/** Unlink the GitHub login from the current account. */
+	unlinkGitHub(accountId?: string): Promise<void> {
+		return this.unlinkSocial('github', 'GitHub', accountId);
 	}
 
 	/**

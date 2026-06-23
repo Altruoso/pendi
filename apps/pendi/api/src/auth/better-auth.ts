@@ -33,6 +33,12 @@ export interface AuthDeps {
    */
   google?: { clientId: string; clientSecret: string };
   /**
+   * GitHub OAuth credentials (GitHub → Settings → Developer settings → OAuth
+   * Apps). Same deal as Discord/Google: absent → the provider stays off and
+   * "Continue with GitHub" hides; email/password is always available.
+   */
+  github?: { clientId: string; clientSecret: string };
+  /**
    * Custom-scheme deep link the native shell registers (e.g.
    * `pendi://auth/callback`). Added to trustedOrigins so Better Auth accepts it
    * if it ever surfaces as a callback origin; the OAuth bridge also allowlists it.
@@ -118,6 +124,14 @@ export function createAuth(deps: AuthDeps) {
                 // Google accounts can pick (rather than being silently signed
                 // in with whichever session the browser already holds).
                 prompt: 'select_account' as const,
+              },
+            }
+          : {}),
+        ...(deps.github
+          ? {
+              github: {
+                clientId: deps.github.clientId,
+                clientSecret: deps.github.clientSecret,
               },
             }
           : {}),

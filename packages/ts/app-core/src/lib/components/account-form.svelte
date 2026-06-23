@@ -12,6 +12,7 @@
 	import { consentNow, setPendingConsent } from '$lib/consent.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
+	import GithubButton from '$lib/components/auth/github-button.svelte';
 
 	let {
 		submitLabel = 'Create account',
@@ -24,9 +25,12 @@
 	let error = $state('');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
+	let githubBusy = $state(false);
 
 	// Only show the social buttons the server can actually complete.
-	const showSocial = $derived(auth.socialProviders.google || auth.socialProviders.discord);
+	const showSocial = $derived(
+		auth.socialProviders.google || auth.socialProviders.discord || auth.socialProviders.github
+	);
 	onMount(() => void auth.ensureSocialProviders());
 
 	// Social sign-up is the same OAuth flow as sign-in — it creates the account if
@@ -73,6 +77,20 @@
 			error = e instanceof Error ? e.message : 'Could not start Google sign-up.';
 		} finally {
 			googleBusy = false;
+		}
+	}
+
+	async function signUpGithub() {
+		if (!(await consentGiven())) return;
+		error = '';
+		githubBusy = true;
+		try {
+			setPendingConsent(consentNow());
+			await auth.signInWithGitHub();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start GitHub sign-up.';
+		} finally {
+			githubBusy = false;
 		}
 	}
 
@@ -228,6 +246,9 @@
 		{/if}
 		{#if auth.socialProviders.discord}
 			<DiscordButton label="Sign up with Discord" loading={discordBusy} onclick={signUpDiscord} />
+		{/if}
+		{#if auth.socialProviders.github}
+			<GithubButton label="Sign up with GitHub" loading={githubBusy} onclick={signUpGithub} />
 		{/if}
 	</div>
 {/if}

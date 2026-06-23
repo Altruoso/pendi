@@ -1,9 +1,9 @@
 <script lang="ts">
-	// Connect / disconnect social logins (Discord, Google) on the account page.
-	// Email + password always keeps working; this is purely additive. Better Auth
-	// blocks unlinking the last sign-in method server-side — we mirror that here by
-	// disabling a provider's button when it's the only way in, so a social-only
-	// user can't lock themselves out.
+	// Connect / disconnect social logins (Discord, Google, GitHub) on the account
+	// page. Email + password always keeps working; this is purely additive. Better
+	// Auth blocks unlinking the last sign-in method server-side — we mirror that
+	// here by disabling a provider's button when it's the only way in, so a
+	// social-only user can't lock themselves out.
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
@@ -13,6 +13,8 @@
 	import DiscordMark from '$lib/components/auth/discord-mark.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 	import GoogleMark from '$lib/components/auth/google-mark.svelte';
+	import GithubButton from '$lib/components/auth/github-button.svelte';
+	import GithubMark from '$lib/components/auth/github-mark.svelte';
 	import { auth, type SocialConnection, type SocialProvider } from '$lib/auth.svelte.js';
 	import { syncProfileFromProvider } from '$lib/profile.js';
 
@@ -24,13 +26,15 @@
 	}
 	const PROVIDERS: ProviderMeta[] = [
 		{ id: 'discord', name: 'Discord', brandClass: 'bg-[#5865F2] text-white' },
-		{ id: 'google', name: 'Google', brandClass: 'bg-[#1a73e8] text-white' }
+		{ id: 'google', name: 'Google', brandClass: 'bg-[#1a73e8] text-white' },
+		{ id: 'github', name: 'GitHub', brandClass: 'bg-[#1f2937] text-white' }
 	];
 
 	let accounts = $state<{ providerId: string; accountId: string }[]>([]);
 	let profiles = $state<Record<SocialProvider, SocialConnection | null>>({
 		discord: null,
-		google: null
+		google: null,
+		github: null
 	});
 	let loading = $state(true);
 	/** Which provider, if any, has an in-flight connect/disconnect. */
@@ -53,7 +57,11 @@
 			// Fetch each connected provider's profile (avatar/name/handle/email) on
 			// demand; null if it can't be retrieved — the card still shows a basic
 			// connected state.
-			const next: Record<SocialProvider, SocialConnection | null> = { discord: null, google: null };
+			const next: Record<SocialProvider, SocialConnection | null> = {
+				discord: null,
+				google: null,
+				github: null
+			};
 			for (const p of PROVIDERS) {
 				const a = linkedOf(p.id);
 				if (a) next[p.id] = await auth.socialAccountInfo(p.id, a.accountId);
@@ -71,7 +79,8 @@
 		try {
 			// Web navigates the tab to the provider and back; native opens the browser.
 			if (p.id === 'discord') await auth.linkDiscord();
-			else await auth.linkGoogle();
+			else if (p.id === 'google') await auth.linkGoogle();
+			else await auth.linkGitHub();
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : `Could not connect ${p.name}`);
 		} finally {
@@ -87,7 +96,8 @@
 		busy = p.id;
 		try {
 			if (p.id === 'discord') await auth.unlinkDiscord(a.accountId);
-			else await auth.unlinkGoogle(a.accountId);
+			else if (p.id === 'google') await auth.unlinkGoogle(a.accountId);
+			else await auth.unlinkGitHub(a.accountId);
 			toast.success(`${p.name} disconnected.`);
 			await load();
 		} catch (e) {
@@ -161,8 +171,10 @@
 									<div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
 										{#if p.id === 'discord'}
 											<DiscordMark class="size-3.5 text-[#5865F2]" />
-										{:else}
+										{:else if p.id === 'google'}
 											<GoogleMark class="size-3.5" />
+										{:else}
+											<GithubMark class="size-3.5" />
 										{/if}
 										{p.name}
 									</div>
@@ -204,10 +216,16 @@
 							loading={busy === 'discord'}
 							onclick={() => connect(p)}
 						/>
-					{:else}
+					{:else if p.id === 'google'}
 						<GoogleButton
 							label="Connect Google"
 							loading={busy === 'google'}
+							onclick={() => connect(p)}
+						/>
+					{:else}
+						<GithubButton
+							label="Connect GitHub"
+							loading={busy === 'github'}
 							onclick={() => connect(p)}
 						/>
 					{/if}
