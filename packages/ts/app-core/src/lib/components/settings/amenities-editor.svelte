@@ -188,66 +188,6 @@
 				</Button>
 			</div>
 
-			{#if gamesAvailable}
-				<div class="space-y-2">
-					<div class="relative">
-						<Search
-							class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-						/>
-						<Input
-							class="pl-9"
-							bind:value={gameQuery}
-							oninput={onGameQuery}
-							placeholder="Search games (box art included)…"
-						/>
-					</div>
-					{#if gameSearching}
-						<p class="text-xs text-muted-foreground">Searching…</p>
-					{:else if gameResults.length}
-						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-							{#each gameResults as r (r.provider + r.externalId)}
-								<SuggestionChip
-									label={r.title}
-									blurb={[
-										r.year,
-										r.subtitle,
-										r.meta?.hltbMainHours ? `~${r.meta.hltbMainHours}h main` : null
-									]
-										.filter(Boolean)
-										.join(' · ')}
-									imageUrl={r.imageUrl}
-									onadd={() => addGame(r)}
-								/>
-							{/each}
-						</div>
-					{/if}
-					{#if trackSuggestion}
-						<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
-							<span class="min-w-0 flex-1 text-xs text-muted-foreground">
-								Track <span class="font-medium text-foreground">{trackSuggestion.title}</span> in your
-								gamelist too? Releases land on your timeline — and if it has an ending, it can become
-								a pursuit.
-							</span>
-							<button
-								type="button"
-								class="shrink-0 rounded-md border px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
-								onclick={trackSuggested}
-							>
-								Track it
-							</button>
-							<button
-								type="button"
-								class="shrink-0 text-muted-foreground hover:text-foreground"
-								aria-label="Dismiss"
-								onclick={() => (trackSuggestion = null)}
-							>
-								<X class="size-4" />
-							</button>
-						</div>
-					{/if}
-				</div>
-			{/if}
-
 			{#if $formData.amenities.length}
 				<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					{#each $formData.amenities as a (a.label)}
