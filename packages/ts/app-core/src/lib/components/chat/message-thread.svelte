@@ -56,7 +56,7 @@
 
 	const GROUP_WINDOW_MS = 5 * 60 * 1000;
 	const rows = $derived.by(() => {
-		const out: { msg: Message; grouped: boolean }[] = [];
+		const out: { msg: Message; grouped: boolean; lastInGroup: boolean }[] = [];
 		let prev: Message | undefined;
 		for (const m of messages) {
 			const sameSender = !!prev && prev.sender.id === m.sender.id;
@@ -65,8 +65,21 @@
 				new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_WINDOW_MS;
 			// A reply breaks grouping so its quotes are readable.
 			const hasReply = (m.replyTos?.length ?? 0) > 0;
-			out.push({ msg: m, grouped: sameSender && within && !hasReply });
+			// `grouped` = continues the previous message's bubble run.
+			out.push({ msg: m, grouped: sameSender && within && !hasReply, lastInGroup: false });
 			prev = m;
+		}
+		// The clock sits on the last message of each 5-minute run. Walk backwards
+		// and anchor it on the last NON-deleted message of the group: a deleted
+		// message renders a tombstone with no time line, so a trailing deletion
+		// must fall through to the previous bubble or the whole run loses its time.
+		let anchored = false;
+		for (let i = out.length - 1; i >= 0; i--) {
+			if (i === out.length - 1 || !out[i + 1].grouped) anchored = false; // new run, from its end
+			if (!anchored && !out[i].msg.deleted) {
+				out[i].lastInGroup = true;
+				anchored = true;
+			}
 		}
 		return out;
 	});
@@ -259,7 +272,7 @@
 			</div>
 		{:else}
 			<div bind:this={inner} class="flex min-h-full flex-col justify-end pb-2">
-				{#each rows as { msg, grouped }, i (msg.id)}
+				{#each rows as { msg, grouped, lastInGroup }, i (msg.id)}
 					{@const prevDay = i > 0 ? dayKey(rows[i - 1].msg.createdAt) : null}
 					{#if dayKey(msg.createdAt) !== prevDay}
 						<div class="my-3 flex items-center justify-center">
@@ -274,6 +287,7 @@
 					<MessageBubble
 						message={msg}
 						{grouped}
+						{lastInGroup}
 						{isOwn}
 						{showSender}
 						onreply={() => startReply(msg)}
