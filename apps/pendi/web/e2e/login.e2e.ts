@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { expectDayView, mintSession, MOCK_PASSWORD } from './helpers';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helpers';
 
 test.describe('login — email + password', () => {
 	test('an existing user can log in and reach the day view', async ({ page, request }) => {
-		const { email } = await mintSession(request, { name: 'Returning User' });
+		const { token, email } = await mintSession(request, { name: 'Returning User' });
+		// An existing user has already onboarded — give them a profile so the
+		// onboarding gate lets them into the app instead of routing them back.
+		await seedProfile(request, token);
 
 		await page.goto('/login');
 		await page.getByLabel('Email').fill(email);

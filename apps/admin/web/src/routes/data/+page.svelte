@@ -1,28 +1,16 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { Badge } from '@pendi/ui/badge';
 	import { adminApi } from '$lib/admin-client';
 	import type { ResourceMeta } from '$lib/types';
 
-	let meta = $state<ResourceMeta[]>([]);
-	let error = $state<string | null>(null);
-	let loading = $state(true);
+	const metaPromise = adminApi.meta();
 
-	onMount(async () => {
-		try {
-			meta = await adminApi.meta();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			loading = false;
-		}
-	});
-
-	const groups = $derived.by(() => {
+	/** Group the resource list by its `group` for the section headings. */
+	function groupsOf(meta: ResourceMeta[]): [string, ResourceMeta[]][] {
 		const g: Record<string, ResourceMeta[]> = {};
 		for (const m of meta) (g[m.group] ??= []).push(m);
 		return Object.entries(g);
-	});
+	}
 </script>
 
 <div class="space-y-5">
@@ -31,11 +19,10 @@
 		<p class="text-sm text-muted-foreground">Browse, search, and edit every table.</p>
 	</div>
 
-	{#if loading}
+	{#await metaPromise}
 		<p class="text-sm text-muted-foreground">Loading…</p>
-	{:else if error}
-		<p class="text-sm text-destructive">{error}</p>
-	{:else}
+	{:then meta}
+		{@const groups = groupsOf(meta)}
 		{#each groups as [group, items] (group)}
 			<section class="space-y-2">
 				<h2 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{group}</h2>
@@ -59,5 +46,7 @@
 				</div>
 			</section>
 		{/each}
-	{/if}
+	{:catch e}
+		<p class="text-sm text-destructive">{e instanceof Error ? e.message : 'Failed to load.'}</p>
+	{/await}
 </div>

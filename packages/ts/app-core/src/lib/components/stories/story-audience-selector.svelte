@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Users, UserRound } from '@lucide/svelte';
@@ -8,20 +7,18 @@
 
 	let { value = $bindable() }: { value: StoryAudience } = $props();
 
-	let circles = $state<Circle[]>([]);
-	let friends = $state<FriendEdge[]>([]);
-	let loaded = $state(false);
-
-	onMount(async () => {
+	// Circles + accepted friends, fetched together. Errors fold to empty lists so
+	// the picker still works ("all friends" never needs them) — so the promise
+	// never rejects and the tabs just need {#await}…{:then}.
+	async function loadAudience(): Promise<{ circles: Circle[]; friends: FriendEdge[] }> {
 		try {
 			const [c, f] = await Promise.all([api.getCircles(), api.getFriends()]);
-			circles = c;
-			friends = f.filter((e) => e.status === 'accepted');
+			return { circles: c, friends: f.filter((e) => e.status === 'accepted') };
 		} catch {
-			/* leave empty — the user can still pick "all friends" */
+			return { circles: [], friends: [] };
 		}
-		loaded = true;
-	});
+	}
+	const audience = loadAudience();
 
 	function setAllFriends(v: boolean) {
 		value = { ...value, allFriends: v };
@@ -59,47 +56,51 @@
 		</Tabs.List>
 
 		<Tabs.Content value="circles" class="mt-2">
-			{#if circles.length}
-				<div class="max-h-48 space-y-1 overflow-y-auto">
-					{#each circles as c (c.id)}
-						<label
-							class="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
-						>
-							<Checkbox
-								checked={value.circleIds.includes(c.id)}
-								onCheckedChange={(v) => toggleCircle(c.id, v === true)}
-							/>
-							<span class="truncate text-sm">{c.emoji ?? '👥'} {c.name}</span>
-						</label>
-					{/each}
-				</div>
-			{:else}
-				<p class="px-2 py-3 text-xs text-muted-foreground">
-					{loaded ? 'No circles yet.' : 'Loading…'}
-				</p>
-			{/if}
+			{#await audience}
+				<p class="px-2 py-3 text-xs text-muted-foreground">Loading…</p>
+			{:then { circles }}
+				{#if circles.length}
+					<div class="max-h-48 space-y-1 overflow-y-auto">
+						{#each circles as c (c.id)}
+							<label
+								class="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
+							>
+								<Checkbox
+									checked={value.circleIds.includes(c.id)}
+									onCheckedChange={(v) => toggleCircle(c.id, v === true)}
+								/>
+								<span class="truncate text-sm">{c.emoji ?? '👥'} {c.name}</span>
+							</label>
+						{/each}
+					</div>
+				{:else}
+					<p class="px-2 py-3 text-xs text-muted-foreground">No circles yet.</p>
+				{/if}
+			{/await}
 		</Tabs.Content>
 
 		<Tabs.Content value="friends" class="mt-2">
-			{#if friends.length}
-				<div class="max-h-48 space-y-1 overflow-y-auto">
-					{#each friends as f (f.user.id)}
-						<label
-							class="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
-						>
-							<Checkbox
-								checked={value.userIds.includes(f.user.id)}
-								onCheckedChange={(v) => toggleUser(f.user.id, v === true)}
-							/>
-							<span class="truncate text-sm">{f.user.name}</span>
-						</label>
-					{/each}
-				</div>
-			{:else}
-				<p class="px-2 py-3 text-xs text-muted-foreground">
-					{loaded ? 'No friends yet.' : 'Loading…'}
-				</p>
-			{/if}
+			{#await audience}
+				<p class="px-2 py-3 text-xs text-muted-foreground">Loading…</p>
+			{:then { friends }}
+				{#if friends.length}
+					<div class="max-h-48 space-y-1 overflow-y-auto">
+						{#each friends as f (f.user.id)}
+							<label
+								class="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
+							>
+								<Checkbox
+									checked={value.userIds.includes(f.user.id)}
+									onCheckedChange={(v) => toggleUser(f.user.id, v === true)}
+								/>
+								<span class="truncate text-sm">{f.user.name}</span>
+							</label>
+						{/each}
+					</div>
+				{:else}
+					<p class="px-2 py-3 text-xs text-muted-foreground">No friends yet.</p>
+				{/if}
+			{/await}
 		</Tabs.Content>
 	</Tabs.Root>
 </div>
