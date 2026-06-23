@@ -135,6 +135,7 @@ export type AuthResponse = z.infer<typeof AuthResponse>;
 export const AuthProviders = z.object({
   discord: z.boolean(),
   google: z.boolean(),
+  github: z.boolean(),
 });
 export type AuthProviders = z.infer<typeof AuthProviders>;
 
