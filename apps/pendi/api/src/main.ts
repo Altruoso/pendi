@@ -21,6 +21,11 @@ async function bootstrap() {
   app.enableCors({
     origin: isProd ? (origins ?? true) : true,
     credentials: true,
+    // Better Auth returns the session token in this response header (bearer mode);
+    // the native app reads it via the WebView fetch, which (unlike the Rust http
+    // plugin) is subject to CORS — so it must be explicitly exposed or the client
+    // can't capture the token and login silently fails to establish a session.
+    exposedHeaders: ['set-auth-token'],
   });
 
   // Serve the whole API under /api so it can share a domain with the web app
