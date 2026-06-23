@@ -26,6 +26,7 @@
 	let {
 		message,
 		grouped = false,
+		lastInGroup = true,
 		isOwn = false,
 		showSender = false,
 		onreply,
@@ -38,6 +39,8 @@
 	}: {
 		message: Message;
 		grouped?: boolean;
+		/** Last message of its 5-minute group — anchors the timestamp here. */
+		lastInGroup?: boolean;
 		isOwn?: boolean;
 		showSender?: boolean;
 		onreply?: () => void;
@@ -422,7 +425,7 @@
 				{@render body()}
 			</div>
 			{@render reactionsRow()}
-			{#if !grouped || message.editedAt}
+			{#if lastInGroup || message.editedAt}
 				<p class="mt-0.5 pr-1 text-right text-[10px] tabular-nums text-muted-foreground">
 					{#if message.editedAt}edited ·
 					{/if}{time}
@@ -449,7 +452,7 @@
 				{@render actions()}
 			</div>
 			{@render reactionsRow()}
-			{#if !grouped || message.editedAt}
+			{#if lastInGroup || message.editedAt}
 				<p class="mt-0.5 pl-1 text-[10px] tabular-nums text-muted-foreground">
 					{#if message.editedAt}edited ·
 					{/if}{time}
