@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { firstLink, MOCK_PASSWORD, uniqueEmail, waitForEmail, WEB_URL } from './helpers';
+import { firstLink, MOCK_PASSWORD, uniqueEmail, waitForEmail } from './helpers';
+import * as ob from './onboarding.po';
 
 // The production sign-up path: when the API runs with email verification on,
 // sign-up creates NO session — the user must click the emailed link, then log
@@ -34,6 +35,18 @@ describe('onboarding — email verification gate', () => {
 		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password').fill(MOCK_PASSWORD);
 		await page.getByRole('button', { name: 'Log in' }).click();
-		await expect(page).toHaveURL(`${WEB_URL}/`);
+
+		// The account is verified but onboarding was never finished (only the
+		// account step ran before verification), so the gate routes the user back
+		// into onboarding — resuming at the profile step, with the consent captured
+		// at sign-up still applying. Completing it lands them on the day view.
+		await page.waitForURL('**/onboarding');
+		await expect(page.getByText('Step 2 of 5 · About you')).toBeVisible();
+		await ob.aboutYouStep(page, { name: 'Verified User', location: 'Lisbon' });
+		await ob.clickContinue(page); // skip commitments
+		await ob.expectStep(page, 4);
+		await ob.clickContinue(page); // skip amenities
+		await ob.expectStep(page, 5);
+		await ob.finish(page); // → lands on the day view
 	});
 });
