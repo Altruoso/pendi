@@ -26,6 +26,7 @@
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
+	import GameSearch from './game-search.svelte';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -366,6 +367,12 @@
 											</button>
 										{/each}
 									</div>
+								</div>
+							{/if}
+							{#if g.category === 'play'}
+								<div class="space-y-1.5">
+									<Label class="text-xs">Your games</Label>
+									<GameSearch {form} />
 								</div>
 							{/if}
 						</li>
