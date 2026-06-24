@@ -1,5 +1,5 @@
 import { CalendarClock, HeartPulse, ListTodo } from '@lucide/svelte';
-import type { WidgetType } from './types.js';
+import type { WidgetType } from '@pendi/widgets';
 import YourDayWidget from './impl/your-day-widget.svelte';
 import WellbeingWidget from './impl/wellbeing-widget.svelte';
 import TodosWidget from './impl/todos-widget.svelte';

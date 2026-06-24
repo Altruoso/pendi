@@ -45,8 +45,8 @@
 	import MakeRoom from '$lib/components/make-room.svelte';
 	import DonutDetail from '$lib/components/donut-detail.svelte';
 	import WidgetBoard from '$lib/components/widget-board.svelte';
-	import type { WidgetContext } from '$lib/widgets/types.js';
-	import { dashboards } from '$lib/widgets/dashboards.svelte.js';
+	import type { WidgetContext } from '@pendi/widgets';
+	import { dashboards } from '@pendi/widgets';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,

@@ -891,6 +891,9 @@ importers:
       "@pendi/ui":
         specifier: workspace:*
         version: link:../ui
+      "@pendi/widgets":
+        specifier: workspace:*
+        version: link:../widgets
       "@tiptap/core":
         specifier: 3.27.1
         version: 3.27.1(@tiptap/pm@3.27.1)
@@ -1249,6 +1252,67 @@ importers:
       tailwindcss:
         specifier: ^4.2.2
         version: 4.3.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      typescript-eslint:
+        specifier: ^8.58.1
+        version: 8.61.0(eslint@10.4.1(jiti@2.7.0))(typescript@6.0.3)
+      vite:
+        specifier: ^8.0.7
+        version: 8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)
+
+  packages/ts/widgets:
+    dependencies:
+      "@pendi/types":
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      "@eslint/js":
+        specifier: ^10.0.1
+        version: 10.0.1(eslint@10.4.1(jiti@2.7.0))
+      "@sveltejs/adapter-auto":
+        specifier: ^7.0.1
+        version: 7.0.1(@sveltejs/kit@2.64.0(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.1.2(svelte@5.56.3(@typescript-eslint/types@8.61.0))(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)))(svelte@5.56.3(@typescript-eslint/types@8.61.0))(typescript@6.0.3)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)))
+      "@sveltejs/kit":
+        specifier: ^2.57.0
+        version: 2.64.0(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.1.2(svelte@5.56.3(@typescript-eslint/types@8.61.0))(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)))(svelte@5.56.3(@typescript-eslint/types@8.61.0))(typescript@6.0.3)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))
+      "@sveltejs/package":
+        specifier: ^2.5.7
+        version: 2.5.8(svelte@5.56.3(@typescript-eslint/types@8.61.0))(typescript@6.0.3)
+      "@sveltejs/vite-plugin-svelte":
+        specifier: ^7.0.0
+        version: 7.1.2(svelte@5.56.3(@typescript-eslint/types@8.61.0))(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))
+      "@types/node":
+        specifier: ^24
+        version: 24.13.1
+      eslint:
+        specifier: ^10.4.0
+        version: 10.4.1(jiti@2.7.0)
+      eslint-config-prettier:
+        specifier: ^10.1.8
+        version: 10.1.8(eslint@10.4.1(jiti@2.7.0))
+      eslint-plugin-svelte:
+        specifier: ^3.17.0
+        version: 3.19.0(eslint@10.4.1(jiti@2.7.0))(svelte@5.56.3(@typescript-eslint/types@8.61.0))(ts-node@10.9.2(@types/node@24.13.1)(typescript@6.0.3))
+      globals:
+        specifier: ^17.4.0
+        version: 17.6.0
+      prettier:
+        specifier: ^3.8.1
+        version: 3.8.3
+      prettier-plugin-svelte:
+        specifier: ^3.5.1
+        version: 3.5.2(prettier@3.8.3)(svelte@5.56.3(@typescript-eslint/types@8.61.0))
+      publint:
+        specifier: ^0.3.18
+        version: 0.3.21
+      svelte:
+        specifier: ^5.55.2
+        version: 5.56.3(@typescript-eslint/types@8.61.0)
+      svelte-check:
+        specifier: ^4.4.6
+        version: 4.6.0(picomatch@4.0.4)(svelte@5.56.3(@typescript-eslint/types@8.61.0))(typescript@6.0.3)
       typescript:
         specifier: ^6.0.2
         version: 6.0.3

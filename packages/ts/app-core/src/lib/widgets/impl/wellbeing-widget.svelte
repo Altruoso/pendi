@@ -3,13 +3,13 @@
 	// Transition `wellbeing-donut`). Density-aware: just the donut when small,
 	// donut + state lines at medium, donut + the ideal-vs-actual needs bars when
 	// there's room. Reality over allotment: measured sleep/movement win.
-	import type { WidgetProps } from '../types.js';
+	import type { WidgetProps } from '@pendi/widgets';
 	import { cycleDonutModel } from '@pendi/engine';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
 	import { HeartPulse, ChevronRight } from '@lucide/svelte';
 	import { health } from '$lib/health.svelte.js';
-	import { pixelDensity } from '../sizes.js';
+	import { pixelDensity } from '@pendi/widgets';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 

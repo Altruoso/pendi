@@ -9,10 +9,9 @@
 	import { onMount } from 'svelte';
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
-	import { dashboards, type DashboardType } from '$lib/widgets/dashboards.svelte.js';
+	import { dashboards, type DashboardType, SIZE_SPANS } from '@pendi/widgets';
+	import type { WidgetContext, PlacedWidget } from '@pendi/widgets';
 	import { widgetType, allWidgetTypes, KNOWN_TYPES } from '$lib/widgets/registry.js';
-	import { SIZE_SPANS } from '$lib/widgets/sizes.js';
-	import type { WidgetContext, PlacedWidget } from '$lib/widgets/types.js';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import {

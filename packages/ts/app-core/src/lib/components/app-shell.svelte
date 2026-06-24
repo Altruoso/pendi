@@ -6,7 +6,7 @@
 	// its UITabBar), so the desktop shell is web-only by construction.
 	import { type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { dashboards } from '$lib/widgets/dashboards.svelte.js';
+	import { dashboards } from '@pendi/widgets';
 	import { KNOWN_TYPES } from '$lib/widgets/registry.js';
 	import NavPill from './nav-pill.svelte';
 	import AppSidebar from './app-sidebar.svelte';

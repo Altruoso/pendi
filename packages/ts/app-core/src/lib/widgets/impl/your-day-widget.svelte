@@ -3,10 +3,10 @@
 	// (View Transition `day-canvas`, owned by the page). Density-aware: it summarizes
 	// in a small box and elaborates with room (coming-up list + a log-the-last-event
 	// nudge), so it fits any size without being cut.
-	import type { WidgetProps } from '../types.js';
+	import type { WidgetProps } from '@pendi/widgets';
 	import { CalendarClock, ChevronRight, CircleHelp } from '@lucide/svelte';
 	import { formatClock } from '$lib/time-format.js';
-	import { pixelDensity } from '../sizes.js';
+	import { pixelDensity } from '@pendi/widgets';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 

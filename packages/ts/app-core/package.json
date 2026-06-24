@@ -59,6 +59,7 @@
 		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
+		"@pendi/widgets": "workspace:*",
 		"@tiptap/core": "3.27.1",
 		"@tiptap/markdown": "3.27.1",
 		"@tiptap/pm": "3.27.1",
