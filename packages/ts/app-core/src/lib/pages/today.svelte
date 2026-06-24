@@ -848,6 +848,9 @@
 				     left, and the empty space carries how the hours track + what's next. -->
 				<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
 					<div class="flex shrink-0 flex-col items-stretch gap-3">
+						<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={closeDay}>
+							<ChevronLeft class="size-4" /> Overview
+						</Button>
 						{#if dayModel}
 							<CycleDonut
 								segments={dayModel.segments}
@@ -860,9 +863,6 @@
 							/>
 						{/if}
 						<div class="flex w-full flex-col gap-2">
-							<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={closeDay}>
-								<ChevronLeft class="size-4" /> Overview
-							</Button>
 							<Button
 								size="sm"
 								variant="outline"
