@@ -11,7 +11,8 @@
 	import 'gridstack/dist/gridstack.min.css';
 	import { dashboards, type DashboardType } from '$lib/widgets/dashboards.svelte.js';
 	import { widgetType, allWidgetTypes, KNOWN_TYPES } from '$lib/widgets/registry.js';
-	import type { WidgetContext } from '$lib/widgets/types.js';
+	import { SIZE_SPANS } from '$lib/widgets/sizes.js';
+	import type { WidgetContext, PlacedWidget } from '$lib/widgets/types.js';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import {
@@ -22,7 +23,8 @@
 		Pencil,
 		LayoutGrid,
 		ChevronDown,
-		Trash2
+		Trash2,
+		Maximize2
 	} from '@lucide/svelte';
 
 	let {
@@ -61,12 +63,40 @@
 	// gs-* geometry via an action (typed templates reject custom gs-* attrs).
 	// Child actions run before the parent's, so these are set before `gridstack`
 	// inits and reads them.
-	function geom(node: HTMLElement, w: { uid: string; x: number; y: number; w: number; h: number }) {
+	function geom(node: HTMLElement, w: PlacedWidget) {
 		node.setAttribute('gs-id', w.uid);
 		node.setAttribute('gs-x', String(w.x));
 		node.setAttribute('gs-y', String(w.y));
 		node.setAttribute('gs-w', String(w.w));
 		node.setAttribute('gs-h', String(w.h));
+		// Constrain dragging to the widget's allowed sizes' bounding box; the exact
+		// snap to an allowed shape happens on resize-stop (below).
+		const sizes = widgetType(w.type)?.allowedSizes ?? [];
+		if (sizes.length) {
+			const ws = sizes.map((s) => SIZE_SPANS[s].w);
+			const hs = sizes.map((s) => SIZE_SPANS[s].h);
+			node.setAttribute('gs-min-w', String(Math.min(...ws)));
+			node.setAttribute('gs-max-w', String(Math.max(...ws)));
+			node.setAttribute('gs-min-h', String(Math.min(...hs)));
+			node.setAttribute('gs-max-h', String(Math.max(...hs)));
+		}
+	}
+
+	/** Nearest allowed size to a (w,h) span — widgets resize ONLY to their sizes. */
+	function snapSize(type: string, w: number, h: number): PlacedWidget['size'] | null {
+		const sizes = widgetType(type)?.allowedSizes ?? [];
+		if (!sizes.length) return null;
+		let best = sizes[0];
+		let bestD = Infinity;
+		for (const s of sizes) {
+			const sp = SIZE_SPANS[s];
+			const d = (sp.w - w) ** 2 + (sp.h - h) ** 2;
+			if (d < bestD) {
+				bestD = d;
+				best = s;
+			}
+		}
+		return best;
 	}
 
 	function gridstack(node: HTMLElement) {
@@ -87,6 +117,18 @@
 				items.map((i) => ({ id: i.id as string | undefined, x: i.x, y: i.y, w: i.w, h: i.h }))
 			)
 		);
+		// Snap a free resize to the widget's nearest allowed size.
+		g.on('resizestop', (_e: Event, el: HTMLElement) => {
+			const n = (el as HTMLElement & { gridstackNode?: GridStackNode }).gridstackNode;
+			if (!n?.id) return;
+			const widget = dashboards.active.widgets.find((p) => p.uid === n.id);
+			if (!widget) return;
+			const size = snapSize(widget.type, n.w ?? widget.w, n.h ?? widget.h);
+			if (!size) return;
+			const sp = SIZE_SPANS[size];
+			if (n.w !== sp.w || n.h !== sp.h) g.update(el, { w: sp.w, h: sp.h });
+			dashboards.resize(n.id, size);
+		});
 		grid = g;
 		return {
 			destroy() {
@@ -95,6 +137,17 @@
 				if (grid === g) grid = undefined;
 			}
 		};
+	}
+
+	/** Cycle a widget through its allowed sizes (the explicit resize affordance). */
+	function cycleSize(w: PlacedWidget) {
+		const sizes = widgetType(w.type)?.allowedSizes ?? [];
+		if (sizes.length < 2) return;
+		const next = sizes[(sizes.indexOf(w.size) + 1) % sizes.length];
+		const sp = SIZE_SPANS[next];
+		dashboards.resize(w.uid, next);
+		const el = grid?.el?.querySelector<HTMLElement>(`[gs-id="${w.uid}"]`);
+		if (el && grid) grid.update(el, { w: sp.w, h: sp.h });
 	}
 </script>
 
@@ -216,28 +269,42 @@
 					<div class="grid-stack-item-content">
 						{#if T}
 							{@const C = T.component}
-							<div class="relative h-full">
+							<div class="flex h-full flex-col">
 								{#if editing}
+									<!-- A rounded title pill that floats above the widget with a small
+									     gap (0.125rem) — the drag handle, size-cycle, and remove. -->
 									<div
-										class="widget-drag absolute inset-x-0 top-0 z-10 flex h-7 cursor-grab items-center justify-between rounded-t-xl border-b bg-muted/80 px-2 backdrop-blur active:cursor-grabbing"
+										class="widget-drag mb-0.5 flex h-6 shrink-0 cursor-grab items-center justify-between gap-2 rounded-md border bg-muted/80 px-2 backdrop-blur active:cursor-grabbing"
 									>
 										<span
-											class="flex items-center gap-1 text-[11px] font-medium text-muted-foreground"
+											class="flex min-w-0 items-center gap-1 text-[11px] font-medium text-muted-foreground"
 										>
-											<GripVertical class="size-3.5" />
-											{T.title}
+											<GripVertical class="size-3.5 shrink-0" />
+											<span class="truncate">{T.title}</span>
 										</span>
-										<button
-											type="button"
-											class="text-muted-foreground transition-colors hover:text-destructive"
-											aria-label="Remove widget"
-											onclick={() => dashboards.remove(w.uid)}
-										>
-											<X class="size-3.5" />
-										</button>
+										<span class="flex shrink-0 items-center gap-0.5">
+											{#if T.allowedSizes.length > 1}
+												<button
+													type="button"
+													class="rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+													aria-label="Resize widget"
+													onclick={() => cycleSize(w)}
+												>
+													<Maximize2 class="size-3" />
+												</button>
+											{/if}
+											<button
+												type="button"
+												class="rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+												aria-label="Remove widget"
+												onclick={() => dashboards.remove(w.uid)}
+											>
+												<X class="size-3.5" />
+											</button>
+										</span>
 									</div>
 								{/if}
-								<div class="h-full" class:pt-7={editing}>
+								<div class="min-h-0 flex-1">
 									<C size={w.size} {ctx} {editing} onOpen={() => onOpenWidget(w.type)} />
 								</div>
 							</div>
@@ -253,6 +320,6 @@
 	/* gridstack's content wrapper should hug the cell so our widgets fill it. */
 	:global(.grid-stack-item-content) {
 		inset: 0;
-		overflow: visible;
+		overflow: hidden;
 	}
 </style>

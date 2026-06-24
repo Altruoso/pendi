@@ -8,6 +8,9 @@
 	let { editing }: WidgetProps = $props();
 </script>
 
-<div class="h-full overflow-auto" class:pointer-events-none={editing}>
+<div
+	class="h-full overflow-auto [&>section]:!mb-0 [&>section]:h-full"
+	class:pointer-events-none={editing}
+>
 	<TodosCard />
 </div>
