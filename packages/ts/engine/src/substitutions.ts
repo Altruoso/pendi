@@ -62,6 +62,21 @@ const TAG_HINTS: [RegExp, string[]][] = [
   [/pool/i, ["cardio"]],
   [/park|trail/i, ["outdoor"]],
   [/kitchen/i, ["cooking", "indoor"]],
+  // Game hosts — organizational tags, no `cardio`, so they never become an
+  // indoor-cardio substitute; they just let "what runs games" read uniformly
+  // for a free-typed device (a Gaming PC is as much a host as a preset PS5).
+  [/gaming pc|\bpc\b|computer|desktop/i, ["pc", "indoor"]],
+  [/playstation|ps[45]|xbox|switch|console/i, ["console", "indoor"]],
+  // Instruments & making — capability tags for grouping/seeding, not cardio.
+  [/guitar|piano|keyboard|midi|violin|drums?/i, ["music", "indoor"]],
+  [/easel|canvas|stylus|tablet|sketchbook/i, ["art", "indoor"]],
+  [/e-?reader|kindle|kobo/i, ["reading", "indoor", "relax"]],
+  // The racket IS the cardio item (badminton/tennis drills travel anywhere)…
+  [/racket|racquet/i, ["cardio"]],
+  // …but a court is a PLACE: tag it `outdoor` ONLY, never `cardio`, or the
+  // tier-3 selector (`cardio` && !`outdoor`) would wrongly pull a "tennis
+  // court" indoors on a rainy day.
+  [/court/i, ["outdoor"]],
 ];
 
 /** Best-effort tags for a label, from the keyword hints. */

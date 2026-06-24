@@ -13,7 +13,8 @@ test.describe('onboarding — email + password', () => {
 
 		await ob.aboutYouStep(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
 
-		// Commitments — the dialog editor that regresses most often.
+		// Act 2 "What you do" — commitments (the dialog editor that regresses most
+		// often) AND hobbies now live on one step: anchors, then chosen practices.
 		await ob.addCommitment(page, {
 			type: 'Work',
 			label: 'Morning shift',
@@ -22,19 +23,17 @@ test.describe('onboarding — email + password', () => {
 			end: '16:00',
 			location: 'Office'
 		});
+		await ob.addGoal(page, 'Piano practice');
+		await ob.addGoal(page, 'Evening run');
+		await ob.removeGoal(page, 'Evening run');
 		await ob.clickContinue(page);
 		await ob.expectStep(page, 4);
 
+		// Act 3 "What you have" — the manual add still works alongside the seeded groups.
 		await ob.addAmenity(page, 'Home gym');
 		// Removal works too, not only adding.
 		await ob.addAmenity(page, 'Standing desk');
 		await ob.removeAmenity(page, 'Standing desk');
-		await ob.clickContinue(page);
-		await ob.expectStep(page, 5);
-
-		await ob.addGoal(page, 'Piano practice');
-		await ob.addGoal(page, 'Evening run');
-		await ob.removeGoal(page, 'Evening run');
 
 		await ob.finish(page);
 		// The saved profile must actually load into a built day plan (not the
@@ -51,11 +50,9 @@ test.describe('onboarding — email + password', () => {
 		});
 		await ob.aboutYouStep(page, { name: 'Skip User', location: 'Oslo' });
 
-		// Commitments, amenities, and hobbies are all optional — skip straight to finish.
+		// "What you do" and "What you have" are both optional — skip to finish.
 		await ob.clickContinue(page);
 		await ob.expectStep(page, 4);
-		await ob.clickContinue(page);
-		await ob.expectStep(page, 5);
 		await ob.finish(page);
 	});
 

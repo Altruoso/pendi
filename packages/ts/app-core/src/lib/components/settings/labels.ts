@@ -43,6 +43,24 @@ export const GOAL_LABEL: Record<GoalCategory, string> = Object.fromEntries(
 	GOAL_CATEGORIES.map((c) => [c.v, c.l])
 ) as Record<GoalCategory, string>;
 
+// Act 3 ("what you have to do what you do") — the warm per-activity title and
+// the "you do X, got a Y?" prompt that thread the narrative from the practices
+// the user just named. Only categories with a resource seeding appear; chores /
+// other have none and fall back to the manual add.
+export const RESOURCE_GROUP_COPY: Partial<Record<GoalCategory, { title: string; prompt: string }>> =
+	{
+		exercise: { title: 'For your workouts', prompt: 'You do workouts — a gym, or gear at home?' },
+		play: { title: 'For gaming', prompt: 'You game — what do you play on?' },
+		create: {
+			title: 'For making things',
+			prompt: 'You make things — a desk, a tablet and stylus?'
+		},
+		practice: { title: 'For your practice', prompt: "You're practicing — what do you do it on?" },
+		read: { title: 'For reading', prompt: 'You read — an e-reader, or a cozy corner?' },
+		relax: { title: 'For unwinding', prompt: 'Somewhere to unwind — a balcony, a park nearby?' },
+		social: { title: 'For getting together', prompt: 'Somewhere to gather — a court, a balcony?' }
+	};
+
 export const WINDOWS: { v: TimeWindow; l: string }[] = [
 	{ v: 'anytime', l: 'Anytime' },
 	{ v: 'morning', l: 'Morning' },
