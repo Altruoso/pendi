@@ -2,6 +2,7 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import SectionHeader from '@pendi/ui/section-header';
 	import { CalendarClock, Home } from '@lucide/svelte';
 	import CommitmentsEditor from '$lib/components/settings/commitments-editor.svelte';
 	import AmenitiesEditor from '$lib/components/settings/amenities-editor.svelte';
@@ -24,22 +25,20 @@
 	</p>
 
 	<section class="space-y-3">
-		<h2 class="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
-			<CalendarClock class="size-5 text-primary" /> Commitments
-		</h2>
-		<p class="text-sm text-muted-foreground">
-			Work, school, classes, appointments — the anchors your day is built around.
-		</p>
+		<SectionHeader
+			icon={CalendarClock}
+			title="Commitments"
+			subtitle="Work, school, classes, appointments — the anchors your day is built around."
+		/>
 		<CommitmentsEditor {form} />
 	</section>
 
 	<section class="space-y-3">
-		<h2 class="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
-			<Home class="size-5 text-primary" /> Amenities
-		</h2>
-		<p class="text-sm text-muted-foreground">
-			Gym, kitchen, park, your setup — what you can reach for when Pendi plans.
-		</p>
+		<SectionHeader
+			icon={Home}
+			title="Amenities"
+			subtitle="Gym, kitchen, park, your setup — what you can reach for when Pendi plans."
+		/>
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	</section>
 
