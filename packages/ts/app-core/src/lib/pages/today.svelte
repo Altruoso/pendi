@@ -6,7 +6,12 @@
 		PlanBlock,
 		TimeKind
 	} from '@pendi/types';
-	import { groggyWindows, projectedSleepCycle, sleepGuidance } from '@pendi/engine';
+	import {
+		cycleDonutModel,
+		groggyWindows,
+		projectedSleepCycle,
+		sleepGuidance
+	} from '@pendi/engine';
 	import { onMount, tick } from 'svelte';
 	import {
 		getLocalTimeZone,
@@ -22,6 +27,8 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
+	import CycleDonut from '@pendi/ui/cycle-donut';
+	import NeedsBars from '@pendi/ui/needs-bars';
 	import { Button } from '@pendi/ui/button';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
@@ -37,11 +44,14 @@
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import MakeRoom from '$lib/components/make-room.svelte';
-	import WellbeingCard from '$lib/components/wellbeing-card.svelte';
+	import WellbeingDonut from '$lib/components/wellbeing-donut.svelte';
+	import DonutDetail from '$lib/components/donut-detail.svelte';
 	import {
 		moveBlock,
 		resizeBlock,
 		removeThisDay,
+		addOneTime,
+		hhmm,
 		fieldsOf,
 		ENGINE_SUGGESTED
 	} from '$lib/events.js';
@@ -117,7 +127,67 @@
 		});
 	}
 	const openDay = () => withTransition(() => (dayOpen = true));
-	const closeDay = () => withTransition(() => (dayOpen = false));
+	const closeDay = () =>
+		withTransition(() => {
+			dayOpen = false;
+			focusUid = null;
+		});
+
+	// The Wellbeing donut: a doorway that morphs into its detail view, and the
+	// recommendation → timeline-focus flow it drives.
+	let donutOpen = $state(false);
+	let focusUid = $state<string | null>(null);
+	const openDonut = () => withTransition(() => (donutOpen = true));
+	const closeDonut = () => withTransition(() => (donutOpen = false));
+	// From a recommendation: close the donut, open the timeline, focus the block —
+	// one transition (both view-transition names live on the document root).
+	function focusBlockOnTimeline(uid: string) {
+		withTransition(() => {
+			donutOpen = false;
+			dayOpen = true;
+			focusUid = uid;
+		});
+	}
+	// Reach rows aren't placed yet: drop a reversible one-time block at a sensible
+	// time, rebuild so it exists in the plan, then transition in focused on it.
+	async function planAndFocus(prefill: {
+		title: string;
+		kind: TimeKind;
+		activityType: ActivityType;
+	}) {
+		try {
+			const uid = await addOneTime(dateStr, {
+				title: prefill.title,
+				kind: prefill.kind,
+				activityType: prefill.activityType,
+				start: hhmm(defaultAddMin()),
+				durationMin: 60
+			});
+			await refreshQuiet(false);
+			await tick();
+			focusBlockOnTimeline(uid);
+		} catch {
+			toast.error("Couldn't add that just now.");
+		}
+	}
+	// The single-cycle donut model for the viewed day — the home widget, the
+	// detail, and the day-open companion all read from it.
+	const dayModel = $derived.by(() => {
+		if (view !== 'ready' || !plan?.balance || !profile) return null;
+		try {
+			return cycleDonutModel({
+				balance: plan.balance,
+				quota: plan.quota,
+				profile,
+				measuredSleepMin:
+					health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
+				measuredMovementMin:
+					health.snapshot?.workoutHistory?.find((w) => w.date === dateStr)?.minutes ?? null
+			});
+		} catch {
+			return null;
+		}
+	});
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -728,29 +798,79 @@
 			     today itself as one cell. The full timeline is one tap away ("Open
 			     the day"), so the overview stays a calm glance, not an info-dump. -->
 			{#if dayOpen}
-				<div class="mb-3 flex items-center justify-between gap-2">
-					<Button variant="ghost" size="sm" class="gap-1.5" onclick={closeDay}>
-						<ChevronLeft class="size-4" /> Overview
-					</Button>
-					<div class="flex flex-wrap justify-end gap-2">
-						<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
-							<Clock class="size-4" /> Offer free time
-						</Button>
-						<!-- AI is the optional fast path; "Add event" is the manual door. Opens the
-						     Pendi chat prefilled to suggest how to fill the viewed day's free time. -->
-						<Button
-							size="sm"
-							variant="outline"
-							class="gap-1.5"
-							href="/chat/pendi?draft={encodeURIComponent(
-								`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
-							)}"
-						>
-							<Sparkles class="size-4" /> Ask Pendi to plan
-						</Button>
-						<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
-							<Plus class="size-4" /> Add event
-						</Button>
+				<!-- The cycle settles in above the day; the controls gather to the
+				     left, and the empty space carries how the hours track + what's next. -->
+				<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
+					<div class="flex shrink-0 flex-col items-stretch gap-3">
+						{#if dayModel}
+							<CycleDonut
+								segments={dayModel.segments}
+								ideal={dayModel.ideal}
+								lenses={dayModel.lenses}
+								centerTitle={relLabel}
+								centerSub=""
+								ariaLabel="How this day's 24 hours are shaped against your targets (the dashed inner ring)"
+								class="mx-auto size-32"
+							/>
+						{/if}
+						<div class="flex w-full flex-col gap-2">
+							<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={closeDay}>
+								<ChevronLeft class="size-4" /> Overview
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								onclick={() => (offerOpen = true)}
+							>
+								<Clock class="size-4" /> Offer free time
+							</Button>
+							<!-- AI is the optional fast path; "Add event" is the manual door. -->
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								href="/chat/pendi?draft={encodeURIComponent(
+									`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
+								)}"
+							>
+								<Sparkles class="size-4" /> Ask Pendi to plan
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								onclick={() => openAdd()}
+							>
+								<Plus class="size-4" /> Add event
+							</Button>
+						</div>
+					</div>
+					<div class="min-w-0 flex-1 space-y-3">
+						{#if dayModel}
+							<div class="rounded-xl border p-3">
+								<NeedsBars rows={dayModel.needRows} />
+							</div>
+						{/if}
+						{#if upNextBlock}
+							<button
+								type="button"
+								class="flex w-full items-center gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+								onclick={() => focusBlockOnTimeline(upNextBlock!.uid)}
+							>
+								<span class="min-w-0 flex-1">
+									<span
+										class="block text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+										>Up next</span
+									>
+									<span class="block truncate text-sm font-medium">{upNextBlock.title}</span>
+									<span class="block text-xs text-muted-foreground"
+										>{clockOf(upNextBlock.start)}</span
+									>
+								</span>
+								<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+							</button>
+						{/if}
 					</div>
 				</div>
 				<div style="view-transition-name: day-canvas">
@@ -775,8 +895,19 @@
 						onResize={commitResize}
 						onAdd={openAdd}
 						onRemove={commitRemove}
+						focusedUid={focusUid ?? undefined}
 					/>
 				</div>
+			{:else if donutOpen && profile}
+				<DonutDetail
+					{plan}
+					{profile}
+					date={dateStr}
+					centerTitle={relLabel}
+					onFocusBlock={focusBlockOnTimeline}
+					onPlanAndFocus={planAndFocus}
+					onClose={closeDonut}
+				/>
 			{:else}
 				{#if profile}
 					<MakeRoom
@@ -853,10 +984,16 @@
 							</span>
 						{/if}
 					</button>
-					{#if profile}
-						<WellbeingCard {plan} {profile} />
-					{/if}
 					<TodosCard />
+					{#if profile}
+						<WellbeingDonut
+							{plan}
+							{profile}
+							date={dateStr}
+							centerTitle={relLabel}
+							onOpen={openDonut}
+						/>
+					{/if}
 				</div>
 				<PursuitNudge />
 			{/if}
@@ -904,7 +1041,8 @@
 	   `day-canvas` transition name. View-transition pseudo-elements live on the
 	   document root, so they must be global. Durations per DESIGN.md §Motion
 	   (150–250ms, ease-out). */
-	:global(::view-transition-group(day-canvas)) {
+	:global(::view-transition-group(day-canvas)),
+	:global(::view-transition-group(wellbeing-donut)) {
 		animation-duration: 240ms;
 		animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 	}
