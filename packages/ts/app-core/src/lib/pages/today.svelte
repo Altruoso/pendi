@@ -4,7 +4,8 @@
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
-		TimeKind
+		TimeKind,
+		Todo
 	} from '@pendi/types';
 	import {
 		cycleDonutModel,
@@ -44,9 +45,10 @@
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import MakeRoom from '$lib/components/make-room.svelte';
 	import DonutDetail from '$lib/components/donut-detail.svelte';
-	import WidgetBoard from '$lib/components/widget-board.svelte';
-	import type { WidgetContext } from '@pendi/widgets';
-	import { dashboards } from '@pendi/widgets';
+	import Pomodoro from '$lib/components/pomodoro.svelte';
+	import { WidgetBoard, dashboards } from '@pendi/widgets';
+	import type { WidgetContext, DashboardState } from '@pendi/widgets';
+	import { todosData } from '$lib/todos-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
@@ -180,9 +182,37 @@
 		}
 	});
 
+	// The focus-timer dialog the to-dos widget reaches for via ctx (the widgets
+	// package stays pure — the app owns the Pomodoro + its api recording).
+	let pomoOpen = $state(false);
+	let pomoTodo = $state<Todo | null>(null);
+
 	// What the widget board threads into every widget (none refetch the plan).
+	// app-core owns the singletons, so it builds the app-specific slices (clock
+	// preference, measured health, the to-do plate + its actions) here.
 	const widgetCtx = $derived.by(
-		(): WidgetContext => ({ plan, profile, date: dateStr, isToday, config: {} })
+		(): WidgetContext => ({
+			plan,
+			profile,
+			date: dateStr,
+			isToday,
+			hour12: prefs.current.clock === '12h',
+			measuredSleepMin: health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
+			measuredMovementMin:
+				health.snapshot?.workoutHistory?.find((w) => w.date === dateStr)?.minutes ?? null,
+			todos: {
+				items: todosData.items,
+				focusCount: todosData.focusCount,
+				add: todosData.add,
+				toggle: todosData.toggle,
+				remove: todosData.remove,
+				startFocus: (t) => {
+					pomoTodo = t;
+					pomoOpen = true;
+				}
+			},
+			config: {}
+		})
 	);
 	// A widget's doorway maps to the page's morph for that surface.
 	function onOpenWidget(type: string) {
@@ -483,6 +513,7 @@
 	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
+		void todosData.load();
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
@@ -492,6 +523,18 @@
 			started = true;
 			await buildDay();
 		}
+	});
+
+	// When signed in, sync the board to the server (the widgets package stays
+	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
+	// on-device (no session) stay localStorage-only. The store casts the wire
+	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
+	$effect(() => {
+		if (!auth.isLoggedIn) return;
+		dashboards.configureSync({
+			load: async () => (await api.getDashboards()) as DashboardState | null,
+			save: (s) => api.saveDashboards(s)
+		});
 	});
 
 	// Logging out flips auth.isLoggedIn, but this page already mounted with a
@@ -948,6 +991,12 @@
 				onsaved={buildDay}
 			/>
 			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />
+			<Pomodoro
+				bind:open={pomoOpen}
+				todoId={pomoTodo?.id}
+				title={pomoTodo?.title}
+				onrecorded={() => todosData.load()}
+			/>
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<p class="font-medium">Let's finish setting up your days.</p>

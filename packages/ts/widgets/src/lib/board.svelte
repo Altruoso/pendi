@@ -6,14 +6,17 @@
 	// action); gridstack owns runtime drag/resize and reports back via `change`.
 	// Re-init only when the active dashboard / its set / its columns / edit-mode
 	// change (a remount key) — a plain drag/resize never remounts.
+	//
+	// This board is transport-agnostic: server sync is wired by the app (it owns
+	// the API client + session), via dashboards.configureSync(). Here we only
+	// init the store and drive the grid.
 	import { onMount } from 'svelte';
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
-	import { dashboards, type DashboardType, SIZE_SPANS } from '@pendi/widgets';
-	import type { WidgetContext, PlacedWidget, DashboardState } from '@pendi/widgets';
-	import { widgetType, allWidgetTypes, KNOWN_TYPES } from '$lib/widgets/registry.js';
-	import { api } from '$lib/api.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { dashboards, type DashboardType } from './dashboards.svelte.js';
+	import { SIZE_SPANS } from './sizes.js';
+	import type { WidgetContext, PlacedWidget } from './types.js';
+	import { widgetType, allWidgetTypes, KNOWN_TYPES } from './registry.js';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import {
@@ -42,18 +45,6 @@
 	let grid: GridStack | undefined;
 
 	onMount(() => dashboards.init(KNOWN_TYPES));
-
-	// When signed in, sync the board to the server (the package stays transport-
-	// agnostic — we inject the API client here). Idempotent; local/BYOK/on-device
-	// (no session) stay localStorage-only. The store casts the wire shape back to
-	// its own (size: WidgetSize) — it owns + validated what it saved.
-	$effect(() => {
-		if (!auth.isLoggedIn) return;
-		dashboards.configureSync({
-			load: async () => (await api.getDashboards()) as DashboardState | null,
-			save: (state) => api.saveDashboards(state)
-		});
-	});
 
 	const active = $derived(dashboards.active);
 	const dims = $derived(dashboards.grid);

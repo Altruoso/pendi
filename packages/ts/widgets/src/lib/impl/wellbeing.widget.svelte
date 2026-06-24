@@ -2,14 +2,14 @@
 	// The daily-balance donut — a doorway that morphs into the detail (View
 	// Transition `wellbeing-donut`). Density-aware: just the donut when small,
 	// donut + state lines at medium, donut + the ideal-vs-actual needs bars when
-	// there's room. Reality over allotment: measured sleep/movement win.
-	import type { WidgetProps } from '@pendi/widgets';
+	// there's room. Reality over allotment: measured sleep/movement win (threaded
+	// in via ctx — the package can't reach the app's health snapshot directly).
+	import type { WidgetProps } from '../types.js';
+	import { pixelDensity } from '../sizes.js';
 	import { cycleDonutModel } from '@pendi/engine';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
 	import { HeartPulse, ChevronRight } from '@lucide/svelte';
-	import { health } from '$lib/health.svelte.js';
-	import { pixelDensity } from '@pendi/widgets';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 
@@ -17,12 +17,6 @@
 	let ch = $state(0);
 	const density = $derived(pixelDensity(cw, ch));
 
-	const measuredSleepMin = $derived(
-		health.snapshot?.nights.find((n) => n.date === ctx.date)?.asleepMin ?? null
-	);
-	const measuredMovementMin = $derived(
-		health.snapshot?.workoutHistory?.find((w) => w.date === ctx.date)?.minutes ?? null
-	);
 	const model = $derived.by(() => {
 		if (!ctx.plan?.balance || !ctx.profile) return null;
 		try {
@@ -30,8 +24,8 @@
 				balance: ctx.plan.balance,
 				quota: ctx.plan.quota,
 				profile: ctx.profile,
-				measuredSleepMin,
-				measuredMovementMin
+				measuredSleepMin: ctx.measuredSleepMin,
+				measuredMovementMin: ctx.measuredMovementMin
 			});
 		} catch {
 			return null;

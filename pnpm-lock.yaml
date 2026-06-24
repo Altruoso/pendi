@@ -1264,9 +1264,21 @@ importers:
 
   packages/ts/widgets:
     dependencies:
+      "@lucide/svelte":
+        specifier: ^1.17.0
+        version: 1.17.0(svelte@5.56.3(@typescript-eslint/types@8.61.0))
+      "@pendi/engine":
+        specifier: workspace:*
+        version: link:../engine
       "@pendi/types":
         specifier: workspace:*
         version: link:../types
+      "@pendi/ui":
+        specifier: workspace:*
+        version: link:../ui
+      gridstack:
+        specifier: "catalog:"
+        version: 12.6.0
     devDependencies:
       "@eslint/js":
         specifier: ^10.0.1

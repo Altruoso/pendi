@@ -2,3 +2,7 @@
    (via '@pendi/app-core/styles') so their Tailwind build scans the packaged
    components for class names — the same mechanism as @pendi/ui/styles. */
 @source "../dist";
+
+/* The widget components now live in @pendi/widgets; pull in its source-scan so
+   their utility classes survive the consuming app's tree-shake too. */
+@import '@pendi/widgets/styles';

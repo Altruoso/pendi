@@ -1,0 +1,3 @@
+/* Scan the built widgets so their Tailwind utilities survive the consuming
+   app's tree-shake. Imported by @pendi/app-core's app.css. */
+@source "../dist";

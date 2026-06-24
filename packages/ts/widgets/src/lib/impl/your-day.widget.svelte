@@ -3,14 +3,23 @@
 	// (View Transition `day-canvas`, owned by the page). Density-aware: it summarizes
 	// in a small box and elaborates with room (coming-up list + a log-the-last-event
 	// nudge), so it fits any size without being cut.
-	import type { WidgetProps } from '@pendi/widgets';
+	import type { WidgetProps } from '../types.js';
+	import { pixelDensity } from '../sizes.js';
 	import { CalendarClock, ChevronRight, CircleHelp } from '@lucide/svelte';
-	import { formatClock } from '$lib/time-format.js';
-	import { pixelDensity } from '@pendi/widgets';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 
-	const clockOf = (iso: string) => formatClock(iso.slice(11, 16));
+	// The package can't reach app-core's time-format/prefs singleton, so format the
+	// block's wall-clock time (`iso.slice(11,16)` → "HH:MM") against ctx.hour12.
+	const clockOf = (iso: string) => {
+		const h = Number(iso.slice(11, 13));
+		const m = iso.slice(14, 16);
+		if (!ctx.hour12) return `${String(((h % 24) + 24) % 24).padStart(2, '0')}:${m}`;
+		const hh = ((h % 24) + 24) % 24;
+		const period = hh < 12 ? 'AM' : 'PM';
+		const h12 = hh % 12 === 0 ? 12 : hh % 12;
+		return `${h12}:${m} ${period}`;
+	};
 	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 
 	let cw = $state(0);

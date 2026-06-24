@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { GeneratedDayPlan, OnboardingProfile } from '@pendi/types';
+import type { GeneratedDayPlan, OnboardingProfile, Todo } from '@pendi/types';
 
 /**
  * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
@@ -24,6 +24,23 @@ export interface WidgetContext {
 	profile: OnboardingProfile | null;
 	date: string;
 	isToday: boolean;
+	/** The user's clock preference — widgets format wall-clock times against it
+	 *  (the package can't reach app-core's prefs singleton, so it's threaded in). */
+	hour12: boolean;
+	/** Measured sleep/movement for the viewed day, from the health snapshot the
+	 *  app owns (null when unavailable) — reality wins over the planned allotment. */
+	measuredSleepMin: number | null;
+	measuredMovementMin: number | null;
+	/** The to-do plate + focus sessions, owned by the app (api/optimistic writes)
+	 *  and threaded in so the widget stays a pure list with no client of its own. */
+	todos: {
+		items: Todo[];
+		focusCount: number;
+		add: (title: string) => void;
+		toggle: (todo: Todo, done: boolean) => void;
+		remove: (todo: Todo) => void;
+		startFocus: (todo: Todo | null) => void;
+	};
 	/** Per-placement opaque config (future widget types read their slice here). */
 	config: Record<string, unknown>;
 }
