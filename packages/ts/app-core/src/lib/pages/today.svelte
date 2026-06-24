@@ -7,7 +7,7 @@
 		TimeKind
 	} from '@pendi/types';
 	import { groggyWindows, projectedSleepCycle, sleepGuidance } from '@pendi/engine';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		getLocalTimeZone,
 		today,
@@ -65,16 +65,47 @@
 	// Overview-first home: the full day timeline opens from its "Your day" cell.
 	let dayOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
-	// A light "now → next" cue so the home reads as time, not a static plan. The
-	// next not-yet-started block (instant comparison, so timezone-safe), today only.
-	const upNext = $derived.by(() => {
+	// A live "what's happening" read for the Your-day preview — recomputed each
+	// minute (minuteTick) so now/next stays honest without a plan refresh. Instant
+	// comparison, so it's timezone-safe. Today only; null on past/future days.
+	const clockOf = (iso: string) => formatClock(iso.slice(11, 16));
+	const currentBlock = $derived.by(() => {
+		void minuteTick;
 		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
 		const now = Date.now();
-		const next = plan.blocks
-			.filter((b) => Date.parse(b.start) > now)
-			.sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
-		return next ? next.title : null;
+		return plan.blocks.find((b) => Date.parse(b.start) <= now && now < Date.parse(b.end)) ?? null;
 	});
+	const upNextBlock = $derived.by(() => {
+		void minuteTick;
+		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
+		const now = Date.now();
+		return (
+			plan.blocks
+				.filter((b) => Date.parse(b.start) > now)
+				.sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0] ?? null
+		);
+	});
+
+	// Open/close the day with a View Transition — the "Your day" cell morphs into
+	// the full timeline (shared `day-canvas` name) and back. Falls back to an
+	// instant swap without the API, or when the user prefers reduced motion.
+	function withTransition(apply: () => void) {
+		const doc = document as Document & {
+			startViewTransition?: (cb: () => Promise<void> | void) => unknown;
+		};
+		const reduce =
+			typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (!doc.startViewTransition || reduce) {
+			apply();
+			return;
+		}
+		doc.startViewTransition(async () => {
+			apply();
+			await tick();
+		});
+	}
+	const openDay = () => withTransition(() => (dayOpen = true));
+	const closeDay = () => withTransition(() => (dayOpen = false));
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -560,7 +591,7 @@
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else}
-		<header class="mb-7 space-y-4">
+		<header class="mb-7 space-y-4" style="view-transition-name: day-header">
 			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
@@ -686,7 +717,7 @@
 			     the day"), so the overview stays a calm glance, not an info-dump. -->
 			{#if dayOpen}
 				<div class="mb-3 flex items-center justify-between gap-2">
-					<Button variant="ghost" size="sm" class="gap-1.5" onclick={() => (dayOpen = false)}>
+					<Button variant="ghost" size="sm" class="gap-1.5" onclick={closeDay}>
 						<ChevronLeft class="size-4" /> Overview
 					</Button>
 					<div class="flex flex-wrap justify-end gap-2">
@@ -710,28 +741,30 @@
 						</Button>
 					</div>
 				</div>
-				<DayTimeline
-					blocks={plan.blocks}
-					energyCurve={plan.energyCurve}
-					date={dateStr}
-					wake={plan.wakeOverride ?? profile?.wake}
-					sleep={profile?.sleep}
-					sunrise={plan.weather?.sunrise}
-					sunset={plan.weather?.sunset}
-					weatherEvents={plan.weather?.events ?? []}
-					{melatonin}
-					{groggy}
-					{recBedtime}
-					{recWake}
-					{recWakeHint}
-					hour12={prefs.current.clock === '12h'}
-					now
-					onEdit={openDetails}
-					onMove={commitMove}
-					onResize={commitResize}
-					onAdd={openAdd}
-					onRemove={commitRemove}
-				/>
+				<div style="view-transition-name: day-canvas">
+					<DayTimeline
+						blocks={plan.blocks}
+						energyCurve={plan.energyCurve}
+						date={dateStr}
+						wake={plan.wakeOverride ?? profile?.wake}
+						sleep={profile?.sleep}
+						sunrise={plan.weather?.sunrise}
+						sunset={plan.weather?.sunset}
+						weatherEvents={plan.weather?.events ?? []}
+						{melatonin}
+						{groggy}
+						{recBedtime}
+						{recWake}
+						{recWakeHint}
+						hour12={prefs.current.clock === '12h'}
+						now
+						onEdit={openDetails}
+						onMove={commitMove}
+						onResize={commitResize}
+						onAdd={openAdd}
+						onRemove={commitRemove}
+					/>
+				</div>
 			{:else}
 				{#if profile}
 					<MakeRoom
@@ -746,11 +779,13 @@
 					/>
 				{/if}
 				<div class="mb-4 grid gap-3 sm:grid-cols-2">
-					<!-- Today, as a cell: a glance + the doorway to the full timeline. -->
+					<!-- Today, as a cell: a LIVE preview of what's happening now + the
+					     doorway that morphs into the full timeline (the app's old face). -->
 					<button
 						type="button"
-						class="flex flex-col rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30 sm:col-span-2"
-						onclick={() => (dayOpen = true)}
+						class="flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30 sm:col-span-2"
+						style="view-transition-name: day-canvas"
+						onclick={openDay}
 					>
 						<span class="flex items-center gap-2.5">
 							<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -761,11 +796,50 @@
 									>Your day</span
 								>
 								<span class="block truncate text-xs text-muted-foreground">
-									{plan.blocks.length} on your timeline{upNext ? ` · up next: ${upNext}` : ''}
+									{plan.blocks.length} on your timeline
 								</span>
 							</span>
 							<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
 						</span>
+
+						{#if currentBlock}
+							<span
+								class="block rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
+								style="border-color: var(--kind-{currentBlock.kind})"
+							>
+								<span
+									class="flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+								>
+									<span
+										class="size-1.5 rounded-full"
+										style="background: var(--kind-{currentBlock.kind})"
+									></span>
+									Happening now
+								</span>
+								<span class="mt-0.5 block truncate text-sm font-medium text-foreground">
+									{currentBlock.title}
+								</span>
+								<span class="block text-xs text-muted-foreground">
+									{clockOf(currentBlock.start)}–{clockOf(currentBlock.end)}
+								</span>
+								{#if currentBlock.recommendation}
+									<span class="mt-1 line-clamp-2 block text-xs text-muted-foreground/90">
+										{currentBlock.recommendation}
+									</span>
+								{/if}
+							</span>
+						{:else if upNextBlock}
+							<span class="block rounded-lg bg-muted/40 px-3 py-2">
+								<span class="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+									Up next
+								</span>
+								<span class="mt-0.5 block truncate text-sm font-medium text-foreground">
+									{upNextBlock.title}
+								</span>
+								<span class="block text-xs text-muted-foreground">{clockOf(upNextBlock.start)}</span
+								>
+							</span>
+						{/if}
 					</button>
 					{#if profile}
 						<WellbeingCard {plan} {profile} />
@@ -812,3 +886,26 @@
 		{/if}
 	{/if}
 </main>
+
+<style>
+	/* The "Your day" cell morphs into the full timeline (and back) via a shared
+	   `day-canvas` transition name. View-transition pseudo-elements live on the
+	   document root, so they must be global. Durations per DESIGN.md §Motion
+	   (150–250ms, ease-out). */
+	:global(::view-transition-group(day-canvas)) {
+		animation-duration: 240ms;
+		animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+	}
+	:global(::view-transition-old(root)),
+	:global(::view-transition-new(root)) {
+		animation-duration: 180ms;
+	}
+	/* The JS already skips the transition under reduced motion; belt-and-braces. */
+	@media (prefers-reduced-motion: reduce) {
+		:global(::view-transition-group(*)),
+		:global(::view-transition-old(*)),
+		:global(::view-transition-new(*)) {
+			animation: none !important;
+		}
+	}
+</style>
