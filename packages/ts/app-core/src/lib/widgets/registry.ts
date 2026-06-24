@@ -24,7 +24,7 @@ export const WIDGETS: Record<string, WidgetType> = {
 		title: 'Wellbeing',
 		description: 'The daily balance donut vs your ideal.',
 		icon: HeartPulse,
-		allowedSizes: ['tall', 'block', 'panel', 'canvas', 'wide', 'tile'],
+		allowedSizes: ['tile', 'tall', 'wide', 'block', 'tower', 'panel', 'canvas'],
 		defaultSize: 'tall',
 		component: WellbeingWidget
 	},

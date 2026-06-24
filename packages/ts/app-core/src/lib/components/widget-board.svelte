@@ -81,18 +81,28 @@
 		}
 	}
 
-	/** Nearest allowed size to a (w,h) span — widgets resize ONLY to their sizes. */
+	/** Allowed sizes that actually FIT the current grid (gridstack clamps width to
+	 *  the column count, so a 3-wide size is unreachable on a 2-col board). */
+	const fittingSizes = (type: string) =>
+		(widgetType(type)?.allowedSizes ?? []).filter((s) => SIZE_SPANS[s].w <= dims.columns);
+
+	/** Nearest grid-fitting allowed size to a (w,h) span — widgets resize ONLY to
+	 *  their sizes. On a tie, prefer the LARGER size so a deliberate drag-bigger
+	 *  never snaps DOWN to a smaller box (the revert bug). */
 	function snapSize(type: string, w: number, h: number): PlacedWidget['size'] | null {
-		const sizes = widgetType(type)?.allowedSizes ?? [];
+		const sizes = fittingSizes(type);
 		if (!sizes.length) return null;
 		let best = sizes[0];
 		let bestD = Infinity;
+		let bestArea = 0;
 		for (const s of sizes) {
 			const sp = SIZE_SPANS[s];
 			const d = (sp.w - w) ** 2 + (sp.h - h) ** 2;
-			if (d < bestD) {
-				bestD = d;
+			const area = sp.w * sp.h;
+			if (d < bestD || (d === bestD && area > bestArea)) {
 				best = s;
+				bestD = d;
+				bestArea = area;
 			}
 		}
 		return best;
@@ -138,9 +148,9 @@
 		};
 	}
 
-	/** Cycle a widget through its allowed sizes (the explicit resize affordance). */
+	/** Cycle a widget through its grid-fitting allowed sizes (explicit resize). */
 	function cycleSize(w: PlacedWidget) {
-		const sizes = widgetType(w.type)?.allowedSizes ?? [];
+		const sizes = fittingSizes(w.type);
 		if (sizes.length < 2) return;
 		const next = sizes[(sizes.indexOf(w.size) + 1) % sizes.length];
 		const sp = SIZE_SPANS[next];
