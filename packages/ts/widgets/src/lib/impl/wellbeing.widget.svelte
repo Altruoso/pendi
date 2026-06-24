@@ -130,6 +130,10 @@
 				</ul>
 			{/if}
 		</div>
+	{:else if ctx.planLoading}
+		<div class="flex min-h-0 flex-1 items-center justify-center">
+			<div class="size-28 animate-pulse rounded-full bg-muted/60"></div>
+		</div>
 	{:else}
 		<p class="mt-2 text-sm text-muted-foreground">
 			Your cycle picture appears once the day is planned.

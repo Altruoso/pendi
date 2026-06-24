@@ -24,6 +24,9 @@ export interface WidgetContext {
 	profile: OnboardingProfile | null;
 	date: string;
 	isToday: boolean;
+	/** True while the day plan is being generated — plan-consuming widgets show
+	 *  their own loader (the page shell renders immediately, no full-page skeleton). */
+	planLoading: boolean;
 	/** The user's clock preference — widgets format wall-clock times against it
 	 *  (the package can't reach app-core's prefs singleton, so it's threaded in). */
 	hour12: boolean;

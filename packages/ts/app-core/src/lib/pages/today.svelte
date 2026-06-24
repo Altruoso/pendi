@@ -196,6 +196,7 @@
 			profile,
 			date: dateStr,
 			isToday,
+			planLoading: view === 'loading',
 			hour12: prefs.current.clock === '12h',
 			measuredSleepMin: health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
 			measuredMovementMin:
@@ -838,17 +839,11 @@
 			{/if}
 		</header>
 
-		{#if view === 'loading'}
-			<div class="space-y-2.5">
-				{#each Array(5), i (i)}
-					<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
-				{/each}
-			</div>
-		{:else if view === 'ready' && plan}
-			<!-- The home is a total overview — every way to spend your time, with
-			     today itself as one cell. The full timeline is one tap away ("Open
-			     the day"), so the overview stays a calm glance, not an info-dump. -->
-			{#if dayOpen}
+		{#if view === 'ready' || view === 'loading'}
+			<!-- The shell + board render immediately once signed in — only the
+			     plan-fed widgets wait (their own loaders), never the whole page. The
+			     plan-dependent surfaces below are guarded until the plan arrives. -->
+			{#if dayOpen && plan}
 				<!-- The cycle settles in above the day; the controls gather to the
 				     left, and the empty space carries how the hours track + what's next. -->
 				<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
@@ -949,7 +944,7 @@
 						focusedUid={focusUid ?? undefined}
 					/>
 				</div>
-			{:else if donutOpen && profile}
+			{:else if donutOpen && profile && plan}
 				<DonutDetail
 					{plan}
 					{profile}
@@ -960,7 +955,7 @@
 					onClose={closeDonut}
 				/>
 			{:else}
-				{#if profile}
+				{#if profile && plan}
 					<MakeRoom
 						{plan}
 						{profile}

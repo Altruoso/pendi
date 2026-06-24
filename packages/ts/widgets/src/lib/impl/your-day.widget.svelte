@@ -67,14 +67,19 @@
 				.sort((a, b) => blockMin(b.end) - blockMin(a.end))[0] ?? null
 		);
 	});
+	// The plan is still generating and we have nothing yet → show our own loader
+	// (the page no longer skeletons wholesale; only plan-fed widgets wait).
+	const loading = $derived(ctx.planLoading && !ctx.plan);
 	const subtitle = $derived(
-		density !== 'compact'
-			? `${blocks.length} on your timeline`
-			: currentBlock
-				? `Now · ${currentBlock.title}`
-				: upNextBlock
-					? `Next · ${upNextBlock.title}`
-					: `${blocks.length} on your timeline`
+		loading
+			? 'Shaping your day…'
+			: density !== 'compact'
+				? `${blocks.length} on your timeline`
+				: currentBlock
+					? `Now · ${currentBlock.title}`
+					: upNextBlock
+						? `Next · ${upNextBlock.title}`
+						: `${blocks.length} on your timeline`
 	);
 </script>
 
@@ -101,7 +106,10 @@
 		<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
 	</button>
 
-	{#if density !== 'compact'}
+	{#if loading}
+		<div class="mt-1 min-h-12 flex-1 animate-pulse rounded-lg bg-muted/60"></div>
+	{/if}
+	{#if !loading && density !== 'compact'}
 		{#if currentBlock}
 			<div
 				class="rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
@@ -134,7 +142,7 @@
 		{/if}
 	{/if}
 
-	{#if density === 'expanded'}
+	{#if !loading && density === 'expanded'}
 		{#if lastUnlogged}
 			<button
 				type="button"
