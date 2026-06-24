@@ -46,6 +46,8 @@
 	import DonutDetail from '$lib/components/donut-detail.svelte';
 	import WidgetBoard from '$lib/components/widget-board.svelte';
 	import type { WidgetContext } from '$lib/widgets/types.js';
+	import { dashboards } from '$lib/widgets/dashboards.svelte.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
 		resizeBlock,
@@ -187,6 +189,13 @@
 		if (type === 'your-day') openDay();
 		else if (type === 'wellbeing') openDonut();
 	}
+
+	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar);
+	// a viewport floor keeps it centered on small screens.
+	const wideVp = new MediaQuery('(min-width: 768px)');
+	const boardWide = $derived(
+		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
+	);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -633,7 +642,7 @@
 	});
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
+<main class={boardWide ? 'max-w-none px-6 py-10 pb-28' : 'mx-auto max-w-2xl px-5 py-10 pb-28'}>
 	{#if view === 'guest'}
 		<!-- Logged-out landing — explicit actions, no auto-redirect. -->
 		<div class="flex min-h-[70vh] flex-col items-center justify-center text-center">

@@ -20,7 +20,7 @@
 		ensureOnboarded,
 		resetOnboardingStatus
 	} from '@pendi/app-core';
-	import NavPill from '@pendi/app-core/components/nav-pill';
+	import AppShell from '@pendi/app-core/components/app-shell';
 
 	// Module scope: configured before any page mounts. The web shell is the
 	// simple case — fixed hosted API, localStorage token, window.fetch.
@@ -83,7 +83,6 @@
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
 <Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
-{@render children()}
-{#if showNav}
-	<NavPill />
-{/if}
+<AppShell {showNav}>
+	{@render children()}
+</AppShell>
