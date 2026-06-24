@@ -283,7 +283,9 @@ export class PlansService {
         86400000,
     );
     if (Number.isNaN(span) || span < 0) return [];
-    const days = Math.min(span, 30) + 1;
+    // Up to a year — the Reflect tab's Year view buckets these into months.
+    // expandSchedule is pure/in-memory per day, so a year stays cheap.
+    const days = Math.min(span, 366) + 1;
     const versions = await this.schedules.listByUser(userId);
     const allOverrides = await this.overrides
       .byRange(userId, from, addDays(from, days - 1))

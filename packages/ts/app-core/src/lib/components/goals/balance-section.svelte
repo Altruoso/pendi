@@ -39,16 +39,16 @@
 	// the home page now, so here it's simply today.
 	const todayMarked = today;
 
-	// How far back the charts reach. The backend clamps history to 31 days, so
-	// Year stays disabled (honestly so) until longer history lands.
+	// How far back the charts reach. Year buckets the cycles into months (the API
+	// serves up to ~366 days).
 	type Range = 'week' | 'month' | 'year';
 	let range = $state<Range>('month');
 	const rangeStart = (r: Range): string =>
-		r === 'week' ? addDays(today, -6) : addDays(today, -29);
+		r === 'week' ? addDays(today, -6) : r === 'year' ? addDays(today, -364) : addDays(today, -29);
 
 	$effect(() => {
 		// Past cycles carry overrides (what actually happened). Refetch whenever
-		// the chosen range changes; Year never reaches this (it's disabled).
+		// the chosen range changes (Year pulls ~a year, bucketed into months below).
 		const from = rangeStart(range);
 		let cancelled = false;
 		void api
@@ -152,6 +152,26 @@
 	// recorded stages (deep/core/REM + the awake cap).
 	const sleepNights = $derived(health.snapshot?.nights ?? []);
 	const pastAndToday = $derived((history ?? []).filter((d) => d.date <= today));
+
+	// Year view: bucket daily rows into monthly averages so a long span stays
+	// readable (≤~12 bars instead of 365). Other ranges pass through unchanged.
+	function bucketMonthly(
+		rows: { date: string; value: number }[]
+	): { date: string; value: number }[] {
+		const m = new SvelteMap<string, { sum: number; n: number }>();
+		for (const r of rows) {
+			const ym = r.date.slice(0, 7);
+			const cur = m.get(ym) ?? { sum: 0, n: 0 };
+			cur.sum += r.value;
+			cur.n += 1;
+			m.set(ym, cur);
+		}
+		return [...m.entries()]
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([ym, { sum, n }]) => ({ date: `${ym}-01`, value: Math.round(sum / n) }));
+	}
+	const byRange = (rows: { date: string; value: number }[]) =>
+		range === 'year' ? bucketMonthly(rows) : rows;
 	const youTimeDays = $derived(
 		pastAndToday.map((d) => ({
 			date: d.date,
@@ -253,9 +273,7 @@
 			<Tabs.List>
 				<Tabs.Trigger value="week" class="px-3">Week</Tabs.Trigger>
 				<Tabs.Trigger value="month" class="px-3">Month</Tabs.Trigger>
-				<Tabs.Trigger value="year" class="px-3" disabled title="longer history coming soon">
-					Year
-				</Tabs.Trigger>
+				<Tabs.Trigger value="year" class="px-3">Year</Tabs.Trigger>
 			</Tabs.List>
 		</Tabs.Root>
 	</div>
@@ -263,9 +281,10 @@
 	<!-- ── The cycles over the chosen range ────────────────────────────────── -->
 	{#if history?.length || sleepNights.length}
 		<p class="text-xs text-muted-foreground">
-			Below: the cycles over the last {range === 'week' ? 'week' : 'month'}. Solid bars sit inside a
-			comfort band, hollow ones drifted out — context, not judgment. Dotted lines are targets, the
-			dot follows today, and a thin dash at the floor is a free day by your own schedule.
+			Below: the cycles over the last {range}{range === 'year' ? ', by month' : ''}. Solid bars sit
+			inside a comfort band, hollow ones drifted out — context, not judgment. Dotted lines are
+			targets, the dot follows today, and a thin dash at the floor is a free day by your own
+			schedule.
 		</p>
 	{/if}
 
@@ -301,7 +320,7 @@
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">You time</p>
 			<CycleBandChart
-				data={youTimeDays}
+				data={byRange(youTimeDays)}
 				band={youBand}
 				color="var(--kind-personal)"
 				{today}
@@ -319,7 +338,7 @@
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Social</p>
 			<CycleBandChart
-				data={socialDays}
+				data={byRange(socialDays)}
 				band={socialBand}
 				color="var(--kind-connection)"
 				{today}
@@ -336,7 +355,7 @@
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Obligations</p>
 			<CycleBandChart
-				data={obligatedDays}
+				data={byRange(obligatedDays)}
 				band={{ min: 0, max: obligatedCeiling }}
 				color="var(--kind-work)"
 				{today}
@@ -354,7 +373,7 @@
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Leisure</p>
 			<CycleBandChart
-				data={leisureDays}
+				data={byRange(leisureDays)}
 				band={leisureBand}
 				color="var(--leisure)"
 				{today}
@@ -371,7 +390,7 @@
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Mind engaged</p>
 			<CycleBandChart
-				data={mindDays}
+				data={byRange(mindDays)}
 				band={{ min: 0 }}
 				color="var(--mind)"
 				{today}
@@ -391,8 +410,8 @@
 				Movement — body
 			</p>
 			<CycleBandChart
-				data={movementRecorded}
-				dots={movementCommitted}
+				data={byRange(movementRecorded)}
+				dots={byRange(movementCommitted)}
 				dotLabel="committed"
 				band={movementBand}
 				color="var(--kind-movement)"
