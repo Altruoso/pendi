@@ -668,11 +668,12 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
-			{#if isToday}
-				<TodosCard />
-				<PursuitNudge />
-				<RhythmNudge onPlan={(p) => openAdd(undefined, p)} />
-			{/if}
+			<!-- Ongoing life — the plate (to-dos), a finish push, a rhythm worth
+			     picking back up — persists across the day arc, no longer frozen to
+			     today. The home is your time, not just this one day. -->
+			<TodosCard />
+			<PursuitNudge />
+			<RhythmNudge onPlan={(p) => openAdd(undefined, p)} />
 			<div class="mb-3 flex flex-wrap justify-end gap-2">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
 					<Clock class="size-4" /> Offer free time
