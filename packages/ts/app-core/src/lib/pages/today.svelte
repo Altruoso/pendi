@@ -36,7 +36,7 @@
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
-	import RhythmNudge from '$lib/components/rhythm-nudge.svelte';
+	import MakeRoom from '$lib/components/make-room.svelte';
 	import {
 		moveBlock,
 		resizeBlock,
@@ -673,7 +673,18 @@
 			     today. The home is your time, not just this one day. -->
 			<TodosCard />
 			<PursuitNudge />
-			<RhythmNudge onPlan={(p) => openAdd(undefined, p)} />
+			{#if profile}
+				<MakeRoom
+					{plan}
+					{profile}
+					date={dateStr}
+					onPlan={(p) => openAdd(undefined, p)}
+					onDismissBlock={(uid) => {
+						const b = plan?.blocks.find((x) => x.uid === uid);
+						if (b) commitRemove(b);
+					}}
+				/>
+			{/if}
 			<div class="mb-3 flex flex-wrap justify-end gap-2">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
 					<Clock class="size-4" /> Offer free time
