@@ -37,6 +37,7 @@
 	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import MakeRoom from '$lib/components/make-room.svelte';
+	import WellbeingCard from '$lib/components/wellbeing-card.svelte';
 	import {
 		moveBlock,
 		resizeBlock,
@@ -62,6 +63,16 @@
 	// The date picker popover behind the centered day label.
 	let calOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
+	// A light "now → next" cue so the home reads as time, not a static plan. The
+	// next not-yet-started block (instant comparison, so timezone-safe), today only.
+	const upNext = $derived.by(() => {
+		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
+		const now = Date.now();
+		const next = plan.blocks
+			.filter((b) => Date.parse(b.start) > now)
+			.sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+		return next ? next.title : null;
+	});
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -628,6 +639,11 @@
 				{#if weatherLine}
 					<p class="text-sm text-muted-foreground">{weatherLine}.</p>
 				{/if}
+				{#if upNext}
+					<p class="text-sm text-muted-foreground">
+						Up next: <span class="font-medium text-foreground">{upNext}</span>
+					</p>
+				{/if}
 			</div>
 
 			<!-- Day balance: where the 24h go — sleep / commitments / yours. -->
@@ -668,10 +684,10 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
-			<!-- Ongoing life — the plate (to-dos), a finish push, a rhythm worth
-			     picking back up — persists across the day arc, no longer frozen to
-			     today. The home is your time, not just this one day. -->
-			<TodosCard />
+			<!-- Home dashboard: the proactive recommender, then glanceable cells
+			     (wellbeing · the plate). The full day timeline sits below. Ongoing
+			     life persists across the day arc — the home is your time, not just
+			     this one day. -->
 			<PursuitNudge />
 			{#if profile}
 				<MakeRoom
@@ -685,6 +701,12 @@
 					}}
 				/>
 			{/if}
+			<div class="mb-4 grid gap-3 sm:grid-cols-2">
+				{#if profile}
+					<WellbeingCard {plan} {profile} />
+				{/if}
+				<TodosCard />
+			</div>
 			<div class="mb-3 flex flex-wrap justify-end gap-2">
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
 					<Clock class="size-4" /> Offer free time
