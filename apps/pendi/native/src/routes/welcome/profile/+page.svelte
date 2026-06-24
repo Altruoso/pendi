@@ -69,7 +69,7 @@
 		{form}
 		loggedIn={auth.isLoggedIn}
 		localMode={conn.mode === 'local'}
-		stepLabels={['Who you are', 'What you do', 'What you have']}
+		stepLabels={['Who you are', 'What you do', 'What you have', 'Ready']}
 		{saveError}
 	/>
 </main>

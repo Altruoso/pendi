@@ -2,7 +2,6 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import { cn } from '@pendi/ui';
-	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Label } from '@pendi/ui/label';
@@ -54,11 +53,17 @@
 		[
 			'What you have to do it',
 			'Answers to what you just told us, so even a rainy day has options. All optional.'
+		],
+		[
+			'Ready to start your days?',
+			"Pendi will build your first plan from everything you've set up. You can change any of it later from settings."
 		]
 	];
 
-	let act = $state(1); // 1..3
+	// 1..actCount; the LAST act is a review/confirm step (replaces the old dialog).
+	let act = $state(1);
 	const TOTAL = $derived(stepLabels.length);
+	const actCount = $derived(stepLabels.length - stepOffset);
 	const globalStep = $derived(stepOffset + act);
 
 	// Consent is normally captured at the account step. A user who arrives
@@ -70,7 +75,6 @@
 	const needsInlineConsent = $derived(!localMode && loggedIn && !hasPendingConsent());
 
 	let formEl = $state<HTMLFormElement>();
-	let confirmingFinish = $state(false);
 
 	// Act 1 ("Who you are") holds the only required, non-defaulted fields.
 	const ACT1_FIELDS = ['name', 'dob', 'sex', 'wake', 'sleep', 'location.label'] as const;
@@ -93,17 +97,16 @@
 			const results = await Promise.all(ACT1_FIELDS.map((f) => validate(f)));
 			if (results.some((errs) => errs && errs.length)) return;
 		}
-		act = Math.min(act + 1, 3);
+		act = Math.min(act + 1, actCount);
 	}
 	function back() {
 		act = Math.max(act - 1, 1);
 	}
 
-	// Finishing is the one irreversible-feeling moment — confirm before submitting.
+	// The last act is the review/confirm step — finishing submits the profile.
 	// requestSubmit (not submit) so use:enhance intercepts and the SPA onUpdate
 	// save in the shell runs; a native submit() would bypass both.
-	function confirmFinish() {
-		confirmingFinish = false;
+	function finish() {
 		formEl?.requestSubmit();
 	}
 </script>
@@ -178,6 +181,26 @@
 	{:else if act === 3}
 		<!-- Act 3 — what you have to do it: seeded from the activities above. -->
 		<AmenitiesEditor {form} goals={$formData.goals} />
+	{:else}
+		<!-- Final act — a gentle recap before Pendi builds the first plan. -->
+		<div class="rounded-xl border p-4">
+			<p class="text-sm font-medium">Here's what Pendi will plan around</p>
+			<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
+				<li>Awake roughly {$formData.wake}–{$formData.sleep}</li>
+				<li>
+					{$formData.commitments.length}
+					{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
+				</li>
+				<li>
+					{$formData.goals.length}
+					{$formData.goals.length === 1 ? 'practice' : 'practices'}
+				</li>
+				<li>
+					{$formData.amenities.length}
+					{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
+				</li>
+			</ul>
+		</div>
 	{/if}
 
 	{#if saveError}
@@ -188,32 +211,14 @@
 		<Button type="button" variant="ghost" onclick={back} disabled={act === 1}>
 			<ChevronLeft class="mr-1 size-4" /> Back
 		</Button>
-		{#if act < 3}
+		{#if act < actCount}
 			<Button type="button" onclick={next}>
 				Continue <ChevronRight class="ml-1 size-4" />
 			</Button>
 		{:else}
-			<Button type="button" onclick={() => (confirmingFinish = true)} disabled={$submitting}>
+			<Button type="button" onclick={finish} disabled={$submitting}>
 				{$submitting ? 'Saving…' : 'Finish setup'}
 			</Button>
 		{/if}
 	</div>
 </form>
-
-<Dialog.Root bind:open={confirmingFinish}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Ready to start your days with Pendi?</Dialog.Title>
-			<Dialog.Description>
-				Pendi will build your first plan from everything you've set up. You can change any of it
-				later from settings.
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="flex justify-end gap-2">
-			<Button type="button" variant="ghost" onclick={() => (confirmingFinish = false)}>Back</Button>
-			<Button type="button" onclick={confirmFinish} disabled={$submitting}>
-				{$submitting ? 'Saving…' : 'Finish setup'}
-			</Button>
-		</div>
-	</Dialog.Content>
-</Dialog.Root>

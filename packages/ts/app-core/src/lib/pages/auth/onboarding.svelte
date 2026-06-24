@@ -16,7 +16,7 @@
 	// A story that zooms in — who you are → what you do → what you have to do it.
 	// The account step lives here; the three narrative acts are the shared
 	// <OnboardingWizard> (also mounted by native's /welcome/profile).
-	const steps = ['Account', 'Who you are', 'What you do', 'What you have'];
+	const steps = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'];
 	// True once the account exists (signed up or already signed in) → show the acts.
 	let accountDone = $state(false);
 

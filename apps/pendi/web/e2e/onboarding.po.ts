@@ -1,16 +1,17 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { expectDayView } from './helpers';
 
-// Page object for the 4-step onboarding flow — the three-act narrative
-// (Account + who-you-are → what-you-do → what-you-have). Selectors lean on
-// accessible roles/labels (and the aria-labels on the icon-only commitment/goal
-// buttons) so the tests double as a light a11y check and survive copy tweaks.
+// Page object for the 5-step onboarding flow — the three-act narrative plus a
+// final review step (Account + who-you-are → what-you-do → what-you-have →
+// ready). Selectors lean on accessible roles/labels (and the aria-labels on the
+// icon-only commitment/goal buttons) so the tests double as a light a11y check
+// and survive copy tweaks.
 
-const STEP_LABEL = ['Account', 'Who you are', 'What you do', 'What you have'] as const;
+const STEP_LABEL = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'] as const;
 
-/** Assert which step is on screen via the "Step N of 4 · Label" progress line. */
-export async function expectStep(page: Page, n: 1 | 2 | 3 | 4): Promise<void> {
-	await expect(page.getByText(`Step ${n} of 4 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+/** Assert which step is on screen via the "Step N of 5 · Label" progress line. */
+export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
+	await expect(page.getByText(`Step ${n} of 5 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
 }
 
 export async function gotoOnboarding(page: Page): Promise<void> {
@@ -165,12 +166,11 @@ export async function removeGoal(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Finish setup → confirm the "Ready to start your days?" dialog → the profile
- *  is saved and we land on the signed-in day view. */
+/** From the last editing step ("What you have"), advance to the final "Ready"
+ *  review step and finish → the profile is saved and we land on the day view. */
 export async function finish(page: Page): Promise<void> {
+	await clickContinue(page);
+	await expectStep(page, 5);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
-	// A confirmation dialog guards the one irreversible-feeling moment; its own
-	// "Finish setup" button fires the real submit.
-	await page.getByRole('dialog').getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);
 }

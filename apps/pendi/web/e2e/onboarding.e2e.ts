@@ -3,7 +3,7 @@ import { MOCK_PASSWORD, uniqueEmail } from './helpers';
 import * as ob from './onboarding.po';
 
 test.describe('onboarding — email + password', () => {
-	test('completes all 4 steps and lands on the day view', async ({ page }) => {
+	test('completes all 5 steps and lands on the day view', async ({ page }) => {
 		await ob.gotoOnboarding(page);
 		await ob.accountStep(page, {
 			name: 'Ada Lovelace',

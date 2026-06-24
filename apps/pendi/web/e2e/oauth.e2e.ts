@@ -84,7 +84,7 @@ test.describe('social sign-in — callback bridge', () => {
 
 		await page.waitForURL('**/onboarding');
 		// Signed in already → onboarding skips the account step and opens at step 2.
-		await expect(page.getByText('Step 2 of 4 · Who you are')).toBeVisible();
+		await expect(page.getByText('Step 2 of 5 · Who you are')).toBeVisible();
 	});
 
 	test('a returning social user lands on the day view', async ({ page, request }) => {
