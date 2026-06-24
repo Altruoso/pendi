@@ -79,7 +79,7 @@
 			)} to go.
 		</p>
 		<a
-			href={resolve('/goals?tab=pursuits')}
+			href={resolve('/goals?tab=tending')}
 			class="shrink-0 text-xs font-medium text-primary hover:underline"
 		>
 			Plan a finish push?

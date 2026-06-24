@@ -12,6 +12,7 @@
 		RhythmSuggestion
 	} from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import SectionHeader from '@pendi/ui/section-header';
 	import { Check, Clock, Flag, Pencil, Plus, Sparkles, Trash2, X } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import RhythmEditor from '$lib/components/rhythm-editor.svelte';
@@ -174,15 +175,11 @@
 </script>
 
 <div class="space-y-5">
-	<header class="space-y-1">
-		<h2 class="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
-			<Clock class="size-5 text-primary" /> Rhythms
-		</h2>
-		<p class="text-sm text-muted-foreground">
-			The things you like coming back to — a chore, a console, a hobby. Track when you last did one
-			and Pendi will gently surface what's gone quiet. Entirely optional.
-		</p>
-	</header>
+	<SectionHeader
+		icon={Clock}
+		title="Rhythms"
+		subtitle="The things you like coming back to — a chore, a console, a hobby. Track when you last did one and Pendi will gently surface what's gone quiet. Entirely optional."
+	/>
 
 	<div class="flex flex-wrap gap-2">
 		<Button variant="outline" size="sm" class="gap-1.5" disabled={suggesting} onclick={suggest}>

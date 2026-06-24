@@ -207,7 +207,7 @@
 
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
-			<Tabs.Trigger value="yours">Your hobbies</Tabs.Trigger>
+			<Tabs.Trigger value="yours">Your practices</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
 		</Tabs.List>
 
@@ -217,7 +217,7 @@
 				<Input
 					class="min-w-40 flex-1"
 					bind:value={draft}
-					placeholder="Add a hobby — e.g. cardio, piano, read"
+					placeholder="Add a practice — e.g. cardio, piano, read"
 					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
 				/>
 				<Select.Root type="single" bind:value={draftCat}>
@@ -228,7 +228,7 @@
 						{/each}
 					</Select.Content>
 				</Select.Root>
-				<Button type="button" variant="outline" size="icon" aria-label="Add hobby" onclick={add}>
+				<Button type="button" variant="outline" size="icon" aria-label="Add practice" onclick={add}>
 					<Plus class="size-4" />
 				</Button>
 			</div>
@@ -426,7 +426,7 @@
 			{#if hobbyPresets.length}
 				<div class="space-y-2">
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-						Hobbies & life
+						Practices & life
 					</p>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each hobbyPresets as p (p.id)}

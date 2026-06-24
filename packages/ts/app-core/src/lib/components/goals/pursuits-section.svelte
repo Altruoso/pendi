@@ -302,8 +302,8 @@
 				</p>
 				<p class="text-xs text-muted-foreground">
 					Things you track in <a
-						href={resolve('/goals?tab=lists')}
-						class="underline-offset-2 hover:underline">Lists</a
+						href={resolve('/goals?tab=mylife')}
+						class="underline-offset-2 hover:underline">your library</a
 					> that could become pursuits — anything there promotes from its detail view too.
 				</p>
 				{#each allSuggestions ? suggestions : suggestions.slice(0, 4) as s (s.title)}

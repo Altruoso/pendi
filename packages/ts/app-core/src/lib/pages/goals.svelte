@@ -18,17 +18,16 @@
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
 
-	// The Goals hub: what you're tending. Balance (quotas + how the cycles
-	// landed), Pursuits (finite quests with pace + your recurring practices),
-	// Lists (the tracker), and My world (the fixed commitments + amenities Pendi
-	// plans around). The plate (to-dos & reminders) lives in the account sheet.
+	// The Life hub — your world, and what you're tending within it (the inversion
+	// fix: goals live INSIDE your life, not your life inside your goals).
+	//   • My life      — the standing shape: commitments + amenities (WorldSection),
+	//                     the rhythms you come back to, and your media library.
+	//   • What I'm tending — the things you work toward: pursuits + recurring practices.
+	//   • Reflect      — how the cycles landed (quotas + balance), an observation lens.
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
 
-	const tab = useSyncedTab(
-		['balance', 'pursuits', 'rhythms', 'lists', 'world'] as const,
-		'balance'
-	);
+	const tab = useSyncedTab(['mylife', 'tending', 'reflect'] as const, 'mylife');
 
 	// One profile form shared by the tabs that edit it (My world: commitments +
 	// amenities; Pursuits: recurring practices). A single source of truth so
@@ -74,7 +73,7 @@
 			pursuits = pursuits.some((x) => x.id === p.id)
 				? pursuits.map((x) => (x.id === p.id ? p : x))
 				: [...pursuits, p];
-			tab.value = 'pursuits';
+			tab.value = 'tending';
 			const pct =
 				p.progress.total != null ? Math.round((p.progress.current / p.progress.total) * 100) : null;
 			toast.success(
@@ -111,37 +110,42 @@
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<Goal class="size-8 text-muted-foreground" />
-			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your goals</h1>
+			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your life</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				Pursuits with a finish line, time that adds up to the life you want, and the small promises
-				in between.
+				The shape of your world — what you have, what you keep coming back to — and the pursuits and
+				practices you're tending within it.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'ready'}
 		<header class="mb-6 space-y-1">
-			<h1 class="font-display text-3xl font-semibold tracking-tight">Goals</h1>
-			<p class="text-sm text-muted-foreground">What you're tending.</p>
+			<h1 class="font-display text-3xl font-semibold tracking-tight">Life</h1>
+			<p class="text-sm text-muted-foreground">Your world, and what you're tending within it.</p>
 		</header>
 
 		<Tabs.Root bind:value={tab.value} class="w-full">
-			<Tabs.List class="grid w-full grid-cols-5">
-				<Tabs.Trigger value="balance">Balance</Tabs.Trigger>
-				<Tabs.Trigger value="pursuits">Pursuits</Tabs.Trigger>
-				<Tabs.Trigger value="rhythms">Rhythms</Tabs.Trigger>
-				<Tabs.Trigger value="lists">Lists</Tabs.Trigger>
-				<Tabs.Trigger value="world">My world</Tabs.Trigger>
+			<Tabs.List class="grid w-full grid-cols-3">
+				<Tabs.Trigger value="mylife">My life</Tabs.Trigger>
+				<Tabs.Trigger value="tending">What I'm tending</Tabs.Trigger>
+				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
-			<Tabs.Content value="balance" class="pt-4">
+			<!-- My life: the standing shape of your world — the fixed week + what you
+			     have, the rhythms you come back to, and your media library. -->
+			<Tabs.Content value="mylife" class="pt-4">
 				{#if profile}
-					<BalanceSection {profile} onProfileSaved={(p) => (profile = p)} />
+					<div class="space-y-10">
+						<WorldSection {form} {saving} onsave={persistProfile} />
+						<RhythmsSection {profile} />
+						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
+					</div>
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 				{/if}
 			</Tabs.Content>
 
-			<Tabs.Content value="pursuits" class="pt-4">
+			<!-- What I'm tending: the things you work toward, nested inside your life. -->
+			<Tabs.Content value="tending" class="pt-4">
 				{#if profile}
 					<div class="space-y-10">
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
@@ -152,21 +156,10 @@
 				{/if}
 			</Tabs.Content>
 
-			<Tabs.Content value="rhythms" class="pt-4">
+			<!-- Reflect: how the cycles landed — observation, never a verdict. -->
+			<Tabs.Content value="reflect" class="pt-4">
 				{#if profile}
-					<RhythmsSection {profile} />
-				{:else}
-					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
-				{/if}
-			</Tabs.Content>
-
-			<Tabs.Content value="lists" class="pt-4">
-				<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
-			</Tabs.Content>
-
-			<Tabs.Content value="world" class="pt-4">
-				{#if profile}
-					<WorldSection {form} {saving} onsave={persistProfile} />
+					<BalanceSection {profile} onProfileSaved={(p) => (profile = p)} />
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 				{/if}
