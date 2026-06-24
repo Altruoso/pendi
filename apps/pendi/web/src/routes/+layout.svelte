@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
@@ -27,6 +27,26 @@
 	initRuntime({ apiUrl: () => PUBLIC_API_URL });
 
 	let { children } = $props();
+
+	// Cross-route View Transitions — a gentle crossfade between Today/Chat/Life
+	// (and a shared-element morph where pages opt into a transition name). Guarded
+	// for support + reduced motion, so it degrades to an instant navigation.
+	onNavigate((navigation) => {
+		const doc = document as Document & {
+			startViewTransition?: (cb: () => Promise<void> | void) => unknown;
+		};
+		if (
+			!doc.startViewTransition ||
+			(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+		)
+			return;
+		return new Promise<void>((resolve) => {
+			doc.startViewTransition!(async () => {
+				resolve();
+				await navigation.complete;
+			});
+		});
+	});
 
 	onMount(() => {
 		prefs.init();
