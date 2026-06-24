@@ -3,6 +3,7 @@ import {
   AvatarRepository,
   ProfileRepository,
 } from "./repositories/profile.repository";
+import { DashboardRepository } from "./repositories/dashboard.repository";
 import {
   OverrideRepository,
   ScheduleRepository,
@@ -68,6 +69,7 @@ import { MessageReactionRepository } from "./repositories/message-reaction.repos
 /** The full repository set over one connection. */
 export interface PendiRepositories {
   profiles: ProfileRepository;
+  dashboards: DashboardRepository;
   avatars: AvatarRepository;
   schedules: ScheduleRepository;
   overrides: OverrideRepository;
@@ -116,6 +118,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
   const trackedMedia = new TrackedMediaRepository(handle);
   return {
     profiles: new ProfileRepository(handle),
+    dashboards: new DashboardRepository(handle),
     avatars: new AvatarRepository(handle),
     schedules: new ScheduleRepository(handle),
     overrides: new OverrideRepository(handle),

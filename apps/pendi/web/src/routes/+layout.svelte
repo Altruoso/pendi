@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { PUBLIC_API_URL } from '$env/static/public';
 	import { Toaster } from '@pendi/ui/sonner';
@@ -20,13 +20,33 @@
 		ensureOnboarded,
 		resetOnboardingStatus
 	} from '@pendi/app-core';
-	import NavPill from '@pendi/app-core/components/nav-pill';
+	import AppShell from '@pendi/app-core/components/app-shell';
 
 	// Module scope: configured before any page mounts. The web shell is the
 	// simple case — fixed hosted API, localStorage token, window.fetch.
 	initRuntime({ apiUrl: () => PUBLIC_API_URL });
 
 	let { children } = $props();
+
+	// Cross-route View Transitions — a gentle crossfade between Today/Chat/Life
+	// (and a shared-element morph where pages opt into a transition name). Guarded
+	// for support + reduced motion, so it degrades to an instant navigation.
+	onNavigate((navigation) => {
+		const doc = document as Document & {
+			startViewTransition?: (cb: () => Promise<void> | void) => unknown;
+		};
+		if (
+			!doc.startViewTransition ||
+			(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+		)
+			return;
+		return new Promise<void>((resolve) => {
+			doc.startViewTransition!(async () => {
+				resolve();
+				await navigation.complete;
+			});
+		});
+	});
 
 	onMount(() => {
 		prefs.init();
@@ -83,7 +103,6 @@
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
 <Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
-{@render children()}
-{#if showNav}
-	<NavPill />
-{/if}
+<AppShell {showNav}>
+	{@render children()}
+</AppShell>

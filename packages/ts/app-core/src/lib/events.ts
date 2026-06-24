@@ -69,8 +69,11 @@ const patchOf = (f: EventFields) => ({
 
 // ── Add ──────────────────────────────────────────────────────────────────────
 
-export function addOneTime(date: string, f: EventFields): Promise<void> {
-	return api.saveOverride({ date, uid: newUid(), op: 'add', patch: patchOf(f) });
+/** Add a one-time event and return its uid (so callers can focus/scroll to it). */
+export async function addOneTime(date: string, f: EventFields): Promise<string> {
+	const uid = newUid();
+	await api.saveOverride({ date, uid, op: 'add', patch: patchOf(f) });
+	return uid;
 }
 
 export async function addRecurring(date: string, f: EventFields, days: Weekday[]): Promise<void> {

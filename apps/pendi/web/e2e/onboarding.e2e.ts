@@ -37,7 +37,10 @@ test.describe('onboarding — email + password', () => {
 
 		await ob.finish(page);
 		// The saved profile must actually load into a built day plan (not the
-		// no-profile empty state) — "Add event" only renders in the ready view.
+		// no-profile empty state) — the "Your day" cell only renders in the ready view.
+		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
+		// The cell is the doorway: opening it reveals the full editable timeline.
+		await page.getByRole('button', { name: /Your day/ }).click();
 		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
 	});
 
