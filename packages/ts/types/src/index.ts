@@ -698,6 +698,34 @@ export type BalanceReflectionResponse = z.infer<
   typeof BalanceReflectionResponse
 >;
 
+/**
+ * One needs-bar row's data — shared by the engine's single-cycle donut model
+ * (`cycleDonutModel`) and the `@pendi/ui` NeedsBars component, so the two can
+ * never drift. Value against a soft band (floor→ceil, optional target tick) or
+ * against a ceiling (obligations). Never validated on the wire — a plain shape.
+ */
+export interface CycleNeedRow {
+  label: string;
+  /** CSS color (var(--kind-…)). */
+  color: string;
+  /** Minutes the day holds for this need. */
+  value: number;
+  /** Soft band, in minutes. Omit both for a plain bar. */
+  floor?: number;
+  ceil?: number;
+  /** Optional target tick inside the band. */
+  target?: number;
+  /** Ceiling mode (obligations): under `ceil` is the good place. */
+  ceilingMode?: boolean;
+  /** Right-hand reading, e.g. "1½h actually · target 1h". */
+  amount: string;
+  /** One quiet line under the bar. */
+  note?: string | null;
+  /** Provenance chip: "yours" | "suggested" | "logged" | "measured" | null. */
+  src?: string | null;
+  srcTitle?: string;
+}
+
 // ── Device health (compact derived snapshot — never raw samples) ─────────────
 //
 // The native client reads HealthKit / Health Connect locally and reduces it

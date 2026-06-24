@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { PlanBlock, EnergyPoint, WeatherEvent } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
 	import {
@@ -48,7 +49,8 @@
 		onResize,
 		onAdd,
 		onRemove,
-		hour12 = false
+		hour12 = false,
+		focusedUid
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -88,6 +90,9 @@
 		onRemove?: (block: PlanBlock) => void;
 		/** Render clock times on a 12-hour clock (AM/PM) instead of 24-hour. */
 		hour12?: boolean;
+		/** uid of a block to scroll into view + briefly highlight (e.g. from a
+		 *  recommendation). Auto-reveals the collapsed early/late hours if needed. */
+		focusedUid?: string;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -406,6 +411,30 @@
 	});
 	const showNowLine = $derived(nowMin >= win.start && nowMin <= win.end);
 
+	// Focus a block (e.g. from a recommendation): reveal it if it sits in the
+	// collapsed early/late hours, then scroll it into view. The brief highlight
+	// pulse is CSS (reduced-motion aware); the scroll honors it too.
+	let scrollHost = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const uid = focusedUid;
+		if (!uid) return;
+		const b = blocks.find((x) => x.uid === uid);
+		if (!b) return;
+		if (startMinute(b.start) < collapsedLo) showEarly = true;
+		if (startMinute(b.end) > collapsedHi) showLate = true;
+		let cancelled = false;
+		void tick().then(() => {
+			if (cancelled) return;
+			const el = scrollHost?.querySelector<HTMLElement>(`[data-uid="${CSS.escape(uid)}"]`);
+			const reduce =
+				typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+			el?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
 	// Side-by-side columns for overlapping blocks (calendar day-view).
 	const lanes = $derived(
 		lanePack(blocks.map((b) => ({ start: startMinute(b.start), end: startMinute(b.end) })))
@@ -700,7 +729,7 @@
 			</div>
 
 			<!-- Blocks, positioned by time and packed side-by-side when overlapping. -->
-			<div class="relative flex-1">
+			<div class="relative flex-1" bind:this={scrollHost}>
 				<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 				<div
 					class={cn('absolute inset-y-0 left-0', onAdd ? 'right-4' : 'right-0')}
@@ -714,11 +743,13 @@
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
 						<article
+							data-uid={block.uid}
 							class={cn(
 								'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
 								missed && 'opacity-55',
 								block.id === currentId && 'ring-primary ring-2 ring-inset',
+								block.uid === focusedUid && 'pendi-focus-pulse ring-primary ring-2',
 								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
 								interactive &&
 									!fact &&
@@ -901,3 +932,24 @@
 		</div>
 	{/if}
 {/if}
+
+<style>
+	/* A one-shot pulse for a block scrolled to from a recommendation — distinct
+	   from the steady "now" ring, and skipped entirely under reduced motion. */
+	@media (prefers-reduced-motion: no-preference) {
+		.pendi-focus-pulse {
+			animation: pendi-focus-pulse 1.2s ease-out 1;
+		}
+	}
+	@keyframes pendi-focus-pulse {
+		0% {
+			box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 55%, transparent);
+		}
+		70% {
+			box-shadow: 0 0 0 10px transparent;
+		}
+		100% {
+			box-shadow: 0 0 0 0 transparent;
+		}
+	}
+</style>

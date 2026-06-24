@@ -31,6 +31,7 @@ export * from "./pursuits.js";
 export * from "./rhythms.js";
 export * from "./backlog.js";
 export * from "./fulfillment.js";
+export * from "./cycle-donut.js";
 export * from "./pursuit-context.js";
 export * from "./health-context.js";
 export { today, addDays } from "./time.js";

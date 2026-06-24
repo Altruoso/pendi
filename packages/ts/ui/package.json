@@ -75,6 +75,11 @@
 			"svelte": "./dist/components/cycle-donut.svelte",
 			"default": "./dist/components/cycle-donut.svelte"
 		},
+		"./cycle-summary": {
+			"types": "./dist/components/cycle-summary.svelte.d.ts",
+			"svelte": "./dist/components/cycle-summary.svelte",
+			"default": "./dist/components/cycle-summary.svelte"
+		},
 		"./pursuit-pace": {
 			"types": "./dist/components/pursuit-pace.svelte.d.ts",
 			"svelte": "./dist/components/pursuit-pace.svelte",
