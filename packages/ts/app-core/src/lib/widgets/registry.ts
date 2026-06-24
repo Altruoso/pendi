@@ -15,7 +15,7 @@ export const WIDGETS: Record<string, WidgetType> = {
 		title: 'Your day',
 		description: 'A live preview that opens the full timeline.',
 		icon: CalendarClock,
-		allowedSizes: ['wide', 'block', 'banner', 'panel'],
+		allowedSizes: ['wide', 'banner', 'block', 'panel'],
 		defaultSize: 'wide',
 		component: YourDayWidget
 	},
@@ -24,7 +24,7 @@ export const WIDGETS: Record<string, WidgetType> = {
 		title: 'Wellbeing',
 		description: 'The daily balance donut vs your ideal.',
 		icon: HeartPulse,
-		allowedSizes: ['tile', 'tall', 'block', 'wide'],
+		allowedSizes: ['tall', 'block', 'panel', 'canvas', 'wide', 'tile'],
 		defaultSize: 'tall',
 		component: WellbeingWidget
 	},
@@ -33,7 +33,7 @@ export const WIDGETS: Record<string, WidgetType> = {
 		title: 'On your plate',
 		description: 'Your to-dos and focus sessions.',
 		icon: ListTodo,
-		allowedSizes: ['tall', 'block', 'wide', 'panel'],
+		allowedSizes: ['tall', 'block', 'panel', 'wide', 'tower'],
 		defaultSize: 'tall',
 		component: TodosWidget
 	}

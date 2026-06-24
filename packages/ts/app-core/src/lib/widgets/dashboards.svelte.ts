@@ -33,19 +33,41 @@ const KEY = 'pendi_dashboards';
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
 
-/** The default widgets reproduce the bento: day across the top, to-dos + donut. */
-function defaultWidgets(): PlacedWidget[] {
+// The default layout is tuned PER TYPE so it fills its grid (a 2×1 looks full on
+// a 2-col phone but tiny on a 6-col desktop) — the day across the top, then to-dos
+// and the balance donut, sized to the room each grid affords.
+function defaultWidgets(type: DashboardType): PlacedWidget[] {
+	const w = (
+		id: string,
+		size: WidgetSize,
+		x: number,
+		y: number,
+		ww: number,
+		hh: number
+	): PlacedWidget => ({ uid: `w-${id}`, type: id, size, x, y, w: ww, h: hh });
+	if (type === 'desktop')
+		return [
+			w('your-day', 'panel', 0, 0, 3, 2),
+			w('todos', 'panel', 0, 2, 3, 2),
+			w('wellbeing', 'canvas', 3, 0, 3, 3)
+		];
+	if (type === 'tablet')
+		return [
+			w('your-day', 'wide', 0, 0, 2, 1),
+			w('wellbeing', 'block', 2, 0, 2, 2),
+			w('todos', 'block', 0, 1, 2, 2)
+		];
 	return [
-		{ uid: 'w-your-day', type: 'your-day', size: 'wide', x: 0, y: 0, w: 2, h: 1 },
-		{ uid: 'w-todos', type: 'todos', size: 'tall', x: 0, y: 1, w: 1, h: 2 },
-		{ uid: 'w-wellbeing', type: 'wellbeing', size: 'tall', x: 1, y: 1, w: 1, h: 2 }
+		w('your-day', 'wide', 0, 0, 2, 1),
+		w('todos', 'tall', 0, 1, 1, 2),
+		w('wellbeing', 'tall', 1, 1, 1, 2)
 	];
 }
 
 function defaultState(): DashboardState {
 	return {
 		version: 1,
-		dashboards: [{ id: 'home', name: 'Home', type: 'mobile', widgets: defaultWidgets() }],
+		dashboards: [{ id: 'home', name: 'Home', type: 'mobile', widgets: defaultWidgets('mobile') }],
 		activeId: 'home'
 	};
 }
@@ -118,7 +140,7 @@ class DashboardStore {
 		const name = `${type[0].toUpperCase()}${type.slice(1)}${n > 1 ? ` ${n}` : ''}`;
 		this.state.dashboards = [
 			...this.state.dashboards,
-			{ id, name, type, widgets: defaultWidgets() }
+			{ id, name, type, widgets: defaultWidgets(type) }
 		];
 		this.state.activeId = id;
 		this.persist();
