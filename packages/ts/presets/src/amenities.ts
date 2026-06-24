@@ -89,6 +89,13 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     category: "fitness",
     tags: ["outdoor", "cardio"],
   },
+  {
+    id: "sport-racket",
+    label: "Racket + balls",
+    category: "fitness",
+    tags: ["cardio"],
+    blurb: "Tennis, badminton, squash — a session whenever a court's free.",
+  },
   // ── Outdoor access ─────────────────────────────────────────────────────────
   {
     id: "out-park",
@@ -172,6 +179,28 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     label: "Good headphones",
     category: "tech",
     tags: ["focus", "music", "indoor"],
+  },
+  // ── Instruments & making (capability-tagged; "tech" keeps them SEEDABLE so
+  //    they surface as rhythms the same way gear does) ────────────────────────
+  {
+    id: "music-guitar",
+    label: "Guitar",
+    category: "tech",
+    tags: ["music", "indoor"],
+    blurb: "Ten minutes of practice still counts as showing up.",
+  },
+  {
+    id: "music-keyboard",
+    label: "Piano / keyboard",
+    category: "tech",
+    tags: ["music", "indoor"],
+  },
+  {
+    id: "art-easel",
+    label: "Easel + canvas",
+    category: "tech",
+    tags: ["art", "indoor"],
+    blurb: "A set-up easel is half the battle to actually painting.",
   },
   // ── Games (capability-tagged; add any game via search for cover art) ──────
   {

@@ -15,6 +15,7 @@
 		saving: boolean;
 		onsave: () => void;
 	} = $props();
+	const { form: formData } = form;
 </script>
 
 <div class="space-y-10">
@@ -39,7 +40,7 @@
 		<p class="text-sm text-muted-foreground">
 			Gym, kitchen, park, your setup — what you can reach for when Pendi plans.
 		</p>
-		<AmenitiesEditor {form} />
+		<AmenitiesEditor {form} goals={$formData.goals} />
 	</section>
 
 	<div class="sm:flex sm:justify-end">

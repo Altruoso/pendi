@@ -1,13 +1,13 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { Amenity, OnboardingProfile } from '@pendi/types';
-	import { filterAmenityPresets, type AmenityPreset } from '@pendi/presets';
+	import type { Amenity, Goal, OnboardingProfile } from '@pendi/types';
+	import { filterAmenityPresets, seedResourceGroups, type AmenityPreset } from '@pendi/presets';
 	import * as Form from '@pendi/ui/form';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { X, Plus, Sparkles, Clock } from '@lucide/svelte';
+	import { X, Plus, Sparkles, Clock, ChevronRight } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
@@ -15,11 +15,35 @@
 	// Distinct URL param so this nested tab never collides with an outer
 	// useSyncedTab when hosted under the Goals view's tabs.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'amenityTab');
-	import { AMENITY_CATEGORIES, AMENITY_ICON } from './labels.js';
+	import {
+		AMENITY_CATEGORIES,
+		AMENITY_ICON,
+		GOAL_CATEGORIES,
+		RESOURCE_GROUP_COPY
+	} from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
+	import ActivityResources, { MEDIA_SEEDS } from './activity-resources.svelte';
 
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	// `goals` (the "what you do" act) makes Act 3 narrative: it seeds per-activity
+	// resource groups ("For your workouts…") as answers to what the user declared.
+	// Empty (the default) → the editor behaves as a plain amenity list.
+	let { form, goals = [] }: { form: SuperForm<OnboardingProfile>; goals?: Goal[] } = $props();
 	const { form: formData } = form;
+
+	// Seeded suggestions grouped by the distinct activity kinds the user has,
+	// excluding what they already own. The link is never stored — re-derived here.
+	const seededGroups = $derived(
+		seedResourceGroups(
+			goals.map((g) => g.category),
+			$formData.amenities
+		)
+	);
+	const goalIcon = (c: Goal['category']) =>
+		GOAL_CATEGORIES.find((x) => x.v === c)?.icon ?? GOAL_CATEGORIES[0].icon;
+	// First group open, the rest a tap away — bounds the scroll regardless of how
+	// many activities were declared.
+	let collapsed = $state<Record<string, boolean>>({});
+	const isOpen = (cat: string, i: number) => collapsed[cat] ?? i === 0;
 
 	const has = (label: string) =>
 		$formData.amenities.some((a) => a.label.toLowerCase() === label.toLowerCase());
@@ -102,6 +126,57 @@
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
+			{#if seededGroups.length}
+				<!-- Act 3: resources as answers to the activities just declared. -->
+				<div class="space-y-2.5">
+					{#each seededGroups as group, i (group.category)}
+						{@const copy = RESOURCE_GROUP_COPY[group.category]}
+						{@const Icon = goalIcon(group.category)}
+						{@const open = isOpen(group.category, i)}
+						<div class="rounded-xl border p-3">
+							<button
+								type="button"
+								class="flex w-full items-center gap-2.5 text-left"
+								aria-expanded={open}
+								onclick={() => (collapsed[group.category] = !open)}
+							>
+								<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+									<Icon class="size-4" />
+								</span>
+								<span class="min-w-0 flex-1">
+									<span class="block text-sm font-medium">{copy?.title ?? 'For this'}</span>
+									{#if copy?.prompt}
+										<span class="block truncate text-xs text-muted-foreground">{copy.prompt}</span>
+									{/if}
+								</span>
+								<ChevronRight
+									class="size-4 shrink-0 text-muted-foreground transition-transform {open
+										? 'rotate-90'
+										: ''}"
+								/>
+							</button>
+							{#if open}
+								<div class="mt-2.5 space-y-2.5">
+									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+										{#each group.presets as p (p.id)}
+											<SuggestionChip
+												label={p.label}
+												blurb={p.blurb ?? p.tags.slice(0, 3).join(' · ')}
+												icon={AMENITY_ICON[p.category]}
+												onadd={() => addPreset(p)}
+											/>
+										{/each}
+									</div>
+									{#if MEDIA_SEEDS[group.category]}
+										<ActivityResources {form} category={group.category} />
+									{/if}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
+
 			<div class="flex gap-2">
 				<Input
 					bind:value={draft}

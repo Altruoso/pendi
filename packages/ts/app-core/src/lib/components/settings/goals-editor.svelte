@@ -26,10 +26,16 @@
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
-	import GameSearch from './game-search.svelte';
 
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	// 'onboarding' = the narrative "what you do" act: capture only label, category
+	// and a coarse cadence (+ nature chips); the engine fills sensible defaults and
+	// the deep scheduling is deferred to the Goals tab ('manage', the full editor).
+	let {
+		form,
+		variant = 'manage'
+	}: { form: SuperForm<OnboardingProfile>; variant?: 'onboarding' | 'manage' } = $props();
 	const { form: formData } = form;
+	const deep = $derived(variant === 'manage');
 
 	let draft = $state('');
 	let draftCat = $state<GoalCategory>('exercise');
@@ -184,11 +190,18 @@
 
 <div class="space-y-4">
 	<div>
-		<Label>What do you want in your days?</Label>
+		{#if deep}
+			<Label>What do you want in your days?</Label>
+		{/if}
 		<p class="text-sm text-muted-foreground">
-			Add as many as you like — there's no cap. Each goal's <strong>category</strong> sets a
-			research-backed best time of day (exercise leans morning, reading leans evening); set a
-			<strong>preferred window</strong> to override it.
+			{#if deep}
+				Add as many as you like — there's no cap. Each goal's <strong>category</strong> sets a
+				research-backed best time of day (exercise leans morning, reading leans evening); set a
+				<strong>preferred window</strong> to override it.
+			{:else}
+				Just name them and say roughly how often — Pendi handles the when, and you can fine-tune the
+				timing later. There's no cap.
+			{/if}
 		</p>
 	</div>
 
@@ -259,23 +272,25 @@
 										</Select.Content>
 									</Select.Root>
 								</div>
-								<div class="space-y-1">
-									<Label class="text-xs">Preferred time</Label>
-									<Select.Root
-										type="single"
-										value={g.preferredWindow}
-										onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
-									>
-										<Select.Trigger class="w-full min-w-0">
-											<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
-										</Select.Trigger>
-										<Select.Content>
-											{#each WINDOWS as w (w.v)}
-												<Select.Item value={w.v} label={w.l} />
-											{/each}
-										</Select.Content>
-									</Select.Root>
-								</div>
+								{#if deep}
+									<div class="space-y-1">
+										<Label class="text-xs">Preferred time</Label>
+										<Select.Root
+											type="single"
+											value={g.preferredWindow}
+											onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
+										>
+											<Select.Trigger class="w-full min-w-0">
+												<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
+											</Select.Trigger>
+											<Select.Content>
+												{#each WINDOWS as w (w.v)}
+													<Select.Item value={w.v} label={w.l} />
+												{/each}
+											</Select.Content>
+										</Select.Root>
+									</div>
+								{/if}
 								<div class="space-y-1">
 									<Label class="text-xs">How often</Label>
 									<Select.Root
@@ -299,21 +314,23 @@
 										</Select.Content>
 									</Select.Root>
 								</div>
-								<div class="space-y-1">
-									<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
-									<Input
-										id="dur-{g.label}"
-										type="number"
-										min="5"
-										max="480"
-										step="5"
-										bind:value={g.durationMin}
-									/>
-								</div>
-								<div class="space-y-1">
-									<Label class="text-xs" for="commute-{g.label}">Commute</Label>
-									<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
-								</div>
+								{#if deep}
+									<div class="space-y-1">
+										<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
+										<Input
+											id="dur-{g.label}"
+											type="number"
+											min="5"
+											max="480"
+											step="5"
+											bind:value={g.durationMin}
+										/>
+									</div>
+									<div class="space-y-1">
+										<Label class="text-xs" for="commute-{g.label}">Commute</Label>
+										<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
+									</div>
+								{/if}
 							</div>
 							<div class="space-y-1">
 								<Label class="text-xs">
@@ -342,7 +359,7 @@
 									{/each}
 								</div>
 							</div>
-							{#if g.cadencePerWeek < 7 || g.byDays?.length}
+							{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
 								<div class="space-y-1">
 									<Label class="text-xs">
 										Preferred days
@@ -367,12 +384,6 @@
 											</button>
 										{/each}
 									</div>
-								</div>
-							{/if}
-							{#if g.category === 'play'}
-								<div class="space-y-1.5">
-									<Label class="text-xs">Your games</Label>
-									<GameSearch {form} />
 								</div>
 							{/if}
 						</li>

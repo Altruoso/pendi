@@ -30,12 +30,12 @@ reset is needed between runs.
 
 ## What's covered
 
-| Spec                  | Covers                                                                |
-| --------------------- | --------------------------------------------------------------------- |
-| `onboarding.e2e.ts`   | Full 5-step happy path; add/edit/remove commitments; validation gates |
-| `login.e2e.ts`        | Email + password login; wrong-password error                          |
-| `oauth.e2e.ts`        | Provider button visibility; social hand-off URL; callback routing     |
-| `verify-email.e2e.ts` | Opt-in: the prod email-verification gate (see below)                  |
+| Spec                  | Covers                                                                        |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `onboarding.e2e.ts`   | Full 4-step (3-act) happy path; add/edit/remove commitments; validation gates |
+| `login.e2e.ts`        | Email + password login; wrong-password error                                  |
+| `oauth.e2e.ts`        | Provider button visibility; social hand-off URL; callback routing             |
+| `verify-email.e2e.ts` | Opt-in: the prod email-verification gate (see below)                          |
 
 ## Configuration
 

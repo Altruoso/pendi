@@ -8,4 +8,5 @@
  */
 export * from "./goals.js";
 export * from "./amenities.js";
+export * from "./seeding.js";
 export * from "./feeds.js";

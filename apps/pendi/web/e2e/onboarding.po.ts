@@ -1,15 +1,16 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { expectDayView } from './helpers';
 
-// Page object for the 5-step onboarding flow. Selectors lean on accessible
-// roles/labels (and the aria-labels on the icon-only commitment/goal buttons)
-// so the tests double as a light a11y check and survive copy/markup tweaks.
+// Page object for the 4-step onboarding flow — the three-act narrative
+// (Account + who-you-are → what-you-do → what-you-have). Selectors lean on
+// accessible roles/labels (and the aria-labels on the icon-only commitment/goal
+// buttons) so the tests double as a light a11y check and survive copy tweaks.
 
-const STEP_LABEL = ['Account', 'About you', 'Commitments', 'Amenities', 'Hobbies'] as const;
+const STEP_LABEL = ['Account', 'Who you are', 'What you do', 'What you have'] as const;
 
-/** Assert which step is on screen via the "Step N of 5 · Label" progress line. */
-export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
-	await expect(page.getByText(`Step ${n} of 5 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+/** Assert which step is on screen via the "Step N of 4 · Label" progress line. */
+export async function expectStep(page: Page, n: 1 | 2 | 3 | 4): Promise<void> {
+	await expect(page.getByText(`Step ${n} of 4 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
 }
 
 export async function gotoOnboarding(page: Page): Promise<void> {
@@ -35,9 +36,9 @@ export async function accountStep(page: Page, acc: Account): Promise<void> {
 	await expectStep(page, 2);
 }
 
-/** Step 2 — fill the required "about you" fields and continue to step 3.
- *  Note: the name isn't carried over from the email sign-up step (only from
- *  OAuth), so it starts empty here and must be filled. */
+/** Act 1 ("Who you are") — fill the required fields and continue to "What you
+ *  do" (step 3). Note: the name isn't carried over from the email sign-up step
+ *  (only from OAuth), so it starts empty here and must be filled. */
 export async function aboutYouStep(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
@@ -134,7 +135,8 @@ export async function removeCommitment(page: Page, label: string): Promise<void>
 	await expect(commitmentRow(page, label)).toHaveCount(0);
 }
 
-/** Step 4 — add an amenity by free text and wait for its chip. */
+/** Act 3 ("What you have", step 4) — add an amenity by free text and wait for
+ *  its chip (the manual input below the seeded per-activity groups). */
 export async function addAmenity(page: Page, label: string): Promise<void> {
 	await page.getByPlaceholder(/Add anything/).fill(label);
 	await page.getByRole('button', { name: 'Add amenity' }).click();
@@ -147,8 +149,8 @@ export async function removeAmenity(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Step 5 — add a hobby/goal via its labelled add button. Real keystrokes
- *  (not fill) so the bound draft updates before the add click. */
+/** Act 2 ("What you do", step 3) — add a hobby/goal via its labelled add button.
+ *  Real keystrokes (not fill) so the bound draft updates before the add click. */
 export async function addGoal(page: Page, label: string): Promise<void> {
 	const input = page.getByPlaceholder(/Add a hobby/);
 	await input.click();
@@ -163,8 +165,12 @@ export async function removeGoal(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Finish setup → the profile is saved and we land on the signed-in day view. */
+/** Finish setup → confirm the "Ready to start your days?" dialog → the profile
+ *  is saved and we land on the signed-in day view. */
 export async function finish(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'Finish setup' }).click();
+	// A confirmation dialog guards the one irreversible-feeling moment; its own
+	// "Finish setup" button fires the real submit.
+	await page.getByRole('dialog').getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);
 }
