@@ -71,9 +71,9 @@
 			sf: 'bubble.left.fill',
 			exact: false
 		},
-		{ id: 'goals', href: '/goals', label: 'Goals', icon: Goal, sf: 'target', exact: false }
+		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false }
 	];
-	// Three tabs (Today · Chat · Goals) followed by the avatar at the trailing
+	// Three tabs (Today · Chat · Life) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
 	// keeping the bar to the three the user reaches for most.

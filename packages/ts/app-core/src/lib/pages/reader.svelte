@@ -498,7 +498,7 @@
 	onMount(async () => {
 		// The show tracker moved to the Goals tab — honor old deep links.
 		if (page.url.searchParams.get('tab') === 'watchlist') {
-			void goto(resolve('/goals?tab=lists'), { replaceState: true });
+			void goto(resolve('/goals?tab=mylife'), { replaceState: true });
 			return;
 		}
 		await auth.restore();

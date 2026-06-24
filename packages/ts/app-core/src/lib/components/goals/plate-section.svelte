@@ -168,7 +168,7 @@
 		if (r.entityRef?.kind === 'exam') {
 			// Exam prep lives under Goals → Pursuits. Query-only deep link.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
-			void goto(`${resolve('/goals')}?tab=pursuits`);
+			void goto(`${resolve('/goals')}?tab=tending`);
 		}
 	}
 
