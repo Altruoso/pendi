@@ -150,13 +150,13 @@ export async function removeAmenity(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Act 2 ("What you do", step 3) — add a hobby/goal via its labelled add button.
+/** Act 2 ("What you do", step 3) — add a practice via its labelled add button.
  *  Real keystrokes (not fill) so the bound draft updates before the add click. */
 export async function addGoal(page: Page, label: string): Promise<void> {
-	const input = page.getByPlaceholder(/Add a hobby/);
+	const input = page.getByPlaceholder(/Add a practice/);
 	await input.click();
 	await input.pressSequentially(label);
-	await page.getByRole('button', { name: 'Add hobby' }).click();
+	await page.getByRole('button', { name: 'Add practice' }).click();
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toBeVisible();
 }
 
