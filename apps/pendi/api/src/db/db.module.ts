@@ -8,6 +8,7 @@ import {
   CircleRepository,
   ConversationReadRepository,
   CycleLogRepository,
+  DashboardRepository,
   DayCopyRepository,
   FeedItemRepository,
   FeedRepository,
@@ -50,6 +51,7 @@ import { PurgeService } from './purge.service';
 /** Every repository whose constructor is just (handle: DbHandle). */
 const simpleRepos = [
   ProfileRepository,
+  DashboardRepository,
   AvatarRepository,
   DayCopyRepository,
   ScheduleRepository,

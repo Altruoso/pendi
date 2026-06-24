@@ -1,0 +1,71 @@
+{
+	"name": "@pendi/widgets",
+	"version": "0.0.1",
+	"description": "Widget framework (types, sizes, dashboards store) for Pendi's customizable home board.",
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build && npm run prepack",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"prepack": "npm run build:in-place && publint",
+		"build:in-place": "svelte-kit sync && svelte-package -o .dist-staging && node -e \"const fs=require('fs');for(const f of fs.existsSync('dist')?fs.readdirSync('dist'):[])fs.rmSync('dist/'+f,{recursive:true,force:true});fs.cpSync('.dist-staging','dist',{recursive:true});fs.rmSync('.dist-staging',{recursive:true,force:true})\"",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"lint": "prettier --check . && eslint .",
+		"format": "prettier --write .",
+		"format:check": "prettier --check ."
+	},
+	"files": [
+		"dist",
+		"!dist/**/*.test.*"
+	],
+	"sideEffects": [
+		"**/*.css"
+	],
+	"svelte": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"svelte": "./dist/index.js"
+		},
+		"./styles": {
+			"default": "./dist/app.css"
+		}
+	},
+	"peerDependencies": {
+		"@sveltejs/kit": "^2.0.0",
+		"svelte": "^5.0.0"
+	},
+	"dependencies": {
+		"@lucide/svelte": "^1.17.0",
+		"@pendi/engine": "workspace:*",
+		"@pendi/types": "workspace:*",
+		"@pendi/ui": "workspace:*",
+		"gridstack": "catalog:"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"@sveltejs/adapter-auto": "^7.0.1",
+		"@sveltejs/kit": "^2.57.0",
+		"@sveltejs/package": "^2.5.7",
+		"@sveltejs/vite-plugin-svelte": "^7.0.0",
+		"@types/node": "^24",
+		"eslint": "^10.4.0",
+		"eslint-config-prettier": "^10.1.8",
+		"eslint-plugin-svelte": "^3.17.0",
+		"globals": "^17.4.0",
+		"prettier": "^3.8.1",
+		"prettier-plugin-svelte": "^3.5.1",
+		"publint": "^0.3.18",
+		"svelte": "^5.55.2",
+		"svelte-check": "^4.4.6",
+		"typescript": "^6.0.2",
+		"typescript-eslint": "^8.58.1",
+		"vite": "^8.0.7"
+	},
+	"keywords": [
+		"svelte"
+	]
+}

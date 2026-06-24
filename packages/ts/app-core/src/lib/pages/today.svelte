@@ -4,10 +4,16 @@
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
-		TimeKind
+		TimeKind,
+		Todo
 	} from '@pendi/types';
-	import { groggyWindows, projectedSleepCycle, sleepGuidance } from '@pendi/engine';
-	import { onMount } from 'svelte';
+	import {
+		cycleDonutModel,
+		groggyWindows,
+		projectedSleepCycle,
+		sleepGuidance
+	} from '@pendi/engine';
+	import { onMount, tick } from 'svelte';
 	import {
 		getLocalTimeZone,
 		today,
@@ -22,6 +28,8 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
+	import CycleDonut from '@pendi/ui/cycle-donut';
+	import NeedsBars from '@pendi/ui/needs-bars';
 	import { Button } from '@pendi/ui/button';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
@@ -34,13 +42,20 @@
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
-	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
-	import RhythmNudge from '$lib/components/rhythm-nudge.svelte';
+	import MakeRoom from '$lib/components/make-room.svelte';
+	import DonutDetail from '$lib/components/donut-detail.svelte';
+	import Pomodoro from '$lib/components/pomodoro.svelte';
+	import { WidgetBoard, dashboards } from '@pendi/widgets';
+	import type { WidgetContext, DashboardState } from '@pendi/widgets';
+	import { todosData } from '$lib/todos-data.svelte.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
 		resizeBlock,
 		removeThisDay,
+		addOneTime,
+		hhmm,
 		fieldsOf,
 		ENGINE_SUGGESTED
 	} from '$lib/events.js';
@@ -61,7 +76,157 @@
 	let offerOpen = $state(false);
 	// The date picker popover behind the centered day label.
 	let calOpen = $state(false);
+	// Overview-first home: the full day timeline opens from its "Your day" cell.
+	let dayOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
+	// A live "what's happening" read for the Your-day preview — recomputed each
+	// minute (minuteTick) so now/next stays honest without a plan refresh. Instant
+	// comparison, so it's timezone-safe. Today only; null on past/future days.
+	const clockOf = (iso: string) => formatClock(iso.slice(11, 16));
+	// Blocks carry wall-clock-on-the-day times (the app reads `iso.slice(11,16)`,
+	// not the instant — see EventDetails/DayTimeline), so compare minutes-of-day
+	// against the current wall clock, NOT Date.now() instants.
+	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
+	const nowMin = $derived.by(() => {
+		void minuteTick;
+		const n = zonedNow(tz);
+		return n.hour * 60 + n.minute;
+	});
+	const upNextBlock = $derived.by(() => {
+		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
+		return (
+			plan.blocks
+				.filter((b) => blockMin(b.start) > nowMin)
+				.sort((a, b) => blockMin(a.start) - blockMin(b.start))[0] ?? null
+		);
+	});
+
+	// Open/close the day with a View Transition — the "Your day" cell morphs into
+	// the full timeline (shared `day-canvas` name) and back. Falls back to an
+	// instant swap without the API, or when the user prefers reduced motion.
+	function withTransition(apply: () => void) {
+		const doc = document as Document & {
+			startViewTransition?: (cb: () => Promise<void> | void) => unknown;
+		};
+		const reduce =
+			typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (!doc.startViewTransition || reduce) {
+			apply();
+			return;
+		}
+		doc.startViewTransition(async () => {
+			apply();
+			await tick();
+		});
+	}
+	const openDay = () => withTransition(() => (dayOpen = true));
+	const closeDay = () =>
+		withTransition(() => {
+			dayOpen = false;
+			focusUid = null;
+		});
+
+	// The Wellbeing donut: a doorway that morphs into its detail view, and the
+	// recommendation → timeline-focus flow it drives.
+	let donutOpen = $state(false);
+	let focusUid = $state<string | null>(null);
+	const openDonut = () => withTransition(() => (donutOpen = true));
+	const closeDonut = () => withTransition(() => (donutOpen = false));
+	// From a recommendation: close the donut, open the timeline, focus the block —
+	// one transition (both view-transition names live on the document root).
+	function focusBlockOnTimeline(uid: string) {
+		withTransition(() => {
+			donutOpen = false;
+			dayOpen = true;
+			focusUid = uid;
+		});
+	}
+	// Reach rows aren't placed yet: drop a reversible one-time block at a sensible
+	// time, rebuild so it exists in the plan, then transition in focused on it.
+	async function planAndFocus(prefill: {
+		title: string;
+		kind: TimeKind;
+		activityType: ActivityType;
+	}) {
+		try {
+			const uid = await addOneTime(dateStr, {
+				title: prefill.title,
+				kind: prefill.kind,
+				activityType: prefill.activityType,
+				start: hhmm(defaultAddMin()),
+				durationMin: 60
+			});
+			await refreshQuiet(false);
+			await tick();
+			focusBlockOnTimeline(uid);
+		} catch {
+			toast.error("Couldn't add that just now.");
+		}
+	}
+	// The single-cycle donut model for the viewed day — the home widget, the
+	// detail, and the day-open companion all read from it.
+	const dayModel = $derived.by(() => {
+		if (view !== 'ready' || !plan?.balance || !profile) return null;
+		try {
+			return cycleDonutModel({
+				balance: plan.balance,
+				quota: plan.quota,
+				profile,
+				measuredSleepMin:
+					health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
+				measuredMovementMin:
+					health.snapshot?.workoutHistory?.find((w) => w.date === dateStr)?.minutes ?? null
+			});
+		} catch {
+			return null;
+		}
+	});
+
+	// The focus-timer dialog the to-dos widget reaches for via ctx (the widgets
+	// package stays pure — the app owns the Pomodoro + its api recording).
+	let pomoOpen = $state(false);
+	let pomoTodo = $state<Todo | null>(null);
+
+	// What the widget board threads into every widget (none refetch the plan).
+	// app-core owns the singletons, so it builds the app-specific slices (clock
+	// preference, measured health, the to-do plate + its actions) here.
+	const widgetCtx = $derived.by(
+		(): WidgetContext => ({
+			plan,
+			profile,
+			date: dateStr,
+			isToday,
+			planLoading: view === 'loading',
+			hour12: prefs.current.clock === '12h',
+			measuredSleepMin: health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
+			measuredMovementMin:
+				health.snapshot?.workoutHistory?.find((w) => w.date === dateStr)?.minutes ?? null,
+			todos: {
+				items: todosData.items,
+				focusCount: todosData.focusCount,
+				add: todosData.add,
+				toggle: todosData.toggle,
+				remove: todosData.remove,
+				startFocus: (t) => {
+					pomoTodo = t;
+					pomoOpen = true;
+				}
+			},
+			config: {}
+		})
+	);
+	// A widget's doorway maps to the page's morph for that surface.
+	function onOpenWidget(type: string) {
+		if (type === 'your-day') openDay();
+		else if (type === 'wellbeing') openDonut();
+	}
+
+	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar);
+	// a viewport floor keeps it centered on small screens.
+	const wideVp = new MediaQuery('(min-width: 768px)');
+	const boardWide = $derived(
+		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
+	);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -349,6 +514,7 @@
 	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
+		void todosData.load();
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
@@ -358,6 +524,18 @@
 			started = true;
 			await buildDay();
 		}
+	});
+
+	// When signed in, sync the board to the server (the widgets package stays
+	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
+	// on-device (no session) stay localStorage-only. The store casts the wire
+	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
+	$effect(() => {
+		if (!auth.isLoggedIn) return;
+		dashboards.configureSync({
+			load: async () => (await api.getDashboards()) as DashboardState | null,
+			save: (s) => api.saveDashboards(s)
+		});
 	});
 
 	// Logging out flips auth.isLoggedIn, but this page already mounted with a
@@ -508,7 +686,7 @@
 	});
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
+<main class={boardWide ? 'max-w-none px-6 py-10 pb-28' : 'mx-auto max-w-2xl px-5 py-10 pb-28'}>
 	{#if view === 'guest'}
 		<!-- Logged-out landing — explicit actions, no auto-redirect. -->
 		<div class="flex min-h-[70vh] flex-col items-center justify-center text-center">
@@ -547,7 +725,7 @@
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else}
-		<header class="mb-7 space-y-4">
+		<header class="mb-7 space-y-4" style="view-transition-name: day-header">
 			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
@@ -661,61 +839,137 @@
 			{/if}
 		</header>
 
-		{#if view === 'loading'}
-			<div class="space-y-2.5">
-				{#each Array(5), i (i)}
-					<div class="h-20 animate-pulse rounded-xl bg-muted"></div>
-				{/each}
-			</div>
-		{:else if view === 'ready' && plan}
-			<!-- Ongoing life — the plate (to-dos), a finish push, a rhythm worth
-			     picking back up — persists across the day arc, no longer frozen to
-			     today. The home is your time, not just this one day. -->
-			<TodosCard />
-			<PursuitNudge />
-			<RhythmNudge onPlan={(p) => openAdd(undefined, p)} />
-			<div class="mb-3 flex flex-wrap justify-end gap-2">
-				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
-					<Clock class="size-4" /> Offer free time
-				</Button>
-				<!-- AI is the optional fast path; "Add event" is the manual door. Opens the
-				     Pendi chat prefilled to suggest how to fill the viewed day's free time. -->
-				<Button
-					size="sm"
-					variant="outline"
-					class="gap-1.5"
-					href="/chat/pendi?draft={encodeURIComponent(
-						`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
-					)}"
-				>
-					<Sparkles class="size-4" /> Ask Pendi to plan
-				</Button>
-				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
-					<Plus class="size-4" /> Add event
-				</Button>
-			</div>
-			<DayTimeline
-				blocks={plan.blocks}
-				energyCurve={plan.energyCurve}
-				date={dateStr}
-				wake={plan.wakeOverride ?? profile?.wake}
-				sleep={profile?.sleep}
-				sunrise={plan.weather?.sunrise}
-				sunset={plan.weather?.sunset}
-				weatherEvents={plan.weather?.events ?? []}
-				{melatonin}
-				{groggy}
-				{recBedtime}
-				{recWake}
-				{recWakeHint}
-				hour12={prefs.current.clock === '12h'}
-				now
-				onEdit={openDetails}
-				onMove={commitMove}
-				onResize={commitResize}
-				onAdd={openAdd}
-				onRemove={commitRemove}
-			/>
+		{#if view === 'ready' || view === 'loading'}
+			<!-- The shell + board render immediately once signed in — only the
+			     plan-fed widgets wait (their own loaders), never the whole page. The
+			     plan-dependent surfaces below are guarded until the plan arrives. -->
+			{#if dayOpen && plan}
+				<!-- The cycle settles in above the day; the controls gather to the
+				     left, and the empty space carries how the hours track + what's next. -->
+				<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
+					<div class="flex shrink-0 flex-col items-stretch gap-3">
+						<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={closeDay}>
+							<ChevronLeft class="size-4" /> Overview
+						</Button>
+						{#if dayModel}
+							<CycleDonut
+								segments={dayModel.segments}
+								ideal={dayModel.ideal}
+								lenses={dayModel.lenses}
+								centerTitle={relLabel}
+								centerSub=""
+								ariaLabel="How this day's 24 hours are shaped against your targets (the dashed inner ring)"
+								class="mx-auto size-32"
+							/>
+						{/if}
+						<div class="flex w-full flex-col gap-2">
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								onclick={() => (offerOpen = true)}
+							>
+								<Clock class="size-4" /> Offer free time
+							</Button>
+							<!-- AI is the optional fast path; "Add event" is the manual door. -->
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								href="/chat/pendi?draft={encodeURIComponent(
+									`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
+								)}"
+							>
+								<Sparkles class="size-4" /> Ask Pendi to plan
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								class="justify-start gap-1.5"
+								onclick={() => openAdd()}
+							>
+								<Plus class="size-4" /> Add event
+							</Button>
+						</div>
+					</div>
+					<div class="min-w-0 flex-1 space-y-3">
+						{#if dayModel}
+							<div class="rounded-xl border p-3">
+								<NeedsBars rows={dayModel.needRows} />
+							</div>
+						{/if}
+						{#if upNextBlock}
+							<button
+								type="button"
+								class="flex w-full items-center gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+								onclick={() => focusBlockOnTimeline(upNextBlock!.uid)}
+							>
+								<span class="min-w-0 flex-1">
+									<span
+										class="block text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+										>Up next</span
+									>
+									<span class="block truncate text-sm font-medium">{upNextBlock.title}</span>
+									<span class="block text-xs text-muted-foreground"
+										>{clockOf(upNextBlock.start)}</span
+									>
+								</span>
+								<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+							</button>
+						{/if}
+					</div>
+				</div>
+				<div style="view-transition-name: day-canvas">
+					<DayTimeline
+						blocks={plan.blocks}
+						energyCurve={plan.energyCurve}
+						date={dateStr}
+						wake={plan.wakeOverride ?? profile?.wake}
+						sleep={profile?.sleep}
+						sunrise={plan.weather?.sunrise}
+						sunset={plan.weather?.sunset}
+						weatherEvents={plan.weather?.events ?? []}
+						{melatonin}
+						{groggy}
+						{recBedtime}
+						{recWake}
+						{recWakeHint}
+						hour12={prefs.current.clock === '12h'}
+						now
+						onEdit={openDetails}
+						onMove={commitMove}
+						onResize={commitResize}
+						onAdd={openAdd}
+						onRemove={commitRemove}
+						focusedUid={focusUid ?? undefined}
+					/>
+				</div>
+			{:else if donutOpen && profile && plan}
+				<DonutDetail
+					{plan}
+					{profile}
+					date={dateStr}
+					centerTitle={relLabel}
+					onFocusBlock={focusBlockOnTimeline}
+					onPlanAndFocus={planAndFocus}
+					onClose={closeDonut}
+				/>
+			{:else}
+				{#if profile && plan}
+					<MakeRoom
+						{plan}
+						{profile}
+						date={dateStr}
+						onPlan={(p) => openAdd(undefined, p)}
+						onDismissBlock={(uid) => {
+							const b = plan?.blocks.find((x) => x.uid === uid);
+							if (b) commitRemove(b);
+						}}
+					/>
+				{/if}
+				<WidgetBoard ctx={widgetCtx} {onOpenWidget} />
+				<PursuitNudge />
+			{/if}
 			<EventDetails
 				bind:open={detailsOpen}
 				block={detailsBlock}
@@ -732,6 +986,12 @@
 				onsaved={buildDay}
 			/>
 			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />
+			<Pomodoro
+				bind:open={pomoOpen}
+				todoId={pomoTodo?.id}
+				title={pomoTodo?.title}
+				onrecorded={() => todosData.load()}
+			/>
 		{:else if view === 'no-profile'}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<p class="font-medium">Let's finish setting up your days.</p>
@@ -754,3 +1014,27 @@
 		{/if}
 	{/if}
 </main>
+
+<style>
+	/* The "Your day" cell morphs into the full timeline (and back) via a shared
+	   `day-canvas` transition name. View-transition pseudo-elements live on the
+	   document root, so they must be global. Durations per DESIGN.md §Motion
+	   (150–250ms, ease-out). */
+	:global(::view-transition-group(day-canvas)),
+	:global(::view-transition-group(wellbeing-donut)) {
+		animation-duration: 240ms;
+		animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+	}
+	:global(::view-transition-old(root)),
+	:global(::view-transition-new(root)) {
+		animation-duration: 180ms;
+	}
+	/* The JS already skips the transition under reduced motion; belt-and-braces. */
+	@media (prefers-reduced-motion: reduce) {
+		:global(::view-transition-group(*)),
+		:global(::view-transition-old(*)),
+		:global(::view-transition-new(*)) {
+			animation: none !important;
+		}
+	}
+</style>

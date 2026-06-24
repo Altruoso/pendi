@@ -13,6 +13,7 @@ import { AuthModule } from './auth/auth.module';
 import { WeatherModule } from './weather/weather.module';
 import { PlacesModule } from './places/places.module';
 import { ProfileModule } from './profile/profile.module';
+import { DashboardsModule } from './dashboards/dashboards.module';
 import { PlansModule } from './plans/plans.module';
 import { SuggestModule } from './suggest/suggest.module';
 import { MediaModule } from './media/media.module';
@@ -51,6 +52,7 @@ import { AppConfigModule } from './config/config.module';
     WeatherModule,
     PlacesModule,
     ProfileModule,
+    DashboardsModule,
     PlansModule,
     SuggestModule,
     MediaModule,

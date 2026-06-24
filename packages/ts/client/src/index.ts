@@ -59,6 +59,7 @@ import {
   type AddAvailabilityGrantRequest,
   type CreateCircleRequest,
   type CreateHangoutRequest,
+  DashboardState,
   FeedRecommendation,
   FocusSession,
   GeneratedDayPlan,
@@ -285,6 +286,37 @@ export class PendiClient {
   /** Upsert the signed-in user's profile. */
   async saveProfile(profile: OnboardingProfile): Promise<OnboardingProfile> {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
+  }
+
+  // ── Home dashboards (the customizable widget board) ──────────────────────
+
+  /** The signed-in user's synced dashboards, or null if none synced yet. */
+  async getDashboards(): Promise<DashboardState | null> {
+    const res = await this.request(`/dashboards`, { method: "GET" });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for /dashboards`,
+      );
+    }
+    const body = await res.json();
+    if (body == null) return null;
+    const parsed = DashboardState.safeParse(body);
+    return parsed.success ? parsed.data : null;
+  }
+
+  /** Upsert the signed-in user's whole dashboards state (last write wins). */
+  async saveDashboards(state: DashboardState): Promise<void> {
+    const res = await this.request(`/dashboards`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(state),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for /dashboards`,
+      );
+    }
   }
 
   // ── Location picker (geocoding) ──────────────────────────────────────────

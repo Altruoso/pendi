@@ -146,7 +146,7 @@ export function firstLink(html: string, pattern: RegExp): string | null {
  * which also lives at `/` (the app never redirects). Without this positive
  * check, a silently-failed session would drop the user to the guest landing and
  * still satisfy a bare `toHaveURL('/')`. With `{ ready: true }`, also assert the
- * saved profile loaded into a built plan (the "Add event" control is ready-only).
+ * saved profile loaded into a built plan (the "Your day" cell is ready-only).
  */
 export async function expectDayView(page: Page, opts: { ready?: boolean } = {}): Promise<void> {
 	await expect(page).toHaveURL(`${WEB_URL}/`);
@@ -155,6 +155,6 @@ export async function expectDayView(page: Page, opts: { ready?: boolean } = {}):
 	// The day-navigation header renders for every authenticated day state.
 	await expect(page.getByRole('button', { name: 'Previous day' })).toBeVisible();
 	if (opts.ready) {
-		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
+		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
 	}
 }

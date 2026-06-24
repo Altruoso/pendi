@@ -20,6 +20,7 @@ export {
   type AvatarResult,
   type PendingAvatar,
 } from "./repositories/profile.repository";
+export { DashboardRepository } from "./repositories/dashboard.repository";
 export {
   ScheduleRepository,
   OverrideRepository,
