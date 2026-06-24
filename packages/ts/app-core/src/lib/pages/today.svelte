@@ -16,7 +16,7 @@
 		type CalendarDate,
 		type DateValue
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles, CalendarClock } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -62,6 +62,8 @@
 	let offerOpen = $state(false);
 	// The date picker popover behind the centered day label.
 	let calOpen = $state(false);
+	// Overview-first home: the full day timeline opens from its "Your day" cell.
+	let dayOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
 	// A light "now → next" cue so the home reads as time, not a static plan. The
 	// next not-yet-started block (instant comparison, so timezone-safe), today only.
@@ -639,11 +641,6 @@
 				{#if weatherLine}
 					<p class="text-sm text-muted-foreground">{weatherLine}.</p>
 				{/if}
-				{#if upNext}
-					<p class="text-sm text-muted-foreground">
-						Up next: <span class="font-medium text-foreground">{upNext}</span>
-					</p>
-				{/if}
 			</div>
 
 			<!-- Day balance: where the 24h go — sleep / commitments / yours. -->
@@ -684,71 +681,99 @@
 				{/each}
 			</div>
 		{:else if view === 'ready' && plan}
-			<!-- Home dashboard: the proactive recommender, then glanceable cells
-			     (wellbeing · the plate). The full day timeline sits below. Ongoing
-			     life persists across the day arc — the home is your time, not just
-			     this one day. -->
-			<PursuitNudge />
-			{#if profile}
-				<MakeRoom
-					{plan}
-					{profile}
+			<!-- The home is a total overview — every way to spend your time, with
+			     today itself as one cell. The full timeline is one tap away ("Open
+			     the day"), so the overview stays a calm glance, not an info-dump. -->
+			{#if dayOpen}
+				<div class="mb-3 flex items-center justify-between gap-2">
+					<Button variant="ghost" size="sm" class="gap-1.5" onclick={() => (dayOpen = false)}>
+						<ChevronLeft class="size-4" /> Overview
+					</Button>
+					<div class="flex flex-wrap justify-end gap-2">
+						<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
+							<Clock class="size-4" /> Offer free time
+						</Button>
+						<!-- AI is the optional fast path; "Add event" is the manual door. Opens the
+						     Pendi chat prefilled to suggest how to fill the viewed day's free time. -->
+						<Button
+							size="sm"
+							variant="outline"
+							class="gap-1.5"
+							href="/chat/pendi?draft={encodeURIComponent(
+								`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
+							)}"
+						>
+							<Sparkles class="size-4" /> Ask Pendi to plan
+						</Button>
+						<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
+							<Plus class="size-4" /> Add event
+						</Button>
+					</div>
+				</div>
+				<DayTimeline
+					blocks={plan.blocks}
+					energyCurve={plan.energyCurve}
 					date={dateStr}
-					onPlan={(p) => openAdd(undefined, p)}
-					onDismissBlock={(uid) => {
-						const b = plan?.blocks.find((x) => x.uid === uid);
-						if (b) commitRemove(b);
-					}}
+					wake={plan.wakeOverride ?? profile?.wake}
+					sleep={profile?.sleep}
+					sunrise={plan.weather?.sunrise}
+					sunset={plan.weather?.sunset}
+					weatherEvents={plan.weather?.events ?? []}
+					{melatonin}
+					{groggy}
+					{recBedtime}
+					{recWake}
+					{recWakeHint}
+					hour12={prefs.current.clock === '12h'}
+					now
+					onEdit={openDetails}
+					onMove={commitMove}
+					onResize={commitResize}
+					onAdd={openAdd}
+					onRemove={commitRemove}
 				/>
-			{/if}
-			<div class="mb-4 grid gap-3 sm:grid-cols-2">
+			{:else}
 				{#if profile}
-					<WellbeingCard {plan} {profile} />
+					<MakeRoom
+						{plan}
+						{profile}
+						date={dateStr}
+						onPlan={(p) => openAdd(undefined, p)}
+						onDismissBlock={(uid) => {
+							const b = plan?.blocks.find((x) => x.uid === uid);
+							if (b) commitRemove(b);
+						}}
+					/>
 				{/if}
-				<TodosCard />
-			</div>
-			<div class="mb-3 flex flex-wrap justify-end gap-2">
-				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (offerOpen = true)}>
-					<Clock class="size-4" /> Offer free time
-				</Button>
-				<!-- AI is the optional fast path; "Add event" is the manual door. Opens the
-				     Pendi chat prefilled to suggest how to fill the viewed day's free time. -->
-				<Button
-					size="sm"
-					variant="outline"
-					class="gap-1.5"
-					href="/chat/pendi?draft={encodeURIComponent(
-						`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
-					)}"
-				>
-					<Sparkles class="size-4" /> Ask Pendi to plan
-				</Button>
-				<Button size="sm" variant="outline" class="gap-1.5" onclick={() => openAdd()}>
-					<Plus class="size-4" /> Add event
-				</Button>
-			</div>
-			<DayTimeline
-				blocks={plan.blocks}
-				energyCurve={plan.energyCurve}
-				date={dateStr}
-				wake={plan.wakeOverride ?? profile?.wake}
-				sleep={profile?.sleep}
-				sunrise={plan.weather?.sunrise}
-				sunset={plan.weather?.sunset}
-				weatherEvents={plan.weather?.events ?? []}
-				{melatonin}
-				{groggy}
-				{recBedtime}
-				{recWake}
-				{recWakeHint}
-				hour12={prefs.current.clock === '12h'}
-				now
-				onEdit={openDetails}
-				onMove={commitMove}
-				onResize={commitResize}
-				onAdd={openAdd}
-				onRemove={commitRemove}
-			/>
+				<div class="mb-4 grid gap-3 sm:grid-cols-2">
+					<!-- Today, as a cell: a glance + the doorway to the full timeline. -->
+					<button
+						type="button"
+						class="flex flex-col rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30 sm:col-span-2"
+						onclick={() => (dayOpen = true)}
+					>
+						<span class="flex items-center gap-2.5">
+							<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+								<CalendarClock class="size-4 text-primary" />
+							</span>
+							<span class="min-w-0 flex-1">
+								<span class="block font-display text-base font-semibold tracking-tight"
+									>Your day</span
+								>
+								<span class="block truncate text-xs text-muted-foreground">
+									{plan.blocks.length} on your timeline{upNext ? ` · up next: ${upNext}` : ''}
+								</span>
+							</span>
+							<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+						</span>
+					</button>
+					{#if profile}
+						<WellbeingCard {plan} {profile} />
+					{/if}
+					<TodosCard />
+				</div>
+				<PursuitNudge />
+			{/if}
 			<EventDetails
 				bind:open={detailsOpen}
 				block={detailsBlock}

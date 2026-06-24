@@ -37,8 +37,8 @@ test.describe('onboarding — email + password', () => {
 
 		await ob.finish(page);
 		// The saved profile must actually load into a built day plan (not the
-		// no-profile empty state) — "Add event" only renders in the ready view.
-		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
+		// no-profile empty state) — the "Your day" cell only renders in the ready view.
+		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
 	});
 
 	test('completes onboarding while skipping every optional step', async ({ page }) => {
