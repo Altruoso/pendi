@@ -1,17 +1,29 @@
 <script lang="ts">
 	// The home widget board — a gridstack grid the user can rearrange + resize in
-	// edit mode, persisted per-device (layout-store). Robustness rule for the
-	// gridstack ↔ Svelte 5 boundary: Svelte owns *which widgets exist* and their
-	// initial geometry (gs-* attrs); gridstack owns runtime drag/resize and reports
-	// geometry back via `change`. We re-init gridstack only when the widget SET or
-	// edit-mode changes (a remount key) — drag/resize never remount.
+	// edit mode, across multiple typed dashboards (mobile/tablet/desktop set the
+	// grid columns). Persisted per-device (dashboards store). gridstack ↔ Svelte 5
+	// rule: Svelte owns *which widgets exist* + initial geometry (gs-* via an
+	// action); gridstack owns runtime drag/resize and reports back via `change`.
+	// Re-init only when the active dashboard / its set / its columns / edit-mode
+	// change (a remount key) — a plain drag/resize never remounts.
+	import { onMount } from 'svelte';
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
-	import { boardLayout } from '$lib/widgets/layout-store.svelte.js';
-	import { widgetType, allWidgetTypes } from '$lib/widgets/registry.js';
+	import { dashboards, type DashboardType } from '$lib/widgets/dashboards.svelte.js';
+	import { widgetType, allWidgetTypes, KNOWN_TYPES } from '$lib/widgets/registry.js';
 	import type { WidgetContext } from '$lib/widgets/types.js';
 	import { Button } from '@pendi/ui/button';
-	import { X, Plus, GripVertical, Check, Pencil } from '@lucide/svelte';
+	import * as Popover from '@pendi/ui/popover';
+	import {
+		X,
+		Plus,
+		GripVertical,
+		Check,
+		Pencil,
+		LayoutGrid,
+		ChevronDown,
+		Trash2
+	} from '@lucide/svelte';
 
 	let {
 		ctx,
@@ -21,23 +33,34 @@
 		onOpenWidget: (type: string) => void;
 	} = $props();
 
-	const COLUMN = 2;
 	let editing = $state(false);
 	let paletteOpen = $state(false);
+	let switcherOpen = $state(false);
 	let grid: GridStack | undefined;
+
+	onMount(() => dashboards.init(KNOWN_TYPES));
+
+	const active = $derived(dashboards.active);
+	const dims = $derived(dashboards.grid);
 
 	const reduceMotion = () =>
 		typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-	// Re-init gridstack when the widget set OR edit mode changes; drag/resize
-	// (geometry only) leave this key untouched, so they never remount the grid.
 	const remountKey = $derived(
-		boardLayout.current.widgets.map((w) => w.uid).join(',') + '|' + editing
+		active.id +
+			'|' +
+			dims.columns +
+			'|' +
+			active.widgets.map((w) => w.uid).join(',') +
+			'|' +
+			editing
 	);
 
-	// Set gridstack's gs-* geometry attributes via an action (typed templates
-	// reject custom gs-* attrs). Child actions run before the parent's, so these
-	// are set before `gridstack` (below) inits and reads them.
+	const NEW_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
+
+	// gs-* geometry via an action (typed templates reject custom gs-* attrs).
+	// Child actions run before the parent's, so these are set before `gridstack`
+	// inits and reads them.
 	function geom(node: HTMLElement, w: { uid: string; x: number; y: number; w: number; h: number }) {
 		node.setAttribute('gs-id', w.uid);
 		node.setAttribute('gs-x', String(w.x));
@@ -49,8 +72,8 @@
 	function gridstack(node: HTMLElement) {
 		const g = GridStack.init(
 			{
-				column: COLUMN,
-				cellHeight: 150,
+				column: dims.columns,
+				cellHeight: dims.cellHeight,
 				margin: 8,
 				animate: !reduceMotion(),
 				float: true,
@@ -60,7 +83,7 @@
 			node
 		);
 		g.on('change', (_e: Event, items: GridStackNode[]) =>
-			boardLayout.applyGeometry(
+			dashboards.applyGeometry(
 				items.map((i) => ({ id: i.id as string | undefined, x: i.x, y: i.y, w: i.w, h: i.h }))
 			)
 		);
@@ -77,9 +100,70 @@
 
 <div class="mb-4">
 	<div class="mb-2 flex items-center justify-between gap-2">
-		<h2 class="font-display text-lg font-semibold tracking-tight">
-			{editing ? 'Arrange your home' : 'Your home'}
-		</h2>
+		<Popover.Root bind:open={switcherOpen}>
+			<Popover.Trigger
+				class="flex items-center gap-1.5 rounded-lg px-2 py-1 font-display text-lg font-semibold tracking-tight transition-colors hover:bg-muted/50"
+			>
+				<LayoutGrid class="size-4 text-muted-foreground" />
+				{active.name}
+				<ChevronDown class="size-4 text-muted-foreground" />
+			</Popover.Trigger>
+			<Popover.Content class="w-60 p-1.5" align="start">
+				<p class="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+					Your dashboards
+				</p>
+				{#each dashboards.all as d (d.id)}
+					<div class="flex items-center gap-1">
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60 {d.id ===
+							active.id
+								? 'bg-muted/60 font-medium'
+								: ''}"
+							onclick={() => {
+								dashboards.setActive(d.id);
+								switcherOpen = false;
+							}}
+						>
+							<span class="truncate">{d.name}</span>
+							<span class="ml-auto text-[10px] text-muted-foreground capitalize">{d.type}</span>
+						</button>
+						{#if dashboards.all.length > 1}
+							<button
+								type="button"
+								class="rounded-md p-1 text-muted-foreground transition-colors hover:text-destructive"
+								aria-label="Remove dashboard"
+								onclick={() => dashboards.removeDashboard(d.id)}
+							>
+								<Trash2 class="size-3.5" />
+							</button>
+						{/if}
+					</div>
+				{/each}
+				<div class="mt-1 border-t pt-1">
+					<p
+						class="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+					>
+						New view
+					</p>
+					<div class="flex gap-1 px-1 pb-1">
+						{#each NEW_TYPES as t (t)}
+							<button
+								type="button"
+								class="flex-1 rounded-md border px-2 py-1 text-xs capitalize transition-colors hover:bg-muted/60"
+								onclick={() => {
+									dashboards.addDashboard(t);
+									switcherOpen = false;
+								}}
+							>
+								{t}
+							</button>
+						{/each}
+					</div>
+				</div>
+			</Popover.Content>
+		</Popover.Root>
+
 		{#if editing}
 			<div class="flex gap-2">
 				<Button
@@ -113,7 +197,7 @@
 					type="button"
 					class="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition-colors hover:border-primary/40 hover:bg-muted/40"
 					onclick={() => {
-						boardLayout.add(t.id, t.defaultSize);
+						dashboards.add(t.id, t.defaultSize);
 						paletteOpen = false;
 					}}
 				>
@@ -126,7 +210,7 @@
 
 	{#key remountKey}
 		<div class="grid-stack" use:gridstack>
-			{#each boardLayout.current.widgets as w (w.uid)}
+			{#each active.widgets as w (w.uid)}
 				{@const T = widgetType(w.type)}
 				<div class="grid-stack-item" use:geom={w}>
 					<div class="grid-stack-item-content">
@@ -147,7 +231,7 @@
 											type="button"
 											class="text-muted-foreground transition-colors hover:text-destructive"
 											aria-label="Remove widget"
-											onclick={() => boardLayout.remove(w.uid)}
+											onclick={() => dashboards.remove(w.uid)}
 										>
 											<X class="size-3.5" />
 										</button>

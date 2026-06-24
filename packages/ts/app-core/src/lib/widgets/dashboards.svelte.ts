@@ -1,0 +1,180 @@
+import { SIZE_SPANS, spanToSize } from './sizes.js';
+import type { PlacedWidget, WidgetSize } from './types.js';
+
+/**
+ * A dashboard's type sets its screen estate (grid columns) — and, in the
+ * adaptive shell, its chrome (mobile → centered + bottom nav; desktop → sidebar
+ * + full-bleed). The user picks which dashboard to use regardless of device.
+ */
+export type DashboardType = 'mobile' | 'tablet' | 'desktop';
+
+export interface Dashboard {
+	id: string;
+	name: string;
+	type: DashboardType;
+	widgets: PlacedWidget[];
+}
+
+export interface DashboardState {
+	version: 1;
+	dashboards: Dashboard[];
+	/** Which dashboard is in use on THIS device. */
+	activeId: string;
+}
+
+/** Type → grid dimensions (gridstack columns + row height). */
+export const GRID_BY_TYPE: Record<DashboardType, { columns: number; cellHeight: number }> = {
+	mobile: { columns: 2, cellHeight: 150 },
+	tablet: { columns: 4, cellHeight: 140 },
+	desktop: { columns: 6, cellHeight: 130 }
+};
+
+const KEY = 'pendi_dashboards';
+const newId = () => crypto.randomUUID().slice(0, 8);
+const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
+
+/** The default widgets reproduce the bento: day across the top, to-dos + donut. */
+function defaultWidgets(): PlacedWidget[] {
+	return [
+		{ uid: 'w-your-day', type: 'your-day', size: 'wide', x: 0, y: 0, w: 2, h: 1 },
+		{ uid: 'w-todos', type: 'todos', size: 'tall', x: 0, y: 1, w: 1, h: 2 },
+		{ uid: 'w-wellbeing', type: 'wellbeing', size: 'tall', x: 1, y: 1, w: 1, h: 2 }
+	];
+}
+
+function defaultState(): DashboardState {
+	return {
+		version: 1,
+		dashboards: [{ id: 'home', name: 'Home', type: 'mobile', widgets: defaultWidgets() }],
+		activeId: 'home'
+	};
+}
+
+type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
+
+/**
+ * The user's dashboards — a per-device localStorage store (mirrors prefs). The
+ * on-disk shape is the future on-wire shape, so server-sync is a non-breaking
+ * migration. Unknown widget types are dropped on load.
+ */
+class DashboardStore {
+	state = $state<DashboardState>(defaultState());
+	private started = false;
+
+	init(knownTypes: ReadonlySet<string>) {
+		if (this.started) return;
+		this.started = true;
+		try {
+			const raw = localStorage.getItem(KEY);
+			if (!raw) return;
+			const parsed = JSON.parse(raw) as DashboardState;
+			if (parsed?.version === 1 && Array.isArray(parsed.dashboards) && parsed.dashboards.length) {
+				const dashboards = parsed.dashboards.map((d) => ({
+					...d,
+					widgets: (d.widgets ?? []).filter(
+						(w) => w && typeof w.type === 'string' && knownTypes.has(w.type)
+					)
+				}));
+				const activeId = dashboards.some((d) => d.id === parsed.activeId)
+					? parsed.activeId
+					: dashboards[0].id;
+				this.state = { version: 1, dashboards, activeId };
+			}
+		} catch {
+			/* a broken record just means the default dashboard */
+		}
+	}
+
+	private persist() {
+		try {
+			localStorage.setItem(KEY, JSON.stringify(this.state));
+		} catch {
+			/* session-only is fine */
+		}
+	}
+
+	get all(): Dashboard[] {
+		return this.state.dashboards;
+	}
+	get active(): Dashboard {
+		return (
+			this.state.dashboards.find((d) => d.id === this.state.activeId) ?? this.state.dashboards[0]
+		);
+	}
+	get grid() {
+		return GRID_BY_TYPE[this.active.type];
+	}
+
+	setActive(id: string) {
+		if (this.state.dashboards.some((d) => d.id === id)) {
+			this.state.activeId = id;
+			this.persist();
+		}
+	}
+
+	addDashboard(type: DashboardType) {
+		const id = newId();
+		const n = this.state.dashboards.filter((d) => d.type === type).length + 1;
+		const name = `${type[0].toUpperCase()}${type.slice(1)}${n > 1 ? ` ${n}` : ''}`;
+		this.state.dashboards = [
+			...this.state.dashboards,
+			{ id, name, type, widgets: defaultWidgets() }
+		];
+		this.state.activeId = id;
+		this.persist();
+	}
+
+	removeDashboard(id: string) {
+		if (this.state.dashboards.length <= 1) return; // always keep one
+		this.state.dashboards = this.state.dashboards.filter((d) => d.id !== id);
+		if (this.state.activeId === id) this.state.activeId = this.state.dashboards[0].id;
+		this.persist();
+	}
+
+	private updateActive(fn: (ws: PlacedWidget[]) => PlacedWidget[]) {
+		this.state.dashboards = this.state.dashboards.map((d) =>
+			d.id === this.state.activeId ? { ...d, widgets: fn(d.widgets) } : d
+		);
+	}
+
+	add(type: string, size: WidgetSize) {
+		const { w, h } = SIZE_SPANS[size];
+		this.updateActive((ws) => {
+			const y = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
+			return [...ws, { uid: newUid(), type, size, x: 0, y, w, h }];
+		});
+		this.persist();
+	}
+
+	remove(uid: string) {
+		this.updateActive((ws) => ws.filter((p) => p.uid !== uid));
+		this.persist();
+	}
+
+	resize(uid: string, size: WidgetSize) {
+		const { w, h } = SIZE_SPANS[size];
+		this.updateActive((ws) => ws.map((p) => (p.uid === uid ? { ...p, size, w, h } : p)));
+		this.persist();
+	}
+
+	/** Write gridstack geometry back after a drag/resize (no array reorder). */
+	applyGeometry(nodes: GeomNode[]) {
+		let changed = false;
+		this.updateActive((ws) =>
+			ws.map((p) => {
+				const n = nodes.find((nn) => nn.id === p.uid);
+				if (!n) return p;
+				const x = n.x ?? p.x;
+				const y = n.y ?? p.y;
+				const w = n.w ?? p.w;
+				const h = n.h ?? p.h;
+				if (x === p.x && y === p.y && w === p.w && h === p.h) return p;
+				changed = true;
+				return { ...p, x, y, w, h, size: spanToSize(w, h) };
+			})
+		);
+		if (changed) this.persist();
+	}
+}
+
+export const dashboards = new DashboardStore();
