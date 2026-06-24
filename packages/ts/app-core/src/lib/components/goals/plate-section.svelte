@@ -215,7 +215,7 @@
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
 					class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted"
-					aria-label="Link to a hobby"
+					aria-label="Link to a practice"
 				>
 					<Link2 class="size-3.5" />
 				</DropdownMenu.Trigger>
@@ -350,7 +350,7 @@
 		{#if !open.length && !deliveredNudges.length && !upcomingNudges.length}
 			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 				Nothing on your plate. Add the small stuff here — give it a time to be reminded, or link a
-				to-do to a hobby to make it a promise to yourself.
+				to-do to a practice to make it a promise to yourself.
 			</p>
 		{/if}
 

@@ -308,7 +308,7 @@
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label>
-								Advances a hobby <span class="text-muted-foreground">(optional)</span>
+								Advances a practice <span class="text-muted-foreground">(optional)</span>
 							</Form.Label>
 							<Select.Root
 								type="single"

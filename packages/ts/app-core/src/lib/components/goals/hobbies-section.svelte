@@ -21,8 +21,8 @@
 		<Guitar class="size-5 text-primary" /> Recurring practices
 	</h2>
 	<p class="text-sm text-muted-foreground">
-		The hobbies you want to keep showing up for — Pendi threads them through your week by energy and
-		cadence. (Pursuits above are the ones with a finish line.)
+		The practices you want to keep showing up for — Pendi threads them through your week by energy
+		and cadence. (Pursuits above are the ones with a finish line.)
 	</p>
 	<GoalsEditor {form} />
 	<div class="sm:flex sm:justify-end">
