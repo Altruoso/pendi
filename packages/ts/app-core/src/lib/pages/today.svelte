@@ -69,20 +69,32 @@
 	// minute (minuteTick) so now/next stays honest without a plan refresh. Instant
 	// comparison, so it's timezone-safe. Today only; null on past/future days.
 	const clockOf = (iso: string) => formatClock(iso.slice(11, 16));
-	const currentBlock = $derived.by(() => {
+	// Blocks carry wall-clock-on-the-day times (the app reads `iso.slice(11,16)`,
+	// not the instant — see EventDetails/DayTimeline), so compare minutes-of-day
+	// against the current wall clock, NOT Date.now() instants.
+	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
+	const nowMin = $derived.by(() => {
 		void minuteTick;
+		const n = zonedNow(tz);
+		return n.hour * 60 + n.minute;
+	});
+	const currentBlock = $derived.by(() => {
 		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
-		const now = Date.now();
-		return plan.blocks.find((b) => Date.parse(b.start) <= now && now < Date.parse(b.end)) ?? null;
+		return (
+			plan.blocks.find((b) => {
+				const s = blockMin(b.start);
+				const e = blockMin(b.end);
+				// A block that wraps past midnight (end ≤ start) is "now" on either side.
+				return e > s ? s <= nowMin && nowMin < e : nowMin >= s || nowMin < e;
+			}) ?? null
+		);
 	});
 	const upNextBlock = $derived.by(() => {
-		void minuteTick;
 		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
-		const now = Date.now();
 		return (
 			plan.blocks
-				.filter((b) => Date.parse(b.start) > now)
-				.sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0] ?? null
+				.filter((b) => blockMin(b.start) > nowMin)
+				.sort((a, b) => blockMin(a.start) - blockMin(b.start))[0] ?? null
 		);
 	});
 
