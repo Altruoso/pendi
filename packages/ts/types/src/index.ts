@@ -726,6 +726,40 @@ export interface CycleNeedRow {
   srcTitle?: string;
 }
 
+// ── Home dashboards (the customizable widget board) — synced per device ──────
+//
+// The wire shape for a user's dashboards: structurally the @pendi/widgets store
+// state, kept here (the shared package) so the API can validate it and the client
+// can transport it. Widget internals are kept loose on the server — it just
+// stores and returns the user's board JSON; @pendi/widgets owns the strict shape.
+
+export const SyncedWidget = z.object({
+  uid: z.string(),
+  type: z.string(),
+  size: z.string(),
+  x: z.number().int(),
+  y: z.number().int(),
+  w: z.number().int(),
+  h: z.number().int(),
+  config: z.record(z.string(), z.unknown()).optional(),
+});
+export type SyncedWidget = z.infer<typeof SyncedWidget>;
+
+export const SyncedDashboard = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.enum(["mobile", "tablet", "desktop"]),
+  widgets: z.array(SyncedWidget),
+});
+export type SyncedDashboard = z.infer<typeof SyncedDashboard>;
+
+export const DashboardState = z.object({
+  version: z.literal(1),
+  dashboards: z.array(SyncedDashboard),
+  activeId: z.string(),
+});
+export type DashboardState = z.infer<typeof DashboardState>;
+
 // ── Device health (compact derived snapshot — never raw samples) ─────────────
 //
 // The native client reads HealthKit / Health Connect locally and reduces it

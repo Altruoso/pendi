@@ -75,6 +75,16 @@ function defaultState(): DashboardState {
 type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
 
 /**
+ * A transport for syncing dashboards to a server — injected by the app (so this
+ * package stays app-agnostic; it never imports the API client). Configured only
+ * when signed in / hosted; local/BYOK/on-device stay localStorage-only.
+ */
+export interface DashboardSyncPort {
+	load: () => Promise<DashboardState | null>;
+	save: (state: DashboardState) => Promise<void>;
+}
+
+/**
  * The user's dashboards — a per-device localStorage store (mirrors prefs). The
  * on-disk shape is the future on-wire shape, so server-sync is a non-breaking
  * migration. Unknown widget types are dropped on load.
@@ -82,8 +92,13 @@ type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
 class DashboardStore {
 	state = $state<DashboardState>(defaultState());
 	private started = false;
+	private knownTypes: ReadonlySet<string> = new Set();
+	private port: DashboardSyncPort | null = null;
+	private syncLoaded = false;
+	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	init(knownTypes: ReadonlySet<string>) {
+		this.knownTypes = knownTypes;
 		if (this.started) return;
 		this.started = true;
 		try {
@@ -113,6 +128,54 @@ class DashboardStore {
 		} catch {
 			/* session-only is fine */
 		}
+		this.queueSave();
+	}
+
+	/**
+	 * Wire up server sync (idempotent). Loads the server copy once — if present it
+	 * wins (last-write-wins across devices); if absent, the local board seeds the
+	 * server. Unknown widget types are dropped (a retired type can't break a board).
+	 */
+	configureSync(port: DashboardSyncPort) {
+		this.port = port;
+		if (this.syncLoaded) return;
+		this.syncLoaded = true;
+		void port
+			.load()
+			.then((remote) => {
+				const dashboards = (remote?.dashboards ?? [])
+					.filter((d) => d && Array.isArray(d.widgets))
+					.map((d) => ({
+						...d,
+						widgets: d.widgets.filter((w) => w && this.knownTypes.has(w.type))
+					}));
+				if (dashboards.length) {
+					const activeId = dashboards.some((d) => d.id === remote!.activeId)
+						? remote!.activeId
+						: dashboards[0].id;
+					this.state = { version: 1, dashboards, activeId };
+					try {
+						localStorage.setItem(KEY, JSON.stringify(this.state));
+					} catch {
+						/* cache best-effort */
+					}
+				} else {
+					// No server copy yet → seed it from this device's board.
+					void port.save(this.state).catch(() => {});
+				}
+			})
+			.catch(() => {
+				/* offline / no endpoint → stay on the local board */
+			});
+	}
+
+	/** Debounced push of the whole board to the server (when sync is configured). */
+	private queueSave() {
+		if (!this.port) return;
+		clearTimeout(this.saveTimer);
+		this.saveTimer = setTimeout(() => {
+			void this.port?.save(this.state).catch(() => {});
+		}, 800);
 	}
 
 	get all(): Dashboard[] {

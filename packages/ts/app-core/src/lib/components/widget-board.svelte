@@ -10,8 +10,10 @@
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
 	import { dashboards, type DashboardType, SIZE_SPANS } from '@pendi/widgets';
-	import type { WidgetContext, PlacedWidget } from '@pendi/widgets';
+	import type { WidgetContext, PlacedWidget, DashboardState } from '@pendi/widgets';
 	import { widgetType, allWidgetTypes, KNOWN_TYPES } from '$lib/widgets/registry.js';
+	import { api } from '$lib/api.js';
+	import { auth } from '$lib/auth.svelte.js';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import {
@@ -40,6 +42,18 @@
 	let grid: GridStack | undefined;
 
 	onMount(() => dashboards.init(KNOWN_TYPES));
+
+	// When signed in, sync the board to the server (the package stays transport-
+	// agnostic — we inject the API client here). Idempotent; local/BYOK/on-device
+	// (no session) stay localStorage-only. The store casts the wire shape back to
+	// its own (size: WidgetSize) — it owns + validated what it saved.
+	$effect(() => {
+		if (!auth.isLoggedIn) return;
+		dashboards.configureSync({
+			load: async () => (await api.getDashboards()) as DashboardState | null,
+			save: (state) => api.saveDashboards(state)
+		});
+	});
 
 	const active = $derived(dashboards.active);
 	const dims = $derived(dashboards.grid);
