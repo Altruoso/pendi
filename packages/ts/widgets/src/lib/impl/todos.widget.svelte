@@ -66,7 +66,7 @@
 				placeholder="Add a to-do — register for CAT, mail the form…"
 				class="h-9"
 				disabled={editing}
-				onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+				onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), add())}
 			/>
 			<Button
 				variant="outline"

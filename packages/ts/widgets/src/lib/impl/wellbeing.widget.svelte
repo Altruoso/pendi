@@ -17,6 +17,13 @@
 	let ch = $state(0);
 	const density = $derived(pixelDensity(cw, ch));
 
+	const todayStr = new Date().toISOString().slice(0, 10);
+	const isPast = $derived(!ctx.isToday && ctx.date < todayStr);
+	const headerSub = $derived(
+		ctx.isToday ? "How today's hours sit" : isPast ? 'How that day sat' : 'How the day is planned'
+	);
+	const centerTitle = $derived(ctx.isToday ? 'Today' : isPast ? 'That day' : 'Planned');
+
 	const model = $derived.by(() => {
 		if (!ctx.plan?.balance || !ctx.profile) return null;
 		try {
@@ -86,7 +93,7 @@
 		<span class="min-w-0 flex-1">
 			<span class="block font-display text-base font-semibold tracking-tight">Wellbeing</span>
 			{#if density !== 'compact'}
-				<span class="block truncate text-xs text-muted-foreground">How today's hours sit</span>
+				<span class="block truncate text-xs text-muted-foreground">{headerSub}</span>
 			{/if}
 		</span>
 		<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
@@ -109,7 +116,7 @@
 					segments={model.segments}
 					ideal={model.ideal}
 					lenses={model.lenses}
-					centerTitle="Today"
+					{centerTitle}
 					centerSub=""
 					ariaLabel="How today's 24 hours are shaped against your targets (the dashed inner ring)"
 					class={donutSize}

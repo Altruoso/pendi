@@ -26,6 +26,11 @@
 	let ch = $state(0);
 	const density = $derived(pixelDensity(cw, ch));
 
+	// Stable today string for past/future comparisons (won't drift mid-session).
+	const todayStr = new Date().toISOString().slice(0, 10);
+	const isPast = $derived(!ctx.isToday && ctx.date < todayStr);
+	const isFuture = $derived(!ctx.isToday && ctx.date > todayStr);
+
 	let tickN = $state(0);
 	$effect(() => {
 		const t = setInterval(() => (tickN += 1), 60_000);
@@ -37,6 +42,8 @@
 		return d.getHours() * 60 + d.getMinutes();
 	});
 	const blocks = $derived(ctx.plan?.blocks ?? []);
+	// Blocks sorted chronologically — used for past/future date views.
+	const sortedBlocks = $derived([...blocks].sort((a, b) => blockMin(a.start) - blockMin(b.start)));
 	const live = $derived(ctx.isToday && blocks.length > 0);
 	const currentBlock = $derived.by(() => {
 		void tickN;
@@ -57,15 +64,18 @@
 			.sort((a, b) => blockMin(a.start) - blockMin(b.start));
 	});
 	const upNextBlock = $derived(upcoming[0] ?? null);
-	// The most recent block that's already ended but isn't marked done/skipped.
+	// First/rest for future dates (all blocks are "upcoming").
+	const firstPlanned = $derived(isFuture ? (sortedBlocks[0] ?? null) : null);
+	const restPlanned = $derived(isFuture ? sortedBlocks.slice(1) : []);
+	// The most recent block that's ended but isn't marked done/skipped.
+	// Works for both today (only blocks before now) and past dates (all blocks).
 	const lastUnlogged = $derived.by(() => {
 		void tickN;
-		if (!live) return null;
-		return (
-			blocks
-				.filter((b) => blockMin(b.end) <= nowMin && !b.outcome)
-				.sort((a, b) => blockMin(b.end) - blockMin(a.end))[0] ?? null
-		);
+		if (isFuture) return null;
+		const candidates = ctx.isToday
+			? blocks.filter((b) => blockMin(b.end) <= nowMin && !b.outcome)
+			: sortedBlocks.filter((b) => !b.outcome);
+		return candidates.sort((a, b) => blockMin(b.end) - blockMin(a.end))[0] ?? null;
 	});
 	// The plan is still generating and we have nothing yet → show our own loader
 	// (the page no longer skeletons wholesale; only plan-fed widgets wait).
@@ -73,13 +83,21 @@
 	const subtitle = $derived(
 		loading
 			? 'Shaping your day…'
-			: density !== 'compact'
-				? `${blocks.length} on your timeline`
-				: currentBlock
-					? `Now · ${currentBlock.title}`
-					: upNextBlock
-						? `Next · ${upNextBlock.title}`
-						: `${blocks.length} on your timeline`
+			: ctx.isToday
+				? density !== 'compact'
+					? `${blocks.length} on your timeline`
+					: currentBlock
+						? `Now · ${currentBlock.title}`
+						: upNextBlock
+							? `Next · ${upNextBlock.title}`
+							: `${blocks.length} on your timeline`
+				: isFuture
+					? density !== 'compact'
+						? `${blocks.length} planned`
+						: firstPlanned
+							? `First · ${firstPlanned.title}`
+							: `${blocks.length} planned`
+					: `${blocks.length} events`
 	);
 </script>
 
@@ -110,34 +128,59 @@
 		<div class="mt-1 min-h-12 flex-1 animate-pulse rounded-lg bg-muted/60"></div>
 	{/if}
 	{#if !loading && density !== 'compact'}
-		{#if currentBlock}
-			<div
-				class="rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
-				style="border-color: var(--kind-{currentBlock.kind})"
-			>
-				<span
-					class="flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+		{#if ctx.isToday}
+			{#if currentBlock}
+				<div
+					class="rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
+					style="border-color: var(--kind-{currentBlock.kind})"
 				>
-					<span class="size-1.5 rounded-full" style="background: var(--kind-{currentBlock.kind})"
-					></span>
-					Happening now
-				</span>
-				<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
-					>{currentBlock.title}</span
-				>
-				<span class="block text-xs text-muted-foreground"
-					>{clockOf(currentBlock.start)}–{clockOf(currentBlock.end)}</span
-				>
-			</div>
-		{:else if upNextBlock}
+					<span
+						class="flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+					>
+						<span class="size-1.5 rounded-full" style="background: var(--kind-{currentBlock.kind})"
+						></span>
+						Happening now
+					</span>
+					<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
+						>{currentBlock.title}</span
+					>
+					<span class="block text-xs text-muted-foreground"
+						>{clockOf(currentBlock.start)}–{clockOf(currentBlock.end)}</span
+					>
+				</div>
+			{:else if upNextBlock}
+				<div class="rounded-lg bg-muted/40 px-3 py-2">
+					<span class="text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+						>Up next</span
+					>
+					<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
+						>{upNextBlock.title}</span
+					>
+					<span class="block text-xs text-muted-foreground">{clockOf(upNextBlock.start)}</span>
+				</div>
+			{/if}
+		{:else if isFuture && firstPlanned}
 			<div class="rounded-lg bg-muted/40 px-3 py-2">
 				<span class="text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
-					>Up next</span
+					>First up</span
 				>
 				<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
-					>{upNextBlock.title}</span
+					>{firstPlanned.title}</span
 				>
-				<span class="block text-xs text-muted-foreground">{clockOf(upNextBlock.start)}</span>
+				<span class="block text-xs text-muted-foreground">{clockOf(firstPlanned.start)}</span>
+			</div>
+		{:else if isPast && sortedBlocks.length > 0}
+			<div
+				class="rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
+				style="border-color: var(--kind-{sortedBlocks[0].kind})"
+			>
+				<span class="text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+					>Started with</span
+				>
+				<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
+					>{sortedBlocks[0].title}</span
+				>
+				<span class="block text-xs text-muted-foreground">{clockOf(sortedBlocks[0].start)}</span>
 			</div>
 		{/if}
 	{/if}
@@ -157,13 +200,49 @@
 				</span>
 			</button>
 		{/if}
-		{#if upcoming.length > (currentBlock ? 0 : 1)}
+		{#if ctx.isToday && upcoming.length > (currentBlock ? 0 : 1)}
 			<div class="min-h-0 flex-1 overflow-auto">
 				<p class="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
 					Coming up
 				</p>
 				<ul class="space-y-1">
 					{#each upcoming.slice(currentBlock ? 0 : 1, currentBlock ? 5 : 6) as b (b.uid)}
+						<li class="flex items-center gap-2 text-xs">
+							<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"
+							></span>
+							<span class="w-14 shrink-0 text-muted-foreground tabular-nums"
+								>{clockOf(b.start)}</span
+							>
+							<span class="truncate">{b.title}</span>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{:else if isFuture && restPlanned.length > 0}
+			<div class="min-h-0 flex-1 overflow-auto">
+				<p class="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+					What's planned
+				</p>
+				<ul class="space-y-1">
+					{#each restPlanned.slice(0, 6) as b (b.uid)}
+						<li class="flex items-center gap-2 text-xs">
+							<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"
+							></span>
+							<span class="w-14 shrink-0 text-muted-foreground tabular-nums"
+								>{clockOf(b.start)}</span
+							>
+							<span class="truncate">{b.title}</span>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{:else if isPast && sortedBlocks.length > 1}
+			<div class="min-h-0 flex-1 overflow-auto">
+				<p class="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+					What happened
+				</p>
+				<ul class="space-y-1">
+					{#each sortedBlocks.slice(1, 7) as b (b.uid)}
 						<li class="flex items-center gap-2 text-xs">
 							<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"
 							></span>
