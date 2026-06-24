@@ -13,7 +13,8 @@
 		today,
 		now as zonedNow,
 		DateFormatter,
-		type CalendarDate
+		type CalendarDate,
+		type DateValue
 	} from '@internationalized/date';
 	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
@@ -22,6 +23,8 @@
 	import { toast } from 'svelte-sonner';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
+	import { Calendar } from '@pendi/ui/calendar';
+	import * as Popover from '@pendi/ui/popover';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
@@ -56,6 +59,8 @@
 	let selectedDate = $state<CalendarDate>(todayDate);
 	const dateStr = $derived(selectedDate.toString());
 	let offerOpen = $state(false);
+	// The date picker popover behind the centered day label.
+	let calOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
@@ -555,10 +560,46 @@
 					<ChevronLeft class="size-5" />
 				</Button>
 
-				<div class="flex min-w-0 flex-col items-center text-center">
-					<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
-					<span class="text-xs text-muted-foreground">{fullDate}</span>
-				</div>
+				<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
+				<Popover.Root bind:open={calOpen}>
+					<Popover.Trigger
+						class="flex min-w-0 flex-col items-center rounded-lg px-3 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+						aria-label="Jump to a date"
+						title="Jump to a date"
+					>
+						<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
+						<span class="text-xs text-muted-foreground">{fullDate}</span>
+					</Popover.Trigger>
+					<Popover.Content class="w-auto p-0" align="center">
+						<Calendar
+							type="single"
+							value={selectedDate}
+							onValueChange={(v: DateValue | undefined) => {
+								if (v) {
+									calOpen = false;
+									goToDay(v as CalendarDate);
+								}
+							}}
+							captionLayout="dropdown"
+							weekStartsOn={1}
+							fixedWeeks
+						/>
+						<div class="border-t p-2">
+							<Button
+								variant="ghost"
+								size="sm"
+								class="w-full"
+								disabled={isToday}
+								onclick={() => {
+									calOpen = false;
+									goToday();
+								}}
+							>
+								Go to today
+							</Button>
+						</div>
+					</Popover.Content>
+				</Popover.Root>
 
 				<Button
 					variant="ghost"
