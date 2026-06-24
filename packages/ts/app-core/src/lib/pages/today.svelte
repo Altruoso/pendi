@@ -21,7 +21,7 @@
 		type CalendarDate,
 		type DateValue
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles, CalendarClock } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -41,11 +41,11 @@
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
-	import TodosCard from '$lib/components/todos-card.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import MakeRoom from '$lib/components/make-room.svelte';
-	import WellbeingDonut from '$lib/components/wellbeing-donut.svelte';
 	import DonutDetail from '$lib/components/donut-detail.svelte';
+	import WidgetBoard from '$lib/components/widget-board.svelte';
+	import type { WidgetContext } from '$lib/widgets/types.js';
 	import {
 		moveBlock,
 		resizeBlock,
@@ -87,17 +87,6 @@
 		void minuteTick;
 		const n = zonedNow(tz);
 		return n.hour * 60 + n.minute;
-	});
-	const currentBlock = $derived.by(() => {
-		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
-		return (
-			plan.blocks.find((b) => {
-				const s = blockMin(b.start);
-				const e = blockMin(b.end);
-				// A block that wraps past midnight (end ≤ start) is "now" on either side.
-				return e > s ? s <= nowMin && nowMin < e : nowMin >= s || nowMin < e;
-			}) ?? null
-		);
 	});
 	const upNextBlock = $derived.by(() => {
 		if (!isToday || view !== 'ready' || !plan?.blocks?.length) return null;
@@ -188,6 +177,16 @@
 			return null;
 		}
 	});
+
+	// What the widget board threads into every widget (none refetch the plan).
+	const widgetCtx = $derived.by(
+		(): WidgetContext => ({ plan, profile, date: dateStr, isToday, config: {} })
+	);
+	// A widget's doorway maps to the page's morph for that surface.
+	function onOpenWidget(type: string) {
+		if (type === 'your-day') openDay();
+		else if (type === 'wellbeing') openDonut();
+	}
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
 	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
@@ -921,80 +920,7 @@
 						}}
 					/>
 				{/if}
-				<div class="mb-4 grid gap-3 sm:grid-cols-2">
-					<!-- Today, as a cell: a LIVE preview of what's happening now + the
-					     doorway that morphs into the full timeline (the app's old face). -->
-					<button
-						type="button"
-						class="flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30 sm:col-span-2"
-						style="view-transition-name: day-canvas"
-						onclick={openDay}
-					>
-						<span class="flex items-center gap-2.5">
-							<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-								<CalendarClock class="size-4 text-primary" />
-							</span>
-							<span class="min-w-0 flex-1">
-								<span class="block font-display text-base font-semibold tracking-tight"
-									>Your day</span
-								>
-								<span class="block truncate text-xs text-muted-foreground">
-									{plan.blocks.length} on your timeline
-								</span>
-							</span>
-							<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-						</span>
-
-						{#if currentBlock}
-							<span
-								class="block rounded-lg border-l-2 bg-muted/40 py-2 pr-3 pl-3"
-								style="border-color: var(--kind-{currentBlock.kind})"
-							>
-								<span
-									class="flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
-								>
-									<span
-										class="size-1.5 rounded-full"
-										style="background: var(--kind-{currentBlock.kind})"
-									></span>
-									Happening now
-								</span>
-								<span class="mt-0.5 block truncate text-sm font-medium text-foreground">
-									{currentBlock.title}
-								</span>
-								<span class="block text-xs text-muted-foreground">
-									{clockOf(currentBlock.start)}–{clockOf(currentBlock.end)}
-								</span>
-								{#if currentBlock.recommendation}
-									<span class="mt-1 line-clamp-2 block text-xs text-muted-foreground/90">
-										{currentBlock.recommendation}
-									</span>
-								{/if}
-							</span>
-						{:else if upNextBlock}
-							<span class="block rounded-lg bg-muted/40 px-3 py-2">
-								<span class="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-									Up next
-								</span>
-								<span class="mt-0.5 block truncate text-sm font-medium text-foreground">
-									{upNextBlock.title}
-								</span>
-								<span class="block text-xs text-muted-foreground">{clockOf(upNextBlock.start)}</span
-								>
-							</span>
-						{/if}
-					</button>
-					<TodosCard />
-					{#if profile}
-						<WellbeingDonut
-							{plan}
-							{profile}
-							date={dateStr}
-							centerTitle={relLabel}
-							onOpen={openDonut}
-						/>
-					{/if}
-				</div>
+				<WidgetBoard ctx={widgetCtx} {onOpenWidget} />
 				<PursuitNudge />
 			{/if}
 			<EventDetails

@@ -67,6 +67,7 @@
 		"better-auth": "^1.6.15",
 		"clsx": "^2.1.1",
 		"dompurify": "^3.4.9",
+		"gridstack": "catalog:",
 		"marked": "^18.0.5",
 		"svelte-sonner": "^1.1.0",
 		"sveltekit-superforms": "catalog:",

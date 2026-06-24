@@ -1,0 +1,44 @@
+import { CalendarClock, HeartPulse, ListTodo } from '@lucide/svelte';
+import type { WidgetType } from './types.js';
+import YourDayWidget from './impl/your-day-widget.svelte';
+import WellbeingWidget from './impl/wellbeing-widget.svelte';
+import TodosWidget from './impl/todos-widget.svelte';
+
+/**
+ * The widget catalog. Adding a new widget type = one entry here + a component;
+ * the layout model + board need no changes (future types — chat quick-link,
+ * show/game progress — slot in the same way, reading their per-placement config).
+ */
+export const WIDGETS: Record<string, WidgetType> = {
+	'your-day': {
+		id: 'your-day',
+		title: 'Your day',
+		description: 'A live preview that opens the full timeline.',
+		icon: CalendarClock,
+		allowedSizes: ['wide', 'block', 'banner', 'panel'],
+		defaultSize: 'wide',
+		component: YourDayWidget
+	},
+	wellbeing: {
+		id: 'wellbeing',
+		title: 'Wellbeing',
+		description: 'The daily balance donut vs your ideal.',
+		icon: HeartPulse,
+		allowedSizes: ['tile', 'tall', 'block', 'wide'],
+		defaultSize: 'tall',
+		component: WellbeingWidget
+	},
+	todos: {
+		id: 'todos',
+		title: 'On your plate',
+		description: 'Your to-dos and focus sessions.',
+		icon: ListTodo,
+		allowedSizes: ['tall', 'block', 'wide', 'panel'],
+		defaultSize: 'tall',
+		component: TodosWidget
+	}
+};
+
+export const widgetType = (id: string): WidgetType | undefined => WIDGETS[id];
+export const allWidgetTypes = (): WidgetType[] => Object.values(WIDGETS);
+export const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(WIDGETS));
