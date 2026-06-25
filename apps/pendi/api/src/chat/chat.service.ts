@@ -187,6 +187,17 @@ export class ChatService {
         },
         onError: (err) =>
           this.logger.warn(`Chat turn failed: ${(err as Error).message}`),
+        // Meter each model call into the hub so chat shows up in the admin
+        // dashboard. The loop runs on Anthropic (the only provider its agent
+        // loop supports), so the provider is always 'anthropic'.
+        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) =>
+          this.hub.recordUsage('chat', {
+            provider: 'anthropic',
+            model,
+            ok,
+            latencyMs,
+            usage: { inputTokens, outputTokens },
+          }),
       });
     } finally {
       this.busy.delete(userId);
