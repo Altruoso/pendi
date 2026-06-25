@@ -49,6 +49,10 @@
 	/** Default model a provider advertises (from the published status). */
 	const providerModel = (p: string) => data?.status?.providers[p]?.model ?? '';
 	const isConfigured = (p: string) => data?.status?.providers[p]?.configured;
+	/** Providers selectable for a feature — chat is Anthropic-only; everything
+	 *  else falls back to all providers. */
+	const providersFor = (feature: string) =>
+		data?.featureProviders[feature] ?? data?.providers ?? [];
 
 	function describeDefault(feature: string): string {
 		const d = data?.status?.defaults[feature];
@@ -155,7 +159,7 @@
 							aria-label={`Provider for ${f}`}
 						>
 							<option value="">Default</option>
-							{#each data.providers as p (p)}
+							{#each providersFor(f) as p (p)}
 								<option value={p} disabled={isConfigured(p) === false}>
 									{p}{isConfigured(p) === false ? ' (no key)' : ''}
 								</option>

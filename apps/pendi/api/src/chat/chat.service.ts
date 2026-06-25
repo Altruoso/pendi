@@ -26,8 +26,14 @@ import { ReleaseSyncService } from '../media/release-sync.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
+import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
+
+/** Last-resort chat model when a hub override points chat at a non-Anthropic
+ *  provider (the agent loop is Anthropic-only). The normal default lives in the
+ *  hub's `chat` route (PENDI_CHAT_MODEL). */
+const FALLBACK_CHAT_MODEL = 'claude-opus-4-8';
 
 /**
  * The hosted chat endpoint — a thin NestJS wrapper around @pendi/agent. It
@@ -41,11 +47,11 @@ export type { ClientClock } from '@pendi/agent';
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
   private readonly client: Anthropic | null;
-  readonly model: string;
   private readonly busy = new Set<string>();
 
   constructor(
     config: ConfigService,
+    private readonly hub: ModelHubService,
     private readonly profiles: ProfileRepository,
     private readonly chatMessages: ChatMessageRepository,
     private readonly releases: MediaReleaseRepository,
@@ -64,11 +70,18 @@ export class ChatService {
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
-    this.model = config.get<string>('PENDI_CHAT_MODEL') ?? 'claude-opus-4-8';
   }
 
   get available(): boolean {
     return this.client !== null;
+  }
+
+  /** The chat model, resolved live from the model hub (admin-overridable, ~15s
+   *  cache). The agent loop is Anthropic-only, so a hub route that points chat
+   *  at another provider is ignored in favour of the default Anthropic model. */
+  async resolveModel(): Promise<string> {
+    const route = await this.hub.route('chat');
+    return route?.provider === 'anthropic' ? route.model : FALLBACK_CHAT_MODEL;
   }
 
   isBusy(userId: string): boolean {
@@ -144,13 +157,14 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth);
-      const [history, context] = await Promise.all([
+      const [history, context, model] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock),
+        this.resolveModel(),
       ]);
       await runChatTurn(message, {
         client: this.client,
-        model: this.model,
+        model,
         ctx,
         sink,
         context,
@@ -173,6 +187,17 @@ export class ChatService {
         },
         onError: (err) =>
           this.logger.warn(`Chat turn failed: ${(err as Error).message}`),
+        // Meter each model call into the hub so chat shows up in the admin
+        // dashboard. The loop runs on Anthropic (the only provider its agent
+        // loop supports), so the provider is always 'anthropic'.
+        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) =>
+          this.hub.recordUsage('chat', {
+            provider: 'anthropic',
+            model,
+            ok,
+            latencyMs,
+            usage: { inputTokens, outputTokens },
+          }),
       });
     } finally {
       this.busy.delete(userId);

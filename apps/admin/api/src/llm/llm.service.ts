@@ -9,8 +9,15 @@ import type { AdminContext } from '../common/admin-request';
 
 const RECORD_ID = 'llm_config:routes';
 // Used only until the pendi API has published its capabilities snapshot.
-const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify'];
+const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify', 'chat'];
 const FALLBACK_PROVIDERS = ['anthropic', 'sarvam'];
+// Hard per-feature provider constraints, honored even before the API publishes
+// status (the published `featureProviders` supersedes this once it lands). Only
+// features that can't accept every provider need an entry — chat is
+// Anthropic-only (its agent loop is bound to the Anthropic SDK).
+const FALLBACK_FEATURE_PROVIDERS: Record<string, string[]> = {
+  chat: ['anthropic'],
+};
 
 export interface LlmMetricSummary {
   feature: string;
@@ -39,10 +46,17 @@ export interface LlmMetrics {
   days: number;
 }
 
-export interface LlmOverview {
-  status: LlmHubStatus | null;
+/** Selectable features + providers, globally and scoped per feature. */
+export interface LlmCapabilities {
   features: string[];
   providers: string[];
+  /** Providers selectable per feature (chat is Anthropic-only). Falls back to
+   *  all providers for any feature without an explicit entry. */
+  featureProviders: Record<string, string[]>;
+}
+
+export interface LlmOverview extends LlmCapabilities {
+  status: LlmHubStatus | null;
   overrides: Record<string, LlmRouteOverride>;
   metrics: LlmMetrics;
 }
@@ -60,14 +74,22 @@ export class LlmService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Selectable features + providers — from the published snapshot, or the
-   *  static fallback before the pendi API has booted once. */
-  async capabilities(): Promise<{ features: string[]; providers: string[] }> {
-    const status = await this.hub.getStatus();
+  /** Selectable features + providers (globally, and scoped per feature) from a
+   *  published snapshot, or the static fallback before the pendi API has booted
+   *  once. The hard per-feature constraints apply in both cases. */
+  private capsFrom(status: LlmHubStatus | null): LlmCapabilities {
     return {
       features: status?.features ?? FALLBACK_FEATURES,
       providers: status ? Object.keys(status.providers) : FALLBACK_PROVIDERS,
+      featureProviders: {
+        ...FALLBACK_FEATURE_PROVIDERS,
+        ...(status?.featureProviders ?? {}),
+      },
     };
+  }
+
+  async capabilities(): Promise<LlmCapabilities> {
+    return this.capsFrom(await this.hub.getStatus());
   }
 
   async overview(days = 14): Promise<LlmOverview> {
@@ -78,8 +100,7 @@ export class LlmService {
     ]);
     return {
       status,
-      features: status?.features ?? FALLBACK_FEATURES,
-      providers: status ? Object.keys(status.providers) : FALLBACK_PROVIDERS,
+      ...this.capsFrom(status),
       overrides: routes?.features ?? {},
       metrics,
     };

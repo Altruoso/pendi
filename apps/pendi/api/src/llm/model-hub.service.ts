@@ -7,7 +7,12 @@ import { ConfigService } from '@nestjs/config';
 import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
-import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
+import type {
+  LlmProvider,
+  LlmRequest,
+  LlmResponse,
+  LlmUsage,
+} from './llm-provider';
 
 /**
  * The LLM features the hub routes. Each maps (below) to an ordered list of
@@ -15,11 +20,14 @@ import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
  * configured. Add a member here + a default route to bring another call site
  * under per-feature provider control.
  *
- * Only the classification step is on the hub today. The streaming chat agent
- * and the free-form copy generators still call Anthropic directly.
+ * The single-shot classification calls run THROUGH the hub (`complete()`). The
+ * streaming chat agent runs its own Anthropic loop (`@pendi/agent`) but takes
+ * its model/provider DECISION from the hub via `route()` — so it shows up in the
+ * admin switch UI too. The free-form copy generators still call Anthropic
+ * directly.
  */
-export type LlmFeature = 'amenity-enrich' | 'game-classify';
-const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify'];
+export type LlmFeature = 'amenity-enrich' | 'game-classify' | 'chat';
+const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify', 'chat'];
 
 interface Route {
   provider: string;
@@ -80,9 +88,18 @@ export class ModelHubService implements OnApplicationBootstrap {
       return ranked.map((p) => ({ provider: p, model: this.models[p] }));
     };
 
+    // Chat is the agentic, streaming, tool-using loop in @pendi/agent — bound to
+    // the Anthropic SDK, so Sarvam can't drive it. Its route is Anthropic-only,
+    // with a stronger default model than the classification tier; an admin
+    // override can repoint the MODEL live, while a non-Anthropic override is
+    // ignored by ChatService (which always runs on Anthropic).
+    const chatModel =
+      config.get<string>('PENDI_CHAT_MODEL')?.trim() || 'claude-opus-4-8';
+
     this.routes = {
       'amenity-enrich': routeFor('amenity-enrich'),
       'game-classify': routeFor('game-classify'),
+      chat: [{ provider: 'anthropic', model: chatModel }],
     };
   }
 
@@ -105,9 +122,21 @@ export class ModelHubService implements OnApplicationBootstrap {
       };
     }
     const defaults: Record<string, LlmRouteOverride> = {};
-    for (const f of FEATURES) defaults[f] = this.routes[f][0];
+    // Eligible providers per feature = its route candidates (preference order,
+    // de-duped). This is the single source of truth the admin UI uses to scope
+    // the per-feature provider picker — so chat only ever offers Anthropic.
+    const featureProviders: Record<string, string[]> = {};
+    for (const f of FEATURES) {
+      defaults[f] = this.routes[f][0];
+      featureProviders[f] = [...new Set(this.routes[f].map((r) => r.provider))];
+    }
     try {
-      await this.hub.setStatus({ providers, features: FEATURES, defaults });
+      await this.hub.setStatus({
+        providers,
+        features: FEATURES,
+        featureProviders,
+        defaults,
+      });
     } catch (err) {
       this.logger.warn(
         `Could not publish model-hub status: ${(err as Error).message}`,
@@ -144,6 +173,24 @@ export class ModelHubService implements OnApplicationBootstrap {
     return this.resolveDefault(feature) !== null;
   }
 
+  /**
+   * The (provider, model) that would serve `feature` right now — the admin
+   * override when its provider is keyed, else the env/default route. Unlike
+   * `complete()`, this exposes only the routing DECISION (and runs nothing), for
+   * callers that drive their own client instead of the single-shot seam — e.g.
+   * the streaming chat agent in @pendi/agent. Returns null when no provider is
+   * configured for the feature.
+   */
+  async route(
+    feature: LlmFeature,
+  ): Promise<{ provider: string; model: string } | null> {
+    const overrides = await this.currentOverrides();
+    const resolved = this.resolve(feature, overrides[feature]);
+    return resolved
+      ? { provider: resolved.provider.id, model: resolved.model }
+      : null;
+  }
+
   /** Per-feature override map, refreshed from the DB at most every 15s. */
   private async currentOverrides(): Promise<Record<string, LlmRouteOverride>> {
     const now = Date.now();
@@ -178,18 +225,63 @@ export class ModelHubService implements OnApplicationBootstrap {
         ...req,
         model: resolved.model,
       });
-      this.meter(feature, resolved, true, Date.now() - t0, res.usage, day);
+      this.meter(
+        feature,
+        resolved.provider.id,
+        resolved.model,
+        true,
+        Date.now() - t0,
+        res.usage,
+        day,
+      );
       return res;
     } catch (err) {
-      this.meter(feature, resolved, false, Date.now() - t0, undefined, day);
+      this.meter(
+        feature,
+        resolved.provider.id,
+        resolved.model,
+        false,
+        Date.now() - t0,
+        undefined,
+        day,
+      );
       throw err;
     }
   }
 
-  /** Fire-and-forget metric write — never delays or fails a classification. */
+  /**
+   * Record one model call that ran OUTSIDE the hub — the streaming chat agent
+   * drives its own Anthropic client (`route()` supplies the model), so it can't
+   * meter through `complete()`. This lands its usage in the same metrics, so
+   * chat shows up in the admin dashboard next to the routed features.
+   */
+  recordUsage(
+    feature: LlmFeature,
+    call: {
+      provider: string;
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      usage?: LlmUsage;
+    },
+  ): void {
+    const day = new Date().toISOString().slice(0, 10);
+    this.meter(
+      feature,
+      call.provider,
+      call.model,
+      call.ok,
+      call.latencyMs,
+      call.usage,
+      day,
+    );
+  }
+
+  /** Fire-and-forget metric write — never delays or fails a call. */
   private meter(
     feature: string,
-    resolved: { provider: LlmProvider; model: string },
+    provider: string,
+    model: string,
     ok: boolean,
     latencyMs: number,
     usage: LlmResponse['usage'],
@@ -198,8 +290,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     void this.hub
       .record({
         feature,
-        provider: resolved.provider.id,
-        model: resolved.model,
+        provider,
+        model,
         ok,
         latencyMs,
         inTokens: usage?.inputTokens ?? 0,
