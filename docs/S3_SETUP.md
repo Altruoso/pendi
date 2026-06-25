@@ -61,7 +61,7 @@ docker compose up
 
 3. **IAM policy** for the API's access key. Object actions are granted on the **whole
    bucket** (`/*`) so every media prefix — `avatars/`, `stories/`, `messages/`,
-   `library/`, and any added later — works without revisiting this policy. The bucket
+   `library/`, `circles/`, and any added later — works without revisiting this policy. The bucket
    is fully private (Block Public Access ON, step 1) and the API is the only writer, so
    a bucket-wide object grant is still least-privilege at the account level:
 
@@ -82,7 +82,13 @@ docker compose up
          "Resource": "arn:aws:s3:::pendi-media",
          "Condition": {
            "StringLike": {
-             "s3:prefix": ["avatars/*", "stories/*", "messages/*", "library/*"]
+             "s3:prefix": [
+               "avatars/*",
+               "stories/*",
+               "messages/*",
+               "library/*",
+               "circles/*"
+             ]
            }
          }
        }
@@ -94,10 +100,13 @@ docker compose up
    > prefix the policy omits returns **403 AccessDenied** on upload — not a 4xx from the
    > API. The earlier per-prefix form (`avatars/*` + `stories/*` only) silently broke
    > chat-attachment and sticker uploads once those prefixes were added. If you must
-   > pin per-prefix instead, list all four object prefixes above. Dev MinIO uses the
+   > pin per-prefix instead, list all five object prefixes above. Dev MinIO uses the
    > root user (full access), so this class of gap only shows on real AWS.
 
-   `ListBucket` is only needed for prefix cleanup on account deletion. The API never
+   `ListBucket` is needed for prefix cleanup on account deletion **and circle deletion**
+   (the API lists then deletes the `circles/{id}/` photos), so its `s3:prefix` allowlist
+   must include every object prefix above — a missing `circles/*` there silently skips
+   icon cleanup on real AWS. The API never
    creates the bucket or sets CORS in `aws` mode (so it needs no `CreateBucket`/
    `PutBucketCors` rights) — do those once, by hand, in step 1 and 4.
 

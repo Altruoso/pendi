@@ -56,6 +56,17 @@ export class PurgeService {
     await this.profiles.remove(userId);
     await this.schedules.clearByUser(userId);
     const db = this.dbService.getDb();
+    // Drop the S3 photos of every circle this user owns (the rows themselves are
+    // deleted in the bulk query below) — done first, while the circles still exist.
+    const [ownedCircleIds] = await db.query<[string[]]>(
+      `SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid;`,
+      { uid: userId },
+    );
+    for (const cid of ownedCircleIds ?? []) {
+      await this.storage
+        .deleteByPrefix(`circles/${cid}/`)
+        .catch(() => undefined);
+    }
     await db.query(
       `DELETE override WHERE ${USER_WHERE};
        DELETE tracked_media WHERE ${USER_WHERE};

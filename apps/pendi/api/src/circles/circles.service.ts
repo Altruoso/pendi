@@ -9,7 +9,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { circleConversationId } from '@pendi/types';
+import {
+  circleConversationId,
+  CIRCLE_ICON_MIME,
+  CIRCLE_ICON_MAX_BYTES,
+} from '@pendi/types';
 import type {
   AvailabilityWindow,
   AvailabilityWindowInput,
@@ -26,6 +30,8 @@ import type {
   IncomingInvite,
   InviteResult,
   PendingInvite,
+  PresignedUpload,
+  PresignUploadRequest,
   PublicUser,
   RealtimeEvent,
   SetAvailabilityWindowsRequest,
@@ -62,8 +68,14 @@ import { AvailabilityNotifierService } from '../plans/availability-notifier.serv
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { StorageService } from '../storage/storage.service';
 
 const HORIZON_DAYS = 56;
+/** Circle photos are shown widely to members; give their presigned GET a long
+ *  TTL (matches the friend/circle-mate avatar GET in CirclesController). */
+const ICON_GET_TTL = 24 * 60 * 60; // 24h
+/** Widened to `readonly string[]` so `.includes(mime: string)` typechecks. */
+const ALLOWED_ICON_MIME: readonly string[] = CIRCLE_ICON_MIME;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const ICAL_WEEKDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
 const weekdayOf = (date: string): string =>
@@ -109,6 +121,7 @@ export class CirclesService {
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly plans: PlansService,
     private readonly config: ConfigService,
+    private readonly storage: StorageService,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -228,11 +241,91 @@ export class CirclesService {
     );
     await this.members.removeAllForCircle(circleId);
     await this.circles.remove(circleId);
+    // Drop the circle's uploaded photo (and any staged orphans) from S3.
+    await this.storage
+      .deleteByPrefix(`circles/${circleId}/`)
+      .catch(() => undefined);
     // The group thread dies with the circle — drop its messages + read markers.
     const conversationId = circleConversationId(circleId);
     await this.messages.removeForConversation(conversationId);
     await this.conversationReads.removeForConversation(conversationId);
     this.realtime?.emitToUsers(memberIds, { type: 'circle.removed', circleId });
+  }
+
+  // ── Circle photo (icon) — private S3, presigned upload like avatars ────────
+
+  /**
+   * Step 1 of setting a circle photo (owner only): validate the type/size and
+   * hand back a presigned PUT the client uploads to directly. The key isn't
+   * stored on the circle until {@link finalizeIcon} promotes it, so an abandoned
+   * upload just leaves an orphan object (swept on circle delete).
+   */
+  async presignIcon(
+    userId: string,
+    circleId: string,
+    req: PresignUploadRequest,
+  ): Promise<PresignedUpload> {
+    await this.requireOwner(circleId, userId);
+    const mime = req.contentType.split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_ICON_MIME.includes(mime)) {
+      throw new BadRequestException(
+        'Circle photo must be a PNG, JPEG, WebP or GIF image',
+      );
+    }
+    if (req.size > CIRCLE_ICON_MAX_BYTES) {
+      throw new BadRequestException('Image must be 2 MB or smaller');
+    }
+    const key = `circles/${circleId}/${randomUUID()}`;
+    const presigned = await this.storage.presignPut(key, mime, {
+      sha256Hex: req.sha256,
+    });
+    return {
+      key,
+      uploadUrl: presigned.url,
+      requiredHeaders: presigned.requiredHeaders,
+      expiresAt: presigned.expiresAt,
+    };
+  }
+
+  /**
+   * Step 2: confirm the bytes landed (HEAD + size re-check), point the circle at
+   * the new key, drop the previous photo, and tell members to refresh. Returns
+   * the updated circle (with a fresh presigned `iconUrl`).
+   */
+  async finalizeIcon(
+    userId: string,
+    circleId: string,
+    key: string,
+  ): Promise<Circle> {
+    await this.requireOwner(circleId, userId);
+    if (!key.startsWith(`circles/${circleId}/`)) {
+      throw new BadRequestException('Key does not belong to this circle');
+    }
+    const head = await this.storage.headObjectAfterUpload(key);
+    if (!head) throw new BadRequestException('Upload not found');
+    if (head.size > CIRCLE_ICON_MAX_BYTES) {
+      await this.storage.deleteObject(key).catch(() => undefined);
+      throw new BadRequestException('Image must be 2 MB or smaller');
+    }
+    const row = await this.circles.byId(circleId);
+    const prevKey = row?.iconKey;
+    await this.circles.update(circleId, { iconKey: key });
+    if (prevKey && prevKey !== key)
+      await this.storage.deleteObject(prevKey).catch(() => undefined);
+    await this.notifyCircle(circleId, { type: 'circle.changed', circleId });
+    return this.getCircle(userId, circleId);
+  }
+
+  /** Remove the circle photo (owner only) — members fall back to emoji/color. */
+  async removeIcon(userId: string, circleId: string): Promise<Circle> {
+    await this.requireOwner(circleId, userId);
+    const row = await this.circles.byId(circleId);
+    if (row?.iconKey) {
+      await this.circles.clearIcon(circleId);
+      await this.storage.deleteObject(row.iconKey).catch(() => undefined);
+      await this.notifyCircle(circleId, { type: 'circle.changed', circleId });
+    }
+    return this.getCircle(userId, circleId);
   }
 
   async leaveCircle(userId: string, circleId: string): Promise<void> {
@@ -509,7 +602,19 @@ export class CirclesService {
       let circle: IncomingInvite['circle'];
       if (row.circle) {
         const c = await this.circles.byId(row.circle);
-        if (c) circle = { id: c.id, name: c.name, emoji: c.emoji };
+        if (c)
+          circle = {
+            id: c.id,
+            name: c.name,
+            emoji: c.emoji,
+            ...(c.iconKey
+              ? {
+                  iconUrl: (
+                    await this.storage.presignGet(c.iconKey, ICON_GET_TTL)
+                  ).url,
+                }
+              : {}),
+          };
       }
       out.push({
         id: row.id,
@@ -834,6 +939,18 @@ export class CirclesService {
     return m;
   }
 
+  /** Membership AND ownership — for settings changes like the circle photo. */
+  private async requireOwner(
+    circleId: string,
+    userId: string,
+  ): Promise<CircleMemberRow> {
+    const m = await this.requireMember(circleId, userId);
+    if (m.role !== 'owner') {
+      throw new ForbiddenException('Only the owner can change this circle');
+    }
+    return m;
+  }
+
   /** Pull a member out of every hangout in a circle (clear blocks + RSVP). */
   private async detachMember(circleId: string, userId: string): Promise<void> {
     const hangouts = await this.hangoutsRepo.listByCircle(circleId);
@@ -1070,6 +1187,12 @@ export class CirclesService {
       name: row.name,
       ...(row.emoji ? { emoji: row.emoji } : {}),
       ...(row.color ? { color: row.color } : {}),
+      ...(row.iconKey
+        ? {
+            iconUrl: (await this.storage.presignGet(row.iconKey, ICON_GET_TTL))
+              .url,
+          }
+        : {}),
       role: me?.role ?? 'member',
       shareAvailability: await this.visibility.sharesWithCircle(
         viewerId,

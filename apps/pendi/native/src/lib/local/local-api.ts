@@ -145,6 +145,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getCircle: () => serverOnly('Circles'),
 		createCircle: () => serverOnly('Circles'),
 		deleteCircle: () => serverOnly('Circles'),
+		uploadCircleIcon: () => serverOnly('Circles'),
+		deleteCircleIcon: () => serverOnly('Circles'),
 		leaveCircle: () => serverOnly('Circles'),
 		inviteToCircle: () => serverOnly('Circles'),
 		removeCircleMember: () => serverOnly('Circles'),

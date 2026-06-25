@@ -3,6 +3,7 @@
 	import type { ConversationSummary } from '@pendi/types';
 	import { Sparkles } from '@lucide/svelte';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 	import { localDateStr } from '$lib/local-date.js';
 	import { formatClock } from '$lib/time-format.js';
 
@@ -33,9 +34,14 @@
 	{#if summary.kind === 'dm' && summary.peer}
 		<AvatarChip user={summary.peer} class="size-11" />
 	{:else if summary.kind === 'circle'}
-		<div class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-xl">
-			{summary.emoji || '👥'}
-		</div>
+		<CircleAvatar
+			iconUrl={summary.iconUrl}
+			emoji={summary.emoji}
+			color={summary.color}
+			name={summary.title}
+			class="size-11 shrink-0"
+			fallbackClass="text-xl"
+		/>
 	{:else}
 		<div
 			class="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"

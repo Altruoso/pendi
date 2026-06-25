@@ -1,16 +1,48 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { CreateCircleRequest, type Circle } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Button } from '@pendi/ui/button';
+	import { Upload, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import MemberPicker from './member-picker.svelte';
+	import CircleAvatar from './circle-avatar.svelte';
 
 	let { onCreated }: { onCreated: (c: Circle) => void } = $props();
 
 	let emails = $state<string[]>([]);
 	let error = $state('');
+
+	// Optional photo: held client-side and uploaded right after the circle is
+	// created (the circle id doesn't exist until then). The emoji stays the
+	// fallback shown until a photo lands.
+	let iconInput = $state<HTMLInputElement | null>(null);
+	let iconFile = $state<File | null>(null);
+	let iconPreview = $state<string | null>(null);
+
+	function revokePreview() {
+		if (iconPreview) URL.revokeObjectURL(iconPreview);
+	}
+	onDestroy(revokePreview);
+
+	function onIconSelected(e: Event) {
+		const file = (e.target as HTMLInputElement).files?.[0];
+		if (!file) return;
+		revokePreview();
+		iconFile = file;
+		iconPreview = URL.createObjectURL(file);
+	}
+
+	function clearIcon() {
+		revokePreview();
+		iconFile = null;
+		iconPreview = null;
+		if (iconInput) iconInput.value = '';
+	}
 
 	const form = superForm(defaults(zod4(CreateCircleRequest)), {
 		SPA: true,
@@ -20,12 +52,27 @@
 			if (!f.valid) return;
 			error = '';
 			try {
-				const circle = await api.createCircle({
+				let circle = await api.createCircle({
 					name: f.data.name,
 					...(f.data.emoji ? { emoji: f.data.emoji } : {}),
 					...(emails.length ? { inviteEmails: emails } : {})
 				});
+				// The circle exists now; attach the photo if one was picked. A failed
+				// upload shouldn't lose the circle — surface it and let them retry from
+				// the circle's settings.
+				if (iconFile) {
+					try {
+						circle = await api.uploadCircleIcon(circle.id, iconFile);
+					} catch (e) {
+						// The dialog closes on onCreated, so a toast outlives it — the photo
+						// can still be added later from the circle's settings.
+						toast.error(
+							e instanceof Error ? e.message : "Circle made, but the photo didn't upload"
+						);
+					}
+				}
 				emails = [];
+				clearIcon();
 				onCreated(circle);
 			} catch (e) {
 				error = e instanceof Error ? e.message : 'Could not create that circle';
@@ -36,6 +83,43 @@
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
+	<div class="flex items-center gap-4">
+		<CircleAvatar
+			iconUrl={iconPreview}
+			emoji={$formData.emoji}
+			name={$formData.name}
+			class="size-16"
+			fallbackClass="text-2xl"
+		/>
+		<div class="space-y-1.5">
+			<input
+				bind:this={iconInput}
+				type="file"
+				accept="image/png,image/jpeg,image/webp,image/gif"
+				class="hidden"
+				onchange={onIconSelected}
+			/>
+			<div class="flex gap-2">
+				<Button type="button" variant="outline" size="sm" onclick={() => iconInput?.click()}>
+					<Upload class="size-4" />
+					{iconPreview ? 'Change photo' : 'Add a photo'}
+				</Button>
+				{#if iconPreview}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="text-destructive"
+						onclick={clearIcon}
+					>
+						<Trash2 class="size-4" /> Remove
+					</Button>
+				{/if}
+			</div>
+			<p class="text-xs text-muted-foreground">Optional · PNG, JPG, WebP or GIF, up to 2 MB.</p>
+		</div>
+	</div>
+
 	<div class="flex gap-2">
 		<Form.Field {form} name="emoji" class="w-16">
 			<Form.Control>

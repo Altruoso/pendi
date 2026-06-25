@@ -10,6 +10,7 @@
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 	import MessageThread from '$lib/components/chat/message-thread.svelte';
 
 	let { kind, id }: { kind: 'dm' | 'circle'; id: string } = $props();
@@ -80,9 +81,13 @@
 				{#if kind === 'dm' && peer}
 					<AvatarChip user={peer} class="size-9" />
 				{:else}
-					<div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-lg">
-						{circle?.emoji || '👥'}
-					</div>
+					<CircleAvatar
+						iconUrl={circle?.iconUrl}
+						emoji={circle?.emoji}
+						color={circle?.color}
+						name={circle?.name}
+						class="size-9 shrink-0"
+					/>
 				{/if}
 				<div class="min-w-0 flex-1">
 					<p class="truncate text-sm font-semibold">{title}</p>

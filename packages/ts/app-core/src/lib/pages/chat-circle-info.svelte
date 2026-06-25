@@ -9,6 +9,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import CircleDetail from '$lib/components/circles/circle-detail.svelte';
+	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 
 	let { id }: { id: string } = $props();
 
@@ -52,7 +53,14 @@
 			<ChevronLeft class="size-5" />
 		</a>
 		<h1 class="flex min-w-0 items-center gap-2 font-display text-lg font-semibold tracking-tight">
-			<span class="text-xl">{circle?.emoji || '👥'}</span>
+			<CircleAvatar
+				iconUrl={circle?.iconUrl}
+				emoji={circle?.emoji}
+				color={circle?.color}
+				name={circle?.name}
+				class="size-8 shrink-0"
+				fallbackClass="text-base"
+			/>
 			<span class="truncate">{circle?.name ?? 'Circle'}</span>
 		</h1>
 	</header>
