@@ -4,6 +4,7 @@ import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
 import { nativeLockBridge } from './lock-bridge';
+import { nativeSttBridge } from './stt-bridge';
 import { nativeNavBridge } from './native-nav';
 import { nativeNotificationsBridge } from './notifications-bridge';
 import { DEFAULT_API_URL } from './api';
@@ -21,6 +22,7 @@ export async function initNativeRuntime(): Promise<void> {
 	const healthBridge = await nativeHealthBridge(); // undefined off mobile
 	const navBridge = await nativeNavBridge(); // undefined off iOS/macOS
 	const lockBridge = nativeLockBridge(); // undefined off mobile
+	const sttBridge = await nativeSttBridge(); // undefined off mobile
 	const notificationsBridge = await nativeNotificationsBridge(); // undefined off mobile
 
 	initRuntime({
@@ -41,6 +43,7 @@ export async function initNativeRuntime(): Promise<void> {
 		health: healthBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,
+		stt: sttBridge,
 		notifications: notificationsBridge,
 		createApi: () => {
 			if (conn.mode === 'local') {
@@ -66,6 +69,7 @@ export async function initNativeRuntime(): Promise<void> {
 			fetchImpl: () => f,
 			health: healthBridge,
 			lock: lockBridge,
+			stt: sttBridge,
 			notifications: notificationsBridge,
 			createApi: () => localApi!
 		});

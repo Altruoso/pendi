@@ -24,6 +24,10 @@
 	<string>Pendi uses the camera to scan the login QR code on your other devices.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Pendi uses Face ID to unlock the app and approve device links.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pendi uses the microphone to record voice messages and to dictate what you type in chat.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Pendi uses speech recognition to turn what you say into text when you dictate a message.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Pendi reads your sleep, workouts and heart data to shape your day around your real energy. Your health data stays on this device.</string>
 	<key>UILaunchStoryboardName</key>

@@ -17,6 +17,7 @@ pub fn run() {
         // pendi://auth/callback#token=… return trip (deep-link).
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_http::init())
         // Local + push notifications (FCM/APNs token registration). All-platform
@@ -24,12 +25,14 @@ pub fn run() {
         .plugin(tauri_plugin_notifications::init());
 
     // Mobile-only plugins: QR scanning for device link, biometric unlock,
-    // health data (HealthKit / Health Connect) for the energy model.
+    // health data (HealthKit / Health Connect) for the energy model, and native
+    // speech-to-text (SFSpeechRecognizer / SpeechRecognizer) for chat dictation.
     #[cfg(mobile)]
     let builder = builder
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
-        .plugin(tauri_plugin_health::init());
+        .plugin(tauri_plugin_health::init())
+        .plugin(tauri_plugin_stt::init());
 
     // Native system components: iOS UITabBar / macOS glass capsule + native
     // sheets on Apple, and the native Material bottom sheet on Android (sheets

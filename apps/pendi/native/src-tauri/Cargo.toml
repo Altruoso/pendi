@@ -29,6 +29,9 @@ tauri-plugin-http = "2"
 # trip (deep-link). Both are all-platform.
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+# OS info — registered so platform detection resolves in-WebView (the STT plugin
+# reads __TAURI_INTERNALS__.plugins.os.platform to pick its event channel on Android).
+tauri-plugin-os = "2"
 # Notifications: local (notify-rust) on every platform + push tokens (FCM on
 # Android, APNs on iOS) via the choochmeque plugin — same as the metastate app.
 tauri-plugin-notifications = { version = "0.4", default-features = false, features = ["push-notifications", "notify-rust"] }
@@ -37,6 +40,10 @@ tauri-plugin-notifications = { version = "0.4", default-features = false, featur
 tauri-plugin-barcode-scanner = "2"
 tauri-plugin-biometric = "2"
 tauri-plugin-health = "0.1.0"
+# Speech-to-text for AI-chat dictation (iOS SFSpeechRecognizer / Android
+# SpeechRecognizer). Mobile target ONLY, so the desktop whisper.cpp backend
+# (large model downloads) never compiles — desktop dictation uses Web Speech.
+tauri-plugin-stt = "0.2"
 
 # Desktop: a second launch (the OS opening pendi://…) must forward the URL to
 # the running instance instead of starting a new one. The "deep-link" feature

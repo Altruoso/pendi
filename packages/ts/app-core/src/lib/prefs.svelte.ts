@@ -22,7 +22,20 @@ export interface Prefs {
 	/** Show the quiet "pick it back up" rhythm nudge on Today. On by default;
 	 *  one snoozable line, easily turned off for people with their own plans. */
 	rhythmNudge: boolean;
+	/** Recording bitrate (kbps) for voice notes — lower = smaller files. The
+	 *  recorder also caps duration so a note never exceeds the server upload limit. */
+	voiceBitrate: number;
 }
+
+/** Selectable voice-note quality presets (kbps). Opus is efficient, so even the
+ *  low end stays clear for speech while keeping files small. */
+export const VOICE_BITRATE_OPTIONS: { value: number; label: string }[] = [
+	{ value: 16, label: 'Smallest (16 kbps)' },
+	{ value: 24, label: 'Small (24 kbps)' },
+	{ value: 32, label: 'Standard (32 kbps)' },
+	{ value: 64, label: 'High (64 kbps)' },
+	{ value: 96, label: 'Highest (96 kbps)' }
+];
 
 const KEY = 'pendi_prefs';
 const DARK_THEMES: Theme[] = ['dusk', 'dark'];
@@ -77,7 +90,8 @@ function defaults(): Prefs {
 		appFont: 'default',
 		bionic: false,
 		clock: localeClock(),
-		rhythmNudge: true
+		rhythmNudge: true,
+		voiceBitrate: 32
 	};
 }
 

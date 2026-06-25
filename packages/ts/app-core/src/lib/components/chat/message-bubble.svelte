@@ -19,6 +19,7 @@
 	import { formatClock } from '$lib/time-format.js';
 	import { isTouch } from './active-message-row.svelte.js';
 	import ImageLightbox from './image-lightbox.svelte';
+	import VoiceNotePlayer from '$lib/voice/voice-note-player.svelte';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { renderMessageTokens, isEmojiOnly } from '$lib/message-emoji-render.js';
 	import EmojiChip from './emoji-chip.svelte';
@@ -102,7 +103,9 @@
 	}
 
 	// Lightbox over the visual attachments (images/videos/gifs/stickers/clips).
-	const lightboxItems = $derived((message.attachments ?? []).filter((a) => a.kind !== 'file'));
+	const lightboxItems = $derived(
+		(message.attachments ?? []).filter((a) => a.kind !== 'file' && a.kind !== 'audio')
+	);
 	let lightboxOpen = $state(false);
 	let lightboxIndex = $state(0);
 	function openLightbox(a: MessageMedia) {
@@ -154,7 +157,9 @@
 	{#if message.attachments?.length}
 		<div class={['flex flex-wrap gap-1.5', message.text && 'mb-1.5']}>
 			{#each message.attachments as a, i (i)}
-				{#if a.kind === 'file'}
+				{#if a.kind === 'audio'}
+					<VoiceNotePlayer media={a} />
+				{:else if a.kind === 'file'}
 					<a
 						href={a.url}
 						target="_blank"

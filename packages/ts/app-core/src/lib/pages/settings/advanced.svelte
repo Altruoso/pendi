@@ -6,16 +6,27 @@
 	// Session & device management will live here too.
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
-	import { ShieldCheck, Fingerprint } from '@lucide/svelte';
+	import { ShieldCheck, Fingerprint, Mic } from '@lucide/svelte';
 	import { toast } from '@pendi/ui/sonner';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
+	import * as Select from '@pendi/ui/select';
 	import { appLock } from '$lib/lock.svelte.js';
+	import { prefs, VOICE_BITRATE_OPTIONS } from '$lib/prefs.svelte.js';
+	import { loadUploadLimit, getMaxUploadBytes, formatBytes } from '$lib/message-attachments.js';
 
 	let { children }: { children?: Snippet } = $props();
 	let lockBusy = $state(false);
+	let uploadCap = $state(getMaxUploadBytes());
 
-	onMount(() => void appLock.init());
+	const bitrateLabel = $derived(
+		VOICE_BITRATE_OPTIONS.find((o) => o.value === prefs.current.voiceBitrate)?.label ?? 'Standard'
+	);
+
+	onMount(() => {
+		void appLock.init();
+		void loadUploadLimit().then((n) => (uploadCap = n));
+	});
 
 	async function toggleLock(on: boolean) {
 		lockBusy = true;
@@ -75,6 +86,41 @@
 			disabled={!appLock.available || lockBusy}
 			onCheckedChange={toggleLock}
 		/>
+	</div>
+</section>
+
+<!-- Voice messages — recording quality (bitrate), capped to the server limit. -->
+<section class="space-y-4 rounded-xl border p-4">
+	<div class="flex items-center gap-3">
+		<Mic class="size-5 text-muted-foreground" />
+		<div class="min-w-0">
+			<p class="font-medium">Voice messages</p>
+			<p class="text-sm text-muted-foreground">
+				Recording quality for the voice notes you send. Lower quality means smaller files.
+			</p>
+		</div>
+	</div>
+
+	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
+		<div class="space-y-0.5">
+			<Label class="text-sm font-medium">Quality</Label>
+			<p class="text-xs text-muted-foreground">
+				Notes are capped at {formatBytes(uploadCap)} — at lower quality you can record for longer before
+				reaching it.
+			</p>
+		</div>
+		<Select.Root
+			type="single"
+			value={String(prefs.current.voiceBitrate)}
+			onValueChange={(v) => v && prefs.set('voiceBitrate', Number(v))}
+		>
+			<Select.Trigger class="w-44 shrink-0">{bitrateLabel}</Select.Trigger>
+			<Select.Content>
+				{#each VOICE_BITRATE_OPTIONS as o (o.value)}
+					<Select.Item value={String(o.value)} label={o.label} />
+				{/each}
+			</Select.Content>
+		</Select.Root>
 	</div>
 </section>
 

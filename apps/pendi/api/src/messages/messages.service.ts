@@ -14,6 +14,7 @@ import {
   dmConversationId,
   mediaPreviewLabel,
   parseConversationId,
+  DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
   MAX_ATTACHMENTS,
   MAX_REPLIES,
   type AddReactionRequest,
@@ -73,8 +74,16 @@ const ATTACH_MIME = new Set<string>([
   'video/mp4',
   'video/webm',
   'application/pdf',
+  // Voice notes (MediaRecorder output + common uploaded audio). The client
+  // strips any `;codecs=…` parameter before presigning so these match exactly.
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/mpeg',
+  'audio/wav',
 ]);
-const DEFAULT_ATTACH_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
+const DEFAULT_ATTACH_MAX_BYTES = DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
 
 /** Strip undefined keys so the schemaless row/wire never carries nulls. */
 function clean<T>(obj: Record<string, unknown>): T {
@@ -680,12 +689,17 @@ export class MessagesService {
               ? 'image'
               : a.mimeType.startsWith('video/')
                 ? 'video'
-                : 'file';
+                : a.mimeType.startsWith('audio/')
+                  ? 'audio'
+                  : 'file';
         const head = await this.storage.headObjectAfterUpload(a.key);
         if (!head) throw new BadRequestException('Attachment was not uploaded');
         if (head.size > this.attachMaxBytes) {
           throw new BadRequestException('Attachment is too large');
         }
+        // A voice note carries its waveform peaks + duration so every viewer
+        // renders the same bars without decoding the (maybe-undecodable) blob.
+        const isAudio = kind === 'audio';
         out.push(
           clean<MessageMediaRow>({
             source: 'upload',
@@ -696,6 +710,8 @@ export class MessagesService {
             height: a.height,
             filename: a.filename,
             size: head.size,
+            durationMs: isAudio ? a.durationMs : undefined,
+            waveform: isAudio ? a.waveform : undefined,
           }),
         );
       }
@@ -976,6 +992,8 @@ export class MessagesService {
       sourceId: a.sourceId,
       filename: a.filename,
       size: a.size,
+      durationMs: a.durationMs,
+      waveform: a.waveform,
     });
   }
 
