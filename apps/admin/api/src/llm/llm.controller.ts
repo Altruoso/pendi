@@ -41,10 +41,12 @@ export class LlmController {
       throw new BadRequestException('`features` must be an object.');
     }
 
-    const { features: validFeatures, providers: validProviders } =
-      await this.llm.capabilities();
+    const {
+      features: validFeatures,
+      providers,
+      featureProviders,
+    } = await this.llm.capabilities();
     const featureSet = new Set(validFeatures);
-    const providerSet = new Set(validProviders);
 
     const features: Record<string, LlmRouteOverride> = {};
     for (const [feature, value] of Object.entries(
@@ -56,9 +58,12 @@ export class LlmController {
       const v = value as { provider?: unknown; model?: unknown };
       const provider = typeof v?.provider === 'string' ? v.provider : '';
       const model = typeof v?.model === 'string' ? v.model.trim() : '';
-      if (!providerSet.has(provider)) {
+      // A provider must be eligible for THIS feature (e.g. chat is
+      // Anthropic-only), not merely a known provider.
+      const allowed = featureProviders[feature] ?? providers;
+      if (!allowed.includes(provider)) {
         throw new BadRequestException(
-          `Unknown provider for "${feature}": ${provider}`,
+          `Provider "${provider}" can't serve "${feature}".`,
         );
       }
       if (!model) {

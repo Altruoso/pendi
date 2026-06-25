@@ -24,6 +24,7 @@ export interface LlmProviderStatus {
 export interface LlmHubStatus {
 	providers: Record<string, LlmProviderStatus>;
 	features: string[];
+	featureProviders?: Record<string, string[]>;
 	defaults: Record<string, LlmRouteOverride>;
 	updatedAt: string;
 }
@@ -56,6 +57,9 @@ export interface LlmOverview {
 	status: LlmHubStatus | null;
 	features: string[];
 	providers: string[];
+	/** Providers selectable per feature (chat is Anthropic-only); falls back to
+	 *  all providers for features without an entry. */
+	featureProviders: Record<string, string[]>;
 	overrides: Record<string, LlmRouteOverride>;
 	metrics: LlmMetrics;
 }
