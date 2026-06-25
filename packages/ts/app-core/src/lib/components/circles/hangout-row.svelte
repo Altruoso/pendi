@@ -8,11 +8,17 @@
 	let {
 		hangout,
 		currentUserId,
+		isOwner = false,
+		archived = false,
 		onRespond,
 		onDelete
 	}: {
 		hangout: Hangout;
 		currentUserId: string;
+		/** Whether the viewer owns the circle (owners can delete any hangout). */
+		isOwner?: boolean;
+		/** A past one-time hangout — RSVP is moot, so only deletion is offered. */
+		archived?: boolean;
 		onRespond: (status: 'going' | 'declined') => void;
 		onDelete: () => void;
 	} = $props();
@@ -44,9 +50,11 @@
 	const recurring = $derived(hangout.recurrence.kind === 'weekly');
 	const goingCount = $derived(hangout.rsvps.filter((r) => r.status === 'going').length);
 	const isOrganizer = $derived(hangout.organizer.id === currentUserId);
+	// The organizer or the circle owner may delete a hangout (mirrors the API).
+	const canDelete = $derived(isOrganizer || isOwner);
 </script>
 
-<div class="flex items-center gap-3 rounded-xl border p-3">
+<div class="flex items-center gap-3 rounded-xl border p-3" class:opacity-70={archived}>
 	<div
 		class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection"
 	>
@@ -60,7 +68,12 @@
 		</p>
 	</div>
 
-	{#if hangout.myRsvp === 'going'}
+	{#if archived}
+		<!-- Past one-time hangout: RSVP no longer applies, just note if I went. -->
+		{#if hangout.myRsvp === 'going'}
+			<span class="text-xs text-muted-foreground">Went</span>
+		{/if}
+	{:else if hangout.myRsvp === 'going'}
 		<span class="inline-flex items-center gap-1 text-xs font-medium text-kind-connection">
 			<Check class="size-3.5" /> Going
 		</span>
@@ -78,7 +91,7 @@
 		{/if}
 	{/if}
 
-	{#if isOrganizer}
+	{#if canDelete}
 		<Button
 			size="icon"
 			variant="ghost"
