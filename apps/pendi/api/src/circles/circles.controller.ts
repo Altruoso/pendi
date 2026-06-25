@@ -19,7 +19,9 @@ import {
   AddAvailabilityWindowRequest,
   CreateCircleRequest,
   CreateHangoutRequest,
+  FinalizeUploadRequest,
   InviteToCircleRequest,
+  PresignUploadRequest,
   RsvpRequest,
   SetAvailabilityWindowsRequest,
   type AvailabilityGrant,
@@ -31,6 +33,7 @@ import {
   type CircleAvailability,
   type IncomingInvite,
   type InviteResults,
+  type PresignedUpload,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { CirclesService } from './circles.service';
@@ -249,6 +252,41 @@ export class CirclesController {
   ): Promise<{ ok: true }> {
     await this.circles.leaveCircle(userId, id);
     return { ok: true };
+  }
+
+  // ── Circle photo (owner only; presigned upload like the avatar flow) ──────
+
+  /** Step 1: validate + presign a direct PUT for a new circle photo. */
+  @Post('circles/:id/icon/presign')
+  presignIcon(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<PresignedUpload> {
+    const parsed = PresignUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.presignIcon(userId, id, parsed.data);
+  }
+
+  /** Step 2: confirm the upload and promote it to the circle's photo. */
+  @Post('circles/:id/icon/finalize')
+  finalizeIcon(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Circle> {
+    const parsed = FinalizeUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.circles.finalizeIcon(userId, id, parsed.data.key);
+  }
+
+  /** Remove the circle photo (falls back to emoji/color). */
+  @Delete('circles/:id/icon')
+  removeIcon(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<Circle> {
+    return this.circles.removeIcon(userId, id);
   }
 
   @Post('circles/:id/invites')

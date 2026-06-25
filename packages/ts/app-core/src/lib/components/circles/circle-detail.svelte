@@ -7,12 +7,22 @@
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
 	import * as Dialog from '@pendi/ui/dialog';
-	import { UserPlus, Clock, CalendarHeart, LogOut, Trash2, X } from '@lucide/svelte';
+	import {
+		UserPlus,
+		Clock,
+		CalendarHeart,
+		LogOut,
+		Trash2,
+		X,
+		Upload,
+		LoaderCircle
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import { formatClock } from '$lib/time-format.js';
 	import AvatarChip from './avatar-chip.svelte';
+	import CircleAvatar from './circle-avatar.svelte';
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 	import HangoutRow from './hangout-row.svelte';
@@ -200,9 +210,94 @@
 		planSuggestion = undefined;
 		loadHangouts();
 	}
+
+	// ── Circle photo (owner only) ──────────────────────────────────────────────
+	let iconInput = $state<HTMLInputElement | null>(null);
+	let iconBusy = $state(false);
+
+	async function onIconSelected(e: Event) {
+		const file = (e.target as HTMLInputElement).files?.[0];
+		if (!file) return;
+		iconBusy = true;
+		try {
+			await api.uploadCircleIcon(circle.id, file);
+			onChanged();
+			toast.success('Circle photo updated');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Upload failed');
+		} finally {
+			iconBusy = false;
+			if (iconInput) iconInput.value = '';
+		}
+	}
+
+	async function removeIcon() {
+		iconBusy = true;
+		try {
+			await api.deleteCircleIcon(circle.id);
+			onChanged();
+			toast.success('Circle photo removed');
+		} catch {
+			toast.error('Could not remove the photo');
+		} finally {
+			iconBusy = false;
+		}
+	}
 </script>
 
 <div class="space-y-6">
+	{#if isOwner}
+		<!-- Circle photo (owner) — the uploaded image overrides the emoji/color tile -->
+		<section class="flex items-center gap-4">
+			<CircleAvatar
+				iconUrl={circle.iconUrl}
+				emoji={circle.emoji}
+				color={circle.color}
+				name={circle.name}
+				class="size-16"
+				fallbackClass="text-2xl"
+			/>
+			<div class="space-y-1.5">
+				<input
+					bind:this={iconInput}
+					type="file"
+					accept="image/png,image/jpeg,image/webp,image/gif"
+					class="hidden"
+					onchange={onIconSelected}
+				/>
+				<div class="flex gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={iconBusy}
+						onclick={() => iconInput?.click()}
+					>
+						{#if iconBusy}
+							<LoaderCircle class="size-4 animate-spin" />
+						{:else}
+							<Upload class="size-4" />
+						{/if}
+						{circle.iconUrl ? 'Change photo' : 'Add photo'}
+					</Button>
+					{#if circle.iconUrl}
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="text-destructive"
+							disabled={iconBusy}
+							onclick={removeIcon}
+						>
+							<Trash2 class="size-4" /> Remove
+						</Button>
+					{/if}
+				</div>
+				<p class="text-xs text-muted-foreground">PNG, JPG, WebP or GIF · up to 2 MB.</p>
+			</div>
+		</section>
+	{/if}
+
 	<!-- Members -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">

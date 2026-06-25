@@ -171,6 +171,10 @@ export class MessagesService {
 
     for (const c of circleRows) {
       const cid = circleConversationId(c.id);
+      const iconUrl =
+        c.iconKey && this.storage
+          ? (await this.storage.presignGet(c.iconKey)).url
+          : undefined;
       summaries.push({
         ...(await this.summaryStats(cid, reads, userId)),
         conversationId: cid,
@@ -179,6 +183,7 @@ export class MessagesService {
         circleId: c.id,
         ...(c.emoji ? { emoji: c.emoji } : {}),
         ...(c.color ? { color: c.color } : {}),
+        ...(iconUrl ? { iconUrl } : {}),
       });
     }
 

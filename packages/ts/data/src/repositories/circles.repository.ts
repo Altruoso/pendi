@@ -9,6 +9,9 @@ export interface CircleRow {
   name: string;
   emoji?: string;
   color?: string;
+  /** S3 key of the uploaded circle photo (`circles/{circleId}/…`), if any.
+   *  Server-internal — the wire `Circle` exposes a presigned `iconUrl` instead. */
+  iconKey?: string;
   createdAt: string;
 }
 
@@ -93,11 +96,19 @@ export class CircleRepository extends BaseRepository {
 
   async update(
     id: string,
-    patch: Partial<Pick<CircleRow, "name" | "emoji" | "color">>,
+    patch: Partial<Pick<CircleRow, "name" | "emoji" | "color" | "iconKey">>,
   ): Promise<void> {
     await this.db.query(
       `UPDATE circle MERGE $__data WHERE meta::id(id) = $cid;`,
       { __data: patch, cid: id },
+    );
+  }
+
+  /** Drop the circle photo key (MERGE can't unset, so SET … = NONE). */
+  async clearIcon(id: string): Promise<void> {
+    await this.db.query(
+      `UPDATE circle SET iconKey = NONE WHERE meta::id(id) = $cid;`,
+      { cid: id },
     );
   }
 

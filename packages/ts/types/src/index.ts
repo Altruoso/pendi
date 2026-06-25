@@ -2145,6 +2145,9 @@ export const ConversationSummary = z.object({
   /** Circle emoji / color, when kind === "circle". */
   emoji: z.string().optional(),
   color: z.string().optional(),
+  /** A presigned GET URL for the circle's uploaded photo, when kind === "circle"
+   *  and one is set. Falls back to emoji/color when absent. */
+  iconUrl: z.string().optional(),
   /** The other person, when kind === "dm". */
   peer: PublicUser.optional(),
   /** The circle id, when kind === "circle" (for routing to its thread/info). */
@@ -2534,6 +2537,10 @@ export const Circle = z.object({
   name: z.string().min(1),
   emoji: z.string().optional(),
   color: z.string().optional(),
+  /** A directly-usable presigned GET URL for the uploaded circle photo, when one
+   *  is set. Short-lived (refetched with the circle); falls back to emoji/color
+   *  when absent. The S3 key itself never leaves the server. */
+  iconUrl: z.string().optional(),
   /** My role in this circle. */
   role: CircleRole,
   /** Whether I share my open-hours availability with this circle. */
@@ -2591,6 +2598,8 @@ export const IncomingInvite = z.object({
       id: z.string(),
       name: z.string(),
       emoji: z.string().optional(),
+      /** Presigned GET URL for the circle's uploaded photo, when set. */
+      iconUrl: z.string().optional(),
     })
     .optional(),
   createdAt: z.iso.datetime(),
@@ -2976,6 +2985,12 @@ export const AVATAR_MIME = [
   "image/gif",
 ] as const;
 export const AVATAR_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+
+/** Circle photos: same small web image types + size budget as avatars. A circle
+ *  icon is a group's "avatar", uploaded to private S3 and shown to its members
+ *  (emoji/color remain the zero-upload fallback). */
+export const CIRCLE_ICON_MIME = AVATAR_MIME;
+export const CIRCLE_ICON_MAX_BYTES = AVATAR_MAX_BYTES;
 
 /** Ask the API for a presigned upload. `size` is the exact byte length; `sha256`
  *  (lowercase hex) is optional — when present it's bound into the signature and

@@ -1182,6 +1182,37 @@ export class PendiClient {
     if (!res.ok) throw new Error(`Pendi API ${res.status} for delete circle`);
   }
 
+  /** Set/replace a circle's photo (owner only): presign → direct PUT → finalize.
+   *  The bytes never proxy through the API. Returns the updated circle. */
+  async uploadCircleIcon(id: string, file: Blob): Promise<Circle> {
+    const base = `/circles/${encodeURIComponent(id)}/icon`;
+    const presigned = PresignedUpload.parse(
+      await this.post(`${base}/presign`, {
+        contentType: file.type,
+        size: file.size,
+      }),
+    );
+    const put = await this.fetchImpl(presigned.uploadUrl, {
+      method: "PUT",
+      headers: presigned.requiredHeaders,
+      body: file,
+    });
+    if (!put.ok) throw new Error(`Circle photo upload failed (${put.status})`);
+    return Circle.parse(
+      await this.post(`${base}/finalize`, { key: presigned.key }),
+    );
+  }
+
+  /** Remove a circle's photo (owner only). Returns the updated circle. */
+  async deleteCircleIcon(id: string): Promise<Circle> {
+    const res = await this.request(`/circles/${encodeURIComponent(id)}/icon`, {
+      method: "DELETE",
+    });
+    if (!res.ok)
+      throw new Error(`Pendi API ${res.status} for delete circle icon`);
+    return Circle.parse(await res.json());
+  }
+
   async leaveCircle(id: string): Promise<void> {
     await this.post(`/circles/${encodeURIComponent(id)}/leave`, {});
   }
