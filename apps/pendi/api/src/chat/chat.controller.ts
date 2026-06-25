@@ -84,10 +84,10 @@ export class ChatController {
 
   /** Whether the chat is usable (key configured) — the web gates the tab UI. */
   @Get('capabilities')
-  capabilities(): ChatCapabilities {
+  async capabilities(): Promise<ChatCapabilities> {
     return {
       available: this.chat.available,
-      model: this.chat.available ? this.chat.model : undefined,
+      model: this.chat.available ? await this.chat.resolveModel() : undefined,
     };
   }
 }
