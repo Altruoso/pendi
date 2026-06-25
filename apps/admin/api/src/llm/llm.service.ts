@@ -9,7 +9,7 @@ import type { AdminContext } from '../common/admin-request';
 
 const RECORD_ID = 'llm_config:routes';
 // Used only until the pendi API has published its capabilities snapshot.
-const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify'];
+const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify', 'chat'];
 const FALLBACK_PROVIDERS = ['anthropic', 'sarvam'];
 
 export interface LlmMetricSummary {
