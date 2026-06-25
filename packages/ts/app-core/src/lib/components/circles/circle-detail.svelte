@@ -7,6 +7,7 @@
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
 	import * as Dialog from '@pendi/ui/dialog';
+	import * as Tabs from '@pendi/ui/tabs';
 	import {
 		UserPlus,
 		Clock,
@@ -85,6 +86,28 @@
 		hangouts = await api.getHangouts(circle.id).catch(() => []);
 	}
 	onMount(loadHangouts);
+
+	// Archival is automatic and purely date-derived: a one-time hangout whose date
+	// has passed moves to "Archived". Weekly rituals recur, so they always count as
+	// upcoming. (The rows themselves are never auto-deleted — only re-grouped.)
+	const isElapsed = (h: Hangout) =>
+		h.recurrence.kind === 'once' && h.recurrence.date < localDateStr();
+	const onceDate = (h: Hangout) => (h.recurrence.kind === 'once' ? h.recurrence.date : '');
+	const upcomingHangouts = $derived(
+		hangouts
+			.filter((h) => !isElapsed(h))
+			.sort((a, b) => {
+				const aWeekly = a.recurrence.kind === 'weekly';
+				const bWeekly = b.recurrence.kind === 'weekly';
+				// Recurring rituals first, then one-offs soonest-first.
+				if (aWeekly !== bWeekly) return aWeekly ? -1 : 1;
+				return onceDate(a).localeCompare(onceDate(b));
+			})
+	);
+	// All archived are one-time by definition; most-recently-past first.
+	const archivedHangouts = $derived(
+		hangouts.filter(isElapsed).sort((a, b) => onceDate(b).localeCompare(onceDate(a)))
+	);
 
 	// Live: when anything in THIS circle changes (a member joins/leaves, a
 	// hangout, a sharing toggle), reload hangouts. If the free-time panel is open,
@@ -481,14 +504,56 @@
 			</Button>
 		</div>
 		{#if hangouts.length}
-			{#each hangouts as h (h.id)}
-				<HangoutRow
-					hangout={h}
-					{currentUserId}
-					onRespond={(s) => respond(h, s)}
-					onDelete={() => deleteHangout(h)}
-				/>
-			{/each}
+			<Tabs.Root value="upcoming" class="w-full">
+				<Tabs.List class="grid w-full grid-cols-2">
+					<Tabs.Trigger value="upcoming">
+						Upcoming{upcomingHangouts.length ? ` · ${upcomingHangouts.length}` : ''}
+					</Tabs.Trigger>
+					<Tabs.Trigger value="archived">
+						Archived{archivedHangouts.length ? ` · ${archivedHangouts.length}` : ''}
+					</Tabs.Trigger>
+				</Tabs.List>
+				<Tabs.Content value="upcoming" class="mt-2 space-y-1.5">
+					{#if upcomingHangouts.length}
+						{#each upcomingHangouts as h (h.id)}
+							<HangoutRow
+								hangout={h}
+								{currentUserId}
+								{isOwner}
+								onRespond={(s) => respond(h, s)}
+								onDelete={() => deleteHangout(h)}
+							/>
+						{/each}
+					{:else}
+						<p
+							class="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground"
+						>
+							Nothing coming up. Plan a one-time meetup or a weekly ritual — it lands on every
+							member's calendar when they're in.
+						</p>
+					{/if}
+				</Tabs.Content>
+				<Tabs.Content value="archived" class="mt-2 space-y-1.5">
+					{#if archivedHangouts.length}
+						{#each archivedHangouts as h (h.id)}
+							<HangoutRow
+								hangout={h}
+								{currentUserId}
+								{isOwner}
+								archived
+								onRespond={(s) => respond(h, s)}
+								onDelete={() => deleteHangout(h)}
+							/>
+						{/each}
+					{:else}
+						<p
+							class="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground"
+						>
+							No past hangouts yet — once a one-time hangout's date passes, it lands here.
+						</p>
+					{/if}
+				</Tabs.Content>
+			</Tabs.Root>
 		{:else}
 			<p class="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">
 				No hangouts yet. Plan a one-time meetup or a weekly ritual — it lands on every member's

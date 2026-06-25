@@ -872,9 +872,13 @@ export class CirclesService {
   async deleteHangout(userId: string, hangoutId: string): Promise<void> {
     const row = await this.hangoutsRepo.byId(hangoutId);
     if (!row) return;
-    if (row.organizer !== userId) {
+    // The hangout's organizer OR the circle's owner may delete it — either way,
+    // every "going" member's calendar block is cleared below.
+    const membership = await this.members.get(row.circle, userId);
+    const mayDelete = row.organizer === userId || membership?.role === 'owner';
+    if (!mayDelete) {
       throw new ForbiddenException(
-        'Only the organizer can delete this hangout',
+        'Only the organizer or the circle owner can delete this hangout',
       );
     }
     for (const r of row.rsvps) {
