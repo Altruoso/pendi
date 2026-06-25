@@ -78,6 +78,7 @@ import {
   type CreateStoryPresignRequest,
   type FinalizeStoryRequest,
   InAppNotification,
+  MediaConfig,
   NotificationPrefs,
   SupportConfig,
   VapidKeyResponse,
@@ -490,6 +491,12 @@ export class PendiClient {
    *  empty when nothing is set or it's disabled. */
   async getSupportConfig(): Promise<SupportConfig> {
     return SupportConfig.parse(await this.json(`/config/support`));
+  }
+
+  /** Env-driven media limits (upload cap) so the client gates uploads + sizes
+   *  voice recordings against the SAME cap the server enforces. */
+  async getMediaConfig(): Promise<MediaConfig> {
+    return MediaConfig.parse(await this.json(`/config/media`));
   }
 
   /** Recent in-app notifications (audit / future inbox UI). */

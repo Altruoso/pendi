@@ -3,6 +3,7 @@ import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
 import type { LockBridge } from './lock-bridge.js';
+import type { SttBridge } from './stt-bridge.js';
 import type { NotificationsBridge } from './notifications-bridge.js';
 
 /**
@@ -55,6 +56,12 @@ export interface AppRuntime {
 	 * leave it undefined and app lock shows as unavailable.
 	 */
 	lock?: LockBridge;
+	/**
+	 * Native speech-to-text bridge for AI-chat dictation. Provided by the mobile
+	 * shell (wraps a Tauri STT plugin over SFSpeechRecognizer / SpeechRecognizer);
+	 * web/desktop leave it undefined and dictation uses the browser Web Speech API.
+	 */
+	stt?: SttBridge;
 	/**
 	 * Native push bridge (FCM/APNs token registration). Provided by the mobile
 	 * shell; web uses Web Push instead and desktop leaves it undefined.
@@ -111,5 +118,6 @@ export const runtime = {
 	health: (): HealthBridge | undefined => current.health,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
 	lock: (): LockBridge | undefined => current.lock,
+	stt: (): SttBridge | undefined => current.stt,
 	notifications: (): NotificationsBridge | undefined => current.notifications
 };

@@ -1917,8 +1917,16 @@ export const MessageMediaKind = z.enum([
   "image",
   "video",
   "file",
+  "audio",
 ]);
 export type MessageMediaKind = z.infer<typeof MessageMediaKind>;
+
+/**
+ * A voice note's precomputed amplitude bars (0–100), sampled at record time so
+ * every viewer renders the same waveform without decoding the audio — Safari
+ * can't decode a Chrome-recorded WebM/Opus blob, so peaks travel on the wire.
+ */
+export const VOICE_WAVEFORM_BARS = 48;
 
 /** Where a media attachment originated. Extend as new sources are added. */
 export const MessageMediaSource = z.enum(["klipy", "upload"]);
@@ -1946,6 +1954,15 @@ export const MessageMedia = z.object({
   /** Original filename + byte size, for uploaded image/video/file attachments. */
   filename: z.string().max(256).optional(),
   size: z.number().int().nonnegative().optional(),
+  /** Voice note: clip length in ms, so the player shows the duration up front. */
+  durationMs: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(6 * 60 * 60 * 1000)
+    .optional(),
+  /** Voice note: VOICE_WAVEFORM_BARS amplitude samples (0–100) for the player. */
+  waveform: z.array(z.number().min(0).max(100)).max(128).optional(),
 });
 export type MessageMedia = z.infer<typeof MessageMedia>;
 
@@ -1966,12 +1983,23 @@ export function mediaPreviewLabel(kind: MessageMediaKind): string {
       return "Photo";
     case "file":
       return "File";
+    case "audio":
+      return "Voice note";
   }
 }
 
 /** Caps shared by client + server. */
 export const MAX_REPLIES = 5;
 export const MAX_ATTACHMENTS = 10;
+/** Per-attachment upload cap used when MESSAGE_ATTACHMENT_MAX_BYTES is unset. */
+export const DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+
+/** Public media limits the client reads (GET /config/media) to gate uploads and
+ *  size voice-note recordings before presigning, instead of hardcoding the cap. */
+export const MediaConfig = z.object({
+  maxUploadBytes: z.number().int().positive(),
+});
+export type MediaConfig = z.infer<typeof MediaConfig>;
 
 // ── Send-time attachment input ───────────────────────────────────────────────
 // What the client may send. Discriminated by `source`: a Klipy pick echoes its
@@ -1996,8 +2024,9 @@ export const UploadAttachmentInput = z.object({
   source: z.literal("upload"),
   // `gif`/`sticker` cover a self-uploaded animated WebP from the media library;
   // the key then lives under `library/…` rather than `messages/…` (see the
-  // server's normalizeAttachments prefix allowlist).
-  kind: z.enum(["image", "video", "file", "gif", "sticker"]),
+  // server's normalizeAttachments prefix allowlist). `audio` is a recorded voice
+  // note; the server re-derives the render kind from the mime regardless.
+  kind: z.enum(["image", "video", "file", "gif", "sticker", "audio"]),
   /** S3 object key under the sender's `messages/{userId}/…` (or `library/…`) prefix. */
   key: z.string().min(1).max(512),
   mimeType: z.string().max(100),
@@ -2005,6 +2034,14 @@ export const UploadAttachmentInput = z.object({
   height: z.number().int().positive().optional(),
   filename: z.string().max(256).optional(),
   size: z.number().int().nonnegative().optional(),
+  /** Voice note metadata (carried through to MessageMedia for the player). */
+  durationMs: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(6 * 60 * 60 * 1000)
+    .optional(),
+  waveform: z.array(z.number().min(0).max(100)).max(128).optional(),
 });
 
 export const SendAttachment = z.discriminatedUnion("source", [

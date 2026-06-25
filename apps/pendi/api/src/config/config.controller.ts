@@ -1,5 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
-import type { SupportConfig } from '@pendi/types';
+import { ConfigService } from '@nestjs/config';
+import {
+  DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
+  type MediaConfig,
+  type SupportConfig,
+} from '@pendi/types';
 import { ConfigRepository } from '@pendi/data';
 
 /**
@@ -9,7 +14,10 @@ import { ConfigRepository } from '@pendi/data';
  */
 @Controller('config')
 export class ConfigController {
-  constructor(private readonly config: ConfigRepository) {}
+  constructor(
+    private readonly config: ConfigRepository,
+    private readonly env: ConfigService,
+  ) {}
 
   /** The community/support config — empty when unset or disabled. */
   @Get('support')
@@ -17,5 +25,15 @@ export class ConfigController {
     const row = await this.config.get('support');
     if (!row?.enabled || !row.discordUrl) return {};
     return { discordUrl: row.discordUrl };
+  }
+
+  /** Media limits (env-driven) so the client gates uploads against the SAME cap
+   *  the server enforces, instead of hardcoding it. Mirrors MessagesService. */
+  @Get('media')
+  media(): MediaConfig {
+    const maxUploadBytes =
+      Number(this.env.get<string>('MESSAGE_ATTACHMENT_MAX_BYTES')) ||
+      DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
+    return { maxUploadBytes };
   }
 }

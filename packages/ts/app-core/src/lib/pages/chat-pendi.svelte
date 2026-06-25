@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
@@ -15,8 +15,11 @@
 		Trash2,
 		Wrench,
 		Check,
-		CalendarCheck
+		CalendarCheck,
+		Mic
 	} from '@lucide/svelte';
+	import { createDictation, type DictationController } from '$lib/voice/dictation.svelte.js';
+	import DictationErrorDialog from '$lib/voice/dictation-error-dialog.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
@@ -40,6 +43,30 @@
 	let abort: AbortController | null = null;
 	let scroller = $state<HTMLElement | null>(null);
 
+	// Speak-to-dictate: fills the composer; degrades to plain typing where the
+	// Web Speech API is absent or blocked (e.g. most mobile WebViews).
+	let dictation = $state<DictationController | null>(null);
+	let dictationInterim = $state(''); // live partial transcript, shown as a hint
+	let dictationErrorOpen = $state(false);
+	let dictationErrorCode = $state('');
+	const dictating = $derived(dictation?.state === 'listening');
+	const dictateAvailable = $derived(!!dictation && dictation.state !== 'unsupported');
+	const dictationNative = $derived(!!dictation?.native);
+
+	/** Append a finalized phrase to whatever's in the draft (never clobbers it). */
+	function appendDictation(base: string, delta: string): string {
+		const t = delta.trim();
+		if (!t) return base;
+		if (!base) return t;
+		return /\s$/.test(base) ? base + t : base + ' ' + t;
+	}
+	function toggleDictation() {
+		if (!dictation) return;
+		if (dictation.state === 'listening') dictation.stop();
+		else dictation.start();
+	}
+	onDestroy(() => dictation?.dispose());
+
 	const SUGGESTIONS = [
 		'My class runs 9–11 tonight — fix my evening',
 		"It's pouring outside, what about my run?",
@@ -59,6 +86,7 @@
 	async function send(text?: string) {
 		const message = (text ?? draft).trim();
 		if (!message || streaming) return;
+		dictation?.stop();
 		draft = '';
 		bubbles = [
 			...bubbles,
@@ -119,6 +147,18 @@
 	}
 
 	onMount(async () => {
+		// Pick the dictation backend (native STT bridge → Web Speech → none).
+		dictation = createDictation(
+			(delta) => {
+				draft = appendDictation(draft, delta);
+				void scrollDown();
+			},
+			(interim) => (dictationInterim = interim),
+			({ code }) => {
+				dictationErrorCode = code;
+				dictationErrorOpen = true;
+			}
+		);
 		// Deep links may pre-fill the composer (?draft=… from the Goals tab —
 		// "find a slot", "plan a finish push"). Never auto-send: the user reads,
 		// edits, and decides.
@@ -298,6 +338,17 @@
 			{/each}
 		</div>
 
+		{#if dictating}
+			<p class="px-1 pb-1 text-xs text-muted-foreground" aria-live="polite">
+				<span class="font-medium text-primary">Listening…</span>
+				{#if dictationInterim}<span class="italic"> {dictationInterim}</span>{/if}
+				<span class="opacity-70">
+					{dictationNative
+						? ' · transcribed by your device’s speech service'
+						: ' · your browser may transcribe audio in the cloud'}</span
+				>
+			</p>
+		{/if}
 		<form
 			class="flex items-end gap-2 border-t pt-3"
 			style="padding-bottom: max(0px, var(--sysnav-inset-bottom, 0px))"
@@ -319,6 +370,27 @@
 					}
 				}}
 			/>
+			{#if dictateAvailable}
+				<Button
+					type="button"
+					variant={dictating ? 'default' : 'ghost'}
+					size="icon"
+					class={dictating ? 'shrink-0 animate-pulse' : 'shrink-0 text-muted-foreground'}
+					onclick={toggleDictation}
+					disabled={streaming}
+					aria-pressed={dictating}
+					aria-label={dictating
+						? 'Stop dictation'
+						: dictationNative
+							? 'Dictate a message using your device’s speech recognition.'
+							: 'Dictate a message. Audio may be sent to your browser’s speech service.'}
+					title={dictationNative
+						? 'Dictate a message using your device’s speech recognition.'
+						: 'Dictate a message. Your browser may send audio to its speech service to transcribe it.'}
+				>
+					<Mic class="size-4" />
+				</Button>
+			{/if}
 			{#if streaming}
 				<Button type="button" variant="outline" size="icon" onclick={stop} aria-label="Stop">
 					<Square class="size-4" />
@@ -331,3 +403,10 @@
 		</form>
 	{/if}
 </main>
+
+<DictationErrorDialog
+	bind:open={dictationErrorOpen}
+	code={dictationErrorCode}
+	native={dictationNative}
+	onretry={() => dictation?.start()}
+/>

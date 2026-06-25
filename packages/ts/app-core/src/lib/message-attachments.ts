@@ -3,7 +3,12 @@
 // server input (a `key` reference) and a local preview (object URL) so the
 // optimistic bubble renders instantly before the presigned GET arrives.
 // Mirrors the Stories upload pipeline (stories.svelte.ts putWithProgress).
-import { LIBRARY_MAX_BYTES, LIBRARY_UPLOAD_MIME, type SendAttachment } from '@pendi/types';
+import {
+	DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
+	LIBRARY_MAX_BYTES,
+	LIBRARY_UPLOAD_MIME,
+	type SendAttachment
+} from '@pendi/types';
 import { api } from './api.js';
 
 export const MESSAGE_ATTACH_MIME = [
@@ -13,40 +18,97 @@ export const MESSAGE_ATTACH_MIME = [
 	'image/gif',
 	'video/mp4',
 	'video/webm',
-	'application/pdf'
+	'application/pdf',
+	// Voice notes + uploaded audio. Recorder output is normalized to a bare mime
+	// (no `;codecs=…`) before presigning so it matches the server allowlist.
+	'audio/webm',
+	'audio/ogg',
+	'audio/mp4',
+	'audio/aac',
+	'audio/mpeg',
+	'audio/wav'
 ] as const;
-/** Client-side guard; the server enforces its own MESSAGE_ATTACHMENT_MAX_BYTES. */
-export const MESSAGE_ATTACH_MAX_BYTES = 25 * 1024 * 1024;
+/** Default client-side guard until the real cap is fetched from the API. The
+ *  server enforces the authoritative MESSAGE_ATTACHMENT_MAX_BYTES regardless. */
+export const MESSAGE_ATTACH_MAX_BYTES = DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
 
-export type AttachmentKind = 'image' | 'video' | 'file';
+// The live cap, fetched once from GET /config/media so the client gates uploads
+// (and sizes voice recordings) against the SAME limit the server enforces.
+let maxUploadBytes = MESSAGE_ATTACH_MAX_BYTES;
+let limitLoaded = false;
+
+export function getMaxUploadBytes(): number {
+	return maxUploadBytes;
+}
+export function setMaxUploadBytes(n: number): void {
+	if (Number.isFinite(n) && n > 0) maxUploadBytes = n;
+}
+/** Fetch the server's upload cap once (cached); falls back to the default. */
+export async function loadUploadLimit(): Promise<number> {
+	if (limitLoaded) return maxUploadBytes;
+	try {
+		const cfg = await api.getMediaConfig();
+		setMaxUploadBytes(cfg.maxUploadBytes);
+		limitLoaded = true;
+	} catch {
+		/* keep the default cap until the next attempt */
+	}
+	return maxUploadBytes;
+}
+
+/** Human-readable size, e.g. "25 MB" / "1.5 MB" — for limit messaging. */
+export function formatBytes(n: number): string {
+	if (n >= 1024 * 1024) {
+		const mb = n / (1024 * 1024);
+		return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
+	}
+	return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
 
 export function attachmentKind(mime: string): AttachmentKind {
 	if (mime.startsWith('image/')) return 'image';
 	if (mime.startsWith('video/')) return 'video';
+	if (mime.startsWith('audio/')) return 'audio';
 	return 'file';
+}
+
+/** Voice-note metadata sampled at record time, carried through to the player. */
+export interface VoiceMeta {
+	durationMs: number;
+	/** Precomputed amplitude peaks (recorded notes only; uploads have none). */
+	waveform?: number[];
 }
 
 export function isAttachmentAccepted(file: File): string | null {
 	if (!(MESSAGE_ATTACH_MIME as readonly string[]).includes(file.type)) {
 		return 'That file type isn’t supported.';
 	}
-	if (file.size > MESSAGE_ATTACH_MAX_BYTES) {
-		return 'That file is too large (max 25 MB).';
+	if (file.size > maxUploadBytes) {
+		return `That file is too large (max ${formatBytes(maxUploadBytes)}).`;
 	}
 	return null;
 }
 
 /** Validate → probe dims → presign → PUT. Returns the server send-input (a
- *  `key` reference); the caller builds the local preview from the File itself. */
+ *  `key` reference); the caller builds the local preview from the File itself.
+ *  `voice` carries a recorded note's duration + waveform peaks (audio only). */
 export async function uploadAttachment(
 	file: File,
-	onProgress?: (fraction: number) => void
+	onProgress?: (fraction: number) => void,
+	voice?: VoiceMeta
 ): Promise<SendAttachment> {
 	const rejection = isAttachmentAccepted(file);
 	if (rejection) throw new Error(rejection);
 
 	const kind = attachmentKind(file.type);
 	const dims = await probeDimensions(file, kind);
+	// A recorded note brings its own duration + peaks; a paperclip-uploaded audio
+	// file has neither, so probe at least the duration for the player.
+	let durationMs = voice?.durationMs;
+	const waveform = voice?.waveform;
+	if (kind === 'audio' && durationMs == null) durationMs = await probeAudioDuration(file);
 	const presign = await api.presignMessageAttachment({
 		contentType: file.type,
 		size: file.size
@@ -61,7 +123,13 @@ export async function uploadAttachment(
 		...(dims.width ? { width: dims.width } : {}),
 		...(dims.height ? { height: dims.height } : {}),
 		filename: file.name,
-		size: file.size
+		size: file.size,
+		...(kind === 'audio'
+			? {
+					...(durationMs != null ? { durationMs } : {}),
+					...(waveform?.length ? { waveform } : {})
+				}
+			: {})
 	};
 }
 
@@ -127,6 +195,32 @@ function probeDimensions(
 		});
 	}
 	return Promise.resolve({});
+}
+
+/** Best-effort clip length (ms) for an uploaded audio file; undefined if the
+ *  browser can't report a finite duration (e.g. a header-less WebM). */
+function probeAudioDuration(file: File): Promise<number | undefined> {
+	return new Promise((resolve) => {
+		const url = URL.createObjectURL(file);
+		let done = false;
+		const finish = (ms?: number) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			URL.revokeObjectURL(url);
+			resolve(ms);
+		};
+		// Don't let a metadata event that never fires hang the upload (or leak the URL).
+		const timer = setTimeout(() => finish(undefined), 5000);
+		const a = document.createElement('audio');
+		a.preload = 'metadata';
+		a.onloadedmetadata = () => {
+			const d = a.duration;
+			finish(isFinite(d) && d > 0 ? Math.round(d * 1000) : undefined);
+		};
+		a.onerror = () => finish(undefined);
+		a.src = url;
+	});
 }
 
 function putWithProgress(

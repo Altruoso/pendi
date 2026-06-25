@@ -8,7 +8,15 @@ import { BaseRepository } from "../base.repository";
  * migration; `SELECT *` round-trips it.
  */
 export interface MessageMediaRow {
-  kind: "gif" | "sticker" | "clip" | "meme" | "image" | "video" | "file";
+  kind:
+    | "gif"
+    | "sticker"
+    | "clip"
+    | "meme"
+    | "image"
+    | "video"
+    | "file"
+    | "audio";
   source: "klipy" | "upload";
   /** Display url for klipy (CDN). OMITTED for uploads — stored as `key`, with a
    *  presigned GET minted on read so the client never sees the raw key. */
@@ -25,6 +33,9 @@ export interface MessageMediaRow {
   key?: string;
   filename?: string;
   size?: number;
+  /** Voice note: clip length (ms) + amplitude bars (0–100) for the player. */
+  durationMs?: number;
+  waveform?: number[];
 }
 
 /** Resolved link preview persisted on a message row. */

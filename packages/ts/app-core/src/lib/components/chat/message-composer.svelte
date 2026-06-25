@@ -1,15 +1,21 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { Button } from '@pendi/ui/button';
-	import { Send, X, Paperclip, Reply, File as FileIcon } from '@lucide/svelte';
+	import { Send, X, Paperclip, Reply, File as FileIcon, Mic, AudioLines } from '@lucide/svelte';
 	import type { ClipItem, LibraryItem, MessageMedia, SendAttachment } from '@pendi/types';
 	import MediaPicker from './media-picker.svelte';
 	import MessageEditor from './editor/message-editor.svelte';
 	import {
 		uploadAttachment,
 		attachmentKind,
+		loadUploadLimit,
+		getMaxUploadBytes,
 		MESSAGE_ATTACH_MIME
 	} from '$lib/message-attachments.js';
+	import { prefs } from '$lib/prefs.svelte.js';
+	import { canRecordAudio } from '$lib/voice/audio-mime.js';
+	import { VoiceRecorder, type Recording } from '$lib/voice/voice-recorder.svelte.js';
+	import VoiceNoteRecorder from '$lib/voice/voice-note-recorder.svelte';
 
 	let {
 		onSend,
@@ -45,10 +51,18 @@
 	let staged = $state<Staged[]>([]);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
+	// Voice notes: one recorder for the composer's lifetime. The mic replaces the
+	// Send button when the field is empty (WhatsApp-style), and recording mode
+	// takes over the whole input row until the user sends or discards.
+	const recorder = new VoiceRecorder();
+	let recording = $state(false);
+	let recordSupported = $state(false);
+
 	const ACCEPT = MESSAGE_ATTACH_MIME.join(',');
 	const uploading = $derived(staged.some((s) => s.status === 'uploading'));
 	const readyCount = $derived(staged.filter((s) => s.status === 'ready' && s.input).length);
 	const canSend = $derived((!editorEmpty || readyCount > 0) && !uploading && !disabled);
+	const showMic = $derived(recordSupported && editorEmpty && staged.length === 0 && !disabled);
 
 	function rid(): string {
 		try {
@@ -140,7 +154,9 @@
 		for (const file of Array.from(files)) {
 			const id = rid();
 			const kind = attachmentKind(file.type);
-			const local = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '';
+			// image/video/audio get a local object URL for an instant optimistic
+			// preview; a generic file shows an icon, so it needs none.
+			const local = kind === 'file' ? '' : URL.createObjectURL(file);
 			const preview: MessageMedia = {
 				source: 'upload',
 				kind,
@@ -161,7 +177,59 @@
 	let enterSends = $state(true);
 	onMount(() => {
 		enterSends = typeof matchMedia === 'undefined' || !matchMedia('(pointer: coarse)').matches;
+		recordSupported = canRecordAudio();
+		void loadUploadLimit(); // fetch the server's upload cap (cached)
 	});
+
+	/** Begin a voice note. Called straight from the tap so iOS keeps the gesture. */
+	function startRecording() {
+		void recorder.start({
+			bitrateKbps: prefs.current.voiceBitrate,
+			maxBytes: getMaxUploadBytes()
+		});
+		recording = true;
+	}
+
+	/** Preview "Send": upload the recording, then post it as a standalone note. */
+	function stageRecording(rec: Recording) {
+		recording = false;
+		const ext = rec.mimeType.includes('mp4')
+			? 'm4a'
+			: rec.mimeType.includes('ogg')
+				? 'ogg'
+				: rec.mimeType.includes('mpeg')
+					? 'mp3'
+					: rec.mimeType.includes('wav')
+						? 'wav'
+						: 'webm';
+		const file = new File([rec.blob], `voice-message.${ext}`, { type: rec.mimeType });
+		const url = URL.createObjectURL(rec.blob); // owned by the staged preview
+		recorder.cancel(); // free the recorder's own capture + its object URL
+		const id = rid();
+		const preview: MessageMedia = {
+			source: 'upload',
+			kind: 'audio',
+			url,
+			mimeType: rec.mimeType,
+			filename: file.name,
+			size: file.size,
+			durationMs: rec.durationMs,
+			waveform: rec.waveform
+		};
+		staged = [...staged, { id, preview, input: null, status: 'uploading', progress: 0 }];
+		void uploadAttachment(file, (p) => patch(id, (s) => ({ ...s, progress: p })), {
+			durationMs: rec.durationMs,
+			waveform: rec.waveform
+		})
+			.then((input) => {
+				// Send the note on its own (the user pressed Send in the preview).
+				// Don't route through submit(): the editor may now hold a follow-up
+				// the user started typing during the upload — that's a separate send.
+				staged = staged.filter((s) => s.id !== id);
+				onSend({ text: '', attachments: [input], previews: [preview] });
+			})
+			.catch((err: Error) => patch(id, (s) => ({ ...s, status: 'error', error: err.message })));
+	}
 
 	$effect(() => {
 		if (replyingTo.length) editor?.focus();
@@ -172,6 +240,7 @@
 		for (const s of staged) {
 			if (s.preview.url.startsWith('blob:')) URL.revokeObjectURL(s.preview.url);
 		}
+		recorder.dispose();
 	});
 
 	function submit() {
@@ -234,6 +303,11 @@
 								{s.preview.filename}
 							</span>
 						</div>
+					{:else if s.preview.kind === 'audio'}
+						<div class="flex size-full flex-col items-center justify-center p-1 text-center">
+							<AudioLines class="size-6 text-primary" />
+							<span class="mt-1 text-[9px] text-muted-foreground">Voice note</span>
+						</div>
 					{:else}
 						<img
 							src={s.preview.previewUrl ?? s.preview.url}
@@ -283,37 +357,57 @@
 			submit();
 		}}
 	>
-		<Button
-			type="button"
-			variant="ghost"
-			size="icon"
-			class="shrink-0 text-muted-foreground"
-			onclick={() => fileInput?.click()}
-			{disabled}
-			aria-label="Attach a photo, video, or file"
-		>
-			<Paperclip class="size-5" />
-		</Button>
-		<MediaPicker
-			onpick={stageClip}
-			oninsertemoji={(e) => editor?.insertEmoji(e)}
-			onpicklibrary={stageLibraryGif}
-			{disabled}
-		/>
-		<div
-			class="flex max-h-32 min-h-11 flex-1 flex-col justify-center rounded-md border bg-background px-3 py-2.5 focus-within:ring-1 focus-within:ring-ring"
-		>
-			<MessageEditor
-				bind:this={editor}
-				placeholder={staged.length ? 'Add a caption…' : placeholder}
-				enterToSend={enterSends}
-				{disabled}
-				onEnter={submit}
-				onUpdate={(s) => (editorEmpty = s.empty)}
+		{#if recording}
+			<VoiceNoteRecorder
+				{recorder}
+				oncancel={() => (recording = false)}
+				onconfirm={stageRecording}
 			/>
-		</div>
-		<Button type="submit" size="icon" class="shrink-0" disabled={!canSend} aria-label="Send">
-			<Send class="size-4" />
-		</Button>
+		{:else}
+			<Button
+				type="button"
+				variant="ghost"
+				size="icon"
+				class="shrink-0 text-muted-foreground"
+				onclick={() => fileInput?.click()}
+				{disabled}
+				aria-label="Attach a photo, video, or file"
+			>
+				<Paperclip class="size-5" />
+			</Button>
+			<MediaPicker
+				onpick={stageClip}
+				oninsertemoji={(e) => editor?.insertEmoji(e)}
+				onpicklibrary={stageLibraryGif}
+				{disabled}
+			/>
+			<div
+				class="flex max-h-32 min-h-11 flex-1 flex-col justify-center rounded-md border bg-background px-3 py-2.5 focus-within:ring-1 focus-within:ring-ring"
+			>
+				<MessageEditor
+					bind:this={editor}
+					placeholder={staged.length ? 'Add a caption…' : placeholder}
+					enterToSend={enterSends}
+					{disabled}
+					onEnter={submit}
+					onUpdate={(s) => (editorEmpty = s.empty)}
+				/>
+			</div>
+			{#if showMic}
+				<Button
+					type="button"
+					size="icon"
+					class="shrink-0"
+					onclick={startRecording}
+					aria-label="Record a voice message"
+				>
+					<Mic class="size-4" />
+				</Button>
+			{:else}
+				<Button type="submit" size="icon" class="shrink-0" disabled={!canSend} aria-label="Send">
+					<Send class="size-4" />
+				</Button>
+			{/if}
+		{/if}
 	</form>
 </div>
