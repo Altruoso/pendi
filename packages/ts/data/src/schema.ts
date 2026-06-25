@@ -50,6 +50,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS llm_metric SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS library_item SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS message_reaction SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS dashboard SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
