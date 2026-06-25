@@ -117,9 +117,21 @@ export class ModelHubService implements OnApplicationBootstrap {
       };
     }
     const defaults: Record<string, LlmRouteOverride> = {};
-    for (const f of FEATURES) defaults[f] = this.routes[f][0];
+    // Eligible providers per feature = its route candidates (preference order,
+    // de-duped). This is the single source of truth the admin UI uses to scope
+    // the per-feature provider picker — so chat only ever offers Anthropic.
+    const featureProviders: Record<string, string[]> = {};
+    for (const f of FEATURES) {
+      defaults[f] = this.routes[f][0];
+      featureProviders[f] = [...new Set(this.routes[f].map((r) => r.provider))];
+    }
     try {
-      await this.hub.setStatus({ providers, features: FEATURES, defaults });
+      await this.hub.setStatus({
+        providers,
+        features: FEATURES,
+        featureProviders,
+        defaults,
+      });
     } catch (err) {
       this.logger.warn(
         `Could not publish model-hub status: ${(err as Error).message}`,

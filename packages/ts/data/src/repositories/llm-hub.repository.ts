@@ -33,6 +33,14 @@ export interface LlmProviderStatus {
 export interface LlmHubStatus {
   providers: Record<string, LlmProviderStatus>;
   features: string[];
+  /**
+   * Providers eligible to serve each feature — a feature's route candidates, in
+   * preference order (e.g. chat is Anthropic-only because its agent loop is
+   * bound to the Anthropic SDK). The admin UI offers only these per feature.
+   * Optional for back-compat with snapshots written before this field existed;
+   * consumers then fall back to every provider.
+   */
+  featureProviders?: Record<string, string[]>;
   defaults: Record<string, LlmRouteOverride>;
   updatedAt: string;
 }

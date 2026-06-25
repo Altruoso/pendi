@@ -127,4 +127,26 @@ describe('ModelHubService', () => {
       model: 'claude-sonnet-4-6',
     });
   });
+
+  it('publishes per-feature eligible providers (chat is Anthropic-only)', async () => {
+    let published: { featureProviders?: Record<string, string[]> } = {};
+    const capturingHub = {
+      getRoutes: async () => null,
+      setStatus: async (s: { featureProviders?: Record<string, string[]> }) => {
+        published = s;
+      },
+      record: async () => {},
+    } as unknown as LlmHubRepository;
+    const hub = new ModelHubService(
+      cfg({}),
+      fakeProvider('anthropic', true) as unknown as AnthropicProvider,
+      fakeProvider('sarvam', true) as unknown as SarvamProvider,
+      capturingHub,
+    );
+    await hub.onApplicationBootstrap();
+    expect(published.featureProviders?.chat).toEqual(['anthropic']);
+    expect(published.featureProviders?.['amenity-enrich']).toEqual(
+      expect.arrayContaining(['anthropic', 'sarvam']),
+    );
+  });
 });
