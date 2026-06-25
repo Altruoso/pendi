@@ -122,6 +122,35 @@
 			</Select.Content>
 		</Select.Root>
 	</div>
+
+	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
+		<div class="space-y-0.5">
+			<Label for="voice-echo" class="text-sm font-medium">Echo cancellation</Label>
+			<p class="text-xs text-muted-foreground">
+				Reduces echo from speakers. Off by default — on some phones it makes recordings very quiet.
+			</p>
+		</div>
+		<Switch
+			id="voice-echo"
+			checked={prefs.current.voiceEchoCancellation}
+			onCheckedChange={(v) => prefs.set('voiceEchoCancellation', v)}
+		/>
+	</div>
+
+	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
+		<div class="space-y-0.5">
+			<Label for="voice-noise" class="text-sm font-medium">Noise suppression</Label>
+			<p class="text-xs text-muted-foreground">
+				Filters background noise. Off by default — can also lower the recording volume on some
+				phones.
+			</p>
+		</div>
+		<Switch
+			id="voice-noise"
+			checked={prefs.current.voiceNoiseSuppression}
+			onCheckedChange={(v) => prefs.set('voiceNoiseSuppression', v)}
+		/>
+	</div>
 </section>
 
 {@render children?.()}

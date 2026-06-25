@@ -25,6 +25,10 @@ export interface Prefs {
 	/** Recording bitrate (kbps) for voice notes — lower = smaller files. The
 	 *  recorder also caps duration so a note never exceeds the server upload limit. */
 	voiceBitrate: number;
+	/** Voice-note mic processing. Both default OFF — they're call-oriented and on
+	 *  some Android phones route through a path that makes recordings very quiet. */
+	voiceEchoCancellation: boolean;
+	voiceNoiseSuppression: boolean;
 }
 
 /** Selectable voice-note quality presets (kbps). Opus is efficient, so even the
@@ -91,7 +95,9 @@ function defaults(): Prefs {
 		bionic: false,
 		clock: localeClock(),
 		rhythmNudge: true,
-		voiceBitrate: 32
+		voiceBitrate: 32,
+		voiceEchoCancellation: false,
+		voiceNoiseSuppression: false
 	};
 }
 

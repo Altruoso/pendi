@@ -185,7 +185,9 @@
 	function startRecording() {
 		void recorder.start({
 			bitrateKbps: prefs.current.voiceBitrate,
-			maxBytes: getMaxUploadBytes()
+			maxBytes: getMaxUploadBytes(),
+			echoCancellation: prefs.current.voiceEchoCancellation,
+			noiseSuppression: prefs.current.voiceNoiseSuppression
 		});
 		recording = true;
 	}

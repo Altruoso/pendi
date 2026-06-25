@@ -1,3 +1,4 @@
+import { addPluginListener } from '@tauri-apps/api/core';
 import type { SttBridge } from '@pendi/app-core';
 import { IS_MOBILE, TAURI_PLATFORM } from './platform';
 
@@ -48,25 +49,34 @@ export async function nativeSttBridge(): Promise<SttBridge | undefined> {
 		async stop() {
 			await stt.stopListening();
 		},
+		// tauri-plugin-stt-api@0.2.0's onResult/onError mis-detect Tauri's Android
+		// WebView (no window.Android, no sync os.platform) and subscribe to the
+		// DESKTOP "plugin:stt:result" channel, while native emits via
+		// addPluginListener("stt", …) — so on Android no result/error ever lands.
+		// We already know we're on mobile here, so listen on the mobile channel
+		// directly (iOS emits on the same channel, so it's correct for both).
 		async onResult(handler) {
-			const sub = await stt.onResult((r) =>
-				handler({ transcript: r.transcript, isFinal: r.isFinal })
+			const sub = await addPluginListener(
+				'stt',
+				'result',
+				(r: { transcript: string; isFinal: boolean }) =>
+					handler({ transcript: r.transcript, isFinal: r.isFinal })
 			);
 			return () => {
 				try {
-					if (typeof sub === 'function') sub();
-					else void sub.unregister();
+					void sub.unregister();
 				} catch {
 					/* already removed */
 				}
 			};
 		},
 		async onError(handler) {
-			const sub = await stt.onError((e) => handler({ code: e.code }));
+			const sub = await addPluginListener('stt', 'error', (e: { code: string }) =>
+				handler({ code: e.code })
+			);
 			return () => {
 				try {
-					if (typeof sub === 'function') sub();
-					else void sub.unregister();
+					void sub.unregister();
 				} catch {
 					/* already removed */
 				}
