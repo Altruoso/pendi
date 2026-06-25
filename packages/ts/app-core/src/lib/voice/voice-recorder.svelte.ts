@@ -15,6 +15,9 @@ export interface RecordOptions {
 	bitrateKbps?: number;
 	/** Server upload cap in bytes; recording auto-stops before exceeding it. */
 	maxBytes?: number;
+	/** Mic DSP (user preference; both default off — see #requestStream). */
+	echoCancellation?: boolean;
+	noiseSuppression?: boolean;
 }
 
 export type RecorderState = 'idle' | 'requesting' | 'recording' | 'stopped' | 'error';
@@ -37,6 +40,8 @@ const SAMPLE_MS = 50;
 /** Absolute ceiling so a forgotten recording can't run forever. */
 const HARD_MAX_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_BITRATE_BPS = 32_000;
+/** Give up waiting on getUserMedia so a stuck WebView shows an error, not silence. */
+const GUM_TIMEOUT_MS = 20_000;
 
 export class VoiceRecorder {
 	state = $state<RecorderState>('idle');
@@ -65,6 +70,8 @@ export class VoiceRecorder {
 	#bitrateBps = DEFAULT_BITRATE_BPS;
 	#maxBytes = DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
 	#maxDurationMs = HARD_MAX_DURATION_MS;
+	#echoCancellation = false;
+	#noiseSuppression = false;
 
 	get supported(): boolean {
 		return canRecordAudio();
@@ -85,26 +92,26 @@ export class VoiceRecorder {
 		this.#bitrateBps = Math.max(8_000, Math.round((opts?.bitrateKbps ?? 32) * 1000));
 		this.#maxBytes =
 			opts?.maxBytes && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
+		this.#echoCancellation = opts?.echoCancellation ?? false;
+		this.#noiseSuppression = opts?.noiseSuppression ?? false;
 		// Auto-stop before the encoded size could exceed the cap (keep 15% headroom
 		// for container overhead + VBR spikes), but never beyond the hard ceiling.
 		const byCap = Math.floor(((this.#maxBytes * 8) / this.#bitrateBps) * 1000 * 0.85);
 		this.#maxDurationMs = Math.min(HARD_MAX_DURATION_MS, Math.max(5_000, byCap));
 		this.state = 'requesting';
 		try {
-			const stream = await navigator.mediaDevices.getUserMedia({
-				audio: {
-					echoCancellation: true,
-					noiseSuppression: true,
-					autoGainControl: true,
-					channelCount: { ideal: 1 }
-				}
-			});
+			const stream = await this.#requestStream();
 			if (this.#cancelled) {
 				stream.getTracks().forEach((t) => t.stop());
 				return;
 			}
 			this.#stream = stream;
 
+			// Start the recorder FIRST — this IS the capture. Everything below (the
+			// analyser/live waveform) is cosmetic and must never block or fail it:
+			// on the Android WebView, AudioContext.resume() can hang indefinitely
+			// once the permission prompt has consumed the user gesture, which would
+			// otherwise leave start() stuck before recording ever began.
 			const chosen = pickAudioMime();
 			this.#recorder = new MediaRecorder(stream, {
 				...(chosen ? { mimeType: chosen } : {}),
@@ -115,23 +122,30 @@ export class VoiceRecorder {
 				if (e.data?.size) this.#chunks.push(e.data);
 			};
 			this.#recorder.onstop = () => this.#assemble();
-
-			// Analyser graph — source → analyser only (never → destination: feedback).
-			const Ctx =
-				window.AudioContext ||
-				(window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-			this.#audioCtx = new Ctx();
-			if (this.#audioCtx.state === 'suspended') await this.#audioCtx.resume();
-			this.#source = this.#audioCtx.createMediaStreamSource(stream);
-			this.#analyser = this.#audioCtx.createAnalyser();
-			this.#analyser.fftSize = 512;
-			this.#source.connect(this.#analyser);
-			this.#buf = new Uint8Array(this.#analyser.frequencyBinCount);
-
 			this.#startedAt = Date.now();
 			this.#recorder.start();
 			this.state = 'recording';
 			this.#raf = requestAnimationFrame(this.#tick);
+
+			// Best-effort live waveform — never await resume(), never throw out.
+			try {
+				const Ctx =
+					window.AudioContext ||
+					(window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+				this.#audioCtx = new Ctx();
+				void this.#audioCtx.resume().catch(() => {});
+				// source → analyser only (never → destination: feedback).
+				this.#source = this.#audioCtx.createMediaStreamSource(stream);
+				this.#analyser = this.#audioCtx.createAnalyser();
+				this.#analyser.fftSize = 512;
+				this.#source.connect(this.#analyser);
+				this.#buf = new Uint8Array(this.#analyser.frequencyBinCount);
+			} catch {
+				// No live waveform here (e.g. AudioContext unavailable) — the note
+				// still records; the bubble falls back to a default waveform.
+				this.#analyser = null;
+				this.#buf = null;
+			}
 		} catch (err) {
 			this.#teardownCapture();
 			// If the user cancelled while the permission prompt was up, a later
@@ -139,6 +153,37 @@ export class VoiceRecorder {
 			if (this.#cancelled) return;
 			this.state = 'error';
 			this.error = describeMicError(err);
+		}
+	}
+
+	/** getUserMedia with a timeout so a WebView that grants permission but never
+	 *  hands over a stream surfaces a clear error instead of hanging in 'requesting'. */
+	async #requestStream(): Promise<MediaStream> {
+		const ask = navigator.mediaDevices.getUserMedia({
+			audio: {
+				// Both default off (a voice NOTE is one-way, not a call; on some
+				// Android phones these route through a comm-audio path that heavily
+				// attenuates the recording) but are user-toggleable in Settings.
+				// Auto-gain stays on so loudness is normalized/boosted.
+				echoCancellation: this.#echoCancellation,
+				noiseSuppression: this.#noiseSuppression,
+				autoGainControl: true,
+				channelCount: { ideal: 1 }
+			}
+		});
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error('mic-timeout')), GUM_TIMEOUT_MS);
+		});
+		try {
+			const stream = await Promise.race([ask, timeout]);
+			clearTimeout(timer);
+			return stream;
+		} catch (err) {
+			clearTimeout(timer);
+			// Don't leak a stream that arrives after we've given up waiting.
+			void ask.then((s) => s.getTracks().forEach((t) => t.stop())).catch(() => {});
+			throw err;
 		}
 	}
 
@@ -172,7 +217,7 @@ export class VoiceRecorder {
 	}
 
 	#tick = () => {
-		if (this.state !== 'recording' || !this.#analyser || !this.#buf) return;
+		if (this.state !== 'recording') return;
 		this.#raf = requestAnimationFrame(this.#tick);
 		const now = Date.now();
 		this.elapsedMs = now - this.#startedAt;
@@ -180,6 +225,9 @@ export class VoiceRecorder {
 			void this.stop();
 			return;
 		}
+		// Timer + auto-stop run regardless; the waveform is sampled only if the
+		// analyser came up (it may not on every WebView).
+		if (!this.#analyser || !this.#buf) return;
 		if (now - this.#lastSample < SAMPLE_MS) return;
 		this.#lastSample = now;
 		this.#analyser.getByteTimeDomainData(this.#buf);
@@ -288,6 +336,9 @@ function downsample(samples: number[], n: number): number[] {
 const clampBar = (v: number): number => Math.max(0, Math.min(100, Math.round(v)));
 
 function describeMicError(err: unknown): string {
+	if (err instanceof Error && err.message === 'mic-timeout') {
+		return 'The microphone didn’t respond. Check Pendi’s mic permission in your device settings, then try again.';
+	}
 	const name = err instanceof Error ? err.name : '';
 	switch (name) {
 		case 'NotAllowedError':
