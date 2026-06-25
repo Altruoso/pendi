@@ -41,6 +41,15 @@ export interface ChatTurnDeps {
   }) => Promise<void>;
   /** Optional failure hook (the server logs via its Nest Logger). */
   onError?: (err: unknown) => void;
+  /** Optional per-model-call hook, fired once for each completed model request
+   *  (a turn loops up to MAX_LOOPS times). The hosted server uses it to meter
+   *  hub usage; the on-device path omits it. */
+  onModelCall?: (call: {
+    ok: boolean;
+    latencyMs: number;
+    inputTokens: number;
+    outputTokens: number;
+  }) => void;
   /** Optional abort signal — aborts the in-flight model request (the
    *  on-device generator wires the caller's signal here). */
   signal?: AbortSignal;
@@ -137,6 +146,7 @@ export async function runChatTurn(
     for (let loop = 0; loop < MAX_LOOPS; loop++) {
       const forced = forceToolsNext;
       forceToolsNext = false;
+      const callStart = Date.now();
       const stream = client.messages.stream(
         {
           model,
@@ -157,6 +167,12 @@ export async function runChatTurn(
         sink.emit({ type: "text", delta });
       });
       const msg = await stream.finalMessage();
+      deps.onModelCall?.({
+        ok: true,
+        latencyMs: Date.now() - callStart,
+        inputTokens: msg.usage.input_tokens,
+        outputTokens: msg.usage.output_tokens,
+      });
       const toolUses = msg.content.filter(
         (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
       );

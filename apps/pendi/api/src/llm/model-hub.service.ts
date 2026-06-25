@@ -7,7 +7,12 @@ import { ConfigService } from '@nestjs/config';
 import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
-import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
+import type {
+  LlmProvider,
+  LlmRequest,
+  LlmResponse,
+  LlmUsage,
+} from './llm-provider';
 
 /**
  * The LLM features the hub routes. Each maps (below) to an ordered list of
@@ -220,18 +225,63 @@ export class ModelHubService implements OnApplicationBootstrap {
         ...req,
         model: resolved.model,
       });
-      this.meter(feature, resolved, true, Date.now() - t0, res.usage, day);
+      this.meter(
+        feature,
+        resolved.provider.id,
+        resolved.model,
+        true,
+        Date.now() - t0,
+        res.usage,
+        day,
+      );
       return res;
     } catch (err) {
-      this.meter(feature, resolved, false, Date.now() - t0, undefined, day);
+      this.meter(
+        feature,
+        resolved.provider.id,
+        resolved.model,
+        false,
+        Date.now() - t0,
+        undefined,
+        day,
+      );
       throw err;
     }
   }
 
-  /** Fire-and-forget metric write — never delays or fails a classification. */
+  /**
+   * Record one model call that ran OUTSIDE the hub — the streaming chat agent
+   * drives its own Anthropic client (`route()` supplies the model), so it can't
+   * meter through `complete()`. This lands its usage in the same metrics, so
+   * chat shows up in the admin dashboard next to the routed features.
+   */
+  recordUsage(
+    feature: LlmFeature,
+    call: {
+      provider: string;
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      usage?: LlmUsage;
+    },
+  ): void {
+    const day = new Date().toISOString().slice(0, 10);
+    this.meter(
+      feature,
+      call.provider,
+      call.model,
+      call.ok,
+      call.latencyMs,
+      call.usage,
+      day,
+    );
+  }
+
+  /** Fire-and-forget metric write — never delays or fails a call. */
   private meter(
     feature: string,
-    resolved: { provider: LlmProvider; model: string },
+    provider: string,
+    model: string,
     ok: boolean,
     latencyMs: number,
     usage: LlmResponse['usage'],
@@ -240,8 +290,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     void this.hub
       .record({
         feature,
-        provider: resolved.provider.id,
-        model: resolved.model,
+        provider,
+        model,
         ok,
         latencyMs,
         inTokens: usage?.inputTokens ?? 0,

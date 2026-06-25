@@ -149,4 +149,37 @@ describe('ModelHubService', () => {
       expect.arrayContaining(['anthropic', 'sarvam']),
     );
   });
+
+  it('records externally-run model usage (chat) into metrics', () => {
+    const records: Record<string, unknown>[] = [];
+    const capturingHub = {
+      getRoutes: async () => null,
+      setStatus: async () => {},
+      record: async (m: Record<string, unknown>) => {
+        records.push(m);
+      },
+    } as unknown as LlmHubRepository;
+    const hub = new ModelHubService(
+      cfg({}),
+      fakeProvider('anthropic', true) as unknown as AnthropicProvider,
+      fakeProvider('sarvam', false) as unknown as SarvamProvider,
+      capturingHub,
+    );
+    hub.recordUsage('chat', {
+      provider: 'anthropic',
+      model: 'claude-opus-4-8',
+      ok: true,
+      latencyMs: 123,
+      usage: { inputTokens: 10, outputTokens: 5 },
+    });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      feature: 'chat',
+      provider: 'anthropic',
+      model: 'claude-opus-4-8',
+      ok: true,
+      inTokens: 10,
+      outTokens: 5,
+    });
+  });
 });
