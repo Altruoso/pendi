@@ -99,4 +99,32 @@ describe('ModelHubService', () => {
     expect(anthropic.calls[0].model).toBe('claude-opus-4-8');
     expect(sarvam.calls[0].model).toBe('sarvam-30b');
   });
+
+  // Chat is exposed via route() (it runs its own Anthropic loop), not complete().
+  it('routes chat to Anthropic only, even when Sarvam is the group default', async () => {
+    const { hub } = build({ PENDI_CLASSIFY_PROVIDER: 'sarvam' }, true, true);
+    expect(await hub.route('chat')).toEqual({
+      provider: 'anthropic',
+      model: 'claude-opus-4-8',
+    });
+    expect(hub.isAvailable('chat')).toBe(true);
+  });
+
+  it('chat is unavailable without Anthropic, even if Sarvam is configured', async () => {
+    const { hub } = build({}, true, false);
+    expect(hub.isAvailable('chat')).toBe(false);
+    expect(await hub.route('chat')).toBeNull();
+  });
+
+  it('honors PENDI_CHAT_MODEL for the chat route', async () => {
+    const { hub } = build(
+      { PENDI_CHAT_MODEL: 'claude-sonnet-4-6' },
+      false,
+      true,
+    );
+    expect(await hub.route('chat')).toEqual({
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
+    });
+  });
 });

@@ -15,11 +15,14 @@ import type { LlmProvider, LlmRequest, LlmResponse } from './llm-provider';
  * configured. Add a member here + a default route to bring another call site
  * under per-feature provider control.
  *
- * Only the classification step is on the hub today. The streaming chat agent
- * and the free-form copy generators still call Anthropic directly.
+ * The single-shot classification calls run THROUGH the hub (`complete()`). The
+ * streaming chat agent runs its own Anthropic loop (`@pendi/agent`) but takes
+ * its model/provider DECISION from the hub via `route()` — so it shows up in the
+ * admin switch UI too. The free-form copy generators still call Anthropic
+ * directly.
  */
-export type LlmFeature = 'amenity-enrich' | 'game-classify';
-const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify'];
+export type LlmFeature = 'amenity-enrich' | 'game-classify' | 'chat';
+const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify', 'chat'];
 
 interface Route {
   provider: string;
@@ -80,9 +83,18 @@ export class ModelHubService implements OnApplicationBootstrap {
       return ranked.map((p) => ({ provider: p, model: this.models[p] }));
     };
 
+    // Chat is the agentic, streaming, tool-using loop in @pendi/agent — bound to
+    // the Anthropic SDK, so Sarvam can't drive it. Its route is Anthropic-only,
+    // with a stronger default model than the classification tier; an admin
+    // override can repoint the MODEL live, while a non-Anthropic override is
+    // ignored by ChatService (which always runs on Anthropic).
+    const chatModel =
+      config.get<string>('PENDI_CHAT_MODEL')?.trim() || 'claude-opus-4-8';
+
     this.routes = {
       'amenity-enrich': routeFor('amenity-enrich'),
       'game-classify': routeFor('game-classify'),
+      chat: [{ provider: 'anthropic', model: chatModel }],
     };
   }
 
@@ -142,6 +154,24 @@ export class ModelHubService implements OnApplicationBootstrap {
    *  Independent of the override — it only narrows which keyed provider runs. */
   isAvailable(feature: LlmFeature): boolean {
     return this.resolveDefault(feature) !== null;
+  }
+
+  /**
+   * The (provider, model) that would serve `feature` right now — the admin
+   * override when its provider is keyed, else the env/default route. Unlike
+   * `complete()`, this exposes only the routing DECISION (and runs nothing), for
+   * callers that drive their own client instead of the single-shot seam — e.g.
+   * the streaming chat agent in @pendi/agent. Returns null when no provider is
+   * configured for the feature.
+   */
+  async route(
+    feature: LlmFeature,
+  ): Promise<{ provider: string; model: string } | null> {
+    const overrides = await this.currentOverrides();
+    const resolved = this.resolve(feature, overrides[feature]);
+    return resolved
+      ? { provider: resolved.provider.id, model: resolved.model }
+      : null;
   }
 
   /** Per-feature override map, refreshed from the DB at most every 15s. */
