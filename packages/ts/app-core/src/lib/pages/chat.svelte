@@ -36,6 +36,7 @@
 	import { forgetMissingAvatars } from '$lib/avatar.js';
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
+	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
