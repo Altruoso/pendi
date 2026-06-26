@@ -426,6 +426,14 @@
 	$effect(() => {
 		if (nativeReady) void nativeNav?.select(navSelectedId);
 	});
+	// Mirror the unread-chat count onto the native bar's Chat tab (iOS renders a
+	// real badge; macOS ignores it). Tracks both the count and nativeReady, so it
+	// paints once the bar comes up and on every later change.
+	$effect(() => {
+		const n = chatUnread;
+		if (!nativeReady) return;
+		void nativeNav?.setBadge('chat', n ? (n > 99 ? '99+' : String(n)) : undefined);
+	});
 	// Re-tint / refresh the bar when the avatar OR the accent/theme changes.
 	// Tracks avatarData + the prefs that drive `--primary`; activeId is read
 	// untracked so this never fires per-route (which would reintroduce the
