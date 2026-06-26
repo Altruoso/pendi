@@ -314,6 +314,42 @@ export const FULFILLMENT_TUNING = {
   reachDeficitWeight: 1,
 } as const;
 
+// ── Spaced practice / retention (retention.ts) ───────────────────────────────
+
+/**
+ * The forgetting curve + spacing schedule for skill practice. An FSRS-lite
+ * model (Free Spaced Repetition Scheduler, the DSR family): recall probability
+ * decays as a power function of elapsed-time / stability, and a successful,
+ * well-spaced session GROWS stability (the spacing effect — reviewing when
+ * recall has dropped is a "desirable difficulty", Bjork). Defaults are the
+ * published FSRS curve constants; the rest are gentle, no-pressure tunings.
+ * Sources: Woźniak SM-2; open-spaced-repetition/FSRS; Cepeda et al. 2008
+ * (the exam "ridgeline"); Karpicke & Roediger 2007 (don't test too soon).
+ */
+export const RETENTION_TUNING = {
+  /** Power forgetting curve R(t) = (1 + factor·t/S)^decay. At t = S, R = 0.9. */
+  decay: -0.5,
+  factor: 19 / 81,
+  /** The recall probability we aim to catch a review at (the workload knob). */
+  targetRetention: 0.9,
+  /** Surface a review once recall drops to/below this (≈ "getting rusty"). */
+  reviewThreshold: 0.9,
+  /** A brand-new skill: ~2 days until recall falls to 90%. */
+  initialStabilityDays: 2,
+  minStabilityDays: 0.5,
+  maxStabilityDays: 365,
+  /** A review found at retrievability below this counts as a relapse (forgot). */
+  lapseRetrievability: 0.6,
+  /** Stability resets toward this after a relapse (prior learning part-credited). */
+  lapseStabilityDays: 1,
+  /** Stability growth coefficient on a good review — bigger when more was due. */
+  stabilityGrowth: 3,
+  /** Exam ridgeline (Cepeda 2008): aim for this many spaced review sessions… */
+  examSessions: 5,
+  /** …with the last one this many days before the sitting (never a night-before cram). */
+  examLeadDays: 1,
+} as const;
+
 // ── Sleep guidance (§2c) — defends the user's target ────────────────────────
 
 export const GUIDANCE_TUNING = {

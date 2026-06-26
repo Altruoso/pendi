@@ -540,6 +540,54 @@ describe("eternal pursuits — no finish line, ever", () => {
     );
     expect(plan.blocks.some((b) => b.uid?.startsWith("pursuit-"))).toBe(false);
   });
+
+  it("a rusty eternal practice earns a review session; a fresh one does not", () => {
+    const planFor = (over: Partial<Pursuit>) =>
+      expandSchedule(buildBaseSchedule(profile), profile, DATE, undefined, [], {
+        pursuits: [piano(over)],
+      });
+
+    // Last practiced ~5 weeks ago → recall has slipped → a review block appears.
+    const review = planFor({
+      log: [entry(2, "2026-05-01T10:00:00Z")],
+    }).blocks.find((b) => b.uid === "practice-piano");
+    expect(review).toBeDefined();
+    expect(review!.activityType).toBe("focus");
+    expect(review!.category).toBe("practice");
+
+    // Practiced steadily into the last few days → still fresh → no nudge.
+    const fresh = planFor({
+      log: [
+        entry(2, "2026-05-29T10:00:00Z"),
+        entry(2, "2026-06-01T10:00:00Z"),
+        entry(2, "2026-06-04T10:00:00Z"),
+        entry(2, "2026-06-07T10:00:00Z"),
+      ],
+    });
+    expect(fresh.blocks.some((b) => b.uid === "practice-piano")).toBe(false);
+
+    // Dismissable like any suggestion — an `exclude` override keeps it away.
+    const dismissed = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [
+        {
+          id: "ov-1",
+          date: DATE,
+          uid: "practice-piano",
+          op: "exclude",
+          source: "user",
+          createdAt: "2026-06-08T00:00:00Z",
+        },
+      ],
+      { pursuits: [piano({ log: [entry(2, "2026-05-01T10:00:00Z")] })] },
+    );
+    expect(dismissed.blocks.some((b) => b.uid === "practice-piano")).toBe(
+      false,
+    );
+  });
 });
 
 describe("pursuit nature — quota-matched placement", () => {
