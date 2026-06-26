@@ -188,6 +188,15 @@
 		void goto(`/chat/c/${c.id}`);
 	}
 
+	async function onHangoutPlanned(circleId: string) {
+		showPlan = false;
+		await conversations.refreshSummaries();
+		toast.success('Hangout planned — it lands on calendars as people RSVP.');
+		// Land in the circle it belongs to (freshly created or chosen).
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(`/chat/c/${circleId}`);
+	}
+
 	async function inviteFriends() {
 		if (!friendEmails.length) return;
 		inviting = true;
