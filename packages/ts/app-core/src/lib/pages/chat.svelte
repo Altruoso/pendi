@@ -246,6 +246,16 @@
 							type="button"
 							onclick={() => {
 								composeOpen = false;
+								showPlan = true;
+							}}
+							class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+						>
+							<CalendarHeart class="size-4 text-muted-foreground" /> Plan a hangout
+						</button>
+						<button
+							type="button"
+							onclick={() => {
+								composeOpen = false;
 								showInvite = true;
 							}}
 							class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
@@ -394,6 +404,21 @@
 		{/if}
 	{/if}
 </main>
+
+<!-- Plan a hangout (pick a circle, or some people → an existing/new circle) -->
+<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Plan a hangout</Dialog.Title>
+			<Dialog.Description>
+				Pick a circle or some people — it lands on everyone's calendar when they're in.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if showPlan}
+			<PlanHangoutFlow onPlanned={onHangoutPlanned} />
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- New circle -->
 <Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
