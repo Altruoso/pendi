@@ -48,6 +48,7 @@
 	let composeOpen = $state(false);
 	let showCreate = $state(false);
 	let showInvite = $state(false);
+	let showPlan = $state(false);
 	let friendEmails = $state<string[]>([]);
 	let inviting = $state(false);
 
