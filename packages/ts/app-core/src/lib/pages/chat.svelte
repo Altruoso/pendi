@@ -36,6 +36,7 @@
 	import { forgetMissingAvatars } from '$lib/avatar.js';
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
+	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -48,6 +49,7 @@
 	let composeOpen = $state(false);
 	let showCreate = $state(false);
 	let showInvite = $state(false);
+	let showPlan = $state(false);
 	let friendEmails = $state<string[]>([]);
 	let inviting = $state(false);
 
@@ -187,6 +189,15 @@
 		void goto(`/chat/c/${c.id}`);
 	}
 
+	async function onHangoutPlanned(circleId: string) {
+		showPlan = false;
+		await conversations.refreshSummaries();
+		toast.success('Hangout planned — it lands on calendars as people RSVP.');
+		// Land in the circle it belongs to (freshly created or chosen).
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(`/chat/c/${circleId}`);
+	}
+
 	async function inviteFriends() {
 		if (!friendEmails.length) return;
 		inviting = true;
@@ -241,6 +252,16 @@
 						<Plus class="size-5" />
 					</Popover.Trigger>
 					<Popover.Content align="end" class="w-52 p-1.5">
+						<button
+							type="button"
+							onclick={() => {
+								composeOpen = false;
+								showPlan = true;
+							}}
+							class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+						>
+							<CalendarHeart class="size-4 text-muted-foreground" /> Plan a hangout
+						</button>
 						<button
 							type="button"
 							onclick={() => {
@@ -393,6 +414,21 @@
 		{/if}
 	{/if}
 </main>
+
+<!-- Plan a hangout (pick a circle, or some people → an existing/new circle) -->
+<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Plan a hangout</Dialog.Title>
+			<Dialog.Description>
+				Pick a circle or some people — it lands on everyone's calendar when they're in.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if showPlan}
+			<PlanHangoutFlow onPlanned={onHangoutPlanned} />
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- New circle -->
 <Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
