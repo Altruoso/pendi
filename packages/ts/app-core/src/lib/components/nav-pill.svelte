@@ -32,6 +32,7 @@
 	import { fetchAvatarUrl, fetchAvatarDataUrl } from '$lib/avatar.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
 	import { health } from '$lib/health.svelte.js';
+	import { conversations } from '$lib/conversations.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -182,6 +183,24 @@
 		void loadReminderCount();
 		const id = setInterval(() => void loadReminderCount(), 90_000);
 		return () => clearInterval(id);
+	});
+
+	// How many conversations have unread messages (not the total message count) —
+	// badged on the Chat tab so it follows the user on every screen, not just the
+	// chat list. The store self-refreshes over the app-wide SSE channel, so the
+	// badge stays live without any polling here. Standalone/on-device has no
+	// server threads, so `summaries` stays empty and the count is 0.
+	const chatUnread = $derived(conversations.summaries.filter((s) => s.unread > 0).length);
+
+	// Wire the conversation store on login (idempotent — the chat list may also
+	// start it) so the Chat-tab badge is populated and kept fresh everywhere.
+	// Only on a server-backed mode; standalone has no conversations to fetch.
+	$effect(() => {
+		if (!auth.isLoggedIn) return;
+		const mode = runtime.mode();
+		if (mode !== 'hosted' && mode !== 'self-hosted') return;
+		conversations.start();
+		void conversations.refreshSummaries();
 	});
 
 	// Tell the web layer how much the native bar occludes at the bottom (bar
@@ -407,6 +426,14 @@
 	$effect(() => {
 		if (nativeReady) void nativeNav?.select(navSelectedId);
 	});
+	// Mirror the unread-chat count onto the native bar's Chat tab (iOS renders a
+	// real badge; macOS ignores it). Tracks both the count and nativeReady, so it
+	// paints once the bar comes up and on every later change.
+	$effect(() => {
+		const n = chatUnread;
+		if (!nativeReady) return;
+		void nativeNav?.setBadge('chat', n ? (n > 99 ? '99+' : String(n)) : undefined);
+	});
 	// Re-tint / refresh the bar when the avatar OR the accent/theme changes.
 	// Tracks avatarData + the prefs that drive `--primary`; activeId is read
 	// untracked so this never fires per-route (which would reintroduce the
@@ -565,7 +592,17 @@
 				: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
 		)}
 	>
-		<Icon class="size-4" />
+		<span class="relative flex">
+			<Icon class="size-4" />
+			<!-- Unread-chat badge: rides the Chat tab's icon on every screen. -->
+			{#if t.id === 'chat' && chatUnread}
+				<span
+					class="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+				>
+					{chatUnread > 9 ? '9+' : chatUnread}
+				</span>
+			{/if}
+		</span>
 		<!-- Three tabs + avatar: only the active tab shows its label (and even
 		     that hides on very narrow phones); aria-label/title keep the name. -->
 		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
