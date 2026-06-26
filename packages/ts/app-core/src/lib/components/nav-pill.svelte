@@ -584,7 +584,17 @@
 				: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
 		)}
 	>
-		<Icon class="size-4" />
+		<span class="relative flex">
+			<Icon class="size-4" />
+			<!-- Unread-chat badge: rides the Chat tab's icon on every screen. -->
+			{#if t.id === 'chat' && chatUnread}
+				<span
+					class="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+				>
+					{chatUnread > 9 ? '9+' : chatUnread}
+				</span>
+			{/if}
+		</span>
 		<!-- Three tabs + avatar: only the active tab shows its label (and even
 		     that hides on very narrow phones); aria-label/title keep the name. -->
 		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
