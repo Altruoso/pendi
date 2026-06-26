@@ -1603,6 +1603,21 @@ export class PendiClient {
     return z.array(LibraryItem).parse(await this.json(`/library/items${q}`));
   }
 
+  /** Resolve one visible library item by id (the Showcase widget re-resolves its
+   *  stored item id to a fresh, cacheable url). Null if missing/not visible. */
+  async getLibraryItem(id: string): Promise<LibraryItem | null> {
+    const res = await this.request(`/library/items/${encodeURIComponent(id)}`, {
+      method: "GET",
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for get library item`,
+      );
+    }
+    return LibraryItem.parse(await res.json());
+  }
+
   /** The lightweight emoji+sticker catalog for a user (their own items + global).
    *  Defaults to the current user; pass a `userId` to resolve a message sender's
    *  emoji (so recipients render the sender's custom emoji, like syren). */

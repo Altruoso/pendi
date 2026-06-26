@@ -30,6 +30,7 @@
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
+	import WakeOverrideControl from '$lib/components/wake-override-control.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
@@ -48,6 +49,8 @@
 	import Pomodoro from '$lib/components/pomodoro.svelte';
 	import { WidgetBoard, dashboards } from '@pendi/widgets';
 	import type { WidgetContext, DashboardState } from '@pendi/widgets';
+	import { mediaLibrary } from '$lib/media-library.svelte.js';
+	import MediaWidgetPicker from '$lib/components/widgets/media-widget-picker.svelte';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
@@ -212,13 +215,28 @@
 					pomoOpen = true;
 				}
 			},
-			config: {}
+			// `config` is replaced per-placement by the board; this is just the
+			// shared default. `resolveMedia` lets the Showcase widget turn its
+			// stored item id into a cacheable url (the package can't reach `api`).
+			config: {},
+			resolveMedia: (id) => mediaLibrary.resolve(id)
 		})
 	);
 	// A widget's doorway maps to the page's morph for that surface.
 	function onOpenWidget(type: string) {
 		if (type === 'your-day') openDay();
 		else if (type === 'wellbeing') openDonut();
+	}
+
+	// The Showcase widget's configurator: the edit-mode gear (or an empty cell's
+	// CTA) opens the media picker for that placement; the pick is stored on the
+	// widget's per-placement config (durable + synced via the dashboards store).
+	let mediaPickerOpen = $state(false);
+	let mediaConfigUid = $state<string | null>(null);
+	function onConfigureWidget(uid: string, type: string) {
+		if (type !== 'media') return;
+		mediaConfigUid = uid;
+		mediaPickerOpen = true;
 	}
 
 	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar);
@@ -919,6 +937,14 @@
 						{/if}
 					</div>
 				</div>
+				<div class="mb-2 flex justify-end">
+					<WakeOverrideControl
+						date={dateStr}
+						wakeOverride={plan.wakeOverride}
+						standingWake={profile?.wake}
+						onChanged={() => refreshQuiet(false)}
+					/>
+				</div>
 				<div style="view-transition-name: day-canvas">
 					<DayTimeline
 						blocks={plan.blocks}
@@ -967,7 +993,13 @@
 						}}
 					/>
 				{/if}
-				<WidgetBoard ctx={widgetCtx} {onOpenWidget} />
+				<WidgetBoard ctx={widgetCtx} {onOpenWidget} onConfigure={onConfigureWidget} />
+				<MediaWidgetPicker
+					bind:open={mediaPickerOpen}
+					onpick={(item) => {
+						if (mediaConfigUid) dashboards.setConfig(mediaConfigUid, { libraryItemId: item.id });
+					}}
+				/>
 				<PursuitNudge />
 			{/if}
 			<EventDetails

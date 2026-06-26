@@ -190,6 +190,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		presignLibraryUpload: () => serverOnly('Emoji library'),
 		createLibraryItem: () => serverOnly('Emoji library'),
 		listLibraryItems: () => serverOnly('Emoji library'),
+		getLibraryItem: () => serverOnly('Emoji library'),
 		getEmojiCatalog: async () => [],
 		saveClipToLibrary: () => serverOnly('Emoji library'),
 		saveEmojiToLibrary: () => serverOnly('Emoji library'),

@@ -15,7 +15,8 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { Plus, Trash2, Info, Sparkles, Clock } from '@lucide/svelte';
+	import SectionHeader from '@pendi/ui/section-header';
+	import { Plus, Trash2, Info, Sparkles, Clock, type Icon as LucideIcon } from '@lucide/svelte';
 	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
@@ -30,15 +31,41 @@
 	// 'onboarding' = the narrative "what you do" act: capture only label, category
 	// and a coarse cadence (+ nature chips); the engine fills sensible defaults and
 	// the deep scheduling is deferred to the Goals tab ('manage', the full editor).
+	// Passing `title` makes the editor own its section header (the Life tab): the
+	// `+ Add` lives in that header and reveals the quick-add row. Without `title`
+	// (onboarding) it keeps its plain field label and the row stays open inline.
 	let {
 		form,
-		variant = 'manage'
-	}: { form: SuperForm<OnboardingProfile>; variant?: 'onboarding' | 'manage' } = $props();
+		variant = 'manage',
+		title,
+		subtitle,
+		icon
+	}: {
+		form: SuperForm<OnboardingProfile>;
+		variant?: 'onboarding' | 'manage';
+		title?: string;
+		subtitle?: string;
+		icon?: typeof LucideIcon;
+	} = $props();
 	const { form: formData } = form;
 	const deep = $derived(variant === 'manage');
 
 	let draft = $state('');
 	let draftCat = $state<GoalCategory>('exercise');
+
+	// The quick-add row is the section's one add affordance. When the editor owns
+	// its header (Life tab) the header's `+ Add` reveals it; onboarding keeps it
+	// open. An empty list always shows it, so the invitation is never hidden.
+	let adding = $state(false);
+	let inputEl = $state<HTMLInputElement | null>(null);
+	const showQuickAdd = $derived(title ? adding || $formData.goals.length === 0 : true);
+	function startAdd() {
+		tab.value = 'yours';
+		adding = true;
+	}
+	$effect(() => {
+		if (adding && inputEl) inputEl.focus();
+	});
 
 	function pushGoal(g: Goal) {
 		if ($formData.goals.some((x) => x.label.toLowerCase() === g.label.toLowerCase())) return;
@@ -79,7 +106,7 @@
 	const NATURE_CHIPS: { v: NatureTag; l: string; d: string }[] = [
 		{ v: 'personal', l: 'For me', d: 'your own time' },
 		{ v: 'social', l: 'With people', d: 'counts as social time' },
-		{ v: 'obligation', l: 'An obligation', d: 'owed — under your ceiling' },
+		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
 	function toggleNature(g: Goal, tag: NatureTag) {
@@ -123,7 +150,7 @@
 				return;
 			}
 			aiItems = res.goals;
-			if (!res.goals.length) toast.info('No new ideas right now — your goals look great.');
+			if (!res.goals.length) toast.info('No new ideas right now. Your goals look great.');
 		} catch {
 			toast.error("Couldn't fetch ideas just now.");
 		} finally {
@@ -189,21 +216,30 @@
 </script>
 
 <div class="space-y-4">
-	<div>
-		{#if deep}
-			<Label>What do you want in your days?</Label>
-		{/if}
-		<p class="text-sm text-muted-foreground">
+	{#if title}
+		<SectionHeader {icon} {title} {subtitle}>
+			{#snippet actions()}
+				<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={startAdd}>
+					<Plus class="size-4" /> Add
+				</Button>
+			{/snippet}
+		</SectionHeader>
+	{:else}
+		<div>
 			{#if deep}
-				Add as many as you like — there's no cap. Each goal's <strong>category</strong> sets a
-				research-backed best time of day (exercise leans morning, reading leans evening); set a
-				<strong>preferred window</strong> to override it.
-			{:else}
-				Just name them and say roughly how often — Pendi handles the when, and you can fine-tune the
-				timing later. There's no cap.
+				<Label>What do you want in your days?</Label>
 			{/if}
-		</p>
-	</div>
+			<p class="text-sm text-muted-foreground">
+				{#if deep}
+					Each one's <strong>category</strong> picks a research-backed time of day; set a
+					<strong>preferred window</strong> to override it.
+				{:else}
+					Just name them and say roughly how often. Pendi handles the when, and you can fine-tune
+					the timing later.
+				{/if}
+			</p>
+		</div>
+	{/if}
 
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
@@ -212,26 +248,29 @@
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
-			<!-- Add row -->
-			<div class="flex flex-wrap gap-2">
-				<Input
-					class="min-w-40 flex-1"
-					bind:value={draft}
-					placeholder="Add a practice — e.g. cardio, piano, read"
-					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
-				/>
-				<Select.Root type="single" bind:value={draftCat}>
-					<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
-					<Select.Content>
-						{#each GOAL_CATEGORIES as c (c.v)}
-							<Select.Item value={c.v} label={c.l} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-				<Button type="button" variant="outline" size="icon" aria-label="Add practice" onclick={add}>
-					<Plus class="size-4" />
-				</Button>
-			</div>
+			{#if showQuickAdd}
+				<!-- Add row -->
+				<div class="flex flex-wrap gap-2">
+					<Input
+						bind:ref={inputEl}
+						class="min-w-40 flex-1"
+						bind:value={draft}
+						placeholder="Add a practice: cardio, piano, read"
+						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+					/>
+					<Select.Root type="single" bind:value={draftCat}>
+						<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
+						<Select.Content>
+							{#each GOAL_CATEGORIES as c (c.v)}
+								<Select.Item value={c.v} label={c.l} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+					<Button type="button" variant="outline" aria-label="Add practice" onclick={add}>
+						<Plus class="size-4" /> Add
+					</Button>
+				</div>
+			{/if}
 
 			{#if $formData.goals.length}
 				<ul class="space-y-2">
@@ -247,7 +286,7 @@
 									type="button"
 									variant="ghost"
 									size="icon"
-									class="text-destructive"
+									class="text-muted-foreground hover:text-destructive"
 									aria-label="Remove {g.label}"
 									onclick={() => remove(g.label)}
 								>
@@ -336,7 +375,7 @@
 								<Label class="text-xs">
 									What kind of time
 									<span class="text-muted-foreground font-normal">
-										{g.natures?.length ? '· yours' : '· default — your call to change'}
+										{g.natures?.length ? '· yours' : '· default, your call to change'}
 									</span>
 								</Label>
 								<!-- Never auto-labelled: leetcode is work for most, leisure for
@@ -364,7 +403,7 @@
 									<Label class="text-xs">
 										Preferred days
 										<span class="text-muted-foreground font-normal">
-											{g.byDays?.length ? '· pinned' : '· auto — Pendi spreads them'}
+											{g.byDays?.length ? '· pinned' : '· auto, Pendi spreads them'}
 										</span>
 									</Label>
 									<div class="flex gap-1">
@@ -373,7 +412,7 @@
 											<button
 												type="button"
 												title={d.full}
-												aria-label="{d.full}{on ? ' — on' : ''}"
+												aria-label="{d.full}{on ? ', on' : ''}"
 												aria-pressed={on}
 												class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
 													? 'border-primary bg-primary/15 text-primary'
@@ -472,7 +511,7 @@
 			{#if !aiHidden}
 				<Button
 					type="button"
-					variant="outline"
+					variant="ghost"
 					size="sm"
 					class="gap-1.5"
 					disabled={aiLoading}

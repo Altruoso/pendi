@@ -132,9 +132,13 @@
 				class="pl-9"
 				bind:value={query}
 				oninput={onQuery}
-				placeholder="Search games (box art included)…"
+				placeholder="Search games you own…"
 			/>
 		</div>
+		<p class="text-xs text-muted-foreground">
+			Adds games to your amenities, so Pendi can plan play sessions around them. Following new
+			releases is your Library's job, over in the Life tab.
+		</p>
 		{#if searching}
 			<p class="text-xs text-muted-foreground">Searching…</p>
 		{:else if results.length}

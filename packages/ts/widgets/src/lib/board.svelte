@@ -28,15 +28,19 @@
 		LayoutGrid,
 		ChevronDown,
 		Trash2,
-		Maximize2
+		Maximize2,
+		Settings2
 	} from '@lucide/svelte';
 
 	let {
 		ctx,
-		onOpenWidget
+		onOpenWidget,
+		onConfigure
 	}: {
 		ctx: WidgetContext;
 		onOpenWidget: (type: string) => void;
+		/** Open a placement's app-owned configurator (e.g. the media picker). */
+		onConfigure?: (uid: string, type: string) => void;
 	} = $props();
 
 	let editing = $state(false);
@@ -297,6 +301,16 @@
 											<span class="truncate">{T.title}</span>
 										</span>
 										<span class="flex shrink-0 items-center gap-0.5">
+											{#if T.configurable && onConfigure}
+												<button
+													type="button"
+													class="rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+													aria-label="Configure widget"
+													onclick={() => onConfigure?.(w.uid, w.type)}
+												>
+													<Settings2 class="size-3" />
+												</button>
+											{/if}
 											{#if T.allowedSizes.length > 1}
 												<button
 													type="button"
@@ -319,7 +333,13 @@
 									</div>
 								{/if}
 								<div class="min-h-0 flex-1">
-									<C size={w.size} {ctx} {editing} onOpen={() => onOpenWidget(w.type)} />
+									<C
+										size={w.size}
+										ctx={{ ...ctx, config: w.config ?? {} }}
+										{editing}
+										onOpen={() => onOpenWidget(w.type)}
+										onConfigure={onConfigure ? () => onConfigure(w.uid, w.type) : undefined}
+									/>
 								</div>
 							</div>
 						{/if}

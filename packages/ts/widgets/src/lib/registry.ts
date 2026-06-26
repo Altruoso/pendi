@@ -1,8 +1,9 @@
-import { CalendarClock, HeartPulse, ListTodo } from '@lucide/svelte';
+import { CalendarClock, HeartPulse, ListTodo, ImageIcon } from '@lucide/svelte';
 import type { WidgetType } from './types.js';
 import YourDayWidget from './impl/your-day.widget.svelte';
 import WellbeingWidget from './impl/wellbeing.widget.svelte';
 import TodosWidget from './impl/todos.widget.svelte';
+import MediaWidget from './impl/media.widget.svelte';
 
 /**
  * The widget catalog. Adding a new widget type = one entry here + a component;
@@ -36,6 +37,16 @@ export const WIDGETS: Record<string, WidgetType> = {
 		allowedSizes: ['tall', 'block', 'panel', 'wide', 'tower'],
 		defaultSize: 'tall',
 		component: TodosWidget
+	},
+	media: {
+		id: 'media',
+		title: 'Showcase',
+		description: 'A photo or video of your choosing — your own little frame.',
+		icon: ImageIcon,
+		allowedSizes: ['tile', 'wide', 'tall', 'block', 'banner', 'column', 'panel', 'tower', 'canvas'],
+		defaultSize: 'block',
+		component: MediaWidget,
+		configurable: true
 	}
 };
 

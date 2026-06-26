@@ -4,6 +4,7 @@ import type {
   Pursuit,
   PursuitLogEntry,
   Commitment,
+  DayBalance,
 } from "@pendi/types";
 import { Pursuit as PursuitSchema } from "@pendi/types";
 import {
@@ -24,6 +25,7 @@ import {
   isComfortGame,
   recentPaceMinPerWeek,
   sortPursuits,
+  quotaReportFor,
   PURSUIT_TUNING,
   QUOTA_TUNING,
 } from "./index.js";
@@ -561,6 +563,38 @@ describe("pursuit nature — quota-matched placement", () => {
     expect(block!.activityType).toBe("focus");
   });
 
+  it("a you-time-starved day hands the slot to a near-finish leisure pursuit over a deadline", () => {
+    const cat = rdr2({
+      id: "cat",
+      title: "CAT",
+      kind: "milestone",
+      nature: ["obligation"],
+      progress: { unit: "sessions", current: 4 },
+      targetDate: "2026-07-15",
+    });
+    const nearDone = rdr2({ id: "solo" }); // 40/50 h → d = 0.2, personal+leisure
+    const both = [cat, nearDone];
+
+    // Logged you-time of 0 → you-time reads `under` (reality over allotment), so
+    // the near-finish leisure pursuit takes the single slot from the deadline.
+    const starved = expandSchedule(base(), profile, DATE, undefined, [], {
+      pursuits: both,
+      actuals: { date: DATE, youTimeMin: 0 },
+    });
+    expect(starved.blocks.find((b) => b.uid?.startsWith("pursuit-"))?.uid).toBe(
+      "pursuit-solo",
+    );
+
+    // Logged plenty of you-time → not starved, the deadline keeps the slot.
+    const fine = expandSchedule(base(), profile, DATE, undefined, [], {
+      pursuits: both,
+      actuals: { date: DATE, youTimeMin: 400 },
+    });
+    expect(fine.blocks.find((b) => b.uid?.startsWith("pursuit-"))?.uid).toBe(
+      "pursuit-cat",
+    );
+  });
+
   it("a social pursuit lands as connection time and outranks a personal one when social runs under", () => {
     const social = rdr2({
       id: "campaign",
@@ -819,5 +853,45 @@ describe("quota tuning sanity", () => {
     expect(QUOTA_TUNING.youTimeFloorMin).toBe(120);
     expect(QUOTA_TUNING.youTimeCeilMin).toBe(300);
     expect(QUOTA_TUNING.youTimeDefaultMin).toBe(210);
+  });
+});
+
+describe("quotaReportFor — logged actuals (reality over allotment)", () => {
+  // A loaded day with no connection block: plan-only, you-time is thin and
+  // social is absent, so both read as `under`.
+  const loadedBalance: DayBalance = {
+    sleepMin: 480,
+    obligatedMin: 600,
+    personalMin: 30,
+    freeMin: 0,
+    connectionMin: 0,
+  };
+
+  it("plan-only: thin you-time and no connection read as under", () => {
+    const q = quotaReportFor(profile, loadedBalance, []);
+    expect(q.youTime.state).toBe("under");
+    expect(q.social.state).toBe("under");
+  });
+
+  it("a logged cycle overrides the plan for unmet-need detection", () => {
+    const q = quotaReportFor(profile, loadedBalance, [], {
+      date: DATE,
+      youTimeMin: 250,
+      socialMin: 120,
+    });
+    expect(q.youTime.plannedMin).toBe(250);
+    expect(q.youTime.state).toBe("ok");
+    expect(q.social.plannedMin).toBe(120);
+    expect(q.social.state).toBe("ok");
+  });
+
+  it("each actual is independent — logging social alone leaves you-time on the plan", () => {
+    const q = quotaReportFor(profile, loadedBalance, [], {
+      date: DATE,
+      socialMin: 120,
+    });
+    expect(q.social.plannedMin).toBe(120);
+    expect(q.social.state).toBe("ok");
+    expect(q.youTime.state).toBe("under"); // still plan-derived
   });
 });

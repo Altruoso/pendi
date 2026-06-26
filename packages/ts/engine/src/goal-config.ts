@@ -19,8 +19,16 @@ export interface GoalConfig {
   energyReq: number;
   /** Default time-of-day when the user hasn't chosen one. */
   defaultWindow: TimeWindow;
-  /** Wants a high-energy slot, a low-energy one, or doesn't mind. */
-  energyBias: "high" | "low" | "flex";
+  /**
+   * Demand-matching bias for the slot's predicted energy:
+   *  - `high`     — wants the person's peak (analytic/executive work, strength);
+   *  - `low`      — wants the valleys (rest, pre-sleep reading);
+   *  - `flex`     — doesn't mind, sits near the middle;
+   *  - `creative` — wants the OFF-peak (insight/divergent work is better when
+   *                 inhibitory control is lower — the synchrony effect,
+   *                 Wieth & Zacks 2011), but still awake, not the deep valley.
+   */
+  energyBias: "high" | "low" | "flex" | "creative";
   /** Don't schedule within this many minutes before sleep (e.g. exercise → 90). */
   avoidBeforeSleepMin: number;
   /** Block colour kind (icon is category-driven in the UI). */
@@ -60,7 +68,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     activityType: "leisure",
     energyReq: 0.45,
     defaultWindow: "evening",
-    energyBias: "flex",
+    energyBias: "creative",
     avoidBeforeSleepMin: 0,
     kind: "personal",
     copy: (l) =>

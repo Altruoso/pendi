@@ -202,11 +202,17 @@ export class PlansService {
     // Active pursuits: a near-finish one may earn a suggested evening session;
     // the quota report reads the profile's quotas (docs/GOALS.md).
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
+    // User-logged actuals for this cycle: reality over allotment for unmet-need
+    // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
+    const actuals = (
+      await this.cycleLogs.byRange(userId, date, date).catch(() => [])
+    ).find((a) => a.date === date);
     const plan = expandSchedule(blocks, profile, date, weather, overrides, {
       releases,
       health,
       nextWakeOverride,
       pursuits,
+      actuals,
     });
 
     // The durable per-(user, date) copy — written when Claude refines a day,
@@ -314,6 +320,7 @@ export class PlansService {
         date,
         undefined,
         byDate.get(date) ?? [],
+        { actuals: actualsByDate.get(date) },
       );
       if (plan.balance) {
         const logged = actualsByDate.get(date);

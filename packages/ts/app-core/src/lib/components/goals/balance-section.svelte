@@ -7,7 +7,8 @@
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
 	import * as Tabs from '@pendi/ui/tabs';
-	import { SlidersHorizontal } from '@lucide/svelte';
+	import SectionHeader from '@pendi/ui/section-header';
+	import { Scale, SlidersHorizontal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
@@ -30,6 +31,8 @@
 
 	let history = $state<BalanceDay[] | null>(null);
 	let quotasOpen = $state(false);
+	// Bumped after the user logs a cycle actual, to refetch the history.
+	let reloadTick = $state(0);
 
 	const today = new Date().toISOString().slice(0, 10);
 	const addDays = (iso: string, n: number): string =>
@@ -48,7 +51,9 @@
 
 	$effect(() => {
 		// Past cycles carry overrides (what actually happened). Refetch whenever
-		// the chosen range changes (Year pulls ~a year, bucketed into months below).
+		// the chosen range changes (Year pulls ~a year, bucketed into months below)
+		// or a new actual is logged (reloadTick).
+		void reloadTick;
 		const from = rangeStart(range);
 		let cancelled = false;
 		void api
@@ -70,9 +75,6 @@
 	// The user's ceiling when set; otherwise the suggested one the engine
 	// derives from the day's own arithmetic (waking − you-time − upkeep).
 	const obligatedCeiling = $derived(obligatedCeilingFor(profile));
-
-	/** "yours" = the user set it (canonical); "suggested" = research default. */
-	const source = (set: boolean): string => (set ? 'yours' : 'suggested');
 
 	/** Device-measured sleep for a date, when the phone has synced it. */
 	const sleptFor = (date: string): number | null =>
@@ -134,7 +136,7 @@
 			case 'mind':
 				return {
 					value: bal?.focusMin ?? 0,
-					bandText: 'descriptive — no band, by design',
+					bandText: 'descriptive, no band by design',
 					stateNote: null
 				};
 			case 'movement':
@@ -246,29 +248,29 @@
 </script>
 
 <div class="space-y-5">
-	<div class="flex items-start justify-between gap-3">
-		<div class="space-y-0.5">
-			<p class="text-sm">
-				Sleep <span class="font-medium">{hoursish(sleepTarget)}</span>
-				· you-time <span class="font-medium">{hoursish(youTimeTarget)}</span>
-				· social <span class="font-medium">{hoursish(socialTarget)}</span>
-				· obligations ≤ <span class="font-medium">{hoursish(obligatedCeiling)}</span>
-				<span class="text-muted-foreground"> per cycle</span>
-			</p>
-			<p class="text-xs text-muted-foreground">
-				{profile.quotas
-					? 'Your targets are canon — the suggested ones fill any you leave blank.'
-					: 'Suggestions from the research — set your own and they become canon.'}
-			</p>
-		</div>
-		<Button variant="outline" size="sm" onclick={() => (quotasOpen = true)}>
-			<SlidersHorizontal class="size-3.5" /> Adjust
-		</Button>
-	</div>
+	<SectionHeader
+		icon={Scale}
+		title="Balance"
+		subtitle="How your cycles actually landed: context, never a verdict."
+	>
+		{#snippet actions()}
+			<Button variant="outline" size="sm" onclick={() => (quotasOpen = true)}>
+				<SlidersHorizontal class="size-4" /> Adjust
+			</Button>
+		{/snippet}
+	</SectionHeader>
+
+	<p class="text-sm">
+		Sleep <span class="font-medium">{hoursish(sleepTarget)}</span>
+		· you-time <span class="font-medium">{hoursish(youTimeTarget)}</span>
+		· social <span class="font-medium">{hoursish(socialTarget)}</span>
+		· obligations ≤ <span class="font-medium">{hoursish(obligatedCeiling)}</span>
+		<span class="text-muted-foreground"> per cycle ({profile.quotas ? 'yours' : 'suggested'})</span>
+	</p>
 
 	<!-- ── How far back the charts reach ───────────────────────────────────── -->
 	<div class="flex items-center justify-between gap-3">
-		<p class="text-xs text-muted-foreground">Looking back over the last…</p>
+		<p class="text-xs text-muted-foreground">Last</p>
 		<Tabs.Root bind:value={range} class="w-auto">
 			<Tabs.List>
 				<Tabs.Trigger value="week" class="px-3">Week</Tabs.Trigger>
@@ -281,10 +283,7 @@
 	<!-- ── The cycles over the chosen range ────────────────────────────────── -->
 	{#if history?.length || sleepNights.length}
 		<p class="text-xs text-muted-foreground">
-			Below: the cycles over the last {range}{range === 'year' ? ', by month' : ''}. Solid bars sit
-			inside a comfort band, hollow ones drifted out — context, not judgment. Dotted lines are
-			targets, the dot follows today, and a thin dash at the floor is a free day by your own
-			schedule.
+			Solid bars sit inside a comfort band; hollow ones drifted out. Dotted lines are targets.
 		</p>
 	{/if}
 
@@ -301,10 +300,7 @@
 				ariaLabel="Sleep per night against your target band, stage-detailed where the device recorded stages"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Nights measured by your device against the {hoursish(sleepTarget)} target ({source(
-					profile.quotas?.sleepMin != null
-				)}) ± an hour of grace — deep grounds the bar, core carries it, REM crowns it, and the
-				hollow cap is the night's awake time. Phone-only nights know the total, not the shape.
+				Measured by your device against your {hoursish(sleepTarget)} target, with an hour of grace.
 			</p>
 		{:else}
 			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
@@ -330,9 +326,7 @@
 				ariaLabel="Solo you-time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Time that's yours alone — social lives on its own chart below. Your target is
-				{hoursish(youTimeTarget)} ({source(profile.quotas?.youTimeMin != null)}); above the band is
-				never a problem, so tall days stay solid.
+				Time that's yours alone. Target {hoursish(youTimeTarget)}; above the band is always fine.
 			</p>
 		</div>
 		<div class="space-y-1.5">
@@ -347,9 +341,7 @@
 				ariaLabel="Social time per cycle against the comfort band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Connection each cycle — its own thing, not a slice of you-time. Target
-				{hoursish(socialTarget)} ({source(profile.quotas?.socialMin != null)}): too little isolates,
-				too much crowds out the quiet — both just context.
+				Connection each cycle, its own thing. Target {hoursish(socialTarget)}.
 			</p>
 		</div>
 		<div class="space-y-1.5">
@@ -365,9 +357,8 @@
 				ariaLabel="Obligated time per cycle against the ceiling"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Work, classes and fixed commitments — loaded days measure against the
-				{hoursish(obligatedCeiling)} ceiling ({source(profile.quotas?.obligatedMaxMin != null)});
-				free days rest as a dash. Your schedule decides which is which — not the calendar.
+				Work and fixed commitments, against your {hoursish(obligatedCeiling)} ceiling. Free days rest
+				as a dash.
 			</p>
 		</div>
 		<div class="space-y-1.5">
@@ -382,9 +373,7 @@
 				ariaLabel="Leisure-character minutes per cycle against the soft band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Restorative play wherever it lives — a leisure work dinner counts. Thin on loaded days is
-				circumstance, never a failing; far past the band, day after day, quietly crowds out the rest
-				— both just context.
+				Restorative play, wherever it lives. Even a relaxed work dinner counts.
 			</p>
 		</div>
 		<div class="space-y-1.5">
@@ -397,18 +386,14 @@
 				marked={todayMarked}
 				aboveOk
 				onSelect={openQuota('mind')}
-				ariaLabel="Mental-engagement minutes per cycle — descriptive, no band"
+				ariaLabel="Mental-engagement minutes per cycle (descriptive, no band)"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Every focus-character minute, the workday included — purely descriptive, no band by design:
-				how much is right depends on the day you're living. Practice envelopes (per skill) live up
-				in the day view.
+				Every focus minute, the workday included. Descriptive, no band by design.
 			</p>
 		</div>
 		<div class="space-y-1.5">
-			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				Movement — body
-			</p>
+			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Body movement</p>
 			<CycleBandChart
 				data={byRange(movementRecorded)}
 				dots={byRange(movementCommitted)}
@@ -422,9 +407,7 @@
 				ariaLabel="Body movement per cycle: recorded activity as bars, the plan's committed minutes as dots, against the WHO-derived band"
 			/>
 			<p class="text-xs text-muted-foreground">
-				Two sources, no verdict: bars are what your device recorded; each hollow dot is what the
-				plan committed that day — above, under, or inside the WHO zone. How they meet is yours to
-				read.
+				Bars are what your device recorded; dots are what the plan committed.
 			</p>
 		</div>
 	{/if}
@@ -433,7 +416,7 @@
 	{#if exerciseGoal && workoutWeeks.length}
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				{exerciseGoal.label} — {exerciseGoal.cadencePerWeek}×/week
+				{exerciseGoal.label} · {exerciseGoal.cadencePerWeek}×/week
 			</p>
 			<CadenceDots weeks={workoutWeeks} target={exerciseGoal.cadencePerWeek} />
 		</div>
@@ -452,5 +435,6 @@
 		value={quotaSummary.value}
 		bandText={quotaSummary.bandText}
 		stateNote={quotaSummary.stateNote}
+		onLogged={() => reloadTick++}
 	/>
 {/if}

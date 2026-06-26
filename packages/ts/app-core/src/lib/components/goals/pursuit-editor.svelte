@@ -42,7 +42,7 @@
 	const NATURES: { v: NatureTag; l: string; d: string }[] = [
 		{ v: 'personal', l: 'For me', d: 'your own time' },
 		{ v: 'social', l: 'With people', d: 'counts as social time' },
-		{ v: 'obligation', l: 'An obligation', d: 'owed — under your ceiling' },
+		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
 	function toggleNature(tag: NatureTag) {
@@ -56,7 +56,7 @@
 		{ v: 'finish-book', l: 'Finish a book' },
 		{ v: 'milestone', l: 'Reach a milestone' },
 		{ v: 'one-off', l: 'One-off' },
-		{ v: 'eternal', l: 'Eternal — no finish line' }
+		{ v: 'eternal', l: 'Eternal, no finish line' }
 	];
 	const UNITS: { v: PursuitUnit; l: string }[] = [
 		{ v: 'hours', l: 'Hours' },
@@ -129,9 +129,9 @@
 			<Dialog.Title>{pursuit ? 'Edit pursuit' : 'New pursuit'}</Dialog.Title>
 			<Dialog.Description>
 				{#if $formData.kind === 'eternal'}
-					A practice you'll never be done with — Pendi keeps the lifetime ledger, no finish line.
+					A practice you'll never be done with. Pendi keeps the lifetime ledger, no finish line.
 				{:else}
-					Something finite you want to finish — Pendi paces it with you, never at you.
+					Something finite you want to finish. Pendi paces it with you, never at you.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -217,11 +217,11 @@
 				</Form.Control>
 				<Form.Description>
 					{#if ($formData.nature ?? []).includes('obligation')}
-						Owed — to yourself, your career, your people. Sessions count under your obligations
+						Owed: to yourself, your career, your people. Sessions count under your obligations
 						ceiling{($formData.nature ?? []).includes('social') ? ', and as connection too' : ''},
 						never out of your own time.
 					{:else}
-						Tags combine — a watch party is "for me + with people + leisure". Your call entirely:
+						Tags combine: a watch party is "for me + with people + leisure". Your call entirely:
 						leetcode is work for most and leisure for some.
 					{/if}
 				</Form.Description>
@@ -245,7 +245,7 @@
 							{/snippet}
 						</Form.Control>
 						{#if prefill?.progress?.total && $formData.progress.total === prefill.progress.total && $formData.kind === 'finish-game'}
-							<Form.Description>HowLongToBeat estimate — adjust to taste.</Form.Description>
+							<Form.Description>HowLongToBeat estimate; adjust to taste.</Form.Description>
 						{/if}
 						<Form.FieldErrors />
 					</Form.Field>
@@ -287,8 +287,8 @@
 
 			{#if $formData.kind === 'eternal'}
 				<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-					A lifelong practice — log time, watch it grow. No finish line, no target date, ever.
-					That's the point.
+					A lifelong practice: log time, watch it grow. No finish line, no target date, ever. That's
+					the point.
 				</p>
 			{:else}
 				<Form.Field {form} name="targetDate">

@@ -181,7 +181,7 @@
 			const s = await api.suggestExam(label.trim());
 			if (!s.aiAvailable) {
 				aiHidden = true;
-				toast.info('Connect an AI key to autofill — or just fill it in below.');
+				toast.info('Connect an AI key to autofill, or just fill it in below.');
 				return;
 			}
 			let filled = false;
@@ -221,13 +221,13 @@
 			}
 			if (filled) {
 				const base =
-					s.note?.trim() || 'Filled in some starting points — tweak anything before you save.';
+					s.note?.trim() || 'Filled in some starting points. Tweak anything before you save.';
 				toast.success(foundWindows > 1 ? `Found ${foundWindows} sitting windows. ${base}` : base);
 			} else {
-				toast.info("Couldn't find details for that one — fill it in below.");
+				toast.info("Couldn't find details for that one. Fill it in below.");
 			}
 		} catch {
-			toast.error("Couldn't reach the AI just now — the form still works.");
+			toast.error("Couldn't reach the AI just now. The form still works.");
 		} finally {
 			aiBusy = false;
 		}
@@ -250,7 +250,7 @@
 					// null explicitly drops coaching when the toggle is off.
 					coaching: coachingPayload() ?? null
 				});
-				toast.success('Updated — practice re-tuned to match.');
+				toast.success('Updated. Practice re-tuned to match.');
 			} else {
 				await api.createExamPlan({
 					// The preset id rides along for provenance; every field below
@@ -266,15 +266,15 @@
 				});
 				toast.success(
 					wins.length > 1
-						? `${label.trim()} is a pursuit now — practice rotates across your ${wins.length} windows until you confirm a slot.`
-						: `${label.trim()} is a pursuit now — an obligation, with practice pinned to the sitting time.`
+						? `${label.trim()} is a pursuit now. Practice rotates across your ${wins.length} windows until you confirm a slot.`
+						: `${label.trim()} is a pursuit now, an obligation, with practice pinned to the sitting time.`
 				);
 			}
 			// Heads-up if a fixed commitment sits in one of the windows.
 			const clash = commitmentClash();
 			if (clash) {
 				toast.info(
-					`Heads up — "${clash}" overlaps one of your sitting windows. On those days you'll see both on your plan and choose which to do — Pendi won't quietly pick for you.`,
+					`Heads up: "${clash}" overlaps one of your sitting windows. On those days you'll see both on your plan and choose which to do. Pendi won't quietly pick for you.`,
 					{ duration: 8000 }
 				);
 			}
@@ -298,7 +298,7 @@
 			>
 			<Dialog.Description>
 				Becomes an obligation pursuit. Practice rotates across your candidate sitting windows until
-				you confirm a slot — then it locks to that hour. Counted under your ceiling, never out of
+				you confirm a slot, then it locks to that hour. Counted under your ceiling, never out of
 				your own time, and every field stays editable later.
 			</Dialog.Description>
 		</Dialog.Header>
@@ -341,7 +341,7 @@
 				<Label class="text-xs">Sitting windows</Label>
 				<p class="text-[11px] leading-relaxed text-muted-foreground">
 					Many exams offer more than one shift, fixed only close to the date. List every window it
-					could sit in — practice rotates across them so you're trained for whichever lands.
+					could sit in. Practice rotates across them so you're trained for whichever lands.
 				</p>
 				<div class="space-y-1.5">
 					{#each windows as w, i (i)}
@@ -421,7 +421,7 @@
 							>{trainingDays.length} {trainingDays.length === 1 ? 'day' : 'days'}</span
 						> you picked. Change the count above to let Pendi spread it instead.
 					{:else}
-						Leave blank and Pendi spreads {cadencePerWeek}×/week — or pick the exact days you'll
+						Leave blank and Pendi spreads {cadencePerWeek}×/week, or pick the exact days you'll
 						study.
 					{/if}
 				</p>
@@ -474,14 +474,14 @@
 					{:else}
 						Self-study only: <span class="font-medium text-foreground"
 							>{hoursish(selfStudyWeekMin)}/week</span
-						>. Turn this on if you also attend coaching or tuition — those become fixed blocks on
+						>. Turn this on if you also attend coaching or tuition; those become fixed blocks on
 						your days.
 					{/if}
 				</p>
 			</div>
 
 			<p class="text-xs text-muted-foreground">
-				Rotating practice across the candidate windows trains your mind to be sharp at each — so
+				Rotating practice across the candidate windows trains your mind to be sharp at each, so
 				whichever time the exam lands on, you're ready. {plan
 					? ''
 					: 'Pendi reminds you to confirm the real slot when admit cards land.'}

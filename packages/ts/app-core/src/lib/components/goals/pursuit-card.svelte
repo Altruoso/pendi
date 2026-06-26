@@ -36,18 +36,25 @@
 	let {
 		pursuit,
 		linkedMedia = null,
+		pushActive = false,
 		onChanged,
 		onEdit,
 		onFinishPush,
+		onCancelPush,
 		onGrip,
 		onNudge
 	}: {
 		pursuit: Pursuit;
 		/** The tracked media row this pursuit was promoted from, if any. */
 		linkedMedia?: TrackedMedia | null;
+		/** True when a finish-push schedule layer is currently live for this pursuit. */
+		pushActive?: boolean;
 		onChanged: (p: Pursuit) => void;
 		onEdit: (p: Pursuit) => void;
 		onFinishPush: (p: Pursuit) => void;
+		/** Tear down the live finish push (paused blocks return immediately). The
+		 *  manual counterpart to the chat tool — never AI-gated. */
+		onCancelPush?: (p: Pursuit) => void;
 		/** Reorder grip: pointerdown starts the list drag (section owns it).
 		 *  Absent → no grip renders (shelved/done cards, single-card shelves). */
 		onGrip?: (e: PointerEvent) => void;
@@ -167,9 +174,7 @@
 				}
 			}
 			onChanged(await api.updatePursuit(pursuit.id, { status: 'shelved' }));
-			toast.success(
-				`${pursuit.title} lives with your amenities now — sessions, not a finish line.`
-			);
+			toast.success(`${pursuit.title} lives with your amenities now. Sessions, not a finish line.`);
 		} catch {
 			toast.error("Couldn't reframe that just now.");
 		} finally {
@@ -216,7 +221,7 @@
 			const updated = await api.logPursuitProgress(pursuit.id, { delta, note });
 			onChanged(updated);
 			if (updated.status === 'done') {
-				toast.success(`"${updated.title}" — finished. Savor it.`);
+				toast.success(`"${updated.title}". Finished. Savor it.`);
 			}
 			logOpen = false;
 			customAmount = '';
@@ -297,7 +302,7 @@
 			<button
 				type="button"
 				class="shrink-0 cursor-grab touch-none rounded-md p-1.5 text-muted-foreground/60 transition-colors select-none [-webkit-touch-callout:none] hover:bg-muted hover:text-muted-foreground active:cursor-grabbing"
-				aria-label="Reorder — drag, or move with the arrow keys"
+				aria-label="Reorder: drag, or move with the arrow keys"
 				onpointerdown={onGrip}
 				onkeydown={(e) => {
 					if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -375,8 +380,8 @@
 					<Armchair class="mt-0.5 size-3.5 shrink-0" />
 					<span>
 						{pursuit.progress.current}h in, against an estimated ~{pursuit.progress.total}h to the
-						credits. If {pursuit.title} has become a place you return to rather than a road to an ending
-						— that's a comfort game, and that's lovely.
+						credits. If {pursuit.title} has become a place you return to rather than a road to an ending,
+						that's a comfort game, and that's lovely.
 					</span>
 				</p>
 				<div class="flex gap-1.5">
@@ -466,7 +471,16 @@
 				</button>
 			{/if}
 
-			{#if pushReady}
+			{#if pushActive}
+				<Button
+					variant="ghost"
+					size="sm"
+					class="ml-auto gap-1.5 text-muted-foreground"
+					onclick={() => onCancelPush?.(pursuit)}
+				>
+					<Zap class="size-3.5" /> Cancel finish push
+				</Button>
+			{:else if pushReady}
 				<Button
 					variant="ghost"
 					size="sm"

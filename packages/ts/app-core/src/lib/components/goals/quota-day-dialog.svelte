@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { BalanceDay, OnboardingProfile, PlanBlock } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import { Input } from '@pendi/ui/input';
+	import { Button } from '@pendi/ui/button';
+	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import { formatClock } from '$lib/time-format.js';
@@ -25,7 +28,8 @@
 		profile,
 		value,
 		bandText,
-		stateNote
+		stateNote,
+		onLogged
 	}: {
 		open?: boolean;
 		metric: QuotaMetric;
@@ -39,6 +43,9 @@
 		bandText: string;
 		/** The tense-correct state line the page already speaks. */
 		stateNote: string | null;
+		/** Called after the user logs a social/you-time actual, so the parent
+		 *  can refetch the history (the manual counterpart to the chat tool). */
+		onLogged?: () => void;
 	} = $props();
 
 	const METRIC_LABEL: Record<QuotaMetric, string> = {
@@ -133,6 +140,43 @@
 				? (day?.actuals?.youTimeMin ?? null)
 				: null
 	);
+
+	// ── Log what actually happened (you-time / social) ──────────────────────
+	// The plan can't see solo or social hours; the user tells Pendi, and that
+	// reality overrides the plan for both the donut and unmet-need detection
+	// (docs/GOALS.md). The manual door for the chat tool — never AI-gated.
+	const loggable = $derived((metric === 'social' || metric === 'youTime') && date <= today());
+	let logHours = $state('');
+	let logging = $state(false);
+	$effect(() => {
+		// Prefill from any existing log each time the dialog opens on a loggable metric.
+		if (open && loggable) logHours = logged != null ? String(Math.round(logged / 30) / 2) : '';
+	});
+	async function logActual() {
+		const h = Number(logHours);
+		if (!Number.isFinite(h) || h < 0 || h > 24) return;
+		logging = true;
+		const min = Math.round(h * 60);
+		// Send the OTHER logged value too, so logging one never wipes the other.
+		const payload: { date: string; socialMin?: number; youTimeMin?: number } = { date };
+		if (metric === 'social') {
+			payload.socialMin = min;
+			if (day?.actuals?.youTimeMin != null) payload.youTimeMin = day.actuals.youTimeMin;
+		} else {
+			payload.youTimeMin = min;
+			if (day?.actuals?.socialMin != null) payload.socialMin = day.actuals.socialMin;
+		}
+		try {
+			await api.logCycleActuals(payload);
+			onLogged?.();
+			open = false;
+			toast.success('Logged. Reality over the plan.');
+		} catch {
+			toast.error("Couldn't log that just now.");
+		} finally {
+			logging = false;
+		}
+	}
 </script>
 
 <Dialog.Root bind:open>
@@ -141,14 +185,14 @@
 			<Dialog.Title>{title}</Dialog.Title>
 			<Dialog.Description>
 				<span class="font-medium text-foreground tabular-nums">{hoursish(value)}</span>
-				· {bandText}{stateNote ? ` — ${stateNote}` : ''}
+				· {bandText}{stateNote ? `, ${stateNote}` : ''}
 			</Dialog.Description>
 		</Dialog.Header>
 
 		{#if metric === 'sleep'}
 			<div class="space-y-1.5 text-sm">
 				<p class="text-muted-foreground">
-					Sleep is the space between days — planned
+					Sleep is the space between days. Planned
 					<span class="tabular-nums">{hoursish(day?.balance.sleepMin ?? 0)}</span
 					>{#if measuredSleep != null}, measured <span class="tabular-nums"
 							>{hoursish(measuredSleep)}</span
@@ -156,7 +200,7 @@
 				</p>
 				{#if tense === 'future'}
 					<p class="text-xs text-muted-foreground">
-						A plan, not a fact — tonight decides, and the wind-down block is there to help.
+						A plan, not a fact: tonight decides, and the wind-down block is there to help.
 					</p>
 				{/if}
 			</div>
@@ -187,29 +231,67 @@
 				</ul>
 				{#if metric === 'youTime'}
 					<p class="text-xs text-muted-foreground">
-						Plus whatever the day leaves unplanned — free time is yours by default.
+						Plus whatever the day leaves unplanned. Free time is yours by default.
 					</p>
 				{/if}
 			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">
 				{tense === 'future'
-					? 'Nothing on the plan feeds this yet — there is still time to give it a block.'
+					? 'Nothing on the plan feeds this yet; there is still time to give it a block.'
 					: tense === 'today'
-						? 'Nothing on the plan feeds this today — it can still happen off-plan; log it if it does.'
+						? 'Nothing on the plan feeds this today; it can still happen off-plan, log it if it does.'
 						: 'Nothing on the plan fed this that day.'}
 			</p>
 		{/if}
 
+		{#if loggable}
+			<div class="space-y-1.5 border-t pt-3">
+				<label
+					for="log-actual"
+					class="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+				>
+					{tense === 'past' ? 'Log what happened' : 'Log what happens'}
+				</label>
+				<div class="flex items-center gap-2">
+					<Input
+						id="log-actual"
+						type="number"
+						min="0"
+						max="24"
+						step="0.5"
+						inputmode="decimal"
+						class="h-9 w-24"
+						placeholder="hours"
+						bind:value={logHours}
+						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), logActual())}
+					/>
+					<span class="text-sm text-muted-foreground">hours</span>
+					<Button
+						size="sm"
+						class="ml-auto"
+						disabled={logging || logHours === ''}
+						onclick={logActual}
+					>
+						{logging ? 'Saving…' : 'Log'}
+					</Button>
+				</div>
+				<p class="text-xs text-muted-foreground">
+					{metric === 'social' ? 'Real time with people.' : 'Real time that was yours alone.'} This overrides
+					the plan here.
+				</p>
+			</div>
+		{/if}
+
 		{#if measuredMove != null}
 			<p class="text-xs text-muted-foreground">
-				Your device measured <span class="tabular-nums">{hoursish(measuredMove)}</span> of workouts —
-				the measured number is the one shown.
+				Your device measured <span class="tabular-nums">{hoursish(measuredMove)}</span> of workouts. The
+				measured number is the one shown.
 			</p>
 		{/if}
 		{#if logged != null}
 			<p class="text-xs text-muted-foreground">
-				You logged <span class="tabular-nums">{hoursish(logged)}</span> for this — reality over allotment;
+				You logged <span class="tabular-nums">{hoursish(logged)}</span> for this. Reality over allotment;
 				the logged number wins.
 			</p>
 		{/if}

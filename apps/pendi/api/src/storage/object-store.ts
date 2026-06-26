@@ -107,10 +107,23 @@ export abstract class ObjectStore {
     return { url, requiredHeaders, expiresAt: isoIn(expiresIn) };
   }
 
-  async presignGet(key: string, expiresIn: number): Promise<PresignedGet> {
+  async presignGet(
+    key: string,
+    expiresIn: number,
+    opts?: { cacheControl?: string },
+  ): Promise<PresignedGet> {
+    // `response-cache-control` is a signed query param S3 echoes back as the
+    // response's Cache-Control header — lets a heavy, immutable object (e.g. a
+    // Showcase-widget video) be browser-cached without a re-upload.
     const url = await getSignedUrl(
       this.publicClient,
-      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ...(opts?.cacheControl
+          ? { ResponseCacheControl: opts.cacheControl }
+          : {}),
+      }),
       { expiresIn },
     );
     return { url, expiresAt: isoIn(expiresIn) };

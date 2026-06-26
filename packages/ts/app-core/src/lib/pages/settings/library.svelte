@@ -17,7 +17,13 @@
 	import { SHORTCODE_RE, type LibraryItem } from '@pendi/types';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
-	import { uploadLibraryRaw, isLibraryAssetAccepted } from '$lib/message-attachments.js';
+	import { mediaLibrary } from '$lib/media-library.svelte.js';
+	import {
+		uploadLibraryRaw,
+		isLibraryAssetAccepted,
+		uploadLibraryMedia,
+		isLibraryMediaAccepted
+	} from '$lib/message-attachments.js';
 
 	const KINDS = [
 		{ value: 'emoji' as const, label: 'Emoji', icon: Smile },
@@ -91,8 +97,13 @@
 	let progress = $state(0);
 	let error = $state('');
 
-	const emojiItems = $derived(items.filter((i) => i.kind !== 'gif'));
+	let mediaUploading = $state(false);
+	let mediaProgress = $state(0);
+	let mediaError = $state('');
+
+	const emojiItems = $derived(items.filter((i) => i.kind === 'emoji' || i.kind === 'sticker'));
 	const gifItems = $derived(items.filter((i) => i.kind === 'gif'));
+	const mediaItems = $derived(items.filter((i) => i.kind === 'media'));
 
 	onMount(async () => {
 		try {
@@ -129,6 +140,9 @@
 	async function remove(item: LibraryItem) {
 		const prev = items;
 		items = items.filter((i) => i.id !== item.id);
+		// Drop any cached Showcase resolution so a widget showing it flips to its
+		// "gone" placeholder instead of a dead presigned url (harmless otherwise).
+		mediaLibrary.invalidate(item.id);
 		try {
 			await api.deleteLibraryItem(item.id);
 			void emojiCatalog.refreshSelf();
@@ -136,14 +150,51 @@
 			items = prev; // restore on failure
 		}
 	}
+
+	// Showcase media (full-fidelity images + video for the home widget) — its own
+	// upload path: no shortcode, stored as-is (no transcode), 25 MB cap.
+	async function onMediaFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (!f) return;
+		const rejection = isLibraryMediaAccepted(f);
+		if (rejection) {
+			mediaError = rejection;
+			return;
+		}
+		mediaError = '';
+		mediaUploading = true;
+		mediaProgress = 0;
+		try {
+			const up = await uploadLibraryMedia(f, (p) => (mediaProgress = p));
+			const created = await api.createLibraryItem({
+				rawKey: up.rawKey,
+				kind: 'media',
+				scope: 'user',
+				keywords: [],
+				mimeType: up.mimeType,
+				...(up.width ? { width: up.width } : {}),
+				...(up.height ? { height: up.height } : {}),
+				...(up.durationMs != null ? { durationMs: up.durationMs } : {})
+			});
+			items = [created, ...items];
+		} catch (err) {
+			mediaError = err instanceof Error ? err.message : 'Upload failed';
+		} finally {
+			mediaUploading = false;
+			mediaProgress = 0;
+		}
+	}
 </script>
 
 <h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">Library</h1>
 <p class="mb-6 text-sm text-muted-foreground">
-	Your custom emoji, stickers, and saved gifs. Type <code class="rounded bg-muted px-1">:name:</code
+	Your custom emoji, stickers, saved gifs, and Showcase media. Type <code
+		class="rounded bg-muted px-1">:name:</code
 	>
-	for an emoji or <code class="rounded bg-muted px-1">::name::</code> for a sticker in chat. Uploads are
-	converted to WebP automatically.
+	for an emoji or <code class="rounded bg-muted px-1">::name::</code> for a sticker in chat. Emoji, stickers
+	and gifs are converted to WebP; Showcase media (for the home widget) keeps its full quality.
 </p>
 
 {#if unavailable}
@@ -307,9 +358,65 @@
 			</div>
 		{/if}
 
-		{#if !emojiItems.length && !gifItems.length}
+		<!-- Showcase media (full-fidelity images + video for the home widget) -->
+		<div class="mt-6 mb-2 flex flex-wrap items-baseline gap-x-2">
+			<h2 class="text-sm font-semibold">Showcase media</h2>
+			<span class="text-xs text-muted-foreground">Photos &amp; video for the home widget</span>
+		</div>
+		{#if mediaError}
+			<p class="mb-2 text-sm text-destructive">{mediaError}</p>
+		{/if}
+		<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
+			<label
+				class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/30 text-muted-foreground transition-colors hover:bg-muted/50"
+			>
+				{#if mediaUploading}
+					<LoaderCircle class="size-5 animate-spin" />
+					<span class="text-[10px]">{Math.round(mediaProgress * 100)}%</span>
+				{:else}
+					<Upload class="size-5" />
+					<span class="text-[10px]">Upload</span>
+				{/if}
+				<input
+					type="file"
+					accept="image/png,image/apng,image/jpeg,image/gif,image/webp,video/mp4,video/webm"
+					class="hidden"
+					disabled={mediaUploading}
+					onchange={onMediaFile}
+				/>
+			</label>
+			{#each mediaItems as item (item.id)}
+				<div class="group relative overflow-hidden rounded-lg border">
+					{#if item.mimeType.startsWith('video/')}
+						<video
+							src={item.url}
+							muted
+							loop
+							autoplay
+							playsinline
+							preload="metadata"
+							class="aspect-square w-full object-cover"
+						></video>
+					{:else}
+						<img src={item.url} alt="" class="aspect-square w-full object-cover" />
+					{/if}
+					{#if item.owned}
+						<button
+							type="button"
+							onclick={() => remove(item)}
+							aria-label="Delete"
+							class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
+						>
+							<Trash2 class="size-3.5" />
+						</button>
+					{/if}
+				</div>
+			{/each}
+		</div>
+
+		{#if !emojiItems.length && !gifItems.length && !mediaItems.length}
 			<p class="py-10 text-center text-sm text-muted-foreground">
-				Nothing in your library yet. Add an emoji or sticker above.
+				Nothing in your library yet. Add an emoji, sticker, or Showcase media above.
 			</p>
 		{/if}
 	{/if}

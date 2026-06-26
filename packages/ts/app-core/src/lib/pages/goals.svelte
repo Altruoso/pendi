@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { OnboardingProfile, type Pursuit, type TrackedMedia } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Goal } from '@lucide/svelte';
+	import { Check, Goal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
@@ -40,25 +40,52 @@
 		validators: zod4Client(OnboardingProfile)
 	});
 	const { form: formData } = form;
-	let saving = $state(false);
 
-	async function persistProfile() {
-		saving = true;
+	// The Life tab autosaves. Every profile editor (commitments, amenities,
+	// practices) writes into this one shared form; a debounced quiet save then
+	// persists the whole profile after each change, so an add/edit just sticks with
+	// no "Save" button to hunt for. `seededSnap` is the last-persisted shape: we
+	// never save the initial seed or an unchanged form, and transient invalid
+	// states are skipped silently (the fields surface their own inline errors).
+	let autoState = $state<'idle' | 'saving' | 'saved'>('idle');
+	let seededSnap: string | null = null;
+	let inflight = false;
+	let savedFlashTimer: ReturnType<typeof setTimeout> | undefined;
+
+	async function autosave() {
+		if (inflight) return;
+		const r = await form.validateForm({ update: false });
+		if (!r.valid) return;
+		const data = $state.snapshot($formData) as OnboardingProfile;
+		const snap = JSON.stringify(data);
+		if (snap === seededSnap) return;
+		inflight = true;
+		autoState = 'saving';
 		try {
-			const r = await form.validateForm({ update: true });
-			if (!r.valid) {
-				toast.error('Please fix the highlighted fields.');
-				return;
-			}
-			await saveProfile($formData);
-			profile = { ...$formData };
-			toast.success('Saved');
+			await saveProfile(data);
+			profile = { ...data };
+			seededSnap = snap;
+			autoState = 'saved';
+			clearTimeout(savedFlashTimer);
+			savedFlashTimer = setTimeout(() => (autoState = 'idle'), 2000);
 		} catch {
-			toast.error("Couldn't save just now — try again.");
+			autoState = 'idle';
+			toast.error("Couldn't save just now. We'll keep trying.");
 		} finally {
-			saving = false;
+			inflight = false;
 		}
 	}
+
+	// Debounced trigger: re-runs whenever the shared form changes; the 800ms window
+	// coalesces a burst of edits (typing, toggles) into a single save. Gated on
+	// `seededSnap` so it never fires for the initial profile seed.
+	$effect(() => {
+		const snap = JSON.stringify($state.snapshot($formData));
+		if (seededSnap === null) return;
+		if (snap === seededSnap) return;
+		const t = setTimeout(() => void autosave(), 800);
+		return () => clearTimeout(t);
+	});
 
 	// Pursuits live here so Lists can show the "pursuit" tag and promote into it.
 	let pursuits = $state<Pursuit[]>([]);
@@ -98,8 +125,13 @@
 			profile = loaded;
 			// Seed the shared edit form with the real profile (the My world +
 			// recurring-practices editors are gated on `profile` so they never
-			// render the empty schema defaults).
-			if (loaded) form.reset({ data: loaded });
+			// render the empty schema defaults). Snapshot the seeded shape after the
+			// reset settles so autosave treats it as the baseline, not a change.
+			if (loaded) {
+				form.reset({ data: loaded });
+				await tick();
+				seededSnap = JSON.stringify($state.snapshot($formData));
+			}
 		} catch {
 			/* the sections handle a missing profile below */
 		}
@@ -130,12 +162,25 @@
 				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
+			<!-- Quiet autosave feedback — the calm replacement for a Save button. -->
+			<div class="mt-2 flex h-4 items-center justify-end" aria-live="polite">
+				{#if tab.value !== 'reflect' && autoState !== 'idle'}
+					<span class="flex items-center gap-1 text-xs text-muted-foreground">
+						{#if autoState === 'saving'}
+							Saving…
+						{:else}
+							<Check class="size-3" /> Saved
+						{/if}
+					</span>
+				{/if}
+			</div>
+
 			<!-- My life: the standing shape of your world — the fixed week + what you
 			     have, the rhythms you come back to, and your media library. -->
 			<Tabs.Content value="mylife" class="pt-4">
 				{#if profile}
 					<div class="space-y-10">
-						<WorldSection {form} {saving} onsave={persistProfile} />
+						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
 					</div>
@@ -149,7 +194,7 @@
 				{#if profile}
 					<div class="space-y-10">
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
-						<HobbiesSection {form} {saving} onsave={persistProfile} />
+						<HobbiesSection {form} />
 					</div>
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>

@@ -284,6 +284,36 @@ export const QUOTA_TUNING = {
   maintenanceMin: 180,
 } as const;
 
+// ── Fulfillment recommender ("Round out your day", docs/GOALS.md) ────────────
+
+/**
+ * Priority weights for the keyless fulfillment selector (fulfillment.ts). One
+ * value model, two row kinds. A row's value is `base + Σ weighted components`;
+ * the list shows KEEP rows (already placed) first, then the highest-value REACH
+ * rows up to `maxReach`. Keeping these here (not inline) makes the ranking
+ * auditable and tunable — the same discipline as QUOTA/PURSUIT tuning.
+ *
+ * KEEP rows are ordered by how committed the engine already is to the block;
+ * REACH rows by signal priority (an unmet you-time/social NEED outranks a quiet
+ * rhythm) plus the size of the shortfall, so the budget furthest under its
+ * target leads (a WSJF/RICE-shaped value-per-need). Cross-cycle fairness
+ * (deficit carry-over / aging across days) needs persistent per-user state and
+ * is intentionally out of this pure layer.
+ */
+export const FULFILLMENT_TUNING = {
+  /** KEEP: a booked finish-push > a fresh release > a recovery nap. */
+  keepPursuitPush: 100,
+  keepRelease: 95,
+  keepNap: 90,
+  /** REACH base priority by signal (a need beats a quiet rhythm). */
+  reachYouTimeBase: 60,
+  reachSocialBase: 55,
+  reachRhythmBase: 40,
+  /** Each minute a budget runs under its target adds this much priority, so
+   *  the most-deprived budget surfaces first. */
+  reachDeficitWeight: 1,
+} as const;
+
 // ── Sleep guidance (§2c) — defends the user's target ────────────────────────
 
 export const GUIDANCE_TUNING = {

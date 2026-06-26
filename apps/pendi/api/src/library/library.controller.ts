@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -68,6 +69,16 @@ export class LibraryController {
           )
       : undefined;
     return this.library.list(userId, kinds);
+  }
+
+  @Get('items/:id')
+  async getItem(
+    @CurrentUserId() userId: string,
+    @Param('id') id: string,
+  ): Promise<LibraryItem> {
+    const item = await this.library.get(userId, id);
+    if (!item) throw new NotFoundException('Item not found');
+    return item;
   }
 
   @Get('catalog')

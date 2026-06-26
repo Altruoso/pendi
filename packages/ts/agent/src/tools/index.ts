@@ -32,6 +32,7 @@ import { logCycleActualsTool } from "./log-cycle-actuals.llm.tool";
 import { classifyGameAmenityTool } from "./classify-game-amenity.llm.tool";
 import { planExamPrepTool } from "./plan-exam-prep.llm.tool";
 import { trackRhythmTool } from "./track-rhythm.llm.tool";
+import { reclassifyBlockTool } from "./reclassify-block.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -62,6 +63,7 @@ export const LLM_TOOLS: LlmTool[] = [
   classifyGameAmenityTool,
   planExamPrepTool,
   trackRhythmTool,
+  reclassifyBlockTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

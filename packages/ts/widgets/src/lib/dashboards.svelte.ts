@@ -242,6 +242,16 @@ class DashboardStore {
 		this.persist();
 	}
 
+	/** Merge a patch into a placement's per-placement config (e.g. the media
+	 *  widget's chosen library item id) and persist it — durable in localStorage
+	 *  and, when sync is configured, mirrored to the server (config rides the wire). */
+	setConfig(uid: string, patch: Record<string, unknown>) {
+		this.updateActive((ws) =>
+			ws.map((p) => (p.uid === uid ? { ...p, config: { ...p.config, ...patch } } : p))
+		);
+		this.persist();
+	}
+
 	/** Write gridstack geometry back after a drag/resize (no array reorder). */
 	applyGeometry(nodes: GeomNode[]) {
 		let changed = false;

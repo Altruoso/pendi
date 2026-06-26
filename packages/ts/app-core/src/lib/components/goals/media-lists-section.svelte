@@ -6,7 +6,18 @@
 	import * as Select from '@pendi/ui/select';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
-	import { CalendarClock, CheckCheck, ChevronRight, Plus, Search, X } from '@lucide/svelte';
+	import { Button } from '@pendi/ui/button';
+	import SectionHeader from '@pendi/ui/section-header';
+	import {
+		CalendarClock,
+		CheckCheck,
+		ChevronRight,
+		Library,
+		Plus,
+		Search,
+		Trash2,
+		X
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { media } from '$lib/media-store.svelte.js';
@@ -93,7 +104,7 @@
 					{ label: s.title, category: 'game', tags: s.tags, imageUrl: s.imageUrl, openEnded: true }
 				]
 			});
-			toast.success(`${s.title} is an amenity now — Pendi can plan sessions around it.`);
+			toast.success(`${s.title} is an amenity now. Pendi can plan sessions around it.`);
 		} catch {
 			toast.error("Couldn't add that amenity.");
 		}
@@ -121,7 +132,7 @@
 				if (mine === searchSeq) {
 					mediaResults = [];
 					mediaProviders = null;
-					toast.error('Search hiccuped — try again in a moment.');
+					toast.error('Search hiccuped. Try again in a moment.');
 				}
 			} finally {
 				if (mine === searchSeq) mediaSearching = false;
@@ -134,7 +145,7 @@
 			await media.track(r);
 			mediaQuery = '';
 			mediaResults = [];
-			toast.success(`Tracking "${r.title}" — releases will land on your timeline.`);
+			toast.success(`Tracking "${r.title}". Releases will land on your timeline.`);
 			void maybeSuggestAmenity(r);
 		} catch {
 			toast.error("Couldn't track that.");
@@ -253,14 +264,27 @@
 {#if media.unavailable}
 	<!-- Local/on-device mode: tracking is server-bound; teach, don't error. -->
 	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-		Tracking shows, games and books lives on a Pendi server — link one from Settings → Account and
+		Tracking shows, games and books lives on a Pendi server. Link one from Settings → Account and
 		your lists will appear here. Pursuits, quotas and to-dos all work right on this device.
 	</p>
 {:else}
 	<div class="space-y-4">
-		<div class="flex gap-2">
+		<SectionHeader
+			icon={Library}
+			title="Library"
+			subtitle="Shows, games and books you're tracking."
+		/>
+		<!-- Search-to-track. The kind picker is joined to the field as ONE control so
+		     it reads as "what to search for", never a filter on the list below (that's
+		     the All/Watch/Read/Play pills). The placeholder names the kind to match. -->
+		<div
+			class="flex items-stretch overflow-hidden rounded-lg border border-input transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
+		>
 			<Select.Root type="single" bind:value={mediaKind}>
-				<Select.Trigger class="h-10 w-36 shrink-0">
+				<Select.Trigger
+					class="h-10 w-28 shrink-0 rounded-none border-0 border-r border-input bg-muted/40 focus-visible:ring-0 sm:w-32"
+					aria-label="What to search for"
+				>
 					{KINDS.find((k) => k.v === mediaKind)?.l}
 				</Select.Trigger>
 				<Select.Content>
@@ -271,13 +295,13 @@
 			</Select.Root>
 			<div class="relative flex-1">
 				<Search
-					class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+					class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
 				/>
 				<Input
-					class="h-10 pl-9"
+					class="h-10 rounded-none border-0 pl-8 focus-visible:ring-0"
 					bind:value={mediaQuery}
 					oninput={onMediaQuery}
-					placeholder="Track something — Frieren, Dune, Baldur's Gate…"
+					placeholder={`Search ${(KINDS.find((k) => k.v === mediaKind)?.l ?? '').toLowerCase()} to track…`}
 				/>
 			</div>
 		</div>
@@ -287,14 +311,14 @@
 		{:else if mediaQuery.trim().length >= 2 && mediaProviders && !mediaResults.length}
 			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
 				{#if mediaProviders.length === 0}
-					This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet — it
+					This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet. It
 					needs a provider key ({mediaKind === 'movie' || mediaKind === 'tv'
 						? 'TMDB_API_KEY'
 						: mediaKind === 'game'
 							? 'TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET'
 							: 'see .env.example'}).
 				{:else}
-					No matches for “{mediaQuery.trim()}” — try another spelling or kind.
+					No matches for “{mediaQuery.trim()}”. Try another spelling or kind.
 				{/if}
 			</p>
 		{:else if mediaResults.length}
@@ -336,8 +360,8 @@
 			     amenities, so the planner can route days through them. -->
 			<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
 				<span class="min-w-0 flex-1 text-xs text-muted-foreground">
-					<span class="font-medium text-foreground">{amenitySuggestion.title}</span> looks open-ended
-					— add it as an amenity so Pendi can plan sessions around it (no finish line, no pressure)?
+					<span class="font-medium text-foreground">{amenitySuggestion.title}</span> looks open-ended.
+					Add it as an amenity so Pendi can plan sessions around it (no finish line, no pressure)?
 				</span>
 				<button
 					type="button"
@@ -448,14 +472,16 @@
 									</span>
 								</span>
 							</button>
-							<button
+							<Button
 								type="button"
-								class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+								variant="ghost"
+								size="icon"
+								class="shrink-0 text-muted-foreground hover:text-destructive"
 								aria-label="Stop tracking {t.title}"
 								onclick={() => untrack(t)}
 							>
-								<X class="size-4" />
-							</button>
+								<Trash2 class="size-4" />
+							</Button>
 						</li>
 					{/each}
 				</ul>
@@ -466,7 +492,7 @@
 			<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
 			<div class="space-y-2">
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Backlog — out now, unwatched
+					Backlog: out now, unwatched
 				</p>
 				<ul class="space-y-2">
 					{#each backlogSeries as item (item.t.id)}
@@ -570,14 +596,14 @@
 										>
 									</span>
 								</button>
-								<button
+								<Button
 									type="button"
-									class="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+									variant="ghost"
+									size="icon"
+									class="shrink-0 text-muted-foreground hover:text-destructive"
 									aria-label="Remove {t.title}"
-									onclick={() => untrack(t)}
+									onclick={() => untrack(t)}><Trash2 class="size-4" /></Button
 								>
-									<X class="size-4" />
-								</button>
 							</li>
 						{/each}
 					</ul>
@@ -587,7 +613,7 @@
 
 		{#if !media.tracked.length && !mediaResults.length}
 			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-				Track shows, manga, games or books — new episodes and chapters get a slot on your timeline
+				Track shows, manga, games or books. New episodes and chapters get a slot on your timeline
 				the day they drop, and anything with an ending can become a pursuit.
 			</p>
 		{/if}

@@ -15,6 +15,7 @@ import type {
   ScheduleVersion,
   DayOverride,
   DayBalance,
+  CycleActuals,
   HealthSnapshot,
   MediaRelease,
   Pursuit,
@@ -410,13 +411,17 @@ export function buildBaseSchedule(
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
       // Demand-matching: high-demand goals want high-energy slots, restful ones
-      // want the valleys, flexible ones sit near the middle.
+      // want the valleys, flexible ones sit near the middle, and creative work
+      // wants the OFF-peak — low-ish but still awake — where insight flows best
+      // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
       const energyScore =
         cfg.energyBias === "high"
           ? en
           : cfg.energyBias === "low"
             ? 1 - en
-            : 1 - Math.abs(en - 0.5);
+            : cfg.energyBias === "creative"
+              ? 1 - Math.abs(en - 0.35)
+              : 1 - Math.abs(en - 0.5);
       const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
       // Within a chosen window, prefer its center (replaces the old
       // earliest-wins tiebreak that crammed goals into the early morning).
@@ -541,6 +546,10 @@ export interface ExpandOptions {
   /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
    *  evening session; the day's quota report reads the user's quotas. */
   pursuits?: Pursuit[];
+  /** User-logged actuals (social / you-time) for THIS cycle — reality over
+   *  allotment for unmet-need detection, so a logged cycle isn't nudged
+   *  "under" against the plan (docs/GOALS.md). */
+  actuals?: CycleActuals;
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -1349,6 +1358,7 @@ export function expandSchedule(
     opts.pursuits,
     excluded,
     computeBalance(profile, blocks),
+    opts.actuals,
   );
   if (pursuitBlock) blocks.push(pursuitBlock);
 
@@ -1414,7 +1424,7 @@ export function expandSchedule(
   }));
 
   const balance = computeBalance(profile, blocks);
-  const quota = quotaReportFor(profile, balance, blocks);
+  const quota = quotaReportFor(profile, balance, blocks, opts.actuals);
 
   return {
     date,
