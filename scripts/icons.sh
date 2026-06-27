@@ -67,6 +67,44 @@ xcode_major() {
 	xcodebuild -version 2>/dev/null | sed -n '1s/^Xcode \([0-9][0-9]*\).*/\1/p'
 }
 
+# The Icon Composer "Default" 1024 export is a squircle with transparent corners.
+# App Store Connect rejects the marketing icon if it's transparent or carries an
+# alpha channel — it must be a full, opaque square (iOS applies its own mask).
+# Flatten the export onto the .icon's solid base fill (read from icon.json so it
+# tracks the master art) and drop alpha. Dark/Tinted may keep alpha, so only the
+# Default is flattened.
+flatten_default_icon() {  # <src.png> <dst.png>
+	python3 - "$1" "$2" "$DOTICON/icon.json" <<'PY'
+import json, sys
+from PIL import Image
+
+src, dst, iconjson = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def p3_to_srgb8(r, g, b):
+    # Display P3 shares sRGB's transfer function: linearize, convert linear-P3 →
+    # linear-sRGB, re-encode, clamp to 8-bit.
+    def lin(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    def enc(c):
+        c = max(0.0, min(1.0, c))
+        return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+    R, G, B = lin(r), lin(g), lin(b)
+    sr = 1.2249401 * R - 0.2249404 * G
+    sg = -0.0420569 * R + 1.0420571 * G
+    sb = -0.0196376 * R - 0.0786361 * G + 1.0982735 * B
+    return tuple(round(enc(c) * 255) for c in (sr, sg, sb))
+
+fill = json.load(open(iconjson))["fill"]["solid"]   # "display-p3:r,g,b,a"
+nums = [float(x) for x in fill.split(":", 1)[1].split(",")]
+bg = p3_to_srgb8(*nums[:3])
+
+icon = Image.open(src).convert("RGBA")
+flat = Image.new("RGB", icon.size, bg)              # opaque, no alpha channel
+flat.paste(icon, (0, 0), icon)                      # composite squircle over fill
+flat.save(dst)
+PY
+}
+
 # Build a classic appearance-aware AppIcon.appiconset from the 1024² Icon
 # Composer exports in assets/ios/ — the Xcode < 26 fallback. A single 1024 image
 # per appearance is enough; actool synthesizes every smaller size (Xcode 12+).
@@ -75,7 +113,7 @@ write_appiconset() {
 	local set_dir="$XCASSETS/AppIcon.appiconset"
 	rm -rf "$set_dir"
 	mkdir -p "$set_dir"
-	cp "$IOS_PNG_DIR/Pendi-Icon-iOS-Default-1024x1024@1x.png" "$set_dir/icon-default-1024.png"
+	flatten_default_icon "$IOS_PNG_DIR/Pendi-Icon-iOS-Default-1024x1024@1x.png" "$set_dir/icon-default-1024.png"
 	cp "$IOS_PNG_DIR/Pendi-Icon-iOS-Dark-1024x1024@1x.png" "$set_dir/icon-dark-1024.png"
 	cp "$IOS_PNG_DIR/Pendi-Icon-iOS-TintedDark-1024x1024@1x.png" "$set_dir/icon-tinted-1024.png"
 	cat >"$set_dir/Contents.json" <<'JSON'
