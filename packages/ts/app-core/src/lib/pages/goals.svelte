@@ -179,7 +179,7 @@
 			     have, the rhythms you come back to, and your media library. -->
 			<Tabs.Content value="mylife" class="pt-4">
 				{#if profile}
-					<div class="space-y-10">
+					<div class="space-y-2">
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />

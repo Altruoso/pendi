@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { Amenity, Goal, OnboardingProfile } from '@pendi/types';
 	import { filterAmenityPresets, seedResourceGroups, type AmenityPreset } from '@pendi/presets';
@@ -7,7 +8,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
 	import {
 		Plus,
 		Sparkles,
@@ -19,9 +20,10 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 
 	// Distinct URL param so this nested tab never collides with an outer
-	// useSyncedTab when hosted under the Goals view's tabs.
+	// useSyncedTab when hosted under the Life view's tabs.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'amenityTab');
 	import {
 		AMENITY_CATEGORIES,
@@ -32,12 +34,12 @@
 	import SuggestionChip from './suggestion-chip.svelte';
 	import ActivityResources, { MEDIA_SEEDS } from './activity-resources.svelte';
 
-	// `goals` (the "what you do" act) makes Act 3 narrative: it seeds per-activity
-	// resource groups ("For your workouts…") as answers to what the user declared.
-	// Empty (the default) → the editor behaves as a plain amenity list.
-	// Passing `title` makes the editor own its section header (the Life tab): the
-	// `+ Add` lives in that header and reveals the quick-add field. Without `title`
-	// (onboarding) it keeps its plain field label and the field stays open inline.
+	// `goals` (the "what you do" act) seeds per-activity resource ideas ("For your
+	// workouts…"). `title` makes the editor own a section header (the Life tab):
+	// your amenities show on their own, calm, and every way to ADD (quick-add,
+	// seeded ideas, the suggestions catalog) lives behind the header's `+ Add` in
+	// a platform sheet/dialog, so the page never opens on a wall of suggestions.
+	// Without `title` (onboarding) the add controls stay inline.
 	let {
 		form,
 		goals = [],
@@ -53,18 +55,12 @@
 	} = $props();
 	const { form: formData } = form;
 
-	// The quick-add field is the section's one add affordance. When the editor owns
-	// its header (Life tab) the header's `+ Add` reveals it; onboarding keeps it
-	// open. Either way an empty list shows it, so the invitation is never hidden.
-	let adding = $state(false);
+	// Add surface (Life tab): the header's `+ Add` opens it; the quick-add field
+	// autofocuses so the keyboard path is one tap, one type, Enter.
+	let addOpen = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
-	const showQuickAdd = $derived(title ? adding || $formData.amenities.length === 0 : true);
-	function startAdd() {
-		tab.value = 'yours';
-		adding = true;
-	}
 	$effect(() => {
-		if (adding && inputEl) inputEl.focus();
+		if (addOpen) void tick().then(() => inputEl?.focus());
 	});
 
 	// Seeded suggestions grouped by the distinct activity kinds the user has,
@@ -149,46 +145,31 @@
 	}
 </script>
 
-<Form.Field {form} name="amenities">
-	{#if title}
-		<SectionHeader {icon} {title} {subtitle}>
-			{#snippet actions()}
-				<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={startAdd}>
-					<Plus class="size-4" /> Add
-				</Button>
-			{/snippet}
-		</SectionHeader>
-	{:else}
-		<Label>What do you have access to?</Label>
-		<Form.Description>
-			Spaces, gear, and games: a Quest 3 with Beat Saber means rainy-day cardio is still on the
-			table.
-		</Form.Description>
-	{/if}
-
+<!-- The add controls: a quick-add field, the seeded ideas for what you do, and
+     the full suggestions catalog. Rendered inline in onboarding, or inside the
+     `+ Add` sheet/dialog on the Life tab. -->
+{#snippet addPanel()}
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
-			<Tabs.Trigger value="yours">Yours</Tabs.Trigger>
+			<Tabs.Trigger value="yours">Quick add</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
-			{#if showQuickAdd}
-				<div class="flex gap-2">
-					<Input
-						bind:ref={inputEl}
-						bind:value={draft}
-						placeholder="Add anything: gym, balcony, tablet…"
-						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
-					/>
-					<Button type="button" variant="outline" onclick={add} aria-label="Add amenity">
-						<Plus class="size-4" /> Add
-					</Button>
-				</div>
-			{/if}
+			<div class="flex gap-2">
+				<Input
+					bind:ref={inputEl}
+					bind:value={draft}
+					placeholder="Add anything: gym, balcony, tablet…"
+					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+				/>
+				<Button type="button" variant="outline" onclick={add} aria-label="Add amenity">
+					<Plus class="size-4" /> Add
+				</Button>
+			</div>
 
 			{#if seededGroups.length}
-				<!-- Act 3: resources as answers to the activities just declared. -->
+				<!-- Resources as answers to the activities the user declared. -->
 				<div class="space-y-2.5">
 					{#each seededGroups as group, i (group.category)}
 						{@const copy = RESOURCE_GROUP_COPY[group.category]}
@@ -236,50 +217,6 @@
 						</div>
 					{/each}
 				</div>
-			{/if}
-
-			{#if $formData.amenities.length}
-				<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-					{#each $formData.amenities as a (a.label)}
-						{@const Icon = AMENITY_ICON[a.category]}
-						<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
-							{#if a.imageUrl}
-								<img
-									src={a.imageUrl}
-									alt=""
-									class="size-9 shrink-0 rounded-md object-cover"
-									loading="lazy"
-								/>
-							{:else}
-								<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-									<Icon class="size-4" />
-								</span>
-							{/if}
-							<span class="min-w-0 flex-1">
-								<span class="block truncate text-sm font-medium">{a.label}</span>
-								{#if a.tags.length}
-									<span class="block truncate text-xs text-muted-foreground"
-										>{a.tags.slice(0, 4).join(' · ')}</span
-									>
-								{/if}
-							</span>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon"
-								class="shrink-0 text-muted-foreground hover:text-destructive"
-								aria-label="Remove {a.label}"
-								onclick={() => remove(a.label)}
-							>
-								<Trash2 class="size-4" />
-							</Button>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="text-sm text-muted-foreground">
-					Nothing yet. Add your spaces and gear, or browse the suggestions tab.
-				</p>
 			{/if}
 		</Tabs.Content>
 
@@ -339,5 +276,94 @@
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
+{/snippet}
+
+<!-- What you actually have. The calm default view; adding never lives here. -->
+{#snippet amenityList()}
+	{#if $formData.amenities.length}
+		<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+			{#each $formData.amenities as a (a.label)}
+				{@const Icon = AMENITY_ICON[a.category]}
+				<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
+					{#if a.imageUrl}
+						<img
+							src={a.imageUrl}
+							alt=""
+							class="size-9 shrink-0 rounded-md object-cover"
+							loading="lazy"
+						/>
+					{:else}
+						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							<Icon class="size-4" />
+						</span>
+					{/if}
+					<span class="min-w-0 flex-1">
+						<span class="block truncate text-sm font-medium">{a.label}</span>
+						{#if a.tags.length}
+							<span class="block truncate text-xs text-muted-foreground"
+								>{a.tags.slice(0, 4).join(' · ')}</span
+							>
+						{/if}
+					</span>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						class="shrink-0 text-muted-foreground hover:text-destructive"
+						aria-label="Remove {a.label}"
+						onclick={() => remove(a.label)}
+					>
+						<Trash2 class="size-4" />
+					</Button>
+				</li>
+			{/each}
+		</ul>
+	{:else if title}
+		<button
+			type="button"
+			onclick={() => (addOpen = true)}
+			class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed py-5 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+		>
+			<Plus class="size-4" /> Add your spaces and gear
+		</button>
+	{:else}
+		<p class="text-sm text-muted-foreground">
+			Nothing yet. Add your spaces and gear, or browse the suggestions tab.
+		</p>
+	{/if}
+{/snippet}
+
+<Form.Field {form} name="amenities">
+	{#if title}
+		<LifeSection {icon} {title} {subtitle} count={$formData.amenities.length}>
+			{#snippet actions()}
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="shrink-0"
+					onclick={() => (addOpen = true)}
+				>
+					<Plus class="size-4" /> Add
+				</Button>
+			{/snippet}
+			{@render amenityList()}
+		</LifeSection>
+		<ResponsiveModal
+			bind:open={addOpen}
+			title={`Add to ${title.toLowerCase()}`}
+			description="Your spaces, gear, and games. Pendi plans around what you have."
+		>
+			{@render addPanel()}
+		</ResponsiveModal>
+	{:else}
+		<Label>What do you have access to?</Label>
+		<Form.Description>
+			Spaces, gear, and games: a Quest 3 with Beat Saber means rainy-day cardio is still on the
+			table.
+		</Form.Description>
+		{@render addPanel()}
+		{@render amenityList()}
+	{/if}
 	<Form.FieldErrors />
 </Form.Field>

@@ -13,7 +13,7 @@
 	const { form: formData } = form;
 </script>
 
-<div class="space-y-10">
+<div class="space-y-2">
 	<CommitmentsEditor
 		{form}
 		icon={CalendarClock}

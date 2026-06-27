@@ -6,7 +6,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
 	import { Plus, Pencil, Trash2, MapPin, type Icon as LucideIcon } from '@lucide/svelte';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
@@ -95,11 +95,12 @@
 
 <div class="space-y-3">
 	{#if title}
-		<SectionHeader {icon} {title} {subtitle}>
+		<LifeSection {icon} {title} {subtitle} count={$formData.commitments.length}>
 			{#snippet actions()}
 				{@render addBtn()}
 			{/snippet}
-		</SectionHeader>
+			{@render commitmentList()}
+		</LifeSection>
 	{:else}
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
@@ -111,59 +112,63 @@
 			</div>
 			{@render addBtn()}
 		</div>
+		{@render commitmentList()}
 	{/if}
 
-	{#if $formData.commitments.length}
-		<ul class="space-y-2">
-			{#each $formData.commitments as c (c.id)}
-				{@const Meta = typeMeta(c.type)}
-				<li class="flex items-center gap-3 rounded-xl border p-3">
-					<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-						<Meta.icon class="size-4" />
-					</span>
-					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-medium">{c.label}</p>
-						<p class="text-xs text-muted-foreground">
-							{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · <Time value={c.start} />–<Time
-								value={c.end}
-							/>
-							{#if c.location}
-								<span class="inline-flex items-center gap-0.5"
-									>· <MapPin class="size-3" />{c.location}</span
-								>
-							{/if}
-							{#if c.commuteMin}
-								· {c.commuteMin}m commute
-							{/if}
-						</p>
-					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						aria-label="Edit {c.label}"
-						onclick={() => openEdit(c)}
-					>
-						<Pencil class="size-4" />
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="text-muted-foreground hover:text-destructive"
-						aria-label="Remove {c.label}"
-						onclick={() => remove(c.id)}
-					>
-						<Trash2 class="size-4" />
-					</Button>
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-			No commitments yet. Add one if your days have fixed obligations; leave it empty if they don't.
-		</p>
-	{/if}
+	{#snippet commitmentList()}
+		{#if $formData.commitments.length}
+			<ul class="space-y-2">
+				{#each $formData.commitments as c (c.id)}
+					{@const Meta = typeMeta(c.type)}
+					<li class="flex items-center gap-3 rounded-xl border p-3">
+						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							<Meta.icon class="size-4" />
+						</span>
+						<div class="min-w-0 flex-1">
+							<p class="truncate text-sm font-medium">{c.label}</p>
+							<p class="text-xs text-muted-foreground">
+								{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · <Time value={c.start} />–<Time
+									value={c.end}
+								/>
+								{#if c.location}
+									<span class="inline-flex items-center gap-0.5"
+										>· <MapPin class="size-3" />{c.location}</span
+									>
+								{/if}
+								{#if c.commuteMin}
+									· {c.commuteMin}m commute
+								{/if}
+							</p>
+						</div>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							aria-label="Edit {c.label}"
+							onclick={() => openEdit(c)}
+						>
+							<Pencil class="size-4" />
+						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label="Remove {c.label}"
+							onclick={() => remove(c.id)}
+						>
+							<Trash2 class="size-4" />
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+				No commitments yet. Add one if your days have fixed obligations; leave it empty if they
+				don't.
+			</p>
+		{/if}
+	{/snippet}
 </div>
 
 <Dialog.Root bind:open>
