@@ -257,8 +257,12 @@
 	}
 </script>
 
-<!-- Pads by --sysnav-inset-bottom so the input clears the floating nav bar. -->
-<div class="border-t pt-3" style="padding-bottom: max(0px, var(--sysnav-inset-bottom, 0px))">
+<!-- Pads by the larger of the nav inset and the keyboard inset, so the input
+     clears the floating nav bar and lifts above the on-screen keyboard. -->
+<div
+	class="border-t pt-3"
+	style="padding-bottom: max(var(--sysnav-inset-bottom, 0px), var(--kb-inset-bottom, 0px))"
+>
 	{#if replyingTo.length}
 		<div class="mb-2 flex flex-col gap-1">
 			<p class="px-1 text-[11px] font-medium text-muted-foreground">
