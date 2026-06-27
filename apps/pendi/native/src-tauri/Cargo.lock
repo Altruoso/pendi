@@ -5010,9 +5010,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-system-components"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d203283b4e42c1d06311af8e9c2633c2161a2aa494dbdcd697e73ece4defc683"
+checksum = "1e40d91ef7a5cf34c833c134a87d4cd68cae478fc6ed50974cba0a7a8b0b2d01"
 dependencies = [
  "objc2",
  "objc2-app-kit",
