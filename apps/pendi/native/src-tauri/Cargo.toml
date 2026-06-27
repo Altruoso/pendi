@@ -55,4 +55,4 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # (iOS UITabBar / macOS glass capsule), plus the native Material bottom sheet on
 # Android (sheets only — Android keeps the HTML pill).
 [target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
-tauri-plugin-system-components = "0.1.3"
+tauri-plugin-system-components = "0.1.4"
