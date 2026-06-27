@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { NativeNavBridge } from '@pendi/app-core';
 import type { CreateComponentOptions } from '@sosweetham/tauri-plugin-system-components-api';
-import { IS_APPLE, TAURI_PLATFORM } from './platform';
+import { IS_APPLE, TAURI_PLATFORM, IS_IOS_GLASS } from './platform';
 
 /**
  * The Apple implementation of app-core's NativeNavBridge. The plugin only
@@ -27,6 +27,14 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	if (!IS_APPLE) return undefined;
 
 	if (TAURI_PLATFORM === 'ios') {
+		// iOS < 26 has no Liquid Glass: the system tab bar can only render as the
+		// classic full-width bottom bar, not a floating pill. The composed
+		// `container` (glass pill + side avatar) below is tuned to glass geometry
+		// and looks wrong there. The plugin's TabBarOverlay (`configureTabBar`) is
+		// purpose-built for the classic bar — edge-to-edge, with the account folded
+		// in as a trailing tab — so route pre-26 through that instead.
+		if (!IS_IOS_GLASS()) return iosClassicBarBridge(lg);
+
 		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
 		// `button` components, and the Pendi nav is COMPOSED here in the app. We
 		// build one bottom container (a horizontal stack) holding the tab bar and,
@@ -164,6 +172,57 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 }
 
 type SystemComponentsApi = typeof import('@sosweetham/tauri-plugin-system-components-api');
+
+/**
+ * iOS < 26 bridge: the classic full-width UITabBar via the plugin's
+ * TabBarOverlay (`configureTabBar`). There's no Liquid Glass and no floating
+ * side button pre-26, so the account folds into the bar as a trailing tab —
+ * TabBarOverlay appends it from the `accessory` we pass in `configure`, and a
+ * tap reports the accessory id (`__account__`) through `onTabSelected`, the
+ * same channel `onNativeSelect` already routes to the account sheet. Hence the
+ * profile-button methods no-op here: the consumer re-`configure()`s on
+ * avatar/accent change, which rebuilds that trailing tab. Sheets and insets are
+ * identical to the iOS 26 path.
+ */
+function iosClassicBarBridge(lg: SystemComponentsApi): NativeNavBridge {
+	const noopUnsub = async () => () => {};
+	return {
+		configure: (config) => lg.configureTabBar(config),
+		onSelected: async (handler) => {
+			const sub = await lg.onTabSelected((e) => handler(e.id));
+			return () => void sub.unregister();
+		},
+		select: (id) => lg.selectTab(id),
+		setBadge: (id, value) => lg.setBadge(id, value).catch(() => {}),
+		remove: () => lg.removeTabBar(),
+		insets: () => lg.getTabBarInsets(),
+		// The account is the bar's trailing tab (via `accessory` in configure),
+		// not a standalone button — so these no-op; configure() rebuilds the tab.
+		setProfileButton: async () => {},
+		updateProfileButton: async () => {},
+		onProfileTap: noopUnsub,
+		removeProfileButton: async () => {},
+		// Native sheets — same contract as the iOS 26 branch.
+		presentSheet: (config) => lg.presentSheet(config),
+		dismissSheet: (id) => lg.dismissSheet(id),
+		onSheetRow: async (handler: (rowId: string, sheetId: string) => void) => {
+			const sub = await lg.onSheetRow((e) => handler(e.rowId, e.sheetId));
+			return () => void sub.unregister();
+		},
+		onSheetDismissed: async (handler: (sheetId: string) => void) => {
+			const sub = await lg.onSheetDismissed((e) => handler(e.sheetId));
+			return () => void sub.unregister();
+		},
+		onSheetField: async (handler: (sheetId: string, rowId: string, value: string) => void) => {
+			const sub = await lg.onSheetField((e) => handler(e.sheetId, e.rowId, e.value));
+			return () => void sub.unregister();
+		},
+		onSheetSubmit: async (handler: (sheetId: string, rowId: string, values: string) => void) => {
+			const sub = await lg.onSheetSubmit((e) => handler(e.sheetId, e.rowId, e.values));
+			return () => void sub.unregister();
+		}
+	};
+}
 
 /**
  * Android bridge: the plugin has no native tab bar there, only the native
