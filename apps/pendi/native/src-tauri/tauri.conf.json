@@ -51,6 +51,9 @@
 			"debugApplicationIdSuffix": ".debug",
 			"minSdkVersion": 26,
 			"versionCode": 1003
-		}
+		},
+		"iOS": {
+        	"bundleVersion": "2"
+   		}
 	}
 }
