@@ -15,8 +15,17 @@ import {
 	presetOr,
 	writeHandoff
 } from '@pendi/florasynth';
+import { LIBRARY_TREE_MAX_BYTES } from '@pendi/types';
 import { Knob } from './knob';
 import { TreeEngine } from './engine-client';
+
+// Keep the growth limit low enough that a baked lifecycle bundle stays under the
+// library's per-object cap with margin. Bundle size climbs steeply with the cap:
+// a Dogwood bakes to ~9 MB at 24 yr, ~16 MB at 30 yr, ~23 MB at 36 yr, ~42 MB at
+// 60 yr — and denser species run heavier. 30 yr leaves room under the 25 MB cap;
+// the save guard below is the real backstop, this just keeps the knob from
+// offering values that can't be saved.
+const MAX_GROWTH_LIMIT_YEARS = 30;
 
 const TEXTURE_BASE = '/tree-studio/textures/';
 
@@ -40,7 +49,12 @@ function readInitialSpec(): TreeSpec {
 	if (raw) {
 		try {
 			const parsed = { ...defaultSpec(), ...JSON.parse(atob(raw)) } as TreeSpec;
-			return { ...parsed, startYears: 1 }; // start age is fixed at the minimum
+			// start age is fixed at the minimum; cap stays within the saveable range
+			return {
+				...parsed,
+				startYears: 1,
+				growthCapYears: Math.min(parsed.growthCapYears, MAX_GROWTH_LIMIT_YEARS)
+			};
 		} catch {
 			/* fall through */
 		}
@@ -113,9 +127,9 @@ function bindControls() {
 	knobs.cap = new Knob({
 		label: 'Growth limit',
 		min: 4,
-		max: 60,
+		max: MAX_GROWTH_LIMIT_YEARS,
 		step: 1,
-		value: spec.growthCapYears,
+		value: Math.min(spec.growthCapYears, MAX_GROWTH_LIMIT_YEARS),
 		format: (v) => `${v} yr`,
 		// The cap is just the upper bound on age (used when baking the full lifecycle
 		// on save). It doesn't change the tree at a given age, so it only regrows the
@@ -290,12 +304,25 @@ async function save() {
 			saveBtn.disabled = false;
 			return;
 		}
+		// Bake bundles grow fast with the cap (a dense, mature tree balloons). The
+		// library rejects anything over its per-object cap, so check here and give an
+		// actionable message instead of letting the upload fail with an opaque 400.
+		const blob = encodeBakedTree(baked);
+		if (blob.byteLength > LIBRARY_TREE_MAX_BYTES) {
+			const mb = Math.ceil(blob.byteLength / (1024 * 1024));
+			const limitMb = Math.floor(LIBRARY_TREE_MAX_BYTES / (1024 * 1024));
+			status(
+				`This tree is too detailed to save (${mb} MB, limit ${limitMb} MB). Lower the growth limit or pick a lighter species.`
+			);
+			saveBtn.disabled = false;
+			return;
+		}
 		status('Rendering thumbnail…');
 		const thumb = await renderThumbnail(baked, currentPreset);
 		const handoff = {
 			name: currentPreset.name,
 			spec,
-			blob: encodeBakedTree(baked),
+			blob,
 			thumbnail: thumb,
 			createdAt: new Date().toISOString()
 		};

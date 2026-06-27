@@ -215,7 +215,30 @@ export class PendiClient {
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.request(path, init);
     if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+      // Surface the server's reason (NestJS puts it in `message`, which may be a
+      // string or an array of validation issues) so callers don't just see a bare
+      // status code.
+      let detail = "";
+      try {
+        const text = await res.text();
+        if (text) {
+          try {
+            const body = JSON.parse(text) as { message?: unknown };
+            const msg = body?.message;
+            detail =
+              msg == null
+                ? `: ${text.slice(0, 300)}`
+                : `: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
+          } catch {
+            detail = `: ${text.slice(0, 300)}`;
+          }
+        }
+      } catch {
+        /* body unreadable */
+      }
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for ${path}${detail}`,
+      );
     }
     return res.json();
   }
