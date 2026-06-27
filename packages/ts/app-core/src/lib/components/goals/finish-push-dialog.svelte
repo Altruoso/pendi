@@ -70,7 +70,7 @@
 			bumpPlanSignal();
 			onBooked();
 			toast.success(
-				`Booked ~${res.perDayMin} min/day for "${pursuit.title}" — until ${to}, then everything returns.`
+				`Booked ~${res.perDayMin} min/day for "${pursuit.title}" until ${to}, then everything returns.`
 			);
 		} catch (err) {
 			toast.error(
@@ -86,10 +86,10 @@
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2">
-				<Zap class="size-4 text-primary" /> Finish push — {pursuit.title}
+				<Zap class="size-4 text-primary" /> Finish push: {pursuit.title}
 			</Dialog.Title>
 			<Dialog.Description>
-				Evening time gets reserved for the ending. A temporary layer over your schedule — on
+				Evening time gets reserved for the ending. A temporary layer over your schedule, on
 				{to} it lifts and everything comes back by itself.
 			</Dialog.Description>
 		</Dialog.Header>
@@ -118,17 +118,15 @@
 					</p>
 					{#if pausedTitles.length}
 						<p class="text-xs text-muted-foreground">
-							Stepping aside until then: {pausedTitles.join(', ')} — they return on their own.
+							Stepping aside until then: {pausedTitles.join(', ')}; they return on their own.
 						</p>
 					{:else}
-						<p class="text-xs text-muted-foreground">
-							Nothing needs to move — the evenings fit it.
-						</p>
+						<p class="text-xs text-muted-foreground">Nothing needs to move; the evenings fit it.</p>
 					{/if}
 					{#if preview.days.length < days}
 						<p class="text-xs text-muted-foreground">
 							{days - preview.days.length}
-							{days - preview.days.length === 1 ? 'day is' : 'days are'} too full to book — honest gaps
+							{days - preview.days.length === 1 ? 'day is' : 'days are'} too full to book; honest gaps
 							beat fantasy ones.
 						</p>
 					{/if}
@@ -136,7 +134,7 @@
 			{:else}
 				<p class="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
 					That stretch is too full for a push
-					{PURSUIT_TUNING.pushDailyMinMin}+ min a day — try fewer days, or ask Pendi in chat to make
+					{PURSUIT_TUNING.pushDailyMinMin}+ min a day; try fewer days, or ask Pendi in chat to make
 					room.
 				</p>
 			{/if}
@@ -145,7 +143,7 @@
 				<Button
 					variant="ghost"
 					size="sm"
-					href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}" — what would you move?`)}`}
+					href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`}
 				>
 					Or ask Pendi to plan it
 				</Button>

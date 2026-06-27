@@ -31,8 +31,14 @@ import type {
   TimeKind,
   WeatherSummary,
 } from "@pendi/types";
+import { FULFILLMENT_TUNING } from "./catalog.js";
 import { quotaReportFor } from "./pursuits.js";
 import { rankRhythms } from "./rhythms.js";
+
+/** Priority of an unmet quota: a base for the signal plus the size of the
+ *  shortfall, so the budget furthest under its target leads (value-per-need). */
+const deficitValue = (base: number, targetMin: number, plannedMin: number) =>
+  base + FULFILLMENT_TUNING.reachDeficitWeight * (targetMin - plannedMin);
 
 export type FulfillmentSignal =
   | "pursuit"
@@ -98,7 +104,7 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
       signal: "pursuit",
       reason: `Pendi found a slot for ${title} — keep it on today?`,
       blockUid: uid,
-      score: 100,
+      score: FULFILLMENT_TUNING.keepPursuitPush,
     };
   }
   if (uid.startsWith("release-")) {
@@ -108,7 +114,7 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
       signal: "release",
       reason: `${title} just dropped — there's a slot for it today.`,
       blockUid: uid,
-      score: 95,
+      score: FULFILLMENT_TUNING.keepRelease,
     };
   }
   if (uid === "nap") {
@@ -118,7 +124,7 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
       signal: "nap",
       reason: "A short recovery nap fits your dip today.",
       blockUid: uid,
-      score: 90,
+      score: FULFILLMENT_TUNING.keepNap,
     };
   }
   return null;
@@ -163,7 +169,11 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
           kind: "personal",
           activityType: "leisure",
         },
-        score: 60 + (quota.youTime.targetMin - quota.youTime.plannedMin),
+        score: deficitValue(
+          FULFILLMENT_TUNING.reachYouTimeBase,
+          quota.youTime.targetMin,
+          quota.youTime.plannedMin,
+        ),
       });
     }
     // Social `under` — but never when the user set social to 0 by choice.
@@ -179,7 +189,11 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
           kind: "connection",
           activityType: "leisure",
         },
-        score: 55 + (quota.social.targetMin - quota.social.plannedMin),
+        score: deficitValue(
+          FULFILLMENT_TUNING.reachSocialBase,
+          quota.social.targetMin,
+          quota.social.plannedMin,
+        ),
       });
     }
   }
@@ -202,7 +216,7 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
           kind: pf.kind,
           activityType: pf.activityType,
         },
-        score: 40 - i++,
+        score: FULFILLMENT_TUNING.reachRhythmBase - i++,
       });
     }
   }

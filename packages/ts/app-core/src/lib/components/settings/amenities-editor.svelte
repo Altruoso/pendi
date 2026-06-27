@@ -7,7 +7,15 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { X, Plus, Sparkles, Clock, ChevronRight } from '@lucide/svelte';
+	import SectionHeader from '@pendi/ui/section-header';
+	import {
+		Plus,
+		Sparkles,
+		Clock,
+		ChevronRight,
+		Trash2,
+		type Icon as LucideIcon
+	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
@@ -27,8 +35,37 @@
 	// `goals` (the "what you do" act) makes Act 3 narrative: it seeds per-activity
 	// resource groups ("For your workouts…") as answers to what the user declared.
 	// Empty (the default) → the editor behaves as a plain amenity list.
-	let { form, goals = [] }: { form: SuperForm<OnboardingProfile>; goals?: Goal[] } = $props();
+	// Passing `title` makes the editor own its section header (the Life tab): the
+	// `+ Add` lives in that header and reveals the quick-add field. Without `title`
+	// (onboarding) it keeps its plain field label and the field stays open inline.
+	let {
+		form,
+		goals = [],
+		title,
+		subtitle,
+		icon
+	}: {
+		form: SuperForm<OnboardingProfile>;
+		goals?: Goal[];
+		title?: string;
+		subtitle?: string;
+		icon?: typeof LucideIcon;
+	} = $props();
 	const { form: formData } = form;
+
+	// The quick-add field is the section's one add affordance. When the editor owns
+	// its header (Life tab) the header's `+ Add` reveals it; onboarding keeps it
+	// open. Either way an empty list shows it, so the invitation is never hidden.
+	let adding = $state(false);
+	let inputEl = $state<HTMLInputElement | null>(null);
+	const showQuickAdd = $derived(title ? adding || $formData.amenities.length === 0 : true);
+	function startAdd() {
+		tab.value = 'yours';
+		adding = true;
+	}
+	$effect(() => {
+		if (adding && inputEl) inputEl.focus();
+	});
 
 	// Seeded suggestions grouped by the distinct activity kinds the user has,
 	// excluding what they already own. The link is never stored — re-derived here.
@@ -103,7 +140,7 @@
 				return;
 			}
 			aiItems = res.amenities;
-			if (!res.amenities.length) toast.info('No new ideas right now — your list looks great.');
+			if (!res.amenities.length) toast.info('No new ideas right now. Your list looks great.');
 		} catch {
 			toast.error("Couldn't fetch ideas just now.");
 		} finally {
@@ -113,11 +150,21 @@
 </script>
 
 <Form.Field {form} name="amenities">
-	<Label>What do you have access to?</Label>
-	<Form.Description>
-		Spaces, gear, and games — a Quest 3 with Beat Saber means rainy-day cardio is still on the
-		table.
-	</Form.Description>
+	{#if title}
+		<SectionHeader {icon} {title} {subtitle}>
+			{#snippet actions()}
+				<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={startAdd}>
+					<Plus class="size-4" /> Add
+				</Button>
+			{/snippet}
+		</SectionHeader>
+	{:else}
+		<Label>What do you have access to?</Label>
+		<Form.Description>
+			Spaces, gear, and games: a Quest 3 with Beat Saber means rainy-day cardio is still on the
+			table.
+		</Form.Description>
+	{/if}
 
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
@@ -126,6 +173,20 @@
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
+			{#if showQuickAdd}
+				<div class="flex gap-2">
+					<Input
+						bind:ref={inputEl}
+						bind:value={draft}
+						placeholder="Add anything: gym, balcony, tablet…"
+						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+					/>
+					<Button type="button" variant="outline" onclick={add} aria-label="Add amenity">
+						<Plus class="size-4" /> Add
+					</Button>
+				</div>
+			{/if}
+
 			{#if seededGroups.length}
 				<!-- Act 3: resources as answers to the activities just declared. -->
 				<div class="space-y-2.5">
@@ -177,17 +238,6 @@
 				</div>
 			{/if}
 
-			<div class="flex gap-2">
-				<Input
-					bind:value={draft}
-					placeholder="Add anything — gym, balcony, tablet…"
-					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
-				/>
-				<Button type="button" variant="outline" size="icon" onclick={add} aria-label="Add amenity">
-					<Plus class="size-4" />
-				</Button>
-			</div>
-
 			{#if $formData.amenities.length}
 				<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					{#each $formData.amenities as a (a.label)}
@@ -213,20 +263,22 @@
 									>
 								{/if}
 							</span>
-							<button
+							<Button
 								type="button"
-								class="text-muted-foreground transition-colors hover:text-destructive"
+								variant="ghost"
+								size="icon"
+								class="shrink-0 text-muted-foreground hover:text-destructive"
 								aria-label="Remove {a.label}"
 								onclick={() => remove(a.label)}
 							>
-								<X class="size-4" />
-							</button>
+								<Trash2 class="size-4" />
+							</Button>
 						</li>
 					{/each}
 				</ul>
 			{:else}
 				<p class="text-sm text-muted-foreground">
-					Nothing yet — add your spaces and gear, or browse the suggestions tab.
+					Nothing yet. Add your spaces and gear, or browse the suggestions tab.
 				</p>
 			{/if}
 		</Tabs.Content>
@@ -274,7 +326,7 @@
 			{#if !aiHidden}
 				<Button
 					type="button"
-					variant="outline"
+					variant="ghost"
 					size="sm"
 					class="gap-1.5"
 					disabled={aiLoading}

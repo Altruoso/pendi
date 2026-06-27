@@ -11,7 +11,7 @@ import type {
   HealthSnapshot,
 } from "@pendi/types";
 import { outcomeOffset } from "./activities.js";
-import { localDateOf, localMinutesOf } from "./health.js";
+import { localDateOf, localMinutesOf, sleepNeedMin } from "./health.js";
 import {
   BLOCK_KERNEL_DECAY_MIN,
   DIP_TUNING,
@@ -373,9 +373,14 @@ export function sleepMultiplier(
   health: HealthSnapshot | undefined,
   profile: OnboardingProfile,
   date: string,
-  needMin = 480,
+  needMinOverride?: number,
 ): number {
   if (!healthAppliesOn(health, date)) return 1;
+  // The user's real per-cycle sleep need (their quota, else the age band) —
+  // never a flat 480, so a teen (540) or senior (450) is scored against their
+  // own target. Mirrors needMinFor() without importing pursuits (cycle-free).
+  const needMin =
+    needMinOverride ?? profile.quotas?.sleepMin ?? sleepNeedMin(profile.age);
   const debt = health.sleepDebt;
   const napCredit =
     (health.naps ?? []).reduce((sum, n) => sum + n.asleepMin, 0) *

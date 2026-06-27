@@ -14,6 +14,7 @@
  *    blocks — never anchors, social, relax, or exercise.
  */
 import type {
+  CycleActuals,
   DayBalance,
   GameDisposition,
   GoalCategory,
@@ -400,18 +401,26 @@ export function quotaReportFor(
   profile: OnboardingProfile,
   balance: DayBalance,
   blocks: PlanBlock[],
+  actuals?: CycleActuals,
 ): QuotaReport {
   const sum = (kind: string) =>
     blocks.filter((b) => b.kind === kind).reduce((n, b) => n + durOf(b), 0);
   const mealMin = sum("meal");
-  const socialPlanned = balance.connectionMin ?? sum("connection");
+  const plannedSocial = balance.connectionMin ?? sum("connection");
   const sleepTarget = needMinFor(profile);
   const youTimeTarget = youTimeTargetFor(profile);
   const socialTarget = socialTargetFor(profile);
-  const youTimePlanned = Math.max(
-    0,
-    balance.freeMin + balance.personalMin - mealMin - socialPlanned,
-  );
+  // Reality over allotment: a logged actual (you-time / social) is what
+  // actually happened, so it speaks over the plan for unmet-need detection —
+  // the same policy the donut already applies (docs/GOALS.md). A user who
+  // logged a real social/solo cycle is never nudged "under" against the plan.
+  const socialPlanned = actuals?.socialMin ?? plannedSocial;
+  const youTimePlanned =
+    actuals?.youTimeMin ??
+    Math.max(
+      0,
+      balance.freeMin + balance.personalMin - mealMin - plannedSocial,
+    );
 
   // Bands stretch to embrace a user-set target (canonical by definition).
   const youFloor = Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget);
@@ -580,12 +589,17 @@ export function placePursuitBlock(
   pursuits: readonly Pursuit[] | undefined,
   excluded: ReadonlySet<string>,
   balance?: DayBalance,
+  actuals?: CycleActuals,
 ): PlanBlock | null {
   if (!pursuits?.length) return null;
   if (blocks.some((b) => b.uid.startsWith("pursuit-push-"))) return null;
   if (inCompletionCooldown(pursuits, date)) return null;
 
-  const report = balance ? quotaReportFor(profile, balance, blocks) : null;
+  // Reality over allotment: a logged you-time/social cycle steers the
+  // starvation check below, the same as need-detection (docs/GOALS.md).
+  const report = balance
+    ? quotaReportFor(profile, balance, blocks, actuals)
+    : null;
   const deficitOf = (p: Pursuit): number => {
     if (!report) return 0;
     const bucket = pursuitQuotaBucketOf(p);
@@ -649,16 +663,25 @@ export function placePursuitBlock(
       return at < bt ? -1 : 1;
     });
 
-  // A deadline inside the horizon outranks leisure for the day's one slot.
-  const chosen: { p: Pursuit; d: number | null } | null =
-    obligationCandidates.length > 0
-      ? {
-          p: obligationCandidates[0],
-          d: goalDistanceOf(obligationCandidates[0]),
-        }
-      : leisureCandidates.length > 0
-        ? leisureCandidates[0]
-        : null;
+  // A deadline inside the horizon outranks leisure for the day's one slot —
+  // have-to goals need scheduled structure (Milyavskaya 2015). EXCEPTION: on a
+  // you-time-starved day, the slot goes to a leisure pursuit that's genuinely
+  // near the finish line instead. Restorative time is a deficit to relieve too
+  // (the you-time floor is stress-mediated — Sharif 2021; detachment restores —
+  // Sonnentag & Fritz 2007), and the obligation still has its standing
+  // practice/exam blocks for deadline coverage, so the deadline isn't dropped.
+  const topObligation = obligationCandidates[0] ?? null;
+  const topLeisure = leisureCandidates[0] ?? null;
+  const youTimeStarved = report?.youTime.state === "under";
+  const leisureFirst =
+    topLeisure != null &&
+    youTimeStarved &&
+    topLeisure.d <= PURSUIT_TUNING.pushMaxDistance;
+  const chosen: { p: Pursuit; d: number | null } | null = leisureFirst
+    ? topLeisure
+    : topObligation != null
+      ? { p: topObligation, d: goalDistanceOf(topObligation) }
+      : topLeisure;
   if (!chosen) return null;
   const { p, d } = chosen;
   const obligation = hasTag(p, "obligation");

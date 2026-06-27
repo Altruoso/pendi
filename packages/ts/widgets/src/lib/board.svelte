@@ -28,15 +28,19 @@
 		LayoutGrid,
 		ChevronDown,
 		Trash2,
-		Maximize2
+		Maximize2,
+		Settings2
 	} from '@lucide/svelte';
 
 	let {
 		ctx,
-		onOpenWidget
+		onOpenWidget,
+		onConfigure
 	}: {
 		ctx: WidgetContext;
 		onOpenWidget: (type: string) => void;
+		/** Open a placement's app-owned configurator (e.g. the media picker). */
+		onConfigure?: (uid: string, type: string) => void;
 	} = $props();
 
 	let editing = $state(false);
@@ -114,10 +118,20 @@
 	}
 
 	function gridstack(node: HTMLElement) {
+		// SQUARE cells, sized to the CONTAINER (not the window). gridstack's own
+		// `cellHeight: 'auto'` divides by `_widthOrContainer()`, which falls back to
+		// `window.innerWidth` when the element's width reads 0 at init — so on a
+		// narrow board inside a wide window it made cells tall. We set the row height
+		// to the real column width ourselves (node.clientWidth ÷ columns) and re-apply
+		// it whenever the container resizes, so a 1×1 tile is always a square.
+		const squareCell = () => {
+			const w = node.clientWidth;
+			return w > 0 ? Math.round(w / dims.columns) : 0;
+		};
 		const g = GridStack.init(
 			{
 				column: dims.columns,
-				cellHeight: dims.cellHeight,
+				cellHeight: squareCell() || 130,
 				margin: 8,
 				animate: !reduceMotion(),
 				float: true,
@@ -126,6 +140,15 @@
 			},
 			node
 		);
+		const applySquare = () => {
+			const px = squareCell();
+			if (px > 0) g.cellHeight(px);
+		};
+		// ResizeObserver delivers an initial callback (with the real, laid-out width)
+		// and one on every container resize — so a 0-width read at init self-corrects.
+		const ro =
+			typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => applySquare()) : undefined;
+		ro?.observe(node);
 		g.on('change', (_e: Event, items: GridStackNode[]) =>
 			dashboards.applyGeometry(
 				items.map((i) => ({ id: i.id as string | undefined, x: i.x, y: i.y, w: i.w, h: i.h }))
@@ -146,6 +169,7 @@
 		grid = g;
 		return {
 			destroy() {
+				ro?.disconnect();
 				g.offAll();
 				g.destroy(false);
 				if (grid === g) grid = undefined;
@@ -297,6 +321,16 @@
 											<span class="truncate">{T.title}</span>
 										</span>
 										<span class="flex shrink-0 items-center gap-0.5">
+											{#if T.configurable && onConfigure}
+												<button
+													type="button"
+													class="rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+													aria-label="Configure widget"
+													onclick={() => onConfigure?.(w.uid, w.type)}
+												>
+													<Settings2 class="size-3" />
+												</button>
+											{/if}
 											{#if T.allowedSizes.length > 1}
 												<button
 													type="button"
@@ -319,7 +353,13 @@
 									</div>
 								{/if}
 								<div class="min-h-0 flex-1">
-									<C size={w.size} {ctx} {editing} onOpen={() => onOpenWidget(w.type)} />
+									<C
+										size={w.size}
+										ctx={{ ...ctx, config: w.config ?? {} }}
+										{editing}
+										onOpen={() => onOpenWidget(w.type)}
+										onConfigure={onConfigure ? () => onConfigure(w.uid, w.type) : undefined}
+									/>
 								</div>
 							</div>
 						{/if}

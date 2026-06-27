@@ -2204,15 +2204,21 @@ export const RemoveReactionRequest = z.object({
 });
 export type RemoveReactionRequest = z.infer<typeof RemoveReactionRequest>;
 
-// ── Media library (custom emoji / sticker / saved gif) ───────────────────────
+// ── Media library (custom emoji / sticker / saved gif / widget media) ────────
 // A personal (and optionally instance-`global`) library. An emoji and a sticker
 // are the SAME asset — `kind` is only the picker's default size hint; render
 // size is driven by `:code:` (inline) vs `::code::` (block) in message text.
-// Uploads are transcoded to WebP server-side; a saved Klipy gif keeps its CDN
-// url. `keywords` power the `:`-autocomplete (so `:amazed:` and `:surprised:`
-// can resolve the same art).
+// emoji/sticker/gif uploads are transcoded to WebP server-side; a saved Klipy
+// gif keeps its CDN url. `keywords` power the `:`-autocomplete (so `:amazed:`
+// and `:surprised:` can resolve the same art).
+//
+// `media` is the odd one out: a full-fidelity image OR video the user picks for
+// the home "Showcase" widget. It is stored AS-IS (no WebP transcode, so APNG /
+// animated WebP / alpha GIF / video survive intact), allows a larger 25 MB cap,
+// carries no shortcode, and is served with a long-lived, cacheable presigned GET
+// (a heavy video must not re-download on every render — see the library service).
 
-export const LibraryItemKind = z.enum(["emoji", "sticker", "gif"]);
+export const LibraryItemKind = z.enum(["emoji", "sticker", "gif", "media"]);
 export type LibraryItemKind = z.infer<typeof LibraryItemKind>;
 
 export const LibraryItemScope = z.enum(["user", "global"]);
@@ -2230,6 +2236,43 @@ export const LIBRARY_UPLOAD_MIME = new Set([
   "image/webp",
 ]);
 export const LIBRARY_MAX_BYTES = 8 * 1024 * 1024; // 8 MB pre-transcode
+
+/** Upload allowlist for `media` (Showcase widget) assets — stored as-is, NOT
+ *  transcoded, so animated/alpha formats and video survive. APNG arrives from
+ *  browsers as `image/png`; `image/apng` is listed for callers that label it. */
+export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
+  "image/png",
+  "image/apng",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "video/mp4",
+  "video/webm",
+]);
+/** `media` is full-fidelity (incl. video), so it gets the larger message cap. */
+export const LIBRARY_MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB, stored as-is
+
+/** File extension for a stored `media` object, by content type (key suffix so
+ *  the presigned GET serves a correct Content-Type for `<img>`/`<video>`). */
+export function libraryMediaExt(contentType: string): string {
+  switch (contentType) {
+    case "image/png":
+    case "image/apng":
+      return "png";
+    case "image/jpeg":
+      return "jpg";
+    case "image/gif":
+      return "gif";
+    case "image/webp":
+      return "webp";
+    case "video/mp4":
+      return "mp4";
+    case "video/webm":
+      return "webm";
+    default:
+      return "bin";
+  }
+}
 
 const Keyword = z.string().trim().toLowerCase().min(1).max(MAX_KEYWORD_LEN);
 const Shortcode = z
@@ -2261,17 +2304,22 @@ export const LibraryItem = z.object({
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
   size: z.number().int().nonnegative().optional(),
+  /** Clip length for `media` videos (drives the player; absent for images). */
+  durationMs: z.number().int().nonnegative().optional(),
   /** Klipy provider slug (for share/report tracking) when source === "klipy". */
   sourceId: z.string().max(256).optional(),
   createdAt: z.iso.datetime(),
 });
 export type LibraryItem = z.infer<typeof LibraryItem>;
 
-/** Presign a raw upload of an emoji/sticker/gif before server-side transcode. */
+/** Presign a raw upload before finalizing. `kind: "media"` routes to the
+ *  store-as-is path (larger cap, video allowed, no transcode); anything else
+ *  (the default) is an emoji/sticker/gif transcoded to WebP. */
 export const LibraryPresignRequest = z.object({
   contentType: z.string().max(100),
   size: z.number().int().nonnegative(),
   sha256: z.string().optional(),
+  kind: LibraryItemKind.optional(),
 });
 export type LibraryPresignRequest = z.infer<typeof LibraryPresignRequest>;
 
@@ -2284,7 +2332,10 @@ export const LibraryPresignResponse = z.object({
 });
 export type LibraryPresignResponse = z.infer<typeof LibraryPresignResponse>;
 
-/** Finalize an uploaded asset into a library item (server transcodes to WebP). */
+/** Finalize an uploaded asset into a library item. emoji/sticker/gif are
+ *  transcoded to WebP server-side; `media` is stored as-is (the client supplies
+ *  the real mimeType + probed dimensions/duration since the server never decodes
+ *  it). gif + media carry no shortcode. */
 export const CreateLibraryItemRequest = z
   .object({
     rawKey: z.string().min(1).max(512),
@@ -2292,8 +2343,13 @@ export const CreateLibraryItemRequest = z
     shortcode: Shortcode.optional(),
     keywords: z.array(Keyword).max(MAX_KEYWORDS).default([]),
     scope: LibraryItemScope.default("user"),
+    /** `media` only — the original content type + client-probed metadata. */
+    mimeType: z.string().max(100).optional(),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+    durationMs: z.number().int().nonnegative().optional(),
   })
-  .refine((d) => d.kind === "gif" || !!d.shortcode, {
+  .refine((d) => d.kind === "gif" || d.kind === "media" || !!d.shortcode, {
     message: "Emoji and stickers need a shortcode",
     path: ["shortcode"],
   });

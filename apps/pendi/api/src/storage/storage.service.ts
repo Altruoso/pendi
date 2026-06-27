@@ -111,9 +111,13 @@ export class StorageService implements OnModuleInit {
     );
   }
 
-  async presignGet(key: string, ttl?: number): Promise<PresignedGet> {
+  async presignGet(
+    key: string,
+    ttl?: number,
+    opts?: { cacheControl?: string },
+  ): Promise<PresignedGet> {
     const store = await this.ensureReady();
-    return store.presignGet(key, ttl ?? this.config.presignTtl);
+    return store.presignGet(key, ttl ?? this.config.presignTtl, opts);
   }
 
   async headObject(key: string): Promise<ObjectHead | null> {

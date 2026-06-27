@@ -251,7 +251,7 @@
 		<div class="flex gap-2">
 			<Input
 				bind:value={newTitle}
-				placeholder="Something on your plate — clean the desk, call mom…"
+				placeholder="Something on your plate: clean the desk, call mom…"
 			/>
 			<Button
 				type="button"
@@ -349,7 +349,7 @@
 
 		{#if !open.length && !deliveredNudges.length && !upcomingNudges.length}
 			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-				Nothing on your plate. Add the small stuff here — give it a time to be reminded, or link a
+				Nothing on your plate. Add the small stuff here: give it a time to be reminded, or link a
 				to-do to a practice to make it a promise to yourself.
 			</p>
 		{/if}

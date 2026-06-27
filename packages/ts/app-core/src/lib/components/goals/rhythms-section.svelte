@@ -89,7 +89,7 @@
 			const updated = await api.updateRhythm(r.id, { lastDoneAt: today() });
 			onSaved(updated);
 			suggestions = suggestions.filter((s) => s.rhythmId !== r.id);
-			toast.success(`Nice — ${r.label} marked done.`);
+			toast.success(`Nice, ${r.label} marked done.`);
 		} catch {
 			toast.error("Couldn't update that.");
 		}
@@ -178,18 +178,20 @@
 	<SectionHeader
 		icon={Clock}
 		title="Rhythms"
-		subtitle="The things you like coming back to — a chore, a console, a hobby. Track when you last did one and Pendi will gently surface what's gone quiet. Entirely optional."
-	/>
-
-	<div class="flex flex-wrap gap-2">
-		<Button variant="outline" size="sm" class="gap-1.5" disabled={suggesting} onclick={suggest}>
-			<Sparkles class="size-4" />
-			{suggesting ? 'Looking…' : 'Suggest something to pick up'}
-		</Button>
-		<Button variant="outline" size="sm" class="gap-1.5" onclick={openCreate}>
-			<Plus class="size-4" /> Track something
-		</Button>
-	</div>
+		subtitle="Things you like coming back to. Pendi nudges what's gone quiet."
+	>
+		{#snippet actions()}
+			<div class="flex items-center gap-1.5">
+				<Button variant="ghost" size="sm" disabled={suggesting} onclick={suggest}>
+					<Sparkles class="size-4" />
+					{suggesting ? 'Looking…' : 'Suggest'}
+				</Button>
+				<Button variant="outline" size="sm" onclick={openCreate}>
+					<Plus class="size-4" /> Add
+				</Button>
+			</div>
+		{/snippet}
+	</SectionHeader>
 
 	<!-- Suggestions -->
 	{#if suggestions.length}
@@ -231,7 +233,7 @@
 		</div>
 	{:else if suggested}
 		<p class="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-			Nothing's gone quiet right now — you're keeping up beautifully. Check back another day.
+			Nothing's gone quiet right now. You're keeping up beautifully; check back another day.
 		</p>
 	{/if}
 
@@ -260,22 +262,26 @@
 					>
 						<Check class="size-3.5" /> Did it
 					</Button>
-					<button
+					<Button
 						type="button"
-						class="shrink-0 rounded-md p-1.5 text-muted-foreground hover:text-foreground"
+						variant="ghost"
+						size="icon"
+						class="shrink-0 text-muted-foreground hover:text-foreground"
 						aria-label="Edit {r.label}"
 						onclick={() => openEdit(r)}
 					>
-						<Pencil class="size-3.5" />
-					</button>
-					<button
+						<Pencil class="size-4" />
+					</Button>
+					<Button
 						type="button"
-						class="shrink-0 rounded-md p-1.5 text-muted-foreground hover:text-foreground"
+						variant="ghost"
+						size="icon"
+						class="shrink-0 text-muted-foreground hover:text-destructive"
 						aria-label="Remove {r.label}"
 						onclick={() => remove(r)}
 					>
-						<Trash2 class="size-3.5" />
-					</button>
+						<Trash2 class="size-4" />
+					</Button>
 				</div>
 			{/each}
 		</div>
@@ -283,8 +289,8 @@
 		<div class="rounded-xl border border-dashed p-6 text-center">
 			<Clock class="mx-auto size-6 text-muted-foreground" />
 			<p class="mt-2 text-sm text-muted-foreground">
-				Nothing tracked yet. Add the things you'd hate to let slide — tidying your desk, the console
-				gathering dust, the hobby you miss — and Pendi will keep a gentle eye out.
+				Nothing tracked yet. Add the things you'd hate to let slide (tidying your desk, the console
+				gathering dust, the hobby you miss), and Pendi will keep a gentle eye out.
 			</p>
 		</div>
 	{/if}

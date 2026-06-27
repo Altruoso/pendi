@@ -9,6 +9,7 @@ import type {
 	GoalCategory,
 	NatureTag
 } from '@pendi/types';
+import { WAKE_OVERRIDE_UID } from '@pendi/engine';
 import { api } from './api.js';
 
 export type Weekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
@@ -174,4 +175,24 @@ export async function removeAll(date: string, block: PlanBlock): Promise<void> {
 		validFrom: today(),
 		source: 'user'
 	});
+}
+
+// ── Per-date wake override (the manual counterpart to the chat set_wake_time
+// tool — never AI-gated). Rides the override system as the special uid `wake`;
+// the engine re-anchors that day's energy curve and back-plans the bedtime. ──
+
+/** Set a one-off wake time ("HH:MM") for a single date (overrides the standing
+ *  wake just for that day). */
+export function setWakeForDay(date: string, hhmm: string): Promise<void> {
+	return api.saveOverride({
+		date,
+		uid: WAKE_OVERRIDE_UID,
+		op: 'modify',
+		patch: { startLocal: hhmm }
+	});
+}
+
+/** Clear a one-off wake override, returning the day to the standing wake. */
+export function clearWakeForDay(date: string): Promise<void> {
+	return api.deleteOverride(date, WAKE_OVERRIDE_UID);
 }

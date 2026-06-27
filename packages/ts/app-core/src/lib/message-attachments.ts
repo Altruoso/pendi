@@ -6,6 +6,8 @@
 import {
 	DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
 	LIBRARY_MAX_BYTES,
+	LIBRARY_MEDIA_MAX_BYTES,
+	LIBRARY_MEDIA_UPLOAD_MIME,
 	LIBRARY_UPLOAD_MIME,
 	type SendAttachment
 } from '@pendi/types';
@@ -158,6 +160,82 @@ export async function uploadLibraryRaw(
 	});
 	await putWithProgress(presign.uploadUrl, presign.requiredHeaders, file, onProgress);
 	return presign.rawKey;
+}
+
+/** Allowed source types for a Showcase-widget `media` upload (stored as-is — no
+ *  transcode, so animated/alpha formats and video survive). Larger 25 MB cap. */
+export function isLibraryMediaAccepted(file: File): string | null {
+	if (!LIBRARY_MEDIA_UPLOAD_MIME.has(file.type)) {
+		return 'Use an image (PNG, JPEG, GIF, WebP) or a video (MP4, WebM).';
+	}
+	if (file.size > LIBRARY_MEDIA_MAX_BYTES) {
+		return `That file is too large (max ${formatBytes(LIBRARY_MEDIA_MAX_BYTES)}).`;
+	}
+	return null;
+}
+
+/** What a finished `media` upload hands back: the final S3 `rawKey` (already the
+ *  permanent key — media isn't transcoded), plus the metadata `createLibraryItem`
+ *  needs since the server never decodes the bytes. */
+export interface LibraryMediaUpload {
+	rawKey: string;
+	mimeType: string;
+	width?: number;
+	height?: number;
+	durationMs?: number;
+}
+
+/** Validate → probe (dims + video duration) → presign(kind:"media") → PUT. */
+export async function uploadLibraryMedia(
+	file: File,
+	onProgress?: (fraction: number) => void
+): Promise<LibraryMediaUpload> {
+	const rejection = isLibraryMediaAccepted(file);
+	if (rejection) throw new Error(rejection);
+	const probe = await probeMedia(file);
+	const presign = await api.presignLibraryUpload({
+		contentType: file.type,
+		size: file.size,
+		kind: 'media'
+	});
+	await putWithProgress(presign.uploadUrl, presign.requiredHeaders, file, onProgress);
+	return {
+		rawKey: presign.rawKey,
+		mimeType: file.type,
+		...(probe.width ? { width: probe.width } : {}),
+		...(probe.height ? { height: probe.height } : {}),
+		...(probe.durationMs != null ? { durationMs: probe.durationMs } : {})
+	};
+}
+
+/** Probe an image's dimensions, or a video's dimensions + duration, for the
+ *  widget's aspect ratio (best-effort; resolves empty on failure/timeout). */
+function probeMedia(file: File): Promise<{ width?: number; height?: number; durationMs?: number }> {
+	if (!file.type.startsWith('video/')) return probeDimensions(file, 'image');
+	return new Promise((resolve) => {
+		const url = URL.createObjectURL(file);
+		let done = false;
+		const finish = (r: { width?: number; height?: number; durationMs?: number }) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			URL.revokeObjectURL(url);
+			resolve(r);
+		};
+		const timer = setTimeout(() => finish({}), 5000);
+		const v = document.createElement('video');
+		v.preload = 'metadata';
+		v.onloadedmetadata = () => {
+			const d = v.duration;
+			finish({
+				width: v.videoWidth || undefined,
+				height: v.videoHeight || undefined,
+				durationMs: isFinite(d) && d > 0 ? Math.round(d * 1000) : undefined
+			});
+		};
+		v.onerror = () => finish({});
+		v.src = url;
+	});
 }
 
 function probeDimensions(

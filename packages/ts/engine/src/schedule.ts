@@ -15,6 +15,7 @@ import type {
   ScheduleVersion,
   DayOverride,
   DayBalance,
+  CycleActuals,
   HealthSnapshot,
   MediaRelease,
   Pursuit,
@@ -67,6 +68,7 @@ import {
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
+import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
 // here so existing `from "./schedule.js"` import sites keep working.
@@ -410,13 +412,17 @@ export function buildBaseSchedule(
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
       // Demand-matching: high-demand goals want high-energy slots, restful ones
-      // want the valleys, flexible ones sit near the middle.
+      // want the valleys, flexible ones sit near the middle, and creative work
+      // wants the OFF-peak — low-ish but still awake — where insight flows best
+      // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
       const energyScore =
         cfg.energyBias === "high"
           ? en
           : cfg.energyBias === "low"
             ? 1 - en
-            : 1 - Math.abs(en - 0.5);
+            : cfg.energyBias === "creative"
+              ? 1 - Math.abs(en - 0.35)
+              : 1 - Math.abs(en - 0.5);
       const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
       // Within a chosen window, prefer its center (replaces the old
       // earliest-wins tiebreak that crammed goals into the early morning).
@@ -541,6 +547,10 @@ export interface ExpandOptions {
   /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
    *  evening session; the day's quota report reads the user's quotas. */
   pursuits?: Pursuit[];
+  /** User-logged actuals (social / you-time) for THIS cycle — reality over
+   *  allotment for unmet-need detection, so a logged cycle isn't nudged
+   *  "under" against the plan (docs/GOALS.md). */
+  actuals?: CycleActuals;
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -694,6 +704,97 @@ function placeReleaseBlock(
     energyRequirement: 0.25,
     expectedEnergyDelta: defaultDelta("leisure"),
     value: 0.55,
+  };
+}
+
+/**
+ * Place at most one suggested REVIEW session for the rustiest eternal pursuit
+ * whose recall has slipped (spaced practice — docs/research; FSRS-lite in
+ * retention.ts). Eternal practices ("perfect the piano") have no finish line
+ * and so otherwise get no scheduled time at all; the forgetting curve, derived
+ * from the spacing of their own logged sessions, is their backing — a gentle,
+ * dismissable nudge to keep a skill from going quiet, never a chore.
+ */
+function placePracticeReviewBlock(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  effectiveSleepMin: number,
+  pursuits: readonly Pursuit[] | undefined,
+  excluded: ReadonlySet<string>,
+): PlanBlock | null {
+  if (!pursuits?.length) return null;
+  // The rustiest DUE eternal practice (lowest current recall) leads.
+  const nowISO = `${date}T12:00:00Z`;
+  let best: { p: Pursuit; r: number } | null = null;
+  for (const p of pursuits) {
+    if (p.status !== "active" || p.kind !== "eternal" || !p.log.length)
+      continue;
+    const uid = `practice-${slug(p.id)}`;
+    if (excluded.has(uid)) continue;
+    // Already has a block today (engine- or user-placed) → leave it alone.
+    if (blocks.some((b) => b.uid === uid || b.interest === p.title)) continue;
+    const fresh = freshnessFromSessions(
+      p.log.map((e) => e.at),
+      nowISO,
+    );
+    if (!fresh || !fresh.due) continue;
+    if (!best || fresh.retrievability < best.r) {
+      best = { p, r: fresh.retrievability };
+    }
+  }
+  if (!best) return null;
+  const p = best.p;
+
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const L = sleep - wake;
+  const from = wake + Math.round(L * 0.55); // evening, after the day's load
+  const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const busy: Interval[] = blocks
+    .map((b) => {
+      const s = unfold(minutesOfISO(b.start));
+      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+      return [s, e] as Interval;
+    })
+    .sort((a, b) => a[0] - b[0]);
+
+  let slot: Interval | null = null;
+  let cursor = from;
+  for (const [s, e] of busy) {
+    if (e <= cursor) continue;
+    if (s - cursor >= 30) {
+      slot = [cursor, Math.min(s, until)];
+      break;
+    }
+    cursor = Math.max(cursor, e);
+    if (cursor >= until) break;
+  }
+  if (!slot && until - cursor >= 30) slot = [cursor, until];
+  if (!slot || slot[1] - slot[0] < 30) return null;
+
+  const dur = Math.min(45, slot[1] - slot[0]);
+  const pct = Math.round(best.r * 100);
+  return {
+    id: `${date}-practice-${slug(p.id)}`,
+    uid: `practice-${slug(p.id)}`,
+    recurring: false,
+    title: p.title,
+    start: isoAt(date, slot[0]),
+    end: isoAt(date, slot[0] + dur),
+    kind: "personal",
+    energy: bandFor(energyAt(curve, slot[0] % 1440)),
+    recommendation: `${p.title} is getting rusty (~${pct}% fresh). A short review keeps the skill sharp; only if you've got the room.`,
+    activityType: "focus",
+    category: "practice",
+    interest: p.title,
+    energyRequirement: 0.5,
+    expectedEnergyDelta: defaultDelta("focus"),
+    value: 0.6,
+    natures: p.nature,
   };
 }
 
@@ -1349,6 +1450,7 @@ export function expandSchedule(
     opts.pursuits,
     excluded,
     computeBalance(profile, blocks),
+    opts.actuals,
   );
   if (pursuitBlock) blocks.push(pursuitBlock);
 
@@ -1364,6 +1466,20 @@ export function expandSchedule(
   if (releaseBlock && !excluded.has(releaseBlock.uid)) {
     blocks.push(releaseBlock);
   }
+
+  // A rusty eternal practice (forgetting curve over its own logged sessions)
+  // earns a gentle review session — the spaced-practice backing for skills
+  // that otherwise have no scheduled time (retention.ts).
+  const practiceBlock = placePracticeReviewBlock(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.pursuits,
+    excluded,
+  );
+  if (practiceBlock) blocks.push(practiceBlock);
 
   // Real sleep debt earns a suggested power nap in the lowest-energy gap.
   const napBlock = placeNapBlock(
@@ -1414,7 +1530,7 @@ export function expandSchedule(
   }));
 
   const balance = computeBalance(profile, blocks);
-  const quota = quotaReportFor(profile, balance, blocks);
+  const quota = quotaReportFor(profile, balance, blocks, opts.actuals);
 
   return {
     date,

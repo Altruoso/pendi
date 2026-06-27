@@ -155,7 +155,7 @@
 				<div class="space-y-2">
 					<div class="flex items-center justify-between">
 						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							{unit === 'Ch' ? 'Chapters' : 'Episodes'} — tap to mark watched
+							{unit === 'Ch' ? 'Chapters' : 'Episodes'}, tap to mark watched
 						</p>
 						<span class="text-xs tabular-nums text-muted-foreground">
 							{t.watchedEpisodes.length}/{eps}
@@ -240,12 +240,12 @@
 						<span class="block text-sm font-medium">Make it a pursuit</span>
 						<span class="block text-xs text-muted-foreground">
 							{#if ongoing(t)}
-								It's still going — log the journey now, set the finish line when it gets one (or
-								pick a catch-up target).
+								It's still going. Log the journey now, set the finish line when it gets one (or pick
+								a catch-up target).
 							{:else if unsizedGame(t)}
-								No playtime estimate yet — log hours now, set your own finish line.
+								No playtime estimate yet. Log hours now, set your own finish line.
 							{:else}
-								Track the journey to the ending — progress, pace, a finish line.
+								Track the journey to the ending: progress, pace, a finish line.
 							{/if}
 						</span>
 					</span>

@@ -2,6 +2,47 @@ import type { Component } from 'svelte';
 import type { GeneratedDayPlan, OnboardingProfile, Todo } from '@pendi/types';
 
 /**
+ * A library media item resolved to something a widget can render. The app
+ * resolves a widget's stored item id via {@link WidgetContext.resolveMedia} (the
+ * package never reaches the API client itself). `url` is a stable, long-lived,
+ * cacheable presigned GET, so a heavy video isn't re-fetched on every render.
+ */
+export interface ResolvedMedia {
+	/** Directly assignable to `<img src>` / `<video src>`. */
+	url: string;
+	mimeType: string;
+	/** True → render in `<video>`; otherwise an `<img>` (GIF/APNG/animated-WebP
+	 *  animate natively there, alpha included). */
+	isVideo: boolean;
+	width?: number;
+	height?: number;
+}
+
+/** Slide-to-slide transition for the Showcase slideshow. CSS-driven (Svelte
+ *  transitions) so it runs off the main thread; respects prefers-reduced-motion. */
+export type MediaTransition = 'none' | 'fade' | 'slide' | 'zoom' | 'blur';
+/** Whether a multi-item Showcase advances in order or shuffles. */
+export type MediaOrder = 'sequential' | 'random';
+
+/** The Showcase widget's per-placement config (stored on `PlacedWidget.config`).
+ *  Back-compat: a lone `libraryItemId` (the original single-media shape) is read
+ *  as a one-item slideshow when `libraryItemIds` is absent. */
+export interface MediaWidgetConfig {
+	/** Legacy single-item id (still honored when `libraryItemIds` is empty). */
+	libraryItemId?: string;
+	/** Ordered slideshow of library media ids (1 = static, N = slideshow). */
+	libraryItemIds?: string[];
+	order?: MediaOrder;
+	transition?: MediaTransition;
+	/** Per-slide dwell time in ms before advancing. */
+	intervalMs?: number;
+	fit?: 'cover' | 'contain';
+}
+
+/** Transition kinds in display order (the picker's segmented control). */
+export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'zoom', 'blur'];
+
+/**
  * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
  * width (set by its type in Phase 2) decides how many fit per row; here a widget
  * just declares which footprints it supports. `densityOf` (sizes.ts) buckets
@@ -44,8 +85,14 @@ export interface WidgetContext {
 		remove: (todo: Todo) => void;
 		startFocus: (todo: Todo | null) => void;
 	};
-	/** Per-placement opaque config (future widget types read their slice here). */
+	/** Per-placement opaque config (the board threads each placement's `config`
+	 *  slice in here; widget types read their own keys). */
 	config: Record<string, unknown>;
+	/** Resolve a library media item id to a renderable, cacheable descriptor —
+	 *  app-owned (the package can't reach the API client). Returns `undefined`
+	 *  while resolving (show a loader), `null` when missing/deleted (invite a
+	 *  re-pick), or a {@link ResolvedMedia}. Reactive: re-runs when it lands. */
+	resolveMedia?: (id: string) => ResolvedMedia | null | undefined;
 }
 
 /** Props every widget component receives. */
@@ -57,6 +104,9 @@ export interface WidgetProps {
 	editing: boolean;
 	/** Open the widget's detail/page (the board wires this to a View Transition). */
 	onOpen?: () => void;
+	/** Open this placement's configuration (e.g. the media picker). The board
+	 *  wires it to an app-owned dialog; undefined when no configurator is given. */
+	onConfigure?: () => void;
 }
 
 /** A widget kind in the registry — title, sizes, and its renderer. */
@@ -70,6 +120,9 @@ export interface WidgetType {
 	component: Component<WidgetProps>;
 	/** Hide the widget when it has nothing to show (board renders an empty cell). */
 	available?: (ctx: WidgetContext) => boolean;
+	/** Show a "configure" control in edit mode — the widget reads its placement
+	 *  `config` and is set up through `onConfigure` (e.g. the media picker). */
+	configurable?: boolean;
 }
 
 /** One widget placed on the board — type + variant + gridstack geometry. */

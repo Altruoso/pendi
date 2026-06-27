@@ -8,6 +8,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
+	import SectionHeader from '@pendi/ui/section-header';
 	import { BadgeCheck, GraduationCap, Pencil, Plus, Sparkles, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
@@ -124,7 +125,7 @@
 		removing = true;
 		try {
 			await api.deleteExamPlan(removePlan.id);
-			toast.success('Removed — its practice and any coaching blocks are off your schedule.');
+			toast.success('Removed. Its practice and any coaching blocks are off your schedule.');
 			removePlan = null;
 			await load();
 			onPlanned();
@@ -140,7 +141,7 @@
 		busy = true;
 		try {
 			await api.confirmExamPlan(confirmPlan.id, { examDate: confirmDate, slotLabel: confirmSlot });
-			toast.success('Slot confirmed — practice now trains at the real sitting time.');
+			toast.success('Slot confirmed. Practice now trains at the real sitting time.');
 			confirmPlan = null;
 			await load();
 			onPlanned();
@@ -154,32 +155,31 @@
 
 {#if !unavailable}
 	<div class="space-y-2">
-		<div class="flex items-center justify-between gap-2">
-			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				Exams &amp; big deadlines
-			</p>
-			<div class="flex items-center gap-1.5">
-				<!-- AI is the optional fast path; the form is the door. -->
-				<Button
-					variant="ghost"
-					size="sm"
-					class="gap-1 text-xs text-muted-foreground"
-					href="/chat/pendi?draft={encodeURIComponent(
-						'Set up exam prep for me — ask me what exam, the date if I know it, and when it usually sits.'
-					)}"
-				>
-					<Sparkles class="size-3.5" /> Ask Pendi
-				</Button>
-				<Button variant="outline" size="sm" onclick={() => openCreate(null)}>
-					<Plus class="size-3.5" /> Add your own
-				</Button>
-			</div>
-		</div>
-		<p class="text-xs text-muted-foreground">
-			An exam is never a hobby — it's an obligation you've chosen. Prep becomes a pursuit with
-			practice pinned to the sitting time, counted under your ceiling. Presets below only prefill
-			the form — dates and slots go stale, so review before saving; everything stays editable after.
-		</p>
+		<SectionHeader
+			level={3}
+			icon={GraduationCap}
+			title="Exams & big deadlines"
+			subtitle="Prep that trains at the real sitting time."
+		>
+			{#snippet actions()}
+				<div class="flex items-center gap-1.5">
+					<!-- AI is the optional fast path; the form is the door. -->
+					<Button
+						variant="ghost"
+						size="sm"
+						class="text-muted-foreground"
+						href="/chat/pendi?draft={encodeURIComponent(
+							'Set up exam prep for me: ask me what exam, the date if I know it, and when it usually sits.'
+						)}"
+					>
+						<Sparkles class="size-4" /> Ask Pendi
+					</Button>
+					<Button variant="outline" size="sm" onclick={() => openCreate(null)}>
+						<Plus class="size-4" /> Add
+					</Button>
+				</div>
+			{/snippet}
+		</SectionHeader>
 
 		{#if plans.length}
 			<ul class="space-y-2">
@@ -198,7 +198,7 @@
 										? ` · ${plan.slot.label} (${formatClock(plan.slot.start)}–${formatClock(plan.slot.end)})`
 										: ''}
 								{:else}
-									Tentative — confirm your slot once admit cards are out.
+									Tentative. Confirm your slot once admit cards are out.
 								{/if}
 							</span>
 						</span>
@@ -324,7 +324,7 @@
 				<Dialog.Description>
 					This clears the pursuit and takes its practice{removePlan.config?.coaching
 						? ' and coaching'
-						: ''} blocks off your schedule. No judgment — plans change.
+						: ''} blocks off your schedule. No judgment. Plans change.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="flex justify-end gap-2">

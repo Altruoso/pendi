@@ -9,10 +9,12 @@
 		Pursuit,
 		PursuitSuggestion
 	} from '@pendi/types';
-	import { inCompletionCooldown, sortPursuits } from '@pendi/engine';
+	import { inCompletionCooldown, pursuitPushUid, sortPursuits } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
-	import { Flag, PartyPopper, Plus, X } from '@lucide/svelte';
+	import SectionHeader from '@pendi/ui/section-header';
+	import { Flag, PartyPopper, Plus, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
 	import PursuitCard from './pursuit-card.svelte';
@@ -41,6 +43,33 @@
 	let pushFor = $state<Pursuit | null>(null);
 	let pushOpen = $state(false);
 	let celebrationDismissed = $state(false);
+	// Pursuit ids whose finish-push schedule layer is currently live — read off
+	// the resolved schedule (the push version carries `pursuit-push-<id>` blocks)
+	// so the card can offer a manual Cancel, the counterpart to the chat tool.
+	let activePushIds = $state<string[]>([]);
+
+	async function refreshActivePushes() {
+		try {
+			const v = await api.getSchedule(today());
+			const pushUids = new Set(
+				v.blocks.filter((b) => b.uid.startsWith('pursuit-push-')).map((b) => b.uid)
+			);
+			activePushIds = pursuits.filter((p) => pushUids.has(pursuitPushUid(p.id))).map((p) => p.id);
+		} catch {
+			/* no schedule available (e.g. nothing booked) — leave the set as-is */
+		}
+	}
+
+	async function cancelPush(p: Pursuit) {
+		try {
+			await api.cancelFinishPush(p.id);
+			bumpPlanSignal();
+			await refreshActivePushes();
+			toast.success(`Finish push for "${p.title}" cancelled. Paused blocks are back.`);
+		} catch {
+			toast.error("Couldn't cancel the push just now.");
+		}
+	}
 
 	const today = (): string => new Date().toISOString().slice(0, 10);
 	// Canonical shelf order (drag order wins) — same comparator the server
@@ -157,7 +186,7 @@
 		try {
 			pursuits = await api.reorderPursuits({ ids });
 		} catch {
-			toast.error("Couldn't save that order — it may not stick.");
+			toast.error("Couldn't save that order. It may not stick.");
 		}
 	}
 
@@ -227,6 +256,7 @@
 		} catch (err) {
 			if (!(err instanceof ServerRequiredError)) suggestions = [];
 		}
+		void refreshActivePushes();
 	});
 </script>
 
@@ -237,13 +267,25 @@
 			<div class="h-24 animate-pulse rounded-xl bg-muted"></div>
 		</div>
 	{:else}
+		<SectionHeader
+			icon={Flag}
+			title="Pursuits"
+			subtitle="Things you want to finish, paced with you."
+		>
+			{#snippet actions()}
+				<Button variant="outline" size="sm" onclick={openCreate}>
+					<Plus class="size-4" /> Add
+				</Button>
+			{/snippet}
+		</SectionHeader>
+
 		{#if justFinished && cooling && !celebrationDismissed}
 			<!-- The celebration card — and deliberately NOT "what's next?". -->
 			<div class="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
 				<PartyPopper class="size-5 shrink-0 text-primary" />
 				<p class="min-w-0 flex-1 text-sm">
-					<span class="font-medium">{justFinished.title}</span> — finished. Let it breathe; the next thing
-					can wait a few days.
+					<span class="font-medium">{justFinished.title}</span>, finished. Let it breathe; the next
+					thing can wait a few days.
 				</p>
 				<button
 					type="button"
@@ -254,15 +296,6 @@
 				</button>
 			</div>
 		{/if}
-
-		<div class="flex items-center justify-between">
-			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				{active.length ? `Active (${active.length})` : 'Pursuits'}
-			</p>
-			<Button variant="outline" size="sm" onclick={openCreate}>
-				<Plus class="size-3.5" /> New pursuit
-			</Button>
-		</div>
 
 		{#if active.length}
 			<div bind:this={listEl} class="space-y-2.5">
@@ -276,9 +309,11 @@
 						<PursuitCard
 							pursuit={p}
 							linkedMedia={mediaFor(p)}
+							pushActive={activePushIds.includes(p.id)}
 							{onChanged}
 							onEdit={openEdit}
 							onFinishPush={openPush}
+							onCancelPush={cancelPush}
 							onGrip={active.length > 1 ? (e) => gripDown(e, p) : undefined}
 							onNudge={active.length > 1 ? (dir) => nudge(p, dir) : undefined}
 						/>
@@ -289,7 +324,7 @@
 			<div class="rounded-xl border border-dashed p-6 text-center">
 				<Flag class="mx-auto size-6 text-muted-foreground" />
 				<p class="mt-2 text-sm text-muted-foreground">
-					Pick something you'd love to finish — a show, a game, a book — and Pendi will pace it with
+					Pick something you'd love to finish (a show, a game, a book), and Pendi will pace it with
 					you. No streaks, no guilt, just a finish line worth reaching.
 				</p>
 			</div>
@@ -301,10 +336,9 @@
 					Already on your lists
 				</p>
 				<p class="text-xs text-muted-foreground">
-					Things you track in <a
-						href={resolve('/goals?tab=mylife')}
-						class="underline-offset-2 hover:underline">your library</a
-					> that could become pursuits — anything there promotes from its detail view too.
+					From <a href={resolve('/goals?tab=mylife')} class="underline-offset-2 hover:underline"
+						>your library</a
+					>. Tap one to give it a finish line.
 				</p>
 				{#each allSuggestions ? suggestions : suggestions.slice(0, 4) as s (s.title)}
 					<SuggestionChip
@@ -332,16 +366,18 @@
 		{#if shelved.length}
 			<div class="space-y-2">
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Shelved — waiting, not judging ({shelved.length})
+					Shelved: waiting, not judging ({shelved.length})
 				</p>
 				<div class="space-y-2.5">
 					{#each shelved as p (p.id)}
 						<PursuitCard
 							pursuit={p}
 							linkedMedia={mediaFor(p)}
+							pushActive={activePushIds.includes(p.id)}
 							{onChanged}
 							onEdit={openEdit}
 							onFinishPush={openPush}
+							onCancelPush={cancelPush}
 						/>
 					{/each}
 				</div>
@@ -372,15 +408,17 @@
 									>{p.completedAt.slice(0, 10)}</span
 								>
 							{/if}
-							<button
+							<Button
 								type="button"
-								class="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+								variant="ghost"
+								size="icon"
+								class="shrink-0 text-muted-foreground hover:text-destructive"
 								aria-label="Remove from finished"
-								title="Remove — the win was real, the row doesn't have to stay"
+								title="Remove: the win was real, the row doesn't have to stay"
 								onclick={() => removePursuit(p)}
 							>
-								<X class="size-3.5" />
-							</button>
+								<Trash2 class="size-3.5" />
+							</Button>
 						</li>
 					{/each}
 				</ul>
@@ -398,5 +436,10 @@
 />
 
 {#if pushFor}
-	<FinishPushDialog bind:open={pushOpen} pursuit={pushFor} {profile} onBooked={() => {}} />
+	<FinishPushDialog
+		bind:open={pushOpen}
+		pursuit={pushFor}
+		{profile}
+		onBooked={refreshActivePushes}
+	/>
 {/if}

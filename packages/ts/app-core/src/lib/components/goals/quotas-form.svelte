@@ -46,7 +46,7 @@
 					const updated = await api.saveQuotas(f.data);
 					open = false;
 					onSaved(updated);
-					toast.success('Saved — your cycles know their shape now.');
+					toast.success('Saved. Your cycles know their shape now.');
 				} catch {
 					toast.error("Couldn't save your quotas.");
 				}
@@ -76,7 +76,7 @@
 		<Dialog.Header>
 			<Dialog.Title>Time quotas</Dialog.Title>
 			<Dialog.Description>
-				Per wake-to-sleep cycle — Pendi follows your rhythm, not the calendar. Soft targets, never
+				Per wake-to-sleep cycle. Pendi follows your rhythm, not the calendar. Soft targets, never
 				alarms.
 			</Dialog.Description>
 		</Dialog.Header>
@@ -95,7 +95,7 @@
 							bind:value={
 								() => hoursOf($formData.sleepMin), (v) => ($formData.sleepMin = minOf(String(v)))
 							}
-							placeholder={`${sleepDefaultH} — typical for your age`}
+							placeholder={`${sleepDefaultH}, typical for your age`}
 						/>
 					{/snippet}
 				</Form.Control>
@@ -116,7 +116,7 @@
 								() => hoursOf($formData.youTimeMin),
 								(v) => ($formData.youTimeMin = minOf(String(v)))
 							}
-							placeholder={`${youTimeDefaultH} — most people thrive on 2–5h`}
+							placeholder={`${youTimeDefaultH}, most people thrive on 2–5h`}
 						/>
 					{/snippet}
 				</Form.Control>
@@ -139,13 +139,13 @@
 							bind:value={
 								() => hoursOf($formData.socialMin), (v) => ($formData.socialMin = minOf(String(v)))
 							}
-							placeholder={`${socialDefaultH} — even a short call counts`}
+							placeholder={`${socialDefaultH}, even a short call counts`}
 						/>
 					{/snippet}
 				</Form.Control>
 				<Form.Description>
-					Connection is its own thing, never folded into you-time. 0 is a valid choice — yours is
-					the number that counts.
+					Connection is its own thing, never folded into you-time. 0 is a valid choice; yours is the
+					number that counts.
 				</Form.Description>
 				<Form.FieldErrors />
 			</Form.Field>
@@ -166,7 +166,7 @@
 								() => hoursOf($formData.obligatedMaxMin),
 								(v) => ($formData.obligatedMaxMin = minOf(String(v)))
 							}
-							placeholder="e.g. 9 — a note when a day runs over, never a veto"
+							placeholder="e.g. 9, a note when a day runs over, never a veto"
 						/>
 					{/snippet}
 				</Form.Control>
@@ -190,7 +190,7 @@
 					{/snippet}
 				</Form.Control>
 				<Form.Description
-					>A fresh-start landmark — quotas reset, pursuits get a check-in.</Form.Description
+					>A fresh-start landmark: quotas reset, pursuits get a check-in.</Form.Description
 				>
 			</Form.Field>
 

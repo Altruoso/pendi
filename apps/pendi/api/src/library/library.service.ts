@@ -14,7 +14,10 @@ import {
 } from '@pendi/data';
 import {
   LIBRARY_MAX_BYTES,
+  LIBRARY_MEDIA_MAX_BYTES,
+  LIBRARY_MEDIA_UPLOAD_MIME,
   LIBRARY_UPLOAD_MIME,
+  libraryMediaExt,
   type CreateLibraryItemRequest,
   type EmojiCatalog,
   type EmojiCatalogEntry,
@@ -36,8 +39,21 @@ function clean<T>(obj: Record<string, unknown>): T {
   ) as T;
 }
 
-/** Presigned-GET lifetime for library media — short; the client re-mints. */
+/** Presigned-GET lifetime for emoji/sticker/gif — short; the client re-mints. */
 const LIBRARY_GET_TTL = 60 * 60; // 1h
+
+// Showcase `media` is heavy (up to 25 MB, incl. video) and content-immutable
+// per item id, so it is served very differently from the small emoji renditions:
+// a long-lived presigned GET (SigV4's 7-day max) carrying a long, `immutable`
+// browser Cache-Control, and the SAME signed URL is reused across reads (memoized
+// per key) so the browser actually caches the body instead of re-downloading on
+// every render/reload. A media swap creates a NEW item id → new key → new url, so
+// cache-busting on change is automatic (the old object's cache is simply dropped).
+const LIBRARY_MEDIA_GET_TTL = 7 * 24 * 60 * 60; // 7d (presigned-URL lifetime)
+const LIBRARY_MEDIA_CACHE_CONTROL = 'private, max-age=518400, immutable'; // 6d
+/** Re-sign a memoized media url once it has under this long left, so a stable
+ *  url is always returned without ever handing back a near-expired one. */
+const LIBRARY_MEDIA_URL_REFRESH_MS = 2 * 24 * 60 * 60 * 1000; // 2d
 
 /**
  * The personal (+ admin-curated `global`) media library: custom emoji, stickers,
@@ -51,6 +67,12 @@ const LIBRARY_GET_TTL = 60 * 60; // 1h
 @Injectable()
 export class LibraryService {
   private readonly adminEmails: ReadonlySet<string>;
+  /** Stable presigned-GET urls for `media` keys, so repeated reads return the
+   *  SAME url (browser-cacheable). One entry per item key; re-signed when stale. */
+  private readonly mediaUrlCache = new Map<
+    string,
+    { url: string; expiresAtMs: number }
+  >();
 
   constructor(
     private readonly library: LibraryRepository,
@@ -81,6 +103,31 @@ export class LibraryService {
     userId: string,
     req: LibraryPresignRequest,
   ): Promise<LibraryPresignResponse> {
+    // `media` is stored as-is (no transcode), so it presigns straight to its
+    // FINAL key — `create` just verifies it. Everything else stages a raw upload
+    // under `raw/` that `create` transcodes to WebP.
+    if (req.kind === 'media') {
+      if (!LIBRARY_MEDIA_UPLOAD_MIME.has(req.contentType)) {
+        throw new BadRequestException('Unsupported file type');
+      }
+      if (req.size > LIBRARY_MEDIA_MAX_BYTES) {
+        throw new BadRequestException('File is too large');
+      }
+      const ext = libraryMediaExt(req.contentType);
+      const key = `library/${userId}/media/${randomUUID()}.${ext}`;
+      const signed = await this.storage.presignPut(
+        key,
+        req.contentType,
+        req.sha256 ? { sha256Hex: req.sha256 } : undefined,
+      );
+      return {
+        rawKey: key,
+        uploadUrl: signed.url,
+        requiredHeaders: signed.requiredHeaders,
+        expiresAt: signed.expiresAt,
+      };
+    }
+
     if (!LIBRARY_UPLOAD_MIME.has(req.contentType)) {
       throw new BadRequestException('Unsupported file type');
     }
@@ -106,6 +153,7 @@ export class LibraryService {
     userId: string,
     req: CreateLibraryItemRequest,
   ): Promise<LibraryItem> {
+    if (req.kind === 'media') return this.createMedia(userId, req);
     if (!req.rawKey.startsWith(`library/${userId}/raw/`)) {
       throw new BadRequestException('Invalid upload key');
     }
@@ -163,6 +211,49 @@ export class LibraryService {
     });
     const item = await this.toWire(row, userId);
     if (!item) throw new ServiceUnavailableException('Could not store item');
+    return item;
+  }
+
+  /** Finalize a Showcase `media` item: the bytes are ALREADY at their final key
+   *  (presigned straight there) and stored as-is — no transcode, no copy, no
+   *  round-trip of the 25 MB through the API. We just verify + record the row. */
+  private async createMedia(
+    userId: string,
+    req: CreateLibraryItemRequest,
+  ): Promise<LibraryItem> {
+    if ((req.scope ?? 'user') !== 'user') {
+      throw new BadRequestException('Showcase media is personal');
+    }
+    if (!req.rawKey.startsWith(`library/${userId}/media/`)) {
+      throw new BadRequestException('Invalid upload key');
+    }
+    const head = await this.storage.headObjectAfterUpload(req.rawKey);
+    if (!head) {
+      throw new BadRequestException('Upload not found');
+    }
+    if (head.size > LIBRARY_MEDIA_MAX_BYTES) {
+      await this.storage.deleteObject(req.rawKey).catch(() => undefined);
+      throw new BadRequestException('File is too large');
+    }
+    const id = randomUUID();
+    const row = await this.library.createItem(id, {
+      user: userId,
+      scope: 'user',
+      kind: 'media',
+      keywords: req.keywords ?? [],
+      source: 'upload',
+      key: req.rawKey,
+      // The object was stored with this content-type at PUT; the client echoes
+      // it so the row knows image-vs-video without the server decoding bytes.
+      mimeType: req.mimeType ?? 'application/octet-stream',
+      ...(req.width ? { width: req.width } : {}),
+      ...(req.height ? { height: req.height } : {}),
+      ...(req.durationMs != null ? { durationMs: req.durationMs } : {}),
+      size: head.size,
+      createdAt: new Date().toISOString(),
+    });
+    const item = await this.toWire(row, userId);
+    if (!item) throw new ServiceUnavailableException('Could not store media');
     return item;
   }
 
@@ -257,6 +348,15 @@ export class LibraryService {
     return out.filter((x): x is LibraryItem => !!x);
   }
 
+  /** Resolve a single visible item by id (the Showcase widget re-resolves its
+   *  stored item id to a fresh, cacheable url at render). Null if not visible. */
+  async get(userId: string, id: string): Promise<LibraryItem | null> {
+    const row = await this.library.byId(id);
+    if (!row) return null;
+    if (row.user !== userId && row.scope !== 'global') return null;
+    return this.toWire(row, userId);
+  }
+
   /** The lightweight emoji+sticker catalog the composer + renderer consume. */
   async catalog(userId: string): Promise<EmojiCatalog> {
     const rows = await this.library.listByKinds(userId, ['emoji', 'sticker']);
@@ -288,6 +388,7 @@ export class LibraryService {
     if (!canDelete) throw new ForbiddenException('Not your item');
     await this.library.removeById(id);
     if (row.source === 'upload' && row.key) {
+      this.mediaUrlCache.delete(row.key);
       await this.storage.deleteObject(row.key).catch(() => undefined);
     }
   }
@@ -296,6 +397,7 @@ export class LibraryService {
 
   private async resolveUrl(row: LibraryItemRow): Promise<string | undefined> {
     if (row.source === 'upload' && row.key) {
+      if (row.kind === 'media') return this.resolveMediaUrl(row.key);
       try {
         return (await this.storage.presignGet(row.key, LIBRARY_GET_TTL)).url;
       } catch {
@@ -303,6 +405,29 @@ export class LibraryService {
       }
     }
     return row.url;
+  }
+
+  /** A stable, long-lived, browser-cacheable presigned GET for a `media` key.
+   *  Memoized per key so repeated reads hand back the SAME url (the browser then
+   *  serves the heavy body from cache instead of re-downloading each render). */
+  private async resolveMediaUrl(key: string): Promise<string | undefined> {
+    const now = Date.now();
+    const cached = this.mediaUrlCache.get(key);
+    if (cached && cached.expiresAtMs - now > LIBRARY_MEDIA_URL_REFRESH_MS) {
+      return cached.url;
+    }
+    try {
+      const signed = await this.storage.presignGet(key, LIBRARY_MEDIA_GET_TTL, {
+        cacheControl: LIBRARY_MEDIA_CACHE_CONTROL,
+      });
+      this.mediaUrlCache.set(key, {
+        url: signed.url,
+        expiresAtMs: Date.parse(signed.expiresAt),
+      });
+      return signed.url;
+    } catch {
+      return undefined;
+    }
   }
 
   private async toWire(
@@ -328,6 +453,7 @@ export class LibraryService {
       width: row.width,
       height: row.height,
       size: row.size,
+      durationMs: row.durationMs,
       sourceId: row.sourceId,
       createdAt: row.createdAt,
     });

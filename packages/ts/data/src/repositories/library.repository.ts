@@ -4,17 +4,19 @@ import { BaseRepository } from "../base.repository";
  * A stored media-library entry: a custom emoji, sticker, or saved gif. `user` is
  * the owner (BaseRepository convention); `scope:"global"` items are instance-wide
  * and visible to everyone. An emoji and a sticker share this one shape — `kind`
- * is only the picker's default size hint. Uploaded assets carry an S3 `key`
- * (`library/{user}/{id}.webp`, already transcoded); a saved Klipy gif carries the
- * provider `url` (+ preview/mp4) instead. Pure DB layer; the service owns S3,
+ * is only the picker's default size hint. Uploaded emoji/sticker/gif carry an S3
+ * `key` (`library/{user}/{id}.webp`, already transcoded); a `kind:"media"` item
+ * keeps the original bytes at `library/{user}/media/{id}.{ext}` (not transcoded);
+ * a saved Klipy gif carries the provider `url` (+ preview/mp4) instead. Pure DB
+ * layer; the service owns S3,
  * presigning, and the admin check for `global` writes.
  */
 export interface LibraryItemRow {
   id: string;
   user: string;
   scope: "user" | "global";
-  kind: "emoji" | "sticker" | "gif";
-  /** Present for emoji/sticker; absent for gif. Lowercased. */
+  kind: "emoji" | "sticker" | "gif" | "media";
+  /** Present for emoji/sticker; absent for gif/media. Lowercased. */
   shortcode?: string;
   keywords: string[];
   source: "upload" | "klipy";
@@ -29,6 +31,8 @@ export interface LibraryItemRow {
   width?: number;
   height?: number;
   size?: number;
+  /** Clip length for `kind:"media"` videos. */
+  durationMs?: number;
   sourceId?: string;
   createdAt: string;
 }

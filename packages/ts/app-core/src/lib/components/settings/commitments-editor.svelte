@@ -6,12 +6,27 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import { Plus, Pencil, Trash2, MapPin } from '@lucide/svelte';
+	import SectionHeader from '@pendi/ui/section-header';
+	import { Plus, Pencil, Trash2, MapPin, type Icon as LucideIcon } from '@lucide/svelte';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
 	import CommuteField from './commute-field.svelte';
 
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	// Passing `title` makes the editor own its section header (the Life tab): the
+	// `+ Add` lives in that header's actions, the one place every section opens an
+	// add from. Without `title` (onboarding) it keeps its plain field label, with
+	// the same `+ Add` aligned to that label row — never at the end of the list.
+	let {
+		form,
+		title,
+		subtitle,
+		icon
+	}: {
+		form: SuperForm<OnboardingProfile>;
+		title?: string;
+		subtitle?: string;
+		icon?: typeof LucideIcon;
+	} = $props();
 	const { form: formData } = form;
 
 	let open = $state(false);
@@ -72,14 +87,31 @@
 		COMMITMENT_TYPES.find((x) => x.v === t) ?? COMMITMENT_TYPES[0];
 </script>
 
+{#snippet addBtn()}
+	<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={openAdd}>
+		<Plus class="size-4" /> Add
+	</Button>
+{/snippet}
+
 <div class="space-y-3">
-	<div>
-		<Label>Your scheduled commitments</Label>
-		<p class="text-sm text-muted-foreground">
-			Work, school, classes, regular appointments — Pendi treats these as your day's fixed anchors
-			and builds everything else around them. No assumed Mon–Fri or 9–5.
-		</p>
-	</div>
+	{#if title}
+		<SectionHeader {icon} {title} {subtitle}>
+			{#snippet actions()}
+				{@render addBtn()}
+			{/snippet}
+		</SectionHeader>
+	{:else}
+		<div class="flex items-start justify-between gap-3">
+			<div class="min-w-0">
+				<Label>Your scheduled commitments</Label>
+				<p class="text-sm text-muted-foreground">
+					Work, school, classes, regular appointments: the fixed anchors your day is built around.
+					No assumed Mon–Fri or 9–5.
+				</p>
+			</div>
+			{@render addBtn()}
+		</div>
+	{/if}
 
 	{#if $formData.commitments.length}
 		<ul class="space-y-2">
@@ -118,7 +150,7 @@
 						type="button"
 						variant="ghost"
 						size="icon"
-						class="text-destructive"
+						class="text-muted-foreground hover:text-destructive"
 						aria-label="Remove {c.label}"
 						onclick={() => remove(c.id)}
 					>
@@ -129,14 +161,9 @@
 		</ul>
 	{:else}
 		<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-			No commitments yet. Add one if your days have fixed obligations — leave it empty if they
-			don't.
+			No commitments yet. Add one if your days have fixed obligations; leave it empty if they don't.
 		</p>
 	{/if}
-
-	<Button type="button" variant="outline" onclick={openAdd}>
-		<Plus class="mr-1 size-4" /> Add a commitment
-	</Button>
 </div>
 
 <Dialog.Root bind:open>
@@ -225,7 +252,7 @@
 					{/each}
 				</div>
 				<p class="text-xs text-muted-foreground">
-					Obligated either way — but a team dinner or volunteer shift can feed your social and
+					Obligated either way, but a team dinner or volunteer shift can feed your social and
 					leisure needs too, and the balance view will see it.
 				</p>
 			</div>

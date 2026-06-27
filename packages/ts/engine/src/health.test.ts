@@ -352,6 +352,47 @@ describe("multipliers", () => {
     expect(sleepMultiplier(rested, profile, DATE)).toBe(1.03);
   });
 
+  it("m_sleep scores against the user's real need, not a flat 480", () => {
+    const wrecked = snapshotFor({
+      lastNight: {
+        start: 0,
+        end: 1,
+        asleepMin: 240,
+        inBedMin: 300,
+        efficiency: 0.8,
+        wakeClock: "07:00",
+      },
+      sleepDebt: {
+        hours: 12,
+        index: 1,
+        avgNightlyMin: 300,
+        lastNightMin: 240,
+        trend: "worsening",
+      },
+    });
+    // age 30 → need 480 → shortfall 0.5 → 1 − 0.12 − 0.08·0.5 = 0.84
+    const base = sleepMultiplier(wrecked, profile, DATE);
+    expect(base).toBeCloseTo(0.84, 5);
+    // A higher quota need (600) means a bigger shortfall → a lower multiplier;
+    // the old flat-480 default would have ignored this entirely.
+    expect(
+      sleepMultiplier(
+        wrecked,
+        { ...profile, quotas: { sleepMin: 600, weekAnchor: "MO" } },
+        DATE,
+      ),
+    ).toBeLessThan(base);
+    // An explicit needMin override still wins (caller-supplied), back-compat.
+    expect(
+      sleepMultiplier(
+        wrecked,
+        { ...profile, quotas: { sleepMin: 600, weekAnchor: "MO" } },
+        DATE,
+        480,
+      ),
+    ).toBeCloseTo(base, 5);
+  });
+
   it("readiness: ×0.95 for one strained signal, ×0.92 for both", () => {
     const base = { restingHrBaseline: 55, hrvBaselineMs: 60 };
     const ok = snapshotFor({
