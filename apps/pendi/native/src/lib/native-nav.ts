@@ -21,19 +21,18 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	// bottom sheet. Return a sheet-only bridge whose `configure()` rejects, so
 	// nav-pill keeps the HTML pill while the account / reminders ContextSheets
 	// render as native sheets (via `presentSheet`). Same JS contract as iOS.
-	if (TAURI_PLATFORM === 'android') return androidSheetBridge(lg);
+	if (TAURI_PLATFORM === 'android') return htmlPillSheetBridge(lg);
 
 	// Beyond here is Apple-only (iOS composition / macOS tab bar).
 	if (!IS_APPLE) return undefined;
 
 	if (TAURI_PLATFORM === 'ios') {
-		// iOS < 26 has no Liquid Glass: the system tab bar can only render as the
-		// classic full-width bottom bar, not a floating pill. The composed
-		// `container` (glass pill + side avatar) below is tuned to glass geometry
-		// and looks wrong there. The plugin's TabBarOverlay (`configureTabBar`) is
-		// purpose-built for the classic bar — edge-to-edge, with the account folded
-		// in as a trailing tab — so route pre-26 through that instead.
-		if (!IS_IOS_GLASS()) return iosClassicBarBridge(lg);
+		// iOS < 26 has no Liquid Glass, and a standalone native UITabBar floated
+		// over the webview proved unreliable there (floating icons, offset hit
+		// areas). The composed glass pill below is iOS-26-only too, so pre-26 falls
+		// back to the shared HTML nav pill — same as Android — via a sheet-only
+		// bridge whose `configure()` rejects; native sheets stay native.
+		if (!IS_IOS_GLASS()) return htmlPillSheetBridge(lg);
 
 		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
 		// `button` components, and the Pendi nav is COMPOSED here in the app. We
@@ -174,68 +173,18 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 type SystemComponentsApi = typeof import('@sosweetham/tauri-plugin-system-components-api');
 
 /**
- * iOS < 26 bridge: the classic full-width UITabBar via the plugin's
- * TabBarOverlay (`configureTabBar`). There's no Liquid Glass and no floating
- * side button pre-26, so the account folds into the bar as a trailing tab —
- * TabBarOverlay appends it from the `accessory` we pass in `configure`, and a
- * tap reports the accessory id (`__account__`) through `onTabSelected`, the
- * same channel `onNativeSelect` already routes to the account sheet. Hence the
- * profile-button methods no-op here: the consumer re-`configure()`s on
- * avatar/accent change, which rebuilds that trailing tab. Sheets and insets are
- * identical to the iOS 26 path.
+ * Sheet-only bridge for platforms with no usable native bottom bar: Android (no
+ * native tab bar) and iOS < 26 (a standalone native UITabBar over the webview
+ * proved unreliable — floating icons, offset hit areas — and there's no Liquid
+ * Glass to justify it). `configure()` rejects so nav-pill falls back to the
+ * shared HTML pill; the sheet methods forward to the plugin so the account /
+ * reminders ContextSheets still present as native sheets.
  */
-function iosClassicBarBridge(lg: SystemComponentsApi): NativeNavBridge {
+function htmlPillSheetBridge(lg: SystemComponentsApi): NativeNavBridge {
 	const noopUnsub = async () => () => {};
 	return {
-		configure: (config) => lg.configureTabBar(config),
-		onSelected: async (handler) => {
-			const sub = await lg.onTabSelected((e) => handler(e.id));
-			return () => void sub.unregister();
-		},
-		select: (id) => lg.selectTab(id),
-		setBadge: (id, value) => lg.setBadge(id, value).catch(() => {}),
-		remove: () => lg.removeTabBar(),
-		insets: () => lg.getTabBarInsets(),
-		// The account is the bar's trailing tab (via `accessory` in configure),
-		// not a standalone button — so these no-op; configure() rebuilds the tab.
-		setProfileButton: async () => {},
-		updateProfileButton: async () => {},
-		onProfileTap: noopUnsub,
-		removeProfileButton: async () => {},
-		// Native sheets — same contract as the iOS 26 branch.
-		presentSheet: (config) => lg.presentSheet(config),
-		dismissSheet: (id) => lg.dismissSheet(id),
-		onSheetRow: async (handler: (rowId: string, sheetId: string) => void) => {
-			const sub = await lg.onSheetRow((e) => handler(e.rowId, e.sheetId));
-			return () => void sub.unregister();
-		},
-		onSheetDismissed: async (handler: (sheetId: string) => void) => {
-			const sub = await lg.onSheetDismissed((e) => handler(e.sheetId));
-			return () => void sub.unregister();
-		},
-		onSheetField: async (handler: (sheetId: string, rowId: string, value: string) => void) => {
-			const sub = await lg.onSheetField((e) => handler(e.sheetId, e.rowId, e.value));
-			return () => void sub.unregister();
-		},
-		onSheetSubmit: async (handler: (sheetId: string, rowId: string, values: string) => void) => {
-			const sub = await lg.onSheetSubmit((e) => handler(e.sheetId, e.rowId, e.values));
-			return () => void sub.unregister();
-		}
-	};
-}
-
-/**
- * Android bridge: the plugin has no native tab bar there, only the native
- * Material bottom sheet. The tab-bar methods are inert (and `configure` rejects,
- * so nav-pill falls back to its HTML pill); the sheet methods forward to the
- * plugin so the account / reminders ContextSheets present natively. The JS
- * surface is identical to iOS's sheet methods.
- */
-function androidSheetBridge(lg: SystemComponentsApi): NativeNavBridge {
-	const noopUnsub = async () => () => {};
-	return {
-		// No native bar on Android — reject so the shared HTML pill renders.
-		configure: () => Promise.reject(new Error('native tab bar is iOS-only')),
+		// No usable native bar here — reject so the shared HTML pill renders.
+		configure: () => Promise.reject(new Error('native tab bar unavailable on this platform')),
 		onSelected: noopUnsub,
 		select: async () => {},
 		setBadge: async () => {},
