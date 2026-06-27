@@ -24,3 +24,4 @@ vite.config.ts.timestamp-*
 
 # Tree Studio bundle (copied from @pendi/web by build:studio)
 static/tree-studio/
+static/florasynth/

@@ -96,6 +96,11 @@ class DashboardStore {
 	private knownTypes: ReadonlySet<string> = new Set();
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
+	/** True only after we've reconciled with the server (loaded its board, or
+	 *  seeded an empty one). Until then we NEVER push to the server — otherwise a
+	 *  fresh device (empty localStorage → default board) would save that default
+	 *  and clobber another device's real board before its load lands. */
+	private serverReconciled = false;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private resolveReady!: () => void;
 	/** Resolves once the server board has loaded (or failed to). Callers that mutate
@@ -165,20 +170,24 @@ class DashboardStore {
 					} catch {
 						/* cache best-effort */
 					}
-				} else {
-					// No server copy yet → seed it from this device's board.
-					void port.save(this.state).catch(() => {});
 				}
+				// Reconciled with the server — server pushes are now safe. If it had no
+				// board, seed it from this device (and flush any change made meanwhile).
+				this.serverReconciled = true;
+				if (!dashboards.length) this.queueSave();
 			})
 			.catch(() => {
-				/* offline / no endpoint → stay on the local board */
+				// Offline / load failed: stay on the local board and keep `serverReconciled`
+				// false so we don't risk pushing a stale local board over the real one.
 			})
 			.finally(() => this.resolveReady());
 	}
 
-	/** Debounced push of the whole board to the server (when sync is configured). */
+	/** Debounced push of the whole board to the server (when sync is configured).
+	 *  No-op until we've reconciled with the server, so a fresh device's default
+	 *  board can't overwrite the real one during the initial load window. */
 	private queueSave() {
-		if (!this.port) return;
+		if (!this.port || !this.serverReconciled) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
 			void this.port?.save(this.state).catch(() => {});
