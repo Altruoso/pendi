@@ -41,52 +41,8 @@ export interface BakeOptions {
   onStage?: (done: number, total: number, ms: number) => void;
   /** Throw if any single stage exceeds this budget (heavy-tree guard). */
   budgetMsPerStage?: number;
-}
-
-/**
- * Bake the branch geometry for every growth stage. One simulation is reused and
- * grown incrementally (year-stepping is deterministic, so stepped growth equals
- * growing straight to the cap). Mesh views are copied out of the wasm heap before
- * the next grow can realloc it.
- */
-export async function bakeTree(
-  fs: FloraModule,
-  params: FloraParams,
-  spec: TreeSpec,
-  opts: BakeOptions = {},
-): Promise<BakedTree> {
-  const ages = stageYears(spec);
-  const merged = { ...params, ...(spec.paramOverrides ?? {}) } as FloraParams;
-  const tree = fs.create(merged);
-  fs.set_seed(tree, spec.seed);
-  fs.init(tree);
-  const sim = fs.simulation_create();
-  fs.simulation_add_tree(sim, tree);
-
-  const stages: BakedStage[] = [];
-  let grown = 0;
-  try {
-    for (let i = 0; i < ages.length; i++) {
-      const t0 = nowMs();
-      const delta = ages[i] - grown;
-      if (delta > 0) {
-        await fs.simulation_grow_single(sim, tree, delta);
-        grown = ages[i];
-      }
-      await fs.configure_mesh(tree);
-      const mesh = fs.get_mesh(tree, "branches");
-      const ms = nowMs() - t0;
-      if (opts.budgetMsPerStage && ms > opts.budgetMsPerStage) {
-        throw new TreeTooHeavyError(ages[i], ms);
-      }
-      if (mesh)
-        stages.push({ years: fs.get_age(tree), branches: copyMesh(mesh) });
-      opts.onStage?.(i + 1, ages.length, ms);
-    }
-  } finally {
-    fs.free_tree(tree);
-  }
-  return { spec, stages };
+  /** Throw if the whole bake exceeds this (bounds the worst case). */
+  budgetMsTotal?: number;
 }
 
 function emptyMesh(): MeshData {
@@ -96,28 +52,6 @@ function emptyMesh(): MeshData {
     vertexCount: 0,
     indexCount: 0,
   };
-}
-
-/** Generate a single stage grown to `years` — used for the studio's live preview. */
-export async function growMesh(
-  fs: FloraModule,
-  params: FloraParams,
-  spec: TreeSpec,
-  years: number,
-): Promise<BakedStage> {
-  const merged = { ...params, ...(spec.paramOverrides ?? {}) } as FloraParams;
-  const tree = fs.create(merged);
-  fs.set_seed(tree, spec.seed);
-  fs.init(tree);
-  const sim = fs.simulation_create();
-  fs.simulation_add_tree(sim, tree);
-  if (years > 0) await fs.simulation_grow_single(sim, tree, years);
-  await fs.configure_mesh(tree);
-  const mesh = fs.get_mesh(tree, "branches");
-  const branches: MeshData = mesh ? copyMesh(mesh) : emptyMesh();
-  const stage: BakedStage = { years: fs.get_age(tree), branches };
-  fs.free_tree(tree);
-  return stage;
 }
 
 export interface GrowProgressOptions {
@@ -136,36 +70,55 @@ export interface GrowProgressOptions {
 }
 
 /**
- * Grow a single preview stage to `years`, but in small year-chunks that yield to
- * the event loop between them. Year-stepping is deterministic, so the final mesh
- * is identical to growing straight to `years` (see {@link bakeTree}) — this just
- * keeps the UI responsive and lets a progress bar advance instead of the page
- * freezing on one long blocking grow.
+ * A reusable grow context. FloraSynth's wasm can only grow a freshly `create`d tree
+ * ONCE per module instance — creating a second tree to grow it deadlocks the worker.
+ * So a session keeps a SINGLE tree + simulation and resets it (set_properties +
+ * clear + set_seed + init) before every grow. All grows sharing a wasm module must
+ * go through one session (the studio worker holds exactly one).
  */
-export async function growMeshProgressive(
-  fs: FloraModule,
-  params: FloraParams,
-  spec: TreeSpec,
-  years: number,
-  opts: GrowProgressOptions = {},
-): Promise<BakedStage> {
-  const merged = { ...params, ...(spec.paramOverrides ?? {}) } as FloraParams;
-  const tree = fs.create(merged);
-  fs.set_seed(tree, spec.seed);
-  fs.init(tree);
-  const sim = fs.simulation_create();
-  fs.simulation_add_tree(sim, tree);
+export class TreeSession {
+  private tree: number | null = null;
+  private sim = 0;
 
-  const target = Math.max(0, Math.round(years));
-  const step = Math.max(1, Math.round(opts.stepYears ?? 1));
-  const startedAt = nowMs();
-  try {
+  constructor(private readonly fs: FloraModule) {}
+
+  /** Point the persistent tree at this spec and reset it, ready to grow from age 0. */
+  private prepare(params: FloraParams, spec: TreeSpec): number {
+    const merged = { ...params, ...(spec.paramOverrides ?? {}) } as FloraParams;
+    if (this.tree === null) {
+      this.tree = this.fs.create(merged);
+      this.sim = this.fs.simulation_create();
+      this.fs.simulation_add_tree(this.sim, this.tree);
+    } else {
+      this.fs.set_properties(this.tree, JSON.stringify(merged));
+    }
+    this.fs.clear(this.tree);
+    this.fs.set_seed(this.tree, spec.seed);
+    this.fs.init(this.tree);
+    return this.tree;
+  }
+
+  /**
+   * Grow to `years` in small year-chunks that yield to the event loop between them.
+   * Year-stepping is deterministic, so the final mesh equals growing straight there;
+   * chunking just lets a progress bar advance and respects the budgets.
+   */
+  async growTo(
+    params: FloraParams,
+    spec: TreeSpec,
+    years: number,
+    opts: GrowProgressOptions = {},
+  ): Promise<BakedStage> {
+    const tree = this.prepare(params, spec);
+    const target = Math.max(0, Math.round(years));
+    const step = Math.max(1, Math.round(opts.stepYears ?? 1));
+    const startedAt = nowMs();
     let grown = 0;
     while (grown < target) {
       if (opts.shouldAbort?.()) break;
       const t0 = nowMs();
       const delta = Math.min(step, target - grown);
-      await fs.simulation_grow_single(sim, tree, delta);
+      await this.fs.simulation_grow_single(this.sim, tree, delta);
       grown += delta;
       const ms = nowMs() - t0;
       if (opts.budgetMsPerStep && ms > opts.budgetMsPerStep) {
@@ -177,13 +130,81 @@ export async function growMeshProgressive(
       opts.onProgress?.(grown, target);
       if (opts.yieldStep) await opts.yieldStep();
     }
-    await fs.configure_mesh(tree);
-    const mesh = fs.get_mesh(tree, "branches");
+    await this.fs.configure_mesh(tree);
+    const mesh = this.fs.get_mesh(tree, "branches");
     const branches: MeshData = mesh ? copyMesh(mesh) : emptyMesh();
-    return { years: fs.get_age(tree), branches };
-  } finally {
-    fs.free_tree(tree);
+    return { years: this.fs.get_age(tree), branches };
   }
+
+  /**
+   * Bake the branch geometry for every growth keyframe (start → cap). One grow is
+   * reused incrementally; mesh views are copied out of the wasm heap before the
+   * next grow can realloc it.
+   */
+  async bake(
+    params: FloraParams,
+    spec: TreeSpec,
+    opts: BakeOptions = {},
+  ): Promise<BakedTree> {
+    const tree = this.prepare(params, spec);
+    const ages = stageYears(spec);
+    const stages: BakedStage[] = [];
+    let grown = 0;
+    const startedAt = nowMs();
+    for (let i = 0; i < ages.length; i++) {
+      const t0 = nowMs();
+      const delta = ages[i] - grown;
+      if (delta > 0) {
+        await this.fs.simulation_grow_single(this.sim, tree, delta);
+        grown = ages[i];
+      }
+      await this.fs.configure_mesh(tree);
+      const mesh = this.fs.get_mesh(tree, "branches");
+      const ms = nowMs() - t0;
+      if (opts.budgetMsPerStage && ms > opts.budgetMsPerStage) {
+        throw new TreeTooHeavyError(ages[i], ms);
+      }
+      if (opts.budgetMsTotal && nowMs() - startedAt > opts.budgetMsTotal) {
+        throw new TreeTooHeavyError(ages[i], nowMs() - startedAt);
+      }
+      if (mesh) {
+        stages.push({ years: this.fs.get_age(tree), branches: copyMesh(mesh) });
+      }
+      opts.onStage?.(i + 1, ages.length, ms);
+    }
+    return { spec, stages };
+  }
+}
+
+// One-shot helpers. Each creates a fresh session, so they are only safe for a
+// SINGLE grow per wasm module instance — the studio worker holds a long-lived
+// TreeSession instead. Kept for the package's public API and tests.
+export function growMesh(
+  fs: FloraModule,
+  params: FloraParams,
+  spec: TreeSpec,
+  years: number,
+): Promise<BakedStage> {
+  return new TreeSession(fs).growTo(params, spec, years);
+}
+
+export function growMeshProgressive(
+  fs: FloraModule,
+  params: FloraParams,
+  spec: TreeSpec,
+  years: number,
+  opts: GrowProgressOptions = {},
+): Promise<BakedStage> {
+  return new TreeSession(fs).growTo(params, spec, years, opts);
+}
+
+export function bakeTree(
+  fs: FloraModule,
+  params: FloraParams,
+  spec: TreeSpec,
+  opts: BakeOptions = {},
+): Promise<BakedTree> {
+  return new TreeSession(fs).bake(params, spec, opts);
 }
 
 export class TreeTooHeavyError extends Error {

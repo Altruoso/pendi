@@ -50,6 +50,7 @@ export interface FloraModule {
   set_seed(tree: number, seed: number): void;
   set_properties(tree: number, properties: string): void;
   init(tree: number): void;
+  clear(tree: number): void;
   free_tree(tree: number): void;
   get_age(tree: number): number;
   configure_mesh(tree: number): Promise<void>;

@@ -49,7 +49,7 @@ export class Knob {
 	private _value: number;
 	private readonly mode: 'arc' | 'angle';
 	private readonly min: number;
-	private readonly max: number;
+	private max: number;
 	private readonly step: number;
 	private readonly format: (v: number) => string;
 	private readonly onInput?: (v: number) => void;
@@ -93,6 +93,19 @@ export class Knob {
 		this._value = nv;
 		this.render();
 		if (fire && changed) this.onInput?.(nv);
+	}
+
+	/** Change the upper bound (arc mode), re-clamping the value. Returns true if the
+	 *  value had to move (e.g. the cap dropped below the current preview age). */
+	setMax(max: number): boolean {
+		this.max = Math.max(this.min, max);
+		this.svg.setAttribute('aria-valuemax', String(this.max));
+		if (this._value > this.max) {
+			this.setValue(this.max);
+			return true;
+		}
+		this.render();
+		return false;
 	}
 
 	private quantize(v: number): number {

@@ -97,6 +97,11 @@ class DashboardStore {
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
+	private resolveReady!: () => void;
+	/** Resolves once the server board has loaded (or failed to). Callers that mutate
+	 *  the board right after mount (e.g. planting a freshly grown tree) await this so
+	 *  the one-time server load can't clobber their change. */
+	readonly ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
 
 	init(knownTypes: ReadonlySet<string>) {
 		this.knownTypes = knownTypes;
@@ -167,7 +172,8 @@ class DashboardStore {
 			})
 			.catch(() => {
 				/* offline / no endpoint → stay on the local board */
-			});
+			})
+			.finally(() => this.resolveReady());
 	}
 
 	/** Debounced push of the whole board to the server (when sync is configured). */
@@ -223,13 +229,15 @@ class DashboardStore {
 		);
 	}
 
-	add(type: string, size: WidgetSize) {
+	add(type: string, size: WidgetSize, config?: Record<string, unknown>): string {
 		const { w, h } = SIZE_SPANS[size];
+		const uid = newUid();
 		this.updateActive((ws) => {
 			const y = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
-			return [...ws, { uid: newUid(), type, size, x: 0, y, w, h }];
+			return [...ws, { uid, type, size, x: 0, y, w, h, ...(config ? { config } : {}) }];
 		});
 		this.persist();
+		return uid;
 	}
 
 	remove(uid: string) {

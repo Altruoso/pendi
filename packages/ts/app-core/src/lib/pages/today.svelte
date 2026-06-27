@@ -560,9 +560,18 @@
 			started = true;
 			await buildDay();
 		}
-		// If the user just came back from the Tree Studio, finish the save.
-		void consumePendingTree().then((saved) => {
-			if (saved) toast.success('Your new tree is saved to your library.');
+		// If the user just came back from the Tree Studio, finish the save and plant
+		// it on the dashboard so they see it: fill an empty Tree widget if one is
+		// waiting (the usual "configure → grow new" path), else drop in a new one.
+		void consumePendingTree().then(async (saved) => {
+			if (!saved) return;
+			if (auth.isLoggedIn) await dashboards.ready; // let the server board load first
+			const empty = dashboards.active.widgets.find(
+				(w) => w.type === 'tree' && !(w.config as { treeItemId?: string } | undefined)?.treeItemId
+			);
+			if (empty) dashboards.setConfig(empty.uid, { treeItemId: saved.id, waters: 0 });
+			else dashboards.add('tree', 'tile', { treeItemId: saved.id, waters: 0 });
+			toast.success('Your new tree is planted on your dashboard.');
 		});
 	});
 

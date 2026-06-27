@@ -116,10 +116,16 @@ export class TreeEngine {
 	bake(
 		params: FloraParams,
 		spec: TreeSpec,
-		opts: { budgetMsPerStage?: number; onProgress?: ProgressCb } = {}
+		opts: { budgetMsPerStage?: number; budgetMsTotal?: number; onProgress?: ProgressCb } = {}
 	): Promise<BakedTree> {
 		return this.send(
-			{ type: 'bake', params, spec, budgetMsPerStage: opts.budgetMsPerStage },
+			{
+				type: 'bake',
+				params,
+				spec,
+				budgetMsPerStage: opts.budgetMsPerStage,
+				budgetMsTotal: opts.budgetMsTotal
+			},
 			opts.onProgress
 		);
 	}

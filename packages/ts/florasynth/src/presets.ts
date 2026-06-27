@@ -118,6 +118,8 @@ export function defaultSpec(presetId = DEFAULT_PRESET_ID) {
     foliageSize: 0.6,
     growthPerTapYears: 0.25,
     growthCapYears: 24,
-    startYears: 6,
+    // A planted tree always begins as a sapling (the engine's minimum age); the
+    // studio's preview-age control is a separate, view-only scrubber.
+    startYears: 1,
   };
 }

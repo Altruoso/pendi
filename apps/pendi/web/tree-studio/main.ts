@@ -31,11 +31,16 @@ let engine: TreeEngine | null = null;
 let renderer: TreeRenderer | null = null;
 const paramCache = new Map<string, FloraParams>();
 
+// A planted tree always starts as a sapling; `previewAge` is a studio-only scrubber
+// for viewing the tree at any age up to the growth limit. It never leaves the studio.
+let previewAge = Math.round(spec.growthCapYears);
+
 function readInitialSpec(): TreeSpec {
 	const raw = params.get('spec');
 	if (raw) {
 		try {
-			return { ...defaultSpec(), ...JSON.parse(atob(raw)) } as TreeSpec;
+			const parsed = { ...defaultSpec(), ...JSON.parse(atob(raw)) } as TreeSpec;
+			return { ...parsed, startYears: 1 }; // start age is fixed at the minimum
 		} catch {
 			/* fall through */
 		}
@@ -91,19 +96,17 @@ function bindControls() {
 			renderer?.setLightAngle(v);
 		}
 	});
-	knobs.startYears = new Knob({
-		label: 'Starting age',
+	// Preview age scrubs the studio view from sapling up to the growth limit. It's
+	// view-only (never saved): set the age, release, and the preview regrows to it.
+	knobs.previewAge = new Knob({
+		label: 'Preview age',
 		min: 1,
-		max: 40,
+		max: Math.round(spec.growthCapYears),
 		step: 1,
-		value: spec.startYears,
-		format: (v) => `${v} yr`,
+		value: previewAge,
+		format: (v) => `${Math.round(v)} yr`,
 		onInput: (v) => {
-			spec = { ...spec, startYears: v };
-			if (spec.growthCapYears < v) {
-				spec = { ...spec, growthCapYears: v };
-				knobs.cap?.setValue(v);
-			}
+			previewAge = Math.round(v);
 		},
 		onCommit: () => regenerate()
 	});
@@ -114,14 +117,20 @@ function bindControls() {
 		step: 1,
 		value: spec.growthCapYears,
 		format: (v) => `${v} yr`,
+		// The cap is just the upper bound on age (used when baking the full lifecycle
+		// on save). It doesn't change the tree at a given age, so it only regrows the
+		// preview when it drags the preview age down with it.
 		onInput: (v) => {
 			spec = { ...spec, growthCapYears: v };
-		},
-		onCommit: () => regenerate()
+			if (knobs.previewAge?.setMax(v)) {
+				previewAge = Math.round(knobs.previewAge.value);
+				regenerate();
+			}
+		}
 	});
 	// Growth per watering is fractional (≤ 0.5 yr) so the tree grows slowly as it's
-	// watered. It only affects tap-to-water in the widget, not this preview (which
-	// always grows to the cap), so there's no regrow on change.
+	// watered. It only affects tap-to-water in the widget, not this preview, so
+	// there's no regrow on change.
 	knobs.perTap = new Knob({
 		label: 'Per watering',
 		min: 0.05,
@@ -159,7 +168,7 @@ function bindControls() {
 	});
 	$('knobs').append(
 		knobs.lightAngle.el,
-		knobs.startYears.el,
+		knobs.previewAge.el,
 		knobs.cap.el,
 		knobs.perTap.el,
 		knobs.foliageDensity.el,
@@ -232,10 +241,10 @@ async function growOnce() {
 	if (!engine || !renderer) return;
 	const mySpec = spec; // snapshot — `spec` may change mid-grow
 	currentPreset = presetOr(mySpec.presetId);
-	const target = Math.max(1, Math.round(mySpec.growthCapYears));
-	status(`Growing… 0/${target} yr`);
+	// Preview the tree at the chosen preview age (never beyond the growth limit).
+	const target = Math.max(1, Math.min(Math.round(mySpec.growthCapYears), Math.round(previewAge)));
+	status(`Growing to ${target} yr…`);
 	showProgress();
-	const t0 = performance.now();
 	try {
 		const p = await presetParams(mySpec.presetId);
 		const stage = await engine.grow(p, mySpec, target, {
@@ -245,14 +254,14 @@ async function growOnce() {
 			onProgress: (done, total) => {
 				if (pending) return;
 				setProgress(done, total);
-				status(`Growing… ${done}/${total} yr`);
+				status(`Growing to ${total} yr… (${done}/${total})`);
 			}
 		});
 		if (pending) return; // superseded — runGrowLoop will grow the latest spec
 		lastStage = stage;
 		renderer.setTree(stage, currentPreset, mySpec);
 		status(
-			`${currentPreset.name} · ${stage.years} yr · ${stage.branches.vertexCount.toLocaleString()} verts · ${Math.round(performance.now() - t0)} ms`
+			`${currentPreset.name} · age ${stage.years} yr · ${stage.branches.vertexCount.toLocaleString()} verts`
 		);
 	} catch (err) {
 		status(
@@ -273,6 +282,7 @@ async function save() {
 		try {
 			baked = await engine.bake(p, spec, {
 				budgetMsPerStage: 4000,
+				budgetMsTotal: 20000,
 				onProgress: (done, total) => status(`Baking stage ${done}/${total}…`)
 			});
 		} catch {

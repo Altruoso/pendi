@@ -1,15 +1,18 @@
 // Tree Studio engine worker — runs the FloraSynth pthreads wasm OFF the main
-// thread so a heavy grow can never freeze the UI. It loads the emscripten module
-// (which itself spawns nested pthread workers) once, then answers grow/bake
-// requests, streaming progress and transferring baked geometry back by buffer.
-import { bakeTree, growMeshProgressive } from '@pendi/florasynth';
+// thread so a slow grow can't freeze the UI. It loads the emscripten module once
+// and keeps a single TreeSession: the wasm can only grow a freshly created tree
+// once, so every grow reuses + resets one tree (see TreeSession). Requests are
+// processed strictly one at a time, since that one tree is shared state.
+import { TreeSession } from '@pendi/florasynth';
 import type { BakedStage, FloraModule, FloraParams, TreeSpec } from '@pendi/florasynth';
 
 const ENGINE_URL = '/tree-studio/engine.js';
-let enginePromise: Promise<FloraModule> | null = null;
-function engine(): Promise<FloraModule> {
-	enginePromise ??= import(/* @vite-ignore */ ENGINE_URL) as unknown as Promise<FloraModule>;
-	return enginePromise;
+let sessionPromise: Promise<TreeSession> | null = null;
+function session(): Promise<TreeSession> {
+	sessionPromise ??= (
+		import(/* @vite-ignore */ ENGINE_URL) as unknown as Promise<FloraModule>
+	).then((fs) => new TreeSession(fs));
+	return sessionPromise;
 }
 
 interface GrowReq {
@@ -28,6 +31,7 @@ interface BakeReq {
 	params: FloraParams;
 	spec: TreeSpec;
 	budgetMsPerStage?: number;
+	budgetMsTotal?: number;
 }
 
 const post = (msg: unknown, transfer: Transferable[] = []) =>
@@ -38,20 +42,27 @@ const meshBuffers = (s: BakedStage): Transferable[] => [
 	s.branches.indices.buffer
 ];
 
-// Warm the wasm engine up the moment the worker spawns — opening the studio means
-// the user is about to grow a tree, so don't wait for the first request. The page
-// is told via a 'ready' message so it can reflect warm-up state.
-engine().then(
+// Warm the engine up the moment the worker spawns — opening the studio means a
+// grow is coming. The page reflects warm-up state from the 'ready' message.
+session().then(
 	() => post({ type: 'ready' }),
 	(err) => post({ type: 'ready', error: String((err as Error)?.message ?? err) })
 );
 
-self.onmessage = async (e: MessageEvent<GrowReq | BakeReq>) => {
+// Strictly serialize requests: the session shares one tree, so two interleaved
+// grows would corrupt it. handle() never rejects (it posts errors), so the chain
+// keeps draining.
+let chain: Promise<void> = Promise.resolve();
+self.onmessage = (e: MessageEvent<GrowReq | BakeReq>) => {
 	const m = e.data;
+	chain = chain.then(() => handle(m));
+};
+
+async function handle(m: GrowReq | BakeReq): Promise<void> {
 	try {
-		const fs = await engine();
+		const s = await session();
 		if (m.type === 'grow') {
-			const stage = await growMeshProgressive(fs, m.params, m.spec, m.years, {
+			const stage = await s.growTo(m.params, m.spec, m.years, {
 				stepYears: m.stepYears,
 				budgetMsPerStep: m.budgetMsPerStep,
 				budgetMsTotal: m.budgetMsTotal,
@@ -59,8 +70,9 @@ self.onmessage = async (e: MessageEvent<GrowReq | BakeReq>) => {
 			});
 			post({ type: 'grown', id: m.id, stage }, meshBuffers(stage));
 		} else {
-			const baked = await bakeTree(fs, m.params, m.spec, {
+			const baked = await s.bake(m.params, m.spec, {
 				budgetMsPerStage: m.budgetMsPerStage,
+				budgetMsTotal: m.budgetMsTotal,
 				onStage: (done, total) => post({ type: 'progress', id: m.id, done, total })
 			});
 			post({ type: 'baked', id: m.id, baked }, baked.stages.flatMap(meshBuffers));
@@ -74,4 +86,4 @@ self.onmessage = async (e: MessageEvent<GrowReq | BakeReq>) => {
 			message: String(e2?.message ?? err)
 		});
 	}
-};
+}
