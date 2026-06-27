@@ -18,6 +18,30 @@ export interface ResolvedMedia {
 	height?: number;
 }
 
+/** Slide-to-slide transition for the Showcase slideshow. CSS-driven (Svelte
+ *  transitions) so it runs off the main thread; respects prefers-reduced-motion. */
+export type MediaTransition = 'none' | 'fade' | 'slide' | 'zoom' | 'blur';
+/** Whether a multi-item Showcase advances in order or shuffles. */
+export type MediaOrder = 'sequential' | 'random';
+
+/** The Showcase widget's per-placement config (stored on `PlacedWidget.config`).
+ *  Back-compat: a lone `libraryItemId` (the original single-media shape) is read
+ *  as a one-item slideshow when `libraryItemIds` is absent. */
+export interface MediaWidgetConfig {
+	/** Legacy single-item id (still honored when `libraryItemIds` is empty). */
+	libraryItemId?: string;
+	/** Ordered slideshow of library media ids (1 = static, N = slideshow). */
+	libraryItemIds?: string[];
+	order?: MediaOrder;
+	transition?: MediaTransition;
+	/** Per-slide dwell time in ms before advancing. */
+	intervalMs?: number;
+	fit?: 'cover' | 'contain';
+}
+
+/** Transition kinds in display order (the picker's segmented control). */
+export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'zoom', 'blur'];
+
 /**
  * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
  * width (set by its type in Phase 2) decides how many fit per row; here a widget

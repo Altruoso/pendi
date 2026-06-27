@@ -233,9 +233,12 @@
 	// widget's per-placement config (durable + synced via the dashboards store).
 	let mediaPickerOpen = $state(false);
 	let mediaConfigUid = $state<string | null>(null);
+	let mediaConfigInitial = $state<Record<string, unknown>>({});
 	function onConfigureWidget(uid: string, type: string) {
 		if (type !== 'media') return;
 		mediaConfigUid = uid;
+		// Pre-fill the picker from this placement's current config (re-edit case).
+		mediaConfigInitial = dashboards.active.widgets.find((w) => w.uid === uid)?.config ?? {};
 		mediaPickerOpen = true;
 	}
 
@@ -996,8 +999,9 @@
 				<WidgetBoard ctx={widgetCtx} {onOpenWidget} onConfigure={onConfigureWidget} />
 				<MediaWidgetPicker
 					bind:open={mediaPickerOpen}
-					onpick={(item) => {
-						if (mediaConfigUid) dashboards.setConfig(mediaConfigUid, { libraryItemId: item.id });
+					initial={mediaConfigInitial}
+					onsave={(cfg) => {
+						if (mediaConfigUid) dashboards.setConfig(mediaConfigUid, { ...cfg });
 					}}
 				/>
 				<PursuitNudge />

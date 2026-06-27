@@ -41,7 +41,7 @@ export const WIDGETS: Record<string, WidgetType> = {
 	media: {
 		id: 'media',
 		title: 'Showcase',
-		description: 'A photo or video of your choosing — your own little frame.',
+		description: 'A photo, video, or slideshow of your choosing.',
 		icon: ImageIcon,
 		allowedSizes: ['tile', 'wide', 'tall', 'block', 'banner', 'column', 'panel', 'tower', 'canvas'],
 		defaultSize: 'block',
