@@ -1,13 +1,17 @@
 <script lang="ts">
 	// The Tree widget — renders a saved 3D tree from the user's library as baked
-	// geometry (no wasm here; generation happens in the isolated Tree Studio). Tap
-	// to "water" it: advance to the next pre-baked growth stage, up to the tree's
-	// hard cap. The chosen tree id + current stage live in this placement's config;
-	// the app resolves the id to a baked-geometry blob via ctx.resolveTree. THREE +
-	// the renderer are code-split (dynamic import) so they never weigh on first load.
+	// geometry (no wasm here; generation happens in the isolated Tree Studio). The
+	// tile is a calm auto-rotating preview; tapping it (outside edit mode) opens an
+	// expanded view you can orbit/zoom/pan with touch, mouse, or keyboard. A water
+	// button advances growth to the next pre-baked stage, up to the tree's cap. The
+	// chosen tree id + waters live in this placement's config; the app resolves the
+	// id to a baked-geometry blob via ctx.resolveTree. THREE + Threlte are
+	// code-split (dynamic import) so they never weigh on first load.
 	import type { WidgetProps, ResolvedTree, TreeWidgetConfig } from '../types.js';
-	import type { BakedTree, TreeRenderer as Renderer } from '@pendi/florasynth';
-	import { TreePine, Droplets, Sprout } from '@lucide/svelte';
+	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
+	import { TreePine, Droplets, Sprout, Maximize2 } from '@lucide/svelte';
+	import { Button } from '@pendi/ui/button';
+	import * as Dialog from '@pendi/ui/dialog';
 	import { onMount } from 'svelte';
 
 	let { ctx, editing, onConfigure, onConfigChange }: WidgetProps = $props();
@@ -22,12 +26,13 @@
 	);
 	const waters = $derived(Math.max(0, Math.round(cfg.waters ?? 0)));
 
-	let canvas = $state<HTMLCanvasElement | null>(null);
-	let lib: typeof import('@pendi/florasynth') | null = null;
-	let renderer: Renderer | null = null;
+	// Loaded lazily so a board without a tree never pulls THREE/Threlte.
+	let lib = $state<typeof import('@pendi/florasynth') | null>(null);
+	let TreeView = $state<typeof import('./tree-view.svelte').default | null>(null);
 	let baked = $state<BakedTree | null>(null);
 	let bakedUrl: string | null = null;
 	let loading = $state(false);
+	let expanded = $state(false);
 	let watered = $state(false);
 	let atCap = $state(false);
 
@@ -47,50 +52,44 @@
 		}
 		return idx;
 	});
+	const currentStage = $derived<BakedStage | null>(
+		baked ? baked.stages[Math.min(stageIndex, baked.stages.length - 1)] : null
+	);
+	const preset = $derived<PresetMeta | null>(
+		lib && resolved ? lib.presetOr(resolved.treeSpec.presetId) : null
+	);
 
-	// Load the renderer + the baked blob whenever the resolved tree changes.
+	// Fetch + decode the baked blob whenever the resolved tree changes, and pull in
+	// the renderer the first time a tree is present.
 	$effect(() => {
 		const r = resolved;
-		if (!r || !canvas) return;
+		if (!r) return;
 		void load(r);
-	});
-
-	// Re-draw when the age crosses into a new keyframe (tap-to-water) without
-	// re-fetching. Reading stageIndex registers it as this effect's dependency.
-	$effect(() => {
-		if (resolved && baked && renderer) drawStage(resolved, stageIndex);
+		if (!TreeView) void import('./tree-view.svelte').then((m) => (TreeView = m.default));
 	});
 
 	async function load(r: ResolvedTree) {
 		lib ??= await import('@pendi/florasynth');
-		if (bakedUrl !== r.url) {
-			loading = true;
-			try {
-				const buf = await (await fetch(r.url)).arrayBuffer();
-				baked = lib.decodeBakedTree(buf);
-				bakedUrl = r.url;
-			} catch {
-				baked = null;
-			} finally {
-				loading = false;
-			}
+		if (bakedUrl === r.url) return;
+		loading = true;
+		try {
+			const buf = await (await fetch(r.url)).arrayBuffer();
+			baked = lib.decodeBakedTree(buf);
+			bakedUrl = r.url;
+		} catch {
+			baked = null;
+		} finally {
+			loading = false;
 		}
-		if (baked) drawStage(r, stageIndex);
 	}
 
-	function drawStage(r: ResolvedTree, idx: number) {
-		if (!lib || !baked || !canvas) return;
-		renderer ??= new lib.TreeRenderer(canvas, {
-			textureBaseUrl: TEX_BASE,
-			background: null,
-			autoRotate: true
-		});
-		const stage = Math.min(idx, baked.stages.length - 1);
-		renderer.setTree(baked.stages[stage], lib.presetOr(r.treeSpec.presetId), r.treeSpec);
+	function openExpanded() {
+		if (editing || !treeId) return;
+		expanded = true;
 	}
 
 	function water() {
-		if (editing || !baked) return;
+		if (!baked) return;
 		if (fullGrown) {
 			pulse(true); // already mature — gentle acknowledgement
 			return;
@@ -107,10 +106,7 @@
 		pulseTimer = setTimeout(() => (watered = false), cap ? 500 : 800);
 	}
 
-	onMount(() => () => {
-		clearTimeout(pulseTimer);
-		renderer?.dispose();
-	});
+	onMount(() => () => clearTimeout(pulseTimer));
 </script>
 
 <div
@@ -137,18 +133,35 @@
 			<span class="text-xs">That tree is gone. Pick another.</span>
 		</button>
 	{:else}
-		<!-- Tap anywhere to water (advance growth). Edit mode hands taps to the board. -->
+		<!-- Tap to open the expanded view. Edit mode hands taps to the board. -->
 		<button
 			type="button"
-			class="size-full cursor-pointer disabled:cursor-default"
-			onclick={water}
+			class="group size-full cursor-pointer disabled:cursor-default"
+			onclick={openExpanded}
 			disabled={editing}
-			aria-label="Water the tree"
+			aria-label="Open the tree in an expanded view"
 		>
-			<canvas bind:this={canvas} class="size-full"></canvas>
+			{#if currentStage && preset && resolved && TreeView}
+				{@const Comp = TreeView}
+				<Comp
+					stage={currentStage}
+					spec={resolved.treeSpec}
+					{preset}
+					textureBaseUrl={TEX_BASE}
+					interactive={false}
+					autoRotate
+				/>
+			{/if}
+			{#if !editing && baked}
+				<span
+					class="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full bg-white/70 text-emerald-900/70 opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
+				>
+					<Maximize2 class="size-3.5" />
+				</span>
+			{/if}
 		</button>
 
-		{#if (resolved === undefined || loading) && !baked}
+		{#if (resolved === undefined || loading || !TreeView) && !baked}
 			<div class="absolute inset-0 animate-pulse bg-muted/40"></div>
 		{/if}
 
@@ -162,6 +175,22 @@
 					<span class="text-emerald-700/60">· full grown</span>
 				{/if}
 			</div>
+
+			<!-- Water without expanding. -->
+			{#if !editing}
+				<button
+					type="button"
+					class="absolute bottom-1.5 right-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-sky-600 shadow-sm backdrop-blur-sm transition-colors hover:bg-white disabled:opacity-60"
+					onclick={(e) => {
+						e.stopPropagation();
+						water();
+					}}
+					aria-label="Water the tree"
+				>
+					<Droplets class="size-4" />
+				</button>
+			{/if}
+
 			{#if watered && !editing}
 				<div
 					class="pointer-events-none absolute right-2 top-2 flex items-center gap-1 text-xs font-medium text-sky-600"
@@ -173,3 +202,52 @@
 		{/if}
 	{/if}
 </div>
+
+<!-- Expanded view: a full-bleed, orbitable tree. -->
+<Dialog.Root bind:open={expanded}>
+	<Dialog.Content class="max-w-3xl overflow-hidden p-0 sm:rounded-2xl">
+		<div
+			class="relative h-[72vh] max-h-[640px] w-full bg-gradient-to-b from-sky-50 to-emerald-50/40"
+		>
+			{#if currentStage && preset && resolved && TreeView && expanded}
+				{@const Comp = TreeView}
+				<Comp
+					stage={currentStage}
+					spec={resolved.treeSpec}
+					{preset}
+					textureBaseUrl={TEX_BASE}
+					interactive
+					autoRotate={false}
+					maxLeaves={8000}
+				/>
+			{/if}
+
+			<div class="pointer-events-none absolute left-4 top-4 flex flex-col gap-0.5">
+				<Dialog.Title class="text-base font-semibold text-emerald-950/80">
+					{preset?.name ?? 'Your tree'}
+				</Dialog.Title>
+				<span class="text-xs text-emerald-900/60">
+					{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
+				</span>
+			</div>
+
+			<p
+				class="pointer-events-none absolute bottom-4 left-4 max-w-[60%] text-[11px] leading-snug text-emerald-900/50"
+			>
+				Drag to orbit, scroll or pinch to zoom, arrow keys to look around.
+			</p>
+
+			{#if !fullGrown}
+				<Button size="sm" class="absolute bottom-4 right-4 gap-1.5" onclick={water}>
+					<Droplets class="size-4" /> Water
+				</Button>
+			{:else}
+				<div
+					class="absolute bottom-4 right-4 rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700"
+				>
+					Thriving
+				</div>
+			{/if}
+		</div>
+	</Dialog.Content>
+</Dialog.Root>

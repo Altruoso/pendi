@@ -1,5 +1,10 @@
 import * as THREE from "three";
 import type { BakedStage, PresetMeta, TreeSpec } from "./types.js";
+import {
+  buildBranchGeometry,
+  buildLeafMatrices,
+  lightPosition,
+} from "./scene.js";
 
 export interface TreeRendererOptions {
   /** Base url where bark/foliage textures are served, e.g. "/florasynth/textures/". */
@@ -86,22 +91,8 @@ export class TreeRenderer {
     }
     const group = new THREE.Group();
 
-    // Branches (bark).
-    const verts = stage.branches.vertexData;
-    const inter = new THREE.InterleavedBuffer(verts, 8);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute(
-      "position",
-      new THREE.InterleavedBufferAttribute(inter, 3, 0),
-    );
-    geo.setAttribute(
-      "normal",
-      new THREE.InterleavedBufferAttribute(inter, 3, 3),
-    );
-    geo.setAttribute("uv", new THREE.InterleavedBufferAttribute(inter, 2, 6));
-    geo.setIndex(new THREE.BufferAttribute(stage.branches.indices, 1));
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
+    // Branches (bark) — shared builder so the studio and the widget match.
+    const geo = buildBranchGeometry(stage);
 
     const barkMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
     const bark = this.tex(preset.bark, true);
@@ -117,13 +108,7 @@ export class TreeRenderer {
     group.add(new THREE.Mesh(geo, barkMat));
 
     const bbox = geo.boundingBox as THREE.Box3;
-    const leaves = this.buildFoliage(
-      verts,
-      stage.branches.vertexCount,
-      bbox,
-      preset,
-      spec,
-    );
+    const leaves = this.buildFoliage(stage, bbox, preset, spec);
     if (leaves) group.add(leaves);
 
     this.group = group;
@@ -138,25 +123,13 @@ export class TreeRenderer {
   }
 
   private buildFoliage(
-    verts: Float32Array,
-    vcount: number,
+    stage: BakedStage,
     bbox: THREE.Box3,
     preset: PresetMeta,
     spec: TreeSpec,
   ): THREE.InstancedMesh | null {
-    const yMin = bbox.min.y;
-    const height = bbox.max.y - yMin || 1;
-    const yThresh = yMin + height * 0.32; // foliage rides the upper ~68%
-    const candidates: number[] = [];
-    for (let i = 0; i < vcount; i++) {
-      if (verts[i * 8 + 1] > yThresh) candidates.push(i);
-    }
-    const density = clamp(spec.foliageDensity ?? 0.5, 0, 1);
-    const want = Math.min(
-      this.maxLeaves,
-      Math.floor(candidates.length * density),
-    );
-    if (want <= 0) return null;
+    const matrices = buildLeafMatrices(stage, spec, this.maxLeaves, bbox);
+    if (!matrices.length) return null;
 
     const leafTex = this.tex(preset.foliage, true);
     const mat = new THREE.MeshStandardMaterial({
@@ -168,35 +141,16 @@ export class TreeRenderer {
     const mesh = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(1, 1),
       mat,
-      want,
+      matrices.length,
     );
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const e = new THREE.Euler();
-    const pos = new THREE.Vector3();
-    const scl = new THREE.Vector3();
-    const size = spec.foliageSize ?? 0.6;
-    const rnd = mulberry32(spec.seed * 2654435761);
-    const stepF = candidates.length / want;
-    for (let k = 0; k < want; k++) {
-      const vi = candidates[Math.floor(k * stepF)];
-      pos.set(verts[vi * 8], verts[vi * 8 + 1], verts[vi * 8 + 2]);
-      e.set(rnd() * Math.PI, rnd() * Math.PI * 2, rnd() * Math.PI);
-      q.setFromEuler(e);
-      const s = size * (0.7 + rnd() * 0.6);
-      scl.set(s, s, s);
-      m.compose(pos, q, scl);
-      mesh.setMatrixAt(k, m);
-    }
+    for (let k = 0; k < matrices.length; k++) mesh.setMatrixAt(k, matrices[k]);
     mesh.instanceMatrix.needsUpdate = true;
     return mesh;
   }
 
   /** Sun azimuth in degrees → directional light position. */
   setLightAngle(deg: number): void {
-    const a = (deg * Math.PI) / 180;
-    const r = this.frameRadius * 3;
-    this.dirLight.position.set(Math.cos(a) * r, r, Math.sin(a) * r);
+    this.dirLight.position.copy(lightPosition(deg, this.frameRadius));
     this.render();
   }
 
@@ -273,19 +227,4 @@ function disposeObject(root: THREE.Object3D): void {
     if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
     else if (mat) mat.dispose();
   });
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
