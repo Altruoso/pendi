@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SvelteDate, SvelteSet } from 'svelte/reactivity';
+	import { MediaQuery, SvelteDate, SvelteSet } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import { ADULT_AGE, type FeedItem, type FeedRecommendation } from '@pendi/types';
+	import { dashboards } from '@pendi/widgets';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
 	import ContextSheet from '$lib/components/context-sheet.svelte';
@@ -39,6 +40,14 @@
 	import { applyBionic, bionicText } from '$lib/bionic.js';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
+
+	// On the wide sidebar layout (desktop/tablet dashboard + wide viewport) the
+	// content area is full-bleed, so let the two-pane reader use it instead of
+	// staying capped in a centered column. Mirrors the Today board's `boardWide`.
+	const wideVp = new MediaQuery('(min-width: 768px)');
+	const boardWide = $derived(
+		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
+	);
 
 	// ── Articles state ─────────────────────────────────────────────────────────
 	// Subscriptions/folders/read marks live in the local reader store; the API
@@ -725,7 +734,9 @@
 {/snippet}
 
 <main
-	class="mx-auto max-w-5xl px-5 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]"
+	class={boardWide
+		? 'max-w-none px-6 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]'
+		: 'mx-auto max-w-5xl px-5 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]'}
 >
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
@@ -737,9 +748,10 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'ready'}
-		<!-- Header + tabs live in the same centered 2xl column as every other
-		     page; only the subscribed two-pane area below uses the full width. -->
-		<header class="mx-auto mb-6 max-w-2xl space-y-1">
+		<!-- Header keeps a readable 2xl measure; it centers like every other page
+		     in the narrow layout, but left-aligns with the two-pane area below when
+		     the wide sidebar layout gives us the full width. -->
+		<header class={boardWide ? 'mb-6 max-w-2xl space-y-1' : 'mx-auto mb-6 max-w-2xl space-y-1'}>
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
 			<p class="text-sm text-muted-foreground">
 				The things you follow, without opening five other apps. Your feeds follow your account.
