@@ -2218,8 +2218,32 @@ export type RemoveReactionRequest = z.infer<typeof RemoveReactionRequest>;
 // carries no shortcode, and is served with a long-lived, cacheable presigned GET
 // (a heavy video must not re-download on every render — see the library service).
 
-export const LibraryItemKind = z.enum(["emoji", "sticker", "gif", "media"]);
+export const LibraryItemKind = z.enum([
+  "emoji",
+  "sticker",
+  "gif",
+  "media",
+  "tree",
+]);
 export type LibraryItemKind = z.infer<typeof LibraryItemKind>;
+
+/** A 3D tree recipe (FloraSynth). Deterministic: re-baking a spec yields the
+ *  same geometry, so the recipe is the source of truth. Stored as `tree` library
+ *  item metadata; @pendi/florasynth re-exports this inferred type. */
+export const TreeSpec = z.object({
+  presetId: z.string().max(64),
+  seed: z.number().int().nonnegative(),
+  lightAngleDeg: z.number(),
+  foliageDensity: z.number(),
+  foliageSize: z.number(),
+  growthPerTapYears: z.number(),
+  growthCapYears: z.number(),
+  startYears: z.number(),
+  paramOverrides: z
+    .record(z.string(), z.union([z.number(), z.boolean()]))
+    .optional(),
+});
+export type TreeSpec = z.infer<typeof TreeSpec>;
 
 export const LibraryItemScope = z.enum(["user", "global"]);
 export type LibraryItemScope = z.infer<typeof LibraryItemScope>;
@@ -2251,6 +2275,14 @@ export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
 ]);
 /** `media` is full-fidelity (incl. video), so it gets the larger message cap. */
 export const LIBRARY_MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB, stored as-is
+
+/** A `tree` library item is a baked-geometry blob (all growth stages) + a PNG
+ *  thumbnail, both stored as-is under `library/{userId}/tree/`. */
+export const LIBRARY_TREE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB baked bundle
+export const LIBRARY_TREE_BLOB_MIME = "application/octet-stream";
+export function libraryTreeExt(contentType: string): string {
+  return contentType === "image/png" ? "png" : "tree";
+}
 
 /** File extension for a stored `media` object, by content type (key suffix so
  *  the presigned GET serves a correct Content-Type for `<img>`/`<video>`). */
@@ -2308,6 +2340,8 @@ export const LibraryItem = z.object({
   durationMs: z.number().int().nonnegative().optional(),
   /** Klipy provider slug (for share/report tracking) when source === "klipy". */
   sourceId: z.string().max(256).optional(),
+  /** `tree` only — the recipe. `url` is the baked blob, `previewUrl` the thumbnail. */
+  treeSpec: TreeSpec.optional(),
   createdAt: z.iso.datetime(),
 });
 export type LibraryItem = z.infer<typeof LibraryItem>;
@@ -2348,11 +2382,18 @@ export const CreateLibraryItemRequest = z
     width: z.number().int().positive().optional(),
     height: z.number().int().positive().optional(),
     durationMs: z.number().int().nonnegative().optional(),
+    /** `tree` only — the PNG thumbnail key (separate upload) + the recipe. */
+    thumbRawKey: z.string().min(1).max(512).optional(),
+    treeSpec: TreeSpec.optional(),
   })
-  .refine((d) => d.kind === "gif" || d.kind === "media" || !!d.shortcode, {
-    message: "Emoji and stickers need a shortcode",
-    path: ["shortcode"],
-  });
+  .refine(
+    (d) =>
+      d.kind === "gif" ||
+      d.kind === "media" ||
+      d.kind === "tree" ||
+      !!d.shortcode,
+    { message: "Emoji and stickers need a shortcode", path: ["shortcode"] },
+  );
 export type CreateLibraryItemRequest = z.infer<typeof CreateLibraryItemRequest>;
 
 /** Save a Klipy pick into the library as a reusable gif (no transcode). */

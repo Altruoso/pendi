@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { GeneratedDayPlan, OnboardingProfile, Todo } from '@pendi/types';
+import type { GeneratedDayPlan, OnboardingProfile, Todo, TreeSpec } from '@pendi/types';
 
 /**
  * A library media item resolved to something a widget can render. The app
@@ -41,6 +41,27 @@ export interface MediaWidgetConfig {
 
 /** Transition kinds in display order (the picker's segmented control). */
 export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'zoom', 'blur'];
+
+/**
+ * A library `tree` resolved to what the widget needs to render baked geometry.
+ * `url` is the cacheable baked-geometry blob (the widget fetches + decodes it via
+ * @pendi/florasynth); `treeSpec` drives foliage/light; `previewUrl` is a thumbnail
+ * for the first paint while the blob streams in.
+ */
+export interface ResolvedTree {
+	url: string;
+	previewUrl?: string;
+	treeSpec: TreeSpec;
+	name?: string;
+}
+
+/** The tree widget's per-placement config (stored on `PlacedWidget.config`). */
+export interface TreeWidgetConfig {
+	/** Library item id of the saved tree to render. */
+	treeItemId?: string;
+	/** Tap-to-water progress: which pre-baked growth stage is shown. */
+	stageIndex?: number;
+}
 
 /**
  * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
@@ -93,6 +114,10 @@ export interface WidgetContext {
 	 *  while resolving (show a loader), `null` when missing/deleted (invite a
 	 *  re-pick), or a {@link ResolvedMedia}. Reactive: re-runs when it lands. */
 	resolveMedia?: (id: string) => ResolvedMedia | null | undefined;
+	/** Resolve a library `tree` id to its baked-geometry blob + recipe — app-owned,
+	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
+	 *  missing, else a {@link ResolvedTree}). */
+	resolveTree?: (id: string) => ResolvedTree | null | undefined;
 }
 
 /** Props every widget component receives. */
@@ -107,6 +132,10 @@ export interface WidgetProps {
 	/** Open this placement's configuration (e.g. the media picker). The board
 	 *  wires it to an app-owned dialog; undefined when no configurator is given. */
 	onConfigure?: () => void;
+	/** Persist a patch to this placement's own config (board wires it to
+	 *  dashboards.setConfig). Lets a widget save interaction state — e.g. the tree
+	 *  widget's tap-to-water stage progress. */
+	onConfigChange?: (patch: Record<string, unknown>) => void;
 }
 
 /** A widget kind in the registry — title, sizes, and its renderer. */

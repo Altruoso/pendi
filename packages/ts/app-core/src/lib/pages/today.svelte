@@ -51,6 +51,9 @@
 	import type { WidgetContext, DashboardState } from '@pendi/widgets';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
 	import MediaWidgetPicker from '$lib/components/widgets/media-widget-picker.svelte';
+	import { treeLibrary } from '$lib/tree-library.svelte.js';
+	import { consumePendingTree } from '$lib/tree-studio.js';
+	import TreeWidgetPicker from '$lib/components/widgets/tree-widget-picker.svelte';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
@@ -219,7 +222,8 @@
 			// shared default. `resolveMedia` lets the Showcase widget turn its
 			// stored item id into a cacheable url (the package can't reach `api`).
 			config: {},
-			resolveMedia: (id) => mediaLibrary.resolve(id)
+			resolveMedia: (id) => mediaLibrary.resolve(id),
+			resolveTree: (id) => treeLibrary.resolve(id)
 		})
 	);
 	// A widget's doorway maps to the page's morph for that surface.
@@ -234,7 +238,18 @@
 	let mediaPickerOpen = $state(false);
 	let mediaConfigUid = $state<string | null>(null);
 	let mediaConfigInitial = $state<Record<string, unknown>>({});
+	// The Tree widget's configurator: pick a saved tree or open the studio to grow
+	// a new one. The pick is stored on the placement's config (resets the stage).
+	let treePickerOpen = $state(false);
+	let treeConfigUid = $state<string | null>(null);
+	let treeConfigInitial = $state<Record<string, unknown>>({});
 	function onConfigureWidget(uid: string, type: string) {
+		if (type === 'tree') {
+			treeConfigUid = uid;
+			treeConfigInitial = dashboards.active.widgets.find((w) => w.uid === uid)?.config ?? {};
+			treePickerOpen = true;
+			return;
+		}
 		if (type !== 'media') return;
 		mediaConfigUid = uid;
 		// Pre-fill the picker from this placement's current config (re-edit case).
@@ -545,6 +560,10 @@
 			started = true;
 			await buildDay();
 		}
+		// If the user just came back from the Tree Studio, finish the save.
+		void consumePendingTree().then((saved) => {
+			if (saved) toast.success('Your new tree is saved to your library.');
+		});
 	});
 
 	// When signed in, sync the board to the server (the widgets package stays
@@ -1002,6 +1021,13 @@
 					initial={mediaConfigInitial}
 					onsave={(cfg) => {
 						if (mediaConfigUid) dashboards.setConfig(mediaConfigUid, { ...cfg });
+					}}
+				/>
+				<TreeWidgetPicker
+					bind:open={treePickerOpen}
+					initial={treeConfigInitial}
+					onsave={(cfg) => {
+						if (treeConfigUid) dashboards.setConfig(treeConfigUid, { ...cfg });
 					}}
 				/>
 				<PursuitNudge />

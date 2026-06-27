@@ -12,6 +12,9 @@ catalogs:
     "@types/d3-scale":
       specifier: 4.0.9
       version: 4.0.9
+    "@types/three":
+      specifier: 0.180.0
+      version: 0.180.0
     d3-array:
       specifier: 3.2.4
       version: 3.2.4
@@ -27,6 +30,9 @@ catalogs:
     sveltekit-superforms:
       specifier: 2.30.0
       version: 2.30.0
+    three:
+      specifier: 0.180.0
+      version: 0.180.0
     zod:
       specifier: 4.3.6
       version: 4.3.6
@@ -727,6 +733,9 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../../../packages/ts/engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../../../packages/ts/florasynth
       "@pendi/presets":
         specifier: workspace:*
         version: link:../../../packages/ts/presets
@@ -757,6 +766,9 @@ importers:
       tailwind-merge:
         specifier: ^3.3.1
         version: 3.6.0
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
       zod:
         specifier: "catalog:"
         version: 4.3.6
@@ -885,6 +897,9 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../florasynth
       "@pendi/presets":
         specifier: workspace:*
         version: link:../presets
@@ -1054,6 +1069,31 @@ importers:
       "@biomejs/biome":
         specifier: 2.5.0
         version: 2.5.0
+      tsdown:
+        specifier: ^0.22.3
+        version: 0.22.3(publint@0.3.21)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.8(@opentelemetry/api@1.9.1)(@types/node@24.13.1)(happy-dom@20.10.2)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))
+
+  packages/ts/florasynth:
+    dependencies:
+      "@pendi/types":
+        specifier: workspace:*
+        version: link:../types
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
+    devDependencies:
+      "@biomejs/biome":
+        specifier: 2.5.0
+        version: 2.5.0
+      "@types/three":
+        specifier: "catalog:"
+        version: 0.180.0
       tsdown:
         specifier: ^0.22.3
         version: 0.22.3(publint@0.3.21)(typescript@5.9.3)
@@ -1273,6 +1313,9 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../florasynth
       "@pendi/types":
         specifier: workspace:*
         version: link:../types
@@ -1282,6 +1325,9 @@ importers:
       gridstack:
         specifier: "catalog:"
         version: 12.6.0
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
     devDependencies:
       "@eslint/js":
         specifier: ^10.0.1

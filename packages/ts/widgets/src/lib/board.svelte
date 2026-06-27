@@ -359,6 +359,7 @@
 										{editing}
 										onOpen={() => onOpenWidget(w.type)}
 										onConfigure={onConfigure ? () => onConfigure(w.uid, w.type) : undefined}
+										onConfigChange={(patch) => dashboards.setConfig(w.uid, patch)}
 									/>
 								</div>
 							</div>

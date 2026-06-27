@@ -41,9 +41,11 @@
 	"dependencies": {
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/engine": "workspace:*",
+		"@pendi/florasynth": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
-		"gridstack": "catalog:"
+		"gridstack": "catalog:",
+		"three": "catalog:"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

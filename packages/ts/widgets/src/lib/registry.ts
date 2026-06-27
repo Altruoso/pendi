@@ -1,9 +1,10 @@
-import { CalendarClock, HeartPulse, ListTodo, ImageIcon } from '@lucide/svelte';
+import { CalendarClock, HeartPulse, ListTodo, ImageIcon, TreePine } from '@lucide/svelte';
 import type { WidgetType } from './types.js';
 import YourDayWidget from './impl/your-day.widget.svelte';
 import WellbeingWidget from './impl/wellbeing.widget.svelte';
 import TodosWidget from './impl/todos.widget.svelte';
 import MediaWidget from './impl/media.widget.svelte';
+import TreeWidget from './impl/tree.widget.svelte';
 
 /**
  * The widget catalog. Adding a new widget type = one entry here + a component;
@@ -46,6 +47,16 @@ export const WIDGETS: Record<string, WidgetType> = {
 		allowedSizes: ['tile', 'wide', 'tall', 'block', 'banner', 'column', 'panel', 'tower', 'canvas'],
 		defaultSize: 'block',
 		component: MediaWidget,
+		configurable: true
+	},
+	tree: {
+		id: 'tree',
+		title: 'Tree',
+		description: 'A living 3D tree you grow by watering it.',
+		icon: TreePine,
+		allowedSizes: ['tile', 'tall', 'block', 'tower', 'panel', 'canvas'],
+		defaultSize: 'block',
+		component: TreeWidget,
 		configurable: true
 	}
 };
