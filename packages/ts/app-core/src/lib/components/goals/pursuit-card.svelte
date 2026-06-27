@@ -65,10 +65,32 @@
 	const today = (): string => new Date().toISOString().slice(0, 10);
 
 	const d = $derived(goalDistanceOf(pursuit));
+
+	// A structural show's real finish line: the pursuit's own total, or — for a
+	// media-linked show whose episode count wasn't captured at promote time (TMDB
+	// shows) — the linked media's count. This caps "+1 ep" so you can't log past
+	// the show's length, the way the library shows tab tracks explicit episodes.
+	const structuralCount = $derived(
+		pursuit.progress.unit === 'episodes' || pursuit.progress.unit === 'chapters'
+	);
+	const effectiveTotal = $derived(
+		pursuit.progress.total ??
+			(structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined)
+	);
+	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
+	// intentionally run past their estimate, so they're never capped.
+	const shownCurrent = $derived(
+		structuralCount && effectiveTotal != null
+			? Math.min(pursuit.progress.current, effectiveTotal)
+			: pursuit.progress.current
+	);
+	const atFinish = $derived(
+		structuralCount && effectiveTotal != null && pursuit.progress.current >= effectiveTotal
+	);
+
 	const pct = $derived.by(() => {
-		const { current, total } = pursuit.progress;
-		if (total == null || total <= 0) return null;
-		return Math.round((current / total) * 100); // honest: can exceed 100
+		if (effectiveTotal == null || effectiveTotal <= 0) return null;
+		return Math.round((shownCurrent / effectiveTotal) * 100);
 	});
 	const remainingMin = $derived(pursuitRemainingMin(pursuit));
 	const pace = $derived(recentPaceMinPerWeek(pursuit, today()));
@@ -93,7 +115,7 @@
 	});
 	const openTag = $derived.by(() => {
 		if (pursuit.kind === 'eternal') return ' · eternal'; // no finish line, by design
-		if (pursuit.progress.total != null || !pursuit.mediaId) return '';
+		if (effectiveTotal != null || !pursuit.mediaId) return '';
 		if (pursuit.kind === 'finish-game') return ' · no estimate yet';
 		if (pursuit.kind === 'finish-show') return ' · ongoing';
 		const k = linkedMedia?.kind;
@@ -218,7 +240,16 @@
 		if (busy) return;
 		busy = true;
 		try {
-			const updated = await api.logPursuitProgress(pursuit.id, { delta, note });
+			const updated = await api.logPursuitProgress(pursuit.id, {
+				delta,
+				note,
+				// Re-aim the finish line to the show's real length the first time we
+				// know it (TMDB shows had no total), so the server clamps the count and
+				// auto-completes at the finale instead of letting +1 run forever.
+				...(pursuit.progress.total == null && effectiveTotal != null
+					? { total: effectiveTotal }
+					: {})
+			});
 			onChanged(updated);
 			if (updated.status === 'done') {
 				toast.success(`"${updated.title}". Finished. Savor it.`);
@@ -284,8 +315,8 @@
 		<div class="min-w-0 flex-1">
 			<p class="truncate text-sm font-medium">{pursuit.title}</p>
 			<p class="text-xs text-muted-foreground">
-				{#if pursuit.progress.total != null}
-					{pursuit.progress.current}/{pursuit.progress.total}
+				{#if effectiveTotal != null}
+					{shownCurrent}/{effectiveTotal}
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}{natureTag}
 				{:else}
 					<!-- Open finish line (an airing show, an unsized game/book) — the
@@ -429,10 +460,18 @@
 		{/if}
 
 		<div class="flex flex-wrap items-center gap-1.5">
-			<Button variant="outline" size="sm" disabled={busy} onclick={() => log(step.delta)}>
-				<Plus class="size-3.5" />
-				{step.label}
-			</Button>
+			{#if atFinish}
+				<span
+					class="rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs text-primary"
+				>
+					Caught up
+				</span>
+			{:else}
+				<Button variant="outline" size="sm" disabled={busy} onclick={() => log(step.delta)}>
+					<Plus class="size-3.5" />
+					{step.label}
+				</Button>
+			{/if}
 			<Popover.Root bind:open={logOpen}>
 				<Popover.Trigger
 					class="rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"

@@ -44,6 +44,46 @@ export class MediaController {
     private readonly releaseSync: ReleaseSyncService,
   ) {}
 
+  /**
+   * Backfill a show's episode count (+ episode runtime) from provider detail.
+   * TMDB's /search never returns `number_of_episodes` (only /tv/{id} detail
+   * does), so a tracked TV show like "Breaking Bad" lands with `meta.episodes`
+   * undefined — which silently drops it from the "out now, unwatched" backlog
+   * (epCount fallback) AND starves a promoted pursuit's finish line (no cap on
+   * "+1 ep"). AniList anime already carry the count from search, hence the
+   * anime-only symptom. One-time per row (persisted via setMeta); best-effort.
+   */
+  private async healEpisodeCounts(
+    userId: string,
+    rows: TrackedMedia[],
+  ): Promise<TrackedMedia[]> {
+    return Promise.all(
+      rows.map(async (r) => {
+        if (
+          (r.kind !== 'tv' && r.kind !== 'anime') ||
+          r.meta?.episodes != null
+        ) {
+          return r;
+        }
+        const detail = await this.media
+          .detail(r.provider, r.externalId, r.kind)
+          .catch(() => null);
+        if (detail?.episodes == null) return r;
+        const meta = {
+          ...r.meta,
+          episodes: detail.episodes,
+          ...(detail.runtimeMin != null
+            ? { runtimeMin: detail.runtimeMin }
+            : {}),
+        };
+        await this.trackedRepo
+          .setMeta(userId, r.id, meta)
+          .catch(() => undefined);
+        return { ...r, meta };
+      }),
+    );
+  }
+
   /** Search games/anime/movies/… across whichever providers have keys. */
   @Get('search')
   async search(
@@ -70,10 +110,13 @@ export class MediaController {
     const parsed = TrackMediaRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const tracked = await this.trackedRepo.track(userId, parsed.data);
+    // Capture the show's episode count now (TMDB search omits it) so the backlog
+    // + a promoted pursuit have a real finish line from the start.
+    const [healed] = await this.healEpisodeCounts(userId, [tracked]);
     // Await the first sync so "Coming up" is populated by the time the client
     // refreshes — best-effort, a provider hiccup must not fail the track.
-    await this.releaseSync.syncFor([tracked]).catch(() => undefined);
-    return tracked;
+    await this.releaseSync.syncFor([healed]).catch(() => undefined);
+    return healed;
   }
 
   /** Patch watch progress; full coverage auto-completes, explicit flag wins. */
@@ -155,8 +198,13 @@ export class MediaController {
   }
 
   @Get('tracked')
-  tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
-    return this.trackedRepo.listByUser(userId);
+  async tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
+    // Heal any show still missing its episode count (older TMDB-tracked rows),
+    // so the backlog + pursuit caps work for non-anime shows too.
+    return this.healEpisodeCounts(
+      userId,
+      await this.trackedRepo.listByUser(userId),
+    );
   }
 
   /** Upcoming releases for this user's tracked media (default: next 14 days). */
