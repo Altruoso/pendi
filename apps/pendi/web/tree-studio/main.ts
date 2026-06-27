@@ -10,6 +10,7 @@ import {
 	type TreeSpec,
 	PRESETS,
 	TreeRenderer,
+	decodeBakedTree,
 	defaultSpec,
 	encodeBakedTree,
 	presetOr,
@@ -192,6 +193,96 @@ function bindControls() {
 
 	$('regen').addEventListener('click', regenerate);
 	$('save').addEventListener('click', save);
+	$('export').addEventListener('click', exportToDevice);
+	$('import').addEventListener('click', () => $<HTMLInputElement>('importFile').click());
+	$<HTMLInputElement>('importFile').addEventListener('change', onImportFile);
+}
+
+/** Adopt a spec (e.g. from an imported .tree), normalize it like a fresh load,
+ *  sync every control to it, and regrow. */
+function adoptSpec(next: TreeSpec) {
+	spec = {
+		...defaultSpec(),
+		...next,
+		startYears: 1,
+		growthCapYears: Math.min(next.growthCapYears, MAX_GROWTH_LIMIT_YEARS)
+	};
+	previewAge = Math.round(spec.growthCapYears);
+	currentPreset = presetOr(spec.presetId);
+	$<HTMLSelectElement>('species').value = spec.presetId;
+	$<HTMLInputElement>('seed').value = String(spec.seed);
+	knobs.lightAngle?.setValue(spec.lightAngleDeg);
+	knobs.cap?.setValue(spec.growthCapYears);
+	knobs.previewAge?.setMax(Math.round(spec.growthCapYears));
+	knobs.previewAge?.setValue(previewAge);
+	knobs.perTap?.setValue(spec.growthPerTapYears);
+	knobs.foliageDensity?.setValue(spec.foliageDensity);
+	knobs.foliageSize?.setValue(spec.foliageSize);
+	regenerate();
+}
+
+const slugify = (s: string) =>
+	s
+		.replace(/[^a-z0-9]+/gi, '-')
+		.replace(/^-+|-+$/g, '')
+		.toLowerCase() || 'tree';
+
+function downloadBlob(blob: Blob, filename: string) {
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = filename;
+	a.rel = 'noopener';
+	document.body.append(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// Bake the full lifecycle and download it as a self-contained .tree file (spec +
+// every growth stage). No 25 MB cap here: that's the library object limit, not a
+// local file. Re-open it with "Open a file".
+async function exportToDevice() {
+	if (!engine) return;
+	const btn = $<HTMLButtonElement>('export');
+	btn.disabled = true;
+	try {
+		const p = await presetParams(spec.presetId);
+		const baked = await engine.bake(p, spec, {
+			budgetMsPerStage: 4000,
+			budgetMsTotal: 20000,
+			onProgress: (done, total) => status(`Baking stage ${done}/${total}…`)
+		});
+		downloadBlob(
+			new Blob([encodeBakedTree(baked)], { type: 'application/octet-stream' }),
+			`${slugify(currentPreset.name)}.tree`
+		);
+		status('Saved to your device.');
+	} catch (err) {
+		status(
+			err instanceof Error && err.name === 'TreeTooHeavyError'
+				? 'This tree is too heavy to bake. Try a lower growth limit.'
+				: `Could not save to device: ${String(err)}`
+		);
+	} finally {
+		btn.disabled = false;
+	}
+}
+
+// Open a .tree file: decode it (validates the magic), adopt its spec, and regrow.
+async function onImportFile(e: Event) {
+	const input = e.currentTarget as HTMLInputElement;
+	const file = input.files?.[0];
+	input.value = ''; // let the same file be re-opened later
+	if (!file) return;
+	status(`Opening ${file.name}…`);
+	try {
+		const baked = decodeBakedTree(await file.arrayBuffer());
+		adoptSpec(baked.spec);
+		status(`Opened ${file.name}.`);
+	} catch {
+		status('That is not a Pendi tree file.');
+	}
 }
 
 let currentPreset: PresetMeta = presetOr(spec.presetId);

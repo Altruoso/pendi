@@ -165,7 +165,18 @@
 				margin-top: auto;
 				border-top: 1px solid var(--line);
 				display: flex;
+				flex-direction: column;
 				gap: 8px;
+			}
+			.actions-row {
+				display: flex;
+				gap: 8px;
+			}
+			.actions-row.subtle button {
+				font-weight: 500;
+				font-size: 12px;
+				padding: 8px 10px;
+				color: var(--muted);
 			}
 			button {
 				flex: 1;
@@ -241,9 +252,16 @@
 				</div>
 
 				<div class="actions">
-					<button id="regen">Regrow</button>
-					<button id="save" class="primary">Save tree</button>
+					<div class="actions-row">
+						<button id="regen">Regrow</button>
+						<button id="save" class="primary">Save tree</button>
+					</div>
+					<div class="actions-row subtle">
+						<button id="export" type="button">Save to device</button>
+						<button id="import" type="button">Open a file</button>
+					</div>
 				</div>
+				<input id="importFile" type="file" accept=".tree" hidden />
 			</aside>
 			<div id="stage">
 				<canvas id="preview"></canvas>
