@@ -1,26 +1,24 @@
-// Tree Studio — a standalone, cross-origin-isolated page. It runs the FloraSynth
-// wasm engine (which needs SharedArrayBuffer, hence the isolation), lets the user
-// shape a tree, then bakes every growth stage + a thumbnail and hands the bundle
-// back to the app via IndexedDB. The rest of the app never loads the wasm.
+// Tree Studio — a standalone, cross-origin-isolated page. It shapes a FloraSynth
+// tree and bakes it, then hands the bundle back to the app via IndexedDB. The
+// heavy wasm engine runs in a Web Worker (see ./worker.ts) so a slow grow never
+// freezes the studio; only the THREE preview renders on this thread.
 import {
+	type BakedStage,
 	type BakedTree,
-	type FloraModule,
 	type FloraParams,
 	type PresetMeta,
 	type TreeSpec,
 	PRESETS,
 	TreeRenderer,
-	bakeTree,
 	defaultSpec,
 	encodeBakedTree,
-	growMesh,
 	presetOr,
 	writeHandoff
 } from '@pendi/florasynth';
 import { Knob } from './knob';
+import { TreeEngine } from './engine-client';
 
 const TEXTURE_BASE = '/tree-studio/textures/';
-const ENGINE_URL = '/tree-studio/engine.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = (msg: string) => ($('status').textContent = msg);
@@ -29,10 +27,9 @@ const params = new URLSearchParams(location.search);
 const returnUrl = params.get('return') || '/';
 
 let spec: TreeSpec = readInitialSpec();
-let fs: FloraModule | null = null;
+let engine: TreeEngine | null = null;
 let renderer: TreeRenderer | null = null;
 const paramCache = new Map<string, FloraParams>();
-let regenToken = 0;
 
 function readInitialSpec(): TreeSpec {
 	const raw = params.get('spec');
@@ -122,17 +119,19 @@ function bindControls() {
 		},
 		onCommit: () => regenerate()
 	});
+	// Growth per watering is fractional (≤ 0.5 yr) so the tree grows slowly as it's
+	// watered. It only affects tap-to-water in the widget, not this preview (which
+	// always grows to the cap), so there's no regrow on change.
 	knobs.perTap = new Knob({
 		label: 'Per watering',
-		min: 1,
-		max: 10,
-		step: 1,
+		min: 0.05,
+		max: 0.5,
+		step: 0.05,
 		value: spec.growthPerTapYears,
-		format: (v) => `${v} yr`,
+		format: (v) => `${v.toFixed(2)} yr`,
 		onInput: (v) => {
 			spec = { ...spec, growthPerTapYears: v };
-		},
-		onCommit: () => regenerate()
+		}
 	});
 	knobs.foliageDensity = new Knob({
 		label: 'Foliage',
@@ -180,7 +179,7 @@ function rerenderFoliage() {
 	foliageTimer = window.setTimeout(() => renderer!.setTree(lastStage!, currentPreset, spec), 120);
 }
 
-let lastStage: Awaited<ReturnType<typeof growMesh>> | null = null;
+let lastStage: BakedStage | null = null;
 let regenTimer = 0;
 
 function regenerate() {
@@ -188,40 +187,96 @@ function regenerate() {
 	regenTimer = window.setTimeout(doRegenerate, 180);
 }
 
-async function doRegenerate() {
-	if (!fs || !renderer) return;
-	const token = ++regenToken;
-	currentPreset = presetOr(spec.presetId);
-	status('Growing…');
+// The grow progress bar (a thin top-edge bar over the stage).
+const progress = $('progress');
+const progressBar = $('progressBar');
+function showProgress() {
+	progressBar.style.width = '0%';
+	progress.classList.add('active');
+}
+function setProgress(done: number, total: number) {
+	progressBar.style.width = `${Math.round((done / Math.max(1, total)) * 100)}%`;
+}
+function hideProgress() {
+	progressBar.style.width = '100%';
+	progress.classList.remove('active');
+}
+
+// The engine runs in a worker, so the main thread never blocks. We still grow one
+// at a time: if the spec changes mid-grow (e.g. a new random seed) we discard the
+// in-flight result and re-grow with the latest spec.
+let growing = false;
+let pending = false;
+
+function doRegenerate() {
+	pending = true;
+	if (growing) return;
+	void runGrowLoop();
+}
+
+async function runGrowLoop() {
+	if (!engine || !renderer) return;
+	growing = true;
 	try {
-		const t0 = performance.now();
-		const p = await presetParams(spec.presetId);
-		const stage = await growMesh(fs, p, spec, spec.growthCapYears);
-		if (token !== regenToken) return; // superseded
+		while (pending) {
+			pending = false;
+			await growOnce();
+		}
+	} finally {
+		growing = false;
+		hideProgress();
+	}
+}
+
+async function growOnce() {
+	if (!engine || !renderer) return;
+	const mySpec = spec; // snapshot — `spec` may change mid-grow
+	currentPreset = presetOr(mySpec.presetId);
+	const target = Math.max(1, Math.round(mySpec.growthCapYears));
+	status(`Growing… 0/${target} yr`);
+	showProgress();
+	const t0 = performance.now();
+	try {
+		const p = await presetParams(mySpec.presetId);
+		const stage = await engine.grow(p, mySpec, target, {
+			stepYears: Math.max(1, Math.ceil(target / 40)),
+			budgetMsPerStep: 4000,
+			budgetMsTotal: 12000,
+			onProgress: (done, total) => {
+				if (pending) return;
+				setProgress(done, total);
+				status(`Growing… ${done}/${total} yr`);
+			}
+		});
+		if (pending) return; // superseded — runGrowLoop will grow the latest spec
 		lastStage = stage;
-		renderer.setTree(stage, currentPreset, spec);
+		renderer.setTree(stage, currentPreset, mySpec);
 		status(
 			`${currentPreset.name} · ${stage.years} yr · ${stage.branches.vertexCount.toLocaleString()} verts · ${Math.round(performance.now() - t0)} ms`
 		);
 	} catch (err) {
-		status(`Could not grow tree: ${String(err)}`);
+		status(
+			err instanceof Error && err.name === 'TreeTooHeavyError'
+				? 'That tree grows too heavy to preview. Try a lower growth limit or another seed.'
+				: `Could not grow tree: ${String(err)}`
+		);
 	}
 }
 
 async function save() {
-	if (!fs) return;
+	if (!engine) return;
 	const saveBtn = $<HTMLButtonElement>('save');
 	saveBtn.disabled = true;
 	try {
 		const p = await presetParams(spec.presetId);
 		let baked: BakedTree;
 		try {
-			baked = await bakeTree(fs, p, spec, {
-				budgetMsPerStage: 3000,
-				onStage: (done, total) => status(`Baking stage ${done}/${total}…`)
+			baked = await engine.bake(p, spec, {
+				budgetMsPerStage: 4000,
+				onProgress: (done, total) => status(`Baking stage ${done}/${total}…`)
 			});
-		} catch (err) {
-			status(`This tree is too heavy to save smoothly (${String(err)}). Try a lower growth limit.`);
+		} catch {
+			status('This tree is too heavy to save smoothly. Try a lower growth limit.');
 			saveBtn.disabled = false;
 			return;
 		}
@@ -261,6 +316,20 @@ async function renderThumbnail(baked: BakedTree, preset: PresetMeta): Promise<Bl
 
 async function boot() {
 	bindControls();
+	if (!self.crossOriginIsolated) {
+		status('This page needs cross-origin isolation to run the tree engine.');
+		return;
+	}
+	// Spawn the engine first so the worker warms the wasm up while we set up the
+	// THREE preview — opening the studio means a grow is coming. Grow once warm.
+	status('Warming up the engine…');
+	engine = new TreeEngine({
+		onReady: (error) => {
+			if (error) status(`Engine failed to load: ${error}`);
+			else doRegenerate();
+		}
+	});
+
 	const canvas = $<HTMLCanvasElement>('preview');
 	renderer = new TreeRenderer(canvas, {
 		textureBaseUrl: TEXTURE_BASE,
@@ -269,18 +338,6 @@ async function boot() {
 		preserveDrawingBuffer: true
 	});
 	window.addEventListener('resize', () => renderer?.resize());
-	if (!self.crossOriginIsolated) {
-		status('This page needs cross-origin isolation to run the tree engine.');
-		return;
-	}
-	status('Loading engine…');
-	try {
-		fs = (await import(/* @vite-ignore */ ENGINE_URL)) as unknown as FloraModule;
-	} catch (err) {
-		status(`Engine failed to load: ${String(err)}`);
-		return;
-	}
-	await doRegenerate();
 }
 
 boot();

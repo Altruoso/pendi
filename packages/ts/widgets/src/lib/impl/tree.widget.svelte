@@ -20,7 +20,7 @@
 	const resolved = $derived<ResolvedTree | null | undefined>(
 		treeId ? ctx.resolveTree?.(treeId) : null
 	);
-	const stageIndex = $derived(Math.max(0, Math.round(cfg.stageIndex ?? 0)));
+	const waters = $derived(Math.max(0, Math.round(cfg.waters ?? 0)));
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let lib: typeof import('@pendi/florasynth') | null = null;
@@ -31,8 +31,22 @@
 	let watered = $state(false);
 	let atCap = $state(false);
 
-	const maxStage = $derived(baked ? baked.stages.length - 1 : 0);
-	const shownAge = $derived(baked ? (baked.stages[Math.min(stageIndex, maxStage)]?.years ?? 0) : 0);
+	// Tap-to-water advances a continuous age (start + waters × perTap, capped); the
+	// baked geometry is a set of keyframes, so we render the nearest keyframe ≤ age.
+	const startYears = $derived(resolved?.treeSpec.startYears ?? 1);
+	const capYears = $derived(Math.max(startYears, resolved?.treeSpec.growthCapYears ?? startYears));
+	const perTap = $derived(Math.max(0.01, resolved?.treeSpec.growthPerTapYears ?? 0.25));
+	const age = $derived(Math.min(capYears, startYears + waters * perTap));
+	const fullGrown = $derived(age >= capYears - 1e-6);
+	const stageIndex = $derived.by(() => {
+		if (!baked) return 0;
+		let idx = 0;
+		for (let i = 0; i < baked.stages.length; i++) {
+			if (baked.stages[i].years <= age) idx = i;
+			else break;
+		}
+		return idx;
+	});
 
 	// Load the renderer + the baked blob whenever the resolved tree changes.
 	$effect(() => {
@@ -41,8 +55,8 @@
 		void load(r);
 	});
 
-	// Re-draw when the stage changes (tap-to-water) without re-fetching. Passing
-	// stageIndex into drawStage is what registers it as this effect's dependency.
+	// Re-draw when the age crosses into a new keyframe (tap-to-water) without
+	// re-fetching. Reading stageIndex registers it as this effect's dependency.
 	$effect(() => {
 		if (resolved && baked && renderer) drawStage(resolved, stageIndex);
 	});
@@ -77,13 +91,12 @@
 
 	function water() {
 		if (editing || !baked) return;
-		const next = Math.min(maxStage, stageIndex + 1);
-		if (next !== stageIndex) {
-			onConfigChange?.({ stageIndex: next });
-			pulse(false);
-		} else {
+		if (fullGrown) {
 			pulse(true); // already mature — gentle acknowledgement
+			return;
 		}
+		onConfigChange?.({ waters: waters + 1 });
+		pulse(false);
 	}
 
 	let pulseTimer: ReturnType<typeof setTimeout>;
@@ -144,8 +157,8 @@
 			<div
 				class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-[11px] font-medium text-emerald-900/70"
 			>
-				<span>{shownAge} yr</span>
-				{#if stageIndex >= maxStage}
+				<span>{age.toFixed(1)} yr</span>
+				{#if fullGrown}
 					<span class="text-emerald-700/60">· full grown</span>
 				{/if}
 			</div>

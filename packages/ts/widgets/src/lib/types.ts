@@ -59,8 +59,8 @@ export interface ResolvedTree {
 export interface TreeWidgetConfig {
 	/** Library item id of the saved tree to render. */
 	treeItemId?: string;
-	/** Tap-to-water progress: which pre-baked growth stage is shown. */
-	stageIndex?: number;
+	/** Tap-to-water progress: number of waterings. Age = start + waters × perTap. */
+	waters?: number;
 }
 
 /**

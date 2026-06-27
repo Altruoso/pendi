@@ -198,6 +198,26 @@
 				background: rgba(255, 250, 242, 0.85);
 				border-top-right-radius: 10px;
 			}
+			/* Grow progress — a thin top-edge bar while the engine iterates years. */
+			#progress {
+				position: absolute;
+				top: 0;
+				left: 0;
+				right: 0;
+				height: 3px;
+				opacity: 0;
+				transition: opacity 0.25s;
+				pointer-events: none;
+			}
+			#progress.active {
+				opacity: 1;
+			}
+			#progressBar {
+				height: 100%;
+				width: 0;
+				background: var(--accent);
+				transition: width 0.12s linear;
+			}
 		</style>
 	</head>
 	<body>
@@ -227,6 +247,7 @@
 			</aside>
 			<div id="stage">
 				<canvas id="preview"></canvas>
+				<div id="progress"><div id="progressBar"></div></div>
 				<div id="status">Loading engine…</div>
 			</div>
 		</div>

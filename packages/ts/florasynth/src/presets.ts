@@ -116,7 +116,7 @@ export function defaultSpec(presetId = DEFAULT_PRESET_ID) {
     lightAngleDeg: 35,
     foliageDensity: 0.5,
     foliageSize: 0.6,
-    growthPerTapYears: 3,
+    growthPerTapYears: 0.25,
     growthCapYears: 24,
     startYears: 6,
   };
