@@ -55,6 +55,13 @@
 			<a href={resolve(t.href)} class={linkClass(isActive(t))}>
 				<Icon class="size-4" />
 				{t.label}
+				{#if t.href === '/chat' && chatUnread}
+					<span
+						class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground"
+					>
+						{chatUnread > 99 ? '99+' : chatUnread}
+					</span>
+				{/if}
 			</a>
 		{/each}
 	</nav>
