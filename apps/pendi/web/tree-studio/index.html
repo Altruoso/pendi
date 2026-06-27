@@ -82,9 +82,80 @@
 				color: var(--ink);
 				font: inherit;
 			}
-			input[type='range'] {
-				width: 100%;
-				accent-color: var(--accent);
+			/* Radial knob controls */
+			.knobs {
+				display: grid;
+				grid-template-columns: 1fr 1fr;
+				gap: 12px 4px;
+				margin: 16px 0 4px;
+			}
+			.knob {
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				gap: 1px;
+			}
+			.knob-label {
+				font-size: 11px;
+				font-weight: 600;
+				color: var(--ink);
+			}
+			.knob svg {
+				width: 80px;
+				height: 80px;
+				display: block;
+				touch-action: none;
+				cursor: grab;
+			}
+			.knob svg:active {
+				cursor: grabbing;
+			}
+			.knob svg:focus {
+				outline: none;
+			}
+			.knob-ring {
+				fill: none;
+				stroke: var(--line);
+				stroke-width: 9;
+				stroke-linecap: round;
+			}
+			.knob svg:focus .knob-ring {
+				stroke: #ddccab;
+			}
+			.knob-fill {
+				fill: none;
+				stroke: var(--accent);
+				stroke-width: 9;
+				stroke-linecap: round;
+			}
+			.knob-ray {
+				stroke-width: 4;
+			}
+			.knob-dot {
+				fill: var(--accent);
+				stroke: #fff;
+				stroke-width: 2.5;
+			}
+			.knob-value {
+				font-size: 12px;
+				color: var(--muted);
+				font-variant-numeric: tabular-nums;
+			}
+			.seed-row {
+				margin-top: 4px;
+			}
+			.seed-controls {
+				display: flex;
+				gap: 6px;
+			}
+			.seed-controls input {
+				flex: 1;
+			}
+			#reseed {
+				flex: 0 0 auto;
+				width: 40px;
+				padding: 0;
+				font-size: 16px;
 			}
 			.actions {
 				position: sticky;
@@ -138,28 +209,16 @@
 				<label for="species">Species</label>
 				<select id="species"></select>
 
-				<label for="lightAngle">Light angle <span class="val" id="lightAngleV"></span></label>
-				<input id="lightAngle" type="range" min="0" max="360" step="5" />
+				<!-- Radial knob controls are mounted here by main.ts. -->
+				<div id="knobs" class="knobs"></div>
 
-				<label for="startYears">Starting age <span class="val" id="startYearsV"></span></label>
-				<input id="startYears" type="range" min="1" max="40" step="1" />
-
-				<label for="cap">Growth limit <span class="val" id="capV"></span></label>
-				<input id="cap" type="range" min="4" max="60" step="1" />
-
-				<label for="perTap">Growth per watering <span class="val" id="perTapV"></span></label>
-				<input id="perTap" type="range" min="1" max="10" step="1" />
-
-				<label for="foliageDensity"
-					>Foliage fullness <span class="val" id="foliageDensityV"></span
-				></label>
-				<input id="foliageDensity" type="range" min="0" max="1" step="0.05" />
-
-				<label for="foliageSize">Leaf size <span class="val" id="foliageSizeV"></span></label>
-				<input id="foliageSize" type="range" min="0.2" max="1.4" step="0.05" />
-
-				<label for="seed">Seed</label>
-				<input id="seed" type="number" min="0" step="1" />
+				<div class="seed-row">
+					<label for="seed">Seed</label>
+					<div class="seed-controls">
+						<input id="seed" type="number" min="0" step="1" />
+						<button id="reseed" type="button" title="Randomize seed">🎲</button>
+					</div>
+				</div>
 
 				<div class="actions">
 					<button id="regen">Regrow</button>

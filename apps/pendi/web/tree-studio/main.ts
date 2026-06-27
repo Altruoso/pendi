@@ -17,6 +17,7 @@ import {
 	presetOr,
 	writeHandoff
 } from '@pendi/florasynth';
+import { Knob } from './knob';
 
 const TEXTURE_BASE = '/tree-studio/textures/';
 const ENGINE_URL = '/tree-studio/engine.js';
@@ -54,64 +55,117 @@ async function presetParams(presetId: string): Promise<FloraParams> {
 	return json.parameters;
 }
 
-function syncLabels() {
-	$('lightAngleV').textContent = `${spec.lightAngleDeg}°`;
-	$('startYearsV').textContent = `${spec.startYears} yr`;
-	$('capV').textContent = `${spec.growthCapYears} yr`;
-	$('perTapV').textContent = `${spec.growthPerTapYears} yr`;
-	$('foliageDensityV').textContent = spec.foliageDensity.toFixed(2);
-	$('foliageSizeV').textContent = spec.foliageSize.toFixed(2);
-}
+const knobs: Record<string, Knob> = {};
 
 function bindControls() {
 	const species = $<HTMLSelectElement>('species');
 	species.innerHTML = PRESETS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
 	species.value = spec.presetId;
-	(['seed'] as const).forEach((k) => ($<HTMLInputElement>(k).value = String(spec[k])));
-	const ranges: Array<[string, keyof TreeSpec]> = [
-		['lightAngle', 'lightAngleDeg'],
-		['startYears', 'startYears'],
-		['cap', 'growthCapYears'],
-		['perTap', 'growthPerTapYears'],
-		['foliageDensity', 'foliageDensity'],
-		['foliageSize', 'foliageSize']
-	];
-	for (const [id, key] of ranges) $<HTMLInputElement>(id).value = String(spec[key]);
-
 	species.addEventListener('change', () => {
 		spec = { ...spec, presetId: species.value };
 		regenerate();
 	});
-	$('seed').addEventListener('change', () => {
-		spec = {
-			...spec,
-			seed: Math.max(0, Math.round(Number($<HTMLInputElement>('seed').value) || 0))
-		};
+
+	const seed = $<HTMLInputElement>('seed');
+	seed.value = String(spec.seed);
+	seed.addEventListener('change', () => {
+		spec = { ...spec, seed: Math.max(0, Math.round(Number(seed.value) || 0)) };
 		regenerate();
 	});
-	const liveRange = (id: string, apply: (v: number) => void, light = false) => {
-		const el = $<HTMLInputElement>(id);
-		el.addEventListener('input', () => {
-			apply(Number(el.value));
-			syncLabels();
-			if (light && renderer) renderer.setLightAngle(spec.lightAngleDeg);
-		});
-		// Geometry-affecting ranges regrow on release; light is instant.
-		if (!light) el.addEventListener('change', regenerate);
-	};
-	liveRange('lightAngle', (v) => (spec = { ...spec, lightAngleDeg: v }), true);
-	liveRange('startYears', (v) => (spec = { ...spec, startYears: v }));
-	liveRange('cap', (v) => (spec = { ...spec, growthCapYears: Math.max(v, spec.startYears) }));
-	liveRange('perTap', (v) => (spec = { ...spec, growthPerTapYears: v }));
-	// Foliage is render-side only — no regrow needed, just re-render the stage.
-	liveRange('foliageDensity', (v) => {
-		spec = { ...spec, foliageDensity: v };
-		rerenderFoliage();
+	$('reseed').addEventListener('click', () => {
+		const v = Math.floor(Math.random() * 100000);
+		spec = { ...spec, seed: v };
+		seed.value = String(v);
+		regenerate();
 	});
-	liveRange('foliageSize', (v) => {
-		spec = { ...spec, foliageSize: v };
-		rerenderFoliage();
+
+	// The light is a full-circle compass (drag the sun around the tree); the rest
+	// are arc knobs. Light + foliage update live; geometry regrows on release.
+	knobs.lightAngle = new Knob({
+		label: 'Light',
+		mode: 'angle',
+		min: 0,
+		max: 360,
+		step: 5,
+		value: spec.lightAngleDeg,
+		format: (v) => `${v}°`,
+		onInput: (v) => {
+			spec = { ...spec, lightAngleDeg: v };
+			renderer?.setLightAngle(v);
+		}
 	});
+	knobs.startYears = new Knob({
+		label: 'Starting age',
+		min: 1,
+		max: 40,
+		step: 1,
+		value: spec.startYears,
+		format: (v) => `${v} yr`,
+		onInput: (v) => {
+			spec = { ...spec, startYears: v };
+			if (spec.growthCapYears < v) {
+				spec = { ...spec, growthCapYears: v };
+				knobs.cap?.setValue(v);
+			}
+		},
+		onCommit: () => regenerate()
+	});
+	knobs.cap = new Knob({
+		label: 'Growth limit',
+		min: 4,
+		max: 60,
+		step: 1,
+		value: spec.growthCapYears,
+		format: (v) => `${v} yr`,
+		onInput: (v) => {
+			spec = { ...spec, growthCapYears: v };
+		},
+		onCommit: () => regenerate()
+	});
+	knobs.perTap = new Knob({
+		label: 'Per watering',
+		min: 1,
+		max: 10,
+		step: 1,
+		value: spec.growthPerTapYears,
+		format: (v) => `${v} yr`,
+		onInput: (v) => {
+			spec = { ...spec, growthPerTapYears: v };
+		},
+		onCommit: () => regenerate()
+	});
+	knobs.foliageDensity = new Knob({
+		label: 'Foliage',
+		min: 0,
+		max: 1,
+		step: 0.05,
+		value: spec.foliageDensity,
+		format: (v) => v.toFixed(2),
+		onInput: (v) => {
+			spec = { ...spec, foliageDensity: v };
+			rerenderFoliage();
+		}
+	});
+	knobs.foliageSize = new Knob({
+		label: 'Leaf size',
+		min: 0.2,
+		max: 1.4,
+		step: 0.05,
+		value: spec.foliageSize,
+		format: (v) => v.toFixed(2),
+		onInput: (v) => {
+			spec = { ...spec, foliageSize: v };
+			rerenderFoliage();
+		}
+	});
+	$('knobs').append(
+		knobs.lightAngle.el,
+		knobs.startYears.el,
+		knobs.cap.el,
+		knobs.perTap.el,
+		knobs.foliageDensity.el,
+		knobs.foliageSize.el
+	);
 
 	$('regen').addEventListener('click', regenerate);
 	$('save').addEventListener('click', save);
@@ -207,7 +261,6 @@ async function renderThumbnail(baked: BakedTree, preset: PresetMeta): Promise<Bl
 
 async function boot() {
 	bindControls();
-	syncLabels();
 	const canvas = $<HTMLCanvasElement>('preview');
 	renderer = new TreeRenderer(canvas, {
 		textureBaseUrl: TEXTURE_BASE,
