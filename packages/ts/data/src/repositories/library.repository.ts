@@ -27,6 +27,11 @@ export interface LibraryItemRow {
   previewKey?: string;
   /** `kind:"tree"` only — the FloraSynth recipe (re-bakeable, deterministic). */
   treeSpec?: Record<string, unknown>;
+  /** On-device only — base64 of the baked-geometry blob, stored inline (no S3).
+   *  Served back as a `data:` url; the hosted path uses `key` + a presigned GET. */
+  blobData?: string;
+  /** On-device only — base64 of the PNG thumbnail, stored inline (no S3). */
+  previewData?: string;
   /** CDN url for `source:"klipy"` (uploads mint a presigned GET at read time). */
   url?: string;
   previewUrl?: string;

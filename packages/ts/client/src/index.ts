@@ -21,10 +21,12 @@ import {
   EmojiCatalog,
   LibraryItem,
   LibraryPresignResponse,
+  LIBRARY_TREE_BLOB_MIME,
   type AddReactionRequest,
   type CreateLibraryItemRequest,
   type LibraryItemKind,
   type LibraryPresignRequest,
+  type SaveTreeInput,
   type SaveClipToLibraryRequest,
   type SaveEmojiToLibraryRequest,
   ClassifyGameResponse,
@@ -1616,6 +1618,46 @@ export class PendiClient {
   /** Finalize an uploaded asset into a library item (server transcodes to WebP). */
   async createLibraryItem(req: CreateLibraryItemRequest): Promise<LibraryItem> {
     return LibraryItem.parse(await this.post(`/library/items`, req));
+  }
+
+  /** Persist a baked tree as a `tree` library item: presign + direct PUT for the
+   *  blob and the thumbnail, then finalize. Mirrors {@link uploadAvatar}; the
+   *  bytes never proxy through the API. The on-device adapter stores them inline
+   *  instead, so callers just `api.saveTree(...)` regardless of mode. */
+  async saveTree(input: SaveTreeInput): Promise<LibraryItem> {
+    const blobPresign = await this.presignLibraryUpload({
+      contentType: LIBRARY_TREE_BLOB_MIME,
+      size: input.blob.byteLength,
+      kind: "tree",
+    });
+    const blobPut = await this.fetchImpl(blobPresign.uploadUrl, {
+      method: "PUT",
+      headers: blobPresign.requiredHeaders,
+      body: new Blob([input.blob]),
+    });
+    if (!blobPut.ok) throw new Error(`Tree upload failed (${blobPut.status})`);
+
+    const thumbPresign = await this.presignLibraryUpload({
+      contentType: "image/png",
+      size: input.thumbnail.byteLength,
+      kind: "tree",
+    });
+    const thumbPut = await this.fetchImpl(thumbPresign.uploadUrl, {
+      method: "PUT",
+      headers: thumbPresign.requiredHeaders,
+      body: new Blob([input.thumbnail]),
+    });
+    if (!thumbPut.ok)
+      throw new Error(`Tree thumbnail upload failed (${thumbPut.status})`);
+
+    return this.createLibraryItem({
+      kind: "tree",
+      scope: "user",
+      keywords: input.keywords ?? [],
+      rawKey: blobPresign.rawKey,
+      thumbRawKey: thumbPresign.rawKey,
+      treeSpec: input.spec,
+    });
   }
 
   /** List the user's (+ global) library items, optionally filtered by kind. */

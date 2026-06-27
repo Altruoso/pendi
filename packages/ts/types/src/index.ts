@@ -2245,6 +2245,18 @@ export const TreeSpec = z.object({
 });
 export type TreeSpec = z.infer<typeof TreeSpec>;
 
+/** Mode-agnostic input for persisting a baked tree to the library. The raw bytes
+ *  are uploaded to S3 (hosted) or stored inline (on-device); both paths end with
+ *  a `tree` LibraryItem. Carries binary, so it's a plain interface, not a schema. */
+export interface SaveTreeInput {
+  /** The encoded BakedTree bundle (all growth stages). */
+  blob: ArrayBuffer;
+  /** The PNG thumbnail bytes. */
+  thumbnail: ArrayBuffer;
+  spec: TreeSpec;
+  keywords?: string[];
+}
+
 export const LibraryItemScope = z.enum(["user", "global"]);
 export type LibraryItemScope = z.infer<typeof LibraryItemScope>;
 
