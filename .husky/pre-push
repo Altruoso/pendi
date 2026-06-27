@@ -1,3 +1,4 @@
 # The CI format + lint gates, before code leaves the machine. Type-checking
 # (svelte-check / tsc) is intentionally left to CI — too slow for every push.
-pnpm format:check && pnpm lint
+# After the gates pass, git-lfs uploads any LFS-tracked objects in the push.
+pnpm format:check && pnpm lint && git lfs pre-push "$@"
