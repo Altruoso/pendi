@@ -4,7 +4,26 @@
 // tree surfaces a "too heavy" message instead of hanging the studio).
 import type { BakedStage, BakedTree, FloraParams, TreeSpec } from '@pendi/florasynth';
 
-type ProgressCb = (done: number, total: number) => void;
+export type ProgressCb = (done: number, total: number) => void;
+export interface GrowOpts {
+	stepYears?: number;
+	budgetMsPerStep?: number;
+	budgetMsTotal?: number;
+	onProgress?: ProgressCb;
+}
+export interface BakeOpts {
+	budgetMsPerStage?: number;
+	budgetMsTotal?: number;
+	onProgress?: ProgressCb;
+}
+
+/** The engine contract main.ts depends on, implemented by both the worker (wasm)
+ *  client and the native (FFI) client, so it can pick one per platform. */
+export interface TreeEngineClient {
+	grow(params: FloraParams, spec: TreeSpec, years: number, opts?: GrowOpts): Promise<BakedStage>;
+	bake(params: FloraParams, spec: TreeSpec, opts?: BakeOpts): Promise<BakedTree>;
+}
+
 interface Pending {
 	resolve: (v: unknown) => void;
 	reject: (e: Error) => void;
@@ -20,7 +39,7 @@ function tooHeavy(): Error {
 	return e;
 }
 
-export class TreeEngine {
+export class TreeEngine implements TreeEngineClient {
 	private worker!: Worker;
 	private seq = 0;
 	private pending = new Map<number, Pending>();
@@ -92,12 +111,7 @@ export class TreeEngine {
 		params: FloraParams,
 		spec: TreeSpec,
 		years: number,
-		opts: {
-			stepYears?: number;
-			budgetMsPerStep?: number;
-			budgetMsTotal?: number;
-			onProgress?: ProgressCb;
-		} = {}
+		opts: GrowOpts = {}
 	): Promise<BakedStage> {
 		return this.send(
 			{
@@ -113,11 +127,7 @@ export class TreeEngine {
 		);
 	}
 
-	bake(
-		params: FloraParams,
-		spec: TreeSpec,
-		opts: { budgetMsPerStage?: number; budgetMsTotal?: number; onProgress?: ProgressCb } = {}
-	): Promise<BakedTree> {
+	bake(params: FloraParams, spec: TreeSpec, opts: BakeOpts = {}): Promise<BakedTree> {
 		return this.send(
 			{
 				type: 'bake',

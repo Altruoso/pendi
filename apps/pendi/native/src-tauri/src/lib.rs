@@ -1,3 +1,5 @@
+mod tree;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // `mut` so the desktop block below can prepend single-instance; it's the
@@ -41,6 +43,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_system_components::init());
 
     builder
+        // The Tree Studio's native engine (FloraSynth via FFI); the wasm engine
+        // can't run in the Apple WKWebView, so the studio invokes this instead.
+        .invoke_handler(tauri::generate_handler![tree::tree_bake])
         .setup(|app| {
             // Dev: custom schemes only fire for installed apps unless registered
             // at runtime (Windows/Linux). macOS dev needs the bundled .app;

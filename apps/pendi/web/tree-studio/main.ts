@@ -17,7 +17,8 @@ import {
 } from '@pendi/florasynth';
 import { LIBRARY_TREE_MAX_BYTES } from '@pendi/types';
 import { Knob } from './knob';
-import { TreeEngine } from './engine-client';
+import { TreeEngine, type TreeEngineClient } from './engine-client';
+import { TreeEngineNative, isTauri } from './engine-client-native';
 
 // Keep the growth limit low enough that a baked lifecycle bundle stays under the
 // library's per-object cap with margin. Bundle size climbs steeply with the cap:
@@ -36,7 +37,7 @@ const params = new URLSearchParams(location.search);
 const returnUrl = params.get('return') || '/';
 
 let spec: TreeSpec = readInitialSpec();
-let engine: TreeEngine | null = null;
+let engine: TreeEngineClient | null = null;
 let renderer: TreeRenderer | null = null;
 const paramCache = new Map<string, FloraParams>();
 
@@ -353,19 +354,21 @@ async function renderThumbnail(baked: BakedTree, preset: PresetMeta): Promise<Bl
 
 async function boot() {
 	bindControls();
-	if (!self.crossOriginIsolated) {
+	// Native (Tauri) runs the engine over FFI, which needs neither a Worker nor
+	// SharedArrayBuffer; only the web wasm engine requires cross-origin isolation.
+	const native = isTauri();
+	if (!native && !self.crossOriginIsolated) {
 		status('This page needs cross-origin isolation to run the tree engine.');
 		return;
 	}
-	// Spawn the engine first so the worker warms the wasm up while we set up the
-	// THREE preview — opening the studio means a grow is coming. Grow once warm.
+	// Spawn the engine first so it warms up while we set up the THREE preview —
+	// opening the studio means a grow is coming. Grow once it reports ready.
 	status('Warming up the engine…');
-	engine = new TreeEngine({
-		onReady: (error) => {
-			if (error) status(`Engine failed to load: ${error}`);
-			else doRegenerate();
-		}
-	});
+	const onReady = (error?: string) => {
+		if (error) status(`Engine failed to load: ${error}`);
+		else doRegenerate();
+	};
+	engine = native ? new TreeEngineNative({ onReady }) : new TreeEngine({ onReady });
 
 	const canvas = $<HTMLCanvasElement>('preview');
 	renderer = new TreeRenderer(canvas, {
