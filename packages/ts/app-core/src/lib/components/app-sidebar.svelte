@@ -1,17 +1,22 @@
 <script lang="ts">
 	// The desktop/tablet sidebar nav — shown by AppShell when the active dashboard
 	// is a wide type (web only). Same three destinations as the bottom NavPill
-	// (Today · Chat · Life) plus Settings; NavPill stays the source of truth for
-	// the rich account sheet + the native UITabBar.
+	// (Today · Chat · Life). The footer is a nav-user button (avatar + name +
+	// email) that opens the SAME AccountMenu the bottom NavPill uses on mobile, so
+	// Settings / To-dos / Reader / Log out stay at permanent parity across chromes
+	// instead of the desktop sidebar carrying a lone Settings link.
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
-	import { House, MessageCircle, Goal, Settings } from '@lucide/svelte';
+	import { ChevronsUpDown, Goal, House, MessageCircle } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
+	import * as Avatar from '@pendi/ui/avatar';
 	import { auth } from '$lib/auth.svelte.js';
+	import { initialsFromName } from '$lib/avatar.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import AccountMenu from './account-menu.svelte';
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
@@ -20,6 +25,17 @@
 	];
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
+
+	// The account menu's open state + the values its trigger needs. The rich menu
+	// (Settings, To-dos, Reader, Recreate, Log out) lives in AccountMenu — shared
+	// with the bottom NavPill — so this footer can never drift from mobile.
+	let accountOpen = $state(false);
+	let accountAvatarUrl = $state<string | null>(null);
+	let accountReminders = $state(0);
+	const initials = $derived(initialsFromName(auth.user?.name));
+	// Settings lives inside the account menu now; light up the nav-user while the
+	// menu is open OR the user is on a settings route, mirroring the pill avatar.
+	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
 
 	// Unread-chat badge on the Chat row — the same count the bottom NavPill shows
 	// (conversations with unread messages). NavPill doesn't mount in this layout,
@@ -65,10 +81,45 @@
 			</a>
 		{/each}
 	</nav>
-	<a
-		href={resolve('/settings')}
-		class={cn('mt-auto', linkClass(page.url.pathname.startsWith('/settings')))}
+
+	<!-- Footer nav-user: avatar + name + email, opening the shared account menu. -->
+	<button
+		type="button"
+		aria-label="Account menu"
+		aria-haspopup="dialog"
+		onclick={() => (accountOpen = true)}
+		class={cn(
+			'mt-auto flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors',
+			onSettings || accountOpen ? 'bg-primary/10' : 'hover:bg-muted/60'
+		)}
 	>
-		<Settings class="size-4" /> Settings
-	</a>
+		<div class="relative shrink-0">
+			<Avatar.Root class="size-8">
+				{#if accountAvatarUrl}
+					<Avatar.Image src={accountAvatarUrl} alt="Your profile photo" />
+				{/if}
+				<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
+			</Avatar.Root>
+			{#if accountReminders}
+				<span
+					class="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+				>
+					{accountReminders > 9 ? '9+' : accountReminders}
+				</span>
+			{/if}
+		</div>
+		<div class="grid min-w-0 flex-1 leading-tight">
+			<span class="truncate text-sm font-medium">{auth.user?.name || 'Your account'}</span>
+			{#if auth.user?.email}
+				<span class="truncate text-xs text-muted-foreground">{auth.user.email}</span>
+			{/if}
+		</div>
+		<ChevronsUpDown class="size-4 shrink-0 text-muted-foreground" />
+	</button>
 </aside>
+
+<AccountMenu
+	bind:open={accountOpen}
+	bind:avatarUrl={accountAvatarUrl}
+	bind:reminderCount={accountReminders}
+/>

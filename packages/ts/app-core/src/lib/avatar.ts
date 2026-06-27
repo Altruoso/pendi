@@ -83,3 +83,21 @@ export async function fetchAvatarDataUrl(): Promise<string | null> {
 export async function deleteAvatar(): Promise<void> {
 	await api.deleteAvatar();
 }
+
+/**
+ * Up to two uppercase initials from a display name, falling back to a friendly
+ * face when there's nothing to derive. The avatar fallback (nav pill, sidebar
+ * nav-user, account-menu header) all read this so the glyph never drifts.
+ */
+export function initialsFromName(name: string | null | undefined): string {
+	return (
+		(name ?? '')
+			.trim()
+			.split(/\s+/)
+			.map((s) => s[0])
+			.filter(Boolean)
+			.slice(0, 2)
+			.join('')
+			.toUpperCase() || '🙂'
+	);
+}
