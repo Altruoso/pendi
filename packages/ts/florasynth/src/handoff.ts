@@ -60,6 +60,31 @@ export function readHandoff(): Promise<TreeHandoff | null> {
   );
 }
 
+/**
+ * Atomically read AND remove the handoff in a single readwrite transaction.
+ * IndexedDB serializes overlapping transactions on the store, so two racing
+ * readers (a double mount, the dashboard + the library page) can't both consume
+ * the same baked tree — the first wins, the rest get null. Use this, not
+ * read-then-clear, to make consumption exactly-once.
+ */
+export async function takeHandoff(): Promise<TreeHandoff | null> {
+  const db = await openDb();
+  try {
+    return await new Promise<TreeHandoff | null>((resolve, reject) => {
+      const store = db.transaction(STORE, "readwrite").objectStore(STORE);
+      const get = store.get(KEY);
+      get.onsuccess = () => {
+        const value = get.result as TreeHandoff | undefined;
+        if (value !== undefined) store.delete(KEY);
+        resolve(value ?? null);
+      };
+      get.onerror = () => reject(get.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export function clearHandoff(): Promise<void> {
   return tx("readwrite", (s) => s.delete(KEY)).then(() => undefined);
 }

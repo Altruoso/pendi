@@ -566,9 +566,12 @@
 		void consumePendingTree().then(async (saved) => {
 			if (!saved) return;
 			if (auth.isLoggedIn) await dashboards.ready; // let the server board load first
-			const empty = dashboards.active.widgets.find(
-				(w) => w.type === 'tree' && !(w.config as { treeItemId?: string } | undefined)?.treeItemId
-			);
+			const isTreeCfg = (w: { config?: unknown }) =>
+				(w.config as { treeItemId?: string } | undefined)?.treeItemId;
+			// Idempotent: if this exact tree is already placed, don't add another.
+			if (dashboards.active.widgets.some((w) => w.type === 'tree' && isTreeCfg(w) === saved.id))
+				return;
+			const empty = dashboards.active.widgets.find((w) => w.type === 'tree' && !isTreeCfg(w));
 			if (empty) dashboards.setConfig(empty.uid, { treeItemId: saved.id, waters: 0 });
 			else dashboards.add('tree', 'tile', { treeItemId: saved.id, waters: 0 });
 			toast.success('Your new tree is planted on your dashboard.');
