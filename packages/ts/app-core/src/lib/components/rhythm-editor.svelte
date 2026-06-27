@@ -3,7 +3,7 @@
 	import { CreateRhythmRequest, type Rhythm, type RhythmCategory } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -76,106 +76,96 @@
 	});
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{rhythm ? 'Edit rhythm' : 'Track something'}</Dialog.Title>
-			<Dialog.Description>
-				Something you like coming back to — a chore, a console, a hobby. Pendi keeps the date and
-				gently surfaces it when it's gone quiet. No streaks, no guilt.
-			</Dialog.Description>
-		</Dialog.Header>
+<ResponsiveModal
+	bind:open
+	title={rhythm ? 'Edit rhythm' : 'Track something'}
+	description="Something you like coming back to, a chore, a console, a hobby. Pendi keeps the date and gently surfaces it when it's gone quiet. No streaks, no guilt."
+	contentClass="sm:max-w-md"
+>
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="label">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>What is it?</Form.Label>
+					<Input {...props} bind:value={$formData.label} placeholder="Clean my desk" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
-		<form method="POST" use:enhance class="space-y-4">
-			<Form.Field {form} name="label">
+		<div class="grid grid-cols-2 gap-3">
+			<Form.Field {form} name="category">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>What is it?</Form.Label>
-						<Input {...props} bind:value={$formData.label} placeholder="Clean my desk" />
+						<Form.Label>Kind</Form.Label>
+						<Select.Root type="single" bind:value={$formData.category} name={props.name}>
+							<Select.Trigger {...props} class="w-full min-w-0">
+								<span class="truncate">{CATEGORIES.find((c) => c.v === $formData.category)?.l}</span
+								>
+							</Select.Trigger>
+							<Select.Content>
+								{#each CATEGORIES as c (c.v)}
+									<Select.Item value={c.v} label={c.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+			</Form.Field>
+
+			<Form.Field {form} name="lastDoneAt">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Last done <span class="text-muted-foreground">(optional)</span></Form.Label>
+						<Input {...props} type="date" bind:value={$formData.lastDoneAt} />
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
 			</Form.Field>
+		</div>
 
-			<div class="grid grid-cols-2 gap-3">
-				<Form.Field {form} name="category">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Kind</Form.Label>
-							<Select.Root type="single" bind:value={$formData.category} name={props.name}>
-								<Select.Trigger {...props} class="w-full min-w-0">
-									<span class="truncate"
-										>{CATEGORIES.find((c) => c.v === $formData.category)?.l}</span
-									>
-								</Select.Trigger>
-								<Select.Content>
-									{#each CATEGORIES as c (c.v)}
-										<Select.Item value={c.v} label={c.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						{/snippet}
-					</Form.Control>
-				</Form.Field>
+		<Form.Field {form} name="cadenceDays">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>
+						Ideal gap, in days <span class="text-muted-foreground">(optional)</span>
+					</Form.Label>
+					<Input
+						{...props}
+						type="number"
+						min="1"
+						max="365"
+						bind:value={$formData.cadenceDays}
+						placeholder="e.g. 14"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				How often you'd ideally come back to it. Blank is fine — Pendi uses a gentle default.
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
 
-				<Form.Field {form} name="lastDoneAt">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label
-								>Last done <span class="text-muted-foreground">(optional)</span></Form.Label
-							>
-							<Input {...props} type="date" bind:value={$formData.lastDoneAt} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			</div>
+		<Form.Field {form} name="notes">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Notes <span class="text-muted-foreground">(optional)</span></Form.Label>
+					<Textarea
+						{...props}
+						bind:value={$formData.notes}
+						rows={2}
+						placeholder="Anything to remember"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
-			<Form.Field {form} name="cadenceDays">
-				<Form.Control>
-					{#snippet children({ props })}
-						<Form.Label>
-							Ideal gap, in days <span class="text-muted-foreground">(optional)</span>
-						</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							min="1"
-							max="365"
-							bind:value={$formData.cadenceDays}
-							placeholder="e.g. 14"
-						/>
-					{/snippet}
-				</Form.Control>
-				<Form.Description>
-					How often you'd ideally come back to it. Blank is fine — Pendi uses a gentle default.
-				</Form.Description>
-				<Form.FieldErrors />
-			</Form.Field>
-
-			<Form.Field {form} name="notes">
-				<Form.Control>
-					{#snippet children({ props })}
-						<Form.Label>Notes <span class="text-muted-foreground">(optional)</span></Form.Label>
-						<Textarea
-							{...props}
-							bind:value={$formData.notes}
-							rows={2}
-							placeholder="Anything to remember"
-						/>
-					{/snippet}
-				</Form.Control>
-				<Form.FieldErrors />
-			</Form.Field>
-
-			<div class="flex justify-end gap-2 pt-1">
-				<Form.Button variant="ghost" type="button" onclick={() => (open = false)}
-					>Cancel</Form.Button
-				>
-				<Form.Button disabled={$submitting}>
-					{$submitting ? 'Saving…' : rhythm ? 'Save' : 'Track it'}
-				</Form.Button>
-			</div>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
+		<div class="flex justify-end gap-2 pt-1">
+			<Form.Button variant="ghost" type="button" onclick={() => (open = false)}>Cancel</Form.Button>
+			<Form.Button disabled={$submitting}>
+				{$submitting ? 'Saving…' : rhythm ? 'Save' : 'Track it'}
+			</Form.Button>
+		</div>
+	</form>
+</ResponsiveModal>

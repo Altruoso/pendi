@@ -179,7 +179,7 @@
 			     have, the rhythms you come back to, and your media library. -->
 			<Tabs.Content value="mylife" class="pt-4">
 				{#if profile}
-					<div class="space-y-10">
+					<div class="space-y-2">
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
@@ -192,7 +192,7 @@
 			<!-- What I'm tending: the things you work toward, nested inside your life. -->
 			<Tabs.Content value="tending" class="pt-4">
 				{#if profile}
-					<div class="space-y-10">
+					<div class="space-y-2">
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
 						<HobbiesSection {form} />
 					</div>

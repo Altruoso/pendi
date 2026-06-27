@@ -1,12 +1,12 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile, Commitment, CommitmentType, Weekday } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
 	import { Plus, Pencil, Trash2, MapPin, type Icon as LucideIcon } from '@lucide/svelte';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
@@ -95,11 +95,12 @@
 
 <div class="space-y-3">
 	{#if title}
-		<SectionHeader {icon} {title} {subtitle}>
+		<LifeSection {icon} {title} {subtitle} count={$formData.commitments.length}>
 			{#snippet actions()}
 				{@render addBtn()}
 			{/snippet}
-		</SectionHeader>
+			{@render commitmentList()}
+		</LifeSection>
 	{:else}
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
@@ -111,155 +112,157 @@
 			</div>
 			{@render addBtn()}
 		</div>
+		{@render commitmentList()}
 	{/if}
 
-	{#if $formData.commitments.length}
-		<ul class="space-y-2">
-			{#each $formData.commitments as c (c.id)}
-				{@const Meta = typeMeta(c.type)}
-				<li class="flex items-center gap-3 rounded-xl border p-3">
-					<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-						<Meta.icon class="size-4" />
-					</span>
-					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-medium">{c.label}</p>
-						<p class="text-xs text-muted-foreground">
-							{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · <Time value={c.start} />–<Time
-								value={c.end}
-							/>
-							{#if c.location}
-								<span class="inline-flex items-center gap-0.5"
-									>· <MapPin class="size-3" />{c.location}</span
-								>
-							{/if}
-							{#if c.commuteMin}
-								· {c.commuteMin}m commute
-							{/if}
-						</p>
-					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						aria-label="Edit {c.label}"
-						onclick={() => openEdit(c)}
-					>
-						<Pencil class="size-4" />
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="text-muted-foreground hover:text-destructive"
-						aria-label="Remove {c.label}"
-						onclick={() => remove(c.id)}
-					>
-						<Trash2 class="size-4" />
-					</Button>
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-			No commitments yet. Add one if your days have fixed obligations; leave it empty if they don't.
-		</p>
-	{/if}
+	{#snippet commitmentList()}
+		{#if $formData.commitments.length}
+			<ul class="space-y-2">
+				{#each $formData.commitments as c (c.id)}
+					{@const Meta = typeMeta(c.type)}
+					<li class="flex items-center gap-3 rounded-xl border p-3">
+						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							<Meta.icon class="size-4" />
+						</span>
+						<div class="min-w-0 flex-1">
+							<p class="truncate text-sm font-medium">{c.label}</p>
+							<p class="text-xs text-muted-foreground">
+								{COMMITMENT_LABEL[c.type]} · {daysText(c.days)} · <Time value={c.start} />–<Time
+									value={c.end}
+								/>
+								{#if c.location}
+									<span class="inline-flex items-center gap-0.5"
+										>· <MapPin class="size-3" />{c.location}</span
+									>
+								{/if}
+								{#if c.commuteMin}
+									· {c.commuteMin}m commute
+								{/if}
+							</p>
+						</div>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							aria-label="Edit {c.label}"
+							onclick={() => openEdit(c)}
+						>
+							<Pencil class="size-4" />
+						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label="Remove {c.label}"
+							onclick={() => remove(c.id)}
+						>
+							<Trash2 class="size-4" />
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+				No commitments yet. Add one if your days have fixed obligations; leave it empty if they
+				don't.
+			</p>
+		{/if}
+	{/snippet}
 </div>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{editingId ? 'Edit commitment' : 'Add commitment'}</Dialog.Title>
-		</Dialog.Header>
-
-		<div class="space-y-4">
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label>Type</Label>
-					<Select.Root type="single" bind:value={draft.type}>
-						<Select.Trigger class="w-full">{COMMITMENT_LABEL[draft.type]}</Select.Trigger>
-						<Select.Content>
-							{#each COMMITMENT_TYPES as t (t.v)}
-								<Select.Item value={t.v} label={t.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-label">Label</Label>
-					<Input id="commit-label" bind:value={draft.label} placeholder="e.g. Work, Biology 101" />
-				</div>
-			</div>
-
+<ResponsiveModal
+	bind:open
+	title={editingId ? 'Edit commitment' : 'Add commitment'}
+	contentClass="sm:max-w-md"
+>
+	<div class="space-y-4">
+		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
-				<Label>Which days?</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each WEEKDAYS as d (d.v)}
-						<button
-							type="button"
-							onclick={() => toggleDay(d.v)}
-							class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-								(draft.days.includes(d.v)
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'bg-muted text-muted-foreground hover:bg-muted/70')}
-						>
-							{d.l}
-						</button>
-					{/each}
-				</div>
+				<Label>Type</Label>
+				<Select.Root type="single" bind:value={draft.type}>
+					<Select.Trigger class="w-full">{COMMITMENT_LABEL[draft.type]}</Select.Trigger>
+					<Select.Content>
+						{#each COMMITMENT_TYPES as t (t.v)}
+							<Select.Item value={t.v} label={t.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="commit-start">Start</Label>
-					<Input id="commit-start" type="time" bind:value={draft.start} />
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-end">End</Label>
-					<Input id="commit-end" type="time" bind:value={draft.end} />
-				</div>
-			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="commit-loc">Location (optional)</Label>
-					<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-commute">Commute</Label>
-					<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
-				</div>
-			</div>
-
 			<div class="space-y-1">
-				<Label class="text-xs">
-					Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
-				</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each EXTRA_NATURES as n (n.v)}
-						{@const on = (draft.natures ?? []).includes(n.v)}
-						<button
-							type="button"
-							title={n.d}
-							aria-pressed={on}
-							class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-								? 'border-primary/50 bg-primary/10 font-medium'
-								: 'text-muted-foreground hover:bg-muted'}"
-							onclick={() => toggleNature(n.v)}
-						>
-							{n.l}
-						</button>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					Obligated either way, but a team dinner or volunteer shift can feed your social and
-					leisure needs too, and the balance view will see it.
-				</p>
+				<Label for="commit-label">Label</Label>
+				<Input id="commit-label" bind:value={draft.label} placeholder="e.g. Work, Biology 101" />
 			</div>
-
-			<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>
-				{editingId ? 'Save commitment' : 'Add commitment'}
-			</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+
+		<div class="space-y-1">
+			<Label>Which days?</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each WEEKDAYS as d (d.v)}
+					<button
+						type="button"
+						onclick={() => toggleDay(d.v)}
+						class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+							(draft.days.includes(d.v)
+								? 'border-primary bg-primary text-primary-foreground'
+								: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+					>
+						{d.l}
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div class="grid grid-cols-2 gap-3">
+			<div class="space-y-1">
+				<Label for="commit-start">Start</Label>
+				<Input id="commit-start" type="time" bind:value={draft.start} />
+			</div>
+			<div class="space-y-1">
+				<Label for="commit-end">End</Label>
+				<Input id="commit-end" type="time" bind:value={draft.end} />
+			</div>
+		</div>
+
+		<div class="grid grid-cols-2 gap-3">
+			<div class="space-y-1">
+				<Label for="commit-loc">Location (optional)</Label>
+				<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
+			</div>
+			<div class="space-y-1">
+				<Label for="commit-commute">Commute</Label>
+				<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
+			</div>
+		</div>
+
+		<div class="space-y-1">
+			<Label class="text-xs">
+				Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each EXTRA_NATURES as n (n.v)}
+					{@const on = (draft.natures ?? []).includes(n.v)}
+					<button
+						type="button"
+						title={n.d}
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => toggleNature(n.v)}
+					>
+						{n.l}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				Obligated either way, but a team dinner or volunteer shift can feed your social and leisure
+				needs too, and the balance view will see it.
+			</p>
+		</div>
+
+		<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>
+			{editingId ? 'Save commitment' : 'Add commitment'}
+		</Button>
+	</div>
+</ResponsiveModal>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
@@ -15,7 +16,8 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import { Plus, Trash2, Info, Sparkles, Clock, type Icon as LucideIcon } from '@lucide/svelte';
 	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';
@@ -23,17 +25,18 @@
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 
 	// Distinct URL param so this nested tab never collides with an outer
-	// useSyncedTab when hosted under the Goals view's tabs.
+	// useSyncedTab when hosted under the Life view's tabs.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
 	// 'onboarding' = the narrative "what you do" act: capture only label, category
 	// and a coarse cadence (+ nature chips); the engine fills sensible defaults and
-	// the deep scheduling is deferred to the Goals tab ('manage', the full editor).
-	// Passing `title` makes the editor own its section header (the Life tab): the
-	// `+ Add` lives in that header and reveals the quick-add row. Without `title`
-	// (onboarding) it keeps its plain field label and the row stays open inline.
+	// the deep scheduling is deferred to the Life tab ('manage', the full editor).
+	// `title` makes the editor own a collapsible section header (the Life tab):
+	// your practices show on their own, and every way to ADD (quick-add, the
+	// suggestions catalog) lives behind the header's `+ Add` in a sheet/dialog.
+	// Without `title` (onboarding) the add controls stay inline.
 	let {
 		form,
 		variant = 'manage',
@@ -53,18 +56,12 @@
 	let draft = $state('');
 	let draftCat = $state<GoalCategory>('exercise');
 
-	// The quick-add row is the section's one add affordance. When the editor owns
-	// its header (Life tab) the header's `+ Add` reveals it; onboarding keeps it
-	// open. An empty list always shows it, so the invitation is never hidden.
-	let adding = $state(false);
+	// Add surface (Life tab): the header's `+ Add` opens it; the quick-add field
+	// autofocuses so the keyboard path is one tap, one type, Enter.
+	let addOpen = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
-	const showQuickAdd = $derived(title ? adding || $formData.goals.length === 0 : true);
-	function startAdd() {
-		tab.value = 'yours';
-		adding = true;
-	}
 	$effect(() => {
-		if (adding && inputEl) inputEl.focus();
+		if (addOpen) void tick().then(() => inputEl?.focus());
 	});
 
 	function pushGoal(g: Goal) {
@@ -89,7 +86,7 @@
 	}
 
 	// ── Suggestions: curated presets (age/region aware) + AI "more ideas" ─────
-	// Exams live on the Goals tab as OBLIGATION PURSUITS now — an exam is
+	// Exams live on the Life tab as OBLIGATION PURSUITS now — an exam is
 	// never a hobby, so this page only offers genuine practices.
 	const presets = $derived(
 		filterGoalPresets({
@@ -215,234 +212,36 @@
 	});
 </script>
 
-<div class="space-y-4">
-	{#if title}
-		<SectionHeader {icon} {title} {subtitle}>
-			{#snippet actions()}
-				<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={startAdd}>
-					<Plus class="size-4" /> Add
-				</Button>
-			{/snippet}
-		</SectionHeader>
-	{:else}
-		<div>
-			{#if deep}
-				<Label>What do you want in your days?</Label>
-			{/if}
-			<p class="text-sm text-muted-foreground">
-				{#if deep}
-					Each one's <strong>category</strong> picks a research-backed time of day; set a
-					<strong>preferred window</strong> to override it.
-				{:else}
-					Just name them and say roughly how often. Pendi handles the when, and you can fine-tune
-					the timing later.
-				{/if}
-			</p>
-		</div>
-	{/if}
-
+<!-- Add controls: a quick-add row and the suggestions catalog. Rendered inline in
+     onboarding, or inside the `+ Add` sheet/dialog on the Life tab. -->
+{#snippet addPanel()}
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
-			<Tabs.Trigger value="yours">Your practices</Tabs.Trigger>
+			<Tabs.Trigger value="yours">Quick add</Tabs.Trigger>
 			<Tabs.Trigger value="suggestions">Suggestions</Tabs.Trigger>
 		</Tabs.List>
 
 		<Tabs.Content value="yours" class="space-y-4 pt-3">
-			{#if showQuickAdd}
-				<!-- Add row -->
-				<div class="flex flex-wrap gap-2">
-					<Input
-						bind:ref={inputEl}
-						class="min-w-40 flex-1"
-						bind:value={draft}
-						placeholder="Add a practice: cardio, piano, read"
-						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
-					/>
-					<Select.Root type="single" bind:value={draftCat}>
-						<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
-						<Select.Content>
-							{#each GOAL_CATEGORIES as c (c.v)}
-								<Select.Item value={c.v} label={c.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-					<Button type="button" variant="outline" aria-label="Add practice" onclick={add}>
-						<Plus class="size-4" /> Add
-					</Button>
-				</div>
-			{/if}
-
-			{#if $formData.goals.length}
-				<ul class="space-y-2">
-					{#each $formData.goals as g (g.label)}
-						{@const Icon = catIcon(g.category)}
-						<li class="space-y-3 rounded-xl border p-3">
-							<div class="flex items-center gap-3">
-								<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-									<Icon class="size-4" />
-								</span>
-								<p class="flex-1 truncate text-sm font-medium capitalize">{g.label}</p>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									class="text-muted-foreground hover:text-destructive"
-									aria-label="Remove {g.label}"
-									onclick={() => remove(g.label)}
-								>
-									<Trash2 class="size-4" />
-								</Button>
-							</div>
-							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-								<div class="space-y-1">
-									<Label class="text-xs">Category</Label>
-									<Select.Root
-										type="single"
-										value={g.category}
-										onValueChange={(v) => setCat(g.label, v as GoalCategory)}
-									>
-										<Select.Trigger class="w-full min-w-0">
-											<span class="truncate">{GOAL_LABEL[g.category]}</span>
-										</Select.Trigger>
-										<Select.Content>
-											{#each GOAL_CATEGORIES as c (c.v)}
-												<Select.Item value={c.v} label={c.l} />
-											{/each}
-										</Select.Content>
-									</Select.Root>
-								</div>
-								{#if deep}
-									<div class="space-y-1">
-										<Label class="text-xs">Preferred time</Label>
-										<Select.Root
-											type="single"
-											value={g.preferredWindow}
-											onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
-										>
-											<Select.Trigger class="w-full min-w-0">
-												<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
-											</Select.Trigger>
-											<Select.Content>
-												{#each WINDOWS as w (w.v)}
-													<Select.Item value={w.v} label={w.l} />
-												{/each}
-											</Select.Content>
-										</Select.Root>
-									</div>
-								{/if}
-								<div class="space-y-1">
-									<Label class="text-xs">How often</Label>
-									<Select.Root
-										type="single"
-										value={String(g.cadencePerWeek)}
-										onValueChange={(v) => setCadence(g.label, Number(v))}
-									>
-										<Select.Trigger class="w-full min-w-0">
-											<span class="truncate">
-												{g.byDays?.length
-													? g.byDays
-															.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3))
-															.join(', ')
-													: cadenceText(g.cadencePerWeek)}
-											</span>
-										</Select.Trigger>
-										<Select.Content>
-											<Select.Item value="7" label="daily" />
-											<Select.Item value="3" label="a few times a week" />
-											<Select.Item value="1" label="weekly" />
-										</Select.Content>
-									</Select.Root>
-								</div>
-								{#if deep}
-									<div class="space-y-1">
-										<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
-										<Input
-											id="dur-{g.label}"
-											type="number"
-											min="5"
-											max="480"
-											step="5"
-											bind:value={g.durationMin}
-										/>
-									</div>
-									<div class="space-y-1">
-										<Label class="text-xs" for="commute-{g.label}">Commute</Label>
-										<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
-									</div>
-								{/if}
-							</div>
-							<div class="space-y-1">
-								<Label class="text-xs">
-									What kind of time
-									<span class="text-muted-foreground font-normal">
-										{g.natures?.length ? '· yours' : '· default, your call to change'}
-									</span>
-								</Label>
-								<!-- Never auto-labelled: leetcode is work for most, leisure for
-								     some. Unset shows the category's mechanical default. -->
-								<div class="flex flex-wrap gap-1.5">
-									{#each NATURE_CHIPS as n (n.v)}
-										{@const eff = g.natures ?? natureDefaultsForCategory(g.category)}
-										{@const on = eff.includes(n.v)}
-										<button
-											type="button"
-											title={n.d}
-											aria-pressed={on}
-											class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-												? 'border-primary/50 bg-primary/10 font-medium'
-												: 'text-muted-foreground hover:bg-muted'}"
-											onclick={() => toggleNature(g, n.v)}
-										>
-											{n.l}
-										</button>
-									{/each}
-								</div>
-							</div>
-							{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
-								<div class="space-y-1">
-									<Label class="text-xs">
-										Preferred days
-										<span class="text-muted-foreground font-normal">
-											{g.byDays?.length ? '· pinned' : '· auto, Pendi spreads them'}
-										</span>
-									</Label>
-									<div class="flex gap-1">
-										{#each WEEK as d (d.v)}
-											{@const on = g.byDays?.includes(d.v) ?? false}
-											<button
-												type="button"
-												title={d.full}
-												aria-label="{d.full}{on ? ', on' : ''}"
-												aria-pressed={on}
-												class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
-													? 'border-primary bg-primary/15 text-primary'
-													: 'text-muted-foreground hover:bg-muted'}"
-												onclick={() => toggleDay(g.label, d.v)}
-											>
-												{d.l}
-											</button>
-										{/each}
-									</div>
-								</div>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-
-			{#if unfit.length}
-				<div
-					class="flex items-start gap-2 rounded-xl border bg-muted/50 p-3 text-sm text-muted-foreground"
-				>
-					<Info class="mt-0.5 size-4 shrink-0" />
-					<p>
-						These don't currently fit your week, so Pendi will leave them out rather than overlap
-						them:
-						<strong class="text-foreground capitalize">{unfit.join(', ')}</strong>. Try a shorter
-						duration, a lower frequency, or freeing up a commitment.
-					</p>
-				</div>
-			{/if}
+			<div class="flex flex-wrap gap-2">
+				<Input
+					bind:ref={inputEl}
+					class="min-w-40 flex-1"
+					bind:value={draft}
+					placeholder="Add a practice: cardio, piano, read"
+					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+				/>
+				<Select.Root type="single" bind:value={draftCat}>
+					<Select.Trigger class="w-40">{GOAL_LABEL[draftCat]}</Select.Trigger>
+					<Select.Content>
+						{#each GOAL_CATEGORIES as c (c.v)}
+							<Select.Item value={c.v} label={c.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+				<Button type="button" variant="outline" aria-label="Add practice" onclick={add}>
+					<Plus class="size-4" /> Add
+				</Button>
+			</div>
 		</Tabs.Content>
 
 		<Tabs.Content value="suggestions" class="space-y-5 pt-3">
@@ -524,4 +323,230 @@
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
+{/snippet}
+
+<!-- Your practices: the rich per-goal editor. The calm default view; adding lives
+     behind + Add, never here. -->
+{#snippet goalList()}
+	{#if $formData.goals.length}
+		<ul class="space-y-2">
+			{#each $formData.goals as g (g.label)}
+				{@const Icon = catIcon(g.category)}
+				<li class="space-y-3 rounded-xl border p-3">
+					<div class="flex items-center gap-3">
+						<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							<Icon class="size-4" />
+						</span>
+						<p class="flex-1 truncate text-sm font-medium capitalize">{g.label}</p>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label="Remove {g.label}"
+							onclick={() => remove(g.label)}
+						>
+							<Trash2 class="size-4" />
+						</Button>
+					</div>
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+						<div class="space-y-1">
+							<Label class="text-xs">Category</Label>
+							<Select.Root
+								type="single"
+								value={g.category}
+								onValueChange={(v) => setCat(g.label, v as GoalCategory)}
+							>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">{GOAL_LABEL[g.category]}</span>
+								</Select.Trigger>
+								<Select.Content>
+									{#each GOAL_CATEGORIES as c (c.v)}
+										<Select.Item value={c.v} label={c.l} />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+						{#if deep}
+							<div class="space-y-1">
+								<Label class="text-xs">Preferred time</Label>
+								<Select.Root
+									type="single"
+									value={g.preferredWindow}
+									onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
+								>
+									<Select.Trigger class="w-full min-w-0">
+										<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
+									</Select.Trigger>
+									<Select.Content>
+										{#each WINDOWS as w (w.v)}
+											<Select.Item value={w.v} label={w.l} />
+										{/each}
+									</Select.Content>
+								</Select.Root>
+							</div>
+						{/if}
+						<div class="space-y-1">
+							<Label class="text-xs">How often</Label>
+							<Select.Root
+								type="single"
+								value={String(g.cadencePerWeek)}
+								onValueChange={(v) => setCadence(g.label, Number(v))}
+							>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">
+										{g.byDays?.length
+											? g.byDays
+													.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3))
+													.join(', ')
+											: cadenceText(g.cadencePerWeek)}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									<Select.Item value="7" label="daily" />
+									<Select.Item value="3" label="a few times a week" />
+									<Select.Item value="1" label="weekly" />
+								</Select.Content>
+							</Select.Root>
+						</div>
+						{#if deep}
+							<div class="space-y-1">
+								<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
+								<Input
+									id="dur-{g.label}"
+									type="number"
+									min="5"
+									max="480"
+									step="5"
+									bind:value={g.durationMin}
+								/>
+							</div>
+							<div class="space-y-1">
+								<Label class="text-xs" for="commute-{g.label}">Commute</Label>
+								<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
+							</div>
+						{/if}
+					</div>
+					<div class="space-y-1">
+						<Label class="text-xs">
+							What kind of time
+							<span class="text-muted-foreground font-normal">
+								{g.natures?.length ? '· yours' : '· default, your call to change'}
+							</span>
+						</Label>
+						<!-- Never auto-labelled: leetcode is work for most, leisure for
+						     some. Unset shows the category's mechanical default. -->
+						<div class="flex flex-wrap gap-1.5">
+							{#each NATURE_CHIPS as n (n.v)}
+								{@const eff = g.natures ?? natureDefaultsForCategory(g.category)}
+								{@const on = eff.includes(n.v)}
+								<button
+									type="button"
+									title={n.d}
+									aria-pressed={on}
+									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+										? 'border-primary/50 bg-primary/10 font-medium'
+										: 'text-muted-foreground hover:bg-muted'}"
+									onclick={() => toggleNature(g, n.v)}
+								>
+									{n.l}
+								</button>
+							{/each}
+						</div>
+					</div>
+					{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
+						<div class="space-y-1">
+							<Label class="text-xs">
+								Preferred days
+								<span class="text-muted-foreground font-normal">
+									{g.byDays?.length ? '· pinned' : '· auto, Pendi spreads them'}
+								</span>
+							</Label>
+							<div class="flex gap-1">
+								{#each WEEK as d (d.v)}
+									{@const on = g.byDays?.includes(d.v) ?? false}
+									<button
+										type="button"
+										title={d.full}
+										aria-label="{d.full}{on ? ', on' : ''}"
+										aria-pressed={on}
+										class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
+											? 'border-primary bg-primary/15 text-primary'
+											: 'text-muted-foreground hover:bg-muted'}"
+										onclick={() => toggleDay(g.label, d.v)}
+									>
+										{d.l}
+									</button>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{:else if title}
+		<button
+			type="button"
+			onclick={() => (addOpen = true)}
+			class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed py-5 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+		>
+			<Plus class="size-4" /> Add a practice
+		</button>
+	{/if}
+
+	{#if unfit.length}
+		<div
+			class="flex items-start gap-2 rounded-xl border bg-muted/50 p-3 text-sm text-muted-foreground"
+		>
+			<Info class="mt-0.5 size-4 shrink-0" />
+			<p>
+				These don't currently fit your week, so Pendi will leave them out rather than overlap them:
+				<strong class="text-foreground capitalize">{unfit.join(', ')}</strong>. Try a shorter
+				duration, a lower frequency, or freeing up a commitment.
+			</p>
+		</div>
+	{/if}
+{/snippet}
+
+<div class="space-y-4">
+	{#if title}
+		<LifeSection {icon} {title} {subtitle} count={$formData.goals.length}>
+			{#snippet actions()}
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="shrink-0"
+					onclick={() => (addOpen = true)}
+				>
+					<Plus class="size-4" /> Add
+				</Button>
+			{/snippet}
+			{@render goalList()}
+		</LifeSection>
+		<ResponsiveModal
+			bind:open={addOpen}
+			title={`Add to ${title.toLowerCase()}`}
+			description="Practices you want to keep showing up for. Name one, or browse the suggestions."
+		>
+			{@render addPanel()}
+		</ResponsiveModal>
+	{:else}
+		<div>
+			{#if deep}
+				<Label>What do you want in your days?</Label>
+			{/if}
+			<p class="text-sm text-muted-foreground">
+				{#if deep}
+					Each one's <strong>category</strong> picks a research-backed time of day; set a
+					<strong>preferred window</strong> to override it.
+				{:else}
+					Just name them and say roughly how often. Pendi handles the when, and you can fine-tune
+					the timing later.
+				{/if}
+			</p>
+		</div>
+		{@render addPanel()}
+		{@render goalList()}
+	{/if}
 </div>

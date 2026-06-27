@@ -2,7 +2,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Commitment, ExamPlan, ExamSlot, Weekday } from '@pendi/types';
 	import type { GoalPreset } from '@pendi/presets';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
@@ -288,210 +288,193 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title
-				>{plan
-					? `Edit ${plan.label.replace(/ prep$/i, '')}`
-					: 'An exam or big deadline'}</Dialog.Title
-			>
-			<Dialog.Description>
-				Becomes an obligation pursuit. Practice rotates across your candidate sitting windows until
-				you confirm a slot, then it locks to that hour. Counted under your ceiling, never out of
-				your own time, and every field stays editable later.
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="space-y-4">
-			<div class="space-y-1">
-				<div class="flex items-center justify-between gap-2">
-					<Label for="exam-label">What is it?</Label>
-					{#if !aiHidden}
-						<!-- AI is the optional fast path; the form is the door. Fills the
+<ResponsiveModal
+	bind:open
+	title={plan ? `Edit ${plan.label.replace(/ prep$/i, '')}` : 'An exam or big deadline'}
+	description="Becomes an obligation pursuit. Practice rotates across your candidate sitting windows until you confirm a slot, then it locks to that hour. Counted under your ceiling, never out of your own time, and every field stays editable later."
+	contentClass="sm:max-w-md"
+>
+	<div class="space-y-4">
+		<div class="space-y-1">
+			<div class="flex items-center justify-between gap-2">
+				<Label for="exam-label">What is it?</Label>
+				{#if !aiHidden}
+					<!-- AI is the optional fast path; the form is the door. Fills the
 						     same fields you could type, all still editable. -->
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							class="h-auto gap-1 px-1.5 py-0.5 text-xs text-muted-foreground"
-							disabled={!label.trim() || aiBusy}
-							onclick={autofill}
-						>
-							<Sparkles class="size-3.5" />
-							{aiBusy ? 'Filling…' : 'Autofill'}
-						</Button>
-					{/if}
-				</div>
-				<Input
-					id="exam-label"
-					bind:value={label}
-					placeholder="CAT · GRE · AWS SAA · thesis defense"
-				/>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="h-auto gap-1 px-1.5 py-0.5 text-xs text-muted-foreground"
+						disabled={!label.trim() || aiBusy}
+						onclick={autofill}
+					>
+						<Sparkles class="size-3.5" />
+						{aiBusy ? 'Filling…' : 'Autofill'}
+					</Button>
+				{/if}
 			</div>
+			<Input
+				id="exam-label"
+				bind:value={label}
+				placeholder="CAT · GRE · AWS SAA · thesis defense"
+			/>
+		</div>
 
-			<div class="space-y-1">
-				<Label for="exam-date" class="text-xs">
-					Date <span class="font-normal text-muted-foreground">(if known)</span>
-				</Label>
-				<Input id="exam-date" type="date" bind:value={examDate} />
-			</div>
+		<div class="space-y-1">
+			<Label for="exam-date" class="text-xs">
+				Date <span class="font-normal text-muted-foreground">(if known)</span>
+			</Label>
+			<Input id="exam-date" type="date" bind:value={examDate} />
+		</div>
 
-			<!-- Candidate sitting windows: practice rotates across them. -->
+		<!-- Candidate sitting windows: practice rotates across them. -->
+		<div class="space-y-1.5">
+			<Label class="text-xs">Sitting windows</Label>
+			<p class="text-[11px] leading-relaxed text-muted-foreground">
+				Many exams offer more than one shift, fixed only close to the date. List every window it
+				could sit in. Practice rotates across them so you're trained for whichever lands.
+			</p>
 			<div class="space-y-1.5">
-				<Label class="text-xs">Sitting windows</Label>
-				<p class="text-[11px] leading-relaxed text-muted-foreground">
-					Many exams offer more than one shift, fixed only close to the date. List every window it
-					could sit in. Practice rotates across them so you're trained for whichever lands.
-				</p>
-				<div class="space-y-1.5">
-					{#each windows as w, i (i)}
-						<div class="flex items-center gap-1.5">
-							<Input type="time" bind:value={w.start} class="min-w-0" />
-							<span class="text-xs text-muted-foreground">–</span>
-							<Input type="time" bind:value={w.end} class="min-w-0" />
-							<button
-								type="button"
-								class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-30"
-								aria-label="Remove window"
-								disabled={windows.length <= 1}
-								onclick={() => removeWindow(i)}
-							>
-								<X class="size-3.5" />
-							</button>
-						</div>
-					{/each}
-				</div>
-				<button
-					type="button"
-					class="inline-flex items-center gap-1 text-xs text-primary transition-colors hover:underline"
-					onclick={addWindow}
-				>
-					<Plus class="size-3.5" /> Add another window
-				</button>
-			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="exam-dur" class="text-xs">Self-study length (min)</Label>
-					<Input
-						id="exam-dur"
-						type="number"
-						min="15"
-						max="480"
-						step="15"
-						bind:value={durationMin}
-					/>
-				</div>
-				<div class="space-y-1">
-					<Label for="exam-cad" class="text-xs">Self-study / week</Label>
-					<Input
-						id="exam-cad"
-						type="number"
-						min="1"
-						max="7"
-						bind:value={cadencePerWeek}
-						oninput={() => (trainingDays = [])}
-					/>
-				</div>
-			</div>
-
-			<!-- Study days: your explicit choice. Pendi never decides which days
-			     are free — pick them, or leave blank to spread by the count above. -->
-			<div class="space-y-1">
-				<Label class="text-xs">
-					Study days <span class="font-normal text-muted-foreground">(optional)</span>
-				</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each WEEKDAYS as d (d.v)}
+				{#each windows as w, i (i)}
+					<div class="flex items-center gap-1.5">
+						<Input type="time" bind:value={w.start} class="min-w-0" />
+						<span class="text-xs text-muted-foreground">–</span>
+						<Input type="time" bind:value={w.end} class="min-w-0" />
 						<button
 							type="button"
-							onclick={() => toggleTrainingDay(d.v)}
-							class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-								(trainingDays.includes(d.v)
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+							class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-30"
+							aria-label="Remove window"
+							disabled={windows.length <= 1}
+							onclick={() => removeWindow(i)}
 						>
-							{d.l}
+							<X class="size-3.5" />
 						</button>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					{#if trainingDays.length}
-						Studying the <span class="font-medium text-foreground"
-							>{trainingDays.length} {trainingDays.length === 1 ? 'day' : 'days'}</span
-						> you picked. Change the count above to let Pendi spread it instead.
-					{:else}
-						Leave blank and Pendi spreads {cadencePerWeek}×/week, or pick the exact days you'll
-						study.
-					{/if}
-				</p>
-			</div>
-
-			<!-- Coaching / tuition: fixed classes the engine anchors the week to. -->
-			<div class="space-y-3 rounded-lg border p-3">
-				<div class="flex items-center justify-between gap-2">
-					<Label for="coaching-on" class="text-sm">Also taking coaching / tuition?</Label>
-					<Switch id="coaching-on" bind:checked={coachingOn} />
-				</div>
-				{#if coachingOn}
-					<div class="space-y-1">
-						<Label class="text-xs">Class days</Label>
-						<div class="flex flex-wrap gap-1.5">
-							{#each WEEKDAYS as d (d.v)}
-								<button
-									type="button"
-									onclick={() => toggleCoachingDay(d.v)}
-									class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-										(coachingDays.includes(d.v)
-											? 'border-primary bg-primary text-primary-foreground'
-											: 'bg-muted text-muted-foreground hover:bg-muted/70')}
-								>
-									{d.l}
-								</button>
-							{/each}
-						</div>
-						{#if !coachingDays.length}
-							<p class="text-xs text-muted-foreground">Pick at least one class day.</p>
-						{/if}
 					</div>
-					<div class="space-y-1">
-						<Label class="text-xs">Class time</Label>
-						<div class="flex items-center gap-1.5">
-							<Input type="time" bind:value={coachingStart} class="min-w-0" />
-							<span class="text-xs text-muted-foreground">–</span>
-							<Input type="time" bind:value={coachingEnd} class="min-w-0" />
-						</div>
-					</div>
-				{/if}
-				<p class="text-xs text-muted-foreground">
-					{#if coachingOn && coachingDays.length}
-						Weekly load: <span class="font-medium text-foreground"
-							>Coaching {hoursish(coachingWeekMin)}</span
-						>
-						·
-						<span class="font-medium text-foreground">Self-study {hoursish(selfStudyWeekMin)}</span
-						>. Classes anchor the week; self-study fills the gaps around them.
-					{:else}
-						Self-study only: <span class="font-medium text-foreground"
-							>{hoursish(selfStudyWeekMin)}/week</span
-						>. Turn this on if you also attend coaching or tuition; those become fixed blocks on
-						your days.
-					{/if}
-				</p>
+				{/each}
 			</div>
+			<button
+				type="button"
+				class="inline-flex items-center gap-1 text-xs text-primary transition-colors hover:underline"
+				onclick={addWindow}
+			>
+				<Plus class="size-3.5" /> Add another window
+			</button>
+		</div>
 
-			<p class="text-xs text-muted-foreground">
-				Rotating practice across the candidate windows trains your mind to be sharp at each, so
-				whichever time the exam lands on, you're ready. {plan
-					? ''
-					: 'Pendi reminds you to confirm the real slot when admit cards land.'}
-			</p>
-			<div class="flex justify-end gap-2">
-				<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-				<Button type="button" disabled={busy || !label.trim()} onclick={save}>
-					{busy ? 'Saving…' : plan ? 'Save changes' : 'Start the pursuit'}
-				</Button>
+		<div class="grid grid-cols-2 gap-3">
+			<div class="space-y-1">
+				<Label for="exam-dur" class="text-xs">Self-study length (min)</Label>
+				<Input id="exam-dur" type="number" min="15" max="480" step="15" bind:value={durationMin} />
+			</div>
+			<div class="space-y-1">
+				<Label for="exam-cad" class="text-xs">Self-study / week</Label>
+				<Input
+					id="exam-cad"
+					type="number"
+					min="1"
+					max="7"
+					bind:value={cadencePerWeek}
+					oninput={() => (trainingDays = [])}
+				/>
 			</div>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+
+		<!-- Study days: your explicit choice. Pendi never decides which days
+			     are free — pick them, or leave blank to spread by the count above. -->
+		<div class="space-y-1">
+			<Label class="text-xs">
+				Study days <span class="font-normal text-muted-foreground">(optional)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each WEEKDAYS as d (d.v)}
+					<button
+						type="button"
+						onclick={() => toggleTrainingDay(d.v)}
+						class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+							(trainingDays.includes(d.v)
+								? 'border-primary bg-primary text-primary-foreground'
+								: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+					>
+						{d.l}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				{#if trainingDays.length}
+					Studying the <span class="font-medium text-foreground"
+						>{trainingDays.length} {trainingDays.length === 1 ? 'day' : 'days'}</span
+					> you picked. Change the count above to let Pendi spread it instead.
+				{:else}
+					Leave blank and Pendi spreads {cadencePerWeek}×/week, or pick the exact days you'll study.
+				{/if}
+			</p>
+		</div>
+
+		<!-- Coaching / tuition: fixed classes the engine anchors the week to. -->
+		<div class="space-y-3 rounded-lg border p-3">
+			<div class="flex items-center justify-between gap-2">
+				<Label for="coaching-on" class="text-sm">Also taking coaching / tuition?</Label>
+				<Switch id="coaching-on" bind:checked={coachingOn} />
+			</div>
+			{#if coachingOn}
+				<div class="space-y-1">
+					<Label class="text-xs">Class days</Label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each WEEKDAYS as d (d.v)}
+							<button
+								type="button"
+								onclick={() => toggleCoachingDay(d.v)}
+								class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+									(coachingDays.includes(d.v)
+										? 'border-primary bg-primary text-primary-foreground'
+										: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+							>
+								{d.l}
+							</button>
+						{/each}
+					</div>
+					{#if !coachingDays.length}
+						<p class="text-xs text-muted-foreground">Pick at least one class day.</p>
+					{/if}
+				</div>
+				<div class="space-y-1">
+					<Label class="text-xs">Class time</Label>
+					<div class="flex items-center gap-1.5">
+						<Input type="time" bind:value={coachingStart} class="min-w-0" />
+						<span class="text-xs text-muted-foreground">–</span>
+						<Input type="time" bind:value={coachingEnd} class="min-w-0" />
+					</div>
+				</div>
+			{/if}
+			<p class="text-xs text-muted-foreground">
+				{#if coachingOn && coachingDays.length}
+					Weekly load: <span class="font-medium text-foreground"
+						>Coaching {hoursish(coachingWeekMin)}</span
+					>
+					·
+					<span class="font-medium text-foreground">Self-study {hoursish(selfStudyWeekMin)}</span>.
+					Classes anchor the week; self-study fills the gaps around them.
+				{:else}
+					Self-study only: <span class="font-medium text-foreground"
+						>{hoursish(selfStudyWeekMin)}/week</span
+					>. Turn this on if you also attend coaching or tuition; those become fixed blocks on your
+					days.
+				{/if}
+			</p>
+		</div>
+
+		<p class="text-xs text-muted-foreground">
+			Rotating practice across the candidate windows trains your mind to be sharp at each, so
+			whichever time the exam lands on, you're ready. {plan
+				? ''
+				: 'Pendi reminds you to confirm the real slot when admit cards land.'}
+		</p>
+		<div class="flex justify-end gap-2">
+			<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+			<Button type="button" disabled={busy || !label.trim()} onclick={save}>
+				{busy ? 'Saving…' : plan ? 'Save changes' : 'Start the pursuit'}
+			</Button>
+		</div>
+	</div>
+</ResponsiveModal>

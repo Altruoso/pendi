@@ -12,7 +12,7 @@
 		RhythmSuggestion
 	} from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
 	import { Check, Clock, Flag, Pencil, Plus, Sparkles, Trash2, X } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import RhythmEditor from '$lib/components/rhythm-editor.svelte';
@@ -29,6 +29,7 @@
 	let suggestions = $state<RhythmSuggestion[]>([]);
 	let suggesting = $state(false);
 	let suggested = $state(false);
+	let sectionOpen = $state(false);
 	let editorOpen = $state(false);
 	let editing = $state<Rhythm | null>(null);
 	let pursuitOpen = $state(false);
@@ -106,6 +107,8 @@
 
 	async function suggest() {
 		suggesting = true;
+		sectionOpen = true; // the picks land in the body; make sure they're in view
+
 		try {
 			const res = await api.getRhythmSuggestions(today());
 			suggestions = res.suggestions;
@@ -174,127 +177,129 @@
 	}
 </script>
 
-<div class="space-y-5">
-	<SectionHeader
-		icon={Clock}
-		title="Rhythms"
-		subtitle="Things you like coming back to. Pendi nudges what's gone quiet."
-	>
-		{#snippet actions()}
-			<div class="flex items-center gap-1.5">
-				<Button variant="ghost" size="sm" disabled={suggesting} onclick={suggest}>
-					<Sparkles class="size-4" />
-					{suggesting ? 'Looking…' : 'Suggest'}
-				</Button>
-				<Button variant="outline" size="sm" onclick={openCreate}>
-					<Plus class="size-4" /> Add
-				</Button>
-			</div>
-		{/snippet}
-	</SectionHeader>
+<LifeSection
+	icon={Clock}
+	title="Rhythms"
+	subtitle="Things you like coming back to. Pendi nudges what's gone quiet."
+	count={active.length}
+	bind:open={sectionOpen}
+>
+	{#snippet actions()}
+		<div class="flex items-center gap-1.5">
+			<Button variant="ghost" size="sm" disabled={suggesting} onclick={suggest}>
+				<Sparkles class="size-4" />
+				{suggesting ? 'Looking…' : 'Suggest'}
+			</Button>
+			<Button variant="outline" size="sm" onclick={openCreate}>
+				<Plus class="size-4" /> Add
+			</Button>
+		</div>
+	{/snippet}
 
-	<!-- Suggestions -->
-	{#if suggestions.length}
-		<div class="space-y-2">
-			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-				Worth picking up
+	<div class="space-y-4">
+		<!-- Suggestions -->
+		{#if suggestions.length}
+			<div class="space-y-2">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+					Worth picking up
+				</p>
+				{#each suggestions as s (s.label)}
+					<div class="rounded-xl border border-dashed p-3">
+						<p class="text-sm">{s.reason}</p>
+						<div class="mt-2 flex flex-wrap items-center gap-2">
+							<Button
+								variant="outline"
+								size="sm"
+								class="h-7 gap-1.5 px-2.5"
+								onclick={() => planToday(s)}
+							>
+								<Clock class="size-3.5" /> Plan it today
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								class="h-7 gap-1.5 px-2.5"
+								onclick={() => makePursuit(s)}
+							>
+								<Flag class="size-3.5" /> Make it a pursuit
+							</Button>
+							<button
+								type="button"
+								class="ml-auto shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground"
+								aria-label="Not now"
+								onclick={() => dismiss(s)}
+							>
+								<X class="size-3.5" />
+							</button>
+						</div>
+					</div>
+				{/each}
+			</div>
+		{:else if suggested}
+			<p class="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+				Nothing's gone quiet right now. You're keeping up beautifully; check back another day.
 			</p>
-			{#each suggestions as s (s.label)}
-				<div class="rounded-xl border border-dashed p-3">
-					<p class="text-sm">{s.reason}</p>
-					<div class="mt-2 flex flex-wrap items-center gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-7 gap-1.5 px-2.5"
-							onclick={() => planToday(s)}
-						>
-							<Clock class="size-3.5" /> Plan it today
-						</Button>
+		{/if}
+
+		<!-- The tracked list -->
+		{#if !loaded}
+			<div class="space-y-2">
+				<div class="h-14 animate-pulse rounded-xl bg-muted"></div>
+				<div class="h-14 animate-pulse rounded-xl bg-muted"></div>
+			</div>
+		{:else if active.length}
+			<div class="space-y-2">
+				{#each active as r (r.id)}
+					<div class="flex items-center gap-2.5 rounded-xl border p-3">
+						<div class="min-w-0 flex-1">
+							<p class="truncate text-sm font-medium">{r.label}</p>
+							<p class="text-xs text-muted-foreground">
+								{CATEGORY_LABEL[r.category]} · {lastDoneLabel(r)}
+							</p>
+						</div>
 						<Button
 							variant="ghost"
 							size="sm"
 							class="h-7 gap-1.5 px-2.5"
-							onclick={() => makePursuit(s)}
+							title="Mark done today"
+							onclick={() => markDone(r)}
 						>
-							<Flag class="size-3.5" /> Make it a pursuit
+							<Check class="size-3.5" /> Did it
 						</Button>
-						<button
+						<Button
 							type="button"
-							class="ml-auto shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground"
-							aria-label="Not now"
-							onclick={() => dismiss(s)}
+							variant="ghost"
+							size="icon"
+							class="shrink-0 text-muted-foreground hover:text-foreground"
+							aria-label="Edit {r.label}"
+							onclick={() => openEdit(r)}
 						>
-							<X class="size-3.5" />
-						</button>
+							<Pencil class="size-4" />
+						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="shrink-0 text-muted-foreground hover:text-destructive"
+							aria-label="Remove {r.label}"
+							onclick={() => remove(r)}
+						>
+							<Trash2 class="size-4" />
+						</Button>
 					</div>
-				</div>
-			{/each}
-		</div>
-	{:else if suggested}
-		<p class="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-			Nothing's gone quiet right now. You're keeping up beautifully; check back another day.
-		</p>
-	{/if}
-
-	<!-- The tracked list -->
-	{#if !loaded}
-		<div class="space-y-2">
-			<div class="h-14 animate-pulse rounded-xl bg-muted"></div>
-			<div class="h-14 animate-pulse rounded-xl bg-muted"></div>
-		</div>
-	{:else if active.length}
-		<div class="space-y-2">
-			{#each active as r (r.id)}
-				<div class="flex items-center gap-2.5 rounded-xl border p-3">
-					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-medium">{r.label}</p>
-						<p class="text-xs text-muted-foreground">
-							{CATEGORY_LABEL[r.category]} · {lastDoneLabel(r)}
-						</p>
-					</div>
-					<Button
-						variant="ghost"
-						size="sm"
-						class="h-7 gap-1.5 px-2.5"
-						title="Mark done today"
-						onclick={() => markDone(r)}
-					>
-						<Check class="size-3.5" /> Did it
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="shrink-0 text-muted-foreground hover:text-foreground"
-						aria-label="Edit {r.label}"
-						onclick={() => openEdit(r)}
-					>
-						<Pencil class="size-4" />
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="shrink-0 text-muted-foreground hover:text-destructive"
-						aria-label="Remove {r.label}"
-						onclick={() => remove(r)}
-					>
-						<Trash2 class="size-4" />
-					</Button>
-				</div>
-			{/each}
-		</div>
-	{:else}
-		<div class="rounded-xl border border-dashed p-6 text-center">
-			<Clock class="mx-auto size-6 text-muted-foreground" />
-			<p class="mt-2 text-sm text-muted-foreground">
-				Nothing tracked yet. Add the things you'd hate to let slide (tidying your desk, the console
-				gathering dust, the hobby you miss), and Pendi will keep a gentle eye out.
-			</p>
-		</div>
-	{/if}
-</div>
+				{/each}
+			</div>
+		{:else}
+			<div class="rounded-xl border border-dashed p-6 text-center">
+				<Clock class="mx-auto size-6 text-muted-foreground" />
+				<p class="mt-2 text-sm text-muted-foreground">
+					Nothing tracked yet. Add the things you'd hate to let slide (tidying your desk, the
+					console gathering dust, the hobby you miss), and Pendi will keep a gentle eye out.
+				</p>
+			</div>
+		{/if}
+	</div>
+</LifeSection>
 
 <RhythmEditor bind:open={editorOpen} rhythm={editing} {onSaved} />
 
