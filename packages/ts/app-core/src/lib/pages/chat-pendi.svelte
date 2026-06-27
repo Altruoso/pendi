@@ -351,7 +351,7 @@
 		{/if}
 		<form
 			class="flex items-end gap-2 border-t pt-3"
-			style="padding-bottom: max(0px, var(--sysnav-inset-bottom, 0px))"
+			style="padding-bottom: max(var(--sysnav-inset-bottom, 0px), var(--kb-inset-bottom, 0px))"
 			onsubmit={(e) => {
 				e.preventDefault();
 				void send();

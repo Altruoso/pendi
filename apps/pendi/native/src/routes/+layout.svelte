@@ -26,7 +26,8 @@
 	import { byok } from '$lib/byok.svelte';
 	import { initNativeRuntime } from '$lib/runtime';
 	import { initDeepLinks } from '$lib/deep-link';
-	import { IS_APPLE } from '$lib/platform';
+	import { trackKeyboardInset } from '$lib/keyboard';
+	import { IS_APPLE, IS_MOBILE } from '$lib/platform';
 
 	let { children } = $props();
 	let ready = $state(false);
@@ -54,6 +55,11 @@
 		}
 		ready = true;
 	});
+
+	// Lift bottom-pinned UI (the chat composer) above the on-screen keyboard —
+	// iOS's WKWebView doesn't resize the layout viewport when it opens. Publishes
+	// `--kb-inset-bottom`; mobile only, so desktop pinch-zoom can't fake an inset.
+	onMount(() => (IS_MOBILE ? trackKeyboardInset() : undefined));
 
 	// Reactive funnel: any unconfigured state (fresh install, logout via the
 	// shared NavPill → token.clear → conn.reset) lands on /welcome.
