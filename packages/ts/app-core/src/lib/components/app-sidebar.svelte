@@ -9,6 +9,9 @@
 	import type { Component } from 'svelte';
 	import { House, MessageCircle, Goal, Settings } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
+	import { auth } from '$lib/auth.svelte.js';
+	import { runtime } from '$lib/runtime.js';
+	import { conversations } from '$lib/conversations.svelte.js';
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
@@ -17,6 +20,19 @@
 	];
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
+
+	// Unread-chat badge on the Chat row — the same count the bottom NavPill shows
+	// (conversations with unread messages). NavPill doesn't mount in this layout,
+	// so the sidebar owns starting the conversation store on login here too; it's
+	// idempotent and self-refreshes over the app-wide SSE channel (no polling).
+	const chatUnread = $derived(conversations.summaries.filter((s) => s.unread > 0).length);
+	$effect(() => {
+		if (!auth.isLoggedIn) return;
+		const mode = runtime.mode();
+		if (mode !== 'hosted' && mode !== 'self-hosted') return;
+		conversations.start();
+		void conversations.refreshSummaries();
+	});
 	const linkClass = (active: boolean) =>
 		cn(
 			'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
