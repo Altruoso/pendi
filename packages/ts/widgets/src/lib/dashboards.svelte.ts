@@ -22,11 +22,12 @@ export interface DashboardState {
 	activeId: string;
 }
 
-/** Type → grid dimensions (gridstack columns + row height). */
-export const GRID_BY_TYPE: Record<DashboardType, { columns: number; cellHeight: number }> = {
-	mobile: { columns: 2, cellHeight: 150 },
-	tablet: { columns: 4, cellHeight: 140 },
-	desktop: { columns: 6, cellHeight: 130 }
+/** Type → grid column count. The row height is NOT fixed: gridstack derives it
+ *  from the column width (`cellHeight: 'auto'`) so cells stay square. */
+export const GRID_BY_TYPE: Record<DashboardType, { columns: number }> = {
+	mobile: { columns: 2 },
+	tablet: { columns: 4 },
+	desktop: { columns: 6 }
 };
 
 const KEY = 'pendi_dashboards';
