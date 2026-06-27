@@ -11,7 +11,7 @@
 	} from '@pendi/types';
 	import { inCompletionCooldown, pursuitPushUid, sortPursuits } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
-	import SectionHeader from '@pendi/ui/section-header';
+	import LifeSection from '$lib/components/life-section.svelte';
 	import { Flag, PartyPopper, Plus, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
@@ -37,6 +37,7 @@
 
 	let suggestions = $state<PursuitSuggestion[]>([]);
 	let allSuggestions = $state(false);
+	let sectionOpen = $state(false);
 	let editorOpen = $state(false);
 	let editing = $state<Pursuit | null>(null);
 	let prefill = $state<Partial<CreatePursuitRequest> | null>(null);
@@ -267,163 +268,167 @@
 			<div class="h-24 animate-pulse rounded-xl bg-muted"></div>
 		</div>
 	{:else}
-		<SectionHeader
+		<LifeSection
 			icon={Flag}
 			title="Pursuits"
 			subtitle="Things you want to finish, paced with you."
+			count={active.length}
+			bind:open={sectionOpen}
 		>
 			{#snippet actions()}
 				<Button variant="outline" size="sm" onclick={openCreate}>
 					<Plus class="size-4" /> Add
 				</Button>
 			{/snippet}
-		</SectionHeader>
 
-		{#if justFinished && cooling && !celebrationDismissed}
-			<!-- The celebration card — and deliberately NOT "what's next?". -->
-			<div class="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
-				<PartyPopper class="size-5 shrink-0 text-primary" />
-				<p class="min-w-0 flex-1 text-sm">
-					<span class="font-medium">{justFinished.title}</span>, finished. Let it breathe; the next
-					thing can wait a few days.
-				</p>
-				<button
-					type="button"
-					class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-					onclick={() => (celebrationDismissed = true)}
-				>
-					Dismiss
-				</button>
-			</div>
-		{/if}
-
-		{#if active.length}
-			<div bind:this={listEl} class="space-y-2.5">
-				{#each activeView as p (p.id)}
-					<div
-						animate:flip={{ duration: 150 }}
-						class="rounded-xl transition-shadow {dragId === p.id
-							? 'shadow-lg ring-2 ring-primary/40'
-							: ''} {dragId ? 'select-none' : ''}"
-					>
-						<PursuitCard
-							pursuit={p}
-							linkedMedia={mediaFor(p)}
-							pushActive={activePushIds.includes(p.id)}
-							{onChanged}
-							onEdit={openEdit}
-							onFinishPush={openPush}
-							onCancelPush={cancelPush}
-							onGrip={active.length > 1 ? (e) => gripDown(e, p) : undefined}
-							onNudge={active.length > 1 ? (dir) => nudge(p, dir) : undefined}
-						/>
+			<div class="space-y-4">
+				{#if justFinished && cooling && !celebrationDismissed}
+					<!-- The celebration card — and deliberately NOT "what's next?". -->
+					<div class="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
+						<PartyPopper class="size-5 shrink-0 text-primary" />
+						<p class="min-w-0 flex-1 text-sm">
+							<span class="font-medium">{justFinished.title}</span>, finished. Let it breathe; the
+							next thing can wait a few days.
+						</p>
+						<button
+							type="button"
+							class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+							onclick={() => (celebrationDismissed = true)}
+						>
+							Dismiss
+						</button>
 					</div>
-				{/each}
-			</div>
-		{:else}
-			<div class="rounded-xl border border-dashed p-6 text-center">
-				<Flag class="mx-auto size-6 text-muted-foreground" />
-				<p class="mt-2 text-sm text-muted-foreground">
-					Pick something you'd love to finish (a show, a game, a book), and Pendi will pace it with
-					you. No streaks, no guilt, just a finish line worth reaching.
-				</p>
-			</div>
-		{/if}
+				{/if}
 
-		{#if suggestions.length && !cooling}
-			<div class="space-y-1.5">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Already on your lists
-				</p>
-				<p class="text-xs text-muted-foreground">
-					From <a href={resolve('/goals?tab=mylife')} class="underline-offset-2 hover:underline"
-						>your library</a
-					>. Tap one to give it a finish line.
-				</p>
-				{#each allSuggestions ? suggestions : suggestions.slice(0, 4) as s (s.title)}
-					<SuggestionChip
-						label={s.title}
-						blurb={s.blurb}
-						imageUrl={s.imageUrl}
-						icon={Flag}
-						onadd={() => promote(s)}
-					/>
-				{/each}
-				{#if suggestions.length > 4}
-					<button
-						type="button"
-						class="w-full rounded-lg border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted"
-						onclick={() => (allSuggestions = !allSuggestions)}
-					>
-						{allSuggestions ? 'Show fewer' : `Show all ${suggestions.length}`}
-					</button>
+				{#if active.length}
+					<div bind:this={listEl} class="space-y-2.5">
+						{#each activeView as p (p.id)}
+							<div
+								animate:flip={{ duration: 150 }}
+								class="rounded-xl transition-shadow {dragId === p.id
+									? 'shadow-lg ring-2 ring-primary/40'
+									: ''} {dragId ? 'select-none' : ''}"
+							>
+								<PursuitCard
+									pursuit={p}
+									linkedMedia={mediaFor(p)}
+									pushActive={activePushIds.includes(p.id)}
+									{onChanged}
+									onEdit={openEdit}
+									onFinishPush={openPush}
+									onCancelPush={cancelPush}
+									onGrip={active.length > 1 ? (e) => gripDown(e, p) : undefined}
+									onNudge={active.length > 1 ? (dir) => nudge(p, dir) : undefined}
+								/>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<div class="rounded-xl border border-dashed p-6 text-center">
+						<Flag class="mx-auto size-6 text-muted-foreground" />
+						<p class="mt-2 text-sm text-muted-foreground">
+							Pick something you'd love to finish (a show, a game, a book), and Pendi will pace it
+							with you. No streaks, no guilt, just a finish line worth reaching.
+						</p>
+					</div>
+				{/if}
+
+				{#if suggestions.length && !cooling}
+					<div class="space-y-1.5">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Already on your lists
+						</p>
+						<p class="text-xs text-muted-foreground">
+							From <a href={resolve('/goals?tab=mylife')} class="underline-offset-2 hover:underline"
+								>your library</a
+							>. Tap one to give it a finish line.
+						</p>
+						{#each allSuggestions ? suggestions : suggestions.slice(0, 4) as s (s.title)}
+							<SuggestionChip
+								label={s.title}
+								blurb={s.blurb}
+								imageUrl={s.imageUrl}
+								icon={Flag}
+								onadd={() => promote(s)}
+							/>
+						{/each}
+						{#if suggestions.length > 4}
+							<button
+								type="button"
+								class="w-full rounded-lg border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted"
+								onclick={() => (allSuggestions = !allSuggestions)}
+							>
+								{allSuggestions ? 'Show fewer' : `Show all ${suggestions.length}`}
+							</button>
+						{/if}
+					</div>
+				{/if}
+
+				<ExamPrepSection {profile} {pursuits} onPlanned={refreshPursuits} />
+
+				{#if shelved.length}
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Shelved: waiting, not judging ({shelved.length})
+						</p>
+						<div class="space-y-2.5">
+							{#each shelved as p (p.id)}
+								<PursuitCard
+									pursuit={p}
+									linkedMedia={mediaFor(p)}
+									pushActive={activePushIds.includes(p.id)}
+									{onChanged}
+									onEdit={openEdit}
+									onFinishPush={openPush}
+									onCancelPush={cancelPush}
+								/>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
+				{#if done.length}
+					<div class="space-y-1.5">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Finished ({done.length})
+						</p>
+						<ul class="space-y-1.5">
+							{#each done.slice(0, 8) as p (p.id)}
+								<li class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80">
+									{#if p.imageUrl}
+										<img
+											src={p.imageUrl}
+											alt=""
+											class="h-10 w-7 shrink-0 rounded object-cover"
+											loading="lazy"
+										/>
+									{:else}
+										<PartyPopper class="size-4 shrink-0 text-muted-foreground" />
+									{/if}
+									<span class="min-w-0 flex-1 truncate text-sm">{p.title}</span>
+									{#if p.completedAt}
+										<span class="shrink-0 text-xs text-muted-foreground"
+											>{p.completedAt.slice(0, 10)}</span
+										>
+									{/if}
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										class="shrink-0 text-muted-foreground hover:text-destructive"
+										aria-label="Remove from finished"
+										title="Remove: the win was real, the row doesn't have to stay"
+										onclick={() => removePursuit(p)}
+									>
+										<Trash2 class="size-3.5" />
+									</Button>
+								</li>
+							{/each}
+						</ul>
+					</div>
 				{/if}
 			</div>
-		{/if}
-
-		<ExamPrepSection {profile} {pursuits} onPlanned={refreshPursuits} />
-
-		{#if shelved.length}
-			<div class="space-y-2">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Shelved: waiting, not judging ({shelved.length})
-				</p>
-				<div class="space-y-2.5">
-					{#each shelved as p (p.id)}
-						<PursuitCard
-							pursuit={p}
-							linkedMedia={mediaFor(p)}
-							pushActive={activePushIds.includes(p.id)}
-							{onChanged}
-							onEdit={openEdit}
-							onFinishPush={openPush}
-							onCancelPush={cancelPush}
-						/>
-					{/each}
-				</div>
-			</div>
-		{/if}
-
-		{#if done.length}
-			<div class="space-y-1.5">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Finished ({done.length})
-				</p>
-				<ul class="space-y-1.5">
-					{#each done.slice(0, 8) as p (p.id)}
-						<li class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80">
-							{#if p.imageUrl}
-								<img
-									src={p.imageUrl}
-									alt=""
-									class="h-10 w-7 shrink-0 rounded object-cover"
-									loading="lazy"
-								/>
-							{:else}
-								<PartyPopper class="size-4 shrink-0 text-muted-foreground" />
-							{/if}
-							<span class="min-w-0 flex-1 truncate text-sm">{p.title}</span>
-							{#if p.completedAt}
-								<span class="shrink-0 text-xs text-muted-foreground"
-									>{p.completedAt.slice(0, 10)}</span
-								>
-							{/if}
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon"
-								class="shrink-0 text-muted-foreground hover:text-destructive"
-								aria-label="Remove from finished"
-								title="Remove: the win was real, the row doesn't have to stay"
-								onclick={() => removePursuit(p)}
-							>
-								<Trash2 class="size-3.5" />
-							</Button>
-						</li>
-					{/each}
-				</ul>
-			</div>
-		{/if}
+		</LifeSection>
 	{/if}
 </div>
 

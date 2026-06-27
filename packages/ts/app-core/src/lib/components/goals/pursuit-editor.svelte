@@ -11,7 +11,7 @@
 	import { natureDefaultsForKind } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -123,224 +123,217 @@
 	);
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{pursuit ? 'Edit pursuit' : 'New pursuit'}</Dialog.Title>
-			<Dialog.Description>
-				{#if $formData.kind === 'eternal'}
-					A practice you'll never be done with. Pendi keeps the lifetime ledger, no finish line.
-				{:else}
-					Something finite you want to finish. Pendi paces it with you, never at you.
-				{/if}
-			</Dialog.Description>
-		</Dialog.Header>
+<ResponsiveModal
+	bind:open
+	title={pursuit ? 'Edit pursuit' : 'New pursuit'}
+	description={$formData.kind === 'eternal'
+		? "A practice you'll never be done with. Pendi keeps the lifetime ledger, no finish line."
+		: 'Something finite you want to finish. Pendi paces it with you, never at you.'}
+	contentClass="sm:max-w-md"
+>
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Title</Form.Label>
+					<Input
+						{...props}
+						bind:value={$formData.title}
+						placeholder={$formData.kind === 'eternal'
+							? 'Perfect the piano'
+							: 'Red Dead Redemption 2'}
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
-		<form method="POST" use:enhance class="space-y-4">
-			<Form.Field {form} name="title">
+		<div class="grid grid-cols-2 gap-3">
+			<Form.Field {form} name="kind">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Title</Form.Label>
-						<Input
-							{...props}
-							bind:value={$formData.title}
-							placeholder={$formData.kind === 'eternal'
-								? 'Perfect the piano'
-								: 'Red Dead Redemption 2'}
-						/>
+						<Form.Label>Kind</Form.Label>
+						<Select.Root type="single" bind:value={$formData.kind} name={props.name}>
+							<Select.Trigger {...props} class="w-full min-w-0">
+								<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each KINDS as k (k.v)}
+									<Select.Item value={k.v} label={k.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
 					{/snippet}
 				</Form.Control>
-				<Form.FieldErrors />
 			</Form.Field>
 
-			<div class="grid grid-cols-2 gap-3">
-				<Form.Field {form} name="kind">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Kind</Form.Label>
-							<Select.Root type="single" bind:value={$formData.kind} name={props.name}>
-								<Select.Trigger {...props} class="w-full min-w-0">
-									<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
-								</Select.Trigger>
-								<Select.Content>
-									{#each KINDS as k (k.v)}
-										<Select.Item value={k.v} label={k.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						{/snippet}
-					</Form.Control>
-				</Form.Field>
-
-				<Form.Field {form} name="progress.unit">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Measured in</Form.Label>
-							<Select.Root type="single" bind:value={$formData.progress.unit} name={props.name}>
-								<Select.Trigger {...props} class="w-full min-w-0">
-									<span class="truncate"
-										>{UNITS.find((u) => u.v === $formData.progress.unit)?.l}</span
-									>
-								</Select.Trigger>
-								<Select.Content>
-									{#each UNITS as u (u.v)}
-										<Select.Item value={u.v} label={u.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						{/snippet}
-					</Form.Control>
-				</Form.Field>
-			</div>
-
-			<Form.Field {form} name="nature">
+			<Form.Field {form} name="progress.unit">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>What kind of time is it?</Form.Label>
-						<div class="flex flex-wrap gap-1.5" {...props}>
-							{#each NATURES as n (n.v)}
-								{@const on = ($formData.nature ?? []).includes(n.v)}
-								<button
-									type="button"
-									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-										? 'border-primary/50 bg-primary/10 font-medium'
-										: 'text-muted-foreground hover:bg-muted'}"
-									aria-pressed={on}
-									title={n.d}
-									onclick={() => toggleNature(n.v)}
+						<Form.Label>Measured in</Form.Label>
+						<Select.Root type="single" bind:value={$formData.progress.unit} name={props.name}>
+							<Select.Trigger {...props} class="w-full min-w-0">
+								<span class="truncate">{UNITS.find((u) => u.v === $formData.progress.unit)?.l}</span
 								>
-									{n.l}
-								</button>
-							{/each}
-						</div>
+							</Select.Trigger>
+							<Select.Content>
+								{#each UNITS as u (u.v)}
+									<Select.Item value={u.v} label={u.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
 					{/snippet}
 				</Form.Control>
-				<Form.Description>
-					{#if ($formData.nature ?? []).includes('obligation')}
-						Owed: to yourself, your career, your people. Sessions count under your obligations
-						ceiling{($formData.nature ?? []).includes('social') ? ', and as connection too' : ''},
-						never out of your own time.
-					{:else}
-						Tags combine: a watch party is "for me + with people + leisure". Your call entirely:
-						leetcode is work for most and leisure for some.
-					{/if}
-				</Form.Description>
-				<Form.FieldErrors />
 			</Form.Field>
+		</div>
 
-			<div class="grid grid-cols-2 gap-3">
-				{#if $formData.kind !== 'eternal'}
-					<Form.Field {form} name="progress.total">
-						<Form.Control>
-							{#snippet children({ props })}
-								<Form.Label>The finish line</Form.Label>
-								<Input
-									{...props}
-									type="number"
-									min="0"
-									step="any"
-									bind:value={$formData.progress.total}
-									placeholder={$formData.progress.unit === 'hours' ? 'e.g. 50' : 'total'}
-								/>
-							{/snippet}
-						</Form.Control>
-						{#if prefill?.progress?.total && $formData.progress.total === prefill.progress.total && $formData.kind === 'finish-game'}
-							<Form.Description>HowLongToBeat estimate; adjust to taste.</Form.Description>
-						{/if}
-						<Form.FieldErrors />
-					</Form.Field>
+		<Form.Field {form} name="nature">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>What kind of time is it?</Form.Label>
+					<div class="flex flex-wrap gap-1.5" {...props}>
+						{#each NATURES as n (n.v)}
+							{@const on = ($formData.nature ?? []).includes(n.v)}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								aria-pressed={on}
+								title={n.d}
+								onclick={() => toggleNature(n.v)}
+							>
+								{n.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				{#if ($formData.nature ?? []).includes('obligation')}
+					Owed: to yourself, your career, your people. Sessions count under your obligations ceiling{(
+						$formData.nature ?? []
+					).includes('social')
+						? ', and as connection too'
+						: ''}, never out of your own time.
+				{:else}
+					Tags combine: a watch party is "for me + with people + leisure". Your call entirely:
+					leetcode is work for most and leisure for some.
 				{/if}
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
 
-				<Form.Field
-					{form}
-					name="progress.current"
-					class={$formData.kind === 'eternal' ? 'col-span-2' : ''}
-				>
+		<div class="grid grid-cols-2 gap-3">
+			{#if $formData.kind !== 'eternal'}
+				<Form.Field {form} name="progress.total">
 					<Form.Control>
 						{#snippet children({ props })}
-							<Form.Label>
-								{$formData.kind === 'eternal'
-									? 'How much is already behind you?'
-									: 'Where are you already?'}
-							</Form.Label>
+							<Form.Label>The finish line</Form.Label>
 							<Input
 								{...props}
 								type="number"
 								min="0"
 								step="any"
-								bind:value={$formData.progress.current}
+								bind:value={$formData.progress.total}
+								placeholder={$formData.progress.unit === 'hours' ? 'e.g. 50' : 'total'}
 							/>
 						{/snippet}
 					</Form.Control>
+					{#if prefill?.progress?.total && $formData.progress.total === prefill.progress.total && $formData.kind === 'finish-game'}
+						<Form.Description>HowLongToBeat estimate; adjust to taste.</Form.Description>
+					{/if}
 					<Form.FieldErrors />
 				</Form.Field>
-			</div>
+			{/if}
 
-			{#if pct != null && pct > 0}
-				<div class="space-y-1">
-					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
-						<div class="bg-primary" style="width:{pct}%"></div>
-					</div>
-					<p class="text-xs text-muted-foreground">Already {pct}% there.</p>
+			<Form.Field
+				{form}
+				name="progress.current"
+				class={$formData.kind === 'eternal' ? 'col-span-2' : ''}
+			>
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							{$formData.kind === 'eternal'
+								? 'How much is already behind you?'
+								: 'Where are you already?'}
+						</Form.Label>
+						<Input
+							{...props}
+							type="number"
+							min="0"
+							step="any"
+							bind:value={$formData.progress.current}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		</div>
+
+		{#if pct != null && pct > 0}
+			<div class="space-y-1">
+				<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
+					<div class="bg-primary" style="width:{pct}%"></div>
 				</div>
-			{/if}
-
-			{#if $formData.kind === 'eternal'}
-				<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-					A lifelong practice: log time, watch it grow. No finish line, no target date, ever. That's
-					the point.
-				</p>
-			{:else}
-				<Form.Field {form} name="targetDate">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label
-								>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
-							>
-							<Input {...props} type="date" bind:value={$formData.targetDate} />
-						{/snippet}
-					</Form.Control>
-				</Form.Field>
-			{/if}
-
-			{#if goals.length}
-				<Form.Field {form} name="linkedGoalLabel">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>
-								Advances a practice <span class="text-muted-foreground">(optional)</span>
-							</Form.Label>
-							<Select.Root
-								type="single"
-								bind:value={
-									() => $formData.linkedGoalLabel ?? '',
-									(v) => ($formData.linkedGoalLabel = v || undefined)
-								}
-								name={props.name}
-							>
-								<Select.Trigger {...props} class="w-full min-w-0">
-									<span class="truncate">{$formData.linkedGoalLabel ?? 'None'}</span>
-								</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="" label="None" />
-									{#each goals as g (g.label)}
-										<Select.Item value={g.label} label={g.label} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						{/snippet}
-					</Form.Control>
-				</Form.Field>
-			{/if}
-
-			<div class="flex justify-end gap-2 pt-1">
-				<Form.Button variant="ghost" type="button" onclick={() => (open = false)}>
-					Cancel
-				</Form.Button>
-				<Form.Button disabled={$submitting}>
-					{$submitting ? 'Saving…' : pursuit ? 'Save' : 'Start the pursuit'}
-				</Form.Button>
+				<p class="text-xs text-muted-foreground">Already {pct}% there.</p>
 			</div>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
+		{/if}
+
+		{#if $formData.kind === 'eternal'}
+			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+				A lifelong practice: log time, watch it grow. No finish line, no target date, ever. That's
+				the point.
+			</p>
+		{:else}
+			<Form.Field {form} name="targetDate">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label
+							>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
+						>
+						<Input {...props} type="date" bind:value={$formData.targetDate} />
+					{/snippet}
+				</Form.Control>
+			</Form.Field>
+		{/if}
+
+		{#if goals.length}
+			<Form.Field {form} name="linkedGoalLabel">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							Advances a practice <span class="text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Select.Root
+							type="single"
+							bind:value={
+								() => $formData.linkedGoalLabel ?? '',
+								(v) => ($formData.linkedGoalLabel = v || undefined)
+							}
+							name={props.name}
+						>
+							<Select.Trigger {...props} class="w-full min-w-0">
+								<span class="truncate">{$formData.linkedGoalLabel ?? 'None'}</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="" label="None" />
+								{#each goals as g (g.label)}
+									<Select.Item value={g.label} label={g.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+			</Form.Field>
+		{/if}
+
+		<div class="flex justify-end gap-2 pt-1">
+			<Form.Button variant="ghost" type="button" onclick={() => (open = false)}>Cancel</Form.Button>
+			<Form.Button disabled={$submitting}>
+				{$submitting ? 'Saving…' : pursuit ? 'Save' : 'Start the pursuit'}
+			</Form.Button>
+		</div>
+	</form>
+</ResponsiveModal>

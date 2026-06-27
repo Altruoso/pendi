@@ -10,7 +10,7 @@
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 </script>
 
-<section class="border-t pt-8">
+<section>
 	<GoalsEditor
 		{form}
 		icon={Guitar}

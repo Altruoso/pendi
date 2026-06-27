@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile, Commitment, CommitmentType, Weekday } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
@@ -171,100 +171,98 @@
 	{/snippet}
 </div>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{editingId ? 'Edit commitment' : 'Add commitment'}</Dialog.Title>
-		</Dialog.Header>
-
-		<div class="space-y-4">
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label>Type</Label>
-					<Select.Root type="single" bind:value={draft.type}>
-						<Select.Trigger class="w-full">{COMMITMENT_LABEL[draft.type]}</Select.Trigger>
-						<Select.Content>
-							{#each COMMITMENT_TYPES as t (t.v)}
-								<Select.Item value={t.v} label={t.l} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-label">Label</Label>
-					<Input id="commit-label" bind:value={draft.label} placeholder="e.g. Work, Biology 101" />
-				</div>
-			</div>
-
+<ResponsiveModal
+	bind:open
+	title={editingId ? 'Edit commitment' : 'Add commitment'}
+	contentClass="sm:max-w-md"
+>
+	<div class="space-y-4">
+		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
-				<Label>Which days?</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each WEEKDAYS as d (d.v)}
-						<button
-							type="button"
-							onclick={() => toggleDay(d.v)}
-							class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-								(draft.days.includes(d.v)
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'bg-muted text-muted-foreground hover:bg-muted/70')}
-						>
-							{d.l}
-						</button>
-					{/each}
-				</div>
+				<Label>Type</Label>
+				<Select.Root type="single" bind:value={draft.type}>
+					<Select.Trigger class="w-full">{COMMITMENT_LABEL[draft.type]}</Select.Trigger>
+					<Select.Content>
+						{#each COMMITMENT_TYPES as t (t.v)}
+							<Select.Item value={t.v} label={t.l} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="commit-start">Start</Label>
-					<Input id="commit-start" type="time" bind:value={draft.start} />
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-end">End</Label>
-					<Input id="commit-end" type="time" bind:value={draft.end} />
-				</div>
-			</div>
-
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="commit-loc">Location (optional)</Label>
-					<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
-				</div>
-				<div class="space-y-1">
-					<Label for="commit-commute">Commute</Label>
-					<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
-				</div>
-			</div>
-
 			<div class="space-y-1">
-				<Label class="text-xs">
-					Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
-				</Label>
-				<div class="flex flex-wrap gap-1.5">
-					{#each EXTRA_NATURES as n (n.v)}
-						{@const on = (draft.natures ?? []).includes(n.v)}
-						<button
-							type="button"
-							title={n.d}
-							aria-pressed={on}
-							class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-								? 'border-primary/50 bg-primary/10 font-medium'
-								: 'text-muted-foreground hover:bg-muted'}"
-							onclick={() => toggleNature(n.v)}
-						>
-							{n.l}
-						</button>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					Obligated either way, but a team dinner or volunteer shift can feed your social and
-					leisure needs too, and the balance view will see it.
-				</p>
+				<Label for="commit-label">Label</Label>
+				<Input id="commit-label" bind:value={draft.label} placeholder="e.g. Work, Biology 101" />
 			</div>
-
-			<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>
-				{editingId ? 'Save commitment' : 'Add commitment'}
-			</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+
+		<div class="space-y-1">
+			<Label>Which days?</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each WEEKDAYS as d (d.v)}
+					<button
+						type="button"
+						onclick={() => toggleDay(d.v)}
+						class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
+							(draft.days.includes(d.v)
+								? 'border-primary bg-primary text-primary-foreground'
+								: 'bg-muted text-muted-foreground hover:bg-muted/70')}
+					>
+						{d.l}
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div class="grid grid-cols-2 gap-3">
+			<div class="space-y-1">
+				<Label for="commit-start">Start</Label>
+				<Input id="commit-start" type="time" bind:value={draft.start} />
+			</div>
+			<div class="space-y-1">
+				<Label for="commit-end">End</Label>
+				<Input id="commit-end" type="time" bind:value={draft.end} />
+			</div>
+		</div>
+
+		<div class="grid grid-cols-2 gap-3">
+			<div class="space-y-1">
+				<Label for="commit-loc">Location (optional)</Label>
+				<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
+			</div>
+			<div class="space-y-1">
+				<Label for="commit-commute">Commute</Label>
+				<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
+			</div>
+		</div>
+
+		<div class="space-y-1">
+			<Label class="text-xs">
+				Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each EXTRA_NATURES as n (n.v)}
+					{@const on = (draft.natures ?? []).includes(n.v)}
+					<button
+						type="button"
+						title={n.d}
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => toggleNature(n.v)}
+					>
+						{n.l}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				Obligated either way, but a team dinner or volunteer shift can feed your social and leisure
+				needs too, and the balance view will see it.
+			</p>
+		</div>
+
+		<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>
+			{editingId ? 'Save commitment' : 'Add commitment'}
+		</Button>
+	</div>
+</ResponsiveModal>

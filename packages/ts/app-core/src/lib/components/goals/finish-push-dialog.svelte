@@ -2,9 +2,8 @@
 	import { toast } from 'svelte-sonner';
 	import type { OnboardingProfile, Pursuit, RecurringBlock } from '@pendi/types';
 	import { composeFinishPush, PURSUIT_TUNING, type FinishPushComposition } from '@pendi/engine';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import { Button } from '@pendi/ui/button';
-	import { Zap } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 
@@ -82,78 +81,71 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title class="flex items-center gap-2">
-				<Zap class="size-4 text-primary" /> Finish push: {pursuit.title}
-			</Dialog.Title>
-			<Dialog.Description>
-				Evening time gets reserved for the ending. A temporary layer over your schedule, on
-				{to} it lifts and everything comes back by itself.
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<div class="space-y-3">
-			<div class="flex items-center gap-1.5">
-				{#each LENGTHS as n (n)}
-					<button
-						type="button"
-						class={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${days === n ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-						aria-pressed={days === n}
-						onclick={() => (days = n)}
-					>
-						{n} days
-					</button>
-				{/each}
-			</div>
-
-			{#if blocks == null}
-				<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
-			{:else if preview && preview.days.length > 0}
-				<div class="space-y-1.5 rounded-xl border p-3 text-sm">
-					<p>
-						<span class="font-medium">~{preview.perDayMin} min a day</span>
-						<span class="text-muted-foreground"> · {from} → {to}</span>
-					</p>
-					{#if pausedTitles.length}
-						<p class="text-xs text-muted-foreground">
-							Stepping aside until then: {pausedTitles.join(', ')}; they return on their own.
-						</p>
-					{:else}
-						<p class="text-xs text-muted-foreground">Nothing needs to move; the evenings fit it.</p>
-					{/if}
-					{#if preview.days.length < days}
-						<p class="text-xs text-muted-foreground">
-							{days - preview.days.length}
-							{days - preview.days.length === 1 ? 'day is' : 'days are'} too full to book; honest gaps
-							beat fantasy ones.
-						</p>
-					{/if}
-				</div>
-			{:else}
-				<p class="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
-					That stretch is too full for a push
-					{PURSUIT_TUNING.pushDailyMinMin}+ min a day; try fewer days, or ask Pendi in chat to make
-					room.
-				</p>
-			{/if}
-
-			<div class="flex items-center justify-between gap-2">
-				<Button
-					variant="ghost"
-					size="sm"
-					href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`}
+<ResponsiveModal
+	bind:open
+	title={`Finish push: ${pursuit.title}`}
+	description={`Evening time gets reserved for the ending. A temporary layer over your schedule, on ${to} it lifts and everything comes back by itself.`}
+	contentClass="sm:max-w-md"
+>
+	<div class="space-y-3">
+		<div class="flex items-center gap-1.5">
+			{#each LENGTHS as n (n)}
+				<button
+					type="button"
+					class={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${days === n ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+					aria-pressed={days === n}
+					onclick={() => (days = n)}
 				>
-					Or ask Pendi to plan it
+					{n} days
+				</button>
+			{/each}
+		</div>
+
+		{#if blocks == null}
+			<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
+		{:else if preview && preview.days.length > 0}
+			<div class="space-y-1.5 rounded-xl border p-3 text-sm">
+				<p>
+					<span class="font-medium">~{preview.perDayMin} min a day</span>
+					<span class="text-muted-foreground"> · {from} → {to}</span>
+				</p>
+				{#if pausedTitles.length}
+					<p class="text-xs text-muted-foreground">
+						Stepping aside until then: {pausedTitles.join(', ')}; they return on their own.
+					</p>
+				{:else}
+					<p class="text-xs text-muted-foreground">Nothing needs to move; the evenings fit it.</p>
+				{/if}
+				{#if preview.days.length < days}
+					<p class="text-xs text-muted-foreground">
+						{days - preview.days.length}
+						{days - preview.days.length === 1 ? 'day is' : 'days are'} too full to book; honest gaps beat
+						fantasy ones.
+					</p>
+				{/if}
+			</div>
+		{:else}
+			<p class="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
+				That stretch is too full for a push
+				{PURSUIT_TUNING.pushDailyMinMin}+ min a day; try fewer days, or ask Pendi in chat to make
+				room.
+			</p>
+		{/if}
+
+		<div class="flex items-center justify-between gap-2">
+			<Button
+				variant="ghost"
+				size="sm"
+				href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`}
+			>
+				Or ask Pendi to plan it
+			</Button>
+			<div class="flex gap-2">
+				<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+				<Button disabled={booking || !preview || preview.days.length === 0} onclick={book}>
+					{booking ? 'Booking…' : 'Book it'}
 				</Button>
-				<div class="flex gap-2">
-					<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-					<Button disabled={booking || !preview || preview.days.length === 0} onclick={book}>
-						{booking ? 'Booking…' : 'Book it'}
-					</Button>
-				</div>
 			</div>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+</ResponsiveModal>
