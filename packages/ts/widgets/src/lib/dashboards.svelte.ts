@@ -151,6 +151,17 @@ class DashboardStore {
 		this.port = port;
 		if (this.syncLoaded) return;
 		this.syncLoaded = true;
+		// Flush any pending debounced save when the app backgrounds or closes, so a
+		// last change (e.g. picking a tree's sky/ground) isn't lost before its 800 ms
+		// timer fires. `visibilitychange→hidden` is the reliable signal (the page is
+		// still alive, so the request can complete); `pagehide` covers reload/close.
+		if (typeof document !== 'undefined') {
+			const flush = () => this.flushSave();
+			document.addEventListener('visibilitychange', () => {
+				if (document.visibilityState === 'hidden') flush();
+			});
+			window.addEventListener('pagehide', flush);
+		}
 		void port
 			.load()
 			.then((remote) => {
@@ -192,6 +203,15 @@ class DashboardStore {
 		this.saveTimer = setTimeout(() => {
 			void this.port?.save(this.state).catch(() => {});
 		}, 800);
+	}
+
+	/** Save the board right now, cancelling any pending debounce — used when the app
+	 *  backgrounds/closes so the latest change reaches the server. */
+	private flushSave() {
+		if (!this.port || !this.serverReconciled) return;
+		clearTimeout(this.saveTimer);
+		this.saveTimer = undefined;
+		void this.port.save(this.state).catch(() => {});
 	}
 
 	get all(): Dashboard[] {

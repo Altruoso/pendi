@@ -409,7 +409,8 @@
 					s.phi = Math.max(0.15, s.phi - rot);
 					break;
 				case 'ArrowDown':
-					s.phi = Math.min(Math.PI - 0.15, s.phi + rot);
+					// Match OrbitControls' maxPolarAngle — never dip below the floor.
+					s.phi = Math.min(Math.PI / 2 - 0.05, s.phi + rot);
 					break;
 				case '+':
 				case '=':
@@ -471,6 +472,7 @@
 			enablePan
 			minDistance={frameRadius * 0.35}
 			maxDistance={frameRadius * 8}
+			maxPolarAngle={Math.PI / 2 - 0.05}
 		/>
 	{/if}
 </T.PerspectiveCamera>
