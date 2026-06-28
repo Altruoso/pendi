@@ -49,9 +49,11 @@ RUN pnpm exec turbo build --filter="$PKG"
 FROM nginx:alpine AS runtime
 ARG APP_DIR
 COPY --from=build /app/${APP_DIR}/build /usr/share/nginx/html
-# try_files order serves real files, prerendered .html, dir indexes, then falls
-# back to index.html — covers the prerendered multi-page sites (landing/showcase)
-# AND the SPA (web, which needs the index.html fallback for client routes).
-RUN printf 'server {\n  listen 80;\n  server_name _;\n  root /usr/share/nginx/html;\n  location / {\n    try_files $uri $uri.html $uri/ /index.html;\n  }\n}\n' \
-    > /etc/nginx/conf.d/default.conf
+# Static server config: try_files SPA fallback (real files, prerendered .html,
+# dir indexes, then index.html — covers the prerendered multi-page sites
+# landing/showcase AND the SPA web client routes) PLUS COOP/COEP scoped to
+# /tree-studio/ so the web app's Tree Studio is cross-origin isolated (the
+# FloraSynth pthreads wasm needs SharedArrayBuffer). Shared by every static app;
+# the /tree-studio/ block is inert for the ones without that path.
+COPY docker/prod/static.nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
