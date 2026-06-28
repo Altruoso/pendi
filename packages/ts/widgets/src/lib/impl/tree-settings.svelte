@@ -5,6 +5,8 @@
 	// later. Every control is a plain form input, no AI involved.
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Label } from '@pendi/ui/label';
+	import { GlassWater } from '@lucide/svelte';
+	import HydrationChart from '@pendi/ui/hydration-chart';
 	import {
 		SKY_PRESETS,
 		GROUND_PRESETS,
@@ -21,8 +23,28 @@
 		/** The resolved current water-per-tap (config override or the tree default). */
 		waterPerTap: number;
 		onChange: (patch: { sky?: string; ground?: string; waterPerTap?: number }) => void;
+		/** Per-day hydration (the real water the user drank) — chart + quick log.
+		 *  Omitted when the host doesn't provide the hydration port. */
+		hydrationHistory?: { date: string; ml: number }[];
+		today?: string;
+		goalMl?: number;
+		cups?: number;
+		goalCups?: number;
+		onLogCup?: () => void;
 	}
-	let { open = $bindable(), sky, ground, waterPerTap, onChange }: Props = $props();
+	let {
+		open = $bindable(),
+		sky,
+		ground,
+		waterPerTap,
+		onChange,
+		hydrationHistory,
+		today,
+		goalMl,
+		cups = 0,
+		goalCups = 0,
+		onLogCup
+	}: Props = $props();
 
 	const currentSky = $derived(skyPreset(sky).id);
 	const currentGround = $derived(groundPreset(ground).id);
@@ -99,6 +121,30 @@
 					How many years of growth each tap adds. A bigger pour grows the tree faster.
 				</p>
 			</div>
+
+			{#if hydrationHistory && today && goalMl != null && onLogCup}
+				<div class="space-y-2 border-t pt-4">
+					<div class="flex items-center justify-between">
+						<Label class="flex items-center gap-1.5">
+							<GlassWater class="size-4 text-sky-700" /> Water you drank
+						</Label>
+						<button
+							type="button"
+							onclick={onLogCup}
+							class="rounded-full bg-sky-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-sky-700"
+						>
+							+ Cup
+						</button>
+					</div>
+					<div class="h-24">
+						<HydrationChart data={hydrationHistory} {today} {goalMl} />
+					</div>
+					<p class="text-[11px] text-muted-foreground">
+						{cups} of {goalCups} cups today. Your real water grows alongside the tree; the line ends on
+						today.
+					</p>
+				</div>
+			{/if}
 		</div>
 	</Dialog.Content>
 </Dialog.Root>

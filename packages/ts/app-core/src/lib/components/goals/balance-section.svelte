@@ -1,14 +1,17 @@
 <script lang="ts">
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { BalanceDay, OnboardingProfile } from '@pendi/types';
+	import { HYDRATION_CUP_ML, HYDRATION_GOAL_ML_DEFAULT } from '@pendi/types';
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
 	import SleepStagesChart from '@pendi/ui/sleep-stages-chart';
+	import HydrationChart from '@pendi/ui/hydration-chart';
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
 	import * as Tabs from '@pendi/ui/tabs';
 	import SectionHeader from '@pendi/ui/section-header';
-	import { Scale, SlidersHorizontal } from '@lucide/svelte';
+	import { Scale, SlidersHorizontal, GlassWater } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
@@ -84,6 +87,27 @@
 		const h = Math.round(min / 30) / 2;
 		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
 	};
+
+	// ── Hydration: the real water the user drank, per day ────────────────────
+	const hydrationDays = $derived(
+		(history ?? []).map((d) => ({ date: d.date, ml: d.actuals?.hydrationMl ?? 0 }))
+	);
+	const todayHydrationMl = $derived(
+		history?.find((d) => d.date === today)?.actuals?.hydrationMl ?? 0
+	);
+	const hydCups = $derived(Math.round(todayHydrationMl / HYDRATION_CUP_ML));
+	const hydGoalCups = Math.max(1, Math.round(HYDRATION_GOAL_ML_DEFAULT / HYDRATION_CUP_ML));
+	const hydWindow = $derived(range === 'week' ? 7 : 14);
+	async function logHydrationCup(): Promise<void> {
+		try {
+			// hydrationMl alone merge-upserts (never clears social / you-time).
+			await api.logCycleActuals({ date: today, hydrationMl: todayHydrationMl + HYDRATION_CUP_ML });
+			reloadTick++;
+			toast.success('Logged. Nice sip.');
+		} catch {
+			toast.error("Couldn't log that just now.");
+		}
+	}
 
 	// ── Tap a column → how that day holds the quota ──────────────────────────
 	let quotaDialog = $state<{ metric: QuotaMetric; date: string } | null>(null);
@@ -313,6 +337,28 @@
 	{#if history == null}
 		<div class="h-28 animate-pulse rounded-xl bg-muted"></div>
 	{:else if history.length}
+		<div class="space-y-1.5">
+			<div class="flex items-center justify-between">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Hydration</p>
+				<Button
+					size="sm"
+					variant="outline"
+					class="h-7 gap-1.5 px-2.5 text-xs"
+					onclick={logHydrationCup}
+				>
+					<GlassWater class="size-3.5 text-sky-700" /> Cup
+				</Button>
+			</div>
+			<HydrationChart
+				data={hydrationDays}
+				{today}
+				goalMl={HYDRATION_GOAL_ML_DEFAULT}
+				windowDays={hydWindow}
+			/>
+			<p class="text-xs text-muted-foreground">
+				{hydCups} of {hydGoalCups} cups today. The line ends on today; tap Cup as you drink.
+			</p>
+		</div>
 		<div class="space-y-1.5">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">You time</p>
 			<CycleBandChart

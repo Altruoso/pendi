@@ -10,8 +10,17 @@
 	// code-split (dynamic import) so they never weigh on first load.
 	import type { WidgetProps, ResolvedTree, TreeWidgetConfig } from '../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
-	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
+	import {
+		TreePine,
+		Droplets,
+		Sprout,
+		Eye,
+		ArrowLeft,
+		Settings2,
+		GlassWater
+	} from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import HydrationChart from '@pendi/ui/hydration-chart';
 	import { onMount } from 'svelte';
 	import TreeSettings from './tree-settings.svelte';
 
@@ -104,6 +113,15 @@
 		pulse(false);
 	}
 
+	// Per-day water the user actually drank — a separate metric from tree growth.
+	// `add` writes to the viewed day's running total and the trend re-plots.
+	const hyd = $derived(ctx.hydration);
+	const cups = $derived(hyd ? Math.round(hyd.todayMl / hyd.cupMl) : 0);
+	const goalCups = $derived(hyd ? Math.max(1, Math.round(hyd.goalMl / hyd.cupMl)) : 0);
+	function logCup() {
+		hyd?.add(hyd.cupMl);
+	}
+
 	let pulseTimer: ReturnType<typeof setTimeout>;
 	function pulse(cap: boolean) {
 		watered = true;
@@ -178,9 +196,22 @@
 		{/if}
 
 		{#if baked}
-			<!-- Age + watering cue. -->
+			<!-- The day's water-intake trend, centred on today, as a soft bottom strip. -->
+			{#if hyd}
+				<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
+					<HydrationChart
+						data={hyd.history}
+						today={ctx.date}
+						goalMl={hyd.goalMl}
+						compact
+						class="opacity-80"
+					/>
+				</div>
+			{/if}
+
+			<!-- Age. -->
 			<div
-				class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-[11px] font-medium text-emerald-900/70"
+				class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
 			>
 				<span>{age.toFixed(1)} yr</span>
 				{#if fullGrown}
@@ -188,7 +219,7 @@
 				{/if}
 			</div>
 
-			<!-- Edit the environment + open the fullscreen view. -->
+			<!-- Edit the environment + open the fullscreen view + log a cup. -->
 			{#if !editing}
 				<button
 					type="button"
@@ -206,11 +237,22 @@
 				>
 					<Eye class="size-4" />
 				</button>
+				{#if hyd}
+					<button
+						type="button"
+						class="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium text-sky-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+						onclick={logCup}
+						aria-label="Log a cup of water you drank today"
+					>
+						<GlassWater class="size-3.5" />
+						<span class="tabular-nums">{cups}/{goalCups}</span>
+					</button>
+				{/if}
 			{/if}
 
 			{#if watered && !editing}
 				<div
-					class="pointer-events-none absolute right-2 top-2 flex items-center gap-1 text-xs font-medium text-sky-600"
+					class="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1 text-xs font-medium text-sky-600"
 				>
 					<Droplets class="size-4" />
 					<span>{atCap ? 'Thriving' : 'Watered'}</span>
@@ -270,10 +312,26 @@
 		</div>
 
 		<p
-			class="pointer-events-none absolute bottom-4 left-4 max-w-[50%] text-[11px] leading-snug text-emerald-900/50"
+			class="pointer-events-none absolute bottom-4 left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900/50"
 		>
 			Drag to orbit, scroll or pinch to zoom, arrow keys to look around.
 		</p>
+
+		{#if hyd}
+			<div
+				class="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
+			>
+				<GlassWater class="size-4 text-sky-700" />
+				<span class="font-medium tabular-nums text-sky-800">{cups}/{goalCups} cups today</span>
+				<button
+					type="button"
+					class="rounded-full bg-sky-600 px-2.5 py-0.5 text-xs font-medium text-white transition-colors hover:bg-sky-700"
+					onclick={logCup}
+				>
+					+ Cup
+				</button>
+			</div>
+		{/if}
 
 		{#if !fullGrown}
 			<Button size="sm" class="absolute bottom-4 right-4 gap-1.5" onclick={water}>
@@ -289,11 +347,17 @@
 	</div>
 {/if}
 
-<!-- Environment editor (settings panel). -->
+<!-- Environment editor (settings panel) — scene + water-per-tap + hydration. -->
 <TreeSettings
 	bind:open={settingsOpen}
 	sky={cfg.sky}
 	ground={cfg.ground}
 	waterPerTap={perTap}
+	hydrationHistory={hyd?.history}
+	today={ctx.date}
+	goalMl={hyd?.goalMl}
+	{cups}
+	{goalCups}
+	onLogCup={hyd ? logCup : undefined}
 	onChange={(patch) => onConfigChange?.(patch)}
 />
