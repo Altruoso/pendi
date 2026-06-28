@@ -20,7 +20,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
 	// Distinct URL param so this nested tab never collides with an outer
 	// useSyncedTab when hosted under the Life view's tabs.

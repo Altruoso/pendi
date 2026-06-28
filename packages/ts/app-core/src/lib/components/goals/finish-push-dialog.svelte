@@ -2,7 +2,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { OnboardingProfile, Pursuit, RecurringBlock } from '@pendi/types';
 	import { composeFinishPush, PURSUIT_TUNING, type FinishPushComposition } from '@pendi/engine';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';

@@ -2,7 +2,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Commitment, ExamPlan, ExamSlot, Weekday } from '@pendi/types';
 	import type { GoalPreset } from '@pendi/presets';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
