@@ -530,6 +530,13 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					});
 			}
 			return out;
+		},
+		getHydration: async (from: string, to: string) => {
+			const logs = await repos.cycleLogs.byRange(LOCAL_USER, from, to).catch(() => []);
+			return logs
+				.filter((a) => a.hydrationMl != null)
+				.map((a) => ({ date: a.date, ml: a.hydrationMl as number }))
+				.sort((a, b) => a.date.localeCompare(b.date));
 		}
 	};
 
