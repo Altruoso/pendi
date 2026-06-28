@@ -56,7 +56,6 @@
 	import { consumePendingTree } from '$lib/tree-studio.js';
 	import TreeWidgetPicker from '$lib/components/widgets/tree-widget-picker.svelte';
 	import { todosData } from '$lib/todos-data.svelte.js';
-	import { hydration } from '$lib/hydration.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
@@ -226,21 +225,9 @@
 			config: {},
 			resolveMedia: (id) => mediaLibrary.resolve(id),
 			resolveTree: (id) => treeLibrary.resolve(id),
-			fetchAsset: (url) => runtime.assetBytes(url),
-			hydration: {
-				history: hydration.history,
-				todayMl: hydration.todayMl,
-				goalMl: hydration.goalMl,
-				cupMl: hydration.cupMl,
-				add: (ml) => hydration.add(ml)
-			}
+			fetchAsset: (url) => runtime.assetBytes(url)
 		})
 	);
-	// Load the water-intake trend ending on the viewed day (the Tree widget plots
-	// it; the same store backs logging from the tree and the Reflect tab).
-	$effect(() => {
-		void hydration.load(dateStr);
-	});
 	// A widget's doorway maps to the page's morph for that surface.
 	function onOpenWidget(type: string) {
 		if (type === 'your-day') openDay();

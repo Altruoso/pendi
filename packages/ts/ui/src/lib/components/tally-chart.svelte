@@ -4,30 +4,30 @@
 	import { cn } from '$lib/utils.js';
 
 	/**
-	 * A day-by-day water-intake trend (area + line) against a daily goal. The
-	 * x-axis is centred on *today*: the domain runs symmetrically a window of days
-	 * each side, but data only fills up to today — so the line ends right at the
-	 * horizontal middle, with the days ahead left open. Used small + label-less on
-	 * the tree widget, and fuller (with a "Today" tick) in the editor / Reflect tab.
+	 * A day-by-day count trend (area + line) against a daily goal — a generic tally
+	 * (cups of water, times you stood up, …). The x-axis is centred on *today*: the
+	 * domain runs symmetrically a window of days each side, but data only fills up to
+	 * today, so the line ends right at the horizontal middle with the days ahead open.
+	 * Small + label-less on the tree widget, fuller (with a "Today" tick) elsewhere.
 	 */
 	let {
 		data,
 		today,
-		goalMl,
+		goal,
 		windowDays = 7,
 		color = 'var(--kind-work)',
 		compact = false,
 		class: className
 	}: {
-		/** Logged intake, any order; only dates on/before today are plotted. */
-		data: { date: string; ml: number }[];
+		/** Logged counts, any order; only dates on/before today are plotted. */
+		data: { date: string; value: number }[];
 		/** ISO today — anchors the centre of the x-axis. */
 		today: string;
-		/** Daily target (ml) — drawn as a soft dashed line. */
-		goalMl: number;
+		/** Daily target — drawn as a soft dashed line. */
+		goal: number;
 		/** Days shown each side of today (today sits dead-centre). */
 		windowDays?: number;
-		/** Any CSS colour; defaults to the blue work/water token. */
+		/** Any CSS colour. */
 		color?: string;
 		/** Tile mode: thin, no axis text, fills its box. */
 		compact?: boolean;
@@ -46,21 +46,18 @@
 		const byOff = new Map<number, number>();
 		for (const d of data) {
 			const o = offsetOf(d.date);
-			if (o <= 0 && o >= -windowDays) byOff.set(o, Math.max(0, d.ml));
+			if (o <= 0 && o >= -windowDays) byOff.set(o, Math.max(0, d.value));
 		}
 		const pts: { x: number; y: number }[] = [];
 		for (let o = -windowDays; o <= 0; o++) pts.push({ x: o, y: byOff.get(o) ?? 0 });
 		return pts;
 	});
 
-	const yMax = $derived(
-		Math.max(goalMl * 1.25, ...series.map((p) => p.y), 1) // never a zero-height axis
-	);
+	const yMax = $derived(Math.max(goal * 1.25, ...series.map((p) => p.y), 1));
 </script>
 
 <!-- Fills its parent — the caller sets the height (a thin strip on the tile, a
-     taller box in the editor / Reflect tab) so the chart never overflows onto
-     neighbouring text. -->
+     taller box in the editor) so the chart never overflows onto neighbouring text. -->
 <div class={cn('h-full w-full', className)}>
 	<LayerCake
 		data={series}
@@ -78,7 +75,7 @@
 		let:width
 		let:height
 	>
-		<Svg label="Water intake per day against the daily goal">
+		<Svg label="Daily count against the goal">
 			{#if series.length > 1}
 				{@const pts = series.map((p) => [xScale(p.x), yScale(p.y)] as const)}
 				{@const base = yScale(0)}
@@ -92,8 +89,8 @@
 				<line
 					x1="0"
 					x2={width}
-					y1={yScale(goalMl)}
-					y2={yScale(goalMl)}
+					y1={yScale(goal)}
+					y2={yScale(goal)}
 					stroke={color}
 					stroke-width="1"
 					stroke-dasharray="3 3"

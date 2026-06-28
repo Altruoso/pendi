@@ -5,7 +5,6 @@ import type {
   CycleActuals,
   GeneratedDayPlan,
   HealthSnapshot,
-  HydrationDay,
   OnboardingProfile,
   Pursuit,
   LogCycleActualsRequest,
@@ -354,21 +353,6 @@ export class PlansService {
     req: LogCycleActualsRequest,
   ): Promise<CycleActuals> {
     return this.cycleLogs.upsertFor(userId, req);
-  }
-
-  /** Water intake (ml) per day in [from, to] — the lightweight hydration read
-   *  (no balance compute). Days with no logged value are omitted; the UI fills
-   *  the gaps with zero. Written through {@link logCycleActuals}. */
-  async hydrationHistory(
-    userId: string,
-    from: string,
-    to: string,
-  ): Promise<HydrationDay[]> {
-    const logs = await this.cycleLogs.byRange(userId, from, to);
-    return logs
-      .filter((a) => a.hydrationMl != null)
-      .map((a) => ({ date: a.date, ml: a.hydrationMl as number }))
-      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
   /** Upsert a per-day adjustment (move/skip/add/outcome) over the schedule. */

@@ -70,10 +70,10 @@
 			"svelte": "./dist/components/cycle-band-chart.svelte",
 			"default": "./dist/components/cycle-band-chart.svelte"
 		},
-		"./hydration-chart": {
-			"types": "./dist/components/hydration-chart.svelte.d.ts",
-			"svelte": "./dist/components/hydration-chart.svelte",
-			"default": "./dist/components/hydration-chart.svelte"
+		"./tally-chart": {
+			"types": "./dist/components/tally-chart.svelte.d.ts",
+			"svelte": "./dist/components/tally-chart.svelte",
+			"default": "./dist/components/tally-chart.svelte"
 		},
 		"./cycle-donut": {
 			"types": "./dist/components/cycle-donut.svelte.d.ts",

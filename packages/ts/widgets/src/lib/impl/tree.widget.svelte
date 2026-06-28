@@ -10,19 +10,12 @@
 	// code-split (dynamic import) so they never weigh on first load.
 	import type { WidgetProps, ResolvedTree, TreeWidgetConfig } from '../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
-	import {
-		TreePine,
-		Droplets,
-		Sprout,
-		Eye,
-		ArrowLeft,
-		Settings2,
-		GlassWater
-	} from '@lucide/svelte';
+	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
-	import HydrationChart from '@pendi/ui/hydration-chart';
+	import TallyChart from '@pendi/ui/tally-chart';
 	import { onMount } from 'svelte';
 	import TreeSettings from './tree-settings.svelte';
+	import { resolveTracker, pruneTally } from '../tree-tracker.js';
 
 	let { ctx, editing, onConfigure, onConfigChange }: WidgetProps = $props();
 
@@ -102,25 +95,29 @@
 		}
 	}
 
+	// The tree is a generic per-day tally — water it to add 1 of whatever it counts
+	// (cups of water, times you stood up, …). Both the description and the daily
+	// counts live on the placement config, persisted like growth.
+	const tracker = $derived(resolveTracker(cfg.tracker));
+	const tally = $derived(cfg.tally ?? {});
+	const todayCount = $derived(tally[ctx.date] ?? 0);
+	const tallyHistory = $derived(Object.entries(tally).map(([date, value]) => ({ date, value })));
+	/** The config patch that bumps today's count by `by` (pruned to recent days). */
+	function tallyPatch(by = 1): { tally: Record<string, number> } {
+		return { tally: pruneTally({ ...tally, [ctx.date]: Math.max(0, todayCount + by) }) };
+	}
+	function logOne() {
+		onConfigChange?.(tallyPatch(1));
+	}
+
 	function water() {
 		if (!baked) return;
 		rainKey++; // rain on every watering gesture, grown or not
-		logCup(); // watering the tree is a cup of water you drank — log it too
-		if (fullGrown) {
-			pulse(true); // already mature — gentle acknowledgement
-			return;
-		}
-		onConfigChange?.({ waters: waters + 1 });
-		pulse(false);
-	}
-
-	// Per-day water the user actually drank — a separate metric from tree growth.
-	// `add` writes to the viewed day's running total and the trend re-plots.
-	const hyd = $derived(ctx.hydration);
-	const cups = $derived(hyd ? Math.round(hyd.todayMl / hyd.cupMl) : 0);
-	const goalCups = $derived(hyd ? Math.max(1, Math.round(hyd.goalMl / hyd.cupMl)) : 0);
-	function logCup() {
-		hyd?.add(hyd.cupMl);
+		// Watering the tree is one of whatever you're tracking — bump the day's tally,
+		// and grow the tree (unless it's already at its cap), in one config write.
+		const grow = !fullGrown ? { waters: waters + 1 } : {};
+		onConfigChange?.({ ...tallyPatch(1), ...grow });
+		pulse(fullGrown);
 	}
 
 	let pulseTimer: ReturnType<typeof setTimeout>;
@@ -199,18 +196,17 @@
 		{/if}
 
 		{#if baked}
-			<!-- The day's water-intake trend, centred on today, as a soft bottom strip. -->
-			{#if hyd}
-				<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
-					<HydrationChart
-						data={hyd.history}
-						today={ctx.date}
-						goalMl={hyd.goalMl}
-						compact
-						class="opacity-80"
-					/>
-				</div>
-			{/if}
+			<!-- The day's count trend, centred on today, as a soft bottom strip. -->
+			<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
+				<TallyChart
+					data={tallyHistory}
+					today={ctx.date}
+					goal={tracker.goal}
+					color={tracker.graphColor}
+					compact
+					class="opacity-80"
+				/>
+			</div>
 
 			<!-- Age. -->
 			<div
@@ -222,13 +218,13 @@
 				{/if}
 			</div>
 
-			<!-- Edit the environment + open the fullscreen view + log a cup. -->
+			<!-- Edit the tree + open the fullscreen view + log one of what it counts. -->
 			{#if !editing}
 				<button
 					type="button"
 					class="absolute left-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
 					onclick={() => (settingsOpen = true)}
-					aria-label="Edit the tree environment"
+					aria-label="Configure this tree"
 				>
 					<Settings2 class="size-4" />
 				</button>
@@ -240,17 +236,16 @@
 				>
 					<Eye class="size-4" />
 				</button>
-				{#if hyd}
-					<button
-						type="button"
-						class="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium text-sky-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-						onclick={logCup}
-						aria-label="Log a cup of water you drank today"
-					>
-						<GlassWater class="size-3.5" />
-						<span class="tabular-nums">{cups}/{goalCups}</span>
-					</button>
-				{/if}
+				<button
+					type="button"
+					class="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+					style="color: {tracker.color}"
+					onclick={logOne}
+					aria-label="Log one: {tracker.label}"
+				>
+					<span class="text-sm leading-none">{tracker.symbol}</span>
+					<span class="tabular-nums">{todayCount}/{tracker.goal}</span>
+				</button>
 			{/if}
 
 			{#if watered && !editing}
@@ -322,21 +317,22 @@
 			Drag to orbit, scroll or pinch to zoom, arrow keys to look around.
 		</p>
 
-		{#if hyd}
-			<div
-				class="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
+		<div
+			class="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
+		>
+			<span class="text-base leading-none">{tracker.symbol}</span>
+			<span class="font-medium tabular-nums" style="color: {tracker.color}"
+				>{todayCount}/{tracker.goal} {tracker.unit} today</span
 			>
-				<GlassWater class="size-4 text-sky-700" />
-				<span class="font-medium tabular-nums text-sky-800">{cups}/{goalCups} cups today</span>
-				<button
-					type="button"
-					class="rounded-full bg-sky-600 px-2.5 py-0.5 text-xs font-medium text-white transition-colors hover:bg-sky-700"
-					onclick={logCup}
-				>
-					+ Cup
-				</button>
-			</div>
-		{/if}
+			<button
+				type="button"
+				class="rounded-full px-2.5 py-0.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+				style="background: {tracker.color}"
+				onclick={logOne}
+			>
+				+1
+			</button>
+		</div>
 
 		{#if !fullGrown}
 			<Button size="sm" class="absolute bottom-4 right-4 gap-1.5" onclick={water}>
@@ -352,7 +348,7 @@
 	</div>
 {/if}
 
-<!-- Environment editor (settings panel) — scene + water-per-tap + hydration. -->
+<!-- Settings panel — scene + water-per-tap + what this tree tracks. -->
 <TreeSettings
 	bind:open={settingsOpen}
 	sky={cfg.sky}
@@ -360,11 +356,10 @@
 	skyHdrUrl={cfg.skyHdrUrl}
 	groundTexUrl={cfg.groundTexUrl}
 	waterPerTap={perTap}
-	hydrationHistory={hyd?.history}
+	{tracker}
+	{tallyHistory}
+	{todayCount}
 	today={ctx.date}
-	goalMl={hyd?.goalMl}
-	{cups}
-	{goalCups}
-	onLogCup={hyd ? logCup : undefined}
+	onLog={logOne}
 	onChange={(patch) => onConfigChange?.(patch)}
 />

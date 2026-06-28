@@ -7,7 +7,6 @@ import {
   ChatCapabilities,
   ChatMessage,
   ChatStreamEvent,
-  HydrationDay,
   RealtimeEvent,
   ConversationSummary,
   Message,
@@ -1079,16 +1078,6 @@ export class PendiClient {
     return z
       .array(BalanceDay)
       .parse(await this.json(`/plans/balance?${params}`));
-  }
-
-  /** Water intake (ml) per day over [from, to] — the lightweight hydration read
-   *  the tree widget's graph and the Reflect tab plot. Logged via
-   *  {@link logCycleActuals} with `hydrationMl`. */
-  async getHydration(from: string, to: string): Promise<HydrationDay[]> {
-    const params = new URLSearchParams({ from, to });
-    return z
-      .array(HydrationDay)
-      .parse(await this.json(`/plans/hydration?${params}`));
   }
 
   /** One warm sentence about how a cycle's hours landed (donut caption).

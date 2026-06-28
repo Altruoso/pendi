@@ -5,8 +5,8 @@
 	// on demand. Every control is a plain form input, no AI involved.
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Label } from '@pendi/ui/label';
-	import { GlassWater, ImageDown, X } from '@lucide/svelte';
-	import HydrationChart from '@pendi/ui/hydration-chart';
+	import { ImageDown, X } from '@lucide/svelte';
+	import TallyChart from '@pendi/ui/tally-chart';
 	import TreeAssetBrowser from './tree-asset-browser.svelte';
 	import { hdriUrl, textureUrls } from '../polyhaven.js';
 	import {
@@ -17,6 +17,7 @@
 		skyPreset,
 		groundPreset
 	} from '../tree-env.js';
+	import { TRACKER_SYMBOLS, TRACKER_COLORS, type TrackerConfig } from '../tree-tracker.js';
 
 	type EnvPatch = {
 		sky?: string;
@@ -24,6 +25,7 @@
 		waterPerTap?: number;
 		skyHdrUrl?: string | undefined;
 		groundTexUrl?: string | undefined;
+		tracker?: Partial<TrackerConfig>;
 	};
 
 	interface Props {
@@ -36,14 +38,12 @@
 		skyHdrUrl?: string;
 		groundTexUrl?: string;
 		onChange: (patch: EnvPatch) => void;
-		/** Per-day hydration (the real water the user drank) — chart + quick log.
-		 *  Omitted when the host doesn't provide the hydration port. */
-		hydrationHistory?: { date: string; ml: number }[];
+		/** What this tree counts (resolved) + its recent counts for the preview. */
+		tracker: TrackerConfig;
+		tallyHistory?: { date: string; value: number }[];
 		today?: string;
-		goalMl?: number;
-		cups?: number;
-		goalCups?: number;
-		onLogCup?: () => void;
+		todayCount?: number;
+		onLog?: () => void;
 	}
 	let {
 		open = $bindable(),
@@ -53,16 +53,21 @@
 		skyHdrUrl,
 		groundTexUrl,
 		onChange,
-		hydrationHistory,
+		tracker,
+		tallyHistory = [],
 		today,
-		goalMl,
-		cups = 0,
-		goalCups = 0,
-		onLogCup
+		todayCount = 0,
+		onLog
 	}: Props = $props();
 
 	const currentSky = $derived(skyPreset(sky).id);
 	const currentGround = $derived(groundPreset(ground).id);
+
+	// Edit one field of the tracker — spread the resolved current tracker so the
+	// stored object is always complete (no partial gaps after the first edit).
+	function setTracker(patch: Partial<TrackerConfig>) {
+		onChange({ tracker: { ...tracker, ...patch } });
+	}
 
 	// Poly Haven browse + resolve. Picking an asset fetches its file URL (a sane
 	// resolution) and stores it; the scene loads HDRI/PBR from there.
@@ -101,8 +106,10 @@
 <Dialog.Root bind:open>
 	<Dialog.Content class="max-w-md">
 		<Dialog.Header>
-			<Dialog.Title>Tree environment</Dialog.Title>
-			<Dialog.Description>Set the scene and how much each tap waters.</Dialog.Description>
+			<Dialog.Title>Tree settings</Dialog.Title>
+			<Dialog.Description
+				>The scene, the growth per tap, and what this tree counts.</Dialog.Description
+			>
 		</Dialog.Header>
 
 		<div class="space-y-5 py-1">
@@ -226,29 +233,143 @@
 				</p>
 			</div>
 
-			{#if hydrationHistory && today && goalMl != null && onLogCup}
-				<div class="space-y-2 border-t pt-4">
-					<div class="flex items-center justify-between">
-						<Label class="flex items-center gap-1.5">
-							<GlassWater class="size-4 text-sky-700" /> Water you drank
-						</Label>
+			<div class="space-y-3 border-t pt-4">
+				<div class="flex items-center justify-between">
+					<Label>What you're tracking</Label>
+					{#if onLog}
 						<button
 							type="button"
-							onclick={onLogCup}
-							class="rounded-full bg-sky-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-sky-700"
+							onclick={onLog}
+							class="rounded-full px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+							style="background: {tracker.color}"
 						>
-							+ Cup
+							+1
 						</button>
+					{/if}
+				</div>
+
+				<input
+					type="text"
+					value={tracker.label}
+					oninput={(e) => setTracker({ label: e.currentTarget.value })}
+					placeholder="e.g. Times I stood up"
+					class="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
+				/>
+
+				<div class="flex gap-2">
+					<label class="flex-1 space-y-1">
+						<span class="text-[11px] text-muted-foreground">Counted in</span>
+						<input
+							type="text"
+							value={tracker.unit}
+							oninput={(e) => setTracker({ unit: e.currentTarget.value })}
+							placeholder="times"
+							class="w-full rounded-md border bg-background px-2 py-1 text-xs"
+						/>
+					</label>
+					<label class="w-24 space-y-1">
+						<span class="text-[11px] text-muted-foreground">Daily goal</span>
+						<input
+							type="number"
+							min="1"
+							value={tracker.goal}
+							oninput={(e) => setTracker({ goal: Math.max(1, Number(e.currentTarget.value) || 1) })}
+							class="w-full rounded-md border bg-background px-2 py-1 text-xs"
+						/>
+					</label>
+				</div>
+
+				<div class="space-y-1">
+					<span class="text-[11px] text-muted-foreground">Symbol</span>
+					<div class="flex items-center gap-1.5">
+						<input
+							type="text"
+							value={tracker.symbol}
+							maxlength="4"
+							oninput={(e) => setTracker({ symbol: e.currentTarget.value })}
+							class="w-11 rounded-md border bg-background px-1 py-1 text-center text-base"
+							aria-label="Custom symbol"
+						/>
+						<div class="flex flex-wrap gap-1">
+							{#each TRACKER_SYMBOLS as s (s)}
+								<button
+									type="button"
+									onclick={() => setTracker({ symbol: s })}
+									class="grid size-7 place-items-center rounded-md border text-base transition-colors hover:bg-muted/50 {tracker.symbol ===
+									s
+										? 'ring-2 ring-primary'
+										: ''}"
+								>
+									{s}
+								</button>
+							{/each}
+						</div>
 					</div>
+				</div>
+
+				<div class="space-y-1">
+					<span class="text-[11px] text-muted-foreground">Accent colour</span>
+					<div class="flex flex-wrap items-center gap-1">
+						{#each TRACKER_COLORS as c (c)}
+							<button
+								type="button"
+								onclick={() => setTracker({ color: c })}
+								class="size-6 rounded-full border {tracker.color === c
+									? 'ring-2 ring-primary ring-offset-1'
+									: ''}"
+								style="background: {c}"
+								aria-label="Accent {c}"
+							></button>
+						{/each}
+						<input
+							type="color"
+							value={tracker.color}
+							oninput={(e) => setTracker({ color: e.currentTarget.value })}
+							class="size-6 cursor-pointer rounded border bg-transparent"
+							aria-label="Custom accent colour"
+						/>
+					</div>
+				</div>
+
+				<div class="space-y-1">
+					<span class="text-[11px] text-muted-foreground">Graph colour</span>
+					<div class="flex flex-wrap items-center gap-1">
+						{#each TRACKER_COLORS as c (c)}
+							<button
+								type="button"
+								onclick={() => setTracker({ graphColor: c })}
+								class="size-6 rounded-full border {tracker.graphColor === c
+									? 'ring-2 ring-primary ring-offset-1'
+									: ''}"
+								style="background: {c}"
+								aria-label="Graph {c}"
+							></button>
+						{/each}
+						<input
+							type="color"
+							value={tracker.graphColor}
+							oninput={(e) => setTracker({ graphColor: e.currentTarget.value })}
+							class="size-6 cursor-pointer rounded border bg-transparent"
+							aria-label="Custom graph colour"
+						/>
+					</div>
+				</div>
+
+				{#if today}
 					<div class="h-24">
-						<HydrationChart data={hydrationHistory} {today} {goalMl} />
+						<TallyChart
+							data={tallyHistory}
+							{today}
+							goal={tracker.goal}
+							color={tracker.graphColor}
+						/>
 					</div>
 					<p class="text-[11px] text-muted-foreground">
-						{cups} of {goalCups} cups today. Your real water grows alongside the tree; the line ends on
-						today.
+						{todayCount} of {tracker.goal}
+						{tracker.unit} today. Watering the tree adds 1; the line ends on today.
 					</p>
-				</div>
-			{/if}
+				{/if}
+			</div>
 		</div>
 	</Dialog.Content>
 </Dialog.Root>

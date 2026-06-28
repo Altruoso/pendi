@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
 import type { GeneratedDayPlan, OnboardingProfile, Todo, TreeSpec } from '@pendi/types';
+import type { TrackerConfig } from './tree-tracker.js';
 
 /**
  * A library media item resolved to something a widget can render. The app
@@ -69,6 +70,12 @@ export interface TreeWidgetConfig {
 	/** User-downloaded Poly Haven assets (equirect HDRI url; ground PBR base url). */
 	skyHdrUrl?: string;
 	groundTexUrl?: string;
+	/** What this tree counts each day (label/unit/goal/symbol/colours) — watering
+	 *  the tree adds 1. Absent → the default "Water you drank" tracker. */
+	tracker?: Partial<TrackerConfig>;
+	/** The daily counts: ISO date → count, kept on the placement (synced like
+	 *  `waters`). Bounded to recent days. */
+	tally?: Record<string, number>;
 }
 
 /**
@@ -131,21 +138,6 @@ export interface WidgetContext {
 	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it
 	 *  for its baked-geometry blob; falls back to `fetch` when not provided. */
 	fetchAsset?: (url: string) => Promise<ArrayBuffer>;
-	/** Per-day water intake, app-owned (loads the recent history, persists logs to
-	 *  the same per-(user,date) store the Reflect tab reads). The Tree widget plots
-	 *  it as a trend and lets the user log a cup; undefined when unavailable. */
-	hydration?: {
-		/** Intake (ml) by date over a recent window, oldest→newest, up to today. */
-		history: { date: string; ml: number }[];
-		/** Today's running total (ml). */
-		todayMl: number;
-		/** Daily target (ml). */
-		goalMl: number;
-		/** Size of one logged "cup" (ml) — the tap-to-log increment. */
-		cupMl: number;
-		/** Add ml to today's total (optimistic + persisted); clamps at 0. */
-		add: (ml: number) => void;
-	};
 }
 
 /** Props every widget component receives. */

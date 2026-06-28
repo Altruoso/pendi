@@ -21,7 +21,6 @@ import {
   type CycleActuals,
   type BalanceReflectionResponse,
   type GeneratedDayPlan,
-  type HydrationDay,
   type ScheduleVersion,
 } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
@@ -119,7 +118,7 @@ export class PlansController {
 
   /** Log a cycle's actual social / you-time hours (reality over allotment).
    *  Which one the UI invites depends on the personality modifier; the API
-   *  accepts either from anyone. Also carries the day's water intake (ml). */
+   *  accepts either from anyone. */
   @Post('balance/log')
   async logBalanceActuals(
     @Body() body: unknown,
@@ -128,21 +127,6 @@ export class PlansController {
     const parsed = LogCycleActualsRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.plans.logCycleActuals(userId, parsed.data);
-  }
-
-  /** Water intake (ml) per day over a range — the lightweight read the tree
-   *  widget's hydration graph and the Reflect tab plot (no balance compute). */
-  @Get('hydration')
-  async hydration(
-    @CurrentUserId() userId: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-  ): Promise<HydrationDay[]> {
-    const DATE = /^\d{4}-\d{2}-\d{2}$/;
-    if (!from || !to || !DATE.test(from) || !DATE.test(to)) {
-      throw new BadRequestException('from/to must be YYYY-MM-DD');
-    }
-    return this.plans.hydrationHistory(userId, from, to);
   }
 
   /** The effective recurring schedule for a date (for editing the series). */

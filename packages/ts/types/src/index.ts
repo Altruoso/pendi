@@ -668,29 +668,14 @@ export const CycleActuals = z.object({
   date: z.iso.date(),
   socialMin: z.number().int().min(0).max(1440).optional(),
   youTimeMin: z.number().int().min(0).max(1440).optional(),
-  /** Water the user actually drank that day, in millilitres. Drives the tree
-   *  widget's hydration graph; logged from the tree or the Reflect tab. */
-  hydrationMl: z.number().int().min(0).max(20000).optional(),
 });
 export type CycleActuals = z.infer<typeof CycleActuals>;
 
 export const LogCycleActualsRequest = CycleActuals.refine(
-  (v) => v.socialMin != null || v.youTimeMin != null || v.hydrationMl != null,
-  { message: "log at least one of socialMin / youTimeMin / hydrationMl" },
+  (v) => v.socialMin != null || v.youTimeMin != null,
+  { message: "log at least one of socialMin / youTimeMin" },
 );
 export type LogCycleActualsRequest = z.infer<typeof LogCycleActualsRequest>;
-
-/** A day's water intake (ml), keyed by date — the lightweight hydration read
- *  the tree widget and Reflect tab plot, without computing full balance. */
-export const HydrationDay = z.object({
-  date: z.iso.date(),
-  ml: z.number().int().min(0),
-});
-export type HydrationDay = z.infer<typeof HydrationDay>;
-
-/** Default daily water target (ml) and the size of one logged "cup". */
-export const HYDRATION_GOAL_ML_DEFAULT = 2000;
-export const HYDRATION_CUP_ML = 250;
 
 export const BalanceDay = z.object({
   date: z.iso.date(),
