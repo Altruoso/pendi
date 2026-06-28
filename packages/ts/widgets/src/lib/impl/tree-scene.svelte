@@ -10,6 +10,7 @@
 	import { T, useThrelte, useTask } from '@threlte/core';
 	import { OrbitControls } from '@threlte/extras';
 	import { OrbitControls as OrbitControlsImpl } from 'three/examples/jsm/controls/OrbitControls.js';
+	import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 	import {
 		buildBranchGeometry,
 		buildLeafMatrices,
@@ -43,6 +44,10 @@
 		/** Environment: sky + ground preset ids (see tree-env.ts). */
 		sky?: string;
 		ground?: string;
+		/** Poly Haven overrides: equirect HDRI as the sky + a PBR diffuse for the
+		 *  ground. When set they replace the gradient sky / flat ground colour. */
+		skyHdrUrl?: string;
+		groundTexUrl?: string;
 	}
 	let {
 		stage,
@@ -56,10 +61,12 @@
 		onTap,
 		rainKey,
 		sky,
-		ground
+		ground,
+		skyHdrUrl,
+		groundTexUrl
 	}: Props = $props();
 
-	const { invalidate, dom } = useThrelte();
+	const { invalidate, dom, scene } = useThrelte();
 	const base = $derived(textureBaseUrl.replace(/\/?$/, '/'));
 
 	// Per-scene texture cache; re-render once each texture lands. Deliberately a
@@ -158,6 +165,56 @@
 		invalidate();
 	});
 	$effect(() => () => skyMat.dispose());
+
+	// A Poly Haven HDRI, when chosen, becomes the equirect sky + image-based light:
+	// it owns scene.background (so the gradient dome is hidden) and scene.environment
+	// (ambient tint on the tree). Clearing it returns to the gradient dome.
+	function clearSky() {
+		const bg = scene.background as THREE.Texture | null;
+		if (bg && bg.isTexture) bg.dispose();
+		scene.background = null;
+		scene.environment = null;
+		invalidate();
+	}
+	$effect(() => {
+		const url = skyHdrUrl;
+		if (!url) {
+			clearSky();
+			return;
+		}
+		let cancelled = false;
+		new RGBELoader().load(
+			url,
+			(texture) => {
+				if (cancelled) {
+					texture.dispose();
+					return;
+				}
+				texture.mapping = THREE.EquirectangularReflectionMapping;
+				scene.background = texture;
+				scene.environment = texture;
+				invalidate();
+			},
+			undefined,
+			() => {} // load failed (offline / CORS) → keep the gradient dome
+		);
+		return () => {
+			cancelled = true;
+			clearSky();
+		};
+	});
+
+	// A Poly Haven PBR diffuse for the ground disc, tiled across it. null → the flat
+	// preset colour. Re-loaded only when the URL changes.
+	const groundTex = $derived.by(() => {
+		if (!groundTexUrl) return null;
+		const t = new THREE.TextureLoader().load(groundTexUrl, () => invalidate());
+		t.colorSpace = THREE.SRGBColorSpace;
+		t.wrapS = t.wrapT = THREE.RepeatWrapping;
+		t.repeat.set(6, 6);
+		t.anisotropy = 4;
+		return t;
+	});
 
 	// Watering rain: a short burst of droplets falling through the tree's own space
 	// (so it falls in perspective). `rainKey` ticking up starts a burst; between
@@ -421,21 +478,33 @@
 <T.HemisphereLight args={[0xffffff, 0x5a6b4a, 0.85]} />
 <T.DirectionalLight color={0xfff2d8} intensity={1.25} position={[sun.x, sun.y, sun.z]} />
 
-<!-- Gradient sky dome (background, depth-less) + ground disc at the tree's base. -->
-<T.Mesh
-	material={skyMat}
-	renderOrder={-1}
-	position={[focus.x, focus.y, focus.z]}
-	scale={frameRadius * 25}
->
-	<T.SphereGeometry args={[1, 24, 16]} />
-</T.Mesh>
-
-{#if groundP.color}
-	<T.Mesh position={[focus.x, groundY, focus.z]} rotation={[-Math.PI / 2, 0, 0]}>
-		<T.CircleGeometry args={[frameRadius * 7, 48]} />
-		<T.MeshStandardMaterial color={groundP.color} roughness={1} metalness={0} />
+<!-- Gradient sky dome (background, depth-less) — hidden when an HDRI owns the
+     scene background — + ground disc at the tree's base. -->
+{#if !skyHdrUrl}
+	<T.Mesh
+		material={skyMat}
+		renderOrder={-1}
+		position={[focus.x, focus.y, focus.z]}
+		scale={frameRadius * 25}
+	>
+		<T.SphereGeometry args={[1, 24, 16]} />
 	</T.Mesh>
+{/if}
+
+{#if groundP.color || groundTexUrl}
+	<!-- Keyed on the texture URL so swapping a PBR map gets a fresh material
+	     (no stale shader from toggling .map on/off). -->
+	{#key groundTexUrl}
+		<T.Mesh position={[focus.x, groundY, focus.z]} rotation={[-Math.PI / 2, 0, 0]}>
+			<T.CircleGeometry args={[frameRadius * 7, 48]} />
+			<T.MeshStandardMaterial
+				map={groundTex}
+				color={groundTex ? '#ffffff' : groundP.color}
+				roughness={1}
+				metalness={0}
+			/>
+		</T.Mesh>
+	{/key}
 {/if}
 
 <T.Group bind:ref={spin}>

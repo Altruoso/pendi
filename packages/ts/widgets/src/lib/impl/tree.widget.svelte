@@ -188,6 +188,8 @@
 				{rainKey}
 				sky={cfg.sky}
 				ground={cfg.ground}
+				skyHdrUrl={cfg.skyHdrUrl}
+				groundTexUrl={cfg.groundTexUrl}
 			/>
 		{/if}
 
@@ -284,6 +286,8 @@
 				{rainKey}
 				sky={cfg.sky}
 				ground={cfg.ground}
+				skyHdrUrl={cfg.skyHdrUrl}
+				groundTexUrl={cfg.groundTexUrl}
 			/>
 		{/if}
 
@@ -352,6 +356,8 @@
 	bind:open={settingsOpen}
 	sky={cfg.sky}
 	ground={cfg.ground}
+	skyHdrUrl={cfg.skyHdrUrl}
+	groundTexUrl={cfg.groundTexUrl}
 	waterPerTap={perTap}
 	hydrationHistory={hyd?.history}
 	today={ctx.date}

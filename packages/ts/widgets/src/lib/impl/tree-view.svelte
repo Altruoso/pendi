@@ -20,6 +20,8 @@
 		rainKey?: number;
 		sky?: string;
 		ground?: string;
+		skyHdrUrl?: string;
+		groundTexUrl?: string;
 	}
 	let props: Props = $props();
 </script>
