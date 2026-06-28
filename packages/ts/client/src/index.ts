@@ -1683,6 +1683,22 @@ export class PendiClient {
     return LibraryItem.parse(await res.json());
   }
 
+  /** Replace a tree's mutable state blob (growth + settings + daily tally). The state
+   *  lives on the tree library item, so every dashboard placement shares it. The
+   *  client sends the whole merged object; the server stores it wholesale. */
+  async updateTreeState(
+    id: string,
+    state: Record<string, unknown>,
+  ): Promise<LibraryItem> {
+    return LibraryItem.parse(
+      await this.json(`/library/items/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ state }),
+      }),
+    );
+  }
+
   /** The lightweight emoji+sticker catalog for a user (their own items + global).
    *  Defaults to the current user; pass a `userId` to resolve a message sender's
    *  emoji (so recipients render the sender's custom emoji, like syren). */

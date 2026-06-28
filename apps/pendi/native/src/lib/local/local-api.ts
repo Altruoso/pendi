@@ -41,6 +41,7 @@ function treeRowToItem(row: LibraryItemRow): LibraryItem {
 		mimeType: row.mimeType || LIBRARY_TREE_BLOB_MIME,
 		...(row.size != null ? { size: row.size } : {}),
 		...(row.treeSpec ? { treeSpec: row.treeSpec as unknown as TreeSpec } : {}),
+		...(row.state ? { state: row.state } : {}),
 		createdAt: row.createdAt
 	};
 }
@@ -324,6 +325,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				return rows.map(treeRowToItem);
 			}
 			return serverOnly('Emoji library');
+		},
+		updateTreeState: async (id: string, state: Record<string, unknown>): Promise<LibraryItem> => {
+			const row = await repos.library.patch(id, LOCAL_USER, { state }).catch(() => null);
+			if (!row || row.kind !== 'tree') throw new Error('Tree not found');
+			return treeRowToItem(row);
 		},
 		deleteLibraryItem: async (id: string): Promise<void> => {
 			await repos.library.removeById(id);

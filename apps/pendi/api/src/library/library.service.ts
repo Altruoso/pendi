@@ -461,6 +461,21 @@ export class LibraryService {
     return out;
   }
 
+  /** Replace a tree's mutable state blob (growth + settings + daily tally). The
+   *  client owns the whole merged object, so this stores it wholesale. Owner-guarded
+   *  and tree-only — the state lives on the tree entity, shared by every placement. */
+  async updateTreeState(
+    userId: string,
+    id: string,
+    state: Record<string, unknown>,
+  ): Promise<LibraryItem | null> {
+    const row = await this.library.byId(id);
+    if (!row || row.user !== userId || row.kind !== 'tree') return null;
+    const updated = await this.library.patch(id, userId, { state });
+    if (!updated) return null;
+    return this.toWire(updated, userId);
+  }
+
   async remove(userId: string, id: string): Promise<void> {
     const row = await this.library.byId(id);
     if (!row) return;
@@ -543,6 +558,7 @@ export class LibraryService {
       url,
       previewUrl,
       treeSpec: row.treeSpec,
+      state: row.state,
       mp4Url: row.mp4Url,
       blurPreview: row.blurPreview,
       mimeType: row.mimeType,

@@ -13,6 +13,7 @@ import {
 	decodeBakedTree,
 	defaultSpec,
 	encodeBakedTree,
+	exportTreeGlb,
 	presetOr,
 	writeHandoff
 } from '@pendi/florasynth';
@@ -194,6 +195,7 @@ function bindControls() {
 	$('regen').addEventListener('click', regenerate);
 	$('save').addEventListener('click', save);
 	$('export').addEventListener('click', exportToDevice);
+	$('exportGlb').addEventListener('click', exportGlb);
 	$('import').addEventListener('click', () => $<HTMLInputElement>('importFile').click());
 	$<HTMLInputElement>('importFile').addEventListener('change', onImportFile);
 }
@@ -237,6 +239,38 @@ function downloadBlob(blob: Blob, filename: string) {
 	a.click();
 	a.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// Bake the full lifecycle and download it as a standard .glb (every growth stage as
+// a named node, laid out as a growth strip) — a real 3D asset for Blender / viewers,
+// distinct from the internal .tree bundle.
+async function exportGlb() {
+	if (!engine) return;
+	const btn = $<HTMLButtonElement>('exportGlb');
+	btn.disabled = true;
+	try {
+		const p = await presetParams(spec.presetId);
+		const baked = await engine.bake(p, spec, {
+			budgetMsPerStage: 4000,
+			budgetMsTotal: 20000,
+			onProgress: (done, total) => status(`Baking stage ${done}/${total}…`)
+		});
+		status('Building GLB…');
+		const glb = await exportTreeGlb(baked, currentPreset, { textureBaseUrl: TEXTURE_BASE });
+		downloadBlob(
+			new Blob([glb], { type: 'model/gltf-binary' }),
+			`${slugify(currentPreset.name)}.glb`
+		);
+		status('Exported a .glb to your device.');
+	} catch (err) {
+		status(
+			err instanceof Error && err.name === 'TreeTooHeavyError'
+				? 'This tree is too heavy to export. Try a lower growth limit.'
+				: `Could not export GLB: ${String(err)}`
+		);
+	} finally {
+		btn.disabled = false;
+	}
 }
 
 // Bake the full lifecycle and download it as a self-contained .tree file (spec +

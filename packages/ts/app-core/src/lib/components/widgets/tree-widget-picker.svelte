@@ -1,9 +1,9 @@
 <script lang="ts">
 	// Configure the Tree widget: pick one of your saved trees, or grow a new one in
 	// the Tree Studio (a separate, cross-origin-isolated page that runs the wasm).
-	// Saving writes { treeItemId, waters: 0 } to the widget's config so it starts as
-	// a sapling you water up to its cap. Server-bound, like the rest of the library;
-	// degrades to a teach panel + the "grow a new tree" door.
+	// Saving writes only { treeItemId } to the placement — growth/settings/tally live
+	// on the tree entity (shared by every placement). Server-bound, like the rest of
+	// the library; degrades to a teach panel + the "grow a new tree" door.
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
@@ -15,7 +15,6 @@
 
 	export interface TreeConfig {
 		treeItemId?: string;
-		waters: number;
 	}
 
 	let {
@@ -68,7 +67,8 @@
 
 	function save() {
 		if (!selectedId) return;
-		onsave({ treeItemId: selectedId, waters: 0 });
+		// Only the pointer lives on the placement; growth/settings are on the tree entity.
+		onsave({ treeItemId: selectedId });
 		open = false;
 	}
 </script>

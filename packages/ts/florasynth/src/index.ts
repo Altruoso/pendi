@@ -6,3 +6,5 @@ export * from "./handoff.js";
 export * from "./scene.js";
 export { TreeRenderer } from "./render.js";
 export type { TreeRendererOptions } from "./render.js";
+export { exportTreeGlb } from "./export.js";
+export type { ExportTreeGlbOptions } from "./export.js";

@@ -13,9 +13,21 @@
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
-	import { Trash2, Upload, LoaderCircle, Sticker, Smile, Sprout, TreePine } from '@lucide/svelte';
-	import { SHORTCODE_RE, type LibraryItem } from '@pendi/types';
+	import {
+		Trash2,
+		Upload,
+		LoaderCircle,
+		Download,
+		Sticker,
+		Smile,
+		Sprout,
+		TreePine
+	} from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { SHORTCODE_RE, libraryMediaExt, type LibraryItem } from '@pendi/types';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
+	import { downloadBlob } from '$lib/download.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
 	import { openTreeStudio, consumePendingTree } from '$lib/tree-studio.js';
@@ -140,6 +152,45 @@
 		previewUrl = '';
 		file = null;
 	}
+
+	// Export a library asset to a real file. A `tree` becomes a standard multi-stage
+	// .glb (decode the baked bundle, then GLTF-export via @pendi/florasynth, lazy so
+	// THREE stays off the main bundle); everything else downloads its stored bytes.
+	// The bytes come through runtime.assetBytes so the native shell's transport (not
+	// the CORS-bound WebView fetch) reads cross-origin objects.
+	let exporting = $state<string | null>(null);
+	async function exportItem(item: LibraryItem) {
+		exporting = item.id;
+		try {
+			const bytes = await runtime.assetBytes(item.url);
+			if (item.kind === 'tree') {
+				if (!item.treeSpec) throw new Error('This tree has no recipe to export.');
+				const fs = await import('@pendi/florasynth');
+				const baked = fs.decodeBakedTree(bytes);
+				const preset = fs.presetOr(item.treeSpec.presetId);
+				const glb = await fs.exportTreeGlb(baked, preset, {
+					textureBaseUrl: '/florasynth/textures/'
+				});
+				downloadBlob(new Blob([glb], { type: 'model/gltf-binary' }), `${slugify(preset.name)}.glb`);
+			} else {
+				const name = item.shortcode || item.id;
+				downloadBlob(
+					new Blob([bytes], { type: item.mimeType }),
+					`${name}.${libraryMediaExt(item.mimeType)}`
+				);
+			}
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : "Couldn't export that.");
+		} finally {
+			exporting = null;
+		}
+	}
+
+	const slugify = (s: string) =>
+		s
+			.replace(/[^a-z0-9]+/gi, '-')
+			.replace(/^-+|-+$/g, '')
+			.toLowerCase() || 'tree';
 
 	async function remove(item: LibraryItem) {
 		const prev = items;
@@ -308,6 +359,22 @@
 	</form>
 
 	<!-- Management -->
+	{#snippet exportOverlay(item: LibraryItem)}
+		<button
+			type="button"
+			onclick={() => exportItem(item)}
+			disabled={exporting === item.id}
+			aria-label="Export"
+			class="absolute top-1 left-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-100"
+		>
+			{#if exporting === item.id}
+				<LoaderCircle class="size-3.5 animate-spin" />
+			{:else}
+				<Download class="size-3.5" />
+			{/if}
+		</button>
+	{/snippet}
+
 	{#if loading}
 		<div class="flex justify-center py-10 text-muted-foreground">
 			<LoaderCircle class="size-5 animate-spin" />
@@ -322,6 +389,19 @@
 						<span class="min-w-0 flex-1 truncate font-mono text-xs">
 							{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
 						</span>
+						<button
+							type="button"
+							onclick={() => exportItem(item)}
+							disabled={exporting === item.id}
+							aria-label="Export"
+							class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+						>
+							{#if exporting === item.id}
+								<LoaderCircle class="size-4 animate-spin" />
+							{:else}
+								<Download class="size-4" />
+							{/if}
+						</button>
 						{#if item.owned}
 							<button
 								type="button"
@@ -347,6 +427,7 @@
 							alt=""
 							class="aspect-square w-full object-cover"
 						/>
+						{@render exportOverlay(item)}
 						{#if item.owned}
 							<button
 								type="button"
@@ -404,6 +485,7 @@
 					{:else}
 						<img src={item.url} alt="" class="aspect-square w-full object-cover" />
 					{/if}
+					{@render exportOverlay(item)}
 					{#if item.owned}
 						<button
 							type="button"
@@ -445,6 +527,7 @@
 							<TreePine class="size-7" />
 						</div>
 					{/if}
+					{@render exportOverlay(item)}
 					{#if item.owned}
 						<button
 							type="button"
