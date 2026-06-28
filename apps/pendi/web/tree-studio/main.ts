@@ -24,10 +24,10 @@ import { TreeEngineNative, isTauri } from './engine-client-native';
 // Keep the growth limit low enough that a baked lifecycle bundle stays under the
 // library's per-object cap with margin. Bundle size climbs steeply with the cap:
 // a Dogwood bakes to ~9 MB at 24 yr, ~16 MB at 30 yr, ~23 MB at 36 yr, ~42 MB at
-// 60 yr — and denser species run heavier. 30 yr leaves room under the 25 MB cap;
-// the save guard below is the real backstop, this just keeps the knob from
-// offering values that can't be saved.
-const MAX_GROWTH_LIMIT_YEARS = 30;
+// 60 yr — and denser species run heavier. 36 yr still fits the 25 MB cap for most
+// species; the save guard below is the real backstop (it stops + tells you when a
+// particular tree runs over), this just keeps the knob in a usually-saveable range.
+const MAX_GROWTH_LIMIT_YEARS = 36;
 
 const TEXTURE_BASE = '/tree-studio/textures/';
 

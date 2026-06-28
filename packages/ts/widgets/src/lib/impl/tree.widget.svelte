@@ -35,6 +35,7 @@
 	let fullscreen = $state(false);
 	let watered = $state(false);
 	let atCap = $state(false);
+	let rainKey = $state(0); // ticks up per watering to trigger the rain burst
 
 	// Tap-to-water advances a continuous age (start + waters × perTap, capped); the
 	// baked geometry is a set of keyframes, so we render the nearest keyframe ≤ age.
@@ -90,6 +91,7 @@
 
 	function water() {
 		if (!baked) return;
+		rainKey++; // rain on every watering gesture, grown or not
 		if (fullGrown) {
 			pulse(true); // already mature — gentle acknowledgement
 			return;
@@ -161,6 +163,7 @@
 				textureBaseUrl={TEX_BASE}
 				interactive={!editing && !fullscreen}
 				onTap={!editing && !fullscreen ? water : undefined}
+				{rainKey}
 			/>
 		{/if}
 
@@ -222,6 +225,7 @@
 				interactive
 				keyboard
 				maxLeaves={8000}
+				{rainKey}
 			/>
 		{/if}
 

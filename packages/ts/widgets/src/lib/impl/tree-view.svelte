@@ -17,6 +17,7 @@
 		keyboard?: boolean;
 		maxLeaves?: number;
 		onTap?: () => void;
+		rainKey?: number;
 	}
 	let props: Props = $props();
 </script>

@@ -1,12 +1,11 @@
 <script lang="ts">
 	// The Threlte scene for a baked tree: branch mesh + instanced foliage + light,
-	// framed to the tree's bounding sphere. Two modes:
-	//   - tile (interactive=false): a calm auto-rotating preview, no input capture
-	//     so the parent's click-to-expand still fires.
-	//   - expanded (interactive=true): OrbitControls — drag/pinch to orbit + zoom +
-	//     pan on touch and mouse, arrow keys to orbit, +/- to zoom.
-	// Geometry/foliage come from @pendi/florasynth's shared builders, so a widget
-	// renders the exact tree the studio baked.
+	// framed to the tree's bounding sphere. When `interactive`, OrbitControls drives
+	// the camera (drag/pinch to orbit + zoom on touch and mouse; arrow keys + -/+
+	// when `keyboard`); a `onTap` lets the tile water on a tap (vs. a drag orbit).
+	// Watering (`rainKey` ticks) plays a short droplet rain burst. Geometry/foliage
+	// come from @pendi/florasynth's shared builders, so a widget renders the exact
+	// tree the studio baked.
 	import * as THREE from 'three';
 	import { T, useThrelte, useTask } from '@threlte/core';
 	import { OrbitControls } from '@threlte/extras';
@@ -37,6 +36,9 @@
 		/** A tap (pointer down+up without a drag) on the canvas — the tile wires this
 		 *  to watering, so a tap waters while a drag orbits. */
 		onTap?: () => void;
+		/** Ticks up on each watering — drives a short falling-rain burst over the
+		 *  tree. The initial value never rains; only changes do. */
+		rainKey?: number;
 	}
 	let {
 		stage,
@@ -47,7 +49,8 @@
 		autoRotate = false,
 		keyboard = false,
 		maxLeaves = 4000,
-		onTap
+		onTap,
+		rainKey
 	}: Props = $props();
 
 	const { invalidate, dom } = useThrelte();
@@ -115,6 +118,68 @@
 	]);
 	const sun = $derived(lightPosition(spec.lightAngleDeg, frameRadius));
 
+	// Watering rain: a short burst of droplets falling through the tree's own space
+	// (so it falls in perspective). `rainKey` ticking up starts a burst; between
+	// bursts the points are unmounted, so it costs nothing. A soft round sprite
+	// makes the drops read as water, not blocky squares.
+	const RAIN_COUNT = 320;
+	const RAIN_DURATION = 1.7; // seconds
+	const dropTex = makeDropTexture();
+	const rainMat = new THREE.PointsMaterial({
+		map: dropTex,
+		color: 0xbfe0ff,
+		size: 0.08,
+		sizeAttenuation: true,
+		transparent: true,
+		opacity: 0,
+		depthWrite: false
+	});
+	const rain = $derived.by(() => {
+		const bbox = geometry.boundingBox;
+		if (!bbox) return null;
+		const spread = frameRadius * 1.25;
+		const bottom = bbox.min.y - frameRadius * 0.1;
+		const range = bbox.max.y + frameRadius * 0.5 - bottom;
+		const pos = new Float32Array(RAIN_COUNT * 3);
+		const vel = new Float32Array(RAIN_COUNT);
+		for (let i = 0; i < RAIN_COUNT; i++) {
+			pos[i * 3] = sphere.center.x + (Math.random() * 2 - 1) * spread;
+			pos[i * 3 + 1] = bottom + Math.random() * range;
+			pos[i * 3 + 2] = sphere.center.z + (Math.random() * 2 - 1) * spread;
+			vel[i] = range * (0.6 + Math.random() * 0.7);
+		}
+		const geo = new THREE.BufferGeometry();
+		geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+		return { geo, pos, vel, bottom, range };
+	});
+	$effect(() => {
+		rainMat.size = Math.max(0.01, frameRadius * 0.025);
+	});
+
+	let rainActive = $state(false);
+	let rainT = RAIN_DURATION + 1;
+	let lastRainKey = -1;
+	$effect(() => {
+		const k = rainKey ?? 0;
+		if (k === lastRainKey) return;
+		const first = lastRainKey === -1;
+		lastRainKey = k;
+		if (!first && k > 0) {
+			rainT = 0;
+			rainActive = true;
+			invalidate();
+		}
+	});
+
+	$effect(() => {
+		const r = rain;
+		return () => r?.geo.dispose();
+	});
+	$effect(() => () => {
+		rainMat.dispose();
+		dropTex.dispose();
+	});
+
 	// Dispose GPU resources when their input changes, and on unmount — Svelte's
 	// $derived recomputation doesn't free the old THREE objects. One effect per
 	// resource so a stage change can't dispose a material that didn't change.
@@ -145,13 +210,56 @@
 	let spin = $state<THREE.Group>();
 	useTask(
 		(delta: number) => {
+			let dirty = false;
 			if (!interactive && autoRotate && spin) {
 				spin.rotation.y += delta * 0.3;
-				invalidate();
+				dirty = true;
 			}
+			if (rainActive) {
+				const r = rain;
+				if (r) {
+					rainT += delta;
+					for (let i = 0; i < RAIN_COUNT; i++) {
+						let y = r.pos[i * 3 + 1] - r.vel[i] * delta;
+						if (y < r.bottom) y += r.range; // recycle to the top
+						r.pos[i * 3 + 1] = y;
+					}
+					r.geo.attributes.position.needsUpdate = true;
+					// Fade in fast, hold, fade out — peak opacity ~0.75.
+					const t = rainT / RAIN_DURATION;
+					rainMat.opacity =
+						t >= 1
+							? 0
+							: t < 0.18
+								? (t / 0.18) * 0.75
+								: t > 0.6
+									? (1 - (t - 0.6) / 0.4) * 0.75
+									: 0.75;
+					if (rainT >= RAIN_DURATION) rainActive = false;
+				} else {
+					rainActive = false;
+				}
+				dirty = true;
+			}
+			if (dirty) invalidate();
 		},
 		{ autoInvalidate: false }
 	);
+
+	// A soft round droplet sprite (a radial gradient on a small canvas), so rain
+	// points render as water rather than blocky squares.
+	function makeDropTexture(): THREE.Texture {
+		const c = document.createElement('canvas');
+		c.width = c.height = 32;
+		const ctx = c.getContext('2d')!;
+		const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+		g.addColorStop(0, 'rgba(255,255,255,1)');
+		g.addColorStop(0.45, 'rgba(220,238,255,0.85)');
+		g.addColorStop(1, 'rgba(180,210,255,0)');
+		ctx.fillStyle = g;
+		ctx.fillRect(0, 0, 32, 32);
+		return new THREE.CanvasTexture(c);
+	}
 
 	// Frame the camera. The tile reframes on every growth stage; the expanded view
 	// frames once and then OrbitControls owns the camera (so watering won't snap
@@ -277,3 +385,7 @@
 		<T is={foliage} />
 	{/if}
 </T.Group>
+
+{#if rainActive && rain}
+	<T.Points geometry={rain.geo} material={rainMat} />
+{/if}
