@@ -105,6 +105,7 @@
 	function water() {
 		if (!baked) return;
 		rainKey++; // rain on every watering gesture, grown or not
+		logCup(); // watering the tree is a cup of water you drank — log it too
 		if (fullGrown) {
 			pulse(true); // already mature — gentle acknowledgement
 			return;
