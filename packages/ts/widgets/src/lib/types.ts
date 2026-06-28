@@ -56,25 +56,55 @@ export interface ResolvedTree {
 	name?: string;
 }
 
-/** The tree widget's per-placement config (stored on `PlacedWidget.config`). */
-export interface TreeWidgetConfig {
-	/** Library item id of the saved tree to render. */
-	treeItemId?: string;
+/**
+ * A tree's mutable state — its growth, environment, and daily counter — stored ON
+ * the `tree` library item (the DB entity), NOT on a dashboard placement. So every
+ * placement of the same tree, on any dashboard or device, shares one growth /
+ * settings / tally. Read via {@link WidgetContext.resolveTreeState}, written via
+ * {@link WidgetContext.updateTreeState}.
+ */
+export interface TreeWidgetState {
 	/** Tap-to-water progress: number of waterings. Age = start + waters × perTap. */
 	waters?: number;
-	/** Editable environment (overrides the tree's defaults per placement). */
-	sky?: string; // SkyPreset id
-	ground?: string; // GroundPreset id
 	/** Growth years added per tap (overrides the saved tree's growthPerTapYears). */
 	waterPerTap?: number;
+	/** Editable environment (overrides the tree's defaults). */
+	sky?: string; // SkyPreset id
+	ground?: string; // GroundPreset id
 	/** User-downloaded Poly Haven assets (equirect HDRI url; ground PBR base url). */
 	skyHdrUrl?: string;
 	groundTexUrl?: string;
 	/** What this tree counts each day (label/unit/goal/symbol/colours) — watering
 	 *  the tree adds 1. Absent → the default "Water you drank" tracker. */
 	tracker?: Partial<TrackerConfig>;
-	/** The daily counts: ISO date → count, kept on the placement (synced like
-	 *  `waters`). Bounded to recent days. */
+	/** The daily counts: ISO date → count. Bounded to recent days. */
+	tally?: Record<string, number>;
+}
+
+/**
+ * The tree widget's per-placement config — now just a pointer at the tree entity.
+ * The growth / settings / tally moved to the shared {@link TreeWidgetState}; the
+ * legacy fields below stay optional only so a one-time migration can seed the shared
+ * state from a placement that still carries them.
+ */
+export interface TreeWidgetConfig {
+	/** Library item id of the saved tree to render. */
+	treeItemId?: string;
+	/** @deprecated moved to TreeWidgetState (kept for one-time migration reads). */
+	waters?: number;
+	/** @deprecated moved to TreeWidgetState. */
+	sky?: string;
+	/** @deprecated moved to TreeWidgetState. */
+	ground?: string;
+	/** @deprecated moved to TreeWidgetState. */
+	waterPerTap?: number;
+	/** @deprecated moved to TreeWidgetState. */
+	skyHdrUrl?: string;
+	/** @deprecated moved to TreeWidgetState. */
+	groundTexUrl?: string;
+	/** @deprecated moved to TreeWidgetState. */
+	tracker?: Partial<TrackerConfig>;
+	/** @deprecated moved to TreeWidgetState. */
 	tally?: Record<string, number>;
 }
 
@@ -133,6 +163,14 @@ export interface WidgetContext {
 	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
 	 *  missing, else a {@link ResolvedTree}). */
 	resolveTree?: (id: string) => ResolvedTree | null | undefined;
+	/** Read a tree's shared mutable state (growth + settings + daily tally), keyed by
+	 *  its library item id — app-owned, stored ON the tree entity so every placement
+	 *  shares it. Same loader contract as {@link resolveTree} (undefined → loading). */
+	resolveTreeState?: (id: string) => TreeWidgetState | null | undefined;
+	/** Merge a patch into a tree's shared state (optimistic + debounced server write),
+	 *  app-owned. The widget calls this on water / settings change instead of writing
+	 *  to its placement config, so all placements stay in sync. */
+	updateTreeState?: (id: string, patch: Partial<TreeWidgetState>) => void;
 	/** Fetch a (possibly cross-origin) asset's raw bytes — app-owned so the native
 	 *  shell can route it through a CORS-bypassing transport (the WebView's own
 	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it

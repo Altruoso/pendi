@@ -27,6 +27,9 @@ export interface LibraryItemRow {
   previewKey?: string;
   /** `kind:"tree"` only — the FloraSynth recipe (re-bakeable, deterministic). */
   treeSpec?: Record<string, unknown>;
+  /** `kind:"tree"` only — mutable per-tree state (growth + settings + daily tally),
+   *  shared by every dashboard placement. Loose JSON; @pendi/widgets owns the shape. */
+  state?: Record<string, unknown>;
   /** On-device only — base64 of the baked-geometry blob, stored inline (no S3).
    *  Served back as a `data:` url; the hosted path uses `key` + a presigned GET. */
   blobData?: string;
@@ -122,6 +125,22 @@ export class LibraryRepository extends BaseRepository {
       { uid: userId, sc: shortcode },
     );
     return this.toRow(rows?.[0]);
+  }
+
+  /** Merge a patch into a user's own item (e.g. a tree's `state` blob). The owner
+   *  guard stops cross-user writes; MERGE only touches the keys `data` carries (a
+   *  whole-object `state` replaces it). Returns the updated row, or null if it's not
+   *  found / not theirs. Mirrors CycleLogRepository.upsert's MERGE form. */
+  async patch(
+    id: string,
+    userId: string,
+    data: Partial<Omit<LibraryItemRow, "id">>,
+  ): Promise<LibraryItemRow | null> {
+    await this.db.query(
+      `UPDATE library_item MERGE $__data WHERE meta::id(id) = $tid AND user = $uid;`,
+      { __data: data, tid: id, uid: userId },
+    );
+    return this.byId(id);
   }
 
   async removeById(id: string): Promise<void> {

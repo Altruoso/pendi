@@ -8,7 +8,7 @@
 	// via ctx.resolveTree and fetches the bytes via ctx.fetchAsset (which the native
 	// shell routes through a CORS-bypassing transport). THREE + Threlte are
 	// code-split (dynamic import) so they never weigh on first load.
-	import type { WidgetProps, ResolvedTree, TreeWidgetConfig } from '../types.js';
+	import type { WidgetProps, ResolvedTree, TreeWidgetConfig, TreeWidgetState } from '../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
@@ -17,7 +17,7 @@
 	import TreeSettings from './tree-settings.svelte';
 	import { resolveTracker, pruneTally } from '../tree-tracker.js';
 
-	let { ctx, editing, onConfigure, onConfigChange }: WidgetProps = $props();
+	let { ctx, editing, onConfigure }: WidgetProps = $props();
 
 	// Where the app serves bark/foliage textures (same-origin, non-isolated).
 	const TEX_BASE = '/florasynth/textures/';
@@ -27,7 +27,20 @@
 	const resolved = $derived<ResolvedTree | null | undefined>(
 		treeId ? ctx.resolveTree?.(treeId) : null
 	);
-	const waters = $derived(Math.max(0, Math.round(cfg.waters ?? 0)));
+
+	// Growth + environment + daily tally live on the TREE entity (shared by every
+	// placement of this tree, on any dashboard/device), resolved by the app — NOT on
+	// this placement. `undefined` while loading / when the host gives no port → render
+	// an empty (sapling) state; a write goes back through updateTreeState.
+	const sharedState = $derived<TreeWidgetState | null | undefined>(
+		treeId ? ctx.resolveTreeState?.(treeId) : null
+	);
+	const treeState = $derived<TreeWidgetState>(sharedState ?? {});
+	function update(patch: Partial<TreeWidgetState>) {
+		if (treeId) ctx.updateTreeState?.(treeId, patch);
+	}
+
+	const waters = $derived(Math.max(0, Math.round(treeState.waters ?? 0)));
 
 	// Loaded lazily so a board without a tree never pulls THREE/Threlte.
 	let lib = $state<typeof import('@pendi/florasynth') | null>(null);
@@ -46,7 +59,7 @@
 	const startYears = $derived(resolved?.treeSpec.startYears ?? 1);
 	const capYears = $derived(Math.max(startYears, resolved?.treeSpec.growthCapYears ?? startYears));
 	const perTap = $derived(
-		Math.max(0.01, cfg.waterPerTap ?? resolved?.treeSpec.growthPerTapYears ?? 0.25)
+		Math.max(0.01, treeState.waterPerTap ?? resolved?.treeSpec.growthPerTapYears ?? 0.25)
 	);
 	const age = $derived(Math.min(capYears, startYears + waters * perTap));
 	const fullGrown = $derived(age >= capYears - 1e-6);
@@ -96,28 +109,57 @@
 	}
 
 	// The tree is a generic per-day tally — water it to add 1 of whatever it counts
-	// (cups of water, times you stood up, …). Both the description and the daily
-	// counts live on the placement config, persisted like growth.
-	const tracker = $derived(resolveTracker(cfg.tracker));
-	const tally = $derived(cfg.tally ?? {});
+	// (cups of water, times you stood up, …). The description and the daily counts
+	// live on the tree entity (shared state), so every placement reflects the same.
+	const tracker = $derived(resolveTracker(treeState.tracker));
+	const tally = $derived(treeState.tally ?? {});
 	const todayCount = $derived(tally[ctx.date] ?? 0);
 	const tallyHistory = $derived(Object.entries(tally).map(([date, value]) => ({ date, value })));
-	/** The config patch that bumps today's count by `by` (pruned to recent days). */
+	/** The state patch that bumps today's count by `by` (pruned to recent days). */
 	function tallyPatch(by = 1): { tally: Record<string, number> } {
 		return { tally: pruneTally({ ...tally, [ctx.date]: Math.max(0, todayCount + by) }) };
 	}
 	function logOne() {
-		onConfigChange?.(tallyPatch(1));
+		update(tallyPatch(1));
 	}
 
 	function water() {
 		if (!baked) return;
 		rainKey++; // rain on every watering gesture, grown or not
-		// Watering the tree is one of whatever you're tracking — bump the day's tally,
-		// and grow the tree (unless it's already at its cap), in one config write.
+		// Watering is one of whatever you're tracking — bump the day's tally, and grow
+		// the tree (unless it's at its cap), in one write to the shared tree treeState.
 		const grow = !fullGrown ? { waters: waters + 1 } : {};
-		onConfigChange?.({ ...tallyPatch(1), ...grow });
+		update({ ...tallyPatch(1), ...grow });
 		pulse(fullGrown);
+	}
+
+	// One-time migration: a tree planted before growth/settings moved onto the entity
+	// still carries them on THIS placement's config. The first time we see the tree
+	// with empty shared state, seed the entity from the placement so nothing is lost.
+	// (First placement encountered wins — acceptable for a days-old feature.)
+	let seeded = false;
+	$effect(() => {
+		if (seeded || !treeId || sharedState === undefined || sharedState === null) return;
+		seeded = true;
+		if (Object.keys(sharedState).length) return; // tree already has shared state
+		const legacy = legacyStateFromConfig(cfg);
+		if (legacy) update(legacy);
+	});
+	function legacyStateFromConfig(c: TreeWidgetConfig): Partial<TreeWidgetState> | null {
+		const out: Record<string, unknown> = {};
+		for (const k of [
+			'waters',
+			'waterPerTap',
+			'sky',
+			'ground',
+			'skyHdrUrl',
+			'groundTexUrl',
+			'tracker',
+			'tally'
+		] as const) {
+			if (c[k] !== undefined) out[k] = c[k];
+		}
+		return Object.keys(out).length ? (out as Partial<TreeWidgetState>) : null;
 	}
 
 	let pulseTimer: ReturnType<typeof setTimeout>;
@@ -184,10 +226,10 @@
 				interactive={!editing && !fullscreen}
 				onTap={!editing && !fullscreen ? water : undefined}
 				{rainKey}
-				sky={cfg.sky}
-				ground={cfg.ground}
-				skyHdrUrl={cfg.skyHdrUrl}
-				groundTexUrl={cfg.groundTexUrl}
+				sky={treeState.sky}
+				ground={treeState.ground}
+				skyHdrUrl={treeState.skyHdrUrl}
+				groundTexUrl={treeState.groundTexUrl}
 			/>
 		{/if}
 
@@ -280,10 +322,10 @@
 				keyboard
 				maxLeaves={8000}
 				{rainKey}
-				sky={cfg.sky}
-				ground={cfg.ground}
-				skyHdrUrl={cfg.skyHdrUrl}
-				groundTexUrl={cfg.groundTexUrl}
+				sky={treeState.sky}
+				ground={treeState.ground}
+				skyHdrUrl={treeState.skyHdrUrl}
+				groundTexUrl={treeState.groundTexUrl}
 			/>
 		{/if}
 
@@ -348,18 +390,19 @@
 	</div>
 {/if}
 
-<!-- Settings panel — scene + water-per-tap + what this tree tracks. -->
+<!-- Settings panel — scene + water-per-tap + what this tree tracks. Edits write to
+     the shared tree state, so every placement of this tree updates together. -->
 <TreeSettings
 	bind:open={settingsOpen}
-	sky={cfg.sky}
-	ground={cfg.ground}
-	skyHdrUrl={cfg.skyHdrUrl}
-	groundTexUrl={cfg.groundTexUrl}
+	sky={treeState.sky}
+	ground={treeState.ground}
+	skyHdrUrl={treeState.skyHdrUrl}
+	groundTexUrl={treeState.groundTexUrl}
 	waterPerTap={perTap}
 	{tracker}
 	{tallyHistory}
 	{todayCount}
 	today={ctx.date}
 	onLog={logOne}
-	onChange={(patch) => onConfigChange?.(patch)}
+	onChange={(patch) => update(patch)}
 />

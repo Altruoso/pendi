@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -16,6 +17,7 @@ import {
   LibraryPresignRequest,
   SaveClipToLibraryRequest,
   SaveEmojiToLibraryRequest,
+  UpdateTreeStateRequest,
   type EmojiCatalog,
   type LibraryItem,
   type LibraryPresignResponse,
@@ -109,6 +111,25 @@ export class LibraryController {
     const parsed = SaveEmojiToLibraryRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.library.saveEmoji(userId, parsed.data);
+  }
+
+  /** Replace a tree's mutable state blob (growth + settings + daily tally). The
+   *  state lives on the tree entity so every dashboard placement shares it. */
+  @Patch('items/:id')
+  async updateTreeState(
+    @CurrentUserId() userId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<LibraryItem> {
+    const parsed = UpdateTreeStateRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const item = await this.library.updateTreeState(
+      userId,
+      id,
+      parsed.data.state,
+    );
+    if (!item) throw new NotFoundException('Tree not found');
+    return item;
   }
 
   @Delete('items/:id')

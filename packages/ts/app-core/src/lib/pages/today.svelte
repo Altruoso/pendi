@@ -53,6 +53,7 @@
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
 	import MediaWidgetPicker from '$lib/components/widgets/media-widget-picker.svelte';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
+	import { treeState } from '$lib/tree-state.svelte.js';
 	import { consumePendingTree } from '$lib/tree-studio.js';
 	import TreeWidgetPicker from '$lib/components/widgets/tree-widget-picker.svelte';
 	import { todosData } from '$lib/todos-data.svelte.js';
@@ -225,6 +226,8 @@
 			config: {},
 			resolveMedia: (id) => mediaLibrary.resolve(id),
 			resolveTree: (id) => treeLibrary.resolve(id),
+			resolveTreeState: (id) => treeState.resolve(id),
+			updateTreeState: (id, patch) => treeState.update(id, patch),
 			fetchAsset: (url) => runtime.assetBytes(url)
 		})
 	);
@@ -574,8 +577,10 @@
 			if (dashboards.active.widgets.some((w) => w.type === 'tree' && isTreeCfg(w) === saved.id))
 				return;
 			const empty = dashboards.active.widgets.find((w) => w.type === 'tree' && !isTreeCfg(w));
-			if (empty) dashboards.setConfig(empty.uid, { treeItemId: saved.id, waters: 0 });
-			else dashboards.add('tree', 'tile', { treeItemId: saved.id, waters: 0 });
+			// Growth/settings live on the tree entity now (shared by every placement), so
+			// the placement only points at it.
+			if (empty) dashboards.setConfig(empty.uid, { treeItemId: saved.id });
+			else dashboards.add('tree', 'tile', { treeItemId: saved.id });
 			toast.success('Your new tree is planted on your dashboard.');
 		});
 	});

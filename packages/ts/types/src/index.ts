@@ -2354,9 +2354,20 @@ export const LibraryItem = z.object({
   sourceId: z.string().max(256).optional(),
   /** `tree` only — the recipe. `url` is the baked blob, `previewUrl` the thumbnail. */
   treeSpec: TreeSpec.optional(),
+  /** `tree` only — mutable per-tree state (growth + settings + daily tally), shared by
+   *  every dashboard placement of this tree. Kept loose here; @pendi/widgets owns the
+   *  shape (TreeWidgetState). Absent until the tree is first watered/configured. */
+  state: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.iso.datetime(),
 });
 export type LibraryItem = z.infer<typeof LibraryItem>;
+
+/** Replace a `tree` library item's mutable state blob (growth/settings/tally). The
+ *  client owns + sends the whole merged object, so the server replaces it wholesale. */
+export const UpdateTreeStateRequest = z.object({
+  state: z.record(z.string(), z.unknown()),
+});
+export type UpdateTreeStateRequest = z.infer<typeof UpdateTreeStateRequest>;
 
 /** Presign a raw upload before finalizing. `kind: "media"` routes to the
  *  store-as-is path (larger cap, video allowed, no transcode); anything else
