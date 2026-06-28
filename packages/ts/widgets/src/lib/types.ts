@@ -61,6 +61,14 @@ export interface TreeWidgetConfig {
 	treeItemId?: string;
 	/** Tap-to-water progress: number of waterings. Age = start + waters × perTap. */
 	waters?: number;
+	/** Editable environment (overrides the tree's defaults per placement). */
+	sky?: string; // SkyPreset id
+	ground?: string; // GroundPreset id
+	/** Growth years added per tap (overrides the saved tree's growthPerTapYears). */
+	waterPerTap?: number;
+	/** User-downloaded Poly Haven assets (equirect HDRI url; ground PBR base url). */
+	skyHdrUrl?: string;
+	groundTexUrl?: string;
 }
 
 /**

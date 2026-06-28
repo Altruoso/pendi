@@ -18,6 +18,8 @@
 		maxLeaves?: number;
 		onTap?: () => void;
 		rainKey?: number;
+		sky?: string;
+		ground?: string;
 	}
 	let props: Props = $props();
 </script>

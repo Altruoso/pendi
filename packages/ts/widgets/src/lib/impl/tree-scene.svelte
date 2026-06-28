@@ -18,6 +18,7 @@
 		type PresetMeta,
 		type TreeSpec
 	} from '@pendi/florasynth';
+	import { skyPreset, groundPreset } from '../tree-env.js';
 
 	interface Props {
 		stage: BakedStage;
@@ -39,6 +40,9 @@
 		/** Ticks up on each watering — drives a short falling-rain burst over the
 		 *  tree. The initial value never rains; only changes do. */
 		rainKey?: number;
+		/** Environment: sky + ground preset ids (see tree-env.ts). */
+		sky?: string;
+		ground?: string;
 	}
 	let {
 		stage,
@@ -50,7 +54,9 @@
 		keyboard = false,
 		maxLeaves = 4000,
 		onTap,
-		rainKey
+		rainKey,
+		sky,
+		ground
 	}: Props = $props();
 
 	const { invalidate, dom } = useThrelte();
@@ -130,6 +136,28 @@
 		focus.z + dist * 0.84
 	]);
 	const sun = $derived(lightPosition(spec.lightAngleDeg, frameRadius));
+
+	// Environment: a gradient sky dome (drawn as a background — no depth) and a
+	// ground disc at the tree's base. Both come from editable presets (tree-env.ts).
+	const skyP = $derived(skyPreset(sky));
+	const groundP = $derived(groundPreset(ground));
+	const groundY = $derived(geometry.boundingBox ? geometry.boundingBox.min.y : 0);
+	const skyMat = new THREE.ShaderMaterial({
+		uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } },
+		vertexShader:
+			'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+		fragmentShader:
+			'uniform vec3 top; uniform vec3 bottom; varying vec3 vDir; void main(){ float t = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, t), 1.0); }',
+		side: THREE.BackSide,
+		depthWrite: false,
+		depthTest: false
+	});
+	$effect(() => {
+		skyMat.uniforms.top.value.set(skyP.top);
+		skyMat.uniforms.bottom.value.set(skyP.bottom);
+		invalidate();
+	});
+	$effect(() => () => skyMat.dispose());
 
 	// Watering rain: a short burst of droplets falling through the tree's own space
 	// (so it falls in perspective). `rainKey` ticking up starts a burst; between
@@ -392,6 +420,23 @@
 
 <T.HemisphereLight args={[0xffffff, 0x5a6b4a, 0.85]} />
 <T.DirectionalLight color={0xfff2d8} intensity={1.25} position={[sun.x, sun.y, sun.z]} />
+
+<!-- Gradient sky dome (background, depth-less) + ground disc at the tree's base. -->
+<T.Mesh
+	material={skyMat}
+	renderOrder={-1}
+	position={[focus.x, focus.y, focus.z]}
+	scale={frameRadius * 25}
+>
+	<T.SphereGeometry args={[1, 24, 16]} />
+</T.Mesh>
+
+{#if groundP.color}
+	<T.Mesh position={[focus.x, groundY, focus.z]} rotation={[-Math.PI / 2, 0, 0]}>
+		<T.CircleGeometry args={[frameRadius * 7, 48]} />
+		<T.MeshStandardMaterial color={groundP.color} roughness={1} metalness={0} />
+	</T.Mesh>
+{/if}
 
 <T.Group bind:ref={spin}>
 	<T.Mesh {geometry} material={barkMat} />

@@ -10,9 +10,10 @@
 	// code-split (dynamic import) so they never weigh on first load.
 	import type { WidgetProps, ResolvedTree, TreeWidgetConfig } from '../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
-	import { TreePine, Droplets, Sprout, Eye, ArrowLeft } from '@lucide/svelte';
+	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import { onMount } from 'svelte';
+	import TreeSettings from './tree-settings.svelte';
 
 	let { ctx, editing, onConfigure, onConfigChange }: WidgetProps = $props();
 
@@ -33,6 +34,7 @@
 	let bakedUrl: string | null = null;
 	let loading = $state(false);
 	let fullscreen = $state(false);
+	let settingsOpen = $state(false);
 	let watered = $state(false);
 	let atCap = $state(false);
 	let rainKey = $state(0); // ticks up per watering to trigger the rain burst
@@ -41,7 +43,9 @@
 	// baked geometry is a set of keyframes, so we render the nearest keyframe ≤ age.
 	const startYears = $derived(resolved?.treeSpec.startYears ?? 1);
 	const capYears = $derived(Math.max(startYears, resolved?.treeSpec.growthCapYears ?? startYears));
-	const perTap = $derived(Math.max(0.01, resolved?.treeSpec.growthPerTapYears ?? 0.25));
+	const perTap = $derived(
+		Math.max(0.01, cfg.waterPerTap ?? resolved?.treeSpec.growthPerTapYears ?? 0.25)
+	);
 	const age = $derived(Math.min(capYears, startYears + waters * perTap));
 	const fullGrown = $derived(age >= capYears - 1e-6);
 	const stageIndex = $derived.by(() => {
@@ -164,6 +168,8 @@
 				interactive={!editing && !fullscreen}
 				onTap={!editing && !fullscreen ? water : undefined}
 				{rainKey}
+				sky={cfg.sky}
+				ground={cfg.ground}
 			/>
 		{/if}
 
@@ -182,8 +188,16 @@
 				{/if}
 			</div>
 
-			<!-- Open the fullscreen view. -->
+			<!-- Edit the environment + open the fullscreen view. -->
 			{#if !editing}
+				<button
+					type="button"
+					class="absolute left-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+					onclick={() => (settingsOpen = true)}
+					aria-label="Edit the tree environment"
+				>
+					<Settings2 class="size-4" />
+				</button>
 				<button
 					type="button"
 					class="absolute bottom-1.5 right-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
@@ -226,6 +240,8 @@
 				keyboard
 				maxLeaves={8000}
 				{rainKey}
+				sky={cfg.sky}
+				ground={cfg.ground}
 			/>
 		{/if}
 
@@ -235,6 +251,15 @@
 			onclick={() => (fullscreen = false)}
 		>
 			<ArrowLeft class="size-4" /> Back
+		</button>
+
+		<button
+			type="button"
+			class="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+			onclick={() => (settingsOpen = true)}
+			aria-label="Edit the tree environment"
+		>
+			<Settings2 class="size-4" />
 		</button>
 
 		<div class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 text-center">
@@ -263,3 +288,12 @@
 		{/if}
 	</div>
 {/if}
+
+<!-- Environment editor (settings panel). -->
+<TreeSettings
+	bind:open={settingsOpen}
+	sky={cfg.sky}
+	ground={cfg.ground}
+	waterPerTap={perTap}
+	onChange={(patch) => onConfigChange?.(patch)}
+/>
