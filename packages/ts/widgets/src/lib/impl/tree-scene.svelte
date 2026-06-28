@@ -176,8 +176,14 @@
 		scene.environment = null;
 		invalidate();
 	}
+	// Guard on the URL so this only (re)loads when the HDRI actually changes. A
+	// config change from watering re-fires the effect with the SAME url; without
+	// the guard its cleanup would null scene.background every tap → a sky flash.
+	let appliedHdrUrl: string | null | undefined = undefined;
 	$effect(() => {
-		const url = skyHdrUrl;
+		const url = skyHdrUrl ?? null;
+		if (url === appliedHdrUrl) return;
+		appliedHdrUrl = url;
 		if (!url) {
 			clearSky();
 			return;
@@ -191,30 +197,46 @@
 					return;
 				}
 				texture.mapping = THREE.EquirectangularReflectionMapping;
+				const prev = scene.background as THREE.Texture | null;
 				scene.background = texture;
 				scene.environment = texture;
+				if (prev && prev.isTexture && prev !== texture) prev.dispose();
 				invalidate();
 			},
 			undefined,
 			() => {} // load failed (offline / CORS) → keep the gradient dome
 		);
+		// Only cancel the in-flight load on re-run; never null the background here
+		// (that's what caused the flash). The unmount cleanup below releases it.
 		return () => {
 			cancelled = true;
-			clearSky();
 		};
 	});
+	$effect(() => () => clearSky());
 
 	// A Poly Haven PBR diffuse for the ground disc, tiled across it. null → the flat
-	// preset colour. Re-loaded only when the URL changes.
-	const groundTex = $derived.by(() => {
-		if (!groundTexUrl) return null;
-		const t = new THREE.TextureLoader().load(groundTexUrl, () => invalidate());
-		t.colorSpace = THREE.SRGBColorSpace;
-		t.wrapS = t.wrapT = THREE.RepeatWrapping;
-		t.repeat.set(6, 6);
-		t.anisotropy = 4;
-		return t;
+	// preset colour. URL-guarded for the same reason (no reload / flash on watering).
+	let groundTex = $state<THREE.Texture | null>(null);
+	let appliedGroundUrl: string | null | undefined = undefined;
+	$effect(() => {
+		const url = groundTexUrl ?? null;
+		if (url === appliedGroundUrl) return;
+		appliedGroundUrl = url;
+		const prev = groundTex;
+		if (!url) {
+			groundTex = null;
+		} else {
+			const t = new THREE.TextureLoader().load(url, () => invalidate());
+			t.colorSpace = THREE.SRGBColorSpace;
+			t.wrapS = t.wrapT = THREE.RepeatWrapping;
+			t.repeat.set(6, 6);
+			t.anisotropy = 4;
+			groundTex = t;
+		}
+		prev?.dispose();
+		invalidate();
 	});
+	$effect(() => () => groundTex?.dispose());
 
 	// Watering rain: a short burst of droplets falling through the tree's own space
 	// (so it falls in perspective). `rainKey` ticking up starts a burst; between
@@ -226,11 +248,16 @@
 	const rainMat = new THREE.PointsMaterial({
 		map: dropTex,
 		color: 0x6aa6e8,
-		size: 0.08,
+		size: 0.3,
 		sizeAttenuation: true,
 		transparent: true,
 		opacity: 0,
 		depthWrite: false
+	});
+	// Scale the drops with the tree so they read clearly at any size (the old fixed
+	// 0.08 was invisible on a grown tree).
+	$effect(() => {
+		rainMat.size = Math.max(0.22, frameRadius * 0.09);
 	});
 	const rain = $derived.by(() => {
 		const bbox = geometry.boundingBox;
@@ -494,9 +521,10 @@
 {/if}
 
 {#if groundP.color || groundTexUrl}
-	<!-- Keyed on the texture URL so swapping a PBR map gets a fresh material
-	     (no stale shader from toggling .map on/off). -->
-	{#key groundTexUrl}
+	<!-- Keyed only on whether a texture EXISTS, so the material recompiles when a
+	     map appears/disappears (USE_MAP) — but texture↔texture swaps and watering
+	     update reactively without a remount (no flash). -->
+	{#key !!groundTexUrl}
 		<T.Mesh position={[focus.x, groundY, focus.z]} rotation={[-Math.PI / 2, 0, 0]}>
 			<T.CircleGeometry args={[frameRadius * 7, 48]} />
 			<T.MeshStandardMaterial

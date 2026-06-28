@@ -349,12 +349,14 @@
 					<GlassWater class="size-3.5 text-sky-700" /> Cup
 				</Button>
 			</div>
-			<HydrationChart
-				data={hydrationDays}
-				{today}
-				goalMl={HYDRATION_GOAL_ML_DEFAULT}
-				windowDays={hydWindow}
-			/>
+			<div class="h-28">
+				<HydrationChart
+					data={hydrationDays}
+					{today}
+					goalMl={HYDRATION_GOAL_ML_DEFAULT}
+					windowDays={hydWindow}
+				/>
+			</div>
 			<p class="text-xs text-muted-foreground">
 				{hydCups} of {hydGoalCups} cups today. The line ends on today; tap Cup as you drink.
 			</p>

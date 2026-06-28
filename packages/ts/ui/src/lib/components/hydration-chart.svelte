@@ -58,7 +58,10 @@
 	);
 </script>
 
-<div class={cn(compact ? 'h-full w-full' : 'h-32 w-full', className)}>
+<!-- Fills its parent — the caller sets the height (a thin strip on the tile, a
+     taller box in the editor / Reflect tab) so the chart never overflows onto
+     neighbouring text. -->
+<div class={cn('h-full w-full', className)}>
 	<LayerCake
 		data={series}
 		x="x"
