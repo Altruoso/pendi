@@ -1,0 +1,87 @@
+{
+  "meta": {
+    "name": "Lombardy Poplar",
+    "preview": "/textures/previews/icons/icon3.jpg",
+    "version": "2.0"
+  },
+  "parameters": {
+    "faces": 20,
+    "segmentLength": 1,
+    "minDecimationRadius": 0.15,
+    "maxDecimationRadius": 0.5,
+    "lengthwiseDecimationRate": 1,
+    "thicknessGrowthFactor": 0.0035,
+    "minThickness": 0.012,
+    "apicalThickeningModifier": 0,
+    "gnarl": 0.04,
+    "seekSun": 0.03,
+    "apicalSeekSun": 0,
+    "seekLight": 0.06,
+    "branchJointAngle": 30,
+    "whorls": 1,
+    "trunkFlare": 0.5,
+    "trunkRoughness": 0.1,
+    "numTrunks": 1,
+    "trunkSpread": 20,
+    "minTrunkSpacing": 3,
+    "meldSteps": 6,
+    "minMeldRadius": 0.1,
+    "meldDistance": 1,
+    "meldFlareTop": 0.2,
+    "meldFlareBottom": 0.1,
+    "meldFlareSide": 0.05,
+    "meldInset": 0.05,
+    "maxMeldSize": 3,
+    "foliageThreshold": 5,
+    "foliageSize": 3.5,
+    "foliageAngle": 0,
+    "minFoliageSpacing": 1,
+    "fruitThreshold": 3,
+    "fruitModelSize": 3.5,
+    "minFruitSpacing": 4,
+    "apicalDominance": 0.5,
+    "apicalDominanceDecay": 0.98,
+    "dropShadedGrowths": 1,
+    "dropWeakBranches": 0.07,
+    "dropLowGrowth": 2,
+    "branchStiffness": 1500,
+    "branchSagStiffness": 100000000,
+    "radiusStiffnessResistance": 1,
+    "prioritizeBright": 1,
+    "prioritizeVertical": 0,
+    "leafShade": 0.5,
+    "scaleFactor": 0.25,
+    "changesOverAge": [],
+    "changesOverIteration": [],
+    "gravitropism": 0.1,
+    "phototropism": 0.25,
+    "dropLowPerformers": 0,
+    "branchDecay": 1,
+    "baseGrowthLength": 1,
+    "integrateBend": 0.1,
+    "thinFineBranches": 1,
+    "baseGrowthThickness": 0.007
+  },
+  "models": {
+    "foliageModel": {
+      "name": "Lowpoly Twig (Variation 1)",
+      "file": "/models/lowpoly_twig1.obj"
+    }
+  },
+  "textures": {
+    "barkDiffuse": "/textures/bark/bark_color3.jpg",
+    "barkNormal": "/textures/bark/bark_normal3.jpg",
+    "foliageDiffuse": "/textures/foliage/poplar_foliage_color.png"
+  },
+  "texturing": {
+    "textureStretch": 10,
+    "horizontalTextureStretch": 7
+  },
+  "packedModels": {
+    "foliageModel": {
+      "bank": "foliage",
+      "name": "Lowpoly Twig (Variation 1)",
+      "file": "data:model/obj;base64,IyBCbGVuZGVyIDQuMC4yDQojIHd3dy5ibGVuZGVyLm9yZw0KbXRsbGliIGxvd3BvbHlfdHdpZy5tdGwNCm8gcGVhY2hsZWFmX3dpbGxvd19icmFuY2guMDAxDQp2IDAuMDAwMDAwIC0wLjAwMDAwMCAwLjUwMDAwMA0KdiAtMC4wMDAwMDAgMC4wMDAwMDAgLTAuNTAwMDAwDQp2IDAuNTY2NTM4IDAuODI0MDM1IDAuNTAwMDAwDQp2IDAuNTY2NTM4IDAuODI0MDM1IC0wLjUwMDAwMA0KdiAwLjAwMDAwMCAtMC4wMDAwMDAgMC41MDAwMDANCnYgLTAuMDAwMDAwIC0wLjAwMDAwMCAtMC41MDAwMDANCnYgLTAuNTkxNDc1IDAuODA2MzIzIDAuNTAwMDAwDQp2IC0wLjU5MTQ3NSAwLjgwNjMyMyAtMC41MDAwMDANCnZuIDAuODI0MCAtMC41NjY1IC0wLjAwMDANCnZuIDAuODA2MyAwLjU5MTUgLTAuMDAwMA0KdnQgMC4wMDAwMDAgMC4wMDAwMDANCnZ0IDEuMDAwMDAwIDAuMDAwMDAwDQp2dCAxLjAwMDAwMCAxLjAwMDAwMA0KdnQgMC4wMDAwMDAgMS4wMDAwMDANCnMgMA0KdXNlbXRsIHBlYWNobGVhZl93aWxsb3dfYnJhbmNoDQpmIDEvMS8xIDIvMi8xIDQvMy8xIDMvNC8xDQpmIDUvMS8yIDYvMi8yIDgvMy8yIDcvNC8yDQo="
+    }
+  }
+}

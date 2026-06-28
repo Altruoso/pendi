@@ -13,11 +13,12 @@
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
-	import { Trash2, Upload, LoaderCircle, Sticker, Smile } from '@lucide/svelte';
+	import { Trash2, Upload, LoaderCircle, Sticker, Smile, Sprout, TreePine } from '@lucide/svelte';
 	import { SHORTCODE_RE, type LibraryItem } from '@pendi/types';
 	import { api, ServerRequiredError } from '$lib/api.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
+	import { openTreeStudio, consumePendingTree } from '$lib/tree-studio.js';
 	import {
 		uploadLibraryRaw,
 		isLibraryAssetAccepted,
@@ -104,8 +105,11 @@
 	const emojiItems = $derived(items.filter((i) => i.kind === 'emoji' || i.kind === 'sticker'));
 	const gifItems = $derived(items.filter((i) => i.kind === 'gif'));
 	const mediaItems = $derived(items.filter((i) => i.kind === 'media'));
+	const treeItems = $derived(items.filter((i) => i.kind === 'tree'));
 
 	onMount(async () => {
+		// Returning from the Tree Studio? Finish the save before listing.
+		await consumePendingTree().catch(() => null);
 		try {
 			items = await api.listLibraryItems();
 		} catch (e) {
@@ -414,9 +418,50 @@
 			{/each}
 		</div>
 
-		{#if !emojiItems.length && !gifItems.length && !mediaItems.length}
+		<!-- Trees (3D trees you grow in the Tree Studio for the home widget) -->
+		<div class="mt-6 mb-2 flex flex-wrap items-baseline gap-x-2">
+			<h2 class="text-sm font-semibold">Trees</h2>
+			<span class="text-xs text-muted-foreground">Living 3D trees for the home widget</span>
+		</div>
+		<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
+			<button
+				type="button"
+				onclick={() => openTreeStudio()}
+				class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-gradient-to-b from-sky-50 to-emerald-50/40 text-muted-foreground transition-colors hover:from-sky-100/70"
+			>
+				<Sprout class="size-5" />
+				<span class="text-[10px]">Grow a tree</span>
+			</button>
+			{#each treeItems as item (item.id)}
+				<div
+					class="group relative overflow-hidden rounded-lg border bg-gradient-to-b from-sky-50 to-emerald-50/40"
+				>
+					{#if item.previewUrl}
+						<img src={item.previewUrl} alt="" class="aspect-square w-full object-contain" />
+					{:else}
+						<div
+							class="flex aspect-square w-full items-center justify-center text-muted-foreground"
+						>
+							<TreePine class="size-7" />
+						</div>
+					{/if}
+					{#if item.owned}
+						<button
+							type="button"
+							onclick={() => remove(item)}
+							aria-label="Delete"
+							class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
+						>
+							<Trash2 class="size-3.5" />
+						</button>
+					{/if}
+				</div>
+			{/each}
+		</div>
+
+		{#if !emojiItems.length && !gifItems.length && !mediaItems.length && !treeItems.length}
 			<p class="py-10 text-center text-sm text-muted-foreground">
-				Nothing in your library yet. Add an emoji, sticker, or Showcase media above.
+				Nothing in your library yet. Add an emoji, sticker, Showcase media, or a tree above.
 			</p>
 		{/if}
 	{/if}

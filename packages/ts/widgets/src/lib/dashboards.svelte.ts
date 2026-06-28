@@ -96,7 +96,17 @@ class DashboardStore {
 	private knownTypes: ReadonlySet<string> = new Set();
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
+	/** True only after we've reconciled with the server (loaded its board, or
+	 *  seeded an empty one). Until then we NEVER push to the server — otherwise a
+	 *  fresh device (empty localStorage → default board) would save that default
+	 *  and clobber another device's real board before its load lands. */
+	private serverReconciled = false;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
+	private resolveReady!: () => void;
+	/** Resolves once the server board has loaded (or failed to). Callers that mutate
+	 *  the board right after mount (e.g. planting a freshly grown tree) await this so
+	 *  the one-time server load can't clobber their change. */
+	readonly ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
 
 	init(knownTypes: ReadonlySet<string>) {
 		this.knownTypes = knownTypes;
@@ -141,6 +151,17 @@ class DashboardStore {
 		this.port = port;
 		if (this.syncLoaded) return;
 		this.syncLoaded = true;
+		// Flush any pending debounced save when the app backgrounds or closes, so a
+		// last change (e.g. picking a tree's sky/ground) isn't lost before its 800 ms
+		// timer fires. `visibilitychange→hidden` is the reliable signal (the page is
+		// still alive, so the request can complete); `pagehide` covers reload/close.
+		if (typeof document !== 'undefined') {
+			const flush = () => this.flushSave();
+			document.addEventListener('visibilitychange', () => {
+				if (document.visibilityState === 'hidden') flush();
+			});
+			window.addEventListener('pagehide', flush);
+		}
 		void port
 			.load()
 			.then((remote) => {
@@ -160,23 +181,37 @@ class DashboardStore {
 					} catch {
 						/* cache best-effort */
 					}
-				} else {
-					// No server copy yet → seed it from this device's board.
-					void port.save(this.state).catch(() => {});
 				}
+				// Reconciled with the server — server pushes are now safe. If it had no
+				// board, seed it from this device (and flush any change made meanwhile).
+				this.serverReconciled = true;
+				if (!dashboards.length) this.queueSave();
 			})
 			.catch(() => {
-				/* offline / no endpoint → stay on the local board */
-			});
+				// Offline / load failed: stay on the local board and keep `serverReconciled`
+				// false so we don't risk pushing a stale local board over the real one.
+			})
+			.finally(() => this.resolveReady());
 	}
 
-	/** Debounced push of the whole board to the server (when sync is configured). */
+	/** Debounced push of the whole board to the server (when sync is configured).
+	 *  No-op until we've reconciled with the server, so a fresh device's default
+	 *  board can't overwrite the real one during the initial load window. */
 	private queueSave() {
-		if (!this.port) return;
+		if (!this.port || !this.serverReconciled) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
 			void this.port?.save(this.state).catch(() => {});
 		}, 800);
+	}
+
+	/** Save the board right now, cancelling any pending debounce — used when the app
+	 *  backgrounds/closes so the latest change reaches the server. */
+	private flushSave() {
+		if (!this.port || !this.serverReconciled) return;
+		clearTimeout(this.saveTimer);
+		this.saveTimer = undefined;
+		void this.port.save(this.state).catch(() => {});
 	}
 
 	get all(): Dashboard[] {
@@ -223,13 +258,15 @@ class DashboardStore {
 		);
 	}
 
-	add(type: string, size: WidgetSize) {
+	add(type: string, size: WidgetSize, config?: Record<string, unknown>): string {
 		const { w, h } = SIZE_SPANS[size];
+		const uid = newUid();
 		this.updateActive((ws) => {
 			const y = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
-			return [...ws, { uid: newUid(), type, size, x: 0, y, w, h }];
+			return [...ws, { uid, type, size, x: 0, y, w, h, ...(config ? { config } : {}) }];
 		});
 		this.persist();
+		return uid;
 	}
 
 	remove(uid: string) {

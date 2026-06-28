@@ -7,7 +7,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import {
 		CalendarClock,

@@ -12,6 +12,9 @@ catalogs:
     "@types/d3-scale":
       specifier: 4.0.9
       version: 4.0.9
+    "@types/three":
+      specifier: 0.180.0
+      version: 0.180.0
     d3-array:
       specifier: 3.2.4
       version: 3.2.4
@@ -27,6 +30,9 @@ catalogs:
     sveltekit-superforms:
       specifier: 2.30.0
       version: 2.30.0
+    three:
+      specifier: 0.180.0
+      version: 0.180.0
     zod:
       specifier: 4.3.6
       version: 4.3.6
@@ -727,6 +733,9 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../../../packages/ts/engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../../../packages/ts/florasynth
       "@pendi/presets":
         specifier: workspace:*
         version: link:../../../packages/ts/presets
@@ -757,6 +766,9 @@ importers:
       tailwind-merge:
         specifier: ^3.3.1
         version: 3.6.0
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
       zod:
         specifier: "catalog:"
         version: 4.3.6
@@ -885,6 +897,9 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../florasynth
       "@pendi/presets":
         specifier: workspace:*
         version: link:../presets
@@ -1054,6 +1069,31 @@ importers:
       "@biomejs/biome":
         specifier: 2.5.0
         version: 2.5.0
+      tsdown:
+        specifier: ^0.22.3
+        version: 0.22.3(publint@0.3.21)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.8(@opentelemetry/api@1.9.1)(@types/node@24.13.1)(happy-dom@20.10.2)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))
+
+  packages/ts/florasynth:
+    dependencies:
+      "@pendi/types":
+        specifier: workspace:*
+        version: link:../types
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
+    devDependencies:
+      "@biomejs/biome":
+        specifier: 2.5.0
+        version: 2.5.0
+      "@types/three":
+        specifier: "catalog:"
+        version: 0.180.0
       tsdown:
         specifier: ^0.22.3
         version: 0.22.3(publint@0.3.21)(typescript@5.9.3)
@@ -1273,15 +1313,27 @@ importers:
       "@pendi/engine":
         specifier: workspace:*
         version: link:../engine
+      "@pendi/florasynth":
+        specifier: workspace:*
+        version: link:../florasynth
       "@pendi/types":
         specifier: workspace:*
         version: link:../types
       "@pendi/ui":
         specifier: workspace:*
         version: link:../ui
+      "@threlte/core":
+        specifier: ^8.5.16
+        version: 8.5.16(svelte@5.56.3(@typescript-eslint/types@8.61.0))(three@0.180.0)
+      "@threlte/extras":
+        specifier: ^9.21.0
+        version: 9.21.0(@types/three@0.180.0)(svelte@5.56.3(@typescript-eslint/types@8.61.0))(three@0.180.0)
       gridstack:
         specifier: "catalog:"
         version: 12.6.0
+      three:
+        specifier: "catalog:"
+        version: 0.180.0
     devDependencies:
       "@eslint/js":
         specifier: ^10.0.1
@@ -1301,6 +1353,9 @@ importers:
       "@types/node":
         specifier: ^24
         version: 24.13.1
+      "@types/three":
+        specifier: "catalog:"
+        version: 0.180.0
       eslint:
         specifier: ^10.4.0
         version: 10.4.1(jiti@2.7.0)
@@ -4417,6 +4472,32 @@ packages:
         integrity: sha512-9LWPj9yMphRi9czEtUv87XHbl1b6xgd9EXpPrUnq6nG7+nbtoF84d4Kwz9xhAv/Hf30sr58pq7EOlyI936y8qw==,
       }
 
+  "@threejs-kit/instanced-sprite-mesh@2.5.1":
+    resolution:
+      {
+        integrity: sha512-pmt1ALRhbHhCJQTj2FuthH6PeLIeaM4hOuS2JO3kWSwlnvx/9xuUkjFR3JOi/myMqsH7pSsLIROSaBxDfttjeA==,
+      }
+    peerDependencies:
+      three: ">=0.170.0"
+
+  "@threlte/core@8.5.16":
+    resolution:
+      {
+        integrity: sha512-+aa9Zgz0/Qat82H0hTm1pTEtS2BIP1Nfu7pKaei+3+TvDqER0YnZ4hdgI9fYU9Z5r1lrzY3JxMyrdISp4B0kfw==,
+      }
+    peerDependencies:
+      svelte: ">=5"
+      three: ">=0.160"
+
+  "@threlte/extras@9.21.0":
+    resolution:
+      {
+        integrity: sha512-ZkBx4IH+7vcxVM09Rex9XJNMKKbQt4JZ5J/3TnBd/Fge8IzSgl0ydgn70riDf/8tDLMDID6VdZPPrlr5vCHHJA==,
+      }
+    peerDependencies:
+      svelte: ">=5"
+      three: ">=0.160"
+
   "@tiptap/core@3.27.1":
     resolution:
       {
@@ -6017,6 +6098,12 @@ packages:
       zod:
         optional: true
 
+  bidi-js@1.0.3:
+    resolution:
+      {
+        integrity: sha512-RKshQI1R3YQ+n9YJz2QQ147P66ELpa1FQEg20Dk8oW9t2KgLbpDLLp9aGZ7y8WHSshDknG0bknqGw5/tyCs5tw==,
+      }
+
   bignumber.js@9.3.1:
     resolution:
       {
@@ -6217,6 +6304,15 @@ packages:
         integrity: sha512-8WB3Jcas3swSvjIeA2yvCJ+Miyz5l1ZmB6HFb9R1317dt9LCQoswg/BGrmAmkWVEszSrrg4RwmO46qIm2OEnSA==,
       }
     engines: { node: ">=16" }
+
+  camera-controls@3.1.2:
+    resolution:
+      {
+        integrity: sha512-xkxfpG2ECZ6Ww5/9+kf4mfg1VEYAoe9aDSY+IwF0UEs7qEzwy0aVRfs2grImIECs/PoBtWFrh7RXsQkwG922JA==,
+      }
+    engines: { node: ">=22.0.0", npm: ">=10.5.1" }
+    peerDependencies:
+      three: ">=0.126.1"
 
   caniuse-lite@1.0.30001797:
     resolution:
@@ -6775,6 +6871,12 @@ packages:
         integrity: sha512-rXSP0bf+5n0Qonsb+SVVfNfIsimO4HEtmnIpPHY8Q1UCzKlQrDMfdobr8nJOOsRgWCyMRqeSBQzmWUMq7zvVig==,
       }
 
+  diet-sprite@0.0.1:
+    resolution:
+      {
+        integrity: sha512-zSHI2WDAn1wJqJYxcmjWfJv3Iw8oL9reQIbEyx2x2/EZ4/qmUTIo8/5qOCurnAcq61EwtJJaZ0XTy2NRYqpB5A==,
+      }
+
   diff@4.0.4:
     resolution:
       {
@@ -6863,6 +6965,12 @@ packages:
     resolution:
       {
         integrity: sha512-M3BmBhwJRZsSx38lZyhE53Csddgzl5R7xGJNk7CVddZD6CcmwMCH8J+7AprIrQKH7TonKxaCjcv27Qmf+sQ+oA==,
+      }
+
+  earcut@2.2.4:
+    resolution:
+      {
+        integrity: sha512-/pjZsA1b4RPHbeWZQn66SWS8nZZWLQQ23oE3Eam7aroEFGEvwKAsJfZ9ytiEMycfzXWpca4FA9QIOehf7PocBQ==,
       }
 
   eastasianwidth@0.2.0:
@@ -8964,6 +9072,15 @@ packages:
       }
     hasBin: true
 
+  maath@0.10.8:
+    resolution:
+      {
+        integrity: sha512-tRvbDF0Pgqz+9XUa4jjfgAQ8/aPKmQdWXilFu2tMy4GWj4NOsx99HlULO4IeREfbO3a0sA145DZYyvXPkybm0g==,
+      }
+    peerDependencies:
+      "@types/three": ">=0.134.0"
+      three: ">=0.134.0"
+
   magic-string@0.30.17:
     resolution:
       {
@@ -11022,6 +11139,38 @@ packages:
       }
     engines: { node: ">=8" }
 
+  three-instanced-uniforms-mesh@0.52.4:
+    resolution:
+      {
+        integrity: sha512-YwDBy05hfKZQtU+Rp0KyDf9yH4GxfhxMbVt9OYruxdgLfPwmDG5oAbGoW0DrKtKZSM3BfFcCiejiOHCjFBTeng==,
+      }
+    peerDependencies:
+      three: ">=0.125.0"
+
+  three-mesh-bvh@0.9.10:
+    resolution:
+      {
+        integrity: sha512-UOlTgPIeqUURcwaG8knxvBaruwZlC4X3/WSHEFO7rYvMVv/YNUrkfFEszvfj36pXV88dCHoHNnIp0PifkirnTQ==,
+      }
+    peerDependencies:
+      three: ">= 0.159.0"
+
+  three-perf@1.0.11:
+    resolution:
+      {
+        integrity: sha512-OgBpZjwL+csQKGKZjpkH/QHdbGFMxqngMbSEJeSnVNfXDYd6On7WHNv/GhUZH4YxIpNMwMahBWrNnsJvnbSJHQ==,
+      }
+    peerDependencies:
+      three: ">=0.170"
+
+  three-viewport-gizmo@2.2.0:
+    resolution:
+      {
+        integrity: sha512-Jo9Liur1rUmdKk75FZumLU/+hbF+RtJHi1qsKZpntjKlCYScK6tjbYoqvJ9M+IJphrlQJF5oReFW7Sambh0N4Q==,
+      }
+    peerDependencies:
+      three: ">=0.162.0 <1.0.0"
+
   three@0.180.0:
     resolution:
       {
@@ -11119,6 +11268,28 @@ packages:
         integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==,
       }
     hasBin: true
+
+  troika-three-text@0.52.4:
+    resolution:
+      {
+        integrity: sha512-V50EwcYGruV5rUZ9F4aNsrytGdKcXKALjEtQXIOBfhVoZU9VAqZNIoGQ3TMiooVqFAbR1w15T+f+8gkzoFzawg==,
+      }
+    peerDependencies:
+      three: ">=0.125.0"
+
+  troika-three-utils@0.52.4:
+    resolution:
+      {
+        integrity: sha512-NORAStSVa/BDiG52Mfudk4j1FG4jC4ILutB3foPnfGbOeIs9+G5vZLa0pnmnaftZUGm4UwSoqEpWdqvC7zms3A==,
+      }
+    peerDependencies:
+      three: ">=0.125.0"
+
+  troika-worker-utils@0.52.0:
+    resolution:
+      {
+        integrity: sha512-W1CpvTHykaPH5brv5VHLfQo9D1OYuo0cSBEUQFFT/nBUzM8iD6Lq2/tgG/f1OelbAS1WtaTPQzE5uM49egnngw==,
+      }
 
   ts-algebra@2.0.0:
     resolution:
@@ -11271,6 +11442,12 @@ packages:
     resolution:
       {
         integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==,
+      }
+
+  tweakpane@3.1.10:
+    resolution:
+      {
+        integrity: sha512-rqwnl/pUa7+inhI2E9ayGTqqP0EPOOn/wVvSWjZsRbZUItzNShny7pzwL3hVlaN4m9t/aZhsP0aFQ9U5VVR2VQ==,
       }
 
   type-check@0.4.0:
@@ -11654,6 +11831,12 @@ packages:
       }
     engines: { node: ">= 16" }
     hasBin: true
+
+  webgl-sdf-generator@1.1.1:
+    resolution:
+      {
+        integrity: sha512-9Z0JcMTFxeE+b2x1LJTdnaT8rT8aEp7MVxkNwoycNmJWwPdzoXzMh0BjJSh/AEFP+KPYZUli814h8bJZFIZ2jA==,
+      }
 
   webidl-conversions@3.0.1:
     resolution:
@@ -13953,6 +14136,35 @@ snapshots:
     dependencies:
       "@tauri-apps/api": 2.11.0
 
+  "@threejs-kit/instanced-sprite-mesh@2.5.1(@types/three@0.180.0)(three@0.180.0)":
+    dependencies:
+      diet-sprite: 0.0.1
+      earcut: 2.2.4
+      maath: 0.10.8(@types/three@0.180.0)(three@0.180.0)
+      three: 0.180.0
+      three-instanced-uniforms-mesh: 0.52.4(three@0.180.0)
+      troika-three-utils: 0.52.4(three@0.180.0)
+    transitivePeerDependencies:
+      - "@types/three"
+
+  "@threlte/core@8.5.16(svelte@5.56.3(@typescript-eslint/types@8.61.0))(three@0.180.0)":
+    dependencies:
+      svelte: 5.56.3(@typescript-eslint/types@8.61.0)
+      three: 0.180.0
+
+  "@threlte/extras@9.21.0(@types/three@0.180.0)(svelte@5.56.3(@typescript-eslint/types@8.61.0))(three@0.180.0)":
+    dependencies:
+      "@threejs-kit/instanced-sprite-mesh": 2.5.1(@types/three@0.180.0)(three@0.180.0)
+      camera-controls: 3.1.2(three@0.180.0)
+      svelte: 5.56.3(@typescript-eslint/types@8.61.0)
+      three: 0.180.0
+      three-mesh-bvh: 0.9.10(three@0.180.0)
+      three-perf: 1.0.11(three@0.180.0)
+      three-viewport-gizmo: 2.2.0(three@0.180.0)
+      troika-three-text: 0.52.4(three@0.180.0)
+    transitivePeerDependencies:
+      - "@types/three"
+
   "@tiptap/core@3.27.1(@tiptap/pm@3.27.1)":
     dependencies:
       "@tiptap/pm": 3.27.1
@@ -14978,6 +15190,10 @@ snapshots:
     optionalDependencies:
       zod: 4.3.6
 
+  bidi-js@1.0.3:
+    dependencies:
+      require-from-string: 2.0.2
+
   bignumber.js@9.3.1:
     optional: true
 
@@ -15100,6 +15316,10 @@ snapshots:
 
   camelcase@8.0.0:
     optional: true
+
+  camera-controls@3.1.2(three@0.180.0):
+    dependencies:
+      three: 0.180.0
 
   caniuse-lite@1.0.30001797: {}
 
@@ -15348,6 +15568,8 @@ snapshots:
       asap: 2.0.6
       wrappy: 1.0.2
 
+  diet-sprite@0.0.1: {}
+
   diff@4.0.4: {}
 
   dlv@1.1.3:
@@ -15398,6 +15620,8 @@ snapshots:
       readable-stream: 3.6.2
       stream-shift: 1.0.3
     optional: true
+
+  earcut@2.2.4: {}
 
   eastasianwidth@0.2.0: {}
 
@@ -16946,6 +17170,11 @@ snapshots:
 
   lz-string@1.5.0: {}
 
+  maath@0.10.8(@types/three@0.180.0)(three@0.180.0):
+    dependencies:
+      "@types/three": 0.180.0
+      three: 0.180.0
+
   magic-string@0.30.17:
     dependencies:
       "@jridgewell/sourcemap-codec": 1.5.5
@@ -18155,6 +18384,25 @@ snapshots:
       glob: 7.2.3
       minimatch: 3.1.5
 
+  three-instanced-uniforms-mesh@0.52.4(three@0.180.0):
+    dependencies:
+      three: 0.180.0
+      troika-three-utils: 0.52.4(three@0.180.0)
+
+  three-mesh-bvh@0.9.10(three@0.180.0):
+    dependencies:
+      three: 0.180.0
+
+  three-perf@1.0.11(three@0.180.0):
+    dependencies:
+      three: 0.180.0
+      troika-three-text: 0.52.4(three@0.180.0)
+      tweakpane: 3.1.10
+
+  three-viewport-gizmo@2.2.0(three@0.180.0):
+    dependencies:
+      three: 0.180.0
+
   three@0.180.0: {}
 
   through2@4.0.2:
@@ -18198,6 +18446,20 @@ snapshots:
     optional: true
 
   tree-kill@1.2.2: {}
+
+  troika-three-text@0.52.4(three@0.180.0):
+    dependencies:
+      bidi-js: 1.0.3
+      three: 0.180.0
+      troika-three-utils: 0.52.4(three@0.180.0)
+      troika-worker-utils: 0.52.0
+      webgl-sdf-generator: 1.1.1
+
+  troika-three-utils@0.52.4(three@0.180.0):
+    dependencies:
+      three: 0.180.0
+
+  troika-worker-utils@0.52.0: {}
 
   ts-algebra@2.0.0: {}
 
@@ -18352,6 +18614,8 @@ snapshots:
       "@turbo/windows-arm64": 2.9.16
 
   tw-animate-css@1.4.0: {}
+
+  tweakpane@3.1.10: {}
 
   type-check@0.4.0:
     dependencies:
@@ -18614,6 +18878,8 @@ snapshots:
       minimist: 1.2.8
     transitivePeerDependencies:
       - supports-color
+
+  webgl-sdf-generator@1.1.1: {}
 
   webidl-conversions@3.0.1:
     optional: true

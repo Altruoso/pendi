@@ -24,6 +24,15 @@ export interface AppRuntime {
 		clear(): void;
 	};
 	fetchImpl(): typeof fetch;
+	/**
+	 * Fetch a (possibly cross-origin) binary asset's bytes — e.g. a baked tree
+	 * blob behind a presigned S3 URL. Separate from {@link fetchImpl} because the
+	 * WebView's own `fetch` is CORS-bound: the native shell routes this through the
+	 * Tauri HTTP plugin so reading bytes off an arbitrary object-store origin works
+	 * (the API client's CORS allowlist doesn't cover the storage host). `data:`
+	 * URLs are decoded directly (on-device blobs), avoiding a WebView round-trip.
+	 */
+	assetBytes?(url: string): Promise<ArrayBuffer>;
 	/** Called when a stored session turns out to be invalid. */
 	onAuthInvalid?(): void;
 	/**
@@ -69,6 +78,29 @@ export interface AppRuntime {
 	notifications?: NotificationsBridge;
 }
 
+/** Decode a `data:` URL to its raw bytes (base64 or percent-encoded). */
+export function dataUrlToBytes(url: string): ArrayBuffer {
+	const comma = url.indexOf(',');
+	const meta = url.slice(0, comma);
+	const data = url.slice(comma + 1);
+	if (/;base64/i.test(meta)) {
+		const bin = atob(data);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		return bytes.buffer as ArrayBuffer;
+	}
+	return new TextEncoder().encode(decodeURIComponent(data)).buffer as ArrayBuffer;
+}
+
+/** Default asset fetch: decode `data:`, else the WebView fetch. The native shell
+ *  overrides the HTTP path with the CORS-bypassing Tauri plugin. */
+const defaultAssetBytes = async (url: string): Promise<ArrayBuffer> => {
+	if (url.startsWith('data:')) return dataUrlToBytes(url);
+	const res = await globalThis.fetch(url);
+	if (!res.ok) throw new Error(`asset fetch ${res.status} for ${url}`);
+	return res.arrayBuffer();
+};
+
 const TOKEN_KEY = 'pendi_token';
 let memToken: string | undefined =
 	typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) ?? undefined) : undefined;
@@ -92,7 +124,8 @@ let current: AppRuntime = {
 	},
 	mode: () => 'hosted',
 	token: localStorageToken,
-	fetchImpl: () => globalThis.fetch.bind(globalThis)
+	fetchImpl: () => globalThis.fetch.bind(globalThis),
+	assetBytes: defaultAssetBytes
 };
 
 /** Configure the runtime — call from the app shell's root layout, at module
@@ -111,6 +144,7 @@ export const runtime = {
 		clear: () => current.token.clear()
 	},
 	fetchImpl: () => current.fetchImpl(),
+	assetBytes: (url: string): Promise<ArrayBuffer> => (current.assetBytes ?? defaultAssetBytes)(url),
 	authInvalid: () => current.onAuthInvalid?.(),
 	/** The shell's external-URL opener, or undefined on web (uses redirects). */
 	openExternal: (): AppRuntime['openExternal'] => current.openExternal,

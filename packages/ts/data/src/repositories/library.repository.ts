@@ -15,13 +15,23 @@ export interface LibraryItemRow {
   id: string;
   user: string;
   scope: "user" | "global";
-  kind: "emoji" | "sticker" | "gif" | "media";
-  /** Present for emoji/sticker; absent for gif/media. Lowercased. */
+  kind: "emoji" | "sticker" | "gif" | "media" | "tree";
+  /** Present for emoji/sticker; absent for gif/media/tree. Lowercased. */
   shortcode?: string;
   keywords: string[];
   source: "upload" | "klipy";
-  /** Private S3 object key for `source:"upload"`. */
+  /** Private S3 object key for `source:"upload"`. For `kind:"tree"` this is the
+   *  baked-geometry blob; the PNG thumbnail key is `previewKey`. */
   key?: string;
+  /** `kind:"tree"` only — the thumbnail object key (presigned at read). */
+  previewKey?: string;
+  /** `kind:"tree"` only — the FloraSynth recipe (re-bakeable, deterministic). */
+  treeSpec?: Record<string, unknown>;
+  /** On-device only — base64 of the baked-geometry blob, stored inline (no S3).
+   *  Served back as a `data:` url; the hosted path uses `key` + a presigned GET. */
+  blobData?: string;
+  /** On-device only — base64 of the PNG thumbnail, stored inline (no S3). */
+  previewData?: string;
   /** CDN url for `source:"klipy"` (uploads mint a presigned GET at read time). */
   url?: string;
   previewUrl?: string;

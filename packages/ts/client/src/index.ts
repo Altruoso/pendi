@@ -21,10 +21,12 @@ import {
   EmojiCatalog,
   LibraryItem,
   LibraryPresignResponse,
+  LIBRARY_TREE_BLOB_MIME,
   type AddReactionRequest,
   type CreateLibraryItemRequest,
   type LibraryItemKind,
   type LibraryPresignRequest,
+  type SaveTreeInput,
   type SaveClipToLibraryRequest,
   type SaveEmojiToLibraryRequest,
   ClassifyGameResponse,
@@ -215,7 +217,30 @@ export class PendiClient {
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.request(path, init);
     if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+      // Surface the server's reason (NestJS puts it in `message`, which may be a
+      // string or an array of validation issues) so callers don't just see a bare
+      // status code.
+      let detail = "";
+      try {
+        const text = await res.text();
+        if (text) {
+          try {
+            const body = JSON.parse(text) as { message?: unknown };
+            const msg = body?.message;
+            detail =
+              msg == null
+                ? `: ${text.slice(0, 300)}`
+                : `: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
+          } catch {
+            detail = `: ${text.slice(0, 300)}`;
+          }
+        }
+      } catch {
+        /* body unreadable */
+      }
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for ${path}${detail}`,
+      );
     }
     return res.json();
   }
@@ -1593,6 +1618,46 @@ export class PendiClient {
   /** Finalize an uploaded asset into a library item (server transcodes to WebP). */
   async createLibraryItem(req: CreateLibraryItemRequest): Promise<LibraryItem> {
     return LibraryItem.parse(await this.post(`/library/items`, req));
+  }
+
+  /** Persist a baked tree as a `tree` library item: presign + direct PUT for the
+   *  blob and the thumbnail, then finalize. Mirrors {@link uploadAvatar}; the
+   *  bytes never proxy through the API. The on-device adapter stores them inline
+   *  instead, so callers just `api.saveTree(...)` regardless of mode. */
+  async saveTree(input: SaveTreeInput): Promise<LibraryItem> {
+    const blobPresign = await this.presignLibraryUpload({
+      contentType: LIBRARY_TREE_BLOB_MIME,
+      size: input.blob.byteLength,
+      kind: "tree",
+    });
+    const blobPut = await this.fetchImpl(blobPresign.uploadUrl, {
+      method: "PUT",
+      headers: blobPresign.requiredHeaders,
+      body: new Blob([input.blob]),
+    });
+    if (!blobPut.ok) throw new Error(`Tree upload failed (${blobPut.status})`);
+
+    const thumbPresign = await this.presignLibraryUpload({
+      contentType: "image/png",
+      size: input.thumbnail.byteLength,
+      kind: "tree",
+    });
+    const thumbPut = await this.fetchImpl(thumbPresign.uploadUrl, {
+      method: "PUT",
+      headers: thumbPresign.requiredHeaders,
+      body: new Blob([input.thumbnail]),
+    });
+    if (!thumbPut.ok)
+      throw new Error(`Tree thumbnail upload failed (${thumbPut.status})`);
+
+    return this.createLibraryItem({
+      kind: "tree",
+      scope: "user",
+      keywords: input.keywords ?? [],
+      rawKey: blobPresign.rawKey,
+      thumbRawKey: thumbPresign.rawKey,
+      treeSpec: input.spec,
+    });
   }
 
   /** List the user's (+ global) library items, optionally filtered by kind. */

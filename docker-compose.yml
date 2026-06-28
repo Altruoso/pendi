@@ -31,6 +31,7 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/client/node_modules
   - /app/packages/ts/data/node_modules
   - /app/packages/ts/engine/node_modules
+  - /app/packages/ts/florasynth/node_modules
   - /app/packages/ts/hltb/node_modules
   - /app/packages/ts/presets/node_modules
   - /app/packages/ts/surreal-better-auth/node_modules

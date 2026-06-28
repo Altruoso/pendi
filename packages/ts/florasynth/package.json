@@ -1,0 +1,45 @@
+{
+  "name": "@pendi/florasynth",
+  "version": "0.0.1",
+  "description": "FloraSynth tree engine wrapper + THREE renderer + geometry codec for Pendi's 3D tree widget. The wasm generator runs only in the isolated tree studio; the renderer + codec render baked geometry everywhere.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "dependencies": {
+    "@pendi/types": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "@types/three": "catalog:",
+    "tsdown": "^0.22.3",
+    "typescript": "^5.9.2",
+    "vitest": "^4.0.18"
+  }
+}

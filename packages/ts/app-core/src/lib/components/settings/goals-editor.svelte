@@ -17,7 +17,7 @@
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import LifeSection from '$lib/components/life-section.svelte';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Plus, Trash2, Info, Sparkles, Clock, type Icon as LucideIcon } from '@lucide/svelte';
 	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';

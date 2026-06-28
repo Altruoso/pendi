@@ -41,9 +41,13 @@
 	"dependencies": {
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/engine": "workspace:*",
+		"@pendi/florasynth": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
-		"gridstack": "catalog:"
+		"@threlte/core": "^8.5.16",
+		"@threlte/extras": "^9.21.0",
+		"gridstack": "catalog:",
+		"three": "catalog:"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
@@ -52,6 +56,7 @@
 		"@sveltejs/package": "^2.5.7",
 		"@sveltejs/vite-plugin-svelte": "^7.0.0",
 		"@types/node": "^24",
+		"@types/three": "catalog:",
 		"eslint": "^10.4.0",
 		"eslint-config-prettier": "^10.1.8",
 		"eslint-plugin-svelte": "^3.17.0",

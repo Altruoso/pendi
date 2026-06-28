@@ -27,3 +27,6 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Tree Studio build output (built from tree-studio/ by build:studio)
+static/tree-studio/

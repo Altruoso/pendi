@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Tree Studio · Pendi</title>
+		<style>
+			:root {
+				--bg: #f6f1e7;
+				--panel: #fffaf2;
+				--ink: #3a322a;
+				--muted: #8a7d6b;
+				--line: #e7ddcb;
+				--accent: #e8772e;
+				--accent-ink: #fff;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			html,
+			body {
+				margin: 0;
+				height: 100%;
+				font-family:
+					ui-sans-serif,
+					system-ui,
+					-apple-system,
+					'Segoe UI',
+					Roboto,
+					sans-serif;
+				color: var(--ink);
+				background: var(--bg);
+			}
+			#app {
+				display: grid;
+				grid-template-columns: 320px 1fr;
+				height: 100vh;
+			}
+			#panel {
+				background: var(--panel);
+				border-right: 1px solid var(--line);
+				padding: 18px 18px 0;
+				overflow-y: auto;
+				display: flex;
+				flex-direction: column;
+			}
+			#stage {
+				position: relative;
+				min-width: 0;
+			}
+			canvas#preview {
+				width: 100%;
+				height: 100%;
+				display: block;
+			}
+			h1 {
+				font-size: 18px;
+				margin: 2px 0 2px;
+			}
+			.sub {
+				color: var(--muted);
+				font-size: 12px;
+				margin: 0 0 16px;
+			}
+			label {
+				display: block;
+				font-size: 12px;
+				font-weight: 600;
+				margin: 14px 0 5px;
+			}
+			.val {
+				color: var(--muted);
+				font-weight: 400;
+			}
+			select,
+			input[type='number'] {
+				width: 100%;
+				padding: 7px 8px;
+				border: 1px solid var(--line);
+				border-radius: 8px;
+				background: #fff;
+				color: var(--ink);
+				font: inherit;
+			}
+			/* Radial knob controls */
+			.knobs {
+				display: grid;
+				grid-template-columns: 1fr 1fr;
+				gap: 12px 4px;
+				margin: 16px 0 4px;
+			}
+			.knob {
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				gap: 1px;
+			}
+			.knob-label {
+				font-size: 11px;
+				font-weight: 600;
+				color: var(--ink);
+			}
+			.knob svg {
+				width: 80px;
+				height: 80px;
+				display: block;
+				touch-action: none;
+				cursor: grab;
+			}
+			.knob svg:active {
+				cursor: grabbing;
+			}
+			.knob svg:focus {
+				outline: none;
+			}
+			.knob-ring {
+				fill: none;
+				stroke: var(--line);
+				stroke-width: 9;
+				stroke-linecap: round;
+			}
+			.knob svg:focus .knob-ring {
+				stroke: #ddccab;
+			}
+			.knob-fill {
+				fill: none;
+				stroke: var(--accent);
+				stroke-width: 9;
+				stroke-linecap: round;
+			}
+			.knob-ray {
+				stroke-width: 4;
+			}
+			.knob-dot {
+				fill: var(--accent);
+				stroke: #fff;
+				stroke-width: 2.5;
+			}
+			.knob-value {
+				font-size: 12px;
+				color: var(--muted);
+				font-variant-numeric: tabular-nums;
+			}
+			.seed-row {
+				margin-top: 4px;
+			}
+			.seed-controls {
+				display: flex;
+				gap: 6px;
+			}
+			.seed-controls input {
+				flex: 1;
+			}
+			#reseed {
+				flex: 0 0 auto;
+				width: 40px;
+				padding: 0;
+				font-size: 16px;
+			}
+			.actions {
+				position: sticky;
+				bottom: 0;
+				background: var(--panel);
+				padding: 14px 0 16px;
+				margin-top: auto;
+				border-top: 1px solid var(--line);
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			}
+			.actions-row {
+				display: flex;
+				gap: 8px;
+			}
+			.actions-row.subtle button {
+				font-weight: 500;
+				font-size: 12px;
+				padding: 8px 10px;
+				color: var(--muted);
+			}
+			button {
+				flex: 1;
+				padding: 10px 12px;
+				border-radius: 10px;
+				border: 1px solid var(--line);
+				background: #fff;
+				color: var(--ink);
+				font: inherit;
+				font-weight: 600;
+				cursor: pointer;
+			}
+			button.primary {
+				background: var(--accent);
+				color: var(--accent-ink);
+				border-color: var(--accent);
+			}
+			button:disabled {
+				opacity: 0.55;
+				cursor: default;
+			}
+			#status {
+				font-size: 12px;
+				color: var(--muted);
+				min-height: 16px;
+				padding: 8px 14px;
+				position: absolute;
+				left: 0;
+				bottom: 0;
+				background: rgba(255, 250, 242, 0.85);
+				border-top-right-radius: 10px;
+			}
+			/* Grow progress — a thin top-edge bar while the engine iterates years. */
+			#progress {
+				position: absolute;
+				top: 0;
+				left: 0;
+				right: 0;
+				height: 3px;
+				opacity: 0;
+				transition: opacity 0.25s;
+				pointer-events: none;
+			}
+			#progress.active {
+				opacity: 1;
+			}
+			#progressBar {
+				height: 100%;
+				width: 0;
+				background: var(--accent);
+				transition: width 0.12s linear;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="app">
+			<aside id="panel">
+				<h1>Tree Studio</h1>
+				<p class="sub">Grow a tree, then save it to your library.</p>
+
+				<label for="species">Species</label>
+				<select id="species"></select>
+
+				<!-- Radial knob controls are mounted here by main.ts. -->
+				<div id="knobs" class="knobs"></div>
+
+				<div class="seed-row">
+					<label for="seed">Seed</label>
+					<div class="seed-controls">
+						<input id="seed" type="number" min="0" step="1" />
+						<button id="reseed" type="button" title="Randomize seed">🎲</button>
+					</div>
+				</div>
+
+				<div class="actions">
+					<div class="actions-row">
+						<button id="regen">Regrow</button>
+						<button id="save" class="primary">Save tree</button>
+					</div>
+					<div class="actions-row subtle">
+						<button id="export" type="button">Save to device</button>
+						<button id="import" type="button">Open a file</button>
+					</div>
+				</div>
+				<input id="importFile" type="file" accept=".tree" hidden />
+			</aside>
+			<div id="stage">
+				<canvas id="preview"></canvas>
+				<div id="progress"><div id="progressBar"></div></div>
+				<div id="status">Loading engine…</div>
+			</div>
+		</div>
+		<script type="module" src="./main.ts"></script>
+	</body>
+</html>

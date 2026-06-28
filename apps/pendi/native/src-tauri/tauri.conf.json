@@ -10,6 +10,7 @@
 		"beforeBuildCommand": "pnpm build"
 	},
 	"app": {
+		"withGlobalTauri": true,
 		"windows": [
 			{
 				"title": "Pendi",
@@ -47,6 +48,11 @@
 			"icons/icon.icns",
 			"icons/icon.ico"
 		],
+		"resources": {
+			"../../../../packages/florasynth/LinkedLibraries/florasynth.dylib": "florasynth.dylib",
+			"../../../../packages/florasynth/LinkedLibraries/florasynth.so": "florasynth.so",
+			"../../../../packages/florasynth/LinkedLibraries/florasynth.dll": "florasynth.dll"
+		},
 		"android": {
 			"debugApplicationIdSuffix": ".debug",
 			"minSdkVersion": 26,

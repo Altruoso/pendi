@@ -16,8 +16,11 @@ import {
   LIBRARY_MAX_BYTES,
   LIBRARY_MEDIA_MAX_BYTES,
   LIBRARY_MEDIA_UPLOAD_MIME,
+  LIBRARY_TREE_BLOB_MIME,
+  LIBRARY_TREE_MAX_BYTES,
   LIBRARY_UPLOAD_MIME,
   libraryMediaExt,
+  libraryTreeExt,
   type CreateLibraryItemRequest,
   type EmojiCatalog,
   type EmojiCatalogEntry,
@@ -128,6 +131,32 @@ export class LibraryService {
       };
     }
 
+    // `tree` (baked-geometry blob + PNG thumbnail) is also stored as-is, each
+    // object presigned straight to its final key. The client presigns twice: once
+    // for the blob (octet-stream) and once for the thumbnail (image/png).
+    if (req.kind === 'tree') {
+      const isThumb = req.contentType === 'image/png';
+      if (!isThumb && req.contentType !== LIBRARY_TREE_BLOB_MIME) {
+        throw new BadRequestException('Unsupported file type');
+      }
+      if (req.size > LIBRARY_TREE_MAX_BYTES) {
+        throw new BadRequestException('File is too large');
+      }
+      const ext = libraryTreeExt(req.contentType);
+      const key = `library/${userId}/tree/${randomUUID()}.${ext}`;
+      const signed = await this.storage.presignPut(
+        key,
+        req.contentType,
+        req.sha256 ? { sha256Hex: req.sha256 } : undefined,
+      );
+      return {
+        rawKey: key,
+        uploadUrl: signed.url,
+        requiredHeaders: signed.requiredHeaders,
+        expiresAt: signed.expiresAt,
+      };
+    }
+
     if (!LIBRARY_UPLOAD_MIME.has(req.contentType)) {
       throw new BadRequestException('Unsupported file type');
     }
@@ -154,6 +183,7 @@ export class LibraryService {
     req: CreateLibraryItemRequest,
   ): Promise<LibraryItem> {
     if (req.kind === 'media') return this.createMedia(userId, req);
+    if (req.kind === 'tree') return this.createTree(userId, req);
     if (!req.rawKey.startsWith(`library/${userId}/raw/`)) {
       throw new BadRequestException('Invalid upload key');
     }
@@ -254,6 +284,58 @@ export class LibraryService {
     });
     const item = await this.toWire(row, userId);
     if (!item) throw new ServiceUnavailableException('Could not store media');
+    return item;
+  }
+
+  /** Finalize a `tree`: the baked-geometry blob and the PNG thumbnail were each
+   *  presigned straight to their final keys under `library/{userId}/tree/`. We
+   *  verify both, then record the row (key = blob, previewKey = thumb, plus the
+   *  re-bakeable recipe). Nothing is decoded server-side. */
+  private async createTree(
+    userId: string,
+    req: CreateLibraryItemRequest,
+  ): Promise<LibraryItem> {
+    if ((req.scope ?? 'user') !== 'user') {
+      throw new BadRequestException('Trees are personal');
+    }
+    const prefix = `library/${userId}/tree/`;
+    if (
+      !req.rawKey.startsWith(prefix) ||
+      !req.thumbRawKey?.startsWith(prefix)
+    ) {
+      throw new BadRequestException('Invalid upload key');
+    }
+    if (!req.treeSpec) {
+      throw new BadRequestException('A tree needs its recipe');
+    }
+    const [blob, thumb] = await Promise.all([
+      this.storage.headObjectAfterUpload(req.rawKey),
+      this.storage.headObjectAfterUpload(req.thumbRawKey),
+    ]);
+    if (!blob || !thumb) {
+      throw new BadRequestException('Upload not found');
+    }
+    if (blob.size > LIBRARY_TREE_MAX_BYTES) {
+      await this.storage.deleteObject(req.rawKey).catch(() => undefined);
+      await this.storage.deleteObject(req.thumbRawKey).catch(() => undefined);
+      throw new BadRequestException('Tree is too large');
+    }
+    const id = randomUUID();
+    const row = await this.library.createItem(id, {
+      user: userId,
+      scope: 'user',
+      kind: 'tree',
+      keywords: req.keywords ?? [],
+      source: 'upload',
+      key: req.rawKey,
+      previewKey: req.thumbRawKey,
+      treeSpec: req.treeSpec,
+      mimeType: LIBRARY_TREE_BLOB_MIME,
+      size: blob.size,
+      createdAt: new Date().toISOString(),
+    });
+    const item = await this.toWire(row, userId);
+    if (!item) throw new ServiceUnavailableException('Could not store tree');
     return item;
   }
 
@@ -391,13 +473,21 @@ export class LibraryService {
       this.mediaUrlCache.delete(row.key);
       await this.storage.deleteObject(row.key).catch(() => undefined);
     }
+    // A tree also owns its thumbnail object.
+    if (row.kind === 'tree' && row.previewKey) {
+      this.mediaUrlCache.delete(row.previewKey);
+      await this.storage.deleteObject(row.previewKey).catch(() => undefined);
+    }
   }
 
   // ── Wire mapping ─────────────────────────────────────────────────────────────
 
   private async resolveUrl(row: LibraryItemRow): Promise<string | undefined> {
     if (row.source === 'upload' && row.key) {
-      if (row.kind === 'media') return this.resolveMediaUrl(row.key);
+      // media + the tree blob are heavy and immutable — long-lived cacheable url.
+      if (row.kind === 'media' || row.kind === 'tree') {
+        return this.resolveMediaUrl(row.key);
+      }
       try {
         return (await this.storage.presignGet(row.key, LIBRARY_GET_TTL)).url;
       } catch {
@@ -436,6 +526,11 @@ export class LibraryService {
   ): Promise<LibraryItem | null> {
     const url = await this.resolveUrl(row);
     if (!url) return null;
+    // A tree's thumbnail lives at its own key — mint the same cacheable GET.
+    const previewUrl =
+      row.kind === 'tree' && row.previewKey
+        ? await this.resolveMediaUrl(row.previewKey)
+        : row.previewUrl;
     return clean<LibraryItem>({
       id: row.id,
       kind: row.kind,
@@ -446,7 +541,8 @@ export class LibraryService {
       source: row.source,
       key: row.source === 'upload' ? row.key : undefined,
       url,
-      previewUrl: row.previewUrl,
+      previewUrl,
+      treeSpec: row.treeSpec,
       mp4Url: row.mp4Url,
       blurPreview: row.blurPreview,
       mimeType: row.mimeType,

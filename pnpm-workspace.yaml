@@ -17,6 +17,9 @@ catalog:
   "@types/d3-array": 3.2.2
   # Customizable home widget board — drag + resize + grid placement (MIT).
   gridstack: 12.6.0
+  # 3D tree widget (FloraSynth) — THREE.js renderer for baked tree geometry.
+  three: 0.180.0
+  "@types/three": 0.180.0
   prettier: 3.6.2
   prettier-plugin-svelte: 3.4.0
   prettier-plugin-tailwindcss: 0.6.14

@@ -11,7 +11,7 @@
 	import { natureDefaultsForKind } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';

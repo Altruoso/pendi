@@ -70,6 +70,16 @@
 			"svelte": "./dist/components/cycle-band-chart.svelte",
 			"default": "./dist/components/cycle-band-chart.svelte"
 		},
+		"./tally-chart": {
+			"types": "./dist/components/tally-chart.svelte.d.ts",
+			"svelte": "./dist/components/tally-chart.svelte",
+			"default": "./dist/components/tally-chart.svelte"
+		},
+		"./responsive-modal": {
+			"types": "./dist/components/responsive-modal.svelte.d.ts",
+			"svelte": "./dist/components/responsive-modal.svelte",
+			"default": "./dist/components/responsive-modal.svelte"
+		},
 		"./cycle-donut": {
 			"types": "./dist/components/cycle-donut.svelte.d.ts",
 			"svelte": "./dist/components/cycle-donut.svelte",

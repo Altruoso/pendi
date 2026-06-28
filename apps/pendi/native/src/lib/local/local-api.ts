@@ -3,21 +3,47 @@ import type {
 	CreatePursuitRequest,
 	FinishPushRequest,
 	HealthSnapshot,
+	LibraryItem,
+	LibraryItemKind,
 	LogCycleActualsRequest,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
 	ProfileQuotas,
 	ReorderPursuitsRequest,
 	SaveOverrideRequest,
+	SaveTreeInput,
 	ScheduleUpdateRequest,
 	ScheduleVersion,
+	TreeSpec,
 	UpdatePursuitRequest,
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
+import { LIBRARY_TREE_BLOB_MIME } from '@pendi/types';
+import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
+
+/** Build a `tree` LibraryItem from a locally-stored row — the inline base64 blob
+ *  and thumbnail become `data:` urls the widget fetches directly (no S3, no
+ *  presigning), mirroring how on-device avatars are served. */
+function treeRowToItem(row: LibraryItemRow): LibraryItem {
+	return {
+		id: row.id,
+		kind: 'tree',
+		scope: row.scope,
+		owned: true,
+		keywords: row.keywords ?? [],
+		source: 'upload',
+		url: `data:${LIBRARY_TREE_BLOB_MIME};base64,${row.blobData ?? ''}`,
+		...(row.previewData ? { previewUrl: `data:image/png;base64,${row.previewData}` } : {}),
+		mimeType: row.mimeType || LIBRARY_TREE_BLOB_MIME,
+		...(row.size != null ? { size: row.size } : {}),
+		...(row.treeSpec ? { treeSpec: row.treeSpec as unknown as TreeSpec } : {}),
+		createdAt: row.createdAt
+	};
+}
 
 /**
  * The embedded-store implementation of the api port: @pendi/data repositories
@@ -261,6 +287,46 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		},
 		deleteAvatar: async () => {
 			await repos.avatars.remove(LOCAL_USER);
+		},
+
+		// ── Tree library (on-device: inline base64 blob + thumbnail, no S3) ────
+		// Trees are the one library kind that persists locally — they're baked from
+		// the on-device studio, so the bytes are already in hand. Other kinds
+		// (emoji/sticker/gif/media) still need the server. The blob + thumbnail are
+		// stored inline and served back as `data:` urls the widget fetches directly.
+		saveTree: async (input: SaveTreeInput): Promise<LibraryItem> => {
+			const id = crypto.randomUUID();
+			const row: Omit<LibraryItemRow, 'id'> = {
+				user: LOCAL_USER,
+				scope: 'user',
+				kind: 'tree',
+				keywords: input.keywords ?? [],
+				source: 'upload',
+				treeSpec: input.spec as unknown as Record<string, unknown>,
+				blobData: bytesToBase64(new Uint8Array(input.blob)),
+				previewData: bytesToBase64(new Uint8Array(input.thumbnail)),
+				mimeType: LIBRARY_TREE_BLOB_MIME,
+				size: input.blob.byteLength,
+				createdAt: nowIso()
+			};
+			await repos.library.createItem(id, row);
+			return treeRowToItem({ id, ...row });
+		},
+		getLibraryItem: async (id: string): Promise<LibraryItem | null> => {
+			const row = await repos.library.byId(id);
+			return row && row.kind === 'tree' ? treeRowToItem(row) : null;
+		},
+		listLibraryItems: async (kinds?: LibraryItemKind[]): Promise<LibraryItem[]> => {
+			// A tree-only query serves the local library; anything touching the other
+			// (server-bound) kinds keeps teaching that they need a connection.
+			if (kinds?.length && kinds.every((k) => k === 'tree')) {
+				const rows = await repos.library.listByKinds(LOCAL_USER, ['tree']);
+				return rows.map(treeRowToItem);
+			}
+			return serverOnly('Emoji library');
+		},
+		deleteLibraryItem: async (id: string): Promise<void> => {
+			await repos.library.removeById(id);
 		},
 
 		// ── Day planning (the on-device core) ───────────────────────────────

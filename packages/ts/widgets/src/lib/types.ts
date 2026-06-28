@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
-import type { GeneratedDayPlan, OnboardingProfile, Todo } from '@pendi/types';
+import type { GeneratedDayPlan, OnboardingProfile, Todo, TreeSpec } from '@pendi/types';
+import type { TrackerConfig } from './tree-tracker.js';
 
 /**
  * A library media item resolved to something a widget can render. The app
@@ -41,6 +42,41 @@ export interface MediaWidgetConfig {
 
 /** Transition kinds in display order (the picker's segmented control). */
 export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'zoom', 'blur'];
+
+/**
+ * A library `tree` resolved to what the widget needs to render baked geometry.
+ * `url` is the cacheable baked-geometry blob (the widget fetches + decodes it via
+ * @pendi/florasynth); `treeSpec` drives foliage/light; `previewUrl` is a thumbnail
+ * for the first paint while the blob streams in.
+ */
+export interface ResolvedTree {
+	url: string;
+	previewUrl?: string;
+	treeSpec: TreeSpec;
+	name?: string;
+}
+
+/** The tree widget's per-placement config (stored on `PlacedWidget.config`). */
+export interface TreeWidgetConfig {
+	/** Library item id of the saved tree to render. */
+	treeItemId?: string;
+	/** Tap-to-water progress: number of waterings. Age = start + waters × perTap. */
+	waters?: number;
+	/** Editable environment (overrides the tree's defaults per placement). */
+	sky?: string; // SkyPreset id
+	ground?: string; // GroundPreset id
+	/** Growth years added per tap (overrides the saved tree's growthPerTapYears). */
+	waterPerTap?: number;
+	/** User-downloaded Poly Haven assets (equirect HDRI url; ground PBR base url). */
+	skyHdrUrl?: string;
+	groundTexUrl?: string;
+	/** What this tree counts each day (label/unit/goal/symbol/colours) — watering
+	 *  the tree adds 1. Absent → the default "Water you drank" tracker. */
+	tracker?: Partial<TrackerConfig>;
+	/** The daily counts: ISO date → count, kept on the placement (synced like
+	 *  `waters`). Bounded to recent days. */
+	tally?: Record<string, number>;
+}
 
 /**
  * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
@@ -93,6 +129,15 @@ export interface WidgetContext {
 	 *  while resolving (show a loader), `null` when missing/deleted (invite a
 	 *  re-pick), or a {@link ResolvedMedia}. Reactive: re-runs when it lands. */
 	resolveMedia?: (id: string) => ResolvedMedia | null | undefined;
+	/** Resolve a library `tree` id to its baked-geometry blob + recipe — app-owned,
+	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
+	 *  missing, else a {@link ResolvedTree}). */
+	resolveTree?: (id: string) => ResolvedTree | null | undefined;
+	/** Fetch a (possibly cross-origin) asset's raw bytes — app-owned so the native
+	 *  shell can route it through a CORS-bypassing transport (the WebView's own
+	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it
+	 *  for its baked-geometry blob; falls back to `fetch` when not provided. */
+	fetchAsset?: (url: string) => Promise<ArrayBuffer>;
 }
 
 /** Props every widget component receives. */
@@ -107,6 +152,10 @@ export interface WidgetProps {
 	/** Open this placement's configuration (e.g. the media picker). The board
 	 *  wires it to an app-owned dialog; undefined when no configurator is given. */
 	onConfigure?: () => void;
+	/** Persist a patch to this placement's own config (board wires it to
+	 *  dashboards.setConfig). Lets a widget save interaction state — e.g. the tree
+	 *  widget's tap-to-water stage progress. */
+	onConfigChange?: (patch: Record<string, unknown>) => void;
 }
 
 /** A widget kind in the registry — title, sizes, and its renderer. */

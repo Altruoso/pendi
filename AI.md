@@ -37,6 +37,15 @@ professional. Follow them for any UI change. In short:
   `pnpm --filter @pendi/ui add <component>`. The design system (Tailwind v4 tokens,
   warm theme presets, energy/kind color language) is `@pendi/ui`'s `app.css`, imported
   by the apps via `@pendi/ui/styles`.
+- **Modals are platform-aware: never a bare `Dialog` for an add/create/edit/settings
+  surface.** Use the shared `ResponsiveModal` (`@pendi/ui/responsive-modal`), which
+  renders a centered `Dialog` on desktop (`min-width: 640px`) and a thumb-reachable
+  bottom `Sheet` on phone/native from one bound `open` — both height-capped and
+  scrollable, so tall forms never overflow. Pass `title`/`description` props and the
+  body as children (don't re-add `Dialog.Header` or a per-modal `max-h`). Reserve bare
+  `Dialog` for passive confirm/detail popups, never input surfaces. When a modal grows
+  tall, group its controls into collapsible sections (`@pendi/ui/collapsible`, the
+  Life-tab pattern) rather than letting it scroll into a wall.
 - **Theming** is two axes on `<html>`: `data-theme` (dawn | dusk | light | dark) and
   `data-accent` (clementine default, …), applied client-side from `pendi_prefs`.
 - **Calendars / scheduling** are built on `@internationalized/date` + the shadcn
@@ -73,8 +82,8 @@ concretely:
 any AI tool, do not mention Claude/Codex/Gemini/Copilot in commit messages, and do
 not add "Generated with AI" trailers.
 
-In today's sea of internet slop, nobody cares *which* AI someone used — what matters
-is *who* is filtering that slop and whether they are doing it correctly. AI is a
+In today's sea of internet slop, nobody cares _which_ AI someone used — what matters
+is _who_ is filtering that slop and whether they are doing it correctly. AI is a
 tool, not a colleague you can point to and blame. The human author owns every commit
 and is accountable for it. Write commit messages as the author, full stop.
 

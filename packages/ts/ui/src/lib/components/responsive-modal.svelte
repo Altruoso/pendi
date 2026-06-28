@@ -1,12 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import * as Dialog from '@pendi/ui/dialog';
-	import * as Sheet from '@pendi/ui/sheet';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
+	import * as Sheet from '$lib/components/ui/sheet/index.js';
 
 	// One add/create surface, fit to the platform: a centered Dialog on a wide
 	// pointer screen, a thumb-reachable bottom Sheet on phone/native. A single
 	// bound `open` drives whichever is mounted, so callers never branch on it.
+	// Both variants cap their height and scroll, so tall forms never overflow.
 	let {
 		open = $bindable(false),
 		title,
