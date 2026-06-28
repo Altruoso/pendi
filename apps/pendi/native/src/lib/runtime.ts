@@ -1,5 +1,6 @@
 import { initRuntime, createRemoteApi, resetApi, type PendiApi } from '@pendi/app-core';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http';
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
@@ -10,6 +11,29 @@ import { nativeNotificationsBridge } from './notifications-bridge';
 import { DEFAULT_API_URL } from './api';
 
 let localApi: PendiApi | null = null;
+
+/**
+ * Fetch a binary asset's bytes via the Tauri HTTP plugin so cross-origin reads
+ * (a presigned object-store blob — e.g. a baked tree) aren't blocked by the
+ * WebView's CORS, which the storage host doesn't grant. `data:` blobs (on-device
+ * mode) are decoded inline, avoiding a WebView round-trip on a huge data URL.
+ */
+async function nativeAssetBytes(url: string): Promise<ArrayBuffer> {
+	if (url.startsWith('data:')) {
+		const comma = url.indexOf(',');
+		const data = url.slice(comma + 1);
+		if (/;base64/i.test(url.slice(0, comma))) {
+			const bin = atob(data);
+			const bytes = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+			return bytes.buffer as ArrayBuffer;
+		}
+		return new TextEncoder().encode(decodeURIComponent(data)).buffer as ArrayBuffer;
+	}
+	const res = await tauriHttpFetch(url);
+	if (!res.ok) throw new Error(`asset fetch ${res.status} for ${url}`);
+	return res.arrayBuffer();
+}
 
 /**
  * Wire the shared app (@pendi/app-core) to this shell: runtime-configurable
@@ -37,6 +61,7 @@ export async function initNativeRuntime(): Promise<void> {
 			clear: () => void conn.reset()
 		},
 		fetchImpl: () => f,
+		assetBytes: nativeAssetBytes,
 		// OAuth runs in the system browser (the webview can't navigate to an
 		// external site), returning via the pendi:// deep link.
 		openExternal: (url) => openUrl(url),
@@ -67,6 +92,7 @@ export async function initNativeRuntime(): Promise<void> {
 				clear: () => void conn.reset()
 			},
 			fetchImpl: () => f,
+			assetBytes: nativeAssetBytes,
 			health: healthBridge,
 			lock: lockBridge,
 			stt: sttBridge,

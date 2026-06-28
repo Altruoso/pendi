@@ -118,6 +118,11 @@ export interface WidgetContext {
 	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
 	 *  missing, else a {@link ResolvedTree}). */
 	resolveTree?: (id: string) => ResolvedTree | null | undefined;
+	/** Fetch a (possibly cross-origin) asset's raw bytes — app-owned so the native
+	 *  shell can route it through a CORS-bypassing transport (the WebView's own
+	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it
+	 *  for its baked-geometry blob; falls back to `fetch` when not provided. */
+	fetchAsset?: (url: string) => Promise<ArrayBuffer>;
 }
 
 /** Props every widget component receives. */

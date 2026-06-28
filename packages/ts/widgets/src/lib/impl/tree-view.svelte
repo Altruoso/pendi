@@ -14,7 +14,9 @@
 		textureBaseUrl: string;
 		interactive?: boolean;
 		autoRotate?: boolean;
+		keyboard?: boolean;
 		maxLeaves?: number;
+		onTap?: () => void;
 	}
 	let props: Props = $props();
 </script>

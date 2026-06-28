@@ -35,6 +35,7 @@
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
@@ -223,7 +224,8 @@
 			// stored item id into a cacheable url (the package can't reach `api`).
 			config: {},
 			resolveMedia: (id) => mediaLibrary.resolve(id),
-			resolveTree: (id) => treeLibrary.resolve(id)
+			resolveTree: (id) => treeLibrary.resolve(id),
+			fetchAsset: (url) => runtime.assetBytes(url)
 		})
 	);
 	// A widget's doorway maps to the page's morph for that surface.

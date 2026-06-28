@@ -26,11 +26,17 @@
 		preset: PresetMeta;
 		/** Where bark/foliage textures are served, e.g. "/florasynth/textures/". */
 		textureBaseUrl: string;
-		/** Hand the camera to OrbitControls (expanded view) vs. a passive preview. */
+		/** Hand the camera to OrbitControls (drag/pinch/keys to look around). */
 		interactive?: boolean;
-		/** Slowly spin (tile preview). Ignored when interactive. */
+		/** Slowly spin. Off by default — both surfaces are user-driven now. */
 		autoRotate?: boolean;
+		/** Listen for arrow/+- keys (a global listener) — only the single fullscreen
+		 *  view sets this; tiles don't, so N tiles don't all grab the arrow keys. */
+		keyboard?: boolean;
 		maxLeaves?: number;
+		/** A tap (pointer down+up without a drag) on the canvas — the tile wires this
+		 *  to watering, so a tap waters while a drag orbits. */
+		onTap?: () => void;
 	}
 	let {
 		stage,
@@ -38,11 +44,13 @@
 		preset,
 		textureBaseUrl,
 		interactive = false,
-		autoRotate = true,
-		maxLeaves = 4000
+		autoRotate = false,
+		keyboard = false,
+		maxLeaves = 4000,
+		onTap
 	}: Props = $props();
 
-	const { invalidate } = useThrelte();
+	const { invalidate, dom } = useThrelte();
 	const base = $derived(textureBaseUrl.replace(/\/?$/, '/'));
 
 	// Per-scene texture cache; re-render once each texture lands. Deliberately a
@@ -171,9 +179,9 @@
 		if (interactive && oc) framed = true;
 	});
 
-	// Keyboard look-around for the expanded view: arrows orbit, +/- dolly.
+	// Keyboard look-around for the fullscreen view: arrows orbit, +/- dolly.
 	$effect(() => {
-		if (!interactive) return;
+		if (!interactive || !keyboard) return;
 		const c = cam;
 		const oc = controls;
 		if (!c || !oc) return;
@@ -216,6 +224,32 @@
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
+	});
+
+	// Tap-to-water: a pointerup close to its pointerdown (not a drag) fires onTap.
+	// Lives next to OrbitControls — a drag orbits, a tap waters.
+	$effect(() => {
+		if (!onTap || !dom) return;
+		let sx = 0,
+			sy = 0,
+			st = 0,
+			id = -1;
+		const down = (e: PointerEvent) => {
+			sx = e.clientX;
+			sy = e.clientY;
+			st = e.timeStamp;
+			id = e.pointerId;
+		};
+		const up = (e: PointerEvent) => {
+			if (e.pointerId !== id) return;
+			if (Math.hypot(e.clientX - sx, e.clientY - sy) < 6 && e.timeStamp - st < 350) onTap?.();
+		};
+		dom.addEventListener('pointerdown', down);
+		dom.addEventListener('pointerup', up);
+		return () => {
+			dom.removeEventListener('pointerdown', down);
+			dom.removeEventListener('pointerup', up);
+		};
 	});
 </script>
 
