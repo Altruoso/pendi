@@ -107,14 +107,27 @@
 		return mesh;
 	});
 
-	// Framing from the branch bounding sphere (headroom already baked into radius).
+	// Framing: distance from the bounding sphere (headroom baked into radius), but
+	// the focus point is a STABLE, deterministic spot — horizontally centered on the
+	// tree's extent, at a fixed fraction of its height — not the bounding-sphere
+	// center, which drifts with branch asymmetry and would re-aim the camera at a
+	// different spot each time the tree re-mounts (e.g. after a studio round-trip).
 	const sphere = $derived(geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 1));
 	const frameRadius = $derived(sphere.radius * 1.3);
 	const dist = $derived(frameRadius / Math.sin((42 * Math.PI) / 180 / 2));
+	const focus = $derived.by(() => {
+		const bb = geometry.boundingBox;
+		if (!bb) return sphere.center.clone();
+		return new THREE.Vector3(
+			(bb.min.x + bb.max.x) / 2,
+			bb.min.y + (bb.max.y - bb.min.y) * 0.42,
+			(bb.min.z + bb.max.z) / 2
+		);
+	});
 	const camPos = $derived<[number, number, number]>([
-		sphere.center.x + dist * 0.55,
-		sphere.center.y + frameRadius * 0.15,
-		sphere.center.z + dist * 0.84
+		focus.x + dist * 0.55,
+		focus.y + frameRadius * 0.15,
+		focus.z + dist * 0.84
 	]);
 	const sun = $derived(lightPosition(spec.lightAngleDeg, frameRadius));
 
@@ -127,7 +140,7 @@
 	const dropTex = makeDropTexture();
 	const rainMat = new THREE.PointsMaterial({
 		map: dropTex,
-		color: 0xbfe0ff,
+		color: 0x6aa6e8,
 		size: 0.08,
 		sizeAttenuation: true,
 		transparent: true,
@@ -225,16 +238,17 @@
 						r.pos[i * 3 + 1] = y;
 					}
 					r.geo.attributes.position.needsUpdate = true;
-					// Fade in fast, hold, fade out — peak opacity ~0.75.
+					// Fade in fast, hold, fade out — peak opacity ~0.6.
 					const t = rainT / RAIN_DURATION;
+					const peak = 0.6;
 					rainMat.opacity =
 						t >= 1
 							? 0
 							: t < 0.18
-								? (t / 0.18) * 0.75
+								? (t / 0.18) * peak
 								: t > 0.6
-									? (1 - (t - 0.6) / 0.4) * 0.75
-									: 0.75;
+									? (1 - (t - 0.6) / 0.4) * peak
+									: peak;
 					if (rainT >= RAIN_DURATION) rainActive = false;
 				} else {
 					rainActive = false;
@@ -253,9 +267,9 @@
 		c.width = c.height = 32;
 		const ctx = c.getContext('2d')!;
 		const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-		g.addColorStop(0, 'rgba(255,255,255,1)');
-		g.addColorStop(0.45, 'rgba(220,238,255,0.85)');
-		g.addColorStop(1, 'rgba(180,210,255,0)');
+		g.addColorStop(0, 'rgba(186,222,255,0.95)');
+		g.addColorStop(0.5, 'rgba(110,170,235,0.55)');
+		g.addColorStop(1, 'rgba(80,140,215,0)');
 		ctx.fillStyle = g;
 		ctx.fillRect(0, 0, 32, 32);
 		return new THREE.CanvasTexture(c);
@@ -277,10 +291,10 @@
 		c.updateProjectionMatrix();
 		const oc = controls;
 		if (oc) {
-			oc.target.set(sphere.center.x, sphere.center.y, sphere.center.z);
+			oc.target.set(focus.x, focus.y, focus.z);
 			oc.update();
 		} else {
-			c.lookAt(sphere.center);
+			c.lookAt(focus);
 		}
 		invalidate();
 		// Only freeze the expanded camera once OrbitControls is actually wired.

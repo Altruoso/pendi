@@ -129,7 +129,7 @@
 </script>
 
 <div
-	class="relative size-full overflow-hidden rounded-xl border bg-gradient-to-b from-sky-50 to-emerald-50/40"
+	class="relative size-full overflow-hidden rounded-xl border bg-gradient-to-b from-sky-300 via-sky-100 to-emerald-100"
 >
 	{#if !treeId}
 		<button
@@ -210,7 +210,7 @@
 {#if fullscreen}
 	<div
 		use:portal
-		class="fixed inset-0 z-50 bg-gradient-to-b from-sky-50 to-emerald-100"
+		class="fixed inset-0 z-50 bg-gradient-to-b from-sky-400 via-sky-200 to-emerald-100"
 		role="dialog"
 		aria-modal="true"
 		aria-label="Tree fullscreen view"
