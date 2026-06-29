@@ -21,14 +21,51 @@ class TodosData {
 		}
 	};
 
-	add = async (title: string) => {
+	add = async (
+		title: string,
+		opts?: {
+			deadline?: string;
+			remindAt?: string;
+			priority?: number;
+			notBefore?: string;
+			emailReminder?: boolean;
+		}
+	) => {
 		const t = title.trim();
 		if (!t) return;
 		try {
-			const created = await api.createTodo({ title: t, emailReminder: false });
+			const created = await api.createTodo({
+				title: t,
+				deadline: opts?.deadline,
+				remindAt: opts?.remindAt,
+				priority: opts?.priority,
+				notBefore: opts?.notBefore,
+				emailReminder: opts?.emailReminder ?? false
+			});
 			this.items = [created, ...this.items];
 		} catch {
 			toast.error("Couldn't add that.");
+		}
+	};
+
+	/** Patch an existing to-do (deadline / reminder / priority / notBefore / title), so
+	 *  the dashboard widget can set the same fields the to-dos page does. Optimistic. */
+	update = async (
+		todo: Todo,
+		patch: {
+			deadline?: string;
+			remindAt?: string;
+			priority?: number;
+			notBefore?: string;
+			title?: string;
+		}
+	) => {
+		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...patch } : x));
+		try {
+			await api.updateTodo(todo.id, patch);
+		} catch {
+			toast.error("Couldn't update that.");
+			await this.load();
 		}
 	};
 

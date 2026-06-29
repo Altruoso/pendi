@@ -34,16 +34,20 @@
 
 	let {
 		ctx,
-		onOpenWidget,
-		onConfigure
+		onOpenWidget
 	}: {
 		ctx: WidgetContext;
-		onOpenWidget: (type: string) => void;
-		/** Open a placement's app-owned configurator (e.g. the media picker). */
-		onConfigure?: (uid: string, type: string) => void;
+		/** Legacy tile-open hook. Widgets now OWN their detail (they open it
+		 *  internally), so this is optional — kept for any future widget that wants the
+		 *  app to react to a tile tap. */
+		onOpenWidget?: (type: string) => void;
 	} = $props();
 
 	let editing = $state(false);
+	// The placement whose edit-mode gear was tapped — the widget OWNS its config
+	// UI, so the board just signals which one to open (via the `configuring` prop)
+	// and clears the flag when the widget reports it closed.
+	let configuringUid = $state<string | null>(null);
 	let paletteOpen = $state(false);
 	let switcherOpen = $state(false);
 	let grid: GridStack | undefined;
@@ -321,12 +325,12 @@
 											<span class="truncate">{T.title}</span>
 										</span>
 										<span class="flex shrink-0 items-center gap-0.5">
-											{#if T.configurable && onConfigure}
+											{#if T.configurable}
 												<button
 													type="button"
 													class="rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
 													aria-label="Configure widget"
-													onclick={() => onConfigure?.(w.uid, w.type)}
+													onclick={() => (configuringUid = w.uid)}
 												>
 													<Settings2 class="size-3" />
 												</button>
@@ -357,8 +361,11 @@
 										size={w.size}
 										ctx={{ ...ctx, config: w.config ?? {} }}
 										{editing}
-										onOpen={() => onOpenWidget(w.type)}
-										onConfigure={onConfigure ? () => onConfigure(w.uid, w.type) : undefined}
+										onOpen={onOpenWidget ? () => onOpenWidget(w.type) : undefined}
+										configuring={configuringUid === w.uid}
+										onConfigureDone={() => {
+											if (configuringUid === w.uid) configuringUid = null;
+										}}
 										onConfigChange={(patch) => dashboards.setConfig(w.uid, patch)}
 									/>
 								</div>

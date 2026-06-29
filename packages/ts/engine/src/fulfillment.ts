@@ -26,14 +26,17 @@ import type {
   GeneratedDayPlan,
   OnboardingProfile,
   QuotaReport,
+  Reminder,
   Rhythm,
   RhythmCategory,
   TimeKind,
+  Todo,
   WeatherSummary,
 } from "@pendi/types";
 import { FULFILLMENT_TUNING } from "./catalog.js";
 import { quotaReportFor } from "./pursuits.js";
 import { rankRhythms } from "./rhythms.js";
+import { dayReferenceMs, todoDeadlineMs, urgencyScore } from "./urgency.js";
 
 /** Priority of an unmet quota: a base for the signal plus the size of the
  *  shortfall, so the budget furthest under its target leads (value-per-need). */
@@ -46,7 +49,9 @@ export type FulfillmentSignal =
   | "nap"
   | "youTime"
   | "social"
-  | "rhythm";
+  | "rhythm"
+  | "todo"
+  | "reminder";
 
 export interface FulfillmentRow {
   /** Stable key for per-row snooze / decaying cooldown (UI-owned state). */
@@ -73,11 +78,36 @@ export interface FulfillmentInput {
   date: string;
   /** Optional — when the UI has loaded them, adds "rhythm" reach rows. */
   rhythms?: Rhythm[];
+  /** Open to-dos — surfaced as "todo" reach rows, scored by priority × deadline
+   *  ({@link urgencyScore}), ranked ABOVE leisure/rhythm rows. */
+  todos?: Todo[];
+  /** Pending reminders — surfaced as "reminder" reach rows (those mirroring a
+   *  to-do via entityRef are skipped to avoid duplicates). */
+  reminders?: Reminder[];
   /** Row ids the user dismissed/snoozed this cycle (cooldown lives in the UI). */
   suppressed?: ReadonlyArray<string>;
   weather?: WeatherSummary;
   /** Max REACH rows (keep rows are always surfaced). Default 3. */
   maxReach?: number;
+}
+
+/** A warm "<title>, due …" one-liner for a to-do / reminder reach row. */
+function dueReason(
+  title: string,
+  deadline: string | undefined,
+  date: string,
+): string {
+  if (!deadline) return `${title}.`;
+  const day = deadline.slice(0, 10);
+  if (day < date) return `${title} is overdue.`;
+  if (day === date) return `${title} is due today.`;
+  const days = Math.round(
+    (Date.parse(`${day}T00:00:00`) - Date.parse(`${date}T00:00:00`)) /
+      86_400_000,
+  );
+  if (days === 1) return `${title} is due tomorrow.`;
+  if (days <= 7) return `${title}, due in ${days} days.`;
+  return `${title}, due ${day}.`;
 }
 
 /** RhythmCategory → a sensible event prefill (mirrors rhythm-nudge.svelte). */
@@ -137,7 +167,7 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
  * rows by largest actionable need.
  */
 export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
-  const { plan, profile, date, rhythms, weather } = input;
+  const { plan, profile, date, rhythms, todos, reminders, weather } = input;
   const maxReach = input.maxReach ?? 3;
   const suppressed = new Set(input.suppressed ?? []);
   const blocks = plan.blocks ?? [];
@@ -196,6 +226,68 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
         ),
       });
     }
+  }
+
+  // To-dos + reminders — the deadline-driven work the day should make room for.
+  // Scored by priority × deadline proximity (urgencyScore), based at reachTodoBase
+  // so they ALWAYS outrank quiet rhythms (leisure), and an urgent one climbs past
+  // the quota deficits too. The reach cap + sort then surface the most pressing.
+  const refMs = dayReferenceMs(date);
+  const todoRow = (
+    idPrefix: string,
+    signal: "todo" | "reminder",
+    title: string,
+    deadline: string | undefined,
+    deadlineMs: number | null,
+    priority: number | undefined,
+    id: string,
+  ): FulfillmentRow => ({
+    id: `${idPrefix}-${id}`,
+    kind: "reach",
+    signal,
+    reason: dueReason(title, deadline, date),
+    prefill: { title, kind: "personal", activityType: "other" },
+    score:
+      FULFILLMENT_TUNING.reachTodoBase +
+      FULFILLMENT_TUNING.reachTodoWeight *
+        urgencyScore({ priority, deadlineMs, referenceMs: refMs }),
+  });
+  // A `notBefore` gate hides an item from recommendations until that day arrives
+  // (e.g. an exam registration that opens later) — the moment it does, its priority
+  // takes over. Day-granular against the viewed date (ISO prefixes sort = sort).
+  const gated = (notBefore?: string) =>
+    !!notBefore && notBefore.slice(0, 10) > date;
+  for (const t of todos ?? []) {
+    if (t.status !== "open") continue;
+    if (gated(t.notBefore)) continue;
+    reach.push(
+      todoRow(
+        "reach-todo",
+        "todo",
+        t.title,
+        t.deadline,
+        todoDeadlineMs(t.deadline),
+        t.priority,
+        t.id,
+      ),
+    );
+  }
+  for (const r of reminders ?? []) {
+    if (r.status !== "pending") continue;
+    if (r.entityRef?.kind === "todo") continue; // mirrors a to-do; avoid a dupe row
+    if (gated(r.notBefore)) continue;
+    const ms = Date.parse(r.dueAt);
+    reach.push(
+      todoRow(
+        "reach-reminder",
+        "reminder",
+        r.message,
+        r.dueAt.slice(0, 10),
+        Number.isNaN(ms) ? null : ms,
+        r.priority,
+        r.id,
+      ),
+    );
   }
 
   // Rhythms that have gone quiet — no auto-placer exists for these, so they are

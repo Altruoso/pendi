@@ -8,8 +8,8 @@
 	import { Label } from '@pendi/ui/label';
 	import { ChevronDown, ImageDown, X } from '@lucide/svelte';
 	import TallyChart from '@pendi/ui/tally-chart';
-	import TreeAssetBrowser from './tree-asset-browser.svelte';
-	import { hdriUrl, textureUrls } from '../polyhaven.js';
+	import TreeAssetBrowser from './asset-browser.svelte';
+	import { hdriUrl, textureUrls } from '../../polyhaven.js';
 	import {
 		SKY_PRESETS,
 		GROUND_PRESETS,
@@ -17,8 +17,8 @@
 		WATER_PER_TAP_MAX,
 		skyPreset,
 		groundPreset
-	} from '../tree-env.js';
-	import { TRACKER_SYMBOLS, TRACKER_COLORS, type TrackerConfig } from '../tree-tracker.js';
+	} from '../../tree-env.js';
+	import { TRACKER_SYMBOLS, TRACKER_COLORS, type TrackerConfig } from '../../tree-tracker.js';
 
 	type EnvPatch = {
 		sky?: string;

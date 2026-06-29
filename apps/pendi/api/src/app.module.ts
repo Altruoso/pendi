@@ -21,6 +21,7 @@ import { ClipsModule } from './clips/clips.module';
 import { LibraryModule } from './library/library.module';
 import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
+import { JournalModule } from './journal/journal.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
 import { RhythmsModule } from './rhythms/rhythms.module';
 import { SocialModule } from './social/social.module';
@@ -60,6 +61,7 @@ import { AppConfigModule } from './config/config.module';
     LibraryModule,
     FeedsModule,
     TodosModule,
+    JournalModule,
     PursuitsModule,
     RhythmsModule,
     SocialModule,

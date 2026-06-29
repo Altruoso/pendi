@@ -77,11 +77,13 @@ export class TodosController {
     if (fields.remindAt) {
       await this.remindersRepo.createFor(userId, {
         message: fields.deadline
-          ? `${fields.title} — due ${fields.deadline}.`
+          ? `${fields.title}, due ${fields.deadline}.`
           : fields.title,
         dueAt: fields.remindAt,
         email: emailReminder,
         status: 'pending',
+        priority: fields.priority,
+        notBefore: fields.notBefore,
         entityRef: { kind: 'todo', id: todo.id },
         createdAt: new Date().toISOString(),
       });

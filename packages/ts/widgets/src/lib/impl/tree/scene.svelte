@@ -19,7 +19,7 @@
 		type PresetMeta,
 		type TreeSpec
 	} from '@pendi/florasynth';
-	import { skyPreset, groundPreset } from '../tree-env.js';
+	import { skyPreset, groundPreset } from '../../tree-env.js';
 
 	interface Props {
 		stage: BakedStage;

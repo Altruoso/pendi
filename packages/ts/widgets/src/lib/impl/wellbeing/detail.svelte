@@ -1,89 +1,80 @@
 <script lang="ts">
+	// The Wellbeing donut, up close — the wellbeing widget's detail PAGE. The host
+	// routes to it (in place of the board), morphing from the tile via the shared
+	// `wellbeing-donut` View Transition name. Shows how the cycle's hours sit against
+	// the dashed research-ideal (CycleSummary, full), then "ways to reach the ideal" —
+	// the keyless composeFulfillment recommender. Keep rows point at an already-placed
+	// block ("Show on timeline" → ctx.focusBlock); reach rows place a reversible block
+	// then focus it ("Plan & show" → ctx.requestPlanEvent). All app interaction is via
+	// capabilities on `ctx`; the package never reaches app internals.
 	import { onMount } from 'svelte';
-	import type {
-		ActivityType,
-		GeneratedDayPlan,
-		OnboardingProfile,
-		Rhythm,
-		TimeKind
-	} from '@pendi/types';
+	import type { Rhythm } from '@pendi/types';
 	import { composeFulfillment, cycleDonutModel, type FulfillmentRow } from '@pendi/engine';
 	import CycleSummary from '@pendi/ui/cycle-summary';
 	import { Button } from '@pendi/ui/button';
 	import { ChevronLeft, ChevronRight, Sparkles } from '@lucide/svelte';
-	import { api } from '$lib/api.js';
-	import { prefs } from '$lib/prefs.svelte.js';
-	import { health } from '$lib/health.svelte.js';
+	import type { WidgetDetailProps } from '../../types.js';
 
-	// The Wellbeing donut, up close: how today's hours sit against the dashed
-	// research-ideal (CycleSummary, full), then "ways to reach the ideal" — the
-	// keyless composeFulfillment recommender (the same one Make room uses). Keep
-	// rows point at an already-placed block ("Show on timeline"); reach rows place
-	// a reversible block then focus it ("Plan & show"). Morphs out of the widget
-	// via the shared `wellbeing-donut` View Transition name.
-	let {
-		plan,
-		profile,
-		date,
-		centerTitle = 'Today',
-		centerSub = '',
-		onFocusBlock,
-		onPlanAndFocus,
-		onClose
-	}: {
-		plan: GeneratedDayPlan;
-		profile: OnboardingProfile;
-		date: string;
-		centerTitle?: string;
-		centerSub?: string;
-		onFocusBlock: (uid: string) => void;
-		onPlanAndFocus: (p: { title: string; kind: TimeKind; activityType: ActivityType }) => void;
-		onClose: () => void;
-	} = $props();
+	let { ctx, onClose }: WidgetDetailProps = $props();
+
+	const todayStr = new Date().toISOString().slice(0, 10);
+	const centerTitle = $derived(
+		ctx.isToday ? 'Today' : ctx.date < todayStr ? 'That day' : 'Planned'
+	);
 
 	let rhythms = $state<Rhythm[]>([]);
 	onMount(async () => {
-		if (!prefs.current.rhythmNudge) return;
+		if (!ctx.rhythmNudge || !ctx.getRhythms) return;
 		try {
-			rhythms = await api.getRhythms();
+			rhythms = await ctx.getRhythms();
 		} catch {
 			/* no rhythms → no rhythm rows */
 		}
 	});
 
-	const measuredSleepMin = $derived(
-		health.snapshot?.nights.find((n) => n.date === date)?.asleepMin ?? null
-	);
-	const measuredMovementMin = $derived(
-		health.snapshot?.workoutHistory?.find((w) => w.date === date)?.minutes ?? null
-	);
 	const model = $derived.by(() => {
-		if (!plan.balance) return null;
+		if (!ctx.plan?.balance || !ctx.profile) return null;
 		try {
 			return cycleDonutModel({
-				balance: plan.balance,
-				quota: plan.quota,
-				profile,
-				measuredSleepMin,
-				measuredMovementMin
+				balance: ctx.plan.balance,
+				quota: ctx.plan.quota,
+				profile: ctx.profile,
+				measuredSleepMin: ctx.measuredSleepMin,
+				measuredMovementMin: ctx.measuredMovementMin
 			});
 		} catch {
 			return null;
 		}
 	});
 	const rows = $derived.by((): FulfillmentRow[] => {
+		if (!ctx.plan || !ctx.profile) return [];
 		try {
 			return composeFulfillment({
-				plan,
-				profile,
-				date,
-				rhythms: prefs.current.rhythmNudge ? rhythms : [],
-				weather: plan.weather
+				plan: ctx.plan,
+				profile: ctx.profile,
+				date: ctx.date,
+				rhythms: ctx.rhythmNudge ? rhythms : [],
+				weather: ctx.plan.weather
 			});
 		} catch {
 			return [];
 		}
 	});
+
+	// "Show on timeline" / "Plan & show" close this detail and hand off to the app
+	// (which owns the timeline + the schedule mutation).
+	function focus(uid: string) {
+		onClose();
+		ctx.focusBlock?.(uid);
+	}
+	function plan(prefill: {
+		title: string;
+		kind: import('@pendi/types').TimeKind;
+		activityType: import('@pendi/types').ActivityType;
+	}) {
+		onClose();
+		ctx.requestPlanEvent?.(prefill);
+	}
 </script>
 
 <div style="view-transition-name: wellbeing-donut">
@@ -100,7 +91,6 @@
 				variant="full"
 				size="lg"
 				{centerTitle}
-				{centerSub}
 				ariaLabel="How today's hours sit against your targets — the dashed inner ring is the ideal"
 			/>
 			<p class="mt-3 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
@@ -129,7 +119,7 @@
 							<button
 								type="button"
 								class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-								onclick={() => onFocusBlock(r.blockUid!)}
+								onclick={() => focus(r.blockUid!)}
 							>
 								Show on timeline <ChevronRight class="size-3.5" />
 							</button>
@@ -137,7 +127,7 @@
 							<button
 								type="button"
 								class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-								onclick={() => onPlanAndFocus(r.prefill!)}
+								onclick={() => plan(r.prefill!)}
 							>
 								Plan &amp; show <ChevronRight class="size-3.5" />
 							</button>

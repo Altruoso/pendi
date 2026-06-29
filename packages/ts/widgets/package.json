@@ -44,6 +44,7 @@
 		"@pendi/florasynth": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
+		"@pendi/widget-sdk": "workspace:*",
 		"@threlte/core": "^8.5.16",
 		"@threlte/extras": "^9.21.0",
 		"gridstack": "catalog:",

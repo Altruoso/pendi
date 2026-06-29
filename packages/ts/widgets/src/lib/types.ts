@@ -1,6 +1,31 @@
-import type { Component } from 'svelte';
-import type { GeneratedDayPlan, OnboardingProfile, Todo, TreeSpec } from '@pendi/types';
+import type {
+	WidgetProps as SdkWidgetProps,
+	WidgetType as SdkWidgetType,
+	WidgetDetailProps as SdkWidgetDetailProps
+} from '@pendi/widget-sdk';
+import type {
+	ActivityType,
+	EnergyPoint,
+	FeedItem,
+	GeneratedDayPlan,
+	LibraryItem,
+	LibraryItemKind,
+	MediaRelease,
+	OnboardingProfile,
+	PlanBlock,
+	Reminder,
+	Rhythm,
+	TimeKind,
+	Todo,
+	TreeSpec,
+	WeatherEvent
+} from '@pendi/types';
+import type { CycleDonutModel } from '@pendi/engine';
 import type { TrackerConfig } from './tree-tracker.js';
+
+// The neutral board/sizing contract lives in @pendi/widget-sdk. Re-export the
+// pieces catalog code refers to so imports stay single-sourced here.
+export type { WidgetSize, PlacedWidget, BoardLayout } from '@pendi/widget-sdk';
 
 /**
  * A library media item resolved to something a widget can render. The app
@@ -42,6 +67,14 @@ export interface MediaWidgetConfig {
 
 /** Transition kinds in display order (the picker's segmented control). */
 export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'zoom', 'blur'];
+
+/** The Motivator widget's per-placement config. The default shown line is always
+ *  the day's personal intro (then Pendi's own warm lines); `webQuotes` opts the
+ *  tile into ALSO drawing from a free public quote API as a tap-through extra. Off
+ *  by default — Pendi's own voice + your day's guidance, not generic web lines. */
+export interface MotivatorWidgetConfig {
+	webQuotes?: boolean;
+}
 
 /**
  * A library `tree` resolved to what the widget needs to render baked geometry.
@@ -109,23 +142,12 @@ export interface TreeWidgetConfig {
 }
 
 /**
- * Widget size variants, keyed on shape (columns × rows). The dashboard's grid
- * width (set by its type in Phase 2) decides how many fit per row; here a widget
- * just declares which footprints it supports. `densityOf` (sizes.ts) buckets
- * these so a widget only writes a couple of layouts, not nine.
+ * Pendi's widget CONTEXT — the concrete `Ctx` the catalog specializes the SDK's
+ * generic {@link SdkWidgetProps}/{@link SdkWidgetType} with. It carries the live
+ * domain data the board owns (none refetch the plan) PLUS the capability methods
+ * the app injects (data resolvers, asset fetch). A widget reads/acts only through
+ * this — never by reaching into app internals.
  */
-export type WidgetSize =
-	| 'tile' // 1×1 — square
-	| 'wide' // 2×1
-	| 'tall' // 1×2
-	| 'block' // 2×2
-	| 'banner' // 3×1
-	| 'column' // 1×3
-	| 'panel' // 3×2
-	| 'tower' // 2×3
-	| 'canvas'; // 3×3
-
-/** Live data the board owns and threads into every widget (none refetch the plan). */
 export interface WidgetContext {
 	plan: GeneratedDayPlan | null;
 	profile: OnboardingProfile | null;
@@ -146,7 +168,29 @@ export interface WidgetContext {
 	todos: {
 		items: Todo[];
 		focusCount: number;
-		add: (title: string) => void;
+		/** Add a to-do; `opts` carries the same deadline / reminder time / priority
+		 *  the to-dos page sets (a reminder is created server-side when `remindAt`). */
+		add: (
+			title: string,
+			opts?: {
+				deadline?: string;
+				remindAt?: string;
+				priority?: number;
+				notBefore?: string;
+				emailReminder?: boolean;
+			}
+		) => void;
+		/** Patch an existing to-do (deadline / reminder time / priority / notBefore / title). */
+		update: (
+			todo: Todo,
+			patch: {
+				deadline?: string;
+				remindAt?: string;
+				priority?: number;
+				notBefore?: string;
+				title?: string;
+			}
+		) => void;
 		toggle: (todo: Todo, done: boolean) => void;
 		remove: (todo: Todo) => void;
 		startFocus: (todo: Todo | null) => void;
@@ -176,58 +220,139 @@ export interface WidgetContext {
 	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it
 	 *  for its baked-geometry blob; falls back to `fetch` when not provided. */
 	fetchAsset?: (url: string) => Promise<ArrayBuffer>;
+	/** Library asset operations — the app's "server methodology" for owning media
+	 *  the user uploads/picks. Exposed so a widget can host its OWN config/edit UI
+	 *  (the Showcase + Tree pickers) without ever reaching the API client. Absent
+	 *  in local-only modes; the widget's picker then shows a teach panel. */
+	library?: WidgetLibrary;
+	/** Whether the user opted into rhythm nudges — the Wellbeing detail folds
+	 *  rhythm suggestions into its "ways to reach the ideal" list when true. */
+	rhythmNudge?: boolean;
+	/** Load the user's rhythms (app-owned). The Wellbeing detail calls it only when
+	 *  {@link rhythmNudge} is set; absent → no rhythm rows. */
+	getRhythms?: () => Promise<Rhythm[]>;
+	/** Open the day timeline focused on a placed block (app-owned cross-surface nav
+	 *  — the Wellbeing detail's "Show on timeline"). */
+	focusBlock?: (uid: string) => void;
+	/** Ask the app to place a reversible one-time block and reveal it focused (the
+	 *  Wellbeing detail's "Plan & show"). The app owns the schedule mutation. */
+	requestPlanEvent?: (prefill: {
+		title: string;
+		kind: TimeKind;
+		activityType: ActivityType;
+	}) => void;
+	/** Open the add-event editor PREFILLED with an activity, so the user sets the
+	 *  real when/where (the Make-room widget's "Plan it" — distinct from
+	 *  {@link requestPlanEvent}, which auto-places). The editor modal stays mounted
+	 *  on the page; app-owned. */
+	planActivity?: (prefill: { title: string; kind: TimeKind; activityType: ActivityType }) => void;
+	/** Remove a placed block by uid (the Make-room widget's "take it off today").
+	 *  App-owned — writes + refetches the day. */
+	dismissBlock?: (uid: string) => void;
+	/** The day-timeline view-model — computed data + bound actions for the your-day
+	 *  widget's OWN detail page. The app keeps the engine derivations (energy curve,
+	 *  bedtime/melatonin/groggy guidance) and the schedule mutations + modals; the
+	 *  widget owns the rendering. */
+	dayView?: DayView;
+	// ── "This day" digest capabilities (the day-digest widget) — app-owned reads,
+	//    since the package can't reach the API client. Absent in modes that lack the
+	//    source (the widget degrades each section gracefully). ────────────────────
+	/** The user's reminders (the widget filters to the viewed date by `dueAt`). */
+	getReminders?: () => Promise<Reminder[]>;
+	/** Episode releases for tracked shows/anime in [from, to] (ISO date/datetime). */
+	getReleases?: (from: string, to: string) => Promise<MediaRelease[]>;
+	/** Newest reader items across the user's feeds (filtered to the day by `publishedAt`). */
+	getFeedItems?: (opts?: { limit?: number }) => Promise<FeedItem[]>;
+	/** The day's journal summary — undefined while loading, null when none, else a
+	 *  preview snippet + media flag. Reactive (re-runs when the entry resolves/edits). */
+	resolveJournal?: (date: string) => JournalSummary | null | undefined;
+	/** Open the full-screen journal compose surface for a date (the app routes to it). */
+	openJournal?: (date: string) => void;
+	/** Open a reader feed item in the app's article sheet (read-here-first, with an
+	 *  "Open original" action) instead of jumping straight to the publisher. */
+	openFeedItem?: (item: FeedItem) => void;
 }
 
-/** Props every widget component receives. */
-export interface WidgetProps {
-	size: WidgetSize;
-	ctx: WidgetContext;
-	/** True while the board is in edit mode — widgets suppress their own taps so
-	 *  drag/resize owns the cell. */
-	editing: boolean;
-	/** Open the widget's detail/page (the board wires this to a View Transition). */
-	onOpen?: () => void;
-	/** Open this placement's configuration (e.g. the media picker). The board
-	 *  wires it to an app-owned dialog; undefined when no configurator is given. */
-	onConfigure?: () => void;
-	/** Persist a patch to this placement's own config (board wires it to
-	 *  dashboards.setConfig). Lets a widget save interaction state — e.g. the tree
-	 *  widget's tap-to-water stage progress. */
-	onConfigChange?: (patch: Record<string, unknown>) => void;
+/** A compact view of a day's journal for the digest tile/detail. */
+export interface JournalSummary {
+	preview: string;
+	hasMedia: boolean;
+	updatedAt?: string;
 }
 
-/** A widget kind in the registry — title, sizes, and its renderer. */
-export interface WidgetType {
-	id: string;
-	title: string;
-	icon: Component;
-	description?: string;
-	allowedSizes: WidgetSize[];
-	defaultSize: WidgetSize;
-	component: Component<WidgetProps>;
-	/** Hide the widget when it has nothing to show (board renders an empty cell). */
-	available?: (ctx: WidgetContext) => boolean;
-	/** Show a "configure" control in edit mode — the widget reads its placement
-	 *  `config` and is set up through `onConfigure` (e.g. the media picker). */
-	configurable?: boolean;
+/**
+ * Everything the your-day widget needs to render the full day timeline detail —
+ * the donut summary + the {@link CycleDonutModel}, the timeline inputs (all
+ * engine/health-derived by the app), and the bound actions (the app keeps the
+ * EventEditor/EventDetails/OfferFreeTime modals + the schedule writes). A
+ * monotonic {@link DayView.focusRequest} lets another widget (the Wellbeing
+ * detail's "Show on timeline") ask the your-day detail to open focused on a block.
+ */
+export interface DayView {
+	/** The cycle donut/needs model for the day (null until the plan lands). */
+	model: CycleDonutModel | null;
+	/** "Today" / a weekday name — the donut's centre + heading. */
+	relLabel: string;
+	isToday: boolean;
+	// ── Timeline inputs (mirror @pendi/ui DayTimeline's props) ──────────────────
+	date: string;
+	blocks: PlanBlock[];
+	energyCurve: EnergyPoint[];
+	wake?: string;
+	sleep?: string;
+	sunrise?: string;
+	sunset?: string;
+	weatherEvents: WeatherEvent[];
+	melatonin?: { start: string; end: string };
+	groggy: { start: string; end: string }[];
+	recBedtime?: string;
+	recWake?: string;
+	recWakeHint?: string;
+	hour12: boolean;
+	/** The next upcoming block, pre-formatted for the "Up next" card. */
+	upNext: { uid: string; title: string; startLabel: string } | null;
+	/** The "Ask Pendi to plan" chat route (the AI is the optional fast path). */
+	planDraftHref: string;
+	/** One-off wake state for this day + the user's usual wake. */
+	wakeOverride?: string;
+	standingWake?: string;
+	/** Set by the app when another surface asks to open the timeline focused on a
+	 *  block; the widget opens its detail on each new `n`. */
+	focusRequest?: { uid: string; n: number };
+	// ── Actions (app-owned; the widget just calls them) ─────────────────────────
+	offerFreeTime: () => void;
+	addEvent: (startMin?: number) => void;
+	editBlock: (block: PlanBlock) => void;
+	moveBlock: (block: PlanBlock, startMin: number) => void;
+	resizeBlock: (block: PlanBlock, startMin: number, durationMin: number) => void;
+	removeBlock: (block: PlanBlock) => void;
+	/** Set / clear the one-off wake for this day (writes + refetches + toasts). */
+	setWake: (value: string) => Promise<void>;
+	clearWake: () => Promise<void>;
 }
 
-/** One widget placed on the board — type + variant + gridstack geometry. */
-export interface PlacedWidget {
-	/** Stable per-placement id (drives the unique view-transition-name). */
-	uid: string;
-	/** WidgetType.id. */
-	type: string;
-	size: WidgetSize;
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-	/** Forward-compat: per-placement config for future widget types. */
-	config?: Record<string, unknown>;
+/** The app-injected library capability a widget's config UI calls. The app keeps
+ *  ownership of presign/upload/cache; the widget owns the picker surface. */
+export interface WidgetLibrary {
+	/** List the user's saved items of the given kinds (rejects when no server). */
+	list: (kinds?: LibraryItemKind[]) => Promise<LibraryItem[]>;
+	/** Upload a media file (presign → PUT → create record), returning the item.
+	 *  Rejects with a human-readable message on a rejected/oversized file. */
+	uploadMedia: (file: File, onProgress?: (fraction: number) => void) => Promise<LibraryItem>;
+	/** Delete a library item by id (and drop it from the app's resolver caches). */
+	deleteItem: (id: string) => Promise<void>;
+	/** Open the Tree Studio (the isolated wasm page) to grow a new tree. */
+	openTreeStudio: () => void;
 }
 
-export interface BoardLayout {
-	version: 1;
-	widgets: PlacedWidget[];
-}
+/** Props every Pendi widget receives — the SDK contract specialized with the
+ *  Pendi {@link WidgetContext}. */
+export type WidgetProps = SdkWidgetProps<WidgetContext>;
+
+/** A Pendi widget kind in the registry — the SDK contract specialized with the
+ *  Pendi {@link WidgetContext}. */
+export type WidgetType = SdkWidgetType<WidgetContext>;
+
+/** Props a Pendi widget's detail page receives — the SDK contract specialized with
+ *  the Pendi {@link WidgetContext}. */
+export type WidgetDetailProps = SdkWidgetDetailProps<WidgetContext>;

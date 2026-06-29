@@ -39,6 +39,7 @@ import { HealthSnapshotRepository } from "./repositories/health.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
 import { RhythmRepository } from "./repositories/rhythms.repository";
 import { CycleLogRepository } from "./repositories/cycle-log.repository";
+import { JournalRepository } from "./repositories/journal.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
 import { DeletedUserRepository } from "./repositories/deleted-user.repository";
@@ -82,6 +83,7 @@ export interface PendiRepositories {
   pursuits: PursuitRepository;
   rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
+  journals: JournalRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
   circles: CircleRepository;
@@ -131,6 +133,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     pursuits: new PursuitRepository(handle),
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
+    journals: new JournalRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
     circles: new CircleRepository(handle),

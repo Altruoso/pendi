@@ -70,6 +70,7 @@ export { HealthSnapshotRepository } from "./repositories/health.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
 export { RhythmRepository } from "./repositories/rhythms.repository";
 export { CycleLogRepository } from "./repositories/cycle-log.repository";
+export { JournalRepository } from "./repositories/journal.repository";
 export {
   DayCopyRepository,
   type DayCopy,

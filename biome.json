@@ -11,6 +11,7 @@
       "packages/ts/types/**",
       "packages/ts/data/**",
       "packages/ts/engine/**",
+      "packages/ts/widget-sdk/**",
       "packages/ts/florasynth/**",
       "packages/ts/presets/**",
       "packages/ts/hltb/**",

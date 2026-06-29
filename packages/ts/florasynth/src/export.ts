@@ -89,8 +89,9 @@ export async function exportTreeGlb(
     root.add(node);
   });
 
-  const { GLTFExporter } =
-    await import("three/examples/jsm/exporters/GLTFExporter.js");
+  const { GLTFExporter } = await import(
+    "three/examples/jsm/exporters/GLTFExporter.js"
+  );
   const out = await new GLTFExporter().parseAsync(root, {
     binary: opts.binary !== false,
   });

@@ -312,6 +312,12 @@ export const FULFILLMENT_TUNING = {
   /** Each minute a budget runs under its target adds this much priority, so
    *  the most-deprived budget surfaces first. */
   reachDeficitWeight: 1,
+  /** REACH to-dos / reminders: a base ABOVE quiet rhythms (so a task always
+   *  outranks leisure), plus the urgency score (priority × deadline proximity,
+   *  ≈0.15–4 from urgency.ts) times this weight — so an overdue P0 climbs past
+   *  even the quota deficits while a far-off P3 still sits just above rhythms. */
+  reachTodoBase: 42,
+  reachTodoWeight: 14,
 } as const;
 
 // ── Spaced practice / retention (retention.ts) ───────────────────────────────

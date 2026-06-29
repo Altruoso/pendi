@@ -6,6 +6,8 @@ import type {
 	LibraryItem,
 	LibraryItemKind,
 	LogCycleActualsRequest,
+	SaveJournalRequest,
+	UpdateJournalRequest,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
 	ProfileQuotas,
@@ -19,7 +21,7 @@ import type {
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
-import { LIBRARY_TREE_BLOB_MIME } from '@pendi/types';
+import { LIBRARY_TREE_BLOB_MIME, journalPreview } from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import { LOCAL_USER, makeLocalCore } from './local-core';
@@ -371,12 +373,36 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Todos / reminders / focus ────────────────────────────────────────
 		getTodos: () => repos.todos.listByUser(LOCAL_USER),
-		createTodo: (input: { title: string }) =>
-			repos.todos.createFor(LOCAL_USER, {
-				title: input.title,
+		createTodo: async (input: Record<string, unknown>) => {
+			// Mirror the hosted API: persist the to-do (incl. deadline/remindAt/priority)
+			// and, when a reminder time is set, create the linked reminder too.
+			const { emailReminder, ...fields } = input as {
+				emailReminder?: boolean;
+				title: string;
+				deadline?: string;
+				remindAt?: string;
+				priority?: number;
+				notBefore?: string;
+			} & Record<string, unknown>;
+			const todo = await repos.todos.createFor(LOCAL_USER, {
+				...fields,
 				status: 'open',
 				createdAt: nowIso()
-			} as never),
+			} as never);
+			if (fields.remindAt) {
+				await repos.reminders.createFor(LOCAL_USER, {
+					message: fields.deadline ? `${fields.title}, due ${fields.deadline}.` : fields.title,
+					dueAt: fields.remindAt,
+					email: emailReminder === true,
+					status: 'pending',
+					priority: fields.priority,
+					notBefore: fields.notBefore,
+					entityRef: { kind: 'todo', id: todo.id },
+					createdAt: nowIso()
+				} as never);
+			}
+			return todo;
+		},
 		updateTodo: async (id: string, patch: Record<string, unknown>) => {
 			const updated = await repos.todos.patch(LOCAL_USER, id, patch as never);
 			if (!updated) throw new Error('Todo not found');
@@ -398,6 +424,25 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
 		logCycleActuals: (input: LogCycleActualsRequest) =>
 			repos.cycleLogs.upsertFor(LOCAL_USER, input),
+
+		// ── Journal (per-day rich entry, fully on-device) ───────────────────
+		getJournal: (date: string) => repos.journals.getForDate(LOCAL_USER, date),
+		getJournalRange: (from: string, to: string) => repos.journals.byRange(LOCAL_USER, from, to),
+		saveJournal: (input: SaveJournalRequest) =>
+			repos.journals.upsertFor(LOCAL_USER, {
+				date: input.date,
+				content: input.content,
+				preview: journalPreview(input.content),
+				updatedAt: nowIso()
+			}),
+		updateJournal: (date: string, patch: UpdateJournalRequest) =>
+			repos.journals.upsertFor(LOCAL_USER, {
+				date,
+				content: patch.content,
+				preview: journalPreview(patch.content),
+				updatedAt: nowIso()
+			}),
+		deleteJournal: (date: string) => repos.journals.deleteForDate(LOCAL_USER, date),
 		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
 		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
 			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));

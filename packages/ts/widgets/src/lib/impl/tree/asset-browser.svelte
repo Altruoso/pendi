@@ -2,7 +2,7 @@
 	// A searchable thumbnail grid of Poly Haven assets (HDRIs or textures). Picking
 	// one hands its id up; the parent resolves the file URL and stores it on the
 	// placement config. List + thumbnails come straight from the public CDN.
-	import { listAssets, type PhAsset, type PhType } from '../polyhaven.js';
+	import { listAssets, type PhAsset, type PhType } from '../../polyhaven.js';
 
 	interface Props {
 		type: PhType;
