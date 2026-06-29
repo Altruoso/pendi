@@ -37,19 +37,26 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/surreal-better-auth/node_modules
   - /app/packages/ts/types/node_modules
   - /app/packages/ts/ui/node_modules
+  - /app/packages/ts/widget-sdk/node_modules
 
 services:
   # One-shot builder — compiles the shared @pendi/* packages into their dist/
   # dirs (in the bind-mounted source) before the API and web start. Runs on
   # every `docker compose up`; turbo's cache makes unchanged packages instant.
   # The `./packages/ts/*` filter auto-discovers new packages — nothing to wire.
+  #
+  # Each service gets its OWN anonymous /app/node_modules volume (see app-volumes)
+  # which Docker reuses across `up`s — so it can drift from the lockfile after an
+  # image rebuild (e.g. a missing top-level symlink → `turbo: not found`). A cheap
+  # offline, frozen reconcile against the warm pnpm store self-heals the volume
+  # before building, so `turbo` (and every dep) is always linked.
   packages:
     container_name: pendi-packages
     image: pendi-dev
     build:
       context: .
       dockerfile: docker/dev/Dockerfile
-    command: pnpm build:packages
+    command: sh -c "pnpm install --frozen-lockfile --offline && pnpm build:packages"
     env_file: .env
     environment:
       # Non-interactive pnpm auto-install (no TTY in containers) — see api.
@@ -69,7 +76,7 @@ services:
     build:
       context: .
       dockerfile: docker/dev/Dockerfile
-    command: pnpm build:packages:watch
+    command: sh -c "pnpm install --frozen-lockfile --offline && pnpm build:packages:watch"
     env_file: .env
     environment:
       CI: "true" # see api service — non-interactive pnpm auto-install

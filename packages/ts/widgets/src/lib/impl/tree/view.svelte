@@ -4,7 +4,7 @@
 	// actually on the board. The renderer is transparent by default, so the
 	// widget's gradient shows through.
 	import { Canvas } from '@threlte/core';
-	import TreeScene from './tree-scene.svelte';
+	import TreeScene from './scene.svelte';
 	import type { BakedStage, PresetMeta, TreeSpec } from '@pendi/florasynth';
 
 	interface Props {

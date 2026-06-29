@@ -1,7 +1,12 @@
-// Pre-commit routing. The 10 pure TS/JS packages are formatted + linted by
-// Biome; everything else (the Svelte apps/packages and their .ts files, plus
-// root config, docs, styles) stays on Prettier. The two sets are mutually
-// exclusive so a file is never processed by both (which would fight over style).
+// Pre-commit routing. The pure TS/JS packages are formatted + linted by Biome;
+// everything else (the Svelte apps/packages and their .ts files, plus root config,
+// docs, styles) stays on Prettier. The two sets are mutually exclusive so a file is
+// never processed by both (which would fight over style — Biome wins).
+//
+// IMPORTANT: keep BIOME_DIRS in lockstep with biome.json's `files.includes`. If a
+// dir biome.json owns is missing here, Prettier reformats it on commit and biome's
+// pre-push format:check then rejects it (they disagree, e.g. on `await import(...)`
+// wrapping). Biome is the source of truth for these dirs in every case.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -13,9 +18,11 @@ const BIOME_DIRS = [
 	'/packages/ts/types/',
 	'/packages/ts/data/',
 	'/packages/ts/engine/',
+	'/packages/ts/florasynth/',
 	'/packages/ts/presets/',
 	'/packages/ts/hltb/',
 	'/packages/ts/surreal-better-auth/',
+	'/packages/ts/widget-sdk/',
 ];
 
 const inBiome = (f) => BIOME_DIRS.some((d) => f.includes(d));

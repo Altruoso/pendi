@@ -1,34 +1,20 @@
-import { SIZE_SPANS, spanToSize } from './sizes.js';
-import type { PlacedWidget, WidgetSize } from './types.js';
+import {
+	SIZE_SPANS,
+	spanToSize,
+	GRID_BY_TYPE,
+	type Dashboard,
+	type DashboardState,
+	type DashboardType,
+	type DashboardSyncPort,
+	type PlacedWidget,
+	type WidgetSize
+} from '@pendi/widget-sdk';
 
-/**
- * A dashboard's type sets its screen estate (grid columns) — and, in the
- * adaptive shell, its chrome (mobile → centered + bottom nav; desktop → sidebar
- * + full-bleed). The user picks which dashboard to use regardless of device.
- */
-export type DashboardType = 'mobile' | 'tablet' | 'desktop';
-
-export interface Dashboard {
-	id: string;
-	name: string;
-	type: DashboardType;
-	widgets: PlacedWidget[];
-}
-
-export interface DashboardState {
-	version: 1;
-	dashboards: Dashboard[];
-	/** Which dashboard is in use on THIS device. */
-	activeId: string;
-}
-
-/** Type → grid column count. The row height is NOT fixed: gridstack derives it
- *  from the column width (`cellHeight: 'auto'`) so cells stay square. */
-export const GRID_BY_TYPE: Record<DashboardType, { columns: number }> = {
-	mobile: { columns: 2 },
-	tablet: { columns: 4 },
-	desktop: { columns: 6 }
-};
+// The board persistence contract + grid config now live in the neutral
+// @pendi/widget-sdk. Re-exported here so existing `./dashboards.svelte.js`
+// imports (board.svelte, the catalog barrel) keep resolving unchanged.
+export { GRID_BY_TYPE };
+export type { Dashboard, DashboardState, DashboardType, DashboardSyncPort };
 
 const KEY = 'pendi_dashboards';
 const newId = () => crypto.randomUUID().slice(0, 8);
@@ -50,18 +36,30 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 		return [
 			w('your-day', 'panel', 0, 0, 3, 2),
 			w('todos', 'panel', 0, 2, 3, 2),
-			w('wellbeing', 'canvas', 3, 0, 3, 3)
+			w('wellbeing', 'canvas', 3, 0, 3, 3),
+			w('make-room', 'panel', 0, 4, 3, 2),
+			w('motivator', 'banner', 3, 3, 3, 1),
+			w('weather', 'wide', 3, 4, 2, 1),
+			w('day-digest', 'panel', 3, 5, 3, 2)
 		];
 	if (type === 'tablet')
 		return [
 			w('your-day', 'wide', 0, 0, 2, 1),
 			w('wellbeing', 'block', 2, 0, 2, 2),
-			w('todos', 'block', 0, 1, 2, 2)
+			w('todos', 'block', 0, 1, 2, 2),
+			w('make-room', 'block', 0, 3, 2, 2),
+			w('motivator', 'wide', 2, 3, 2, 1),
+			w('weather', 'wide', 2, 4, 2, 1),
+			w('day-digest', 'block', 0, 5, 2, 2)
 		];
 	return [
 		w('your-day', 'wide', 0, 0, 2, 1),
 		w('todos', 'tall', 0, 1, 1, 2),
-		w('wellbeing', 'tall', 1, 1, 1, 2)
+		w('wellbeing', 'tall', 1, 1, 1, 2),
+		w('make-room', 'block', 0, 3, 2, 2),
+		w('motivator', 'wide', 0, 5, 2, 1),
+		w('weather', 'wide', 0, 6, 2, 1),
+		w('day-digest', 'block', 0, 7, 2, 2)
 	];
 }
 
@@ -74,16 +72,6 @@ function defaultState(): DashboardState {
 }
 
 type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
-
-/**
- * A transport for syncing dashboards to a server — injected by the app (so this
- * package stays app-agnostic; it never imports the API client). Configured only
- * when signed in / hosted; local/BYOK/on-device stay localStorage-only.
- */
-export interface DashboardSyncPort {
-	load: () => Promise<DashboardState | null>;
-	save: (state: DashboardState) => Promise<void>;
-}
 
 /**
  * The user's dashboards — a per-device localStorage store (mirrors prefs). The

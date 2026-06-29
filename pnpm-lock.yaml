@@ -1305,6 +1305,21 @@ importers:
         specifier: ^8.0.7
         version: 8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)
 
+  packages/ts/widget-sdk:
+    devDependencies:
+      "@biomejs/biome":
+        specifier: 2.5.0
+        version: 2.5.0
+      svelte:
+        specifier: ^5.55.2
+        version: 5.56.3(@typescript-eslint/types@8.61.0)
+      tsdown:
+        specifier: ^0.22.3
+        version: 0.22.3(publint@0.3.21)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
   packages/ts/widgets:
     dependencies:
       "@lucide/svelte":
@@ -1322,6 +1337,9 @@ importers:
       "@pendi/ui":
         specifier: workspace:*
         version: link:../ui
+      "@pendi/widget-sdk":
+        specifier: workspace:*
+        version: link:../widget-sdk
       "@threlte/core":
         specifier: ^8.5.16
         version: 8.5.16(svelte@5.56.3(@typescript-eslint/types@8.61.0))(three@0.180.0)

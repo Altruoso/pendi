@@ -1,0 +1,41 @@
+{
+  "name": "@pendi/widget-sdk",
+  "version": "0.0.1",
+  "description": "Neutral widget contract for Pendi's dashboard board — the API user-defined widgets target (sizes, board/dashboard types, generic WidgetProps/WidgetType). No app domain baked in.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "svelte": "^5.55.2",
+    "typescript": "^5.9.2",
+    "tsdown": "^0.22.3"
+  }
+}

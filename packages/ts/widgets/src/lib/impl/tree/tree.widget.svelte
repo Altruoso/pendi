@@ -8,16 +8,41 @@
 	// via ctx.resolveTree and fetches the bytes via ctx.fetchAsset (which the native
 	// shell routes through a CORS-bypassing transport). THREE + Threlte are
 	// code-split (dynamic import) so they never weigh on first load.
-	import type { WidgetProps, ResolvedTree, TreeWidgetConfig, TreeWidgetState } from '../types.js';
+	import type {
+		WidgetProps,
+		ResolvedTree,
+		TreeWidgetConfig,
+		TreeWidgetState
+	} from '../../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import TallyChart from '@pendi/ui/tally-chart';
 	import { onMount } from 'svelte';
-	import TreeSettings from './tree-settings.svelte';
-	import { resolveTracker, pruneTally } from '../tree-tracker.js';
+	import TreeSettings from './settings.svelte';
+	import TreeConfig from './config.svelte';
+	import { resolveTracker, pruneTally } from '../../tree-tracker.js';
+	import { shapeOf } from '../../sizes.js';
 
-	let { ctx, editing, onConfigure }: WidgetProps = $props();
+	let { ctx, editing, configuring, onConfigureDone, onConfigChange, size }: WidgetProps = $props();
+
+	// At tile size the 3D tree fills the cell with no room for overlay chrome, so we
+	// show just the living tree + tap-to-water; the tally chart, age badge, and the
+	// settings/fullscreen/log controls return at every larger shape.
+	const micro = $derived(shapeOf(size) === 'micro');
+
+	// The widget OWNS its config UI (choose-a-tree). The board's edit-mode gear
+	// flips `configuring` (open on its rising edge); any close releases the board's
+	// request. The empty "plant a tree" cell opens it directly.
+	let pickerOpen = $state(false);
+	$effect(() => {
+		if (configuring) pickerOpen = true;
+	});
+	let prevPickerOpen = false;
+	$effect(() => {
+		if (prevPickerOpen && !pickerOpen) onConfigureDone?.();
+		prevPickerOpen = pickerOpen;
+	});
 
 	// Where the app serves bark/foliage textures (same-origin, non-isolated).
 	const TEX_BASE = '/florasynth/textures/';
@@ -44,7 +69,7 @@
 
 	// Loaded lazily so a board without a tree never pulls THREE/Threlte.
 	let lib = $state<typeof import('@pendi/florasynth') | null>(null);
-	let TreeView = $state<typeof import('./tree-view.svelte').default | null>(null);
+	let TreeView = $state<typeof import('./view.svelte').default | null>(null);
 	let baked = $state<BakedTree | null>(null);
 	let bakedUrl: string | null = null;
 	let loading = $state(false);
@@ -85,7 +110,7 @@
 		const r = resolved;
 		if (!r) return;
 		void load(r);
-		if (!TreeView) void import('./tree-view.svelte').then((m) => (TreeView = m.default));
+		if (!TreeView) void import('./view.svelte').then((m) => (TreeView = m.default));
 	});
 
 	async function load(r: ResolvedTree) {
@@ -196,9 +221,8 @@
 	{#if !treeId}
 		<button
 			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent"
-			onclick={onConfigure}
-			disabled={!onConfigure}
+			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
+			onclick={() => (pickerOpen = true)}
 		>
 			<Sprout class="size-6" />
 			<span class="text-xs font-medium">Plant a tree</span>
@@ -206,9 +230,8 @@
 	{:else if resolved === null}
 		<button
 			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent"
-			onclick={onConfigure}
-			disabled={!onConfigure}
+			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
+			onclick={() => (pickerOpen = true)}
 		>
 			<TreePine class="size-6" />
 			<span class="text-xs">That tree is gone. Pick another.</span>
@@ -238,30 +261,32 @@
 		{/if}
 
 		{#if baked}
-			<!-- The day's count trend, centred on today, as a soft bottom strip. -->
-			<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
-				<TallyChart
-					data={tallyHistory}
-					today={ctx.date}
-					goal={tracker.goal}
-					color={tracker.graphColor}
-					compact
-					class="opacity-80"
-				/>
-			</div>
+			{#if !micro}
+				<!-- The day's count trend, centred on today, as a soft bottom strip. -->
+				<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
+					<TallyChart
+						data={tallyHistory}
+						today={ctx.date}
+						goal={tracker.goal}
+						color={tracker.graphColor}
+						compact
+						class="opacity-80"
+					/>
+				</div>
 
-			<!-- Age. -->
-			<div
-				class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
-			>
-				<span>{age.toFixed(1)} yr</span>
-				{#if fullGrown}
-					<span class="text-emerald-700/60">· full grown</span>
-				{/if}
-			</div>
+				<!-- Age. -->
+				<div
+					class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
+				>
+					<span>{age.toFixed(1)} yr</span>
+					{#if fullGrown}
+						<span class="text-emerald-700/60">· full grown</span>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- Edit the tree + open the fullscreen view + log one of what it counts. -->
-			{#if !editing}
+			{#if !editing && !micro}
 				<button
 					type="button"
 					class="absolute left-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
@@ -389,6 +414,14 @@
 		{/if}
 	</div>
 {/if}
+
+<!-- Config — choose which saved tree this placement renders (the widget owns it). -->
+<TreeConfig
+	bind:open={pickerOpen}
+	library={ctx.library}
+	initial={ctx.config}
+	onsave={(cfg) => onConfigChange?.({ ...cfg })}
+/>
 
 <!-- Settings panel — scene + water-per-tap + what this tree tracks. Edits write to
      the shared tree state, so every placement of this tree updates together. -->

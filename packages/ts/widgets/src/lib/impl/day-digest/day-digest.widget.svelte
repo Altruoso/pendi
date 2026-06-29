@@ -1,0 +1,168 @@
+<script lang="ts">
+	// "This day" — a per-day digest: the reminders & deadlines, episode releases,
+	// and reader items that land on the viewed date, plus a doorway into the day's
+	// journal. Reminders/episodes/feeds are app-owned reads threaded through ctx
+	// (the package can't reach the API client); the journal summary comes from the
+	// journal store and "Write" opens the app's full-screen compose surface.
+	//
+	// Size-responsive via shapeOf(size): micro (tile) + strip (wide/banner) collapse
+	// to a glanceable, tappable journal summary (no room for the lists); rail/card/
+	// rich show the full digest with a height-aware per-section cap.
+	import type { WidgetProps } from '../../types.js';
+	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
+	import { pixelDensity, shapeOf } from '../../sizes.js';
+	import { NotebookPen, PenLine } from '@lucide/svelte';
+	import DayContext from './day-context.svelte';
+	import { filterDayContext, releaseWindow } from './digest-data.js';
+
+	let { ctx, editing, size }: WidgetProps = $props();
+
+	let cw = $state(0);
+	let ch = $state(0);
+	const shape = $derived(shapeOf(size));
+	const density = $derived(pixelDensity(cw, ch));
+	// Per-section cap: the stacked shapes scroll, so be generous and let height decide.
+	const cap = $derived(shape === 'rich' || shape === 'rail' ? 8 : density === 'expanded' ? 5 : 3);
+
+	const todayStr = new Date().toISOString().slice(0, 10);
+	const tense = $derived(ctx.isToday ? 'Today' : ctx.date < todayStr ? 'That day' : 'Coming up');
+
+	// Async sources: refetch when the viewed date changes (the board persists across
+	// day-nav, so the widget never remounts). Filtering (incl. reactive to-do
+	// deadlines) happens in the derived below so editing a to-do doesn't refetch.
+	let raw = $state<{ reminders: Reminder[]; releases: MediaRelease[]; feedItems: FeedItem[] }>({
+		reminders: [],
+		releases: [],
+		feedItems: []
+	});
+	let loading = $state(false);
+	$effect(() => {
+		const date = ctx.date;
+		let alive = true;
+		loading = true;
+		const win = releaseWindow(date);
+		void Promise.all([
+			ctx.getReminders?.() ?? Promise.resolve([]),
+			ctx.getReleases?.(win.from, win.to) ?? Promise.resolve([]),
+			ctx.getFeedItems?.({ limit: 80 }) ?? Promise.resolve([])
+		])
+			.then(([reminders, releases, feedItems]) => {
+				if (alive) raw = { reminders, releases, feedItems };
+			})
+			.catch(() => {
+				if (alive) raw = { reminders: [], releases: [], feedItems: [] };
+			})
+			.finally(() => {
+				if (alive) loading = false;
+			});
+		return () => {
+			alive = false;
+		};
+	});
+
+	const data = $derived(filterDayContext(ctx.date, { ...raw, todos: ctx.todos.items }));
+	const journal = $derived(ctx.resolveJournal?.(ctx.date));
+
+	// Glanceable counts for the collapsed shapes.
+	const remCount = $derived(data.reminders.length + data.dueTodos.length);
+	const total = $derived(remCount + data.releases.length + data.feedItems.length);
+	const summary = $derived(
+		[
+			remCount ? `${remCount} reminder${remCount > 1 ? 's' : ''}` : '',
+			data.releases.length
+				? `${data.releases.length} episode${data.releases.length > 1 ? 's' : ''}`
+				: '',
+			data.feedItems.length
+				? `${data.feedItems.length} read${data.feedItems.length > 1 ? 's' : ''}`
+				: ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
+</script>
+
+{#if shape === 'micro'}
+	<!-- tile: a tappable journal doorway with a glanceable item count. -->
+	<button
+		bind:clientWidth={cw}
+		bind:clientHeight={ch}
+		type="button"
+		class="flex h-full w-full flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border p-2 text-center transition-colors hover:bg-muted/40"
+		disabled={editing}
+		onclick={() => ctx.openJournal?.(ctx.date)}
+	>
+		<NotebookPen class="size-5 text-primary" />
+		{#if total > 0}
+			<span class="font-display text-xl leading-none font-semibold tabular-nums">{total}</span>
+		{/if}
+		<span class="text-xs font-medium">This day</span>
+	</button>
+{:else if shape === 'strip'}
+	<!-- wide/banner: one row — title + count summary, the whole row opens the journal. -->
+	<button
+		bind:clientWidth={cw}
+		bind:clientHeight={ch}
+		type="button"
+		class="flex h-full w-full items-center gap-2.5 overflow-hidden rounded-xl border px-3 text-left transition-colors hover:bg-muted/40"
+		disabled={editing}
+		onclick={() => ctx.openJournal?.(ctx.date)}
+	>
+		<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+			<NotebookPen class="size-4 text-primary" />
+		</span>
+		<span class="min-w-0 flex-1">
+			<span class="block font-display text-base font-semibold tracking-tight">This day</span>
+			<span class="block truncate text-xs text-muted-foreground"
+				>{summary || journal?.preview || `Write about ${tense.toLowerCase()}`}</span
+			>
+		</span>
+		<PenLine class="size-4 shrink-0 text-muted-foreground" />
+	</button>
+{:else}
+	<!-- rail / card / rich: header + the full digest + the journal footer. -->
+	<section
+		bind:clientWidth={cw}
+		bind:clientHeight={ch}
+		class="flex h-full w-full flex-col overflow-hidden rounded-xl border"
+	>
+		<div class="flex shrink-0 items-center gap-2.5 px-4 py-3">
+			<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<NotebookPen class="size-4 text-primary" />
+			</span>
+			<span class="min-w-0 flex-1">
+				<span class="block font-display text-base font-semibold tracking-tight">This day</span>
+				<span class="block truncate text-xs text-muted-foreground">{tense}</span>
+			</span>
+		</div>
+
+		<div class="min-h-0 flex-1 overflow-auto border-t px-4 py-3">
+			<DayContext
+				{data}
+				{cap}
+				{editing}
+				{loading}
+				hour12={ctx.hour12}
+				onOpenFeedItem={ctx.openFeedItem}
+			/>
+		</div>
+
+		<!-- Journal doorway -->
+		<button
+			type="button"
+			class="flex shrink-0 items-start gap-2.5 border-t px-4 py-3 text-left transition-colors hover:bg-muted/40"
+			disabled={editing}
+			onclick={() => ctx.openJournal?.(ctx.date)}
+		>
+			<PenLine class="mt-0.5 size-4 shrink-0 text-primary" />
+			<span class="min-w-0 flex-1">
+				{#if journal?.preview}
+					<span class="line-clamp-2 text-sm text-foreground">{journal.preview}</span>
+					<span class="text-xs text-muted-foreground">Edit your journal</span>
+				{:else}
+					<span class="block text-sm font-medium">Journal</span>
+					<span class="text-xs text-muted-foreground">Write about {tense.toLowerCase()}</span>
+				{/if}
+			</span>
+		</button>
+	</section>
+{/if}

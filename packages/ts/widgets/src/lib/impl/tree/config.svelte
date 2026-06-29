@@ -1,30 +1,28 @@
 <script lang="ts">
-	// Configure the Tree widget: pick one of your saved trees, or grow a new one in
-	// the Tree Studio (a separate, cross-origin-isolated page that runs the wasm).
-	// Saving writes only { treeItemId } to the placement — growth/settings/tally live
-	// on the tree entity (shared by every placement). Server-bound, like the rest of
-	// the library; degrades to a teach panel + the "grow a new tree" door.
+	// The Tree widget's OWN config UI (lives with the widget): pick one of your
+	// saved trees, or grow a new one in the Tree Studio (an isolated wasm page).
+	// Saving writes only { treeItemId } to the placement — growth/settings/tally
+	// live on the tree entity (shared by every placement). All asset I/O goes
+	// through the app-injected `library` capability; with no server it degrades to
+	// a teach panel + the "grow a new tree" door.
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import { LoaderCircle, Sprout, Trash2, TreePine } from '@lucide/svelte';
 	import type { LibraryItem } from '@pendi/types';
-	import { api, ServerRequiredError } from '$lib/api.js';
-	import { treeLibrary } from '$lib/tree-library.svelte.js';
-	import { openTreeStudio } from '$lib/tree-studio.js';
-
-	export interface TreeConfig {
-		treeItemId?: string;
-	}
+	import type { TreeWidgetConfig, WidgetLibrary } from '../../types.js';
 
 	let {
 		open = $bindable(false),
+		library,
 		initial = {},
 		onsave
 	}: {
 		open?: boolean;
+		/** App-injected asset operations; absent in local-only modes. */
+		library?: WidgetLibrary;
 		initial?: Record<string, unknown>;
-		onsave: (cfg: TreeConfig) => void;
+		onsave: (cfg: TreeWidgetConfig) => void;
 	} = $props();
 
 	let items = $state<LibraryItem[]>([]);
@@ -40,14 +38,17 @@
 	});
 
 	async function load() {
+		if (!library) {
+			unavailable = true;
+			return;
+		}
 		loadedOnce = true;
 		loading = true;
 		error = '';
 		try {
-			items = await api.listLibraryItems(['tree']);
-		} catch (err) {
-			if (err instanceof ServerRequiredError) unavailable = true;
-			else error = "Couldn't load your trees.";
+			items = await library.list(['tree']);
+		} catch {
+			unavailable = true;
 		} finally {
 			loading = false;
 		}
@@ -55,10 +56,10 @@
 
 	async function remove(item: LibraryItem, e: Event) {
 		e.stopPropagation();
+		if (!library) return;
 		try {
-			await api.deleteLibraryItem(item.id);
+			await library.deleteItem(item.id);
 			items = items.filter((t) => t.id !== item.id);
-			treeLibrary.invalidate(item.id);
 			if (selectedId === item.id) selectedId = null;
 		} catch {
 			error = "Couldn't delete that tree.";
@@ -77,9 +78,9 @@
 	<Dialog.Content class="max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>Choose a tree</Dialog.Title>
-			<Dialog.Description
-				>Pick a saved tree, or grow a new one to add to your library.</Dialog.Description
-			>
+			<Dialog.Description>
+				Pick a saved tree, or grow a new one to add to your library.
+			</Dialog.Description>
 		</Dialog.Header>
 
 		{#if unavailable}
@@ -137,7 +138,7 @@
 		{/if}
 
 		<Dialog.Footer class="flex-col gap-2 sm:flex-row sm:justify-between">
-			<Button variant="outline" onclick={() => openTreeStudio()}>
+			<Button variant="outline" onclick={() => library?.openTreeStudio()} disabled={!library}>
 				<Sprout class="size-4" />
 				Grow a new tree
 			</Button>

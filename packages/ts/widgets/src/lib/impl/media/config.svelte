@@ -1,11 +1,11 @@
 <script lang="ts">
-	// Configure the Showcase widget: pick one or many media (images + videos),
-	// order them, choose how they advance (in order / shuffle), the transition, the
-	// speed, and the fit — then Save writes it all to the widget's config. Tapping
-	// media toggles it in/out of the slideshow; the selected strip shows the order
-	// and lets you reorder/remove. Upload adds a new piece and selects it. Media is
-	// full-fidelity (APNG, animated WebP, alpha GIF, video all keep quality).
-	// Server-bound, like the rest of the library; degrades to a teach panel.
+	// The Showcase widget's OWN config UI (it lives with the widget, not the app):
+	// pick one or many media, order them, choose how they advance, the transition,
+	// speed, and fit — then Save writes it all to the widget's config. Tapping media
+	// toggles it in/out; the strip shows order and lets you reorder/remove. Upload
+	// adds a new piece and selects it. All asset I/O goes through the app-injected
+	// `library` capability (the package never reaches the API client); with no
+	// server it degrades to a teach panel.
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
@@ -19,29 +19,26 @@
 		ChevronRight
 	} from '@lucide/svelte';
 	import type { LibraryItem } from '@pendi/types';
-	import { MEDIA_TRANSITIONS, type MediaTransition, type MediaOrder } from '@pendi/widgets';
-	import { api, ServerRequiredError } from '$lib/api.js';
-	import { uploadLibraryMedia, isLibraryMediaAccepted } from '$lib/message-attachments.js';
-	import { mediaLibrary } from '$lib/media-library.svelte.js';
-
-	export interface ShowcaseConfig {
-		libraryItemId?: string;
-		libraryItemIds: string[];
-		order: MediaOrder;
-		transition: MediaTransition;
-		intervalMs: number;
-		fit: 'cover' | 'contain';
-	}
+	import {
+		MEDIA_TRANSITIONS,
+		type MediaTransition,
+		type MediaOrder,
+		type MediaWidgetConfig,
+		type WidgetLibrary
+	} from '../../types.js';
 
 	let {
 		open = $bindable(false),
+		library,
 		initial = {},
 		onsave
 	}: {
 		open?: boolean;
+		/** App-injected asset operations; absent in local-only modes. */
+		library?: WidgetLibrary;
 		/** The widget's current config, so re-opening pre-fills the selection. */
 		initial?: Record<string, unknown>;
-		onsave: (cfg: ShowcaseConfig) => void;
+		onsave: (cfg: MediaWidgetConfig) => void;
 	} = $props();
 
 	const SPEEDS = [
@@ -95,6 +92,10 @@
 	}
 
 	async function load() {
+		if (!library) {
+			unavailable = true;
+			return;
+		}
 		if (loadedOnce) {
 			pruneSelection();
 			return;
@@ -102,10 +103,10 @@
 		loadedOnce = true;
 		loading = true;
 		try {
-			items = await api.listLibraryItems(['media']);
+			items = await library.list(['media']);
 			pruneSelection();
-		} catch (e) {
-			if (e instanceof ServerRequiredError) unavailable = true;
+		} catch {
+			unavailable = true;
 		} finally {
 			loading = false;
 		}
@@ -127,7 +128,6 @@
 		if (selectedIds.includes(item.id)) {
 			selectedIds = selectedIds.filter((id) => id !== item.id);
 		} else {
-			mediaLibrary.prime(item);
 			selectedIds = [...selectedIds, item.id];
 		}
 	}
@@ -145,29 +145,13 @@
 		const input = e.currentTarget as HTMLInputElement;
 		const f = input.files?.[0];
 		input.value = '';
-		if (!f) return;
-		const rejection = isLibraryMediaAccepted(f);
-		if (rejection) {
-			error = rejection;
-			return;
-		}
+		if (!f || !library) return;
 		error = '';
 		uploading = true;
 		progress = 0;
 		try {
-			const up = await uploadLibraryMedia(f, (p) => (progress = p));
-			const created = await api.createLibraryItem({
-				rawKey: up.rawKey,
-				kind: 'media',
-				scope: 'user',
-				keywords: [],
-				mimeType: up.mimeType,
-				...(up.width ? { width: up.width } : {}),
-				...(up.height ? { height: up.height } : {}),
-				...(up.durationMs != null ? { durationMs: up.durationMs } : {})
-			});
+			const created = await library.uploadMedia(f, (p) => (progress = p));
 			items = [created, ...items];
-			mediaLibrary.prime(created);
 			selectedIds = [...selectedIds, created.id]; // auto-add a fresh upload
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Upload failed';
@@ -178,12 +162,12 @@
 	}
 
 	async function remove(item: LibraryItem) {
+		if (!library) return;
 		const prev = items;
 		items = items.filter((i) => i.id !== item.id);
 		selectedIds = selectedIds.filter((id) => id !== item.id);
-		mediaLibrary.invalidate(item.id);
 		try {
-			await api.deleteLibraryItem(item.id);
+			await library.deleteItem(item.id);
 		} catch {
 			items = prev; // restore on failure
 		}

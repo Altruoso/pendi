@@ -103,6 +103,9 @@ import {
   type ProfileQuotas,
   CycleActuals,
   type LogCycleActualsRequest,
+  JournalEntry,
+  type SaveJournalRequest,
+  type UpdateJournalRequest,
   type PromotePursuitRequest,
   type ReorderPursuitsRequest,
   type ProposeMeetupRequest,
@@ -242,7 +245,12 @@ export class PendiClient {
         `Pendi API ${res.status} ${res.statusText} for ${path}${detail}`,
       );
     }
-    return res.json();
+    // A nullable GET (e.g. a per-day journal with no entry yet) comes back as an
+    // empty 200 body; `res.json()` throws on that ("Unexpected end of JSON input"),
+    // so read text and treat an empty/blank body as `null` rather than a parse error.
+    // Endpoints that return data always send a non-empty body, so this is inert there.
+    const text = await res.text();
+    return text.trim() ? (JSON.parse(text) as unknown) : null;
   }
 
   private post(path: string, body: unknown): Promise<unknown> {
@@ -964,6 +972,47 @@ export class PendiClient {
    *  reality the plan can't see; the balance views speak from it. */
   async logCycleActuals(input: LogCycleActualsRequest): Promise<CycleActuals> {
     return CycleActuals.parse(await this.post(`/plans/balance/log`, input));
+  }
+
+  // ── Journal (per-day rich entry) ─────────────────────────────────────────
+
+  /** The day's journal entry, or null when nothing was written that day. */
+  async getJournal(date: string): Promise<JournalEntry | null> {
+    const raw = await this.json(`/journal/${encodeURIComponent(date)}`);
+    return raw ? JournalEntry.parse(raw) : null;
+  }
+
+  /** Entries in [from, to] (inclusive ISO dates) — for prefetching a range. */
+  async getJournalRange(from: string, to: string): Promise<JournalEntry[]> {
+    return z
+      .array(JournalEntry)
+      .parse(await this.json(`/journal?from=${from}&to=${to}`));
+  }
+
+  /** Full save (first write / explicit save). */
+  async saveJournal(input: SaveJournalRequest): Promise<JournalEntry> {
+    return JournalEntry.parse(await this.post(`/journal`, input));
+  }
+
+  /** Debounced autosave from the editor — merges content for the date. */
+  async updateJournal(
+    date: string,
+    patch: UpdateJournalRequest,
+  ): Promise<JournalEntry> {
+    const res = await this.request(`/journal/${encodeURIComponent(date)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for journal update`);
+    return JournalEntry.parse(await res.json());
+  }
+
+  async deleteJournal(date: string): Promise<void> {
+    const res = await this.request(`/journal/${encodeURIComponent(date)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error(`Pendi API ${res.status} for journal delete`);
   }
 
   /** Persist a drag-to-reorder: the shelf's ids in their new order. */

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type {
 		ActivityType,
+		FeedItem,
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
@@ -18,19 +19,16 @@
 		getLocalTimeZone,
 		today,
 		now as zonedNow,
+		parseDate,
 		DateFormatter,
 		type CalendarDate,
 		type DateValue
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import DayTimeline from '@pendi/ui/day-timeline';
-	import CycleDonut from '@pendi/ui/cycle-donut';
-	import NeedsBars from '@pendi/ui/needs-bars';
-	import WakeOverrideControl from '$lib/components/wake-override-control.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
@@ -45,17 +43,17 @@
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
-	import MakeRoom from '$lib/components/make-room.svelte';
-	import DonutDetail from '$lib/components/donut-detail.svelte';
 	import Pomodoro from '$lib/components/pomodoro.svelte';
-	import { WidgetBoard, dashboards } from '@pendi/widgets';
+	import { WidgetBoard, dashboards, widgetType } from '@pendi/widgets';
 	import type { WidgetContext, DashboardState } from '@pendi/widgets';
+	import { journalState } from '../journal-state.svelte.js';
+	import JournalCompose from '../components/journal/journal-compose.svelte';
+	import FeedArticleSheet from '../components/feed-article-sheet.svelte';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
-	import MediaWidgetPicker from '$lib/components/widgets/media-widget-picker.svelte';
+	import { uploadLibraryMedia } from '$lib/message-attachments.js';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
-	import { consumePendingTree } from '$lib/tree-studio.js';
-	import TreeWidgetPicker from '$lib/components/widgets/tree-widget-picker.svelte';
+	import { consumePendingTree, openTreeStudio } from '$lib/tree-studio.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
@@ -65,7 +63,9 @@
 		addOneTime,
 		hhmm,
 		fieldsOf,
-		ENGINE_SUGGESTED
+		ENGINE_SUGGESTED,
+		setWakeForDay,
+		clearWakeForDay
 	} from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
@@ -84,8 +84,6 @@
 	let offerOpen = $state(false);
 	// The date picker popover behind the centered day label.
 	let calOpen = $state(false);
-	// Overview-first home: the full day timeline opens from its "Your day" cell.
-	let dayOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
 	// A live "what's happening" read for the Your-day preview — recomputed each
 	// minute (minuteTick) so now/next stays honest without a plan refresh. Instant
@@ -109,45 +107,56 @@
 		);
 	});
 
-	// Open/close the day with a View Transition — the "Your day" cell morphs into
-	// the full timeline (shared `day-canvas` name) and back. Falls back to an
-	// instant swap without the API, or when the user prefers reduced motion.
-	function withTransition(apply: () => void) {
-		const doc = document as Document & {
-			startViewTransition?: (cb: () => Promise<void> | void) => unknown;
-		};
-		const reduce =
-			typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-		if (!doc.startViewTransition || reduce) {
-			apply();
-			return;
-		}
-		doc.startViewTransition(async () => {
-			apply();
-			await tick();
-		});
+	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
+	// param so the board↔detail swap is a real navigation (the layout's onNavigate
+	// wraps it in a View Transition — board leaves the DOM, detail takes its place,
+	// the shared `view-transition-name` element morphs). URL-addressable + back-button
+	// friendly. The board's tiles call `onOpen` (wired to openWidgetDetail per type).
+	const activeDetailType = $derived(page.url.searchParams.get('w'));
+	const ActiveDetail = $derived(
+		activeDetailType ? (widgetType(activeDetailType)?.detail ?? null) : null
+	);
+	function openWidgetDetail(type: string) {
+		const u = new URL(page.url);
+		u.searchParams.set('w', type);
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same-page query-string nav, no route to resolve()
+		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
 	}
-	const openDay = () => withTransition(() => (dayOpen = true));
-	const closeDay = () =>
-		withTransition(() => {
-			dayOpen = false;
-			focusUid = null;
-		});
+	function closeWidgetDetail() {
+		const u = new URL(page.url);
+		u.searchParams.delete('w');
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same-page query-string nav, no route to resolve()
+		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
+	}
 
-	// The Wellbeing donut: a doorway that morphs into its detail view, and the
-	// recommendation → timeline-focus flow it drives.
-	let donutOpen = $state(false);
-	let focusUid = $state<string | null>(null);
-	const openDonut = () => withTransition(() => (donutOpen = true));
-	const closeDonut = () => withTransition(() => (donutOpen = false));
-	// From a recommendation: close the donut, open the timeline, focus the block —
-	// one transition (both view-transition names live on the document root).
+	// The journal compose surface is another URL-addressable state (`?journal=<date>`),
+	// rendered full-screen over the hidden board exactly like a widget detail — same
+	// View-Transition crossfade, same back-button behaviour, no board re-mount.
+	const activeJournalDate = $derived(page.url.searchParams.get('journal'));
+	function openJournal(date: string) {
+		const u = new URL(page.url);
+		u.searchParams.set('journal', date);
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same-page query-string nav, no route to resolve()
+		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
+	}
+	function closeJournal() {
+		const u = new URL(page.url);
+		u.searchParams.delete('journal');
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same-page query-string nav, no route to resolve()
+		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
+	}
+
+	// A reader item opened from the "This day" widget — shown in the article sheet
+	// (read here, with an "Open original" action) rather than jumping to the publisher.
+	let articleItem = $state<FeedItem | null>(null);
+
+	// Cross-surface requests to reveal the timeline focused on a block — the Wellbeing
+	// detail's "Show on timeline", or a freshly planned reach row — bump a monotonic
+	// counter the your-day detail watches (ctx.dayView.focusRequest) AND route to it.
+	let timelineFocus = $state<{ uid: string; n: number } | null>(null);
 	function focusBlockOnTimeline(uid: string) {
-		withTransition(() => {
-			donutOpen = false;
-			dayOpen = true;
-			focusUid = uid;
-		});
+		timelineFocus = { uid, n: (timelineFocus?.n ?? 0) + 1 };
+		openWidgetDetail('your-day');
 	}
 	// Reach rows aren't placed yet: drop a reversible one-time block at a sensible
 	// time, rebuild so it exists in the plan, then transition in focused on it.
@@ -195,6 +204,14 @@
 	let pomoOpen = $state(false);
 	let pomoTodo = $state<Todo | null>(null);
 
+	// The "Ask Pendi to plan" route the your-day detail links to — the AI is the
+	// optional fast path beside the manual "Add event" door.
+	const planDraftHref = $derived(
+		`/chat/pendi?draft=${encodeURIComponent(
+			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
+		)}`
+	);
+
 	// What the widget board threads into every widget (none refetch the plan).
 	// app-core owns the singletons, so it builds the app-specific slices (clock
 	// preference, measured health, the to-do plate + its actions) here.
@@ -213,6 +230,7 @@
 				items: todosData.items,
 				focusCount: todosData.focusCount,
 				add: todosData.add,
+				update: todosData.update,
 				toggle: todosData.toggle,
 				remove: todosData.remove,
 				startFocus: (t) => {
@@ -228,39 +246,129 @@
 			resolveTree: (id) => treeLibrary.resolve(id),
 			resolveTreeState: (id) => treeState.resolve(id),
 			updateTreeState: (id, patch) => treeState.update(id, patch),
-			fetchAsset: (url) => runtime.assetBytes(url)
+			fetchAsset: (url) => runtime.assetBytes(url),
+			// The "server methodology" each widget's OWN config UI calls (the Showcase
+			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and
+			// cache coherence stay here; the picker surface lives with the widget.
+			library: {
+				list: (kinds) => api.listLibraryItems(kinds),
+				uploadMedia: async (file, onProgress) => {
+					const up = await uploadLibraryMedia(file, onProgress);
+					const created = await api.createLibraryItem({
+						rawKey: up.rawKey,
+						kind: 'media',
+						scope: 'user',
+						keywords: [],
+						mimeType: up.mimeType,
+						...(up.width ? { width: up.width } : {}),
+						...(up.height ? { height: up.height } : {}),
+						...(up.durationMs != null ? { durationMs: up.durationMs } : {})
+					});
+					mediaLibrary.prime(created);
+					return created;
+				},
+				deleteItem: async (id) => {
+					await api.deleteLibraryItem(id);
+					mediaLibrary.invalidate(id);
+					treeLibrary.invalidate(id);
+				},
+				openTreeStudio: () => openTreeStudio()
+			},
+			// Wellbeing-detail capabilities: rhythm rows + cross-surface nav/placement
+			// (the page still owns the timeline + the schedule mutation).
+			rhythmNudge: prefs.current.rhythmNudge,
+			getRhythms: () => api.getRhythms(),
+			focusBlock: (uid) => focusBlockOnTimeline(uid),
+			requestPlanEvent: (prefill) => planAndFocus(prefill),
+			planActivity: (prefill) => openAdd(undefined, prefill),
+			dismissBlock: (uid) => {
+				const b = plan?.blocks.find((x) => x.uid === uid);
+				if (b) commitRemove(b);
+			},
+			// "This day" digest capabilities — app-owned reads (the package can't reach
+			// the API client), plus the journal doorway that routes to the full-screen
+			// compose surface. resolveJournal maps the store entry to a compact summary.
+			getReminders: () => api.getReminders(),
+			getReleases: (from, to) => api.getReleases(from, to),
+			getFeedItems: (opts) => api.getFeedItems(opts),
+			resolveJournal: (date) => {
+				const e = journalState.resolve(date);
+				if (e === undefined) return undefined;
+				if (e === null) return null;
+				return {
+					preview: e.preview,
+					hasMedia: /!\[[^\]]*\]\(/.test(e.content),
+					updatedAt: e.updatedAt
+				};
+			},
+			openJournal: (date) => openJournal(date),
+			openFeedItem: (item) => (articleItem = item),
+			// The your-day widget OWNS the full timeline detail; the app keeps the
+			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
+			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,
+			// and hands them over as a ready view-model the widget just renders.
+			dayView: {
+				model: dayModel,
+				relLabel,
+				isToday,
+				date: dateStr,
+				blocks: plan?.blocks ?? [],
+				energyCurve: plan?.energyCurve ?? [],
+				wake: plan?.wakeOverride ?? profile?.wake,
+				sleep: profile?.sleep,
+				sunrise: plan?.weather?.sunrise,
+				sunset: plan?.weather?.sunset,
+				weatherEvents: plan?.weather?.events ?? [],
+				melatonin,
+				groggy,
+				recBedtime,
+				recWake,
+				recWakeHint,
+				hour12: prefs.current.clock === '12h',
+				upNext: upNextBlock
+					? {
+							uid: upNextBlock.uid,
+							title: upNextBlock.title,
+							startLabel: clockOf(upNextBlock.start)
+						}
+					: null,
+				planDraftHref,
+				wakeOverride: plan?.wakeOverride,
+				standingWake: profile?.wake,
+				focusRequest: timelineFocus ?? undefined,
+				offerFreeTime: () => (offerOpen = true),
+				addEvent: (startMin) => openAdd(startMin),
+				editBlock: (block) => openDetails(block),
+				moveBlock: commitMove,
+				resizeBlock: commitResize,
+				removeBlock: commitRemove,
+				setWake: async (value) => {
+					try {
+						await setWakeForDay(dateStr, value);
+						await refreshQuiet(false);
+						toast.success(`Wake set to ${value} for this day.`);
+					} catch (e) {
+						toast.error("Couldn't set the wake time.");
+						throw e;
+					}
+				},
+				clearWake: async () => {
+					try {
+						await clearWakeForDay(dateStr);
+						await refreshQuiet(false);
+						toast.success('Back to your usual wake.');
+					} catch (e) {
+						toast.error("Couldn't clear it.");
+						throw e;
+					}
+				}
+			}
 		})
 	);
-	// A widget's doorway maps to the page's morph for that surface.
-	function onOpenWidget(type: string) {
-		if (type === 'your-day') openDay();
-		else if (type === 'wellbeing') openDonut();
-	}
 
-	// The Showcase widget's configurator: the edit-mode gear (or an empty cell's
-	// CTA) opens the media picker for that placement; the pick is stored on the
-	// widget's per-placement config (durable + synced via the dashboards store).
-	let mediaPickerOpen = $state(false);
-	let mediaConfigUid = $state<string | null>(null);
-	let mediaConfigInitial = $state<Record<string, unknown>>({});
-	// The Tree widget's configurator: pick a saved tree or open the studio to grow
-	// a new one. The pick is stored on the placement's config (resets the stage).
-	let treePickerOpen = $state(false);
-	let treeConfigUid = $state<string | null>(null);
-	let treeConfigInitial = $state<Record<string, unknown>>({});
-	function onConfigureWidget(uid: string, type: string) {
-		if (type === 'tree') {
-			treeConfigUid = uid;
-			treeConfigInitial = dashboards.active.widgets.find((w) => w.uid === uid)?.config ?? {};
-			treePickerOpen = true;
-			return;
-		}
-		if (type !== 'media') return;
-		mediaConfigUid = uid;
-		// Pre-fill the picker from this placement's current config (re-edit case).
-		mediaConfigInitial = dashboards.active.widgets.find((w) => w.uid === uid)?.config ?? {};
-		mediaPickerOpen = true;
-	}
+	// Widget configuration now lives WITH each widget (it renders its own picker
+	// via the board's `configuring` signal + the `library` capability above), so the
+	// page no longer owns picker state or handlers.
 
 	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar);
 	// a viewport floor keeps it centered on small screens.
@@ -279,32 +387,9 @@
 		return dayFmt.formatToParts(selectedDate.toDate(tz)).find((p) => p.type === 'weekday')!.value;
 	});
 	const fullDate = $derived(dayFmt.format(selectedDate.toDate(tz)));
-	const greeting = (() => {
-		const h = zonedNow(tz).hour;
-		return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-	})();
-
-	// The headline reframes by tense: a recap for past days, the personalized
-	// greeting for today, a gentle "how to approach it" for upcoming days.
-	const headline = $derived.by(() => {
-		const diff = selectedDate.compare(todayDate);
-		if (diff < 0) return "Here's how your day went.";
-		if (diff > 0) return "Here's how you can go about this day.";
-		return plan?.intro ?? "Let's shape a day worth living.";
-	});
-
-	// Weather phrased in the right tense for the day being viewed: it *was* X on a
-	// past day, it *is* X today, it *will be* X on an upcoming day. Only shown once
-	// the plan for the selected day has loaded, so it never lags behind the date.
-	const weatherLine = $derived.by(() => {
-		if (view !== 'ready' || !plan?.weather) return null;
-		const { tempC, label } = plan.weather;
-		const t = `${Math.round(tempC)}°C · ${label.toLowerCase()}`;
-		const diff = selectedDate.compare(todayDate);
-		if (diff < 0) return `It was ${t}`;
-		if (diff > 0) return `It'll be ${t}`;
-		return `It's ${t} right now`;
-	});
+	// The day's greeting, motivational headline, and weather now live in their own
+	// dashboard widgets (Motivator, Weather) instead of crowding the page header —
+	// the board itself carries the day's content, so the top stays a slim date nav.
 
 	// Guards against out-of-order responses when the user navigates quickly: only
 	// the most recent request is allowed to update the view.
@@ -549,6 +634,9 @@
 	function goToDay(date: CalendarDate) {
 		selectedDate = date;
 		void buildDay();
+		// Keep the journal surface (when open) on the same day, so stepping days swaps
+		// its editor + context too — the page's nav and the journal stay in lockstep.
+		if (activeJournalDate) openJournal(date.toString());
 	}
 	const prevDay = () => goToDay(selectedDate.subtract({ days: 1 }));
 	const nextDay = () => goToDay(selectedDate.add({ days: 1 }));
@@ -849,46 +937,21 @@
 				</Button>
 			</div>
 
-			{#if !isToday}
-				<div class="flex justify-center">
-					<Button variant="outline" size="sm" onclick={goToday}>Back to today</Button>
-				</div>
-			{/if}
-
-			<div class="space-y-1">
-				{#if isToday}
-					<p class="text-sm text-muted-foreground">{greeting}.</p>
-				{/if}
-				<h1 class="font-display text-3xl font-semibold tracking-tight">
-					{headline}
-				</h1>
-				{#if weatherLine}
-					<p class="text-sm text-muted-foreground">{weatherLine}.</p>
-				{/if}
+			<!-- Always reserve this row (the button just hides on today), so flipping
+			     to/from today never shifts the content below it. -->
+			<div class="flex justify-center">
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={goToday}
+					class={isToday ? 'pointer-events-none invisible' : ''}
+					tabindex={isToday ? -1 : 0}
+					aria-hidden={isToday}
+				>
+					Back to today
+				</Button>
 			</div>
 
-			<!-- Day balance: where the 24h go — sleep / commitments / yours. -->
-			{#if view === 'ready' && plan?.balance}
-				{@const bal = plan.balance}
-				{@const total = Math.max(
-					1,
-					bal.sleepMin + bal.obligatedMin + bal.personalMin + bal.freeMin
-				)}
-				{@const hrs = (m: number) => `${Math.round(m / 30) / 2}h`}
-				<div class="space-y-1.5">
-					<div class="flex h-1.5 overflow-hidden rounded-full" role="img" aria-label="Day balance">
-						<div class="bg-kind-rest/70" style="width:{(bal.sleepMin / total) * 100}%"></div>
-						<div class="bg-kind-work/70" style="width:{(bal.obligatedMin / total) * 100}%"></div>
-						<div class="bg-kind-personal/70" style="width:{(bal.personalMin / total) * 100}%"></div>
-						<div class="bg-muted" style="width:{(bal.freeMin / total) * 100}%"></div>
-					</div>
-					<p class="text-xs text-muted-foreground">
-						{hrs(bal.sleepMin)} sleep · {hrs(bal.obligatedMin)} commitments · {hrs(
-							bal.personalMin + bal.freeMin
-						)} yours
-					</p>
-				</div>
-			{/if}
 			{#if view === 'ready' && plan?.conflictNotes?.length}
 				<div class="space-y-0.5">
 					{#each plan.conflictNotes as note (note)}
@@ -902,155 +965,32 @@
 			<!-- The shell + board render immediately once signed in — only the
 			     plan-fed widgets wait (their own loaders), never the whole page. The
 			     plan-dependent surfaces below are guarded until the plan arrives. -->
-			{#if dayOpen && plan}
-				<!-- The cycle settles in above the day; the controls gather to the
-				     left, and the empty space carries how the hours track + what's next. -->
-				<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
-					<div class="flex shrink-0 flex-col items-stretch gap-3">
-						<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={closeDay}>
-							<ChevronLeft class="size-4" /> Overview
-						</Button>
-						{#if dayModel}
-							<CycleDonut
-								segments={dayModel.segments}
-								ideal={dayModel.ideal}
-								lenses={dayModel.lenses}
-								centerTitle={relLabel}
-								centerSub=""
-								ariaLabel="How this day's 24 hours are shaped against your targets (the dashed inner ring)"
-								class="mx-auto size-32"
-							/>
-						{/if}
-						<div class="flex w-full flex-col gap-2">
-							<Button
-								size="sm"
-								variant="outline"
-								class="justify-start gap-1.5"
-								onclick={() => (offerOpen = true)}
-							>
-								<Clock class="size-4" /> Offer free time
-							</Button>
-							<!-- AI is the optional fast path; "Add event" is the manual door. -->
-							<Button
-								size="sm"
-								variant="outline"
-								class="justify-start gap-1.5"
-								href="/chat/pendi?draft={encodeURIComponent(
-									`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
-								)}"
-							>
-								<Sparkles class="size-4" /> Ask Pendi to plan
-							</Button>
-							<Button
-								size="sm"
-								variant="outline"
-								class="justify-start gap-1.5"
-								onclick={() => openAdd()}
-							>
-								<Plus class="size-4" /> Add event
-							</Button>
-						</div>
-					</div>
-					<div class="min-w-0 flex-1 space-y-3">
-						{#if dayModel}
-							<div class="rounded-xl border p-3">
-								<NeedsBars rows={dayModel.needRows} />
-							</div>
-						{/if}
-						{#if upNextBlock}
-							<button
-								type="button"
-								class="flex w-full items-center gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
-								onclick={() => focusBlockOnTimeline(upNextBlock!.uid)}
-							>
-								<span class="min-w-0 flex-1">
-									<span
-										class="block text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
-										>Up next</span
-									>
-									<span class="block truncate text-sm font-medium">{upNextBlock.title}</span>
-									<span class="block text-xs text-muted-foreground"
-										>{clockOf(upNextBlock.start)}</span
-									>
-								</span>
-								<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-							</button>
-						{/if}
-					</div>
-				</div>
-				<div class="mb-2 flex justify-end">
-					<WakeOverrideControl
-						date={dateStr}
-						wakeOverride={plan.wakeOverride}
-						standingWake={profile?.wake}
-						onChanged={() => refreshQuiet(false)}
-					/>
-				</div>
-				<div style="view-transition-name: day-canvas">
-					<DayTimeline
-						blocks={plan.blocks}
-						energyCurve={plan.energyCurve}
-						date={dateStr}
-						wake={plan.wakeOverride ?? profile?.wake}
-						sleep={profile?.sleep}
-						sunrise={plan.weather?.sunrise}
-						sunset={plan.weather?.sunset}
-						weatherEvents={plan.weather?.events ?? []}
-						{melatonin}
-						{groggy}
-						{recBedtime}
-						{recWake}
-						{recWakeHint}
-						hour12={prefs.current.clock === '12h'}
-						now
-						onEdit={openDetails}
-						onMove={commitMove}
-						onResize={commitResize}
-						onAdd={openAdd}
-						onRemove={commitRemove}
-						focusedUid={focusUid ?? undefined}
-					/>
-				</div>
-			{:else if donutOpen && profile && plan}
-				<DonutDetail
-					{plan}
-					{profile}
-					date={dateStr}
-					centerTitle={relLabel}
-					onFocusBlock={focusBlockOnTimeline}
-					onPlanAndFocus={planAndFocus}
-					onClose={closeDonut}
+			{#if ActiveDetail}
+				<!-- A widget's OWN detail page (routed via ?w=<type>), rendered over a
+				     HIDDEN board so the swap is a clean page View Transition. -->
+				{@const Detail = ActiveDetail}
+				<Detail ctx={widgetCtx} onClose={closeWidgetDetail} />
+			{:else if activeJournalDate}
+				<!-- The journal compose surface (routed via ?journal=<date>) — same
+				     hidden-board + View-Transition treatment as a widget detail. -->
+				<JournalCompose
+					date={activeJournalDate}
+					onClose={closeJournal}
+					onNavigate={(d) => goToDay(parseDate(d))}
 				/>
-			{:else}
-				{#if profile && plan}
-					<MakeRoom
-						{plan}
-						{profile}
-						date={dateStr}
-						onPlan={(p) => openAdd(undefined, p)}
-						onDismissBlock={(uid) => {
-							const b = plan?.blocks.find((x) => x.uid === uid);
-							if (b) commitRemove(b);
-						}}
-					/>
-				{/if}
-				<WidgetBoard ctx={widgetCtx} {onOpenWidget} onConfigure={onConfigureWidget} />
-				<MediaWidgetPicker
-					bind:open={mediaPickerOpen}
-					initial={mediaConfigInitial}
-					onsave={(cfg) => {
-						if (mediaConfigUid) dashboards.setConfig(mediaConfigUid, { ...cfg });
-					}}
-				/>
-				<TreeWidgetPicker
-					bind:open={treePickerOpen}
-					initial={treeConfigInitial}
-					onsave={(cfg) => {
-						if (treeConfigUid) dashboards.setConfig(treeConfigUid, { ...cfg });
-					}}
-				/>
-				<PursuitNudge />
 			{/if}
+			<!-- The board is NEVER unmounted while a detail is open — only hidden
+			     (display:none → not painted, so no bleed, but gridstack + the widgets,
+			     incl. the tree's WebGL canvas, stay alive). Re-mounting it on close was
+			     heavy enough to stutter the back transition; un-hiding is instant. -->
+			<div class={ActiveDetail || activeJournalDate ? 'hidden' : 'contents'}>
+				<WidgetBoard ctx={widgetCtx} onOpenWidget={openWidgetDetail} />
+				<PursuitNudge />
+			</div>
+			<!-- Modals stay mounted across board↔detail so a detail's actions (add/edit
+			     an event, offer free time) still open them. -->
+			<!-- A reader item opened from the "This day" digest — read here first. -->
+			<FeedArticleSheet bind:item={articleItem} />
 			<EventDetails
 				bind:open={detailsOpen}
 				block={detailsBlock}
@@ -1097,15 +1037,10 @@
 </main>
 
 <style>
-	/* The "Your day" cell morphs into the full timeline (and back) via a shared
-	   `day-canvas` transition name. View-transition pseudo-elements live on the
-	   document root, so they must be global. Durations per DESIGN.md §Motion
-	   (150–250ms, ease-out). */
-	:global(::view-transition-group(day-canvas)),
-	:global(::view-transition-group(wellbeing-donut)) {
-		animation-duration: 240ms;
-		animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-	}
+	/* The day header morphs as the viewed date changes; widget tile ↔ detail morphs
+	   are styled once in the widget board (the shared `widget-morph` class). View
+	   transition pseudo-elements live on the document root, so these must be global.
+	   Durations per DESIGN.md §Motion (150–250ms, ease-out). */
 	:global(::view-transition-old(root)),
 	:global(::view-transition-new(root)) {
 		animation-duration: 180ms;

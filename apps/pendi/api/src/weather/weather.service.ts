@@ -213,16 +213,19 @@ export class WeatherService {
         events: reconcileCurrentHour(events, data.hourly, c),
       };
     }
-    // Not today at the location — use the requested date's daily aggregate.
+    // Not today at the location — use the requested date's daily aggregate, but
+    // run the headline through the consensus correction so a phantom daily storm
+    // can't outvote the (vetoed) timeline.
     const d = data.daily;
     const code = d?.weather_code?.[0];
     const max = d?.temperature_2m_max?.[0];
     const min = d?.temperature_2m_min?.[0];
     if (code == null || max == null || min == null) return undefined;
+    const headCode = headlineCode(code, data.hourly, events);
     return {
       tempC: Math.round(((max + min) / 2) * 10) / 10,
-      code,
-      label: WMO[code] ?? 'Unknown',
+      code: headCode,
+      label: WMO[headCode] ?? 'Unknown',
       sunrise: hhmm(d?.sunrise?.[0]),
       sunset: hhmm(d?.sunset?.[0]),
       events,
@@ -269,13 +272,15 @@ export class WeatherService {
     const max = d?.temperature_2m_max?.[0];
     const min = d?.temperature_2m_min?.[0];
     if (code == null || max == null || min == null) return undefined;
+    const events = buildEvents(data.hourly, consensus);
+    const headCode = headlineCode(code, data.hourly, events);
     return {
       tempC: Math.round(((max + min) / 2) * 10) / 10,
-      code,
-      label: WMO[code] ?? 'Unknown',
+      code: headCode,
+      label: WMO[headCode] ?? 'Unknown',
       sunrise: hhmm(d?.sunrise?.[0]),
       sunset: hhmm(d?.sunset?.[0]),
-      events: buildEvents(data.hourly, consensus),
+      events,
       // Daily data has no day/night phase; the engine treats this as neutral.
     };
   }
@@ -443,6 +448,64 @@ const EVENT_LABEL: Record<WeatherEvent['kind'], string> = {
   gusty: 'Gusty',
 };
 
+/** A representative WMO code per event kind — to render a consensus-corrected
+ *  headline back from the (already vetoed) timeline. */
+const KIND_CODE: Record<WeatherEvent['kind'], number> = {
+  thunderstorm: 95,
+  showers: 81,
+  snow: 73,
+  rain: 63,
+  drizzle: 53,
+  fog: 45,
+  cloudy: 3,
+  breezy: 1,
+  gusty: 1,
+};
+
+/** Severity order for picking the day's single most significant precip kind. */
+const PRECIP_RANK: Record<string, number> = {
+  drizzle: 1,
+  rain: 2,
+  snow: 2,
+  showers: 3,
+  thunderstorm: 4,
+};
+
+/**
+ * The day's HEADLINE WMO code, corrected by the same multi-model consensus the
+ * timeline uses. best_match's DAILY aggregate over-calls storms — a single
+ * model's worst hour becomes the whole day's code, surfacing a phantom
+ * "Thunderstorm" headline (and triggering the engine's indoor substitutions) on
+ * a merely-cloudy day. When the raw code claims precip/storm (≥51), we ignore it
+ * and trust the consensus-built `events` instead: take the most significant
+ * precip that actually survived agreement, or — if none did — the day's real sky
+ * from the hourly NON-precip codes. A dry raw code is returned untouched. Pure +
+ * exported for tests.
+ */
+export function headlineCode(
+  rawCode: number,
+  hourly: HourlyData | undefined,
+  events: WeatherEvent[] | undefined,
+): number {
+  if (rawCode < 51) return rawCode; // already dry — no phantom precip to correct
+  let worst: WeatherEvent['kind'] | null = null;
+  for (const e of events ?? []) {
+    if (
+      PRECIP_KINDS.has(e.kind) &&
+      (worst == null || PRECIP_RANK[e.kind] > PRECIP_RANK[worst])
+    ) {
+      worst = e.kind;
+    }
+  }
+  if (worst) return KIND_CODE[worst];
+  // No precip survived consensus → the day is dry; show its actual sky (the most
+  // significant non-precip hourly code: overcast/fog over partly-clear).
+  const dry = (hourly?.weather_code ?? []).filter(
+    (c): c is number => c != null && c <= 48,
+  );
+  return dry.length ? Math.max(...dry) : 2;
+}
+
 /**
  * Collapse the day's hourly codes + wind into contiguous marked stretches:
  * precipitation/sky kinds first, wind (gusty ≥ 45 km/h gusts, breezy ≥ 25 km/h
@@ -471,6 +534,22 @@ export function buildEvents(
     if (!wet && votes >= 2) {
       sky = amt >= 2.5 ? 'showers' : amt >= 1 ? 'rain' : 'drizzle';
       if (storms >= 2) sky = 'thunderstorm';
+    } else if (sky === 'thunderstorm' && consensus && storms < 2) {
+      // Storm VETO — symmetric to the rescue. best_match alone called a
+      // thunderstorm that fewer than 2 models corroborate: the phantom storm the
+      // dashboard kept showing on a merely-cloudy day (confirmed wrong vs other
+      // services + the window). Keep it wet only if the models at least see
+      // credible precip (≥2 votes), demoted to rain by amount; otherwise it's a
+      // lone phantom and the hour gets no precip band at all. Only acts when we
+      // HAVE consensus data — the archive/past path (no models) trusts best_match.
+      sky =
+        votes >= 2
+          ? amt >= 2.5
+            ? 'showers'
+            : amt >= 1
+              ? 'rain'
+              : 'drizzle'
+          : null;
     } else if (
       (sky === 'rain' || sky === 'showers' || sky === 'drizzle') &&
       storms >= 2

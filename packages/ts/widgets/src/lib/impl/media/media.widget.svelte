@@ -6,12 +6,26 @@
 	// render true. The chosen ids + slideshow options live in this placement's
 	// `config`; the app resolves each id to a stable, cacheable url via
 	// `ctx.resolveMedia` (the package never touches the API).
-	import type { WidgetProps, ResolvedMedia, MediaTransition } from '../types.js';
-	import { MEDIA_TRANSITIONS } from '../types.js';
+	import type { WidgetProps, ResolvedMedia, MediaTransition } from '../../types.js';
+	import { MEDIA_TRANSITIONS } from '../../types.js';
 	import { ImageIcon, ImagePlus } from '@lucide/svelte';
-	import MediaSlideshow from '../media-slideshow.svelte';
+	import MediaSlideshow from '../../media-slideshow.svelte';
+	import MediaConfig from './config.svelte';
 
-	let { ctx, editing, onConfigure }: WidgetProps = $props();
+	let { ctx, editing, configuring, onConfigureDone, onConfigChange }: WidgetProps = $props();
+
+	// The widget OWNS its config UI: the board's edit-mode gear flips `configuring`
+	// (open on its rising edge); any close releases the board's request. An empty
+	// cell also opens it directly.
+	let pickerOpen = $state(false);
+	$effect(() => {
+		if (configuring) pickerOpen = true;
+	});
+	let prevOpen = false;
+	$effect(() => {
+		if (prevOpen && !pickerOpen) onConfigureDone?.();
+		prevOpen = pickerOpen;
+	});
 
 	// Prefer the slideshow list; fall back to the legacy single id.
 	const ids = $derived.by<string[]>(() => {
@@ -48,9 +62,8 @@
 		     mode also exposes the gear in the title pill). -->
 		<button
 			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 bg-muted/30 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-muted/30"
-			onclick={onConfigure}
-			disabled={!onConfigure}
+			class="flex size-full flex-col items-center justify-center gap-2 bg-muted/30 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/50"
+			onclick={() => (pickerOpen = true)}
 		>
 			<ImagePlus class="size-6" />
 			<span class="text-xs font-medium">Choose photos or videos</span>
@@ -60,9 +73,8 @@
 	{:else if !slides.length}
 		<button
 			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 bg-muted/30 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-muted/30"
-			onclick={onConfigure}
-			disabled={!onConfigure}
+			class="flex size-full flex-col items-center justify-center gap-2 bg-muted/30 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/50"
+			onclick={() => (pickerOpen = true)}
 		>
 			<ImageIcon class="size-6" />
 			<span class="text-xs">That media is gone. Pick again.</span>
@@ -71,3 +83,10 @@
 		<MediaSlideshow media={slides} {order} {transition} {intervalMs} {objectFit} paused={editing} />
 	{/if}
 </div>
+
+<MediaConfig
+	bind:open={pickerOpen}
+	library={ctx.library}
+	initial={ctx.config}
+	onsave={(cfg) => onConfigChange?.({ ...cfg })}
+/>

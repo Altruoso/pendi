@@ -8,7 +8,7 @@
 	import CycleDonut from './cycle-donut.svelte';
 	import NeedsBars, { type NeedRow } from './needs-bars.svelte';
 
-	type Slice = { label: string; minutes: number; color: string };
+	type Slice = { label: string; minutes: number; color: string; name?: string };
 	let {
 		model,
 		centerTitle = '',
@@ -39,18 +39,35 @@
 		const h = Math.round(min / 30) / 2;
 		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
 	};
+	// The donut's character lenses (leisure / mind / body) are thin arcs whose
+	// only label is an SVG <title> — invisible on touch. Name them in a small
+	// visible legend so the colors read without a hover.
+	const lensLegend = $derived((model.lenses ?? []).filter((l) => l.minutes > 0));
 </script>
 
 <div class={cn('flex flex-col items-center gap-3 sm:flex-row sm:items-start', className)}>
-	<CycleDonut
-		segments={model.segments}
-		ideal={model.ideal}
-		lenses={model.lenses}
-		{centerTitle}
-		{centerSub}
-		{ariaLabel}
-		class={cn('shrink-0', donutSize)}
-	/>
+	<div class="flex shrink-0 flex-col items-center gap-1.5">
+		<CycleDonut
+			segments={model.segments}
+			ideal={model.ideal}
+			lenses={model.lenses}
+			{centerTitle}
+			{centerSub}
+			{ariaLabel}
+			class={donutSize}
+		/>
+		{#if lensLegend.length}
+			<ul class="flex max-w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5">
+				{#each lensLegend as l (l.label)}
+					<li class="flex items-center gap-1 text-[11px] text-muted-foreground">
+						<span class="size-1.5 shrink-0 rounded-full" style="background: {l.color}"></span>
+						<span>{l.name ?? l.label}</span>
+						<span class="tabular-nums">{hoursish(l.minutes)}</span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
 	{#if bars && model.needRows?.length}
 		<div class="w-full min-w-0 flex-1 space-y-2">
 			<NeedsBars rows={model.needRows} />

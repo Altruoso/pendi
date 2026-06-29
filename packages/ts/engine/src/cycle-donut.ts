@@ -8,8 +8,16 @@ import { QUOTA_TUNING } from "./catalog.js";
 import { sleepNeedMin } from "./health.js";
 import { obligatedCeilingFor, socialTargetFor } from "./pursuits.js";
 
-/** One donut slice / ideal-ring arc / lens sweep — minutes + a --kind color. */
-export type CycleDonutSlice = { label: string; minutes: number; color: string };
+/** One donut slice / ideal-ring arc / lens sweep — minutes + a --kind color.
+ *  `label` is the rich, hover-ready description; lenses also carry a short
+ *  `name` so a visible legend can name the arc without a tooltip (touch has
+ *  no hover). */
+export type CycleDonutSlice = {
+  label: string;
+  minutes: number;
+  color: string;
+  name?: string;
+};
 
 export interface CycleDonutInput {
   /** The cycle's planned 24h split. */
@@ -122,16 +130,19 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
   const move = input.measuredMovementMin ?? balance.movementMin ?? 0;
   const lenses: CycleDonutSlice[] = [
     {
+      name: "Leisure",
       label: `Leisure — ${hoursish(leis)} across all budgets`,
       minutes: leis,
       color: "var(--leisure)",
     },
     {
+      name: "Mind engaged",
       label: `Mind engaged — ${hoursish(mind)}, the workday included`,
       minutes: mind,
       color: "var(--mind)",
     },
     {
+      name: "Body moved",
       label: `Body moved — ${hoursish(move)}`,
       minutes: move,
       color: "var(--kind-movement)",

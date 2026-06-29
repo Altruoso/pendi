@@ -2777,6 +2777,18 @@ export type RsvpRequest = z.infer<typeof RsvpRequest>;
 
 // ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
 
+/**
+ * Task priority P0–P3 — 0 is the MOST important. It's an urgency *multiplier*:
+ * the lower the number, the higher the weight (P0 ×4, P1 ×3, P2 ×2, P3 ×1), so a
+ * P0 always outranks the same-deadline P3. Combined with deadline proximity by
+ * {@link urgencyScore} in @pendi/engine to rank what to do first. Optional on the
+ * wire (legacy items have none); treated as the default {@link DEFAULT_PRIORITY}.
+ */
+export const TaskPriority = z.number().int().min(0).max(3);
+export type TaskPriority = z.infer<typeof TaskPriority>;
+/** The priority assumed when none is set (P2 — a normal task). */
+export const DEFAULT_PRIORITY = 2;
+
 export const Todo = z.object({
   id: z.string(),
   title: z.string().min(1),
@@ -2786,6 +2798,12 @@ export const Todo = z.object({
   /** When to nudge (datetime) — creates/feeds a reminder. */
   remindAt: z.iso.datetime().optional(),
   status: z.enum(["open", "done"]).default("open"),
+  /** Priority P0–P3 (0 = most important). See {@link TaskPriority}. */
+  priority: TaskPriority.optional(),
+  /** Do-not-surface-before gate: this to-do is NOT recommended or nudged before
+   *  this instant (e.g. an exam registration that opens later). The moment it
+   *  passes, the item can still be P0. Optional ISO datetime. */
+  notBefore: z.iso.datetime().optional(),
   /** Link back to a goal this advances, if any. */
   goalLabel: z.string().optional(),
   estimatedMin: z.number().int().min(5).max(480).optional(),
@@ -2799,6 +2817,8 @@ export const CreateTodoRequest = z.object({
   notes: z.string().optional(),
   deadline: z.iso.date().optional(),
   remindAt: z.iso.datetime().optional(),
+  priority: TaskPriority.optional(),
+  notBefore: z.iso.datetime().optional(),
   goalLabel: z.string().optional(),
   estimatedMin: z.number().int().min(5).max(480).optional(),
   /** Also email the reminder (when `remindAt` set). */
@@ -2823,6 +2843,10 @@ export const Reminder = z.object({
   dueAt: z.iso.datetime(),
   email: z.boolean().default(false),
   status: z.enum(["pending", "sent", "dismissed"]).default("pending"),
+  /** Priority P0–P3 (0 = most important). See {@link TaskPriority}. */
+  priority: TaskPriority.optional(),
+  /** Do-not-surface-before gate (see {@link Todo.notBefore}). */
+  notBefore: z.iso.datetime().optional(),
   entityRef: ReminderEntityRef.optional(),
   createdAt: z.iso.datetime(),
 });
@@ -2832,6 +2856,8 @@ export const CreateReminderRequest = z.object({
   message: z.string().min(1),
   dueAt: z.iso.datetime(),
   email: z.boolean().default(false),
+  priority: TaskPriority.optional(),
+  notBefore: z.iso.datetime().optional(),
   entityRef: ReminderEntityRef.optional(),
 });
 export type CreateReminderRequest = z.infer<typeof CreateReminderRequest>;
@@ -3030,6 +3056,50 @@ export const ReaderState = z.object({
   subs: z.array(FeedSubscription).default([]),
 });
 export type ReaderState = z.infer<typeof ReaderState>;
+
+// ── Journal (per-day rich entry) ─────────────────────────────────────────────
+
+/** A per-user, per-day journal entry. `content` is the editor's Markdown:
+ *  emoji/stickers ride inline as `:code:` / `::code::`, embedded images/videos
+ *  as durable `library:<id>` refs (resolved to a fresh presigned URL at render).
+ *  `preview` is a server-derived plain-text snippet for the digest. One row per
+ *  user+date. */
+export const JournalEntry = z.object({
+  date: z.iso.date(),
+  content: z.string().max(50000).default(""),
+  preview: z.string().max(280).default(""),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type JournalEntry = z.infer<typeof JournalEntry>;
+
+/** Save (full replace) a day's journal content. */
+export const SaveJournalRequest = z.object({
+  date: z.iso.date(),
+  content: z.string().max(50000),
+});
+export type SaveJournalRequest = z.infer<typeof SaveJournalRequest>;
+
+/** Debounced autosave patch for a day's journal content. */
+export const UpdateJournalRequest = z.object({
+  content: z.string().max(50000),
+});
+export type UpdateJournalRequest = z.infer<typeof UpdateJournalRequest>;
+
+/** Plain-text snippet of a journal entry for digests — strips embedded media,
+ *  HTML, emoji/sticker shortcodes, and Markdown punctuation. Pure + shared by the
+ *  hosted service and the on-device local API so both store the same preview. */
+export function journalPreview(content: string): string {
+  return content
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "") // markdown images
+    .replace(/<[^>]+>/g, "") // html tags (embedded <video> etc.)
+    .replace(/::[a-z0-9_+-]+::/gi, "") // ::sticker::
+    .replace(/:[a-z0-9_+-]+:/gi, "") // :emoji:
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links -> their text
+    .replace(/[#>*_`~|-]+/g, " ") // markdown punctuation
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
 
 // ── Moderation: blocking & reporting ─────────────────────────────────────────
 // Pendi serves a teen audience; per the Play content-rating declarations users

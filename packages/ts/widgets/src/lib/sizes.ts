@@ -1,43 +1,64 @@
-import type { WidgetSize } from './types.js';
+// Sizing/density now live in the neutral @pendi/widget-sdk (the contract a
+// third-party widget targets). Re-exported here so existing `../sizes.js`
+// imports across the catalog keep resolving.
+export {
+	SIZE_SPANS,
+	spanToSize,
+	densityOf,
+	pixelDensity,
+	type Density,
+	type WidgetSize
+} from '@pendi/widget-sdk';
 
-/** Each size variant's gridstack span (columns × rows). */
-export const SIZE_SPANS: Record<WidgetSize, { w: number; h: number }> = {
-	tile: { w: 1, h: 1 },
-	wide: { w: 2, h: 1 },
-	tall: { w: 1, h: 2 },
-	block: { w: 2, h: 2 },
-	banner: { w: 3, h: 1 },
-	column: { w: 1, h: 3 },
-	panel: { w: 3, h: 2 },
-	tower: { w: 2, h: 3 },
-	canvas: { w: 3, h: 3 }
-};
-
-/** Nearest size variant for a given gridstack span (after a resize). */
-export const spanToSize = (w: number, h: number): WidgetSize =>
-	(Object.entries(SIZE_SPANS).find(([, s]) => s.w === w && s.h === h)?.[0] as WidgetSize) ??
-	'block';
+import type { WidgetSize } from '@pendi/widget-sdk';
 
 /**
- * Density bucket a widget switches its layout on — so adding a size never forces
- * new branches. tile/wide/tall → compact, block → full, ≥3 cells → expanded.
+ * The LAYOUT SHAPE a widget renders for. Derived from the (grid-independent) size
+ * token, so it is the reliable signal for ASPECT/structure — a `banner` is always
+ * wide-and-short and a `column` always narrow-and-tall, no matter the grid. Pair it
+ * with `pixelDensity(cw, ch)` for fine density (font scale, how many rows fit), so a
+ * widget writes ~3–5 layouts instead of nine:
+ *  - `micro`  (tile)                 → an icon + a single key value
+ *  - `strip`  (wide, banner)         → one short, wide horizontal row
+ *  - `rail`   (tall, column)         → a lean vertical stack (narrow)
+ *  - `card`   (block)                → the balanced, standard view
+ *  - `rich`   (panel, tower, canvas) → the fullest view, with extras
+ *
+ * `rail`/`rich` cover two tokens each (taller vs. the base); the widget reads the
+ * measured `ch` within the shape to fill the extra height (more rows, etc.).
  */
-export const densityOf = (s: WidgetSize): 'compact' | 'full' | 'expanded' =>
-	s === 'tile' || s === 'wide' || s === 'tall' ? 'compact' : s === 'block' ? 'full' : 'expanded';
+export type WidgetShape = 'micro' | 'strip' | 'rail' | 'card' | 'rich';
 
-export type Density = 'compact' | 'full' | 'expanded';
+export function shapeOf(size: WidgetSize): WidgetShape {
+	switch (size) {
+		case 'tile':
+			return 'micro';
+		case 'wide':
+		case 'banner':
+			return 'strip';
+		case 'tall':
+		case 'column':
+			return 'rail';
+		case 'block':
+			return 'card';
+		case 'panel':
+		case 'tower':
+		case 'canvas':
+		default:
+			return 'rich';
+	}
+}
 
-/**
- * Content density from the widget's MEASURED pixel box — the reliable signal,
- * since an abstract span (e.g. 2×1) is a different physical size on a 2-col vs a
- * 6-col grid. Widgets self-measure (bind:clientWidth/Height) and pick a layout
- * that fits the box and elaborates with room: compact → full → expanded (extras).
- */
-export const pixelDensity = (w: number, h: number): Density => {
-	if (w === 0 || h === 0) return 'full'; // pre-measure: assume the common case
-	// A single grid row (~130–150px) should still show a full card, not a bare
-	// summary — only genuinely small tiles collapse to compact.
-	if (w < 200 || h < 116) return 'compact';
-	if (w >= 460 && h >= 320) return 'expanded';
-	return 'full';
-};
+/** Every size token, small→large — the full `allowedSizes` for a fully responsive
+ *  first-party widget (also the order the size picker presents). */
+export const ALL_SIZES: WidgetSize[] = [
+	'tile',
+	'wide',
+	'tall',
+	'banner',
+	'column',
+	'block',
+	'panel',
+	'tower',
+	'canvas'
+];

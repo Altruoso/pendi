@@ -3,6 +3,7 @@ import {
   WeatherService,
   buildEvents,
   computeConsensus,
+  headlineCode,
   reconcileCurrentHour,
   type Consensus,
 } from './weather.service';
@@ -171,10 +172,82 @@ describe('buildEvents rescue', () => {
     expect(buildEvents(hourly(0), undefined)).toBeUndefined();
   });
 
+  // ── Storm VETO: best_match's OWN phantom storm must lose to the consensus ──
+
+  it('lone best_match thunderstorm with no model agreement is dropped entirely', () => {
+    // The reported bug, from the other side: best_match itself says storm (95)
+    // but no model corroborates → no phantom storm band at all.
+    expect(buildEvents(hourly(95), single(0, 0, 0)) ?? []).toHaveLength(0);
+  });
+
+  it('best_match thunderstorm with ≥2 wet but <2 storm votes demotes to rain', () => {
+    // Models see credible precip but not a storm → keep it wet, not a storm.
+    expect(kindsOf(buildEvents(hourly(95), single(2, 1.4, 0)))).toEqual([
+      'rain',
+    ]);
+    expect(kindsOf(buildEvents(hourly(95), single(3, 3.0, 1)))).toEqual([
+      'showers',
+    ]);
+  });
+
+  it('best_match thunderstorm with ≥2 storm votes stays a thunderstorm', () => {
+    expect(kindsOf(buildEvents(hourly(95), single(3, 2.0, 2)))).toEqual([
+      'thunderstorm',
+    ]);
+  });
+
+  it('best_match thunderstorm with NO consensus (archive) is trusted, not vetoed', () => {
+    expect(kindsOf(buildEvents(hourly(95), undefined))).toEqual([
+      'thunderstorm',
+    ]);
+  });
+
   it('integration: computeConsensus median feeds a drizzle, not showers', () => {
     const c = computeConsensus(consensusInput([[0.3], [0.3], [12.0], [null]]))!;
     // best_match dry (code 1); 3 votes, median 0.3 → drizzle (proves not max)
     expect(kindsOf(buildEvents(hourly(1), c))).toEqual(['drizzle']);
+  });
+});
+
+// ── headlineCode: the day's label must agree with the vetoed timeline ────────
+
+describe('headlineCode (consensus-corrected day headline)', () => {
+  const ev = (kind: WeatherEvent['kind']): WeatherEvent => ({
+    startLocal: '12:00',
+    endLocal: '13:00',
+    kind,
+    label: kind,
+  });
+
+  it('a dry raw code is returned untouched', () => {
+    expect(headlineCode(0, undefined, undefined)).toBe(0);
+    expect(headlineCode(3, undefined, undefined)).toBe(3);
+    expect(headlineCode(48, { weather_code: [48] }, undefined)).toBe(48);
+  });
+
+  it('phantom daily storm with no surviving precip → the day’s real sky', () => {
+    // best_match daily said 95, but the vetoed timeline has no precip → overcast.
+    expect(headlineCode(95, { weather_code: [2, 3, 3, 2] }, [])).toBe(3);
+  });
+
+  it('phantom storm but real rain survived → demoted to rain, not storm', () => {
+    expect(headlineCode(95, { weather_code: [3, 3] }, [ev('rain')])).toBe(63);
+  });
+
+  it('a corroborated storm keeps the storm headline', () => {
+    expect(headlineCode(95, { weather_code: [3] }, [ev('thunderstorm')])).toBe(
+      95,
+    );
+  });
+
+  it('the most significant surviving precip wins the headline', () => {
+    expect(
+      headlineCode(63, { weather_code: [3] }, [ev('drizzle'), ev('showers')]),
+    ).toBe(81);
+  });
+
+  it('falls back to partly-cloudy when no non-precip hours exist', () => {
+    expect(headlineCode(95, { weather_code: [95, 95] }, [])).toBe(2);
   });
 });
 
