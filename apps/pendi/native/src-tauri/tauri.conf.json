@@ -59,7 +59,7 @@
 			"versionCode": 1003
 		},
 		"iOS": {
-        	"bundleVersion": "2"
+        	"bundleVersion": "2.0.4"
    		}
 	}
 }
