@@ -11,7 +11,10 @@
 	// Space-filling: the line's font scales continuously with the MEASURED box (a big
 	// desktop cell gets a big line, not a small one floating in blank space), and the
 	// larger layout anchors greeting → line → attribution top-to-bottom rather than
-	// centering a small block in the middle.
+	// centering a small block in the middle. When a key is configured the line itself
+	// is AI-generated and the widget asks for FEWER words on a small tile so it fits
+	// without shrinking to nothing (`ctx.generateMotivation`, sized from the box); with
+	// no key it falls back to `plan.intro` + the warm vocabulary, never blank.
 	import type { WidgetProps } from '../../types.js';
 	import { WARM_LINES, fetchQuote, type Quote } from './lines.js';
 	import { Quote as QuoteIcon, RefreshCw } from '@lucide/svelte';
@@ -90,7 +93,50 @@
 		return (daySeed + step) % Math.max(1, pool.length);
 	});
 	const current = $derived(pool[idx] ?? null);
-	const text = $derived(current?.text ?? 'A day worth living starts gently.');
+
+	// Size → word budget for the AI line: a small tile asks the model for a SHORTER
+	// line so it actually fits its box; a big cell can breathe. Bucketed (steps of 4)
+	// so resizing within a tier doesn't re-ask the model.
+	const wordBudget = $derived(
+		Math.max(
+			4,
+			Math.round(
+				(tiny ? 6 : wideShort ? 10 : Math.max(10, Math.min(30, Math.round((cw * ch) / 9000)))) / 4
+			) * 4
+		)
+	);
+
+	// The AI line, when a key is configured and one arrives (today only — a past day
+	// keeps its warm fallback). `aiSeed` bumps on tap to shuffle a fresh line; the last
+	// line stays on screen while the next loads (no flash). Null → the warm vocabulary
+	// below leads instead, so the widget is never blank and never gated on a key.
+	let aiLine = $state<string | null>(null);
+	let aiSeed = $state(0);
+	$effect(() => {
+		const gen = ctx.generateMotivation;
+		const words = wordBudget;
+		const seed = aiSeed;
+		if (!gen || !ctx.isToday) {
+			aiLine = null;
+			return;
+		}
+		let alive = true;
+		void gen({ maxWords: words, seed })
+			.then((t) => {
+				if (alive) aiLine = t;
+			})
+			.catch(() => {
+				if (alive) aiLine = null;
+			});
+		return () => {
+			alive = false;
+		};
+	});
+
+	// The AI line leads when present; otherwise the personal intro / warm lines do.
+	const text = $derived(aiLine ?? current?.text ?? 'A day worth living starts gently.');
+	// No attribution on an AI line (it's Pendi's own voice); only web quotes carry one.
+	const attribution = $derived(aiLine ? null : (current?.author ?? null));
 	// Fit-to-box: size the line from the measured quote region's area divided by the
 	// character count, so a long line shrinks to fit and a short one grows to fill.
 	// The 1.4 factor (char cell ≈ 0.5w x 1.3h plus breathing room) keeps it inside.
@@ -107,7 +153,10 @@
 	);
 
 	function shuffle() {
-		if (!editing && pool.length > 1) step += 1;
+		if (editing) return;
+		// AI live → ask for a fresh line; otherwise walk the built-in pool.
+		if (ctx.generateMotivation && aiLine !== null) aiSeed += 1;
+		else if (pool.length > 1) step += 1;
 	}
 </script>
 
@@ -142,8 +191,8 @@
 				>
 					{text}
 				</p>
-				{#if current?.author}
-					<cite class="self-end text-xs text-muted-foreground not-italic">{current.author}</cite>
+				{#if attribution}
+					<cite class="self-end text-xs text-muted-foreground not-italic">{attribution}</cite>
 				{/if}
 			</div>
 		</div>
@@ -170,8 +219,8 @@
 			</div>
 
 			<div class="flex shrink-0 items-end justify-between gap-2">
-				{#if current?.author}
-					<cite class="text-xs text-muted-foreground not-italic">{current.author}</cite>
+				{#if attribution}
+					<cite class="text-xs text-muted-foreground not-italic">{attribution}</cite>
 				{:else}
 					<span></span>
 				{/if}

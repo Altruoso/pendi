@@ -10,6 +10,7 @@ import {
   FeedSuggestion,
   GoalSuggestion,
   type AssessPlanResponse,
+  type GenerateMotivationResponse,
   type GeneratedDayPlan,
   type OnboardingProfile,
   type SuggestKind,
@@ -171,6 +172,61 @@ export class SuggestService {
     } catch (err) {
       this.logger.warn(`Suggest failed: ${(err as Error).message}`);
       return empty;
+    }
+  }
+
+  /**
+   * One warm line for the Motivator widget, generated to a length the CALLER asks
+   * for — a small tile passes a smaller `maxWords` so the line actually fits its
+   * box; `seed` varies it (a tap shuffles). Cached per (length, seed, day) so a
+   * resize back-and-forth or a second device doesn't re-bill the model. Optional
+   * accelerator: no key → `text: null`, and the widget shows its built-in warm
+   * vocabulary instead. The deterministic lines are never gated behind this.
+   */
+  async motivate(opts: {
+    maxWords?: number;
+    seed?: number;
+  }): Promise<GenerateMotivationResponse> {
+    if (!this.client) return { text: null, aiAvailable: false };
+    const maxWords = Math.max(3, Math.min(40, Math.round(opts.maxWords ?? 16)));
+    const seed = Math.trunc(opts.seed ?? 0);
+    const day = new Date().toISOString().slice(0, 10);
+    const cacheKey = `motivate:${maxWords}:${seed}:${day}`;
+
+    const cached = await this.cache.getJson<string>(cacheKey);
+    if (cached) return { text: cached, aiAvailable: true };
+
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 120,
+        system:
+          'You are Pendi, a warm, calm day-planning companion. Reply with EXACTLY ONE ' +
+          'original, gentle line of encouragement to set the tone for the day. No clichés, ' +
+          'no quotation marks, no emojis, no author or attribution, no preamble or sign-off ' +
+          '— output only the line itself.',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `Write the line in at most ${maxWords} words. Keep it a complete thought ` +
+              `(never cut it off or end with an ellipsis). Make variation #${seed} distinct ` +
+              `from earlier ones.`,
+          },
+        ],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('')
+        .trim()
+        .replace(/^["']+|["']+$/g, '')
+        .trim();
+      if (!text) return { text: null, aiAvailable: true };
+      await this.cache.setJson(cacheKey, text, 6 * 3600);
+      return { text, aiAvailable: true };
+    } catch (err) {
+      this.logger.warn(`Motivate failed: ${(err as Error).message}`);
+      return { text: null, aiAvailable: true };
     }
   }
 

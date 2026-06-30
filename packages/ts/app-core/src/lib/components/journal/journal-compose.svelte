@@ -123,7 +123,7 @@
 </script>
 
 <section
-	class="mx-auto flex min-h-[80dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-background"
+	class="mx-auto flex h-[75dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-background"
 	style="view-transition-name: journal-compose"
 >
 	<header class="flex shrink-0 items-center gap-2 border-b px-3 py-2.5">
@@ -204,6 +204,7 @@
 			<DayContext
 				data={dayData}
 				cap={6}
+				feedCap={Infinity}
 				loading={ctxLoading}
 				hour12={prefs.current.clock === '12h'}
 				emptyText="Nothing on the calendar for this day."

@@ -13,6 +13,7 @@
 		data,
 		hour12 = true,
 		cap = 3,
+		feedCap,
 		editing = false,
 		loading = false,
 		emptyText = 'A quiet day. Nothing scheduled to land.',
@@ -22,6 +23,9 @@
 		hour12?: boolean;
 		/** Max items per section (the tile caps tight; the journal page shows more). */
 		cap?: number;
+		/** Override the cap for the reader feed only — the expanded view passes Infinity
+		 *  to show the day's whole feed. Defaults to `cap`. */
+		feedCap?: number;
 		/** Board edit-mode: suppress link taps. */
 		editing?: boolean;
 		loading?: boolean;
@@ -33,6 +37,7 @@
 
 	const anything = $derived(hasDayContext(data));
 	const remindersCount = $derived(data.reminders.length + data.dueTodos.length);
+	const feedLimit = $derived(feedCap ?? cap);
 </script>
 
 <div class="space-y-3">
@@ -108,7 +113,7 @@
 				<Rss class="size-3.5" /> In your reader
 			</p>
 			<ul class="space-y-1">
-				{#each data.feedItems.slice(0, cap) as f (f.feedId + f.guid)}
+				{#each data.feedItems.slice(0, feedLimit) as f (f.feedId + f.guid)}
 					<li class="text-sm">
 						{#if onOpenFeedItem}
 							<button

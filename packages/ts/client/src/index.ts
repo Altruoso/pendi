@@ -87,6 +87,7 @@ import {
   type RegisterDeviceRequest,
   type UnregisterDeviceRequest,
   SuggestResponse,
+  GenerateMotivationResponse,
   Todo,
   TrackedMedia,
   type ConfirmExamPlanRequest,
@@ -648,6 +649,18 @@ export class PendiClient {
   /** AI "more ideas" for goals / amenities / feeds (empty when no key configured). */
   async suggest(kind: SuggestKind): Promise<SuggestResponse> {
     return SuggestResponse.parse(await this.post(`/suggest`, { kind }));
+  }
+
+  /** One warm motivational line, sized to the caller (`maxWords` for small tiles;
+   *  `seed` shuffles). Returns null when no key is configured — the caller falls
+   *  back to its own warm lines (the deterministic lines are never gated by this). */
+  async generateMotivation(
+    opts: { maxWords?: number; seed?: number } = {},
+  ): Promise<string | null> {
+    const res = GenerateMotivationResponse.parse(
+      await this.post(`/motivation`, opts),
+    );
+    return res.text;
   }
 
   /** Capability tags + category for a free-text amenity label. */

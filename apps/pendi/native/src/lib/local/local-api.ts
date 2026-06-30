@@ -135,6 +135,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		calendarIcsUrl: () => serverOnly('Calendar feeds'),
 		assessPlan: async () => ({ ok: true as const, note: null }),
 		suggest: async () => ({ aiAvailable: false, amenities: [], goals: [] }),
+		// On-device has no hosted key here; the Motivator falls back to its warm lines.
+		generateMotivation: async () => null,
 		enrichAmenity: () => serverOnly('Amenity enrichment'),
 		searchMedia: () => serverOnly('Media search'),
 		trackMedia: () => serverOnly('Watchlist'),

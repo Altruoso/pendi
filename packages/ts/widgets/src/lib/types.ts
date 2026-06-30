@@ -268,6 +268,11 @@ export interface WidgetContext {
 	resolveJournal?: (date: string) => JournalSummary | null | undefined;
 	/** Open the full-screen journal compose surface for a date (the app routes to it). */
 	openJournal?: (date: string) => void;
+	/** Generate ONE warm motivational line via the AI layer, sized to the widget —
+	 *  pass a smaller `maxWords` for a small tile so the line fits; `seed` shuffles.
+	 *  Resolves to null when no key is configured (the widget then shows its own warm
+	 *  vocabulary); never the only source of a line. */
+	generateMotivation?: (opts: { maxWords?: number; seed?: number }) => Promise<string | null>;
 	/** Open a reader feed item in the app's article sheet (read-here-first, with an
 	 *  "Open original" action) instead of jumping straight to the publisher. */
 	openFeedItem?: (item: FeedItem) => void;

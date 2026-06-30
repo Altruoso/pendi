@@ -303,6 +303,7 @@
 			},
 			openJournal: (date) => openJournal(date),
 			openFeedItem: (item) => (articleItem = item),
+			generateMotivation: (opts) => api.generateMotivation(opts),
 			// The your-day widget OWNS the full timeline detail; the app keeps the
 			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
 			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,

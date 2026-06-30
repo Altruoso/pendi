@@ -1195,6 +1195,26 @@ export const SuggestResponse = z.object({
 });
 export type SuggestResponse = z.infer<typeof SuggestResponse>;
 
+/** POST /motivation — ask the AI layer for ONE warm line, sized to the caller.
+ *  `maxWords` lets a small widget request a shorter line; `seed` varies it (taps).
+ *  An optional accelerator: with no key the response carries `text: null` and the
+ *  caller falls back to its built-in warm lines. */
+export const GenerateMotivationRequest = z.object({
+  maxWords: z.number().int().min(3).max(40).optional(),
+  seed: z.number().int().optional(),
+});
+export type GenerateMotivationRequest = z.infer<
+  typeof GenerateMotivationRequest
+>;
+
+export const GenerateMotivationResponse = z.object({
+  text: z.string().nullable(),
+  aiAvailable: z.boolean(),
+});
+export type GenerateMotivationResponse = z.infer<
+  typeof GenerateMotivationResponse
+>;
+
 /** Response of POST /amenities/enrich — capability tags for a free-text entry. */
 export const EnrichAmenityResponse = z.object({
   category: AmenityCategory,
