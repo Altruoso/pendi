@@ -201,10 +201,14 @@ export class WeatherService {
     const c = data.current;
     const localToday = c?.time?.slice(0, 10);
     if (c && localToday === isoDate) {
+      // best_match's live `weather_code` over-calls thunderstorms — run it through
+      // the SAME multi-model consensus the timeline uses, so the headline can never
+      // claim a storm the other models (and the vetoed timeline) don't see.
+      const liveCode = liveHeadlineCode(c, data.hourly, consensus, events);
       return {
         tempC: c.temperature_2m,
-        code: c.weather_code,
-        label: WMO[c.weather_code] ?? 'Unknown',
+        code: liveCode,
+        label: WMO[liveCode] ?? 'Unknown',
         isDaylight: c.is_day === 1,
         sunrise: hhmm(data.daily?.sunrise?.[0]),
         sunset: hhmm(data.daily?.sunset?.[0]),
@@ -379,6 +383,29 @@ const PRECIP_KINDS = new Set<WeatherEvent['kind']>([
  * we match on the date+hour STRING — never Date.parse, which would reinterpret
  * the offset-less string as UTC and shift the hour.
  */
+/**
+ * Index of the model hour covering `currentTime` — an exact local "YYYY-MM-DDTHH"
+ * match, else the latest entry at or before it. -1 when the clocks aren't
+ * comparable as local strings (a trailing Z/offset would shift the hour).
+ * timezone=auto makes both sides local wall-clock, so we compare STRINGS, never
+ * Date.parse (which would reinterpret the offset-less string as UTC). Pure.
+ */
+function currentHourIndex(
+  times: string[] | undefined,
+  currentTime: string | undefined,
+): number {
+  if (!times?.length || !currentTime) return -1;
+  if (/[zZ+]/.test(currentTime.slice(11))) return -1;
+  const nowKey = currentTime.slice(0, 13); // "YYYY-MM-DDTHH"
+  let idx = times.findIndex((t) => t.slice(0, 13) === nowKey);
+  if (idx < 0) {
+    for (let k = 0; k < times.length; k++) {
+      if (times[k].slice(0, 13) <= nowKey) idx = k;
+    }
+  }
+  return idx;
+}
+
 export function reconcileCurrentHour(
   events: WeatherEvent[] | undefined,
   hourly: HourlyData | undefined,
@@ -387,17 +414,7 @@ export function reconcileCurrentHour(
   if (!events || !current?.time) return events;
   const times = hourly?.time;
   if (!times?.length) return events;
-  // A trailing Z/offset would mean the clocks aren't comparable as local strings
-  // — fail safe and keep the forecast bands rather than mis-align the hour.
-  if (/[zZ+]/.test(current.time.slice(11))) return events;
-  const nowKey = current.time.slice(0, 13); // "YYYY-MM-DDTHH"
-  let idx = times.findIndex((t) => t.slice(0, 13) === nowKey);
-  if (idx < 0) {
-    // Exact hour absent (DST/rounding): the latest entry at or before now.
-    for (let k = 0; k < times.length; k++) {
-      if (times[k].slice(0, 13) <= nowKey) idx = k;
-    }
-  }
+  const idx = currentHourIndex(times, current.time);
   if (idx < 0) return events;
   const liveKind = kindOf(current.weather_code);
   if (liveKind != null && PRECIP_KINDS.has(liveKind)) return events; // live is wet
@@ -504,6 +521,35 @@ export function headlineCode(
     (c): c is number => c != null && c <= 48,
   );
   return dry.length ? Math.max(...dry) : 2;
+}
+
+/**
+ * The headline for a LIVE "today" reading. Open-Meteo's `current.weather_code` is
+ * best_match's nowcast, and it OVER-CALLS thunderstorms — a sky that other services
+ * (and the multi-model consensus) read as merely rainy kept headlining
+ * "Thunderstorm" on the dashboard while the timeline below showed only drizzle/
+ * showers. So a live STORM claim is kept only when ≥2 models independently call a
+ * storm at the current hour; otherwise it's demoted to the consensus-corrected
+ * headline (the day's worst SURVIVING precip, or the real dry sky) — never a phantom
+ * storm. Any non-storm live code (clear/cloud/fog/drizzle/rain/showers/snow) is a
+ * trustworthy observation and passes through untouched. Pure + exported for tests.
+ */
+export function liveHeadlineCode(
+  current: { time?: string; weather_code: number } | undefined,
+  hourly: HourlyData | undefined,
+  consensus: Consensus | undefined,
+  events: WeatherEvent[] | undefined,
+): number {
+  const raw = current?.weather_code ?? 0;
+  if (raw < 95) return raw; // only a live STORM claim is the over-call we correct
+  const idx = currentHourIndex(hourly?.time, current?.time);
+  // No models to check against (upstream consensus failed, or the hour isn't
+  // locatable) → trust the live reading, exactly as the archive path trusts
+  // best_match. We only VETO when we have evidence the storm is unsupported.
+  if (!consensus || idx < 0) return raw;
+  const storms = consensus.stormVotes[idx] ?? 0;
+  if (storms >= 2) return raw; // ≥2 models corroborate a storm now — it's real
+  return headlineCode(raw, hourly, events); // demote to the surviving headline
 }
 
 /**

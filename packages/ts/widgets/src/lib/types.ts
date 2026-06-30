@@ -249,6 +249,11 @@ export interface WidgetContext {
 	/** Remove a placed block by uid (the Make-room widget's "take it off today").
 	 *  App-owned — writes + refetches the day. */
 	dismissBlock?: (uid: string) => void;
+	/** Recompute the day plan — the reload control on the Weather and Make-room tiles.
+	 *  `force` re-polls the weather (bypassing the server's cache) for when the last
+	 *  poll is too old; without it, a fast deterministic rebuild. Resolves when the
+	 *  fresh plan has landed (so the tile can show a spinner meanwhile). App-owned. */
+	refreshPlan?: (opts?: { force?: boolean }) => Promise<void>;
 	/** The day-timeline view-model — computed data + bound actions for the your-day
 	 *  widget's OWN detail page. The app keeps the engine derivations (energy curve,
 	 *  bedtime/melatonin/groggy guidance) and the schedule mutations + modals; the

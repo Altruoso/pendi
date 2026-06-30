@@ -4,6 +4,7 @@ import {
   buildEvents,
   computeConsensus,
   headlineCode,
+  liveHeadlineCode,
   reconcileCurrentHour,
   type Consensus,
 } from './weather.service';
@@ -248,6 +249,63 @@ describe('headlineCode (consensus-corrected day headline)', () => {
 
   it('falls back to partly-cloudy when no non-precip hours exist', () => {
     expect(headlineCode(95, { weather_code: [95, 95] }, [])).toBe(2);
+  });
+});
+
+// ── liveHeadlineCode: the live "today" headline can't headline a phantom storm ─
+
+describe('liveHeadlineCode (live "today" headline veto)', () => {
+  const now = { time: '2026-06-21T12:00', weather_code: 95 };
+  const nowHourly = hourly(95); // best_match nowcast at 12:00 = storm
+
+  it('a non-storm live observation passes through untouched', () => {
+    expect(
+      liveHeadlineCode(
+        { time: '2026-06-21T12:00', weather_code: 63 },
+        hourly(63),
+        single(2, 1, 0),
+        undefined,
+      ),
+    ).toBe(63);
+    expect(
+      liveHeadlineCode(
+        { time: '2026-06-21T12:00', weather_code: 0 },
+        hourly(0),
+        single(0, 0, 0),
+        undefined,
+      ),
+    ).toBe(0);
+  });
+
+  it('THE REPORTED BUG: a live storm no model corroborates demotes to the surviving precip, not Thunderstorm', () => {
+    const events: WeatherEvent[] = [
+      {
+        startLocal: '06:00',
+        endLocal: '07:00',
+        kind: 'showers',
+        label: 'Showers',
+      },
+    ];
+    expect(liveHeadlineCode(now, nowHourly, single(0, 0, 0), events)).toBe(81); // showers — NOT 95
+  });
+
+  it('a phantom live storm with no surviving precip → the real sky, never a storm', () => {
+    expect(
+      liveHeadlineCode(
+        now,
+        { time: ['2026-06-21T12:00'], weather_code: [3] },
+        single(0, 0, 0),
+        [],
+      ),
+    ).toBe(3); // overcast
+  });
+
+  it('a corroborated live storm (≥2 model storm votes this hour) stays a storm', () => {
+    expect(liveHeadlineCode(now, nowHourly, single(2, 5, 2), [])).toBe(95);
+  });
+
+  it('no consensus at all (upstream models failed) trusts the live reading, not vetoed', () => {
+    expect(liveHeadlineCode(now, nowHourly, undefined, [])).toBe(95);
   });
 });
 

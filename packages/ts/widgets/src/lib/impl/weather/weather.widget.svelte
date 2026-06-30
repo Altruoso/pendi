@@ -23,10 +23,25 @@
 		CloudSnow,
 		CloudLightning,
 		Sunrise,
-		Sunset
+		Sunset,
+		RotateCw
 	} from '@lucide/svelte';
 
-	let { ctx }: WidgetProps = $props();
+	let { ctx, editing }: WidgetProps = $props();
+
+	// Reload: re-poll the weather (force, bypassing the server's cache) for when the
+	// last poll is too old — the app rebuilds the plan and ctx.plan.weather updates.
+	let refreshing = $state(false);
+	async function reload(e: MouseEvent) {
+		e.stopPropagation();
+		if (refreshing || editing || !ctx.refreshPlan) return;
+		refreshing = true;
+		try {
+			await ctx.refreshPlan({ force: true });
+		} finally {
+			refreshing = false;
+		}
+	}
 
 	let cw = $state(0);
 	let ch = $state(0);
@@ -84,8 +99,20 @@
 <div
 	bind:clientWidth={cw}
 	bind:clientHeight={ch}
-	class="flex h-full w-full flex-col overflow-hidden rounded-xl border p-3"
+	class="group relative flex h-full w-full flex-col overflow-hidden rounded-xl border p-3"
 >
+	{#if ctx.refreshPlan && weather && !tiny}
+		<button
+			type="button"
+			class="absolute top-1.5 right-1.5 z-10 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 disabled:opacity-100"
+			title="Refresh the weather"
+			aria-label="Refresh the weather"
+			disabled={refreshing || editing}
+			onclick={reload}
+		>
+			<RotateCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
+		</button>
+	{/if}
 	{#if weather}
 		{#if tiny}
 			<!-- tiny square: glyph + temperature, centered. -->
