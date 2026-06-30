@@ -106,7 +106,7 @@
 		name="description"
 		content="Pendi is an AI day-planning companion that learns your energy, rhythms and life, and shapes days that fit how you actually feel. Weather-aware, show-tracking, research-grounded, gentle by design."
 	/>
-	<link rel="canonical" href="https://pendi.app" />
+	<link rel="canonical" href="https://pendi.io" />
 	<meta property="og:title" content="Pendi — a day actually worth living" />
 	<meta
 		property="og:description"

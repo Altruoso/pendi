@@ -4,6 +4,7 @@ import type { HealthBridge } from './health-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
 import type { LockBridge } from './lock-bridge.js';
 import type { SttBridge } from './stt-bridge.js';
+import type { ShareBridge } from './share-bridge.js';
 import type { NotificationsBridge } from './notifications-bridge.js';
 
 /**
@@ -76,6 +77,12 @@ export interface AppRuntime {
 	 * shell; web uses Web Push instead and desktop leaves it undefined.
 	 */
 	notifications?: NotificationsBridge;
+	/**
+	 * Native OS share-sheet bridge. Provided by the mobile shell only; its
+	 * PRESENCE is the mobile-native signal shared code uses to show the
+	 * "Invite to Pendi" action (web/desktop leave it undefined and hide it).
+	 */
+	share?: ShareBridge;
 }
 
 /** Decode a `data:` URL to its raw bytes (base64 or percent-encoded). */
@@ -153,5 +160,8 @@ export const runtime = {
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
 	lock: (): LockBridge | undefined => current.lock,
 	stt: (): SttBridge | undefined => current.stt,
-	notifications: (): NotificationsBridge | undefined => current.notifications
+	notifications: (): NotificationsBridge | undefined => current.notifications,
+	/** The native share-sheet bridge, or undefined on web/desktop (also the
+	 *  mobile-native signal — defined only when running on a phone). */
+	share: (): ShareBridge | undefined => current.share
 };

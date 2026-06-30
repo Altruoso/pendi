@@ -14,6 +14,7 @@ export type * from './health-bridge.js';
 export { appLock } from './lock.svelte';
 export type * from './lock-bridge.js';
 export type * from './stt-bridge.js';
+export type * from './share-bridge.js';
 export type * from './native-nav.js';
 export type * from './notifications-bridge.js';
 export { notifications } from './notifications.svelte';

@@ -14,7 +14,7 @@ import type {
  */
 
 const PRODID = '-//Pendi//Day Plan//EN';
-const uidOf = (blockUid: string) => `${blockUid}@pendi.app`;
+const uidOf = (blockUid: string) => `${blockUid}@pendi.io`;
 const localTime = (iso: string) =>
   ICAL.Time.fromString(iso.replace(/Z$/, '').slice(0, 19), undefined);
 const atLocal = (date: string, hhmm: string) =>
@@ -90,7 +90,7 @@ export function scheduleToICS(
       cal.addSubcomponent(ov);
     } else if (o.op === 'add') {
       const ev = new ICAL.Component('vevent');
-      ev.updatePropertyWithValue('uid', `${o.uid}-${o.date}@pendi.app`);
+      ev.updatePropertyWithValue('uid', `${o.uid}-${o.date}@pendi.io`);
       ev.updatePropertyWithValue(
         'dtstart',
         atLocal(o.date, o.patch?.startLocal ?? '12:00'),
@@ -114,7 +114,7 @@ export function dayToICS(plan: GeneratedDayPlan): string {
   const cal = newCalendar(`Pendi — ${plan.date}`);
   for (const b of plan.blocks) {
     const ve = new ICAL.Component('vevent');
-    ve.updatePropertyWithValue('uid', `${b.id}@pendi.app`);
+    ve.updatePropertyWithValue('uid', `${b.id}@pendi.io`);
     ve.updatePropertyWithValue('dtstart', localTime(b.start));
     ve.updatePropertyWithValue('dtend', localTime(b.end));
     ve.updatePropertyWithValue('summary', b.title);

@@ -1,7 +1,7 @@
 {
 	"$schema": "../gen/schemas/mobile-schema.json",
 	"identifier": "mobile",
-	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve, health data for the energy model, and speech-to-text dictation.",
+	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve, health data for the energy model, speech-to-text dictation, and the native share sheet for Invite to Pendi.",
 	"platforms": ["android", "iOS"],
 	"windows": ["main"],
 	"permissions": [
@@ -12,6 +12,7 @@
 		"biometric:default",
 		"health:default",
 		"stt:default",
+		"sharekit:allow-share-text",
 		"deep-link:default",
 		"deep-link:allow-get-current"
 	]

@@ -47,6 +47,9 @@ tauri-plugin-health = "0.1.0"
 # SpeechRecognizer). Mobile target ONLY, so the desktop whisper.cpp backend
 # (large model downloads) never compiles — desktop dictation uses Web Speech.
 tauri-plugin-stt = "0.2"
+# Native share sheet (iOS Share Pane / Android Sharesheet) for "Invite to Pendi".
+# Mobile-only: the action is hidden on web/desktop, so the plugin never builds there.
+tauri-plugin-sharekit = "0.3"
 
 # Desktop: a second launch (the OS opening pendi://…) must forward the URL to
 # the running instance instead of starting a new one. The "deep-link" feature

@@ -131,7 +131,7 @@ export class FeedsService {
   private readonly logger = new Logger(FeedsService.name);
   private readonly parser = new Parser({
     timeout: 15000,
-    headers: { 'user-agent': 'Pendi/0.1 (+https://pendi.app) feed-reader' },
+    headers: { 'user-agent': 'Pendi/0.1 (+https://pendi.io) feed-reader' },
     customFields: {
       item: [
         ['media:content', 'mediaContent', { keepArray: true }],

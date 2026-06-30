@@ -12,7 +12,7 @@ export class OpenLibraryProvider {
     try {
       const qs = new URLSearchParams({ q: query, limit: '8' });
       const res = await fetch(`https://openlibrary.org/search.json?${qs}`, {
-        headers: { 'user-agent': 'Pendi/0.1 (+https://pendi.app)' },
+        headers: { 'user-agent': 'Pendi/0.1 (+https://pendi.io)' },
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) throw new Error(`Open Library ${res.status}`);

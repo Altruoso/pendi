@@ -20,7 +20,9 @@
 		NotebookPen,
 		CalendarRange,
 		ChevronLeft,
-		ChevronRight
+		ChevronRight,
+		Eye,
+		Pencil
 	} from '@lucide/svelte';
 
 	let {
@@ -78,6 +80,12 @@
 	// on every keystroke, so a live-derived `content` would feed each edit straight
 	// back into the editor's `content` prop — an infinite update loop. After the first
 	// capture, edits flow editor → store only; the editor owns its content.
+	// Preview vs edit. An entry that already HAS content opens in PREVIEW (read the day
+	// back, rendered); a new/empty one opens straight in EDIT. The header toggle flips
+	// between them, and the editor renders read-only in preview (no toolbar) vs editable
+	// in edit. Re-decided per date as you navigate days.
+	let mode = $state<'preview' | 'edit'>('edit');
+
 	let initialContent = $state<string | undefined>(undefined);
 	let loadedFor: string | undefined;
 	$effect(() => {
@@ -87,7 +95,9 @@
 			initialContent = undefined; // (new) date still loading
 			return;
 		}
-		initialContent = e?.content ?? '';
+		const md = e?.content ?? '';
+		initialContent = md;
+		mode = md.trim().length > 0 ? 'preview' : 'edit'; // existing entry → preview
 		loadedFor = date;
 	});
 	const loading = $derived(initialContent === undefined);
@@ -121,6 +131,34 @@
 		savedTimer = setTimeout(() => (saveState = 'saved'), 900);
 	}
 </script>
+
+<!-- The Preview/Edit switch. Passed into the editor's toolbar (where there's room),
+     so it sits next to the formatting buttons in edit mode and stays reachable in
+     preview. An entry that already has content opens in Preview. -->
+{#snippet modeToggle()}
+	<div class="flex items-center rounded-lg bg-muted p-0.5" role="group" aria-label="View mode">
+		<button
+			type="button"
+			aria-pressed={mode === 'preview'}
+			title="Preview"
+			onclick={() => (mode = 'preview')}
+			class="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+		>
+			<Eye class="size-3.5" />
+			<span class="hidden sm:inline">Preview</span>
+		</button>
+		<button
+			type="button"
+			aria-pressed={mode === 'edit'}
+			title="Edit"
+			onclick={() => (mode = 'edit')}
+			class="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+		>
+			<Pencil class="size-3.5" />
+			<span class="hidden sm:inline">Edit</span>
+		</button>
+	</div>
+{/snippet}
 
 <section
 	class="mx-auto flex h-[75dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-background"
@@ -187,7 +225,12 @@
 				     entry (the TipTap instance owns its content, so a prop swap alone
 				     wouldn't reload it). -->
 				{#key date}
-					<JournalEditor content={initialContent} onChange={handleChange} />
+					<JournalEditor
+						content={initialContent}
+						editable={mode === 'edit'}
+						onChange={handleChange}
+						toolbarEnd={modeToggle}
+					/>
 				{/key}
 			{/if}
 		</div>

@@ -38,8 +38,8 @@ describe('resolveVideoEmbed (provider rules)', () => {
 
   it('passes the host through for Twitch (parent= requirement)', () => {
     expect(
-      resolveVideoEmbed('https://clips.twitch.tv/FunnyClip', 'pendi.app'),
-    ).toBe('https://clips.twitch.tv/embed?clip=FunnyClip&parent=pendi.app');
+      resolveVideoEmbed('https://clips.twitch.tv/FunnyClip', 'pendi.io'),
+    ).toBe('https://clips.twitch.tv/embed?clip=FunnyClip&parent=pendi.io');
   });
 
   it('returns undefined for a non-video link', () => {

@@ -197,7 +197,7 @@ export class EmbedService {
       const res = await fetch(rule.endpoint(url), {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         headers: {
-          'user-agent': 'PendiBot/1.0 (+https://pendi.app; link preview)',
+          'user-agent': 'PendiBot/1.0 (+https://pendi.io; link preview)',
         },
       });
       if (!res.ok) return null;
@@ -255,7 +255,7 @@ export class EmbedService {
         {
           lookup: safeLookup,
           headers: {
-            'user-agent': 'PendiBot/1.0 (+https://pendi.app; link preview)',
+            'user-agent': 'PendiBot/1.0 (+https://pendi.io; link preview)',
             accept: 'text/html,application/xhtml+xml',
           },
           timeout: FETCH_TIMEOUT_MS,

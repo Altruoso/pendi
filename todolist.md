@@ -24,9 +24,9 @@ Last reviewed: 2026-06-19
 
 ## 🔴 Blocking — still open
 
-- [ ] **Privacy contact inbox must exist.** Policy uses `privacy@pendi.app`. Either stand up that
+- [ ] **Privacy contact inbox must exist.** Policy uses `pr@altruoso.com`. Either stand up that
       mailbox/alias or change the address to one that's actually monitored (app default sender is
-      `hello@pendi.app`). A privacy contact that bounces fails Google Play's User Data policy.
+      `pr@altruoso.com`). A privacy contact that bounces fails Google Play's User Data policy.
 - [ ] **Terms §10 governing law** has a `[Specify the governing jurisdiction]` placeholder — fill it.
 
 ## 🟢 Done in PR #27 — teen-audience safety (added 2026-06-19)
