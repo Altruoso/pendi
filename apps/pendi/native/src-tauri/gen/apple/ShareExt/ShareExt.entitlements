@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- MUST match the host app's app_iOS.entitlements App Group, and be registered on
+	     the Apple Developer account / provisioning profile. A mismatch yields an empty
+	     container at runtime (the #1 share-target gotcha). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.io.pendi.app</string>
+	</array>
+</dict>
+</plist>

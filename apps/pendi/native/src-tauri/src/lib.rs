@@ -35,8 +35,9 @@ pub fn run() {
         .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_health::init())
         .plugin(tauri_plugin_stt::init())
-        // Native share sheet for "Invite to Pendi" (share a link to a contact/app).
-        .plugin(tauri_plugin_sharekit::init());
+        // Bidirectional share (sharehub): "Invite to Pendi" share-out + share-in
+        // (Pendi as a share target -> /share). Replaces sharekit.
+        .plugin(tauri_plugin_sharehub::init());
 
     // Native system components: iOS UITabBar / macOS glass capsule + native
     // sheets on Apple, and the native Material bottom sheet on Android (sheets

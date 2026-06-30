@@ -45,6 +45,7 @@ type AppCorePathname =
 	| '/todos'
 	| '/goals'
 	| '/circle'
+	| '/share'
 	| '/settings'
 	| '/settings/profile'
 	| '/settings/essentials'

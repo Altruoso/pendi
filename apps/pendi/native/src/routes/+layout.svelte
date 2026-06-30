@@ -25,7 +25,7 @@
 	import { conn } from '$lib/conn.svelte';
 	import { byok } from '$lib/byok.svelte';
 	import { initNativeRuntime } from '$lib/runtime';
-	import { initDeepLinks } from '$lib/deep-link';
+	import { initDeepLinks, initShareInbox } from '$lib/deep-link';
 	import { trackKeyboardInset } from '$lib/keyboard';
 	import { IS_APPLE, IS_MOBILE } from '$lib/platform';
 
@@ -54,6 +54,10 @@
 			await unlock();
 		}
 		ready = true;
+		// Surface anything shared INTO Pendi (Android has no pendi:// trampoline, so
+		// this is the only path there; on iOS it backs up the deep link). After `ready`
+		// so the funnel has settled before we navigate to /share.
+		void initShareInbox();
 	});
 
 	// Lift bottom-pinned UI (the chat composer) above the on-screen keyboard —
@@ -67,6 +71,9 @@
 	const onLink = $derived(page.url.pathname.startsWith('/link'));
 	// Legal docs are reachable during the consent step — never gate them.
 	const onLegal = $derived(page.url.pathname === '/privacy' || page.url.pathname === '/terms');
+	// The share-target flow is full-screen + out-of-band with its own header and Send
+	// bar; the floating NavPill would overlap it.
+	const onShareTarget = $derived(page.url.pathname === '/share');
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
@@ -107,7 +114,12 @@
 	// The shared nav, once there's something to navigate: a signed-in remote
 	// session or a local profile.
 	const showNav = $derived(
-		ready && conn.configured && !onWelcome && !onLink && (auth.isLoggedIn || conn.mode === 'local')
+		ready &&
+			conn.configured &&
+			!onWelcome &&
+			!onLink &&
+			!onShareTarget &&
+			(auth.isLoggedIn || conn.mode === 'local')
 	);
 
 	const wide = new MediaQuery('(min-width: 640px)');

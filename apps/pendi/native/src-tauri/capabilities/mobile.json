@@ -12,7 +12,7 @@
 		"biometric:default",
 		"health:default",
 		"stt:default",
-		"sharekit:allow-share-text",
+		"sharehub:default",
 		"deep-link:default",
 		"deep-link:allow-get-current"
 	]

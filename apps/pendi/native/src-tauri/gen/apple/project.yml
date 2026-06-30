@@ -54,6 +54,8 @@ targets:
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: '0.1.0'
     entitlements:
+      # Hand-maintained file (App Group added for the share extension). xcodegen only
+      # references it; it does not regenerate it.
       path: app_iOS/app_iOS.entitlements
     scheme:
       environmentVariables:
@@ -79,6 +81,9 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      # Embed the share-target extension into the app bundle's PlugIns folder.
+      - target: share_iOS
+        embed: true
     preBuildScripts:
       - script: pnpm tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}
         name: Build Rust Code
@@ -86,3 +91,32 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+
+  # Share-target extension: receives text/links/images/files shared INTO Pendi, drops
+  # them in the App Group queue, and opens pendi://share. Pure Swift (no Rust lib), so
+  # no Build-Rust phase. Re-apply this target (and the app_iOS App Group entitlement +
+  # the share_iOS dependency above) after any `tauri ios init`, which regenerates
+  # project.yml from scratch.
+  share_iOS:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExt
+    settings:
+      base:
+        PRODUCT_NAME: ShareExt
+        PRODUCT_BUNDLE_IDENTIFIER: io.pendi.app.share
+        INFOPLIST_FILE: ShareExt/Info.plist
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        VALID_ARCHS: arm64
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+        # The host app embeds the Swift runtime; the extension must not duplicate it.
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: false
+        SKIP_INSTALL: true
+    entitlements:
+      path: ShareExt/ShareExt.entitlements
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: Security.framework
