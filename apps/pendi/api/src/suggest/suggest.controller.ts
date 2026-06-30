@@ -9,11 +9,13 @@ import {
 import { z } from 'zod';
 import {
   AssessPlanRequest,
+  GenerateMotivationRequest,
   SuggestExamRequest,
   SuggestKind,
   type AssessPlanResponse,
   type EnrichAmenityResponse,
   type ExamSuggestion,
+  type GenerateMotivationResponse,
   type SuggestResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -78,5 +80,14 @@ export class SuggestController {
     const parsed = EnrichRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.suggest.enrichAmenity(parsed.data.label);
+  }
+
+  /** One warm line for the Motivator widget, sized to the tile (`maxWords`). An
+   *  accelerator only — no key → `text: null` and the widget uses its warm lines. */
+  @Post('motivation')
+  async motivation(@Body() body: unknown): Promise<GenerateMotivationResponse> {
+    const parsed = GenerateMotivationRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.suggest.motivate(parsed.data);
   }
 }

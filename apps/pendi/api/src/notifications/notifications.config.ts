@@ -58,8 +58,7 @@ export class NotificationsConfig {
     return {
       publicKey,
       privateKey,
-      subject:
-        this.cfg.get<string>('VAPID_SUBJECT') ?? 'mailto:hello@pendi.app',
+      subject: this.cfg.get<string>('VAPID_SUBJECT') ?? 'mailto:hello@pendi.io',
     };
   }
 }

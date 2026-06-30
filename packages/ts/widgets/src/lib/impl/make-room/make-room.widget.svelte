@@ -16,12 +16,16 @@
 	import type { Reminder, Rhythm } from '@pendi/types';
 	import { composeFulfillment, type FulfillmentRow } from '@pendi/engine';
 	import { pixelDensity } from '../../sizes.js';
-	import { CalendarPlus, Sparkles, X } from '@lucide/svelte';
+	import { CalendarPlus, RotateCw, Sparkles, X } from '@lucide/svelte';
 
 	let { ctx, editing }: WidgetProps = $props();
 
 	let cw = $state(0);
 	let ch = $state(0);
+	// Bumped by the reload control to re-fetch reminders/rhythms; the reminder &
+	// rhythm effects read it so they re-run on demand (not just on date change).
+	let reloadKey = $state(0);
+	let refreshing = $state(false);
 	const density = $derived(pixelDensity(cw, ch));
 	const tiny = $derived(cw > 0 && cw < 150 && ch < 150);
 	const shortStrip = $derived(cw > 0 && ch > 0 && ch < 132 && cw / ch > 1.6);
@@ -50,6 +54,7 @@
 
 	// Rhythm reach rows ride the same opt-out the single nudge used.
 	$effect(() => {
+		void reloadKey; // re-fetch when the reload control is tapped
 		if (!ctx.rhythmNudge || !ctx.getRhythms) {
 			rhythms = [];
 			return;
@@ -70,6 +75,7 @@
 
 	// Pending reminders feed the deadline-prioritized reach rows alongside to-dos.
 	$effect(() => {
+		void reloadKey; // re-fetch when the reload control is tapped
 		if (!ctx.getReminders) {
 			reminders = [];
 			return;
@@ -123,6 +129,26 @@
 	const topLabel = $derived(rows[0]?.prefill?.title ?? rows[0]?.reason ?? '');
 	// The first actionable (reach) row — the strip taps this to plan it.
 	const firstReach = $derived<FulfillmentRow | null>(rows.find((r) => r.kind === 'reach') ?? null);
+
+	// Reload: bring back everything dismissed today, re-fetch reminders/rhythms, and
+	// recompute the plan — for when the day got cleared out or needs fresh ideas.
+	async function reload(e: MouseEvent) {
+		e.stopPropagation();
+		if (refreshing || editing) return;
+		snoozed = {};
+		try {
+			localStorage.setItem(SNOOZE_KEY, JSON.stringify({ date: ctx.date, ids: [] }));
+		} catch {
+			/* clearing an unwritable store is a no-op */
+		}
+		reloadKey += 1;
+		refreshing = true;
+		try {
+			await ctx.refreshPlan?.();
+		} finally {
+			refreshing = false;
+		}
+	}
 
 	function snooze(id: string) {
 		snoozed = { ...snoozed, [id]: true };
@@ -204,6 +230,18 @@
 				<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
 					>{rows.length}</span
 				>
+			{/if}
+			{#if ctx.refreshPlan}
+				<button
+					type="button"
+					class="ml-auto flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+					title="Refresh ideas (brings back dismissed ones)"
+					aria-label="Refresh ideas"
+					disabled={refreshing || editing}
+					onclick={reload}
+				>
+					<RotateCw class="size-4 {refreshing ? 'animate-spin' : ''}" />
+				</button>
 			{/if}
 		</div>
 

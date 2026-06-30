@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -22,7 +23,8 @@
 		X,
 		CalendarHeart,
 		Clock,
-		MessageCircle
+		MessageCircle,
+		Share
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
@@ -37,6 +39,7 @@
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
+	import ContextSheet from '$lib/components/context-sheet.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -52,6 +55,20 @@
 	let showPlan = $state(false);
 	let friendEmails = $state<string[]>([]);
 	let inviting = $state(false);
+	// Whether the browser exposes the Web Share API (phones in a normal browser). Set
+	// in onMount so SSR + first client render agree (false), then it updates — no
+	// hydration mismatch on the share button below.
+	let webShareAvailable = $state(false);
+
+	// "Mobile" by viewport (mirrors ContextSheet's own breakpoint). Drives whether the
+	// web-share fallback is offered, so a desktop browser that happens to support
+	// navigator.share still stays email-only.
+	const isMobileViewport = new MediaQuery('(max-width: 639px)');
+	// Offer the "not on Pendi yet" share affordance when EITHER the native sharekit
+	// bridge exists (native app) OR we're on a phone-sized browser with Web Share.
+	const canInviteByShare = $derived(
+		!!runtime.share() || (isMobileViewport.current && webShareAvailable)
+	);
 
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
@@ -107,6 +124,7 @@
 	}
 
 	onMount(async () => {
+		webShareAvailable = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 		await auth.restore();
 		if (!auth.isLoggedIn) {
 			view = 'guest';
@@ -196,6 +214,31 @@
 		// Land in the circle it belongs to (freshly created or chosen).
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(`/chat/c/${circleId}`);
+	}
+
+	// The "not on Pendi yet" path inside the invite sheet: hand a warm invite link to a
+	// share sheet so the user picks a contact/app. Two providers, in order: the native
+	// sharekit bridge (native app), then the browser's Web Share API (phone browsers).
+	// Desktop surfaces neither (PC users email instead), so the button stays hidden there.
+	// No contacts permission — the OS surfaces contacts itself.
+	async function inviteToPendi() {
+		const who = auth.user?.name?.trim();
+		const msg = who
+			? `${who} invited you to Pendi, the AI day-planning companion that builds a day worth living. Join me: https://pendi.io`
+			: `Join me on Pendi, the AI day-planning companion that builds a day worth living: https://pendi.io`;
+		const bridge = runtime.share();
+		try {
+			if (bridge) {
+				await bridge.shareText(msg);
+			} else if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+				await navigator.share({ text: msg });
+			}
+		} catch (e) {
+			// Dismissing the OS share sheet rejects with AbortError — a normal cancel,
+			// not a failure, so stay quiet; surface anything else.
+			if (e instanceof DOMException && e.name === 'AbortError') return;
+			toast.error("Couldn't open the share sheet.");
+		}
 	}
 
 	async function inviteFriends() {
@@ -445,23 +488,48 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Invite a friend -->
-<Dialog.Root open={showInvite} onOpenChange={(v) => (showInvite = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Add friends</Dialog.Title>
-			<Dialog.Description>
-				We'll send a friend request to anyone already on Pendi — and email an invite to anyone who
-				isn't yet.
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="space-y-3">
-			<EmailChipsInput bind:value={friendEmails} />
-			<div class="flex justify-end">
-				<Button disabled={inviting || !friendEmails.length} onclick={inviteFriends}>
-					{inviting ? 'Sending…' : 'Send'}
-				</Button>
-			</div>
+<!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
+     have an address for) with the native share sheet for people not on Pendi yet.
+     A ContextSheet: a centered dialog on desktop, a bottom sheet on phone/native. -->
+<ContextSheet
+	bind:open={showInvite}
+	title="Add friends"
+	description="We'll send a friend request to anyone already on Pendi, and email an invite to anyone who isn't yet."
+	headed
+	class="sm:max-w-md"
+>
+	<div class="space-y-3">
+		<EmailChipsInput bind:value={friendEmails} />
+		<div class="flex justify-end">
+			<Button disabled={inviting || !friendEmails.length} onclick={inviteFriends}>
+				{inviting ? 'Sending…' : 'Send'}
+			</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+
+		{#if canInviteByShare}
+			<!-- When you already know they're not on Pendi, skip the email field and hand a
+			     warm invite to the OS share sheet (Messages, WhatsApp, etc.) — via the
+			     native sharekit bridge in the app, or the Web Share API on phone browsers.
+			     Hidden on desktop, where non-users are emailed instead. -->
+			<div class="border-t pt-3">
+				<button
+					type="button"
+					onclick={inviteToPendi}
+					class="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted"
+				>
+					<span
+						class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+					>
+						<Share class="size-4" />
+					</span>
+					<span class="min-w-0 flex-1">
+						<span class="block text-sm font-medium">Not on Pendi yet?</span>
+						<span class="block text-xs text-muted-foreground">
+							Send them an invite through your apps.
+						</span>
+					</span>
+				</button>
+			</div>
+		{/if}
+	</div>
+</ContextSheet>

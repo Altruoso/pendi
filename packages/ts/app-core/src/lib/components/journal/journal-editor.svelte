@@ -6,10 +6,11 @@
 	// a custom media node that stores a DURABLE `library:<id>` ref (resolved to a
 	// fresh presigned url at render, so embeds never rot). Serializes to Markdown.
 	// Emits `onChange(markdown)` on every edit; the compose surface autosaves it.
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, type Snippet } from 'svelte';
 	import { Editor } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import { Markdown } from '@tiptap/markdown';
+	import { marked } from 'marked';
 	import {
 		Bold,
 		Italic,
@@ -30,7 +31,7 @@
 	import { EmojiSuggestion } from '../chat/editor/emoji-suggestion.svelte.js';
 	import EmojiSuggestionPopup from '../chat/editor/emoji-suggestion-popup.svelte';
 	import MediaPicker from '../chat/media-picker.svelte';
-	import { MediaNode } from './media-node.js';
+	import { MediaNode, type MediaReplacement } from './media-node.js';
 	import { mediaLibrary } from '../../media-library.svelte.js';
 	import { emojiCatalog } from '../../emoji-catalog.svelte.js';
 	import { uploadLibraryMedia } from '../../message-attachments.js';
@@ -40,12 +41,17 @@
 	let {
 		content = '',
 		editable = true,
-		onChange
+		onChange,
+		toolbarEnd
 	}: {
 		/** Initial Markdown loaded into the editor once on mount. */
 		content?: string;
 		editable?: boolean;
 		onChange?: (markdown: string) => void;
+		/** Optional controls pinned to the right of the toolbar (e.g. a Preview/Edit
+		 *  switch). When provided, the toolbar bar renders even in read-only mode so
+		 *  the controls stay reachable; the formatting buttons remain edit-only. */
+		toolbarEnd?: Snippet;
 	} = $props();
 
 	let host = $state<HTMLDivElement | null>(null);
@@ -62,6 +68,23 @@
 		if (!editor) return '';
 		const md = (editor as Editor & { getMarkdown?: () => string }).getMarkdown?.();
 		return (md ?? editor.getText()).trim();
+	}
+
+	// Stored content is Markdown. We render it to HTML with `marked` and load THAT as the
+	// editor's initial content, so headings/bold/lists/quotes AND media all parse on load.
+	// Media round-trips through HTML: `![alt](ref)` → `<img src="ref">`, which MediaNode's
+	// parseHTML matches (ref = data-ref ?? src), then the hydration pass resolves the url.
+	// (We can't lean on @tiptap/markdown's own parse here: it only runs when the editor is
+	// created with `contentType: 'markdown'`, and even then marked's inline image tokenizer
+	// collapses `![](ref)` to its alt text and DROPS the url — so the HTML route is both
+	// simpler and lossless. Saving still emits Markdown via getMarkdown().) Standalone
+	// images are unwrapped from their `<p>` so the block media node parses without an
+	// awkward paragraph split. `:code:` / `::code::` shortcodes survive as text for the
+	// emoji hydration pass.
+	function mdToHtml(md: string): string {
+		if (!md.trim()) return '';
+		const html = marked.parse(md, { async: false }) as string;
+		return html.replace(/<p>\s*(<img\b[^>]*>)\s*<\/p>/gi, '$1');
 	}
 
 	function refreshMarks(): void {
@@ -95,7 +118,12 @@
 			const ref = node.attrs.ref as string;
 			if (!ref) return;
 			if (/^https?:/i.test(ref)) {
-				tr.setNodeMarkup(pos, undefined, { ...node.attrs, url: ref });
+				// A direct url (e.g. a Klipy clip stored as its mp4 url): the `video` kind
+				// isn't carried in the `![](url)` markdown, so re-derive it from the
+				// extension on reload — otherwise a saved video clip rehydrates as a
+				// broken <img>. Library refs recover `video` from the resolved item below.
+				const video = !!node.attrs.video || /\.(mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(ref);
+				tr.setNodeMarkup(pos, undefined, { ...node.attrs, url: ref, video });
 				changed = true;
 			} else if (ref.startsWith('library:')) {
 				const m = mediaLibrary.resolve(ref.slice('library:'.length));
@@ -209,11 +237,70 @@
 		input.value = '';
 	}
 
+	// ── Replace ("edit") an existing media chip in place. The media node view asks
+	//    for a new file via `requestReplace`; we open a picker, upload, then hand the
+	//    chosen media back through the node's own `apply` so only that node swaps. ──
+	let replaceInput = $state<HTMLInputElement | null>(null);
+	let pendingReplace: ((next: MediaReplacement) => void) | null = null;
+	function handleReplaceRequest(apply: (next: MediaReplacement) => void): void {
+		pendingReplace = apply;
+		replaceInput?.click();
+	}
+	function onReplacePicked(e: Event): void {
+		const input = e.target as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		const apply = pendingReplace;
+		pendingReplace = null; // a cancelled dialog leaves this null for the next request
+		if (file && apply) void uploadAndReplace(file, apply);
+	}
+	async function uploadAndReplace(
+		file: File,
+		apply: (next: MediaReplacement) => void
+	): Promise<void> {
+		// The Replace button (on a chip) isn't disabled mid-upload the way the toolbar's
+		// Add button is, so guard here and tell the user rather than silently dropping it.
+		if (uploading) {
+			toast.error('Still finishing the last upload — try again in a moment.');
+			return;
+		}
+		uploading = true;
+		try {
+			const up = await uploadLibraryMedia(file);
+			const created = await api.createLibraryItem({
+				rawKey: up.rawKey,
+				kind: 'media',
+				scope: 'user',
+				keywords: [],
+				mimeType: up.mimeType,
+				...(up.width ? { width: up.width } : {}),
+				...(up.height ? { height: up.height } : {}),
+				...(up.durationMs != null ? { durationMs: up.durationMs } : {})
+			});
+			mediaLibrary.prime(created);
+			apply({
+				ref: `library:${created.id}`,
+				url: created.url,
+				video: created.mimeType?.startsWith('video/') ?? false
+			});
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : "Couldn't add that file.");
+		} finally {
+			uploading = false;
+		}
+	}
+
 	onMount(() => {
 		const ed = new Editor({
 			element: host!,
-			extensions: [StarterKit, Markdown, EmojiNode, EmojiSuggestion(), MediaNode],
-			content,
+			extensions: [
+				StarterKit,
+				Markdown,
+				EmojiNode,
+				EmojiSuggestion(),
+				MediaNode.configure({ requestReplace: handleReplaceRequest })
+			],
+			content: mdToHtml(content),
 			editable,
 			editorProps: {
 				attributes: { class: 'journal-prose', role: 'textbox', 'aria-label': 'Journal entry' }
@@ -230,6 +317,10 @@
 			onTransaction: refreshMarks
 		});
 		editor = ed;
+		// `.journal-preview` on the root drives the media node views' chip↔media swap
+		// (chip while editing, real media in preview) entirely through CSS, so toggling
+		// modes never remounts the editor. Set the initial state to match `editable`.
+		ed.view.dom.classList.toggle('journal-preview', !editable);
 		ready = true;
 		empty = ed.isEmpty;
 		refreshMarks();
@@ -239,10 +330,13 @@
 	onDestroy(() => editor?.destroy());
 
 	$effect(() => {
+		if (!editor) return;
 		// `emitUpdate = false`: toggling editability must NOT fire onUpdate (its default),
 		// or it would trip onChange → autosave → the content prop and loop. Guarded so it
 		// only runs on a real change.
-		if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
+		if (editor.isEditable !== editable) editor.setEditable(editable, false);
+		// Keep the media chip↔preview CSS in sync with the mode (see onMount).
+		editor.view.dom.classList.toggle('journal-preview', !editable);
 	});
 
 	// Toolbar command helpers (no-ops until the editor mounts).
@@ -275,53 +369,58 @@
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col">
-	{#if editable}
+	{#if editable || toolbarEnd}
 		<div
 			class="flex flex-wrap items-center gap-0.5 border-b bg-muted/30 px-2 py-1.5"
 			role="toolbar"
-			aria-label="Formatting"
+			aria-label="Journal toolbar"
 		>
-			{@render tbtn('Bold', Bold, cmd.bold, marks.bold)}
-			{@render tbtn('Italic', Italic, cmd.italic, marks.italic)}
-			{@render tbtn('Underline', UnderlineIcon, cmd.underline, marks.underline)}
-			{@render tbtn('Strikethrough', Strikethrough, cmd.strike, marks.strike)}
-			<span class="mx-1 h-5 w-px bg-border"></span>
-			{@render tbtn('Heading', Heading1, cmd.h1, marks.h1)}
-			{@render tbtn('Subheading', Heading2, cmd.h2, marks.h2)}
-			{@render tbtn('Bullet list', List, cmd.bullet, marks.bullet)}
-			{@render tbtn('Numbered list', ListOrdered, cmd.ordered, marks.ordered)}
-			{@render tbtn('Quote', Quote, cmd.quote, marks.quote)}
-			{@render tbtn('Code block', Code, cmd.code, marks.code)}
-			{@render tbtn('Divider', Minus, cmd.rule)}
-			<span class="mx-1 h-5 w-px bg-border"></span>
-			{#if ready}
-				<MediaPicker
-					onpick={insertClip}
-					oninsertemoji={(entry) => editor?.chain().focus().insertEmoji(entry).run()}
-					onpicklibrary={insertSavedGif}
+			{#if editable}
+				{@render tbtn('Bold', Bold, cmd.bold, marks.bold)}
+				{@render tbtn('Italic', Italic, cmd.italic, marks.italic)}
+				{@render tbtn('Underline', UnderlineIcon, cmd.underline, marks.underline)}
+				{@render tbtn('Strikethrough', Strikethrough, cmd.strike, marks.strike)}
+				<span class="mx-1 h-5 w-px bg-border"></span>
+				{@render tbtn('Heading', Heading1, cmd.h1, marks.h1)}
+				{@render tbtn('Subheading', Heading2, cmd.h2, marks.h2)}
+				{@render tbtn('Bullet list', List, cmd.bullet, marks.bullet)}
+				{@render tbtn('Numbered list', ListOrdered, cmd.ordered, marks.ordered)}
+				{@render tbtn('Quote', Quote, cmd.quote, marks.quote)}
+				{@render tbtn('Code block', Code, cmd.code, marks.code)}
+				{@render tbtn('Divider', Minus, cmd.rule)}
+				<span class="mx-1 h-5 w-px bg-border"></span>
+				{#if ready}
+					<MediaPicker
+						onpick={insertClip}
+						oninsertemoji={(entry) => editor?.chain().focus().insertEmoji(entry).run()}
+						onpicklibrary={insertSavedGif}
+					/>
+				{/if}
+				<button
+					type="button"
+					title="Add image or video"
+					aria-label="Add image or video"
+					class="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+					disabled={uploading}
+					onclick={() => fileInput?.click()}
+				>
+					{#if uploading}
+						<LoaderCircle class="size-4 animate-spin" />
+					{:else}
+						<ImagePlus class="size-4" />
+					{/if}
+				</button>
+				<input
+					bind:this={fileInput}
+					type="file"
+					accept="image/*,video/*"
+					class="hidden"
+					onchange={onFilePicked}
 				/>
 			{/if}
-			<button
-				type="button"
-				title="Add image or video"
-				aria-label="Add image or video"
-				class="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-				disabled={uploading}
-				onclick={() => fileInput?.click()}
-			>
-				{#if uploading}
-					<LoaderCircle class="size-4 animate-spin" />
-				{:else}
-					<ImagePlus class="size-4" />
-				{/if}
-			</button>
-			<input
-				bind:this={fileInput}
-				type="file"
-				accept="image/*,video/*"
-				class="hidden"
-				onchange={onFilePicked}
-			/>
+			{#if toolbarEnd}
+				<div class="ml-auto flex items-center">{@render toolbarEnd()}</div>
+			{/if}
 		</div>
 	{/if}
 
@@ -337,6 +436,16 @@
 		{/if}
 		<EmojiSuggestionPopup />
 	</div>
+
+	<!-- Replace-in-place picker for a media chip's "Replace" action (edit mode). Kept
+	     outside the toolbar block so it's reachable whenever a chip is expanded. -->
+	<input
+		bind:this={replaceInput}
+		type="file"
+		accept="image/*,video/*"
+		class="hidden"
+		onchange={onReplacePicked}
+	/>
 </div>
 
 <style>
@@ -426,6 +535,126 @@
 		margin: 0.6em 0;
 		background: var(--muted);
 		animation: journal-pulse 1.4s ease-in-out infinite;
+	}
+
+	/* ── Media: a compact chip while editing, the real media in preview. ──
+	   The editor toggles `.journal-preview` on its root (this whole element); the
+	   `.is-expanded` class lives on each media node. Visibility is pure CSS so the
+	   edit↔preview swap is instant and never remounts the editor. */
+	:global(.journal-media-node) {
+		margin: 0.6em 0;
+	}
+	:global(.journal-media-node.is-selected .journal-media-chip),
+	:global(.journal-media-node.is-selected .journal-media-frame) {
+		outline: 2px solid color-mix(in oklab, var(--primary) 60%, transparent);
+		outline-offset: 2px;
+		border-radius: 0.6rem;
+	}
+	/* Chip (edit, collapsed) */
+	:global(.journal-media-chip) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.15rem;
+		max-width: 100%;
+		padding: 0.15rem;
+		border: 1px solid var(--border);
+		border-radius: 0.6rem;
+		background: var(--muted);
+	}
+	:global(.journal-media-chip-open) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+		max-width: 18rem;
+		padding: 0.25rem 0.5rem;
+		border: none;
+		border-radius: 0.45rem;
+		background: transparent;
+		color: var(--foreground);
+		font-size: 0.8rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	:global(.journal-media-chip-open:hover) {
+		background: var(--background);
+	}
+	:global(.journal-media-chip-icon) {
+		display: inline-flex;
+		flex: none;
+		color: var(--muted-foreground);
+	}
+	:global(.journal-media-chip-label) {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	:global(.journal-media-chip-remove) {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 1.6rem;
+		height: 1.6rem;
+		border: none;
+		border-radius: 0.4rem;
+		background: transparent;
+		color: var(--muted-foreground);
+		cursor: pointer;
+	}
+	:global(.journal-media-chip-remove:hover) {
+		background: var(--background);
+		color: var(--destructive);
+	}
+	:global(.journal-media-icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	/* Frame (the real media + edit actions): hidden in edit until expanded. */
+	:global(.journal-media-frame) {
+		display: none;
+	}
+	:global(.journal-media-node.is-expanded .journal-media-frame) {
+		display: block;
+	}
+	:global(.journal-media-node.is-expanded .journal-media-chip) {
+		display: none;
+	}
+	:global(.journal-media-actions) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-top: 0.4rem;
+	}
+	:global(.journal-media-actions button) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.25rem 0.55rem;
+		border: 1px solid var(--border);
+		border-radius: 0.45rem;
+		background: var(--muted);
+		color: var(--foreground);
+		font-size: 0.78rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	:global(.journal-media-actions button:hover) {
+		background: var(--background);
+	}
+	:global(.journal-media-actions .journal-media-icon) {
+		width: 0.85rem;
+		height: 0.85rem;
+	}
+	/* Preview: always show the media, never the chip or the edit actions. */
+	:global(.journal-prose.journal-preview .journal-media-chip) {
+		display: none;
+	}
+	:global(.journal-prose.journal-preview .journal-media-frame) {
+		display: block;
+	}
+	:global(.journal-prose.journal-preview .journal-media-actions) {
+		display: none;
 	}
 	@keyframes journal-pulse {
 		0%,

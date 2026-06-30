@@ -34,7 +34,9 @@ pub fn run() {
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_health::init())
-        .plugin(tauri_plugin_stt::init());
+        .plugin(tauri_plugin_stt::init())
+        // Native share sheet for "Invite to Pendi" (share a link to a contact/app).
+        .plugin(tauri_plugin_sharekit::init());
 
     // Native system components: iOS UITabBar / macOS glass capsule + native
     // sheets on Apple, and the native Material bottom sheet on Android (sheets

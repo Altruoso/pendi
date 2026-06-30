@@ -17,7 +17,7 @@ import { ResendMailSender } from './resend.sender';
       useFactory: (config: ConfigService): MailSender => {
         const transport = config.get<string>('MAIL_TRANSPORT') ?? 'smtp';
         const from =
-          config.get<string>('MAIL_FROM') ?? 'Pendi <hello@pendi.app>';
+          config.get<string>('MAIL_FROM') ?? 'Pendi <hello@pendi.io>';
         const sender =
           transport === 'resend'
             ? new ResendMailSender({

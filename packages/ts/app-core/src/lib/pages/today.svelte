@@ -303,6 +303,8 @@
 			},
 			openJournal: (date) => openJournal(date),
 			openFeedItem: (item) => (articleItem = item),
+			generateMotivation: (opts) => api.generateMotivation(opts),
+			refreshPlan: (opts) => refreshQuiet(false, opts?.force ?? false),
 			// The your-day widget OWNS the full timeline detail; the app keeps the
 			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
 			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,
@@ -427,12 +429,13 @@
 
 	// In-place refresh after an edit: deterministic plan only (fast, free) and
 	// NO loading skeleton — the timeline just updates under the cursor.
-	async function refreshQuiet(refine = false) {
+	async function refreshQuiet(refine = false, force = false) {
 		if (!profile) return buildDay();
 		const mine = ++reqId;
 		try {
 			const result = await api.generateDayPlan(profile, dateStr, {
 				refine,
+				refresh: force,
 				health: health.snapshotForPlanning()
 			});
 			if (mine !== reqId) return;
