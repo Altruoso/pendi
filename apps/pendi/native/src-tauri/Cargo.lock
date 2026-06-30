@@ -116,7 +116,7 @@ dependencies = [
  "tauri-plugin-notifications",
  "tauri-plugin-opener",
  "tauri-plugin-os",
- "tauri-plugin-sharekit",
+ "tauri-plugin-sharehub",
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
  "tauri-plugin-stt",
@@ -4960,10 +4960,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-sharekit"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "875bdd9fb587e38505db5394df2542f2af4f63d5b2b6356728c9d73692c26900"
+name = "tauri-plugin-sharehub"
+version = "0.1.0"
 dependencies = [
  "log",
  "objc2",
@@ -4976,6 +4974,7 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.18",
+ "tokio",
  "windows 0.61.3",
  "windows-collections 0.2.0",
 ]

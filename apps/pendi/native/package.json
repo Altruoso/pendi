@@ -20,7 +20,7 @@
 	},
 	"dependencies": {
 		"@choochmeque/tauri-plugin-notifications-api": "^0.4.3",
-		"@choochmeque/tauri-plugin-sharekit-api": "^0.3.0",
+		"@sosweetham/tauri-plugin-sharehub-api": "file:../../../../../playground/tauri-plugin-sharehub",
 		"@fontsource-variable/fraunces": "^5.2.5",
 		"@fontsource-variable/inter": "^5.2.5",
 		"@fontsource/atkinson-hyperlegible": "^5.2.8",

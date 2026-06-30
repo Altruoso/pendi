@@ -9,10 +9,17 @@ import { toast } from '@pendi/ui/sonner';
 import { auth, syncProfileFromProvider } from '@pendi/app-core';
 import { conn } from './conn.svelte';
 import { reconfigureApi } from './runtime';
+import { nativeShareBridge } from './share-bridge';
 
 function isAuthCallback(u: URL): boolean {
 	// pendi://auth/callback → host "auth", pathname "/callback".
 	return `${u.host}${u.pathname}`.replace(/\/+$/, '') === 'auth/callback';
+}
+
+function isShareTarget(u: URL): boolean {
+	// pendi://share → the iOS Share Extension / Android intent trampoline opened us
+	// to consume a share. Host "share" (any/no path).
+	return u.host === 'share';
 }
 
 async function handle(raw: string): Promise<void> {
@@ -22,7 +29,16 @@ async function handle(raw: string): Promise<void> {
 	} catch {
 		return;
 	}
-	if (u.protocol !== 'pendi:' || !isAuthCallback(u)) return;
+	if (u.protocol !== 'pendi:') return;
+
+	// Pendi was opened as a share target: hand off to the /share flow, which reads
+	// the queued items via getPendingShares(). Don't read/clear the queue here.
+	if (isShareTarget(u)) {
+		await goto('/share');
+		return;
+	}
+
+	if (!isAuthCallback(u)) return;
 
 	const hash = new URLSearchParams(u.hash.replace(/^#/, ''));
 	const token = hash.get('token');
@@ -94,5 +110,37 @@ export async function initDeepLinks(): Promise<void> {
 		if (current?.[0]) await handle(current[0]);
 	} catch {
 		// getCurrent isn't available in every context — ignore.
+	}
+}
+
+/**
+ * Drive the /share flow when content is shared INTO Pendi.
+ *
+ * iOS hands us a `pendi://share` deep link (handled by initDeepLinks), but Android
+ * delivers an ACTION_SEND intent straight to the activity with no URL — there's no deep
+ * link to catch — so we navigate from the plugin's share queue instead:
+ *  - a fresh share while we're running fires the `onShare` nudge → /share;
+ *  - a cold-launch share (or an unfinished one from a previous run) is caught by a
+ *    launch-time queue check → /share.
+ * The queue is only non-empty when a share is unhandled (send and cancel both drain it),
+ * so this never hijacks a normal launch. No-op without a native share bridge (web/desktop).
+ */
+export async function initShareInbox(): Promise<void> {
+	if (!isTauri()) return;
+	const bridge = await nativeShareBridge();
+	if (!bridge?.getPendingShares) return;
+
+	try {
+		// Warm shares (Android onNewIntent). iOS emits no event here — its deep link covers it.
+		await bridge.onShare?.(() => void goto('/share'));
+	} catch {
+		// Best-effort nudge; the launch check below is the reliable path.
+	}
+
+	try {
+		const pending = await bridge.getPendingShares();
+		if (pending.items.length > 0) await goto('/share');
+	} catch {
+		// No queue access → nothing to surface.
 	}
 }
