@@ -532,8 +532,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0
       '@sosweetham/tauri-plugin-sharehub-api':
-        specifier: file:../../../../../playground/tauri-plugin-sharehub
-        version: file:../../playground/tauri-plugin-sharehub
+        specifier: ^0.1.3
+        version: 0.1.3
       '@sosweetham/tauri-plugin-system-components-api':
         specifier: ^0.1.5
         version: 0.1.5
@@ -3070,8 +3070,8 @@ packages:
     resolution: {integrity: sha512-TuOoIevb4Z7i6Vep8L8UBZy0WeZjhaeWV/0O8v6RMgVGZs84KlVzoC1QSSyOVJfEX9Ze3+gwIFOFySSTJIAO5Q==}
     engines: {node: '>=18'}
 
-  '@sosweetham/tauri-plugin-sharehub-api@file:../../playground/tauri-plugin-sharehub':
-    resolution: {directory: ../../playground/tauri-plugin-sharehub, type: directory}
+  '@sosweetham/tauri-plugin-sharehub-api@0.1.3':
+    resolution: {integrity: sha512-bC9LXVYvxXJlrQ5riG4q1lbfBNrx9/OJa8DXkFvjfdD63RICtXjkhzqvHm9y0g7Gaez1MRo/j2/mpcLLHQbpXg==}
     engines: {node: '>=18'}
 
   '@sosweetham/tauri-plugin-system-components-api@0.1.5':
@@ -9667,7 +9667,7 @@ snapshots:
     dependencies:
       '@tauri-apps/api': 2.11.0
 
-  '@sosweetham/tauri-plugin-sharehub-api@file:../../playground/tauri-plugin-sharehub':
+  '@sosweetham/tauri-plugin-sharehub-api@0.1.3':
     dependencies:
       '@tauri-apps/api': 2.11.0
       zod: 3.25.76

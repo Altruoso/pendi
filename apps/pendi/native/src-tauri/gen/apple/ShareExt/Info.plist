@@ -18,6 +18,11 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>0.1.0</string>
+	<!-- The App Group sharehub reads the inbound queue from. iOS extensions can't read
+	     their own entitlement at runtime, so the group id is declared here. Must match
+	     the App Group in ShareExt.entitlements and app_iOS.entitlements. -->
+	<key>SharehubAppGroup</key>
+	<string>group.io.pendi.app</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

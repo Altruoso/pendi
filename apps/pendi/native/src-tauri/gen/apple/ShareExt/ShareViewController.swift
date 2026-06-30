@@ -14,7 +14,6 @@
 
 import Foundation
 import UIKit
-import Security
 
 class ShareViewController: UIViewController {
 
@@ -46,10 +45,16 @@ class ShareViewController: UIViewController {
   // MARK: - App Group container
 
   private func appGroupIdentifier() -> String? {
-    guard let task = SecTaskCreateFromSelf(nil) else { return nil }
-    let key = "com.apple.security.application-groups" as CFString
-    let value = SecTaskCopyValueForEntitlement(task, key, nil)
-    return (value as? [String])?.first
+    // iOS gives an extension no runtime API to read its own entitlement (SecTask* is
+    // macOS-only), and this extension's bundle id (io.pendi.app.share) differs from the
+    // host app's, so the group is read from this extension's Info.plist (SharehubAppGroup),
+    // with Pendi's known group as a fallback.
+    if let configured = Bundle.main.object(forInfoDictionaryKey: "SharehubAppGroup")
+      as? String, !configured.isEmpty
+    {
+      return configured
+    }
+    return "group.io.pendi.app"
   }
 
   private func sharesDir() -> URL? {

@@ -46,14 +46,17 @@ provisioning the App Group is a manual, device-bound step:
 3. **App Group** `group.io.pendi.app` is in both `app_iOS/app_iOS.entitlements` and
    `ShareExt/ShareExt.entitlements`. Register it on the Apple Developer account and make sure
    both targets' provisioning profiles include it. A mismatch / unregistered group yields an
-   empty container at runtime (the #1 "nothing shows up" bug).
+   empty container at runtime (the #1 "nothing shows up" bug). The same group id is also set as
+   `SharehubAppGroup` in `ShareExt/Info.plist` (iOS gives the extension no runtime API to read
+   its own entitlement; the Swift also carries a hardcoded `group.io.pendi.app` fallback).
 
 4. **After any `tauri ios init`** (which regenerates `project.yml` from scratch): re-apply the
    `share_iOS` target, the `- target: share_iOS / embed: true` dependency under `app_iOS`, and
    the App Group line in `app_iOS/app_iOS.entitlements`.
 
-The extension reads its App Group from its own entitlement and opens `pendi://share`; the app's
-`deep-link.ts` routes that to `/share`. The scheme is `pendi` (from `tauri.conf.json`).
+The extension reads its App Group from its `Info.plist` (`SharehubAppGroup`) and opens
+`pendi://share`; the app's `deep-link.ts` routes that to `/share`. The scheme is `pendi` (from
+`tauri.conf.json`).
 
 ## How navigation to /share works (and a known limitation)
 

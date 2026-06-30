@@ -64,10 +64,10 @@
 		if (!bridge?.getPendingShares) return;
 		try {
 			const payload = await bridge.getPendingShares();
-			// Dedup by id, preserving order — the queue is the source of truth and the
-			// onShare nudge may overlap with the launch read.
-			const seen = new Set<string>();
-			items = payload.items.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+			// Dedup by id, preserving order (keep first) — the queue is the source of
+			// truth and the onShare nudge may overlap with the launch read. The list is
+			// capped tiny, so a plain findIndex pass beats pulling in a reactive Set.
+			items = payload.items.filter((i, idx, arr) => arr.findIndex((o) => o.id === i.id) === idx);
 		} catch {
 			toast.error('Could not read the shared content.');
 		} finally {
