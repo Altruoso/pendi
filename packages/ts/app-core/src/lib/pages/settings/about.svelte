@@ -208,8 +208,12 @@
 		{ name: "Anthropic's Claude", url: 'https://anthropic.com', logo: 'anthropic' }
 	];
 
-	// Independent open state per accordion group (starts collapsed).
-	let openGroup = $state<Record<string, boolean>>({});
+	// Independent open state per accordion group (starts collapsed). Seed every
+	// group key to false up front: Collapsible's `open` has a fallback value, so
+	// binding an undefined member (an unseeded key) throws props_invalid_value.
+	let openGroup = $state<Record<string, boolean>>(
+		Object.fromEntries(science.map((g) => [g.group, false]))
+	);
 </script>
 
 {#snippet brandMark(slug: string)}
