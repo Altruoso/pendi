@@ -142,16 +142,13 @@ export function firstLink(html: string, pattern: RegExp): string | null {
 }
 
 /**
- * Assert we're on the SIGNED-IN day view — not the logged-out guest landing,
- * which also lives at `/` (the app never redirects). Without this positive
- * check, a silently-failed session would drop the user to the guest landing and
- * still satisfy a bare `toHaveURL('/')`. With `{ ready: true }`, also assert the
- * saved profile loaded into a built plan (the "Your day" cell is ready-only).
+ * Assert we're on the SIGNED-IN day view. Logged out, `/` redirects to /login,
+ * so a silently-failed session fails the URL check below rather than lingering
+ * on a landing. With `{ ready: true }`, also assert the saved profile loaded
+ * into a built plan (the "Your day" cell is ready-only).
  */
 export async function expectDayView(page: Page, opts: { ready?: boolean } = {}): Promise<void> {
 	await expect(page).toHaveURL(`${WEB_URL}/`);
-	// The guest landing headline must be absent (it only renders when logged out).
-	await expect(page.getByText('Your day, tuned to you.')).toHaveCount(0);
 	// The day-navigation header renders for every authenticated day state.
 	await expect(page.getByRole('button', { name: 'Previous day' })).toBeVisible();
 	if (opts.ready) {

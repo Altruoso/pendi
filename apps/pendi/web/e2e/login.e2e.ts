@@ -27,4 +27,12 @@ test.describe('login — email + password', () => {
 		await expect(page.getByText(/don.t match/i)).toBeVisible();
 		await expect(page).toHaveURL(/\/login$/);
 	});
+
+	test('a logged-out visit to the root redirects to the login page', async ({ page }) => {
+		// The login screen IS the root when signed out — no marketing landing, no
+		// "Get started" that could quietly start a local profile.
+		await page.goto('/');
+		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
+		await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+	});
 });
