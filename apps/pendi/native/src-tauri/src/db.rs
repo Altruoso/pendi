@@ -63,9 +63,9 @@ fn value_to_json(v: Value) -> JsonValue {
         Value::None | Value::Null => JsonValue::Null,
         Value::Bool(b) => JsonValue::Bool(b),
         Value::Number(Number::Int(i)) => JsonValue::Number(JsonNumber::from(i)),
-        Value::Number(Number::Float(f)) => {
-            JsonNumber::from_f64(f).map(JsonValue::Number).unwrap_or(JsonValue::Null)
-        }
+        Value::Number(Number::Float(f)) => JsonNumber::from_f64(f)
+            .map(JsonValue::Number)
+            .unwrap_or(JsonValue::Null),
         Value::Number(Number::Decimal(d)) => JsonValue::String(d.to_string()),
         Value::String(s) => JsonValue::String(s),
         Value::Array(a) => {
@@ -95,7 +95,9 @@ fn json_to_rid_key(j: JsonValue) -> RecordIdKey {
             RecordIdKey::from(a.into_iter().map(json_to_value).collect::<Array>())
         }
         JsonValue::Object(o) => RecordIdKey::from(
-            o.into_iter().map(|(k, v)| (k, json_to_value(v))).collect::<Object>(),
+            o.into_iter()
+                .map(|(k, v)| (k, json_to_value(v)))
+                .collect::<Object>(),
         ),
         other => RecordIdKey::from(other.to_string()),
     }
@@ -127,7 +129,11 @@ fn json_to_value(j: JsonValue) -> Value {
                     }
                 }
             }
-            Value::Object(map.into_iter().map(|(k, v)| (k, json_to_value(v))).collect())
+            Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| (k, json_to_value(v)))
+                    .collect(),
+            )
         }
     }
 }
@@ -144,11 +150,7 @@ fn vars_to_variables(vars: JsonValue) -> Variables {
 
 /// Run SurrealQL and return the per-statement results array (exactly the SDK's
 /// `db.query()` shape, so `const [rows] = await db.query(...)` works unchanged).
-async fn run_query(
-    db: &Surreal<Db>,
-    sql: &str,
-    vars: JsonValue,
-) -> Result<JsonValue, String> {
+async fn run_query(db: &Surreal<Db>, sql: &str, vars: JsonValue) -> Result<JsonValue, String> {
     let mut resp = db
         .query(sql)
         .bind(vars_to_variables(vars))
