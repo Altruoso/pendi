@@ -10,6 +10,16 @@
 # host volumes (data lives in each container's own writable layer). Fresh, fast,
 # and free of host-permission issues every run.
 services:
+  # Let the one-shot package builder reach the Turborepo remote cache, so
+  # `build:packages` (turbo build) replays unchanged packages instead of
+  # rebuilding them from scratch inside the container. TURBO_TOKEN/TURBO_TEAM are
+  # interpolated from the workflow env (GitHub secret + variable); they merge with
+  # the base service's CI=true and are harmlessly empty when run locally.
+  packages:
+    environment:
+      TURBO_TOKEN: ${TURBO_TOKEN:-}
+      TURBO_TEAM: ${TURBO_TEAM:-}
+
   surrealdb:
     # `memory` backend — no disk, no volume perms, ready almost instantly.
     command: >
