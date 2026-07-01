@@ -31,6 +31,7 @@ import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
+import { makeLocalSuggest } from './local-suggest';
 
 /** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
  *  trees) the thumbnail become `data:` urls the widget fetches directly (no S3, no
@@ -97,6 +98,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Exam planning — the same deterministic engine orchestration the server runs,
 	// so create/update/confirm/remove work fully on-device (never AI-gated).
 	const exams = makeLocalExams(repos, engine, core);
+	// AI refinement accelerators (suggestions / Motivator line / amenity enrich):
+	// the same prompts + parse the server uses (@pendi/agent), over the BYOK key.
+	// No key → the deterministic floor (empty / null / keyword tags), never a gate.
+	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
 	// Standalone has no server (so no Google key) — the location picker uses
@@ -170,16 +175,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				aiAvailable: false
 			};
 		},
-		suggest: async () => ({ aiAvailable: false, amenities: [], goals: [] }),
-		// On-device has no hosted key here; the Motivator falls back to its warm lines.
-		generateMotivation: async () => null,
-		// Keyless amenity enrichment: the same engine heuristics the server floors
-		// to without a key (category + capability tags), so the "✨" tagging works
-		// on-device instead of throwing. AI refinement rides on top when BYOK is set.
-		enrichAmenity: async (label: string) => ({
-			category: engine.inferCategory(label),
-			tags: engine.inferAmenityTags(label)
-		}),
+		// suggest / generateMotivation / enrichAmenity are provided by `suggestAI`
+		// (spread below) — the deterministic floor with BYOK AI refinement on top.
 		getReaderState: async () => ({ folders: [], subs: [] }),
 		getFeedItems: async () => [],
 		refreshFeeds: async () => ({ added: 0 }),
@@ -302,6 +299,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Watchlist / tracked media (shared providers over host fetch) ──────
 		...media,
+
+		// ── AI refinement (suggestions / Motivator / amenity enrich, BYOK) ────
+		// After media so it overrides the base floor stubs; the shared prompts +
+		// parse come from @pendi/agent, so on-device matches the hosted polish.
+		...suggestAI,
 
 		// ── Exam planning (deterministic engine orchestration, fully on-device) ─
 		...exams,

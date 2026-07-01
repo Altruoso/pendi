@@ -11,4 +11,5 @@ export * from "./persona.js";
 export * from "./context.js";
 export * from "./loop.js";
 export * from "./browser-client.js";
+export * from "./refine.js";
 export { LLM_TOOLS, CHAT_TOOLS, runLlmTool } from "./tools/index.js";
