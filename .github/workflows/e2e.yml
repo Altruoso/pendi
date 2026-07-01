@@ -53,11 +53,29 @@ jobs:
             echo "GOOGLE_CLIENT_SECRET=ci-dummy-google-secret"
           } >> .env
 
+      # Build the shared dev image ONCE with a GitHub Actions layer cache. Its
+      # heavy first layer (`COPY pnpm-lock.yaml && pnpm fetch`, ~1.3k packages) is
+      # keyed on the lockfile, so on the common lockfile-unchanged run it is
+      # restored from cache instead of re-downloaded. `load: true` puts the image
+      # in the local daemon as `pendi-dev`, so the compose services below reuse it
+      # (no `--build`, no per-service rebuild).
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the dev image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/dev/Dockerfile
+          tags: pendi-dev:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       # Brings up api + web and (via depends_on) surrealdb, valkey, minio,
-      # mailpit, and the one-shot package builder. Detached; readiness is polled
-      # below since the compose services have no healthchecks.
+      # mailpit, and the one-shot package builder — all reusing the image built
+      # above. Detached; readiness is polled below (the services have no
+      # healthchecks).
       - name: Start the stack
-        run: docker compose up -d --build api web
+        run: docker compose up -d api web
 
       - name: Wait for the stack to be ready
         run: |
@@ -77,6 +95,16 @@ jobs:
           }
           wait_for "API" "http://localhost:3000/api"
           wait_for "Web app" "http://localhost:5173"
+
+      # Cache the Playwright browser binaries (keyed on the resolved Playwright
+      # version via the lockfile) so chromium isn't re-downloaded every run; the
+      # install step below then only reconciles the system deps.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-playwright-
 
       - name: Install Playwright browser
         run: pnpm --filter @pendi/web exec playwright install --with-deps chromium
