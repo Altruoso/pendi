@@ -1,17 +1,28 @@
 <script lang="ts">
-	// About & credits: what Pendi is, how it plans, the research it stands on,
-	// and the data sources it owes attribution to. The TMDB notice and logo
-	// follow their API terms (logo subordinate to our own branding, with the
-	// required non-endorsement statement) — an obligation, not decoration.
+	// About & credits: what Pendi is, how it plans, the research it stands on, and
+	// the data sources it owes attribution to. The TMDB notice and logo follow
+	// their API terms (logo subordinate to our own branding, plus the required
+	// non-endorsement statement); that block is an obligation, not decoration.
 	import { resolve } from '$app/paths';
-	import { MessageCircle, Cloud, Server, KeyRound, Cpu, Copy, Check } from '@lucide/svelte';
+	import {
+		MessageCircle,
+		Cloud,
+		Server,
+		KeyRound,
+		Cpu,
+		Copy,
+		Check,
+		ChevronDown
+	} from '@lucide/svelte';
+	import * as Collapsible from '@pendi/ui/collapsible';
 	import type { ConnectivityMode } from '@pendi/types';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
+	import { BRAND_LOGOS } from '$lib/brand-logos.js';
 
-	// How this client is connected. Shown plainly so anyone — especially in dev —
-	// can confirm the exact endpoint the app is talking to. hosted/self-hosted are
-	// "API" modes and carry a URL; byok/on-device are standalone (no server).
+	// How this client is connected. Shown plainly so anyone, especially in dev, can
+	// confirm the exact endpoint the app talks to. hosted/self-hosted are "API"
+	// modes and carry a URL; byok/on-device are standalone (no server).
 	const mode = runtime.mode();
 	const isApi = mode === 'hosted' || mode === 'self-hosted';
 	const apiUrl = isApi ? runtime.apiUrl() : '';
@@ -52,9 +63,9 @@
 		}
 	}
 
-	// A community/support link (e.g. Discord) set in the admin console — shown
-	// only when one is configured and enabled. Optional, so a failure folds to
-	// undefined (the section just stays hidden) and the promise never rejects.
+	// A community/support link (e.g. Discord) set in the admin console, shown only
+	// when one is configured and enabled. Optional, so a failure folds to undefined
+	// (the section just stays hidden) and the promise never rejects.
 	const supportDiscord = api
 		.getSupportConfig()
 		.then((c) => c.discordUrl)
@@ -65,37 +76,37 @@
 			group: "The day's shape",
 			items: [
 				{
-					cite: 'Borbély et al. (2016) — the two-process model of sleep regulation',
+					cite: 'Borbély et al. (2016): the two-process model of sleep regulation',
 					grounds: 'the energy curve: circadian drive minus sleep pressure',
 					url: 'https://doi.org/10.1111/jsr.12371'
 				},
 				{
-					cite: 'Hirshkowitz et al. (2015) — NSF sleep duration recommendations',
+					cite: 'Hirshkowitz et al. (2015): NSF sleep duration recommendations',
 					grounds: 'age-banded sleep targets',
 					url: 'https://doi.org/10.1016/j.sleh.2014.12.010'
 				},
 				{
-					cite: 'Tassi & Muzet (2000) — sleep inertia',
+					cite: 'Tassi & Muzet (2000): sleep inertia',
 					grounds: 'the gentle start; nothing lands right after waking',
 					url: 'https://doi.org/10.1053/smrv.2000.0098'
 				},
 				{
-					cite: 'St-Onge et al. (2017) — meal timing and frequency (AHA)',
+					cite: 'St-Onge et al. (2017): meal timing and frequency (AHA)',
 					grounds: 'breakfast/dinner anchors around the circadian day',
 					url: 'https://doi.org/10.1161/CIR.0000000000000476'
 				},
 				{
-					cite: 'Stutz, Eiholzer & Spengler (2019) — evening exercise and sleep',
+					cite: 'Stutz, Eiholzer & Spengler (2019): evening exercise and sleep',
 					grounds: 'why workouts end well before bed',
 					url: 'https://doi.org/10.1007/s40279-018-1015-0'
 				},
 				{
-					cite: 'Wieth & Zacks (2011) — insight at non-optimal times of day',
+					cite: 'Wieth & Zacks (2011): insight at non-optimal times of day',
 					grounds: 'creative work in loose evenings',
 					url: 'https://doi.org/10.1080/13546783.2011.625663'
 				},
 				{
-					cite: 'Oppezzo & Schwartz (2014) — walking boosts creative ideation',
+					cite: 'Oppezzo & Schwartz (2014): walking boosts creative ideation',
 					grounds: 'movement placed before creative blocks',
 					url: 'https://doi.org/10.1037/a0036577'
 				}
@@ -105,42 +116,42 @@
 			group: 'Goals & leisure',
 			items: [
 				{
-					cite: 'Kivetz, Urminsky & Zheng (2006) — the goal-gradient hypothesis',
+					cite: 'Kivetz, Urminsky & Zheng (2006): the goal-gradient hypothesis',
 					grounds: 'finish pushes arm on the home stretch; wins get to breathe',
 					url: 'https://doi.org/10.1509/jmkr.43.1.39'
 				},
 				{
-					cite: 'Harkin et al. (2016) — does monitoring goal progress help?',
+					cite: 'Harkin et al. (2016): does monitoring goal progress help?',
 					grounds: 'explicit one-tap progress logging',
 					url: 'https://doi.org/10.1037/bul0000025'
 				},
 				{
-					cite: 'Locke & Latham (2002) — goal-setting theory',
+					cite: 'Locke & Latham (2002): goal-setting theory',
 					grounds: 'specific finish lines with pace feedback',
 					url: 'https://doi.org/10.1037/0003-066X.57.9.705'
 				},
 				{
-					cite: 'Gollwitzer & Sheeran (2006) — implementation intentions',
+					cite: 'Gollwitzer & Sheeran (2006): implementation intentions',
 					grounds: 'goals get concrete scheduled slots, and those slots are protected',
 					url: 'https://doi.org/10.1016/S0065-2601(06)38002-1'
 				},
 				{
-					cite: 'Sharif, Mogilner & Hershfield (2021) — discretionary time and well-being',
-					grounds: 'the 2–5 hour "you time" band',
+					cite: 'Sharif, Mogilner & Hershfield (2021): discretionary time and well-being',
+					grounds: 'the 2 to 5 hour "you time" band',
 					url: 'https://doi.org/10.1037/pspp0000391'
 				},
 				{
-					cite: 'Przybylski, Rigby & Ryan (2010) — a motivational model of video game engagement',
+					cite: 'Przybylski, Rigby & Ryan (2010): a motivational model of video game engagement',
 					grounds: 'why open-ended games are amenities, never backlog',
 					url: 'https://doi.org/10.1037/a0019440'
 				},
 				{
-					cite: 'Sonnentag & Fritz (2007) — the recovery experience questionnaire',
+					cite: 'Sonnentag & Fritz (2007): the recovery experience questionnaire',
 					grounds: 'leisure that actually restores after demanding days',
 					url: 'https://doi.org/10.1037/1076-8998.12.3.204'
 				},
 				{
-					cite: 'Stebbins — the serious leisure perspective',
+					cite: 'Stebbins: the serious leisure perspective',
 					grounds: 'the hobby / amenity / pursuit distinction itself',
 					url: 'https://www.seriousleisure.net/concepts.html'
 				}
@@ -148,16 +159,19 @@
 		}
 	];
 
-	const sources: { name: string; url: string; provides: string }[] = [
+	// `logo` is a simple-icons slug in BRAND_LOGOS where a clean mark exists.
+	const sources: { name: string; url: string; provides: string; logo?: string }[] = [
 		{
 			name: 'IGDB',
 			url: 'https://www.igdb.com',
-			provides: 'Game search, release dates and cover art.'
+			provides: 'Game search, release dates, and cover art.',
+			logo: 'igdb'
 		},
 		{
 			name: 'AniList',
 			url: 'https://anilist.co',
-			provides: 'Anime and manga data, episodes and airing schedules.'
+			provides: 'Anime and manga data, episodes, and airing schedules.',
+			logo: 'anilist'
 		},
 		{
 			name: 'Open Library',
@@ -172,30 +186,44 @@
 		{
 			name: 'Open-Meteo',
 			url: 'https://open-meteo.com',
-			provides: 'Weather data (CC BY 4.0) — the forecasts your days plan around.'
+			provides: 'Weather data (CC BY 4.0), the forecasts your days plan around.'
 		}
 	];
 
-	const stack: { name: string; url: string }[] = [
-		{ name: 'Svelte & SvelteKit', url: 'https://svelte.dev' },
-		{ name: 'Tauri', url: 'https://tauri.app' },
-		{ name: 'NestJS', url: 'https://nestjs.com' },
-		{ name: 'SurrealDB', url: 'https://surrealdb.com' },
-		{ name: 'shadcn-svelte', url: 'https://shadcn-svelte.com' },
+	const stack: { name: string; url: string; logo?: string }[] = [
+		{ name: 'Svelte & SvelteKit', url: 'https://svelte.dev', logo: 'svelte' },
+		{ name: 'Tauri', url: 'https://tauri.app', logo: 'tauri' },
+		{ name: 'NestJS', url: 'https://nestjs.com', logo: 'nestjs' },
+		{ name: 'SurrealDB', url: 'https://surrealdb.com', logo: 'surrealdb' },
+		{ name: 'shadcn-svelte', url: 'https://shadcn-svelte.com', logo: 'shadcnui' },
 		{ name: 'Bits UI', url: 'https://bits-ui.com' },
-		{ name: 'Lucide', url: 'https://lucide.dev' },
+		{ name: 'Lucide', url: 'https://lucide.dev', logo: 'lucide' },
 		{ name: 'LayerCake', url: 'https://layercake.graphics' },
-		{ name: 'D3', url: 'https://d3js.org' },
-		{ name: 'Tailwind CSS', url: 'https://tailwindcss.com' },
+		{ name: 'D3', url: 'https://d3js.org', logo: 'd3dotjs' },
+		{ name: 'Tailwind CSS', url: 'https://tailwindcss.com', logo: 'tailwindcss' },
 		{ name: 'Better Auth', url: 'https://better-auth.com' },
-		{ name: "Anthropic's Claude", url: 'https://anthropic.com' }
+		{ name: "Anthropic's Claude", url: 'https://anthropic.com', logo: 'anthropic' }
 	];
+
+	// Independent open state per accordion group (starts collapsed).
+	let openGroup = $state<Record<string, boolean>>({});
 </script>
+
+{#snippet brandMark(slug: string)}
+	<svg
+		viewBox="0 0 24 24"
+		class="size-4 shrink-0 opacity-70"
+		fill="currentColor"
+		aria-hidden="true"
+	>
+		<path d={BRAND_LOGOS[slug]} />
+	</svg>
+{/snippet}
 
 <h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
 <p class="mb-8 text-sm text-muted-foreground">
-	A day-planning companion that learns your energy and rhythms and builds a day actually worth
-	living. Credits and honest mechanics included.
+	A day-planning companion that learns your energy and rhythms, then builds a day worth living. The
+	honest mechanics and credits are below.
 </p>
 
 <div class="space-y-8">
@@ -249,7 +277,7 @@
 					<span class="min-w-0">
 						<span class="block text-sm font-medium">Join us on Discord</span>
 						<span class="block text-xs text-muted-foreground">
-							Questions, feedback, and a friendly community — come say hi.
+							Questions, feedback, and a friendly community. Come say hi.
 						</span>
 					</span>
 				</a>
@@ -262,49 +290,64 @@
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</h2>
 		<div class="space-y-3 text-sm leading-relaxed">
 			<p>
-				The schedule itself comes from a <span class="font-medium">deterministic engine</span> — a circadian
-				energy model (sleep pressure against your internal clock) places your commitments, hobbies and
-				meals where your energy actually is. Same inputs, same day, every time; nothing about its shape
-				is decided by an AI.
+				The schedule comes from a <span class="font-medium">deterministic engine</span>: a circadian
+				energy model (sleep pressure against your internal clock) that places commitments, hobbies,
+				and meals where your energy actually is. Same inputs, same day, every time. Nothing about
+				its shape is decided by an AI.
 			</p>
 			<p>
-				When an AI key is configured, Claude does exactly two jobs: it rewords the day's copy in a
-				warmer voice, and it powers the chat that adjusts plans when life happens. It can never
-				rewrite the science underneath.
-			</p>
-			<p>
-				Pendi thinks in <span class="font-medium">wake-to-sleep cycles, not calendar days</span> — night-shift
-				rhythms are first-class. Health data is reduced to a compact summary on your device; raw sleep
-				and workout history never leaves it.
+				With an AI key configured, Claude does two jobs: it rewords the day in a warmer voice, and
+				it powers the chat that adjusts plans when life happens. It never rewrites the science
+				underneath. Pendi also thinks in wake-to-sleep cycles rather than calendar days, so
+				night-shift rhythms are first-class, and health data is reduced to a compact on-device
+				summary that never leaves this device.
 			</p>
 		</div>
 	</section>
 
-	<!-- ── The science ───────────────────────────────────────────────────── -->
+	<!-- ── The science (accordion) ───────────────────────────────────────── -->
 	<section class="space-y-3">
-		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-			The science it stands on
-		</h2>
-		<p class="text-sm text-muted-foreground">
-			The engine's constants trace to published research — these are the load-bearing papers.
-		</p>
+		<div class="space-y-1">
+			<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				The science it stands on
+			</h2>
+			<p class="text-sm text-muted-foreground">
+				The engine's constants trace to published research. The load-bearing papers, by area:
+			</p>
+		</div>
 		{#each science as group (group.group)}
-			<div class="space-y-1.5">
-				<p class="pt-1 text-xs font-medium text-muted-foreground">{group.group}</p>
-				<ul class="space-y-1.5">
-					{#each group.items as item (item.url)}
-						<li class="rounded-lg border px-3 py-2 text-sm">
-							<a
-								href={item.url}
-								target="_blank"
-								rel="external noreferrer"
-								class="font-medium underline-offset-2 hover:underline">{item.cite}</a
-							>
-							<span class="block text-xs text-muted-foreground">{item.grounds}</span>
-						</li>
-					{/each}
-				</ul>
-			</div>
+			<Collapsible.Root bind:open={openGroup[group.group]} class="rounded-xl border">
+				<Collapsible.Trigger
+					class="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium"
+				>
+					<ChevronDown
+						class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 {openGroup[
+							group.group
+						]
+							? ''
+							: '-rotate-90'}"
+					/>
+					<span class="min-w-0 flex-1">{group.group}</span>
+					<span class="shrink-0 text-xs tabular-nums text-muted-foreground">
+						{group.items.length} papers
+					</span>
+				</Collapsible.Trigger>
+				<Collapsible.Content>
+					<ul class="space-y-2.5 border-t px-4 pt-3 pb-4">
+						{#each group.items as item (item.url)}
+							<li class="text-sm">
+								<a
+									href={item.url}
+									target="_blank"
+									rel="external noreferrer"
+									class="font-medium underline-offset-2 hover:underline">{item.cite}</a
+								>
+								<span class="block text-xs text-muted-foreground">{item.grounds}</span>
+							</li>
+						{/each}
+					</ul>
+				</Collapsible.Content>
+			</Collapsible.Root>
 		{/each}
 	</section>
 
@@ -346,26 +389,31 @@
 				approved by TMDB.
 			</p>
 			<p class="text-xs text-muted-foreground">
-				Movie and TV search, release dates and poster art in your watch lists come from
+				Movie and TV search, release dates, and poster art in your watch lists come from
 				<a
 					href="https://www.themoviedb.org"
 					target="_blank"
 					rel="noreferrer"
 					class="underline-offset-2 hover:underline">themoviedb.org</a
-				>. The TMDB logo above identifies that use and implies no endorsement.
+				>.
 			</p>
 		</div>
 
 		<ul class="space-y-1.5">
 			{#each sources as s (s.name)}
-				<li class="rounded-lg border px-3 py-2 text-sm">
-					<a
-						href={s.url}
-						target="_blank"
-						rel="external noreferrer"
-						class="font-medium underline-offset-2 hover:underline">{s.name}</a
-					>
-					<span class="block text-xs text-muted-foreground">{s.provides}</span>
+				<li class="flex items-start gap-3 rounded-lg border px-3 py-2 text-sm">
+					<span class="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+						{#if s.logo}{@render brandMark(s.logo)}{/if}
+					</span>
+					<span class="min-w-0">
+						<a
+							href={s.url}
+							target="_blank"
+							rel="external noreferrer"
+							class="font-medium underline-offset-2 hover:underline">{s.name}</a
+						>
+						<span class="block text-xs text-muted-foreground">{s.provides}</span>
+					</span>
 				</li>
 			{/each}
 		</ul>
@@ -374,19 +422,23 @@
 	<!-- ── Built with ────────────────────────────────────────────────────── -->
 	<section class="space-y-3">
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Built with</h2>
-		<p class="flex flex-wrap gap-x-1.5 gap-y-1 text-sm leading-relaxed">
-			{#each stack as tool, i (tool.name)}
-				<a
-					href={tool.url}
-					target="_blank"
-					rel="external noreferrer"
-					class="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-					>{tool.name}</a
-				>{#if i < stack.length - 1}<span class="text-muted-foreground/50">·</span>{/if}
+		<ul class="flex flex-wrap gap-1.5">
+			{#each stack as tool (tool.name)}
+				<li>
+					<a
+						href={tool.url}
+						target="_blank"
+						rel="external noreferrer"
+						class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+					>
+						{#if tool.logo}{@render brandMark(tool.logo)}{/if}
+						{tool.name}
+					</a>
+				</li>
 			{/each}
-		</p>
+		</ul>
 		<p class="text-xs text-muted-foreground">
-			Thank you to everyone who builds and maintains these — Pendi stands on a lot of generous work.
+			Thank you to everyone who builds and maintains these. Pendi stands on a lot of generous work.
 		</p>
 	</section>
 
