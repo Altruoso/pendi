@@ -92,6 +92,14 @@
 			resending = false;
 		}
 	}
+
+	// Bail out of setup to sign in as someone else. A signed-in account with no
+	// profile (OAuth, or a resumed signup) otherwise gets trapped in the wizard —
+	// drop the session and hand them back to the login screen.
+	async function switchAccount() {
+		await auth.logout();
+		await goto(resolve('/login'));
+	}
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
@@ -137,6 +145,13 @@
 			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
-		<OnboardingWizard {form} loggedIn={auth.isLoggedIn} stepLabels={steps} stepOffset={1} />
+		<OnboardingWizard
+			{form}
+			loggedIn={auth.isLoggedIn}
+			stepLabels={steps}
+			stepOffset={1}
+			onExit={switchAccount}
+			exitLabel="Log in with a different account"
+		/>
 	{/if}
 </main>

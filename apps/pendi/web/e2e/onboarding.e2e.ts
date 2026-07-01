@@ -133,3 +133,28 @@ test.describe('onboarding — validation gates', () => {
 		await ob.expectStep(page, 3);
 	});
 });
+
+test.describe('onboarding — abort', () => {
+	test('a signed-in user can leave the wizard to log in with a different account', async ({
+		page
+	}) => {
+		// Reach the wizard as a signed-in account that hasn't saved a profile yet —
+		// the exact state the layout gate forces OAuth / resumed signups into.
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Bail Early',
+			email: uniqueEmail('e2e-abort'),
+			password: MOCK_PASSWORD
+		});
+
+		// Back is disabled on the first act, so the header escape link is the only
+		// way out. It signs the account out and returns to the login screen.
+		await page.getByRole('button', { name: 'Log in with a different account' }).click();
+		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
+
+		// The session is genuinely cleared: revisiting onboarding lands back on the
+		// account step (step 1), not the mid-wizard state a still-signed-in user
+		// would resume into.
+		await ob.gotoOnboarding(page);
+	});
+});

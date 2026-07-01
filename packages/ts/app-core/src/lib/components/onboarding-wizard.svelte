@@ -28,7 +28,9 @@
 		localMode = false,
 		stepLabels,
 		stepOffset = 0,
-		saveError = ''
+		saveError = '',
+		onExit,
+		exitLabel = 'Use a different account'
 	}: {
 		form: SuperForm<OnboardingProfile>;
 		loggedIn: boolean;
@@ -36,6 +38,11 @@
 		stepLabels: string[];
 		stepOffset?: number;
 		saveError?: string;
+		/** Optional bail-out: leave onboarding without finishing (e.g. sign out to
+		 *  log in with a different account). Shown as a subtle header link — the
+		 *  wizard traps you otherwise, since Back is disabled on the first step. */
+		onExit?: () => void;
+		exitLabel?: string;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
@@ -121,10 +128,21 @@
 				></div>
 			{/each}
 		</div>
-		<p class="text-xs text-muted-foreground">
-			Step {globalStep} of {TOTAL} · {stepLabels[globalStep - 1]}
-			{#if localMode}<span class="ml-1">· local, on this device</span>{/if}
-		</p>
+		<div class="flex items-baseline justify-between gap-3">
+			<p class="text-xs text-muted-foreground">
+				Step {globalStep} of {TOTAL} · {stepLabels[globalStep - 1]}
+				{#if localMode}<span class="ml-1">· local, on this device</span>{/if}
+			</p>
+			{#if onExit}
+				<button
+					type="button"
+					class="shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+					onclick={onExit}
+				>
+					{exitLabel}
+				</button>
+			{/if}
+		</div>
 	</div>
 
 	<div class="space-y-2">
