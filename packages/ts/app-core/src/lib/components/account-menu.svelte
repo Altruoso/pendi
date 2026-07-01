@@ -270,7 +270,16 @@
 	}
 	async function logout() {
 		open = false;
-		await auth.logout();
+		// auth.logout() can reject in on-device mode (there's no remote session to
+		// end, so the sign-out request fails) — but its `finally` has already cleared
+		// the local token/session, which on native resets the connection. Navigate
+		// regardless, so logout always lands on the login funnel instead of leaving a
+		// signed-out screen with no nav (the "/" today page then routes to login).
+		try {
+			await auth.logout();
+		} catch {
+			/* session already cleared in logout()'s finally; fall through to navigate */
+		}
 		void goto(resolve('/'));
 	}
 
