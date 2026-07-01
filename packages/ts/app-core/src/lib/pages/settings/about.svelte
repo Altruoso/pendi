@@ -4,8 +4,53 @@
 	// follow their API terms (logo subordinate to our own branding, with the
 	// required non-endorsement statement) — an obligation, not decoration.
 	import { resolve } from '$app/paths';
-	import { MessageCircle } from '@lucide/svelte';
+	import { MessageCircle, Cloud, Server, KeyRound, Cpu, Copy, Check } from '@lucide/svelte';
+	import type { ConnectivityMode } from '@pendi/types';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
+
+	// How this client is connected. Shown plainly so anyone — especially in dev —
+	// can confirm the exact endpoint the app is talking to. hosted/self-hosted are
+	// "API" modes and carry a URL; byok/on-device are standalone (no server).
+	const mode = runtime.mode();
+	const isApi = mode === 'hosted' || mode === 'self-hosted';
+	const apiUrl = isApi ? runtime.apiUrl() : '';
+	const CONNECTION: Record<ConnectivityMode, { icon: typeof Cloud; label: string; blurb: string }> =
+		{
+			hosted: {
+				icon: Cloud,
+				label: 'Hosted API',
+				blurb: "Planning runs on Pendi's hosted service."
+			},
+			'self-hosted': {
+				icon: Server,
+				label: 'Self-hosted API',
+				blurb: 'Connected to an API you or your circle host.'
+			},
+			byok: {
+				icon: KeyRound,
+				label: 'Your own key',
+				blurb: 'Standalone, using your own model key. Nothing runs on a Pendi server.'
+			},
+			'on-device': {
+				icon: Cpu,
+				label: 'On device',
+				blurb: 'Everything stays on this device. No account, no server.'
+			}
+		};
+	const conn = CONNECTION[mode];
+	const ConnIcon = conn.icon;
+
+	let copied = $state(false);
+	async function copyApiUrl() {
+		try {
+			await navigator.clipboard.writeText(apiUrl);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			/* clipboard unavailable; the URL is visible to copy by hand */
+		}
+	}
 
 	// A community/support link (e.g. Discord) set in the admin console — shown
 	// only when one is configured and enabled. Optional, so a failure folds to
@@ -150,17 +195,50 @@
 <h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
 <p class="mb-8 text-sm text-muted-foreground">
 	A day-planning companion that learns your energy and rhythms and builds a day actually worth
-	living — credits and honest mechanics included.
+	living. Credits and honest mechanics included.
 </p>
 
 <div class="space-y-8">
+	<!-- ── How this client is connected ──────────────────────────────────── -->
+	<section class="space-y-3">
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Connection</h2>
+		<div class="rounded-xl border p-4">
+			<div class="flex items-start gap-3">
+				<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+					<ConnIcon class="size-5" />
+				</span>
+				<div class="min-w-0 flex-1 space-y-0.5">
+					<p class="text-sm font-medium">{conn.label}</p>
+					<p class="text-xs leading-relaxed text-muted-foreground">{conn.blurb}</p>
+				</div>
+			</div>
+			{#if isApi}
+				<div class="mt-3 flex items-center gap-2 border-t pt-3">
+					<span class="shrink-0 text-xs text-muted-foreground">Endpoint</span>
+					<code
+						class="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs text-foreground/80"
+						title={apiUrl}>{apiUrl}</code
+					>
+					<button
+						type="button"
+						onclick={copyApiUrl}
+						aria-label="Copy the API URL"
+						class="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					>
+						{#if copied}<Check class="size-4 text-primary" />{:else}<Copy class="size-4" />{/if}
+					</button>
+				</div>
+			{/if}
+		</div>
+	</section>
+
 	<!-- ── Community & support ───────────────────────────────────────────── -->
 	{#await supportDiscord then discordUrl}
 		{#if discordUrl}
 			<section class="space-y-3">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Community &amp; support
-				</p>
+				</h2>
 				<a
 					href={discordUrl}
 					target="_blank"
@@ -181,7 +259,7 @@
 
 	<!-- ── How it plans ──────────────────────────────────────────────────── -->
 	<section class="space-y-3">
-		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</p>
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</h2>
 		<div class="space-y-3 text-sm leading-relaxed">
 			<p>
 				The schedule itself comes from a <span class="font-medium">deterministic engine</span> — a circadian
@@ -204,9 +282,9 @@
 
 	<!-- ── The science ───────────────────────────────────────────────────── -->
 	<section class="space-y-3">
-		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 			The science it stands on
-		</p>
+		</h2>
 		<p class="text-sm text-muted-foreground">
 			The engine's constants trace to published research — these are the load-bearing papers.
 		</p>
@@ -232,7 +310,7 @@
 
 	<!-- ── Data sources & attribution ────────────────────────────────────── -->
 	<section class="space-y-3">
-		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Data sources</p>
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Data sources</h2>
 
 		<!-- TMDB first: their API terms require the logo + this exact notice. -->
 		<div class="space-y-2.5 rounded-xl border p-4">
@@ -295,7 +373,7 @@
 
 	<!-- ── Built with ────────────────────────────────────────────────────── -->
 	<section class="space-y-3">
-		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Built with</p>
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Built with</h2>
 		<p class="flex flex-wrap gap-x-1.5 gap-y-1 text-sm leading-relaxed">
 			{#each stack as tool, i (tool.name)}
 				<a
@@ -314,7 +392,7 @@
 
 	<!-- ── Legal ─────────────────────────────────────────────────────────── -->
 	<section class="space-y-3">
-		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Legal</p>
+		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Legal</h2>
 		<ul class="space-y-1.5">
 			<li class="rounded-lg border px-3 py-2 text-sm">
 				<a href={resolve('/privacy')} class="font-medium underline-offset-2 hover:underline"
