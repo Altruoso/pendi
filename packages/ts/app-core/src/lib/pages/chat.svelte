@@ -434,7 +434,7 @@
 					<!-- First load still pending — skeleton rows (shaped like ConversationRow)
 					     so the list settles in place instead of flashing blank. Once the
 					     fetch settles (even on failure) `attempted` flips and this stops. -->
-					{#each Array(5) as _, i (i)}
+					{#each [0, 1, 2, 3, 4] as i (i)}
 						<div class="flex items-center gap-3 rounded-xl p-2.5" aria-hidden="true">
 							<div class="size-11 shrink-0 animate-pulse rounded-full bg-muted"></div>
 							<div class="min-w-0 flex-1 space-y-2">

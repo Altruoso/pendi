@@ -220,6 +220,7 @@
 	<!-- Each BRAND_LOGOS value is a complete monochrome <svg> (varied viewBoxes,
 	     some multi-path), sized to fill this square slot in currentColor. -->
 	<span class="inline-flex size-4 shrink-0 opacity-70" aria-hidden="true">
+		<!-- eslint-disable-next-line svelte/no-at-html-tags — trusted static BRAND_LOGOS constant, no user input -->
 		{@html BRAND_LOGOS[slug]}
 	</span>
 {/snippet}

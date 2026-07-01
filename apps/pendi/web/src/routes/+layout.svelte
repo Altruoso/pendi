@@ -76,9 +76,7 @@
 			page.url.pathname.startsWith('/chat/c/') ||
 			page.url.pathname === '/chat/pendi'
 	);
-	const showNav = $derived(
-		auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat
-	);
+	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat);
 
 	// Routes a signed-in-but-not-onboarded account may still see: the auth screens
 	// (avoid a redirect loop) and the legal docs (opened during the consent step).
