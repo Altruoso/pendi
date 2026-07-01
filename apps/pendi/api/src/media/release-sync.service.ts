@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { MediaRelease, TrackedMedia } from '@pendi/types';
+import { fetchReleases, type MediaProviders } from '@pendi/media-providers';
 import {
   MediaReleaseRepository,
   TrackedMediaRepository,
@@ -24,13 +25,21 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ReleaseSyncService.name);
   private running = false;
 
+  private readonly providers: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'>;
+
   constructor(
     private readonly tracked: TrackedMediaRepository,
     private readonly releases: MediaReleaseRepository,
     private readonly anilist: AnilistProvider,
     private readonly tmdb: TmdbProvider,
     private readonly igdb: IgdbProvider,
-  ) {}
+  ) {
+    this.providers = {
+      anilist: this.anilist,
+      tmdb: this.tmdb,
+      igdb: this.igdb,
+    };
+  }
 
   onApplicationBootstrap(): void {
     // Freshen shortly after boot so dev/demo sees releases without waiting an hour.
@@ -69,25 +78,8 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
     }
   }
 
-  private async fetchFor(tracked: TrackedMedia[]): Promise<MediaRelease[]> {
-    const animeIds = tracked
-      .filter((t) => t.provider === 'anilist' && t.kind === 'anime')
-      .map((t) => t.externalId);
-    const tmdbItems = tracked
-      .filter(
-        (t): t is TrackedMedia & { kind: 'movie' | 'tv' } =>
-          t.provider === 'tmdb' && (t.kind === 'movie' || t.kind === 'tv'),
-      )
-      .map((t) => ({ externalId: t.externalId, kind: t.kind }));
-    const gameIds = tracked
-      .filter((t) => t.provider === 'igdb')
-      .map((t) => t.externalId);
-
-    const [anime, screen, games] = await Promise.all([
-      this.anilist.upcomingEpisodes(animeIds),
-      this.tmdb.available ? this.tmdb.upcomingFor(tmdbItems) : [],
-      this.igdb.upcomingFor(gameIds),
-    ]);
-    return [...anime, ...screen, ...games];
+  private fetchFor(tracked: TrackedMedia[]): Promise<MediaRelease[]> {
+    // Fan-out lives in @pendi/media-providers (shared with on-device mode).
+    return fetchReleases(this.providers, tracked);
   }
 }

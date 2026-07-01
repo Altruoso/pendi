@@ -35,6 +35,7 @@
     "@pendi/data": "workspace:*",
     "@pendi/engine": "workspace:*",
     "@pendi/hltb": "workspace:*",
+    "@pendi/media-providers": "workspace:*",
     "@pendi/presets": "workspace:*",
     "@pendi/surreal-better-auth": "workspace:*",
     "@pendi/types": "workspace:*",

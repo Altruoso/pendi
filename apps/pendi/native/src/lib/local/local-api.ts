@@ -26,8 +26,10 @@ import { LIBRARY_TREE_BLOB_MIME, journalPreview } from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import type { Surreal } from 'surrealdb';
+import { byok } from '../byok.svelte';
 import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
+import { makeLocalMedia } from './local-media';
 
 /** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
  *  trees) the thumbnail become `data:` urls the widget fetches directly (no S3, no
@@ -88,6 +90,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// truth — override merge, finish-push, progress logging live in core).
 	const core = makeLocalCore(repos, engine);
 	const chat = makeLocalChat(repos, engine, core, fetchImpl);
+	// Watchlist / tracked media — shared @pendi/media-providers fan-out over the
+	// host fetch (AniList/Open Library/IGDB keyless, TMDB via the BYOK key).
+	const media = makeLocalMedia(repos, engine, core, fetchImpl, byok);
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
 	// Standalone has no server (so no Google key) — the location picker uses
@@ -146,8 +151,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		saveHealthSnapshot: async () => {},
 		getHealthSnapshot: async () => null,
 		deleteHealthSnapshot: async () => {},
-		getReleases: async () => [],
-		getTrackedMedia: async () => [],
 		getExamPlans: async () => [],
 		getFriends: async () => [],
 		getMeetups: async () => [],
@@ -174,11 +177,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			category: engine.inferCategory(label),
 			tags: engine.inferAmenityTags(label)
 		}),
-		searchMedia: () => serverOnly('Media search'),
-		trackMedia: () => serverOnly('Watchlist'),
-		untrackMedia: () => serverOnly('Watchlist'),
-		updateTrackedMedia: () => serverOnly('Watchlist'),
-		getMediaDetail: () => serverOnly('Watchlist'),
 		getReaderState: async () => ({ folders: [], subs: [] }),
 		getFeedItems: async () => [],
 		refreshFeeds: async () => ({ added: 0 }),
@@ -293,11 +291,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		markNotificationRead: async () => {},
 		createExamPlan: () => serverOnly('Exam plans'),
 		updateExamPlan: () => serverOnly('Exam plans'),
-		confirmExamPlan: () => serverOnly('Exam plans'),
-		// Tracked media lives server-side, so promotion does too; suggestions
-		// degrade to a graceful empty (the Lists tab teaches the same thing).
-		promoteMediaToPursuit: () => serverOnly('Watchlist'),
-		getPursuitSuggestions: async () => ({ aiAvailable: false, suggestions: [] })
+		confirmExamPlan: () => serverOnly('Exam plans')
 	};
 
 	const impl = {
@@ -305,6 +299,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Chat with Pendi (on-device, BYOK Anthropic key — see local-chat) ──
 		...chat,
+
+		// ── Watchlist / tracked media (shared providers over host fetch) ──────
+		...media,
 
 		// ── Profile ──────────────────────────────────────────────────────────
 		getProfile: () => repos.profiles.get(LOCAL_USER),

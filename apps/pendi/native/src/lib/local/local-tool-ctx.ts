@@ -1,6 +1,14 @@
 import type { ToolCtx } from '@pendi/agent';
 import type { ClassifyGameResponse, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
+import {
+	AnilistClient,
+	IgdbClient,
+	TmdbClient,
+	fetchReleases,
+	type MediaProviders
+} from '@pendi/media-providers';
+import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
 
 type Engine = typeof import('@pendi/engine');
@@ -22,8 +30,17 @@ export function makeLocalToolCtx(
 	engine: Engine,
 	core: LocalCore,
 	profile: OnboardingProfile,
-	health?: HealthSnapshot
+	health?: HealthSnapshot,
+	fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): ToolCtx {
+	// Release providers for get_watch_backlog's sync (AniList/IGDB keyless, TMDB
+	// via the BYOK key) over the Tauri host fetch — the shared fan-out the
+	// server's ReleaseSyncService also runs.
+	const releaseProviders: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'> = {
+		anilist: new AnilistClient({ fetch: fetchImpl }),
+		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb }),
+		igdb: new IgdbClient({ fetch: fetchImpl })
+	};
 	return {
 		userId: LOCAL_USER,
 		profile,
@@ -56,11 +73,19 @@ export function makeLocalToolCtx(
 		profiles: repos.profiles,
 		rhythms: repos.rhythms,
 
-		// ── Provider-backed ports → graceful Phase 1 degradation ─────────────
+		// ── Provider-backed ports → shared release fan-out ───────────────────
 		releaseSync: {
-			// No keyless release source on-device yet — tracked items don't
-			// auto-sync; get_watch_backlog reads whatever's already stored.
-			syncFor: async () => {}
+			// Fetch + persist upcoming releases for the given items right away —
+			// the same @pendi/media-providers fan-out the server's ReleaseSync
+			// runs. Best-effort: a provider hiccup must not fail the tool.
+			syncFor: async (items) => {
+				try {
+					const releases = await fetchReleases(releaseProviders, items);
+					if (releases.length) await repos.mediaReleases.upsertMany(releases);
+				} catch {
+					// Best-effort — leave whatever's already stored.
+				}
+			}
 		},
 		weather: {
 			// Keyless on-device weather (Open-Meteo via Tauri fetch) is Phase 2;

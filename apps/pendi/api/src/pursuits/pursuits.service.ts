@@ -11,19 +11,20 @@ import type {
   PromotePursuitRequest,
   Pursuit,
   PursuitLogEntry,
-  PursuitSuggestion,
   PursuitSuggestionsResponse,
   TrackedMedia,
   UpdatePursuitRequest,
 } from '@pendi/types';
 import {
   applyProgressLog,
+  buildSuggestions,
   classifyGameHeuristic,
   composeFinishPush,
   goalDistanceOf,
   inCompletionCooldown,
   isComfortGame,
   natureDefaultsForKind,
+  pursuitInputFromMedia,
   pursuitPushUid,
   resolveSchedule,
   FINISH_PUSH_PRIORITY,
@@ -35,20 +36,6 @@ import { HltbProvider } from '../media/providers/hltb.provider';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
-
-/** Default minutes-per-unit when the media metadata doesn't say. */
-const EPISODE_FALLBACK_MIN = 24;
-const CHAPTER_MIN = 8;
-const PAGE_MIN = 2;
-
-/** Kinds that publish over time — the only ones "still airing" can describe. */
-const SERIAL_KINDS = new Set<TrackedMedia['kind']>([
-  'anime',
-  'tv',
-  'manga',
-  'webtoon',
-  'fiction',
-]);
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -247,15 +234,10 @@ export class PursuitsService {
     );
     if (!media) throw new NotFoundException('No such tracked item');
     media = await this.healGameHoursFor(userId, media);
+    // kind/unit/total + credited watch progress derive in @pendi/engine
+    // (shared with on-device mode); the request supplies target date + goal.
     return this.create(userId, {
-      title: media.title,
-      kind: kindOf(media),
-      // Watching/playing/reading tracked media is restorative play unless
-      // the user says otherwise (the pro gamer edits the card).
-      nature: ['personal', 'leisure'],
-      progress: derivedProgress(media),
-      mediaId: media.id,
-      imageUrl: media.imageUrl,
+      ...pursuitInputFromMedia(media),
       targetDate: req.targetDate,
       linkedGoalLabel: req.linkedGoalLabel,
     });
@@ -288,61 +270,18 @@ export class PursuitsService {
         return this.healGameHoursFor(userId, m);
       }),
     );
-    const taken = new Set(
-      pursuits.map((p) => p.mediaId).filter((v): v is string => v != null),
-    );
-    // Finite items always qualify. "Ongoing" is a serialized-media state —
-    // a show or comic still publishing qualifies once the user is actually
-    // watching it (open finish line that arrives whenever the show's does).
-    // A game is NEVER ongoing: no HLTB hours just means no estimate yet.
-    const finite = (m: TrackedMedia) =>
-      m.meta?.episodes != null || m.meta?.hltbMainHours != null;
-    const suggestions: PursuitSuggestion[] = tracked
-      .filter(
-        (m) =>
-          !m.completedAt &&
-          !taken.has(m.id) &&
-          (finite(m) ||
-            m.kind === 'game' ||
-            (m.kind !== 'movie' && m.watchedEpisodes.length > 0)),
-      )
-      // Real finish lines lead; open-ended journeys follow.
-      .sort((a, b) => Number(finite(b)) - Number(finite(a)))
-      .map((m) => ({
-        title: m.title,
-        kind: kindOf(m),
-        mediaId: m.id,
-        imageUrl: m.imageUrl,
-        progress: derivedProgress(m),
-        blurb: !finite(m)
-          ? m.kind === 'game'
-            ? `No playtime estimate yet — set your own finish line and pace it.`
-            : SERIAL_KINDS.has(m.kind)
-              ? `Still airing and you're with it — keep the journey logged?`
-              : `You're already partway in — make finishing it official?`
-          : m.watchedEpisodes.length > 0
-            ? `You're already partway in — make finishing it official?`
-            : `It has a real ending — track the journey there?`,
-      }));
-
-    // Game amenities that look finishable (mislabeled stories) get a gentle
-    // cross-suggestion the other way.
-    const pursuitTitles = new Set(
-      pursuits.map((p) => p.title.toLowerCase().trim()),
-    );
-    for (const a of profile?.amenities ?? []) {
-      if (a.category !== 'game' || a.openEnded) continue;
-      if (pursuitTitles.has(a.label.toLowerCase().trim())) continue;
-      if (classifyGameHeuristic(a.label).disposition !== 'either') continue;
-      suggestions.push({
-        title: a.label,
-        kind: 'finish-game',
-        imageUrl: a.imageUrl,
-        progress: { unit: 'hours', current: 0, minPerUnit: 60 },
-        blurb: `If ${a.label} has an ending you're working toward, Pendi can pace it with you.`,
-      });
-    }
-    return { aiAvailable, suggestions: suggestions.slice(0, 12) };
+    // The candidate shaping (finite filter, sort, blurbs, amenity
+    // cross-suggestions) is pure and lives in @pendi/engine, shared with
+    // on-device mode; this service owns only the repo reads + HLTB heal above.
+    return {
+      aiAvailable,
+      suggestions: buildSuggestions(
+        tracked,
+        pursuits,
+        profile,
+        classifyGameHeuristic,
+      ),
+    };
   }
 
   /**
@@ -474,54 +413,4 @@ export class PursuitsService {
       source: 'user',
     });
   }
-}
-
-/** Pursuit kind for a tracked media item. */
-function kindOf(m: TrackedMedia): Pursuit['kind'] {
-  if (m.kind === 'game') return 'finish-game';
-  if (
-    m.kind === 'book' ||
-    m.kind === 'manga' ||
-    m.kind === 'webtoon' ||
-    m.kind === 'fiction'
-  )
-    return 'finish-book';
-  return 'finish-show';
-}
-
-/** Unit/total/minPerUnit derived from media metadata; watch progress credited. */
-function derivedProgress(m: TrackedMedia): Pursuit['progress'] {
-  const watched = m.watchedEpisodes.length;
-  if (m.kind === 'game') {
-    return {
-      unit: 'hours',
-      current: 0,
-      total: m.meta?.hltbMainHours ?? undefined,
-      minPerUnit: 60,
-    };
-  }
-  if (m.kind === 'movie') {
-    const hours =
-      m.meta?.runtimeMin != null
-        ? Math.round((m.meta.runtimeMin / 60) * 10) / 10
-        : 2;
-    return { unit: 'hours', current: 0, total: hours, minPerUnit: 60 };
-  }
-  if (m.kind === 'manga' || m.kind === 'webtoon' || m.kind === 'fiction') {
-    return {
-      unit: 'chapters',
-      current: watched,
-      total: m.meta?.episodes ?? undefined,
-      minPerUnit: CHAPTER_MIN,
-    };
-  }
-  if (m.kind === 'book') {
-    return { unit: 'pages', current: 0, minPerUnit: PAGE_MIN };
-  }
-  return {
-    unit: 'episodes',
-    current: watched,
-    total: m.meta?.episodes ?? undefined,
-    minPerUnit: m.meta?.runtimeMin ?? EPISODE_FALLBACK_MIN,
-  };
 }

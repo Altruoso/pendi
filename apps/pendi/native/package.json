@@ -31,6 +31,7 @@
 		"@pendi/client": "workspace:*",
 		"@pendi/data": "workspace:*",
 		"@pendi/engine": "workspace:*",
+		"@pendi/media-providers": "workspace:*",
 		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",

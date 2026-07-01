@@ -15,6 +15,7 @@
       "packages/ts/florasynth/**",
       "packages/ts/presets/**",
       "packages/ts/hltb/**",
+      "packages/ts/media-providers/**",
       "packages/ts/surreal-better-auth/**",
       "!**/dist",
       "!**/*.d.ts",

@@ -70,7 +70,7 @@ export function makeLocalChat(
 		}
 		const resolvedHealth =
 			health ?? (await repos.healthSnapshots.get(LOCAL_USER).catch(() => null)) ?? undefined;
-		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth);
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth, fetchImpl);
 		const [history, context] = await Promise.all([
 			repos.chatMessages.history(LOCAL_USER, HISTORY_LIMIT),
 			buildContextBlock(ctx, clientClock())
