@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { NativeNavBridge } from '@pendi/app-core';
 import type { CreateComponentOptions } from '@sosweetham/tauri-plugin-system-components-api';
-import { IS_APPLE, TAURI_PLATFORM, IS_IOS_GLASS } from './platform';
+import { IS_APPLE, TAURI_PLATFORM } from './platform';
 
 /**
  * The Apple implementation of app-core's NativeNavBridge. The plugin only
@@ -32,7 +32,15 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 		// areas). The composed glass pill below is iOS-26-only too, so pre-26 falls
 		// back to the shared HTML nav pill — same as Android — via a sheet-only
 		// bridge whose `configure()` rejects; native sheets stay native.
-		if (!IS_IOS_GLASS()) return htmlPillSheetBridge(lg);
+		//
+		// Detect iOS 26 via the plugin's native `isGlassSupported` (an
+		// `#available(iOS 26)` check), NOT the user-agent: WKWebView freezes the
+		// UA OS version (reports "OS 18_x" on iOS 26), so a UA parse always fails.
+		const glassSupported = await lg
+			.isGlassSupported()
+			.then((g) => g.supported)
+			.catch(() => false);
+		if (!glassSupported) return htmlPillSheetBridge(lg);
 
 		// The plugin stays agnostic: it offers generic `container` / `tabBar` /
 		// `button` components, and the Pendi nav is COMPOSED here in the app. We
