@@ -13,6 +13,7 @@
 				--line: #e7ddcb;
 				--accent: #e8772e;
 				--accent-ink: #fff;
+				--stage-bg: #eef3ee;
 			}
 			* {
 				box-sizing: border-box;
@@ -229,6 +230,75 @@
 				background: var(--accent);
 				transition: width 0.12s linear;
 			}
+
+			/* Loading overlay over the stage: a spinner + the live status message,
+			   shown until the first tree renders (the wasm engine + first grow take a
+			   moment, and a blank canvas otherwise reads as stuck). */
+			#loader {
+				position: absolute;
+				inset: 0;
+				z-index: 5;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 14px;
+				background: var(--stage-bg);
+				color: var(--muted);
+				transition: opacity 0.45s ease;
+			}
+			#loader.hidden {
+				opacity: 0;
+				pointer-events: none;
+			}
+			.loader-spinner {
+				width: 40px;
+				height: 40px;
+				border: 3px solid rgba(232, 119, 46, 0.18);
+				border-top-color: var(--accent);
+				border-radius: 50%;
+				animation: studio-spin 0.85s linear infinite;
+			}
+			#loader.error .loader-spinner {
+				display: none;
+			}
+			.loader-text {
+				margin: 0;
+				max-width: 15rem;
+				padding: 0 20px;
+				text-align: center;
+				font-size: 13px;
+				line-height: 1.5;
+			}
+			@keyframes studio-spin {
+				to {
+					transform: rotate(360deg);
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				.loader-spinner {
+					animation: none;
+				}
+			}
+
+			/* Phone / narrow portrait: stack top-down. The fixed 320px sidebar
+			   crushes the render on a phone, so the controls take the top half
+			   (scrollable, save buttons included) and the tree gets the bottom half. */
+			@media (max-width: 640px) {
+				#app {
+					grid-template-columns: 1fr;
+					grid-template-rows: 1fr 1fr;
+					height: 100dvh;
+				}
+				#panel {
+					border-right: none;
+					border-bottom: 1px solid var(--line);
+					min-height: 0;
+				}
+				#stage {
+					min-height: 0;
+				}
+			}
 		</style>
 	</head>
 	<body>
@@ -268,6 +338,10 @@
 				<canvas id="preview"></canvas>
 				<div id="progress"><div id="progressBar"></div></div>
 				<div id="status">Loading engine…</div>
+				<div id="loader" role="status" aria-live="polite">
+					<div class="loader-spinner" aria-hidden="true"></div>
+					<p id="loaderText" class="loader-text">Warming up the engine…</p>
+				</div>
 			</div>
 		</div>
 		<script type="module" src="./main.ts"></script>

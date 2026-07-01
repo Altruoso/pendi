@@ -33,7 +33,28 @@ const MAX_GROWTH_LIMIT_YEARS = 36;
 const TEXTURE_BASE = '/tree-studio/textures/';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const status = (msg: string) => ($('status').textContent = msg);
+
+// Full-stage loading overlay. The wasm engine plus the first grow take a beat, and
+// a blank canvas reads as "stuck", so keep a spinner + the live status message up
+// until the first tree renders, then fade it out for good.
+const loaderEl = $('loader');
+const loaderText = $('loaderText');
+let loaderActive = true;
+const status = (msg: string) => {
+	$('status').textContent = msg;
+	if (loaderActive) loaderText.textContent = msg;
+};
+function hideLoader() {
+	if (!loaderActive) return;
+	loaderActive = false;
+	loaderEl.classList.add('hidden');
+}
+function loaderFailed(msg: string) {
+	loaderActive = false;
+	loaderEl.classList.add('error');
+	loaderText.textContent = msg;
+	$('status').textContent = msg;
+}
 
 const params = new URLSearchParams(location.search);
 const returnUrl = params.get('return') || '/';
@@ -400,6 +421,7 @@ async function growOnce() {
 		if (pending) return; // superseded — runGrowLoop will grow the latest spec
 		lastStage = stage;
 		renderer.setTree(stage, currentPreset, mySpec);
+		hideLoader(); // first tree is on screen — fade the loading overlay away
 		status(
 			`${currentPreset.name} · age ${stage.years} yr · ${stage.branches.vertexCount.toLocaleString()} verts`
 		);
@@ -409,6 +431,8 @@ async function growOnce() {
 				? 'That tree grows too heavy to preview. Try a lower growth limit or another seed.'
 				: `Could not grow tree: ${String(err)}`
 		);
+		// If the very first grow failed, stop the loader spinner but keep the message.
+		if (loaderActive) loaderEl.classList.add('error');
 	}
 }
 
@@ -483,14 +507,14 @@ async function boot() {
 	// SharedArrayBuffer; only the web wasm engine requires cross-origin isolation.
 	const native = isTauri();
 	if (!native && !self.crossOriginIsolated) {
-		status('This page needs cross-origin isolation to run the tree engine.');
+		loaderFailed('This page needs cross-origin isolation to run the tree engine.');
 		return;
 	}
 	// Spawn the engine first so it warms up while we set up the THREE preview —
 	// opening the studio means a grow is coming. Grow once it reports ready.
 	status('Warming up the engine…');
 	const onReady = (error?: string) => {
-		if (error) status(`Engine failed to load: ${error}`);
+		if (error) loaderFailed(`Engine failed to load: ${error}`);
 		else doRegenerate();
 	};
 	engine = native ? new TreeEngineNative({ onReady }) : new TreeEngine({ onReady });
