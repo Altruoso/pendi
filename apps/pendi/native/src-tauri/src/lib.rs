@@ -1,3 +1,4 @@
+mod db;
 mod tree;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -48,7 +49,15 @@ pub fn run() {
     builder
         // The Tree Studio's native engine (FloraSynth via FFI); the wasm engine
         // can't run in the Apple WKWebView, so the studio invokes this instead.
-        .invoke_handler(tauri::generate_handler![tree::tree_bake])
+        // db_*: the on-device embedded SurrealDB transport (see src/db.rs) that
+        // replaces @surrealdb/wasm for local/BYOK mode.
+        .invoke_handler(tauri::generate_handler![
+            tree::tree_bake,
+            db::db_open,
+            db::db_use,
+            db::db_query,
+            db::db_close
+        ])
         .setup(|app| {
             // Dev: custom schemes only fire for installed apps unless registered
             // at runtime (Windows/Linux). macOS dev needs the bundled .app;

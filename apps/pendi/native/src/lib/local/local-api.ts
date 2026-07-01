@@ -24,6 +24,7 @@ import type {
 import { LIBRARY_TREE_BLOB_MIME, journalPreview } from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
+import type { Surreal } from 'surrealdb';
 import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 
@@ -50,7 +51,8 @@ function treeRowToItem(row: LibraryItemRow): LibraryItem {
 
 /**
  * The embedded-store implementation of the api port: @pendi/data repositories
- * over @surrealdb/wasm (IndexedDB) + the same @pendi/engine the server runs.
+ * over a native embedded SurrealDB (an on-disk SurrealKV store reached via Tauri
+ * IPC — see ./tauri-surreal) + the same @pendi/engine the server runs.
  * Day planning is fully on-device; the agentic chat runs in-process against the
  * user's BYOK Anthropic key (see ./local-chat). The genuinely server-bound
  * features throw ServerRequiredError, which the shared pages absorb (toasts /
@@ -58,12 +60,20 @@ function treeRowToItem(row: LibraryItemRow): LibraryItem {
  * Anthropic client uses to reach the provider without CORS.
  */
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
-	const [{ createLocalDb, bytesToBase64 }, { createWasmEngines }, engine] = await Promise.all([
-		import('@pendi/data'),
-		import('@surrealdb/wasm'),
-		import('@pendi/engine')
-	]);
-	const { repos } = await createLocalDb({ engines: { ...createWasmEngines() } });
+	const [{ createRepositories, ensureNsDb, defineCoreSchema, bytesToBase64 }, engine] =
+		await Promise.all([import('@pendi/data'), import('@pendi/engine')]);
+	// On-device storage is a NATIVE embedded SurrealDB (an on-disk SurrealKV store)
+	// reached over Tauri IPC — see ./tauri-surreal + src-tauri/src/db.rs. It replaces
+	// @surrealdb/wasm, whose indxdb engine is broken in 3.0.x (write transactions
+	// throw) and is archived upstream. The @pendi/data schema + repositories are
+	// unchanged — they just talk to this transport instead of a wasm engine.
+	const { TauriSurreal } = await import('./tauri-surreal');
+	const shim = new TauriSurreal();
+	await shim.connect();
+	const db = shim as unknown as Surreal;
+	await ensureNsDb(db, 'pendi', 'pendi');
+	await defineCoreSchema(db);
+	const repos = createRepositories({ getDb: () => db });
 
 	// The planning/pursuit logic shared with the chat ToolCtx (one source of
 	// truth — override merge, finish-push, progress logging live in core).
@@ -137,7 +147,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		suggest: async () => ({ aiAvailable: false, amenities: [], goals: [] }),
 		// On-device has no hosted key here; the Motivator falls back to its warm lines.
 		generateMotivation: async () => null,
-		enrichAmenity: () => serverOnly('Amenity enrichment'),
+		// async so the throw becomes a rejected promise — call sites do
+		// `void api.enrichAmenity(v).then(...).catch(...)`, and a *synchronous*
+		// throw would escape that `.catch` (it is attached after the throw).
+		enrichAmenity: async () => serverOnly('Amenity enrichment'),
 		searchMedia: () => serverOnly('Media search'),
 		trackMedia: () => serverOnly('Watchlist'),
 		untrackMedia: () => serverOnly('Watchlist'),

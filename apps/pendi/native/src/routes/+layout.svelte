@@ -38,9 +38,16 @@
 	}
 
 	onMount(async () => {
-		await conn.init(DEFAULT_API_URL);
-		await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
-		await initNativeRuntime();
+		try {
+			await conn.init(DEFAULT_API_URL);
+			await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
+			await initNativeRuntime();
+		} catch (e) {
+			// A boot failure (e.g. the embedded on-device database) must never leave
+			// the app hanging on the blank splash — fall through so `ready` is still
+			// set and the funnel/pages can surface the error.
+			console.error('native runtime init failed', e);
+		}
 		void initDeepLinks(); // catch the Discord OAuth pendi:// return trip
 		// On Apple, open following the OS appearance in SF Pro by default (first
 		// run only — a saved choice always wins).

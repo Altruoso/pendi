@@ -11,13 +11,20 @@
 
 	let name = $state('');
 	let busy = $state(false);
+	let error = $state('');
 
 	async function start() {
 		busy = true;
+		error = '';
 		try {
 			await conn.useLocal();
 			await reconfigureApi();
 			await goto(`/welcome/profile?name=${encodeURIComponent(name.trim())}`);
+		} catch {
+			// The embedded database failed to start — surface it instead of silently
+			// stranding the user on this screen. Reset so a retry starts clean.
+			error = "Couldn't start a local profile on this device. Please try again.";
+			await conn.reset().catch(() => {});
 		} finally {
 			busy = false;
 		}
@@ -66,6 +73,10 @@
 				onkeydown={(e) => e.key === 'Enter' && name.trim() && start()}
 			/>
 		</div>
+
+		{#if error}
+			<p class="text-sm text-destructive">{error}</p>
+		{/if}
 
 		<div class="flex items-center justify-between">
 			<Button type="button" variant="ghost" onclick={() => history.back()}>
