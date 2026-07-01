@@ -355,6 +355,31 @@ class AuthStore {
 		return false;
 	}
 
+	/**
+	 * Adopt a session via a single-use one-time token (the native → web handoff,
+	 * e.g. the iOS "grow a tree" flow). Verifies the OTT against the API, which
+	 * returns the underlying session; we adopt its bearer exactly like an OAuth
+	 * redirect. Returns false if the token is invalid, expired, or already used.
+	 */
+	async completeOneTimeToken(ott: string): Promise<boolean> {
+		try {
+			// apiUrl already includes the `/api` prefix; Better Auth lives at `/auth`.
+			const base = runtime.apiUrl().replace(/\/+$/, '');
+			const res = await runtime.fetchImpl()(`${base}/auth/one-time-token/verify`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ token: ott })
+			});
+			if (!res.ok) return false;
+			const data = (await res.json()) as { session?: { token?: string } };
+			const sessionToken = data.session?.token;
+			if (!sessionToken) return false;
+			return await this.completeOAuth(sessionToken);
+		} catch {
+			return false;
+		}
+	}
+
 	/** List the auth providers linked to the current account (e.g. `credential`
 	 *  for email/password, `discord` for a linked Discord login). */
 	async listLinkedAccounts(): Promise<{ providerId: string; accountId: string }[]> {

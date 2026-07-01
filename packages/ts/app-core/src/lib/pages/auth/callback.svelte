@@ -1,9 +1,11 @@
 <script lang="ts">
-	// Landing page for the OAuth → bearer bridge. The bridge bounced us here with
-	// the session token in the URL fragment (`#token=…`); we adopt it, scrub the
-	// fragment, and move the user on — new social users (Discord, Google) into
-	// onboarding (which auto-skips the account step when already signed in),
-	// everyone else home.
+	// Landing page for the token → session bridge. Two callers arrive here:
+	//  - OAuth: the bridge bounces the session token in the fragment (`#token=…`).
+	//  - Native handoff (e.g. iOS "grow a tree"): a single-use one-time token
+	//    (`#ott=…`) plus a `next=` path to forward to once logged in.
+	// We adopt the session, scrub the fragment, then move the user on — to `next`
+	// when present (guarded), else new social users into onboarding (which
+	// auto-skips the account step when already signed in), everyone else home.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -16,10 +18,18 @@
 	onMount(async () => {
 		const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
 		const token = hash.get('token');
+		const ott = hash.get('ott');
 		const err = hash.get('error');
+		const next = hash.get('next');
 		const isNew = new URLSearchParams(location.search).get('new') === '1';
 		// Drop the fragment so the token never lingers in the URL or history.
 		history.replaceState(null, '', location.pathname);
+
+		// Only same-origin relative paths may be forwarded to (guards open-redirect:
+		// reject absolute URLs and protocol-relative `//host`). The handoff target
+		// (the Tree Studio) is a static top-level page, not an app route, so it's
+		// navigated with `location`, not SvelteKit's goto.
+		const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 
 		const messageFor = (code: string | null) =>
 			code === 'account_not_linked'
@@ -29,14 +39,20 @@
 			toast.error(messageFor(code));
 			return goto(resolve('/login'));
 		};
-		if (err || !token) {
+		if (err || (!token && !ott)) {
 			await fail(err);
 			return;
 		}
 		try {
-			const ok = await auth.completeOAuth(token);
+			const ok = ott
+				? await auth.completeOneTimeToken(ott)
+				: await auth.completeOAuth(token as string);
 			if (!ok) {
 				await fail();
+				return;
+			}
+			if (safeNext) {
+				location.href = safeNext;
 				return;
 			}
 			if (isNew) {

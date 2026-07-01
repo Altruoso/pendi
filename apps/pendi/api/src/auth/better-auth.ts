@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
-import { bearer, deviceAuthorization } from 'better-auth/plugins';
+import { bearer, deviceAuthorization, oneTimeToken } from 'better-auth/plugins';
 import { surrealAdapter } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
@@ -261,6 +261,15 @@ export function createAuth(deps: AuthDeps) {
       // QR device-link: a logged-in phone approves a code shown on the
       // desktop; /device/token then mints a real session for the desktop.
       deviceAuthorization({ expiresIn: '10m', interval: '5s' }),
+      // Short-lived, single-use handoff tokens. Used to open the hosted web
+      // portal already logged in as the current user (e.g. the iOS "grow a
+      // tree" flow, which can't run the FloraSynth engine on-device and bounces
+      // to the browser studio): the native app mints one with its bearer via
+      // `GET /one-time-token/generate`, puts it in the handoff URL fragment, and
+      // the web verifies it via `POST /one-time-token/verify` to adopt the same
+      // session — so the raw session bearer never travels in a URL. Stored
+      // hashed at rest; expires in 3 minutes; consumed on first verify.
+      oneTimeToken({ expiresIn: 3, storeToken: 'hashed' }),
     ],
   });
 }
