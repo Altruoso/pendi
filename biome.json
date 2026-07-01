@@ -16,6 +16,7 @@
       "packages/ts/presets/**",
       "packages/ts/hltb/**",
       "packages/ts/media-providers/**",
+      "packages/ts/reader/**",
       "packages/ts/surreal-better-auth/**",
       "!**/dist",
       "!**/*.d.ts",

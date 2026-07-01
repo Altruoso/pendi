@@ -31,6 +31,7 @@ import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
+import { makeLocalReader } from './local-reader';
 import { makeLocalSuggest } from './local-suggest';
 
 /** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
@@ -98,6 +99,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Exam planning — the same deterministic engine orchestration the server runs,
 	// so create/update/confirm/remove work fully on-device (never AI-gated).
 	const exams = makeLocalExams(repos, engine, core);
+	// RSS/Atom reader — the same @pendi/reader orchestration the server runs,
+	// wired to @pendi/data repos + a WebView DOMParser transport (rss-parser needs
+	// Node http, so native tokenizes the XML itself). Fully on-device, never gated.
+	const reader = makeLocalReader(repos, fetchImpl);
 	// AI refinement accelerators (suggestions / Motivator line / amenity enrich):
 	// the same prompts + parse the server uses (@pendi/agent), over the BYOK key.
 	// No key → the deterministic floor (empty / null / keyword tags), never a gate.
@@ -177,19 +182,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		},
 		// suggest / generateMotivation / enrichAmenity are provided by `suggestAI`
 		// (spread below) — the deterministic floor with BYOK AI refinement on top.
-		getReaderState: async () => ({ folders: [], subs: [] }),
-		getFeedItems: async () => [],
-		refreshFeeds: async () => ({ added: 0 }),
-		subscribeFeed: () => serverOnly('Feeds'),
-		unsubscribeFeed: () => serverOnly('Feeds'),
-		updateSubscription: () => serverOnly('Feeds'),
-		reorderSubscriptions: () => serverOnly('Feeds'),
-		createFolder: () => serverOnly('Feeds'),
-		renameFolder: () => serverOnly('Feeds'),
-		deleteFolder: () => serverOnly('Feeds'),
-		reorderFolders: () => serverOnly('Feeds'),
-		markFeedItemsRead: () => serverOnly('Feeds'),
-		getFeedRecommendations: () => serverOnly('Feeds'),
+		// The RSS/Atom reader surface is provided by `reader` (spread below) — the
+		// shared @pendi/reader orchestration over a WebView DOMParser transport.
 		sendFriendRequest: () => serverOnly('Circle'),
 		acceptFriend: () => serverOnly('Circle'),
 		removeFriend: () => serverOnly('Circle'),
@@ -307,6 +301,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Exam planning (deterministic engine orchestration, fully on-device) ─
 		...exams,
+
+		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
+		...reader,
 
 		// ── Profile ──────────────────────────────────────────────────────────
 		getProfile: () => repos.profiles.get(LOCAL_USER),

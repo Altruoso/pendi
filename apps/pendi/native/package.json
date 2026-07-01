@@ -33,6 +33,7 @@
 		"@pendi/engine": "workspace:*",
 		"@pendi/media-providers": "workspace:*",
 		"@pendi/presets": "workspace:*",
+		"@pendi/reader": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
 		"@saurl/tauri-plugin-safe-area-insets-css-api": "^0.1.0",
