@@ -176,17 +176,20 @@
 		{
 			name: 'Open Library',
 			url: 'https://openlibrary.org',
-			provides: 'Book search and metadata, from the Internet Archive.'
+			provides: 'Book search and metadata, from the Internet Archive.',
+			logo: 'openlibrary'
 		},
 		{
 			name: 'HowLongToBeat',
 			url: 'https://howlongtobeat.com',
-			provides: 'Playtime estimates that size game pursuits honestly.'
+			provides: 'Playtime estimates that size game pursuits honestly.',
+			logo: 'howlongtobeat'
 		},
 		{
 			name: 'Open-Meteo',
 			url: 'https://open-meteo.com',
-			provides: 'Weather data (CC BY 4.0), the forecasts your days plan around.'
+			provides: 'Weather data (CC BY 4.0), the forecasts your days plan around.',
+			logo: 'openmeteo'
 		}
 	];
 
@@ -196,12 +199,12 @@
 		{ name: 'NestJS', url: 'https://nestjs.com', logo: 'nestjs' },
 		{ name: 'SurrealDB', url: 'https://surrealdb.com', logo: 'surrealdb' },
 		{ name: 'shadcn-svelte', url: 'https://shadcn-svelte.com', logo: 'shadcnui' },
-		{ name: 'Bits UI', url: 'https://bits-ui.com' },
+		{ name: 'Bits UI', url: 'https://bits-ui.com', logo: 'bitsui' },
 		{ name: 'Lucide', url: 'https://lucide.dev', logo: 'lucide' },
-		{ name: 'LayerCake', url: 'https://layercake.graphics' },
+		{ name: 'LayerCake', url: 'https://layercake.graphics', logo: 'layercake' },
 		{ name: 'D3', url: 'https://d3js.org', logo: 'd3dotjs' },
 		{ name: 'Tailwind CSS', url: 'https://tailwindcss.com', logo: 'tailwindcss' },
-		{ name: 'Better Auth', url: 'https://better-auth.com' },
+		{ name: 'Better Auth', url: 'https://better-auth.com', logo: 'betterauth' },
 		{ name: "Anthropic's Claude", url: 'https://anthropic.com', logo: 'anthropic' }
 	];
 
@@ -210,14 +213,11 @@
 </script>
 
 {#snippet brandMark(slug: string)}
-	<svg
-		viewBox="0 0 24 24"
-		class="size-4 shrink-0 opacity-70"
-		fill="currentColor"
-		aria-hidden="true"
-	>
-		<path d={BRAND_LOGOS[slug]} />
-	</svg>
+	<!-- Each BRAND_LOGOS value is a complete monochrome <svg> (varied viewBoxes,
+	     some multi-path), sized to fill this square slot in currentColor. -->
+	<span class="inline-flex size-4 shrink-0 opacity-70" aria-hidden="true">
+		{@html BRAND_LOGOS[slug]}
+	</span>
 {/snippet}
 
 <h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
