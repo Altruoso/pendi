@@ -21,6 +21,10 @@ class Conversations {
 	/** The conversation list — AI pinned first, then DMs + circles by activity. */
 	summaries = $state<ConversationSummary[]>([]);
 	loaded = $state(false);
+	/** True once the first summaries fetch has settled (success OR failure), so the
+	 *  list skeleton shows only during the genuine first load and never pulses
+	 *  forever when a server-backed fetch keeps failing. */
+	attempted = $state(false);
 
 	/** The open thread (a `dm:`/`circle:` id), its messages, and pagination. */
 	activeId = $state<string | null>(null);
@@ -74,6 +78,8 @@ class Conversations {
 			this.loaded = true;
 		} catch {
 			// Standalone / no server — the page renders the AI row on its own.
+		} finally {
+			this.attempted = true;
 		}
 	}
 
