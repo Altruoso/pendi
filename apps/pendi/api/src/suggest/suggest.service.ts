@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import Anthropic from '@anthropic-ai/sdk';
 import {
-  AmenityCategory,
   AmenitySuggestion,
   EnrichAmenityResponse,
   ExamSuggestion,
@@ -16,7 +15,7 @@ import {
   type SuggestKind,
   type SuggestResponse,
 } from '@pendi/types';
-import { inferAmenityTags } from '@pendi/engine';
+import { inferAmenityTags, inferCategory } from '@pendi/engine';
 import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
@@ -25,33 +24,6 @@ import { jsonSchemaBody } from '../llm/llm-provider';
 const AMENITY_ENRICH_SCHEMA = jsonSchemaBody(
   z.toJSONSchema(EnrichAmenityResponse) as Record<string, unknown>,
 );
-
-/** Heuristic category for a free-text amenity label (AI refines when keyed). */
-function inferCategory(label: string): AmenityCategory {
-  const l = label.toLowerCase();
-  if (
-    /saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(
-      l,
-    )
-  )
-    return 'game';
-  if (
-    /quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(
-      l,
-    )
-  )
-    return 'tech';
-  if (
-    /gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(
-      l,
-    )
-  )
-    return 'fitness';
-  if (/park|trail|pool|court|beach|garden|lake/.test(l)) return 'outdoor';
-  if (/kitchen|desk|balcony|terrace|bathtub|nook|room|studio/.test(l))
-    return 'home';
-  return 'other';
-}
 
 /**
  * Optional AI layer behind the "More ideas ✨" buttons and free-text amenity

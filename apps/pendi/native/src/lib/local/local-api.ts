@@ -143,14 +143,28 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getFriends: async () => [],
 		getMeetups: async () => [],
 		calendarIcsUrl: () => serverOnly('Calendar feeds'),
-		assessPlan: async () => ({ ok: true as const, note: null }),
+		// Deterministic re-tune judge: the same conflict-note heuristic the server
+		// floors to without a key — a manual edit that introduces a conflict is
+		// worth an AI re-tune. Resolves the day locally (no server round-trip).
+		assessPlan: async (date: string, _change: string) => {
+			const profile = await requireProfile();
+			const plan = await planFor(profile, date);
+			return {
+				recommend: plan.conflictNotes.length > 0,
+				reason: plan.conflictNotes[0] ?? '',
+				aiAvailable: false
+			};
+		},
 		suggest: async () => ({ aiAvailable: false, amenities: [], goals: [] }),
 		// On-device has no hosted key here; the Motivator falls back to its warm lines.
 		generateMotivation: async () => null,
-		// async so the throw becomes a rejected promise — call sites do
-		// `void api.enrichAmenity(v).then(...).catch(...)`, and a *synchronous*
-		// throw would escape that `.catch` (it is attached after the throw).
-		enrichAmenity: async () => serverOnly('Amenity enrichment'),
+		// Keyless amenity enrichment: the same engine heuristics the server floors
+		// to without a key (category + capability tags), so the "✨" tagging works
+		// on-device instead of throwing. AI refinement rides on top when BYOK is set.
+		enrichAmenity: async (label: string) => ({
+			category: engine.inferCategory(label),
+			tags: engine.inferAmenityTags(label)
+		}),
 		searchMedia: () => serverOnly('Media search'),
 		trackMedia: () => serverOnly('Watchlist'),
 		untrackMedia: () => serverOnly('Watchlist'),

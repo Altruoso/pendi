@@ -9,7 +9,12 @@
  * Grounded in attention-restoration + acute-exercise research: the point is to
  * keep movement (and ideally daylight) in the day, indoors when needed.
  */
-import type { Amenity, PlanBlock, WeatherSummary } from "@pendi/types";
+import type {
+  Amenity,
+  AmenityCategory,
+  PlanBlock,
+  WeatherSummary,
+} from "@pendi/types";
 
 /** WMO weather codes that make outdoor activity a hard sell. */
 const BAD_WEATHER = new Set([
@@ -78,6 +83,39 @@ const TAG_HINTS: [RegExp, string[]][] = [
   // court" indoors on a rainy day.
   [/court/i, ["outdoor"]],
 ];
+
+/**
+ * Best-effort category for a free-text amenity label, from keyword hints. The
+ * keyless floor behind amenity enrichment — the AI layer only refines this when
+ * a key is present, and it degrades to it identically on server and on-device
+ * (so the "✨" tagging is never gated behind the LLM). Kept next to
+ * {@link inferAmenityTags} so both halves of enrichment share one home.
+ */
+export function inferCategory(label: string): AmenityCategory {
+  const l = label.toLowerCase();
+  if (
+    /saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(
+      l,
+    )
+  )
+    return "game";
+  if (
+    /quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(
+      l,
+    )
+  )
+    return "tech";
+  if (
+    /gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(
+      l,
+    )
+  )
+    return "fitness";
+  if (/park|trail|pool|court|beach|garden|lake/.test(l)) return "outdoor";
+  if (/kitchen|desk|balcony|terrace|bathtub|nook|room|studio/.test(l))
+    return "home";
+  return "other";
+}
 
 /** Best-effort tags for a label, from the keyword hints. */
 export function inferAmenityTags(label: string): string[] {
