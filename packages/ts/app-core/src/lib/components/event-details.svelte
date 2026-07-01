@@ -6,7 +6,7 @@
 	import type { PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
 	import { Clock, Flag, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
-	import ContextSheet from './context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { formatClock } from '$lib/time-format.js';
@@ -169,12 +169,13 @@
 	}
 </script>
 
-<ContextSheet
+<ResponsiveModal
 	bind:open
 	id="event-details"
 	rows={sheetRows}
 	onRow={onSheetRow}
 	title={block?.title ?? 'Event'}
+	headed={false}
 	class="gap-4 px-5 sm:max-w-md"
 >
 	{#if block}
@@ -302,4 +303,4 @@
 			</div>
 		{/if}
 	{/if}
-</ContextSheet>
+</ResponsiveModal>

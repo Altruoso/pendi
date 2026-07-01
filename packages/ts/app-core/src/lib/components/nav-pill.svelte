@@ -17,6 +17,12 @@
 	import type { NativeNavItem, NativeNavAccessory } from '$lib/native-nav.js';
 	import AccountMenu from './account-menu.svelte';
 
+	// Presentational visibility control, driven by the container (app-shell). When a
+	// bottom sheet / dialog opens, the shell sets `suppressed` and the pill slides out
+	// of the way — it never learns WHY, it just hides. This keeps the sheet↔pill
+	// coordination in the container that renders both, not in here.
+	let { suppressed = false }: { suppressed?: boolean } = $props();
+
 	// The account menu's open state + the values its trigger needs. The rich menu
 	// (body, native rows, handlers) lives in AccountMenu — the same component the
 	// desktop sidebar mounts — so the two navs can never drift. We just bind the
@@ -70,7 +76,7 @@
 	// UITabBar / glass capsule over the webview for the three page tabs, and the
 	// account avatar becomes a standalone glass button beside the bar (à la
 	// Apple Music's search button). The account menu itself is an adaptive
-	// `ContextSheet` (inside AccountMenu) — it owns native-sheet detection, so the
+	// `ResponsiveModal` (inside AccountMenu) — it owns native-sheet detection, so the
 	// nav no longer special-cases it here.
 	const nativeNav = runtime.nativeNav?.();
 	const hasNativeNav = !!nativeNav;
@@ -88,7 +94,7 @@
 		if (!showPill) return;
 		document.documentElement.style.setProperty(
 			'--sysnav-inset-bottom',
-			'calc(env(safe-area-inset-bottom) + 5rem)'
+			'calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 5rem)'
 		);
 	});
 
@@ -178,7 +184,7 @@
 		if (t) void goto(resolve(t.href));
 	}
 
-	/** Open the account menu (AccountMenu's ContextSheet handles presentation). */
+	/** Open the account menu (AccountMenu's ResponsiveModal handles presentation). */
 	function openAccount() {
 		accountOpen = true;
 	}
@@ -355,14 +361,20 @@
 {#if showPill}
 	<nav
 		aria-label="Primary"
-		class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur"
+		inert={suppressed}
+		class={cn(
+			'fixed bottom-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+1rem)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
+			suppressed
+				? 'pointer-events-none translate-y-[calc(100%+2rem)] opacity-0'
+				: 'translate-y-0 opacity-100'
+		)}
 	>
 		{#each tabs as t (t.href)}
 			{@render tabLink(t)}
 		{/each}
 
 		<!-- The avatar sits last (trailing), opening the account menu (AccountMenu's
-		     adaptive ContextSheet); it carries the waiting-reminders count now that
+		     adaptive ResponsiveModal); it carries the waiting-reminders count now that
 		     the bell moved in. -->
 		<button
 			type="button"

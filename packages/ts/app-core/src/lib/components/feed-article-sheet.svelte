@@ -1,11 +1,11 @@
 <script lang="ts">
-	// The reader-style article "context dialog" for a feed item — a ContextSheet
+	// The reader-style article "context dialog" for a feed item — a ResponsiveModal
 	// (centered Dialog on desktop, bottom Sheet on mobile/iOS) showing the article's
 	// own content + an explicit "Open original" action (the ↗ arrow) that opens the
 	// publisher's site. Mirrors the Reader tab's article view so the "This day"
 	// digest (widget tile + journal page) gives the same read-here-first experience
 	// instead of jumping straight to the publisher. Bound `item` drives open/close.
-	import ContextSheet from './context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { ExternalLink } from '@lucide/svelte';
 	import DOMPurify from 'dompurify';
@@ -71,7 +71,7 @@
 	);
 </script>
 
-<ContextSheet
+<ResponsiveModal
 	open={item !== null}
 	onOpenChange={(v) => !v && (item = null)}
 	headed
@@ -116,4 +116,4 @@
 			</div>
 		{/if}
 	{/if}
-</ContextSheet>
+</ResponsiveModal>

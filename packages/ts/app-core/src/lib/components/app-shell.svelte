@@ -9,6 +9,7 @@
 	import { dashboards, KNOWN_TYPES } from '@pendi/widgets';
 	import NavPill from './nav-pill.svelte';
 	import AppSidebar from './app-sidebar.svelte';
+	import { overlay } from '@pendi/ui/overlay';
 
 	let { children, showNav = true }: { children: Snippet; showNav?: boolean } = $props();
 
@@ -34,6 +35,6 @@
 {:else}
 	{@render children()}
 	{#if showNav}
-		<NavPill />
+		<NavPill suppressed={overlay.open} />
 	{/if}
 {/if}

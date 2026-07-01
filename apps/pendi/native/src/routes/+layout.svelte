@@ -49,6 +49,10 @@
 			console.error('native runtime init failed', e);
 		}
 		void initDeepLinks(); // catch the Discord OAuth pendi:// return trip
+		// Publish the real system-bar insets as CSS vars (--safe-area-inset-*) so
+		// sheets + the pill clear the Android nav bar (env is 0 there). Auto-inits on
+		// import and polls for Tauri, so it's native-only — never imported by web/app-core.
+		void import('@saurl/tauri-plugin-safe-area-insets-css-api');
 		// On Apple, open following the OS appearance in SF Pro by default (first
 		// run only — a saved choice always wins).
 		prefs.init(IS_APPLE ? { theme: 'system', appFont: 'apple' } : undefined);
@@ -81,6 +85,15 @@
 	// The share-target flow is full-screen + out-of-band with its own header and Send
 	// bar; the floating NavPill would overlap it.
 	const onShareTarget = $derived(page.url.pathname === '/share');
+
+	// Chat conversation views are immersive (a full-screen thread) — hide the nav
+	// there so the floating pill never sits over the composer; it returns on the
+	// chat list and everywhere else.
+	const onChat = $derived(
+		page.url.pathname.startsWith('/chat/f/') ||
+			page.url.pathname.startsWith('/chat/c/') ||
+			page.url.pathname === '/chat/pendi'
+	);
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
@@ -126,6 +139,7 @@
 			!onWelcome &&
 			!onLink &&
 			!onShareTarget &&
+			!onChat &&
 			(auth.isLoggedIn || conn.mode === 'local')
 	);
 

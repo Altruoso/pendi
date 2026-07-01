@@ -6,6 +6,8 @@ import type { LockBridge } from './lock-bridge.js';
 import type { SttBridge } from './stt-bridge.js';
 import type { ShareBridge } from './share-bridge.js';
 import type { NotificationsBridge } from './notifications-bridge.js';
+import { registerNativeSheet } from '@pendi/ui/native-sheet';
+import { accentHex } from './accent.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -179,3 +181,9 @@ export const runtime = {
 	/** Mobile-only Tree Studio handoff, or undefined where the inline studio works. */
 	openTreeStudioExternal: (): AppRuntime['openTreeStudioExternal'] => current.openTreeStudioExternal
 };
+
+// Wire the shared ResponsiveModal's native-sheet seam to this runtime: it presents
+// the iOS liquid-glass sheet through `nativeNav` (undefined off iOS, so the modal
+// falls back to the web sheet) and tints it with the live accent. Lazy getters, so
+// they always read the current runtime even though it's (re)configured after load.
+registerNativeSheet({ bridge: () => current.nativeNav, tint: () => accentHex() });

@@ -59,9 +59,9 @@
 <!-- Links to dynamic /chat/{f,c}/[id]/info routes — this route-less package
      can't type-resolve route params, so opt the markup out of the rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
-<!-- Fixed-height pane: the composer clears the bottom nav via its own
-     --sysnav-inset-bottom padding, so NO pb-28 here — that double-counted the
-     nav reservation and pushed the input ~7rem too high. -->
+<!-- Fixed-height pane: the composer clears the bottom system bar via its own
+     safe-area padding (--safe-area-inset-bottom), so NO pb-28 here — that
+     double-counted the inset and pushed the input ~7rem too high. -->
 <main
 	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
 >

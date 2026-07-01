@@ -3,7 +3,7 @@
 	import { TimeKind, ActivityType, ClockTime, type NatureTag, type PlanBlock } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import ContextSheet from './context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -180,7 +180,12 @@
 	);
 </script>
 
-<ContextSheet bind:open headed title={block ? 'Edit event' : 'Add event'} class="px-5 sm:max-w-md">
+<ResponsiveModal
+	bind:open
+	headed
+	title={block ? 'Edit event' : 'Add event'}
+	class="px-5 sm:max-w-md"
+>
 	<form method="POST" use:enhance class="space-y-4">
 		<Form.Field {form} name="title">
 			<Form.Control>
@@ -361,4 +366,4 @@
 			{/if}
 		</div>
 	{/if}
-</ContextSheet>
+</ResponsiveModal>

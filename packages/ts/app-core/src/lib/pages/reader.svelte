@@ -7,7 +7,7 @@
 	import { dashboards } from '@pendi/widgets';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
-	import ContextSheet from '$lib/components/context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
@@ -957,14 +957,14 @@
 	<Sheet.Content
 		side="left"
 		showCloseButton={false}
-		class="flex w-72 flex-col overflow-y-auto py-4 pr-4 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1rem))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]"
+		class="flex w-72 flex-col overflow-y-auto py-4 pr-4 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1rem))] pb-[max(1rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] pl-[max(1rem,env(safe-area-inset-left))]"
 	>
 		{@render sidebar()}
 	</Sheet.Content>
 </Sheet.Root>
 
 <!-- Add-feed sheet (native rows on iOS, bottom sheet on mobile web, dialog on desktop) -->
-<ContextSheet
+<ResponsiveModal
 	bind:open={addOpen}
 	id="add-feed"
 	rows={addRows}
@@ -1016,10 +1016,10 @@
 			<Button type="submit" disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Button>
 		</div>
 	</form>
-</ContextSheet>
+</ResponsiveModal>
 
 <!-- New/rename folder sheet -->
-<ContextSheet
+<ResponsiveModal
 	open={folderDialog.open}
 	onOpenChange={(v) => (folderDialog = { ...folderDialog, open: v })}
 	id="folder"
@@ -1049,11 +1049,11 @@
 			<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
 		</div>
 	</form>
-</ContextSheet>
+</ResponsiveModal>
 
 <!-- Article view — rich HTML/video, so it stays a web sheet (bottom sheet on
      mobile/iOS, dialog on desktop); native flat rows can't carry the content. -->
-<ContextSheet
+<ResponsiveModal
 	open={reading !== null}
 	onOpenChange={(v) => !v && (reading = null)}
 	headed
@@ -1087,4 +1087,4 @@
 			</div>
 		{/if}
 	{/if}
-</ContextSheet>
+</ResponsiveModal>

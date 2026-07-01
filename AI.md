@@ -38,14 +38,36 @@ professional. Follow them for any UI change. In short:
   warm theme presets, energy/kind color language) is `@pendi/ui`'s `app.css`, imported
   by the apps via `@pendi/ui/styles`.
 - **Modals are platform-aware: never a bare `Dialog` for an add/create/edit/settings
-  surface.** Use the shared `ResponsiveModal` (`@pendi/ui/responsive-modal`), which
-  renders a centered `Dialog` on desktop (`min-width: 640px`) and a thumb-reachable
-  bottom `Sheet` on phone/native from one bound `open` — both height-capped and
-  scrollable, so tall forms never overflow. Pass `title`/`description` props and the
-  body as children (don't re-add `Dialog.Header` or a per-modal `max-h`). Reserve bare
-  `Dialog` for passive confirm/detail popups, never input surfaces. When a modal grows
-  tall, group its controls into collapsible sections (`@pendi/ui/collapsible`, the
-  Life-tab pattern) rather than letting it scroll into a wall.
+  surface.** Use the shared `ResponsiveModal` (`@pendi/ui/responsive-modal`) — the
+  single adaptive modal — which renders a centered `Dialog` on desktop
+  (`min-width: 640px`), a drag-to-dismiss bottom `Sheet` (padded clear of the system
+  nav bar) on phone/mobile-web, and a real native liquid-glass sheet on iOS when given
+  a stable `id` + native `rows`, all from one bound `open` — every variant height-capped
+  and scrollable, so tall forms never overflow. Don't add a second modal component or a
+  bespoke native sheet; extend this one (the iOS bridge is registered by the app shell
+  through `@pendi/ui/native-sheet`). Pass `title`/`description` props and the body as
+  children (don't re-add `Dialog.Header` or a per-modal `max-h`), and `headed={false}`
+  when the body renders its own header. Reserve bare `Dialog` for passive confirm/detail
+  popups, never input surfaces. When a modal grows tall, group its controls into
+  collapsible sections (`@pendi/ui/collapsible`, the Life-tab pattern) rather than
+  letting it scroll into a wall.
+- **Mobile bottom-edge chrome must clear the system nav bar.** Android's WebView reports
+  `env(safe-area-inset-bottom)` as **0** for the 3-button nav bar (unlike iOS's home
+  indicator, which it does report), so the native shell publishes the real inset as the
+  `--safe-area-inset-bottom` CSS var via `tauri-plugin-safe-area-insets-css` — imported
+  native-only in the native `+layout.svelte` (it polls for Tauri, so never import it in
+  web/app-core). Pad any bottom-pinned surface (bottom `Sheet`s, footers, the chat
+  composer, the nav pill) with `var(--safe-area-inset-bottom, env(safe-area-inset-bottom))`,
+  never bare `env(...)`. Three vars live on `<html>`: `--safe-area-inset-bottom` (real
+  OS bar height; the plugin zeroes it while the keyboard is open), `--kb-inset-bottom`
+  (keyboard height from `keyboard.ts`, 0 when closed), and `--sysnav-inset-bottom` (the
+  space the floating nav pill occupies — set BY the pill, so UNSET wherever the pill is
+  hidden; use it only to clear the pill, never the OS bar). A composer that rides above
+  the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
+  The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
+  conversations `/chat/f|c/*` + `/chat/pendi`) and the app shell suppresses it while a
+  modal is open (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the
+  pill component itself stays dumb.
 - **Theming** is two axes on `<html>`: `data-theme` (dawn | dusk | light | dark) and
   `data-accent` (clementine default, …), applied client-side from `pendi_prefs`.
 - **Calendars / scheduling** are built on `@internationalized/date` + the shadcn

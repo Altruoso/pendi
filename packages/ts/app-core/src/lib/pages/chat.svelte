@@ -39,7 +39,7 @@
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
-	import ContextSheet from '$lib/components/context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -60,7 +60,7 @@
 	// hydration mismatch on the share button below.
 	let webShareAvailable = $state(false);
 
-	// "Mobile" by viewport (mirrors ContextSheet's own breakpoint). Drives whether the
+	// "Mobile" by viewport (mirrors ResponsiveModal's own breakpoint). Drives whether the
 	// web-share fallback is offered, so a desktop browser that happens to support
 	// navigator.share still stays email-only.
 	const isMobileViewport = new MediaQuery('(max-width: 639px)');
@@ -490,8 +490,8 @@
 
 <!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
      have an address for) with the native share sheet for people not on Pendi yet.
-     A ContextSheet: a centered dialog on desktop, a bottom sheet on phone/native. -->
-<ContextSheet
+     A ResponsiveModal: a centered dialog on desktop, a bottom sheet on phone/native. -->
+<ResponsiveModal
 	bind:open={showInvite}
 	title="Add friends"
 	description="We'll send a friend request to anyone already on Pendi, and email an invite to anyone who isn't yet."
@@ -532,4 +532,4 @@
 			</div>
 		{/if}
 	</div>
-</ContextSheet>
+</ResponsiveModal>

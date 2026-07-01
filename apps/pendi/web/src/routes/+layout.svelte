@@ -69,7 +69,16 @@
 
 	// The app nav only appears once signed in, and never over the auth screens.
 	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset', '/auth/callback'];
-	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname));
+	// Chat conversation views are immersive — hide the nav there so the floating
+	// pill never sits over the composer; it returns on the chat list + elsewhere.
+	const onChat = $derived(
+		page.url.pathname.startsWith('/chat/f/') ||
+			page.url.pathname.startsWith('/chat/c/') ||
+			page.url.pathname === '/chat/pendi'
+	);
+	const showNav = $derived(
+		auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat
+	);
 
 	// Routes a signed-in-but-not-onboarded account may still see: the auth screens
 	// (avoid a redirect loop) and the legal docs (opened during the consent step).

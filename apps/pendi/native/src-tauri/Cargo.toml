@@ -56,6 +56,10 @@ tauri-plugin-stt = "0.2"
 # Bidirectional native share via our own tauri-plugin-sharehub (replaces sharekit):
 # share OUT ("Invite to Pendi") + share IN (Pendi as a share target -> /share).
 tauri-plugin-sharehub = "0.1.3"
+# Real system-bar insets as CSS vars (--safe-area-inset-top/bottom). Android's WebView
+# leaves env(safe-area-inset-bottom)=0 for the 3-button nav bar even edge-to-edge, so we
+# read WindowInsets natively and publish real values the sheets + pill consume.
+tauri-plugin-safe-area-insets-css = "0.2"
 
 # Desktop: a second launch (the OS opening pendi://…) must forward the URL to
 # the running instance instead of starting a new one. The "deep-link" feature
