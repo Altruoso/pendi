@@ -88,7 +88,14 @@
 </script>
 
 {#snippet addBtn()}
-	<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={openAdd}>
+	<Button
+		type="button"
+		variant="outline"
+		size="sm"
+		class="shrink-0"
+		aria-label="Add a commitment"
+		onclick={openAdd}
+	>
 		<Plus class="size-4" /> Add
 	</Button>
 {/snippet}

@@ -9,6 +9,16 @@ ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable && corepack prepare pnpm@10.29.3 --activate
 
+# Pin pnpm's content-addressable store to a fixed absolute path. Without this,
+# pnpm derives the store location from the project's filesystem — fine at build
+# time (/app lives on the image layer, so the warmed store lands at /pnpm/store),
+# but at runtime `.:/app` is a bind mount on a DIFFERENT device, so pnpm relocates
+# the store to an empty project-local /app/.pnpm-store. Any offline install that
+# then has to (re)materialize node_modules fails with ERR_PNPM_NO_OFFLINE_TARBALL
+# (the one-shot `packages` service's reconcile install hit exactly this). Pinning
+# keeps build and runtime pointed at the single populated store.
+ENV npm_config_store_dir=/pnpm/store/v10
+
 # Warm the pnpm store from the lockfile alone. `pnpm fetch` reads only
 # pnpm-lock.yaml — no per-package manifest enumeration to keep in sync (the
 # old hand-maintained COPY list silently dropped new packages like
