@@ -36,6 +36,7 @@
     "@biomejs/biome": "2.5.0",
     "svelte": "^5.55.2",
     "typescript": "^5.9.2",
-    "tsdown": "^0.22.3"
+    "tsdown": "^0.22.3",
+    "vitest": "^4.0.18"
   }
 }
