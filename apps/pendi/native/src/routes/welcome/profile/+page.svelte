@@ -40,6 +40,9 @@
 				// Attach the consent accepted at the account step (or inline in the wizard).
 				const consent = takePendingConsent();
 				await api.saveProfile(consent ? { ...f.data, consent } : f.data);
+				// Remember a local profile now lives on this device, so a later logout
+				// can offer to resume it instead of walking through setup again.
+				if (conn.mode === 'local') await conn.markLocalProfile(f.data.name);
 				await goto('/');
 			} catch {
 				saveError =
@@ -62,6 +65,14 @@
 			// New profile — nothing to prefill.
 		}
 	});
+
+	// Bail out of setup back to the account screen: sign out of a remote session
+	// (or drop the not-yet-saved local one) so the user can pick a different way in.
+	async function exitOnboarding() {
+		if (conn.mode === 'local') await conn.reset();
+		else await auth.logout();
+		await goto('/welcome');
+	}
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
@@ -71,5 +82,7 @@
 		localMode={conn.mode === 'local'}
 		stepLabels={['Who you are', 'What you do', 'What you have', 'Ready']}
 		{saveError}
+		onExit={exitOnboarding}
+		exitLabel={conn.mode === 'local' ? 'Start over' : 'Log in with a different account'}
 	/>
 </main>

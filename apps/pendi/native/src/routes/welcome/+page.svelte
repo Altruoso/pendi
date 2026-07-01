@@ -12,7 +12,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
 	import { Checkbox } from '@pendi/ui/checkbox';
-	import { Server, Check, X } from '@lucide/svelte';
+	import { Server, Check, X, HardDrive, ArrowRight } from '@lucide/svelte';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
 	import { makeAuthClient } from '$lib/auth-client';
@@ -139,6 +139,17 @@
 		await auth.completeOAuth(conn.token);
 		await goto('/');
 	}
+
+	// ── Resume a local profile ────────────────────────────────────────────────
+	// A local profile already lives on this device (someone set one up, maybe
+	// signed into a hosted account later, then logged out — logout keeps the
+	// embedded db). Offer to walk straight back into it instead of re-running setup.
+	const canResumeLocal = $derived(conn.loaded && conn.hasLocalProfile);
+	async function resumeLocalProfile() {
+		await conn.resumeLocal();
+		await reconfigureApi();
+		await goto('/');
+	}
 </script>
 
 <main class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5 py-10">
@@ -150,19 +161,52 @@
 		>
 			<!-- Login / signup -->
 			<div class="w-full max-w-sm">
-				<header class="mb-6 space-y-1">
+				<header class="mb-7 space-y-1.5">
 					<p class="font-display text-lg font-semibold text-primary">Pendi</p>
 					<h1 class="font-display text-2xl font-semibold tracking-tight">
-						{signup ? 'Create your account' : 'Welcome.'}
+						{signup ? 'Create your account' : canResumeLocal ? 'Welcome back.' : 'Welcome.'}
 					</h1>
 					<p class="text-sm text-muted-foreground">
 						{#if customOpen}
 							Signing in to your own server.
+						{:else if signup}
+							A few details and your days are yours to shape.
 						{:else}
 							Log in to shape your days.
 						{/if}
 					</p>
 				</header>
+
+				{#if canResumeLocal && !signup && !customOpen}
+					<!-- Fast path back into the on-device profile (logout keeps the db). -->
+					<button
+						type="button"
+						onclick={resumeLocalProfile}
+						class="group mb-5 flex w-full items-center gap-3 rounded-xl border bg-muted/40 p-3.5 text-left transition-colors hover:bg-muted"
+					>
+						<span
+							class="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"
+						>
+							<HardDrive class="size-4" />
+						</span>
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-medium">
+								Continue as {conn.localProfileName ?? 'your local profile'}
+							</span>
+							<span class="block text-xs text-muted-foreground">
+								Your local profile on this device
+							</span>
+						</span>
+						<ArrowRight
+							class="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+						/>
+					</button>
+					<div class="mb-5 flex items-center gap-3 text-xs text-muted-foreground">
+						<span class="h-px flex-1 bg-border"></span>
+						or sign in
+						<span class="h-px flex-1 bg-border"></span>
+					</div>
+				{/if}
 
 				{#if customOpen}
 					<div class="mb-5 space-y-1.5 rounded-xl border bg-muted/40 p-3">
@@ -281,6 +325,43 @@
 						>
 					</p>
 				{/if}
+
+				{#if !signup && !canResumeLocal}
+					<!-- Comfort without an account: everything on-device, no sign-up. -->
+					<a
+						href="/welcome/local"
+						class="group mt-6 flex items-center gap-3 rounded-xl border border-dashed p-3.5 text-left transition-colors hover:border-solid hover:bg-muted"
+					>
+						<span
+							class="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
+						>
+							<HardDrive class="size-4" />
+						</span>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm font-medium">Start local instead</span>
+							<span class="block text-xs text-muted-foreground"
+								>No account, on this device only.</span
+							>
+						</span>
+						<ArrowRight
+							class="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+						/>
+					</a>
+				{/if}
+
+				<div class="mt-6 flex justify-center border-t pt-5">
+					<button
+						type="button"
+						class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+						onclick={() => {
+							customOpen = !customOpen;
+							pingState = 'idle';
+						}}
+					>
+						<Server class="size-3" />
+						{customOpen ? 'Use the official Pendi server' : 'Connect to a custom server'}
+					</button>
+				</div>
 			</div>
 
 			<!-- Desktop only: QR device link -->
@@ -291,27 +372,6 @@
 					{/key}
 				</div>
 			{/if}
-
-			<!-- The tiny corner button -->
-			<button
-				type="button"
-				class="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
-				onclick={() => {
-					customOpen = !customOpen;
-					pingState = 'idle';
-				}}
-				title={customOpen ? 'Use the official Pendi server' : 'Connect to a custom API'}
-			>
-				<Server class="size-3" />
-				{customOpen ? 'Official server' : 'Custom server'}
-			</button>
 		</div>
-
-		<p class="mt-6 text-center text-sm text-muted-foreground">
-			Or <a class="text-primary underline-offset-4 hover:underline" href="/welcome/local"
-				>start local instead</a
-			>
-			— no account, on this device only.
-		</p>
 	</div>
 </main>

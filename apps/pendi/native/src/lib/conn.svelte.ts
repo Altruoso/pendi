@@ -7,6 +7,8 @@ export interface ConnState {
 	mode: ConnMode | null; // null = not onboarded yet
 	apiUrl: string; // effective base URL for hosted/custom
 	token?: string; // bearer session token (remote modes)
+	hasLocalProfile?: boolean; // a local profile exists in the embedded db (outlives logout)
+	localProfileName?: string; // its display name, for a "continue as …" resume
 }
 
 const FILE = 'pendi-conn.json';
@@ -21,6 +23,10 @@ class ConnStore {
 	mode = $state<ConnMode | null>(null);
 	apiUrl = $state<string>('');
 	token = $state<string | undefined>(undefined);
+	// A local profile persists in the embedded db across a logout (which only
+	// clears mode/token). These remember it so /welcome can offer to resume it.
+	hasLocalProfile = $state(false);
+	localProfileName = $state<string | undefined>(undefined);
 	loaded = $state(false);
 	#store: Store | null = null;
 
@@ -39,6 +45,8 @@ class ConnStore {
 				this.mode = saved.mode;
 				this.apiUrl = saved.apiUrl;
 				this.token = saved.token;
+				this.hasLocalProfile = !!saved.hasLocalProfile;
+				this.localProfileName = saved.localProfileName;
 			}
 		} else {
 			try {
@@ -48,6 +56,8 @@ class ConnStore {
 					this.mode = saved.mode;
 					this.apiUrl = saved.apiUrl;
 					this.token = saved.token;
+					this.hasLocalProfile = !!saved.hasLocalProfile;
+					this.localProfileName = saved.localProfileName;
 				}
 			} catch {
 				// Corrupt dev state — start fresh.
@@ -71,7 +81,13 @@ class ConnStore {
 	}
 
 	async #persist(): Promise<void> {
-		const snap: ConnState = { mode: this.mode, apiUrl: this.apiUrl, token: this.token };
+		const snap: ConnState = {
+			mode: this.mode,
+			apiUrl: this.apiUrl,
+			token: this.token,
+			hasLocalProfile: this.hasLocalProfile,
+			localProfileName: this.localProfileName
+		};
 		if (this.#store) await this.#store.set('conn', snap);
 		else localStorage.setItem(LS_KEY, JSON.stringify(snap));
 	}
@@ -95,7 +111,24 @@ class ConnStore {
 		await this.#persist();
 	}
 
+	/** Re-enter the existing local profile (e.g. after logging out of a remote
+	 *  account). Same as useLocal, named for intent at the call site. */
+	async resumeLocal(): Promise<void> {
+		await this.useLocal();
+	}
+
+	/** Remember that a usable local profile now exists on this device, so a later
+	 *  logout can offer to resume it rather than re-running setup. Survives reset(). */
+	async markLocalProfile(name?: string): Promise<void> {
+		this.hasLocalProfile = true;
+		if (name?.trim()) this.localProfileName = name.trim();
+		await this.#persist();
+	}
+
 	async reset(): Promise<void> {
+		// Only the session is dropped — mode and token. `hasLocalProfile`/
+		// `localProfileName` stay so a logged-out device can still resume the
+		// embedded profile (the local db itself is never touched here).
 		this.mode = null;
 		this.token = undefined;
 		await this.#persist();

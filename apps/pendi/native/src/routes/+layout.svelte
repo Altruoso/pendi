@@ -11,6 +11,7 @@
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
 	import {
+		api,
 		appLock,
 		auth,
 		health,
@@ -63,6 +64,17 @@
 			// Biometric gate only when the user opted in (Settings → Advanced);
 			// instant pass-through otherwise and on desktop.
 			await unlock();
+			// Heal the local-profile marker for profiles created before it existed,
+			// so a later logout can offer to resume them (see /welcome). Cheap local
+			// read, only in local mode when we haven't recorded one yet.
+			if (conn.mode === 'local' && !conn.hasLocalProfile) {
+				void api
+					.getProfile()
+					.then((p) => {
+						if (p?.name) void conn.markLocalProfile(p.name);
+					})
+					.catch(() => {});
+			}
 		}
 		ready = true;
 		// Surface anything shared INTO Pendi (Android has no pendi:// trampoline, so
