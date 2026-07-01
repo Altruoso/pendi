@@ -9,9 +9,11 @@ import {
 	LIBRARY_MEDIA_MAX_BYTES,
 	LIBRARY_MEDIA_UPLOAD_MIME,
 	LIBRARY_UPLOAD_MIME,
+	type LibraryItem,
 	type SendAttachment
 } from '@pendi/types';
 import { api } from './api.js';
+import { runtime } from './runtime.js';
 
 export const MESSAGE_ATTACH_MIME = [
 	'image/jpeg',
@@ -206,6 +208,45 @@ export async function uploadLibraryMedia(
 		...(probe.height ? { height: probe.height } : {}),
 		...(probe.durationMs != null ? { durationMs: probe.durationMs } : {})
 	};
+}
+
+/** Mode-agnostic Showcase `media` save so the widget works in every mode. On
+ *  hosted/self-hosted it keeps the exact streaming presign → PUT-with-progress →
+ *  finalize path (real upload progress preserved). On-device there is no S3, so it
+ *  probes, reads the bytes, and hands them to `api.saveMedia`, which stores them
+ *  inline in the embedded DB. Returns the finalized `media` LibraryItem. */
+export async function saveLibraryMediaItem(
+	file: File,
+	onProgress?: (fraction: number) => void
+): Promise<LibraryItem> {
+	const rejection = isLibraryMediaAccepted(file);
+	if (rejection) throw new Error(rejection);
+	if (runtime.mode() === 'on-device') {
+		const probe = await probeMedia(file);
+		const bytes = await file.arrayBuffer();
+		const item = await api.saveMedia({
+			bytes,
+			mimeType: file.type,
+			...(probe.width ? { width: probe.width } : {}),
+			...(probe.height ? { height: probe.height } : {}),
+			...(probe.durationMs != null ? { durationMs: probe.durationMs } : {})
+		});
+		// The inline store has no incremental hook — complete the bar once it lands.
+		onProgress?.(1);
+		return item;
+	}
+	// Hosted/self-hosted: unchanged two-step upload, keeping the streaming progress.
+	const up = await uploadLibraryMedia(file, onProgress);
+	return api.createLibraryItem({
+		rawKey: up.rawKey,
+		kind: 'media',
+		scope: 'user',
+		keywords: [],
+		mimeType: up.mimeType,
+		...(up.width ? { width: up.width } : {}),
+		...(up.height ? { height: up.height } : {}),
+		...(up.durationMs != null ? { durationMs: up.durationMs } : {})
+	});
 }
 
 /** Probe an image's dimensions, or a video's dimensions + duration, for the

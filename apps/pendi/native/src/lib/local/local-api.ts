@@ -14,6 +14,7 @@ import type {
 	ReorderPursuitsRequest,
 	SaveOverrideRequest,
 	SaveTreeInput,
+	SaveMediaInput,
 	ScheduleUpdateRequest,
 	ScheduleVersion,
 	TreeSpec,
@@ -28,21 +29,29 @@ import type { Surreal } from 'surrealdb';
 import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 
-/** Build a `tree` LibraryItem from a locally-stored row — the inline base64 blob
- *  and thumbnail become `data:` urls the widget fetches directly (no S3, no
- *  presigning), mirroring how on-device avatars are served. */
-function treeRowToItem(row: LibraryItemRow): LibraryItem {
+/** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
+ *  trees) the thumbnail become `data:` urls the widget fetches directly (no S3, no
+ *  presigning), mirroring how on-device avatars are served. Handles the two kinds
+ *  that persist locally: `tree` (baked geometry + PNG thumbnail) and `media` (a
+ *  Showcase image/video kept as-is). Optional fields ride along only when set. */
+function rowToItem(row: LibraryItemRow): LibraryItem {
+	// A tree serves its opaque baked-geometry blob under the tree mime; media serves
+	// its original bytes under the real content type so <img>/<video> render it.
+	const urlMime = row.kind === 'tree' ? LIBRARY_TREE_BLOB_MIME : row.mimeType;
 	return {
 		id: row.id,
-		kind: 'tree',
+		kind: row.kind,
 		scope: row.scope,
 		owned: true,
 		keywords: row.keywords ?? [],
-		source: 'upload',
-		url: `data:${LIBRARY_TREE_BLOB_MIME};base64,${row.blobData ?? ''}`,
+		source: row.source,
+		url: `data:${urlMime};base64,${row.blobData ?? ''}`,
 		...(row.previewData ? { previewUrl: `data:image/png;base64,${row.previewData}` } : {}),
 		mimeType: row.mimeType || LIBRARY_TREE_BLOB_MIME,
 		...(row.size != null ? { size: row.size } : {}),
+		...(row.width != null ? { width: row.width } : {}),
+		...(row.height != null ? { height: row.height } : {}),
+		...(row.durationMs != null ? { durationMs: row.durationMs } : {}),
 		...(row.treeSpec ? { treeSpec: row.treeSpec as unknown as TreeSpec } : {}),
 		...(row.state ? { state: row.state } : {}),
 		createdAt: row.createdAt
@@ -321,11 +330,12 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			await repos.avatars.remove(LOCAL_USER);
 		},
 
-		// ── Tree library (on-device: inline base64 blob + thumbnail, no S3) ────
-		// Trees are the one library kind that persists locally — they're baked from
-		// the on-device studio, so the bytes are already in hand. Other kinds
-		// (emoji/sticker/gif/media) still need the server. The blob + thumbnail are
-		// stored inline and served back as `data:` urls the widget fetches directly.
+		// ── Tree + Showcase media library (on-device: inline base64, no S3) ────
+		// The two library kinds that persist locally: `tree` (baked from the
+		// on-device studio) and `media` (a Showcase image/video the user picked) —
+		// in both cases the bytes are already in hand. Server-bound kinds
+		// (emoji/sticker/gif) still need a connection. Bytes are stored inline and
+		// served back as `data:` urls the widget fetches directly.
 		saveTree: async (input: SaveTreeInput): Promise<LibraryItem> => {
 			const id = crypto.randomUUID();
 			const row: Omit<LibraryItemRow, 'id'> = {
@@ -342,25 +352,48 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				createdAt: nowIso()
 			};
 			await repos.library.createItem(id, row);
-			return treeRowToItem({ id, ...row });
+			return rowToItem({ id, ...row });
+		},
+		// Store the Showcase media as-is (no transcode) — mirrors saveTree, but the
+		// hosted client presigns + PUTs to S3 while this keeps the bytes inline.
+		saveMedia: async (input: SaveMediaInput): Promise<LibraryItem> => {
+			const id = crypto.randomUUID();
+			const row: Omit<LibraryItemRow, 'id'> = {
+				user: LOCAL_USER,
+				scope: 'user',
+				kind: 'media',
+				keywords: input.keywords ?? [],
+				source: 'upload',
+				blobData: bytesToBase64(new Uint8Array(input.bytes)),
+				mimeType: input.mimeType,
+				size: input.bytes.byteLength,
+				...(input.width != null ? { width: input.width } : {}),
+				...(input.height != null ? { height: input.height } : {}),
+				...(input.durationMs != null ? { durationMs: input.durationMs } : {}),
+				createdAt: nowIso()
+			};
+			await repos.library.createItem(id, row);
+			return rowToItem({ id, ...row });
 		},
 		getLibraryItem: async (id: string): Promise<LibraryItem | null> => {
 			const row = await repos.library.byId(id);
-			return row && row.kind === 'tree' ? treeRowToItem(row) : null;
+			return row && (row.kind === 'tree' || row.kind === 'media') ? rowToItem(row) : null;
 		},
 		listLibraryItems: async (kinds?: LibraryItemKind[]): Promise<LibraryItem[]> => {
-			// A tree-only query serves the local library; anything touching the other
-			// (server-bound) kinds keeps teaching that they need a connection.
-			if (kinds?.length && kinds.every((k) => k === 'tree')) {
-				const rows = await repos.library.listByKinds(LOCAL_USER, ['tree']);
-				return rows.map(treeRowToItem);
+			// A query for the locally-persisted kinds (tree + media) serves the local
+			// library; anything touching a server-bound kind (emoji/sticker/gif) — or
+			// an unfiltered/mixed request — keeps teaching that it needs a connection.
+			const LOCAL_KINDS: LibraryItemKind[] = ['tree', 'media'];
+			if (kinds?.length && kinds.every((k) => LOCAL_KINDS.includes(k))) {
+				const rows = await repos.library.listByKinds(LOCAL_USER, kinds);
+				return rows.map(rowToItem);
 			}
 			return serverOnly('Emoji library');
 		},
 		updateTreeState: async (id: string, state: Record<string, unknown>): Promise<LibraryItem> => {
 			const row = await repos.library.patch(id, LOCAL_USER, { state }).catch(() => null);
 			if (!row || row.kind !== 'tree') throw new Error('Tree not found');
-			return treeRowToItem(row);
+			return rowToItem(row);
 		},
 		deleteLibraryItem: async (id: string): Promise<void> => {
 			await repos.library.removeById(id);

@@ -2277,6 +2277,20 @@ export interface SaveTreeInput {
   keywords?: string[];
 }
 
+/** Mode-agnostic input for persisting a Showcase `media` item to the library. The
+ *  raw bytes are uploaded to S3 (hosted) or stored inline (on-device); both paths
+ *  end with a `media` LibraryItem. Stored as-is (no transcode), so animated/alpha
+ *  formats and video survive. Carries binary, so it's a plain interface. */
+export interface SaveMediaInput {
+  /** The original media bytes (image or video). */
+  bytes: ArrayBuffer;
+  mimeType: string;
+  keywords?: string[];
+  width?: number;
+  height?: number;
+  durationMs?: number;
+}
+
 export const LibraryItemScope = z.enum(["user", "global"]);
 export type LibraryItemScope = z.infer<typeof LibraryItemScope>;
 

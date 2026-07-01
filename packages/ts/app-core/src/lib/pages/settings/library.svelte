@@ -34,7 +34,7 @@
 	import {
 		uploadLibraryRaw,
 		isLibraryAssetAccepted,
-		uploadLibraryMedia,
+		saveLibraryMediaItem,
 		isLibraryMediaAccepted
 	} from '$lib/message-attachments.js';
 
@@ -222,17 +222,7 @@
 		mediaUploading = true;
 		mediaProgress = 0;
 		try {
-			const up = await uploadLibraryMedia(f, (p) => (mediaProgress = p));
-			const created = await api.createLibraryItem({
-				rawKey: up.rawKey,
-				kind: 'media',
-				scope: 'user',
-				keywords: [],
-				mimeType: up.mimeType,
-				...(up.width ? { width: up.width } : {}),
-				...(up.height ? { height: up.height } : {}),
-				...(up.durationMs != null ? { durationMs: up.durationMs } : {})
-			});
+			const created = await saveLibraryMediaItem(f, (p) => (mediaProgress = p));
 			items = [created, ...items];
 		} catch (err) {
 			mediaError = err instanceof Error ? err.message : 'Upload failed';
