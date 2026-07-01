@@ -19,7 +19,7 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 
 	// Android: no native tab bar, but the plugin DOES provide a native Material
 	// bottom sheet. Return a sheet-only bridge whose `configure()` rejects, so
-	// nav-pill keeps the HTML pill while the account / reminders ContextSheets
+	// nav-pill keeps the HTML pill while the account / reminders ResponsiveModals
 	// render as native sheets (via `presentSheet`). Same JS contract as iOS.
 	if (TAURI_PLATFORM === 'android') return htmlPillSheetBridge(lg);
 
@@ -178,7 +178,7 @@ type SystemComponentsApi = typeof import('@sosweetham/tauri-plugin-system-compon
  * proved unreliable — floating icons, offset hit areas — and there's no Liquid
  * Glass to justify it). `configure()` rejects so nav-pill falls back to the
  * shared HTML pill; the sheet methods forward to the plugin so the account /
- * reminders ContextSheets still present as native sheets.
+ * reminders ResponsiveModals still present as native sheets.
  */
 function htmlPillSheetBridge(lg: SystemComponentsApi): NativeNavBridge {
 	const noopUnsub = async () => () => {};

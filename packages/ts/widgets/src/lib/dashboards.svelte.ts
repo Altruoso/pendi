@@ -17,8 +17,49 @@ export { GRID_BY_TYPE };
 export type { Dashboard, DashboardState, DashboardType, DashboardSyncPort };
 
 const KEY = 'pendi_dashboards';
+// The ACTIVE board is per-device and never synced: a phone must not inherit the
+// desktop board you picked on a laptop. This key holds the id you explicitly pinned
+// on THIS device; absent → fall back to the board matching the device's viewport.
+const ACTIVE_KEY = 'pendi_dashboards_active';
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
+
+function readActivePin(): string | null {
+	try {
+		return localStorage.getItem(ACTIVE_KEY);
+	} catch {
+		return null;
+	}
+}
+function writeActivePin(id: string) {
+	try {
+		localStorage.setItem(ACTIVE_KEY, id);
+	} catch {
+		/* session-only is fine */
+	}
+}
+
+/** This device's form factor from the viewport — the fallback when you haven't
+ *  pinned a board on THIS device. Desktop ≥1024, tablet ≥768, else mobile. */
+function deviceFactor(): DashboardType {
+	if (typeof window === 'undefined' || !window.matchMedia) return 'mobile';
+	if (window.matchMedia('(min-width: 1024px)').matches) return 'desktop';
+	if (window.matchMedia('(min-width: 768px)').matches) return 'tablet';
+	return 'mobile';
+}
+
+/** Which board THIS device shows: your explicit pin here if it still exists, else
+ *  the board matching this device's form factor, else a mobile board, else the
+ *  first. Never inherited from another device via server sync. */
+function resolveActiveId(dashboards: Dashboard[], pinned: string | null): string {
+	if (pinned && dashboards.some((d) => d.id === pinned)) return pinned;
+	const factor = deviceFactor();
+	return (
+		dashboards.find((d) => d.type === factor)?.id ??
+		dashboards.find((d) => d.type === 'mobile')?.id ??
+		dashboards[0].id
+	);
+}
 
 // The default layout is tuned PER TYPE so it fills its grid (a 2×1 looks full on
 // a 2-col phone but tiny on a 6-col desktop) — the day across the top, then to-dos
@@ -111,10 +152,11 @@ class DashboardStore {
 						(w) => w && typeof w.type === 'string' && knownTypes.has(w.type)
 					)
 				}));
-				const activeId = dashboards.some((d) => d.id === parsed.activeId)
-					? parsed.activeId
-					: dashboards[0].id;
-				this.state = { version: 1, dashboards, activeId };
+				this.state = {
+					version: 1,
+					dashboards,
+					activeId: resolveActiveId(dashboards, readActivePin())
+				};
 			}
 		} catch {
 			/* a broken record just means the default dashboard */
@@ -160,10 +202,14 @@ class DashboardStore {
 						widgets: d.widgets.filter((w) => w && this.knownTypes.has(w.type))
 					}));
 				if (dashboards.length) {
-					const activeId = dashboards.some((d) => d.id === remote!.activeId)
-						? remote!.activeId
-						: dashboards[0].id;
-					this.state = { version: 1, dashboards, activeId };
+					// The active board is per-device — resolve from THIS device's pin +
+					// viewport, never from the synced remote.activeId (that's another
+					// device's choice and would e.g. force the desktop board onto a phone).
+					this.state = {
+						version: 1,
+						dashboards,
+						activeId: resolveActiveId(dashboards, readActivePin())
+					};
 					try {
 						localStorage.setItem(KEY, JSON.stringify(this.state));
 					} catch {
@@ -217,6 +263,7 @@ class DashboardStore {
 	setActive(id: string) {
 		if (this.state.dashboards.some((d) => d.id === id)) {
 			this.state.activeId = id;
+			writeActivePin(id); // remember your choice on THIS device only
 			this.persist();
 		}
 	}
@@ -230,13 +277,17 @@ class DashboardStore {
 			{ id, name, type, widgets: defaultWidgets(type) }
 		];
 		this.state.activeId = id;
+		writeActivePin(id); // adding a board switches to it on THIS device
 		this.persist();
 	}
 
 	removeDashboard(id: string) {
 		if (this.state.dashboards.length <= 1) return; // always keep one
 		this.state.dashboards = this.state.dashboards.filter((d) => d.id !== id);
-		if (this.state.activeId === id) this.state.activeId = this.state.dashboards[0].id;
+		if (this.state.activeId === id) {
+			this.state.activeId = resolveActiveId(this.state.dashboards, null);
+			writeActivePin(this.state.activeId);
+		}
 		this.persist();
 	}
 

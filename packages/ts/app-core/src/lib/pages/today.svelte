@@ -69,8 +69,9 @@
 	} from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
-	// 'auth' = checking session; 'guest' = logged out; then the logged-in states.
-	type View = 'auth' | 'guest' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
+	// 'auth' = checking session (or redirecting a guest to /login); then the
+	// logged-in / on-device states.
+	type View = 'auth' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
 	let view = $state<View>('auth');
 	let plan = $state<GeneratedDayPlan | null>(null);
 	let profile = $state<OnboardingProfile | null>(null);
@@ -648,8 +649,12 @@
 	onMount(async () => {
 		void todosData.load();
 		await auth.restore();
-		if (!auth.isLoggedIn) {
-			view = 'guest';
+		// Logged out → the login screen IS the root; the app never shows a
+		// logged-out landing. On-device (local) mode has no account but is still
+		// "in", so it falls through to load the local profile. Native aliases
+		// /login to its /welcome funnel.
+		if (!auth.isLoggedIn && runtime.mode() !== 'on-device') {
+			void goto(resolve('/login'), { replaceState: true });
 			return;
 		}
 		if (!started) {
@@ -696,11 +701,14 @@
 		if (auth.isLoggedIn) {
 			wasLoggedIn = true;
 		} else if (wasLoggedIn) {
+			// Signed out from an active session → back to the login root (never
+			// reached in on-device mode, which has no session to drop).
 			wasLoggedIn = false;
-			view = 'guest';
 			plan = null;
 			profile = null;
 			started = false;
+			view = 'auth';
+			void goto(resolve('/login'), { replaceState: true });
 		}
 	});
 
@@ -837,40 +845,7 @@
 </script>
 
 <main class={boardWide ? 'max-w-none px-6 py-10 pb-28' : 'mx-auto max-w-2xl px-5 py-10 pb-28'}>
-	{#if view === 'guest'}
-		<!-- Logged-out landing — explicit actions, no auto-redirect. -->
-		<div class="flex min-h-[70vh] flex-col items-center justify-center text-center">
-			<h1 class="font-display text-4xl font-semibold tracking-tight">Your day, tuned to you.</h1>
-			<p class="mt-3 max-w-md text-muted-foreground">
-				Pendi learns your energy and rhythms and builds a day actually worth living.
-			</p>
-			<div class="mt-8 flex flex-col gap-3 sm:flex-row">
-				<Button href="/login" variant="outline">Log in</Button>
-				<Button href="/onboarding">Get started</Button>
-			</div>
-		</div>
-		<footer
-			class="mt-8 flex flex-col items-center gap-2 border-t pt-6 text-center text-xs text-muted-foreground"
-		>
-			<p>
-				Pendi is an
-				<a
-					class="font-medium underline underline-offset-4 hover:text-foreground"
-					href="https://altruoso.com"
-					target="_blank"
-					rel="noreferrer">Altruoso</a
-				> product.
-			</p>
-			<nav class="flex items-center gap-4">
-				<a class="underline underline-offset-4 hover:text-foreground" href={resolve('/privacy')}>
-					Privacy
-				</a>
-				<a class="underline underline-offset-4 hover:text-foreground" href={resolve('/terms')}>
-					Terms
-				</a>
-			</nav>
-		</footer>
-	{:else if view === 'auth'}
+	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>

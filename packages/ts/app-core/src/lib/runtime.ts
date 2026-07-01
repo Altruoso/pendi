@@ -1,4 +1,4 @@
-import type { ConnectivityMode } from '@pendi/types';
+import type { ConnectivityMode, TreeSpec } from '@pendi/types';
 import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
@@ -6,6 +6,8 @@ import type { LockBridge } from './lock-bridge.js';
 import type { SttBridge } from './stt-bridge.js';
 import type { ShareBridge } from './share-bridge.js';
 import type { NotificationsBridge } from './notifications-bridge.js';
+import { registerNativeSheet } from '@pendi/ui/native-sheet';
+import { accentHex } from './accent.js';
 
 /**
  * The platform seam. Everything that differs between the web shell and the
@@ -83,6 +85,18 @@ export interface AppRuntime {
 	 * "Invite to Pendi" action (web/desktop leave it undefined and hide it).
 	 */
 	share?: ShareBridge;
+	/**
+	 * Mobile-only override for opening the Tree Studio. The FloraSynth engine
+	 * can't run on iOS or Android (the vendored library ships only desktop
+	 * binaries, and mobile webviews lack the cross-origin-isolated wasm the studio
+	 * needs), so instead of navigating to the (broken) inline studio the native
+	 * shell provides this to hand off to the hosted web portal — opening the
+	 * system browser already logged in (one-time-token) on the studio, where the
+	 * tree is grown and saved server-side, then synced back. Its PRESENCE is the
+	 * "intercept the studio" signal: when defined, {@link openTreeStudio}
+	 * delegates to it entirely. Undefined everywhere the inline studio works.
+	 */
+	openTreeStudioExternal?(opts?: { spec?: TreeSpec }): Promise<void> | void;
 }
 
 /** Decode a `data:` URL to its raw bytes (base64 or percent-encoded). */
@@ -163,5 +177,13 @@ export const runtime = {
 	notifications: (): NotificationsBridge | undefined => current.notifications,
 	/** The native share-sheet bridge, or undefined on web/desktop (also the
 	 *  mobile-native signal — defined only when running on a phone). */
-	share: (): ShareBridge | undefined => current.share
+	share: (): ShareBridge | undefined => current.share,
+	/** Mobile-only Tree Studio handoff, or undefined where the inline studio works. */
+	openTreeStudioExternal: (): AppRuntime['openTreeStudioExternal'] => current.openTreeStudioExternal
 };
+
+// Wire the shared ResponsiveModal's native-sheet seam to this runtime: it presents
+// the iOS liquid-glass sheet through `nativeNav` (undefined off iOS, so the modal
+// falls back to the web sheet) and tints it with the live accent. Lazy getters, so
+// they always read the current runtime even though it's (re)configured after load.
+registerNativeSheet({ bridge: () => current.nativeNav, tint: () => accentHex() });

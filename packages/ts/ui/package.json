@@ -80,6 +80,15 @@
 			"svelte": "./dist/components/responsive-modal.svelte",
 			"default": "./dist/components/responsive-modal.svelte"
 		},
+		"./overlay": {
+			"types": "./dist/overlay.svelte.d.ts",
+			"svelte": "./dist/overlay.svelte.js",
+			"default": "./dist/overlay.svelte.js"
+		},
+		"./native-sheet": {
+			"types": "./dist/native-sheet.d.ts",
+			"default": "./dist/native-sheet.js"
+		},
 		"./cycle-donut": {
 			"types": "./dist/components/cycle-donut.svelte.d.ts",
 			"svelte": "./dist/components/cycle-donut.svelte",

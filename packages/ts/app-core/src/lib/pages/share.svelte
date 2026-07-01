@@ -348,7 +348,9 @@
 		</div>
 
 		<!-- Send bar. No NavPill on this route, so just clear the home indicator. -->
-		<footer class="border-t px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+		<footer
+			class="border-t px-3 pt-3 pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))]"
+		>
 			<Button class="w-full gap-2" disabled={!canSend} onclick={send}>
 				{#if sending}
 					<Loader2 class="size-4 animate-spin" />

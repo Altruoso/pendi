@@ -11,6 +11,7 @@
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
 	import {
+		api,
 		appLock,
 		auth,
 		health,
@@ -38,10 +39,21 @@
 	}
 
 	onMount(async () => {
-		await conn.init(DEFAULT_API_URL);
-		await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
-		await initNativeRuntime();
+		try {
+			await conn.init(DEFAULT_API_URL);
+			await byok.init(); // BYOK keys (on-device chat/AI) — before the api boots
+			await initNativeRuntime();
+		} catch (e) {
+			// A boot failure (e.g. the embedded on-device database) must never leave
+			// the app hanging on the blank splash — fall through so `ready` is still
+			// set and the funnel/pages can surface the error.
+			console.error('native runtime init failed', e);
+		}
 		void initDeepLinks(); // catch the Discord OAuth pendi:// return trip
+		// Publish the real system-bar insets as CSS vars (--safe-area-inset-*) so
+		// sheets + the pill clear the Android nav bar (env is 0 there). Auto-inits on
+		// import and polls for Tauri, so it's native-only — never imported by web/app-core.
+		void import('@saurl/tauri-plugin-safe-area-insets-css-api');
 		// On Apple, open following the OS appearance in SF Pro by default (first
 		// run only — a saved choice always wins).
 		prefs.init(IS_APPLE ? { theme: 'system', appFont: 'apple' } : undefined);
@@ -52,6 +64,17 @@
 			// Biometric gate only when the user opted in (Settings → Advanced);
 			// instant pass-through otherwise and on desktop.
 			await unlock();
+			// Heal the local-profile marker for profiles created before it existed,
+			// so a later logout can offer to resume them (see /welcome). Cheap local
+			// read, only in local mode when we haven't recorded one yet.
+			if (conn.mode === 'local' && !conn.hasLocalProfile) {
+				void api
+					.getProfile()
+					.then((p) => {
+						if (p?.name) void conn.markLocalProfile(p.name);
+					})
+					.catch(() => {});
+			}
 		}
 		ready = true;
 		// Surface anything shared INTO Pendi (Android has no pendi:// trampoline, so
@@ -74,6 +97,15 @@
 	// The share-target flow is full-screen + out-of-band with its own header and Send
 	// bar; the floating NavPill would overlap it.
 	const onShareTarget = $derived(page.url.pathname === '/share');
+
+	// Chat conversation views are immersive (a full-screen thread) — hide the nav
+	// there so the floating pill never sits over the composer; it returns on the
+	// chat list and everywhere else.
+	const onChat = $derived(
+		page.url.pathname.startsWith('/chat/f/') ||
+			page.url.pathname.startsWith('/chat/c/') ||
+			page.url.pathname === '/chat/pendi'
+	);
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
@@ -119,6 +151,7 @@
 			!onWelcome &&
 			!onLink &&
 			!onShareTarget &&
+			!onChat &&
 			(auth.isLoggedIn || conn.mode === 'local')
 	);
 

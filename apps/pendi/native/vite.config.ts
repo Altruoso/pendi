@@ -15,8 +15,6 @@ export default defineConfig({
 	plugins: [tailwindcss(), sveltekit()],
 	envDir: '../../..',
 	envPrefix: ['VITE_', 'PUBLIC_', 'TAURI_ENV_'],
-	// @surrealdb/wasm is ESM + .wasm assets; esbuild prebundling mangles it.
-	optimizeDeps: { exclude: ['@surrealdb/wasm'] },
 	build: { target: 'esnext' },
 	server: {
 		port: 5176,

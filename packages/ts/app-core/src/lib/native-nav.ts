@@ -9,6 +9,8 @@
  * plugin directly — exactly the arrangement used for {@link HealthBridge}.
  */
 
+import type { NativeSheetConfig } from '@pendi/ui/native-sheet';
+
 /** One item in the native tab bar. Maps 1:1 to the plugin's `TabItem`. */
 export interface NativeNavItem {
 	/** Stable id reported back on selection. */
@@ -48,42 +50,14 @@ export interface NativeNavConfig {
 	accessory?: NativeNavAccessory;
 }
 
-export interface NativeSheetSelectOption {
-	value: string;
-	label: string;
-}
-
-/** One natively-rendered row in a native sheet (iOS). */
-export interface NativeSheetRow {
-	id: string;
-	/**
-	 * `header` (identity), `action` (tappable), `text` (paragraph), `textfield`,
-	 * `toggle`, `datetime`, `select`, `submit`. Defaults to `action`.
-	 */
-	kind?: 'header' | 'action' | 'text' | 'textfield' | 'toggle' | 'datetime' | 'select' | 'submit';
-	label: string;
-	detail?: string;
-	/** Bitmap (base64 / data URL) — e.g. the avatar. Wins over `sfSymbol`. */
-	image?: string;
-	sfSymbol?: string;
-	badge?: string;
-	destructive?: boolean;
-	/** Back-compat shorthand for `kind: 'header'`. */
-	header?: boolean;
-	/** Initial value: `textfield` text / `datetime` ISO-8601 / `select` value. */
-	value?: string;
-	/** Initial `toggle` state. */
-	on?: boolean;
-	placeholder?: string;
-	/** `select` options. */
-	options?: NativeSheetSelectOption[];
-}
-
-export interface NativeSheetConfig {
-	id: string;
-	tint?: string;
-	rows: NativeSheetRow[];
-}
+// The native-sheet row / config types now live in @pendi/ui (the shared
+// ResponsiveModal consumes them); re-export from this native-nav seam so app-core
+// callers keep their import site and the bridge signature below stays in sync.
+export type {
+	NativeSheetSelectOption,
+	NativeSheetRow,
+	NativeSheetConfig
+} from '@pendi/ui/native-sheet';
 
 /**
  * The Apple-only bottom-nav bridge. `configure` rejects on non-Apple

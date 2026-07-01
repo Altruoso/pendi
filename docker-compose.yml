@@ -112,6 +112,10 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-pendi-secret-key}
       S3_BUCKET: ${S3_BUCKET:-pendi}
       S3_REGION: ${S3_REGION:-us-east-1}
+      # Web origin for server-side redirects (email verify / OAuth bridge). In
+      # mobile dev, tauri.sh points this (and S3_PUBLIC_URL) at the Cloudflare
+      # tunnel so links + media resolve off-device. Defaults to the .env value.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}
       # Reach Mailpit over the compose network (the .env default `localhost`
       # is for host-run dev). Powers verification, reminder & invite emails.
       SMTP_HOST: mailpit
@@ -145,6 +149,12 @@ services:
     env_file: .env
     environment:
       CI: "true" # see api service — non-interactive pnpm auto-install
+      # Baked into the SPA at Vite start. In mobile dev tauri.sh overrides these
+      # with the Cloudflare tunnel origin (fronted by nginx), so the web app +
+      # tree studio served to the phone hit the same tunnelled API. Default =
+      # local dev (the .env values).
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000/api}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}
     ports:
       - "${WEB_PORT:-5173}:5173"
     volumes: *app-volumes
@@ -152,6 +162,27 @@ services:
       packages:
         condition: service_completed_successfully
       api:
+        condition: service_started
+    restart: unless-stopped
+
+  # Dev reverse proxy — ONE origin in front of web + api + minio (docker/dev/
+  # nginx.conf), so a Cloudflare quick tunnel (apps/pendi/native/scripts/tauri.sh)
+  # can expose the whole stack to a phone at a single host, mirroring prod. Needed
+  # for the tree-studio handoff (cross-origin-isolated wasm in the phone browser)
+  # and for MinIO media to be reachable off-device. Harmless on desktop dev.
+  nginx:
+    container_name: pendi-nginx
+    image: nginx:1.27-alpine
+    volumes:
+      - ./docker/dev/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "${PENDI_NGINX_PORT:-8090}:80"
+    depends_on:
+      api:
+        condition: service_started
+      web:
+        condition: service_started
+      minio:
         condition: service_started
     restart: unless-stopped
 

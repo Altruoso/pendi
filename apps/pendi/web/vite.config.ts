@@ -28,5 +28,14 @@ function treeStudioIsolation(): Plugin {
 // Read env (incl. PUBLIC_API_URL, baked at build time) from the monorepo root .env.
 export default defineConfig({
 	plugins: [treeStudioIsolation(), tailwindcss(), sveltekit()],
-	envDir: '../../..'
+	envDir: '../../..',
+	server: {
+		// Mobile dev serves the app to a phone through a Cloudflare quick tunnel +
+		// nginx (apps/pendi/native/scripts/tauri.sh). Vite blocks requests whose
+		// Host header isn't allow-listed; the quick-tunnel hostname is random per
+		// run, so trust the whole trycloudflare.com domain in dev. HMR over the
+		// tunnel won't connect (wrong port) but the app loads fine; local dev is
+		// unaffected.
+		allowedHosts: ['.trycloudflare.com']
+	}
 });

@@ -2,7 +2,7 @@
 	// The rich account menu — ONE adaptive surface shared by every nav chrome:
 	// the bottom NavPill (phones + native fallback), the native UITabBar accessory
 	// (iOS/macOS), and the desktop/tablet sidebar's nav-user button. Whoever is
-	// mounted opens it via `bind:open`; the ContextSheet renders it as a native
+	// mounted opens it via `bind:open`; the ResponsiveModal renders it as a native
 	// sheet on iOS/Android, a web bottom sheet on phones, or a centered dialog on
 	// desktop. Keeping the body, the native rows and the handlers here is what
 	// keeps the desktop sidebar at permanent parity with mobile — there is no
@@ -35,7 +35,7 @@
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
-	import ContextSheet from './context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
 	// `open` drives the sheet; `avatarUrl` and `reminderCount` are loaded here and
 	// surfaced back so each nav's trigger (pill avatar / sidebar nav-user) shows
@@ -122,7 +122,7 @@
 	});
 
 	// The account menu as native sheet rows (iOS/Android), rendered by the shared
-	// ContextSheet. Maps 1:1 to the web `accountMenu` body. Reactive so the sheet
+	// ResponsiveModal. Maps 1:1 to the web `accountMenu` body. Reactive so the sheet
 	// re-presents when the avatar, reminder count or health status change.
 	const accountRows = $derived.by<NativeSheetRow[]>(() => {
 		const rows: NativeSheetRow[] = [
@@ -270,7 +270,16 @@
 	}
 	async function logout() {
 		open = false;
-		await auth.logout();
+		// auth.logout() can reject in on-device mode (there's no remote session to
+		// end, so the sign-out request fails) — but its `finally` has already cleared
+		// the local token/session, which on native resets the connection. Navigate
+		// regardless, so logout always lands on the login funnel instead of leaving a
+		// signed-out screen with no nav (the "/" today page then routes to login).
+		try {
+			await auth.logout();
+		} catch {
+			/* session already cleared in logout()'s finally; fall through to navigate */
+		}
 		void goto(resolve('/'));
 	}
 
@@ -430,18 +439,19 @@
      liquid-glass / Material sheet on iOS & Android, a web bottom sheet on
      phones, a dialog on desktop. Always mounted; the nav triggers open it via
      `bind:open`. -->
-<ContextSheet
+<ResponsiveModal
 	bind:open
 	id="account"
 	rows={accountRows}
 	onRow={onAccountRow}
 	title="Account"
+	headed={false}
 	class="gap-0 sm:max-w-sm"
 >
 	{@render accountMenu()}
-</ContextSheet>
+</ResponsiveModal>
 
-<ContextSheet
+<ResponsiveModal
 	bind:open={confirmOpen}
 	headed
 	title="Recreate schedule?"
@@ -461,4 +471,4 @@
 			{busy ? 'Recreating…' : 'Recreate'}
 		</Button>
 	</div>
-</ContextSheet>
+</ResponsiveModal>

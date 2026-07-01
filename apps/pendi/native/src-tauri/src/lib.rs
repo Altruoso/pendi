@@ -1,3 +1,4 @@
+mod db;
 mod tree;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -37,7 +38,11 @@ pub fn run() {
         .plugin(tauri_plugin_stt::init())
         // Bidirectional share (sharehub): "Invite to Pendi" share-out + share-in
         // (Pendi as a share target -> /share). Replaces sharekit.
-        .plugin(tauri_plugin_sharehub::init());
+        .plugin(tauri_plugin_sharehub::init())
+        // Real system-bar insets as CSS vars (--safe-area-inset-*): Android's WebView
+        // leaves env(safe-area-inset-bottom)=0 for the nav bar even edge-to-edge, so
+        // read WindowInsets natively and publish values the sheets + pill consume.
+        .plugin(tauri_plugin_safe_area_insets_css::init());
 
     // Native system components: iOS UITabBar / macOS glass capsule + native
     // sheets on Apple, and the native Material bottom sheet on Android (sheets
@@ -48,7 +53,15 @@ pub fn run() {
     builder
         // The Tree Studio's native engine (FloraSynth via FFI); the wasm engine
         // can't run in the Apple WKWebView, so the studio invokes this instead.
-        .invoke_handler(tauri::generate_handler![tree::tree_bake])
+        // db_*: the on-device embedded SurrealDB transport (see src/db.rs) that
+        // replaces @surrealdb/wasm for local/BYOK mode.
+        .invoke_handler(tauri::generate_handler![
+            tree::tree_bake,
+            db::db_open,
+            db::db_use,
+            db::db_query,
+            db::db_close
+        ])
         .setup(|app| {
             // Dev: custom schemes only fire for installed apps unless registered
             // at runtime (Windows/Linux). macOS dev needs the bundled .app;

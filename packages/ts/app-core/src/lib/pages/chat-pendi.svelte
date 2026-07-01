@@ -192,9 +192,9 @@
 	});
 </script>
 
-<!-- Fixed-height pane: the composer clears the bottom nav via its own
-     --sysnav-inset-bottom padding, so NO pb-28 here — that double-counted the
-     nav reservation and pushed the input ~7rem too high. -->
+<!-- Fixed-height pane: the composer clears the bottom system bar via its own
+     safe-area padding (--safe-area-inset-bottom), so NO pb-28 here — that
+     double-counted the inset and pushed the input ~7rem too high. -->
 <main
 	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-5 pt-6"
 >
@@ -351,7 +351,7 @@
 		{/if}
 		<form
 			class="flex items-end gap-2 border-t pt-3"
-			style="padding-bottom: max(var(--sysnav-inset-bottom, 0px), var(--kb-inset-bottom, 0px))"
+			style="padding-bottom: max(var(--kb-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))"
 			onsubmit={(e) => {
 				e.preventDefault();
 				void send();

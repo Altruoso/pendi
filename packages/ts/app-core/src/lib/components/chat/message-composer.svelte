@@ -261,7 +261,7 @@
      clears the floating nav bar and lifts above the on-screen keyboard. -->
 <div
 	class="border-t pt-3"
-	style="padding-bottom: max(var(--sysnav-inset-bottom, 0px), var(--kb-inset-bottom, 0px))"
+	style="padding-bottom: max(var(--kb-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))"
 >
 	{#if replyingTo.length}
 		<div class="mb-2 flex flex-col gap-1">

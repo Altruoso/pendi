@@ -39,7 +39,7 @@
 	import CreateCircleForm from '$lib/components/circles/create-circle-form.svelte';
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
-	import ContextSheet from '$lib/components/context-sheet.svelte';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -60,7 +60,7 @@
 	// hydration mismatch on the share button below.
 	let webShareAvailable = $state(false);
 
-	// "Mobile" by viewport (mirrors ContextSheet's own breakpoint). Drives whether the
+	// "Mobile" by viewport (mirrors ResponsiveModal's own breakpoint). Drives whether the
 	// web-share fallback is offered, so a desktop browser that happens to support
 	// navigator.share still stays email-only.
 	const isMobileViewport = new MediaQuery('(max-width: 639px)');
@@ -430,6 +430,25 @@
 					{#each threads as s (s.conversationId)}
 						<ConversationRow summary={s} />
 					{/each}
+				{:else if !conversations.attempted}
+					<!-- First load still pending — skeleton rows (shaped like ConversationRow)
+					     so the list settles in place instead of flashing blank. Once the
+					     fetch settles (even on failure) `attempted` flips and this stops. -->
+					{#each [0, 1, 2, 3, 4] as i (i)}
+						<div class="flex items-center gap-3 rounded-xl p-2.5" aria-hidden="true">
+							<div class="size-11 shrink-0 animate-pulse rounded-full bg-muted"></div>
+							<div class="min-w-0 flex-1 space-y-2">
+								<div
+									class="h-3.5 animate-pulse rounded bg-muted"
+									style="width: {['40%', '55%', '35%', '50%', '45%'][i]}"
+								></div>
+								<div
+									class="h-3 animate-pulse rounded bg-muted/60"
+									style="width: {['70%', '60%', '80%', '55%', '65%'][i]}"
+								></div>
+							</div>
+						</div>
+					{/each}
 				{:else if conversations.loaded}
 					<div class="rounded-xl border border-dashed p-6 text-center">
 						<p class="text-sm font-medium">No conversations yet</p>
@@ -490,8 +509,8 @@
 
 <!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
      have an address for) with the native share sheet for people not on Pendi yet.
-     A ContextSheet: a centered dialog on desktop, a bottom sheet on phone/native. -->
-<ContextSheet
+     A ResponsiveModal: a centered dialog on desktop, a bottom sheet on phone/native. -->
+<ResponsiveModal
 	bind:open={showInvite}
 	title="Add friends"
 	description="We'll send a friend request to anyone already on Pendi, and email an invite to anyone who isn't yet."
@@ -532,4 +551,4 @@
 			</div>
 		{/if}
 	</div>
-</ContextSheet>
+</ResponsiveModal>
