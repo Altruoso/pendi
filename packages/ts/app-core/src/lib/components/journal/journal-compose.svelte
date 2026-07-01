@@ -87,20 +87,27 @@
 	let mode = $state<'preview' | 'edit'>('edit');
 
 	let initialContent = $state<string | undefined>(undefined);
-	let loadedFor: string | undefined;
+	// Which date `initialContent` was captured for. This is reactive `$state` (not a
+	// plain `let`) on purpose: the render gate below reads it, so the editor stays
+	// unmounted until we've captured THIS date's entry. That's what keeps a day's
+	// journal locked to its own day — the editor loads `content` once on mount and
+	// ignores later prop changes, so if the `{#key date}` block remounted while
+	// `initialContent` still held the day we navigated away from, the new day's editor
+	// would open (and then autosave) the previous day's text, and it would stick.
+	let loadedFor = $state<string | undefined>(undefined);
 	$effect(() => {
+		if (loadedFor === date) return; // already captured — ignore our own autosave echoes
 		const e = journalState.resolve(date); // subscribe to the store for this date
-		if (loadedFor === date) return; // already captured — ignore our own edits
-		if (e === undefined) {
-			initialContent = undefined; // (new) date still loading
-			return;
-		}
+		if (e === undefined) return; // still loading — wait; never capture another day's content
 		const md = e?.content ?? '';
 		initialContent = md;
 		mode = md.trim().length > 0 ? 'preview' : 'edit'; // existing entry → preview
 		loadedFor = date;
 	});
-	const loading = $derived(initialContent === undefined);
+	// Show the skeleton until we've captured the CURRENT date's content. Gating on the
+	// date (not on `initialContent === undefined`) means a day change unmounts the
+	// editor immediately, so it can never remount carrying the prior day's snapshot.
+	const loading = $derived(loadedFor !== date);
 
 	const todayStr = new Date().toISOString().slice(0, 10);
 	const label = $derived.by(() => {
