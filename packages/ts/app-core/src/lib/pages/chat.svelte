@@ -27,7 +27,7 @@
 		Share
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import { onLive } from '$lib/live.js';
@@ -126,7 +126,10 @@
 	onMount(async () => {
 		webShareAvailable = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 		await auth.restore();
-		if (!auth.isLoggedIn) {
+		// On-device has no account, but the chat list still shows the pinned Pendi
+		// assistant (friend/circle rows are serverBacked()-gated below). Only a
+		// signed-out remote session falls to the guest "Log in" state.
+		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}

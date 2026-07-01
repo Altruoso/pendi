@@ -24,7 +24,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 
@@ -168,7 +168,10 @@
 			void goto(page.url.pathname, { replaceState: true, keepFocus: true });
 		}
 		await auth.restore();
-		if (!auth.isLoggedIn) {
+		// On-device chat runs in-process against the user's BYOK key — never a
+		// signed-in account. Let a local profile through to the capability check,
+		// which surfaces the "add your Anthropic key" branch when no key is set.
+		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}

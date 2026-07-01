@@ -34,7 +34,7 @@
 	import * as Popover from '@pendi/ui/popover';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
@@ -653,7 +653,7 @@
 		// logged-out landing. On-device (local) mode has no account but is still
 		// "in", so it falls through to load the local profile. Native aliases
 		// /login to its /welcome funnel.
-		if (!auth.isLoggedIn && runtime.mode() !== 'on-device') {
+		if (!isLoggedInOrLocal()) {
 			void goto(resolve('/login'), { replaceState: true });
 			return;
 		}

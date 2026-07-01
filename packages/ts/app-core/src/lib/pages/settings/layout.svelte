@@ -7,7 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import { ChevronLeft } from '@lucide/svelte';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { setSettingsCtx } from '$lib/components/settings/context.js';
 
@@ -19,7 +19,9 @@
 
 	onMount(async () => {
 		await auth.restore();
-		if (!auth.isLoggedIn) {
+		// On-device profiles have no account session but settings (profile, device
+		// lock, on-device keys) all work locally — server-bound subpages self-degrade.
+		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}
