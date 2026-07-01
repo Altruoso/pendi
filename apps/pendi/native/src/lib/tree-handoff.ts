@@ -11,8 +11,8 @@
 // Only remote (hosted/custom) connections can round-trip — an on-device/local
 // connection has no shared server for a web-grown tree to sync through, so that
 // case degrades to a plain "not available" message.
-import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { runtime } from '@pendi/app-core';
 import { toast } from '@pendi/ui/sonner';
 import type { TreeSpec } from '@pendi/types';
 import { conn } from './conn.svelte';
@@ -29,14 +29,27 @@ function apiBase(): string {
  * travels in the handoff URL so the raw session bearer never does.
  */
 async function mintOneTimeToken(): Promise<string | null> {
+	// Use the app's configured fetch (browser+logged in dev, http plugin in
+	// release) so this call is CORS-handled and visible in the dev logs, exactly
+	// like every other API call — not a raw plugin fetch that fails silently.
+	const url = `${apiBase()}/auth/one-time-token/generate`;
 	try {
-		const res = await tauriHttpFetch(`${apiBase()}/auth/one-time-token/generate`, {
+		const res = await runtime.fetchImpl()(url, {
 			headers: { Authorization: `Bearer ${conn.token ?? ''}` }
 		});
-		if (!res.ok) return null;
+		if (!res.ok) {
+			const body = await res.text().catch(() => '');
+			// A 404 here means the API predates the oneTimeToken plugin (needs deploy).
+			console.warn(
+				`tree handoff: ${res.status} from one-time-token/generate — ${body.slice(0, 200)}`
+			);
+			return null;
+		}
 		const data = (await res.json()) as { token?: string };
+		if (!data.token) console.warn('tree handoff: one-time-token/generate returned no token');
 		return data.token ?? null;
-	} catch {
+	} catch (e) {
+		console.warn('tree handoff: one-time-token/generate request failed', e);
 		return null;
 	}
 }
