@@ -16,9 +16,10 @@ export const TREE_STUDIO_URL = '/tree-studio/index.html';
 /** Navigate to the studio. `returnUrl` defaults to the current location so the
  *  user lands back where they were; an existing `spec` prefills it for editing. */
 export function openTreeStudio(opts?: { spec?: TreeSpec; returnUrl?: string }): void {
-	// iOS can't run the FloraSynth engine, so the native shell provides a handoff
-	// that opens the studio in the hosted web portal (logged in) instead. When
-	// present it owns the whole flow — never fall through to the inline studio.
+	// Mobile (iOS + Android) can't run the FloraSynth engine, so the native shell
+	// provides a handoff that opens the studio in the hosted web portal (logged
+	// in) instead. When present it owns the whole flow — never fall through to the
+	// inline studio.
 	const external = runtime.openTreeStudioExternal();
 	if (external) {
 		void external(opts?.spec ? { spec: opts.spec } : undefined);

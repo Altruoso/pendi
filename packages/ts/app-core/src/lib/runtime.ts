@@ -84,13 +84,14 @@ export interface AppRuntime {
 	 */
 	share?: ShareBridge;
 	/**
-	 * iOS-only override for opening the Tree Studio. The FloraSynth engine can't
-	 * run on iOS (no on-device library, and the WKWebView lacks the wasm the
-	 * studio needs), so instead of navigating to the (broken) inline studio the
-	 * native shell provides this to hand off to the hosted web portal — opening
-	 * the system browser already logged in (one-time-token) on the studio, where
-	 * the tree is grown and saved server-side, then synced back. Its PRESENCE is
-	 * the "intercept the studio" signal: when defined, {@link openTreeStudio}
+	 * Mobile-only override for opening the Tree Studio. The FloraSynth engine
+	 * can't run on iOS or Android (the vendored library ships only desktop
+	 * binaries, and mobile webviews lack the cross-origin-isolated wasm the studio
+	 * needs), so instead of navigating to the (broken) inline studio the native
+	 * shell provides this to hand off to the hosted web portal — opening the
+	 * system browser already logged in (one-time-token) on the studio, where the
+	 * tree is grown and saved server-side, then synced back. Its PRESENCE is the
+	 * "intercept the studio" signal: when defined, {@link openTreeStudio}
 	 * delegates to it entirely. Undefined everywhere the inline studio works.
 	 */
 	openTreeStudioExternal?(opts?: { spec?: TreeSpec }): Promise<void> | void;
@@ -175,6 +176,6 @@ export const runtime = {
 	/** The native share-sheet bridge, or undefined on web/desktop (also the
 	 *  mobile-native signal — defined only when running on a phone). */
 	share: (): ShareBridge | undefined => current.share,
-	/** iOS-only Tree Studio handoff, or undefined where the inline studio works. */
+	/** Mobile-only Tree Studio handoff, or undefined where the inline studio works. */
 	openTreeStudioExternal: (): AppRuntime['openTreeStudioExternal'] => current.openTreeStudioExternal
 };

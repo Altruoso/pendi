@@ -10,7 +10,7 @@ import { nativeShareBridge } from './share-bridge';
 import { nativeNavBridge } from './native-nav';
 import { nativeNotificationsBridge } from './notifications-bridge';
 import { DEFAULT_API_URL } from './api';
-import { TAURI_PLATFORM } from './platform';
+import { IS_MOBILE } from './platform';
 import { treeStudioHandoff } from './tree-handoff';
 
 let localApi: PendiApi | null = null;
@@ -69,11 +69,13 @@ export async function initNativeRuntime(): Promise<void> {
 		// OAuth runs in the system browser (the webview can't navigate to an
 		// external site), returning via the pendi:// deep link.
 		openExternal: (url) => openUrl(url),
-		// iOS can't run the FloraSynth engine, so growing a tree hands off to the
-		// hosted web studio (logged in) instead of the broken inline studio. Only
-		// wired on iOS — desktop/Android keep the native FFI studio. Persists
-		// through the local-mode re-init below (initRuntime merges).
-		openTreeStudioExternal: TAURI_PLATFORM === 'ios' ? treeStudioHandoff : undefined,
+		// Mobile can't run the FloraSynth engine (the vendored library ships only
+		// desktop binaries — a macOS dylib + a Linux/glibc .so, neither loadable on
+		// iOS or Android), so growing a tree hands off to the hosted web studio
+		// (logged in) instead of the broken inline studio. Only wired on mobile —
+		// desktop keeps the native FFI studio. Persists through the local-mode
+		// re-init below (initRuntime merges).
+		openTreeStudioExternal: IS_MOBILE ? treeStudioHandoff : undefined,
 		health: healthBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,

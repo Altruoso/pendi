@@ -1,10 +1,12 @@
-// iOS Tree Studio handoff. FloraSynth can't grow a tree on iOS — there's no
-// on-device engine (the vendored library ships no iOS binary) and the WKWebView
-// lacks the cross-origin-isolated wasm the studio needs. So on iOS the shared
-// `openTreeStudio()` delegates here instead of navigating to the (broken) inline
-// studio: we open the hosted web portal in the SYSTEM browser, already logged in
-// as the same user, landing on the studio. The tree is grown + saved server-side
-// there, and syncs back to this app on return.
+// Mobile (iOS + Android) Tree Studio handoff. FloraSynth can't grow a tree on
+// either: the vendored library ships only DESKTOP binaries — a macOS-platform
+// `.dylib` and a Linux/glibc x86-64 `.so` — neither of which loads on iOS
+// (arm64-apple-ios) or Android (arm64 + Bionic), and there's no wasm fallback
+// (iOS WKWebView lacks the cross-origin-isolated wasm the studio needs). So on
+// mobile the shared `openTreeStudio()` delegates here instead of navigating to
+// the (broken) inline studio: we open the hosted web portal in the SYSTEM
+// browser, already logged in as the same user, landing on the studio. The tree
+// is grown + saved server-side there, and syncs back to this app on return.
 //
 // Only remote (hosted/custom) connections can round-trip — an on-device/local
 // connection has no shared server for a web-grown tree to sync through, so that
@@ -57,14 +59,15 @@ function armReturnRefresh(): void {
 }
 
 /**
- * iOS `openTreeStudio` override — see the module comment. Wired onto the runtime
- * only on iOS (its presence is the "intercept the studio" signal for app-core).
+ * Mobile `openTreeStudio` override — see the module comment. Wired onto the
+ * runtime only on mobile (its presence is the "intercept the studio" signal for
+ * app-core).
  */
 export async function treeStudioHandoff(opts?: { spec?: TreeSpec }): Promise<void> {
 	// On-device mode has no shared server to sync a web-grown tree back through.
 	if (conn.mode === 'local') {
 		toast.info(
-			'Growing a new tree needs a hosted account — it is not available in on-device mode on iOS.'
+			'Growing a new tree needs a hosted account — it is not available in on-device mode.'
 		);
 		return;
 	}
