@@ -248,12 +248,23 @@
 		}
 	});
 
+	// While a modal/sheet is open the shell sets `suppressed`; remove the native
+	// bar so it doesn't float over the sheet (the HTML pill just hides via CSS,
+	// but the native bar is drawn OVER the webview and must be torn down). The
+	// re-tint/reconfigure effect re-creates it when `suppressed` clears.
+	$effect(() => {
+		if (suppressed && untrack(() => nativeReady)) {
+			void nativeNav?.remove();
+			document.documentElement.style.removeProperty('--sysnav-inset-bottom');
+		}
+	});
+
 	// Keep the bar's highlight in sync with SvelteKit routing. select() emits no
 	// event and does no rebuild, so it neither loops nor flickers. An empty id on
 	// a non-tab page (e.g. Settings) clears the highlight instead of leaving the
 	// previous tab lit.
 	$effect(() => {
-		if (nativeReady) void nativeNav?.select(navSelectedId);
+		if (nativeReady && !suppressed) void nativeNav?.select(navSelectedId);
 	});
 	// Mirror the unread-chat count onto the native bar's Chat tab (iOS renders a
 	// real badge; macOS ignores it). Tracks both the count and nativeReady, so it
@@ -271,9 +282,12 @@
 		// Track avatarData + the prefs that drive `--primary` (accent/theme), so
 		// the bar re-tints when any of them change. Reading them into a consumed
 		// const registers the dependencies without a bare expression statement.
-		const tracked = [avatarData, prefs.current.accent, prefs.current.theme];
+		const tracked = [avatarData, prefs.current.accent, prefs.current.theme, suppressed];
 		void tracked;
 		if (!untrack(() => nativeReady)) return;
+		// While a modal is open the bar is removed (see the suppress effect below);
+		// don't rebuild it here. This also re-creates it when `suppressed` clears.
+		if (suppressed) return;
 		const selectedId = untrack(() => navSelectedId);
 		void nativeNav?.configure({
 			items: navItems(),
