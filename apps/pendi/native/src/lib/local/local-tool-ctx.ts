@@ -10,6 +10,7 @@ import {
 } from '@pendi/media-providers';
 import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
+import { makeLocalExams } from './local-exams';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -41,6 +42,9 @@ export function makeLocalToolCtx(
 		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb }),
 		igdb: new IgdbClient({ fetch: fetchImpl })
 	};
+	// The same deterministic exam planner the manual form uses on-device — the
+	// chat tool and the form share one door, so AI is never a gate the form isn't.
+	const exams = makeLocalExams(repos, engine, core);
 	return {
 		userId: LOCAL_USER,
 		profile,
@@ -109,13 +113,9 @@ export function makeLocalToolCtx(
 			}
 		},
 		exams: {
-			// On-device exam planning (form + chat alike) is Phase 2 — both doors
-			// degrade together, so AI is never a gate the form isn't.
-			create: async () => {
-				throw new Error(
-					'Exam planning isn’t available on-device yet — set it up in the hosted app.'
-				);
-			}
+			// On-device exam planning — the chat tool delegates to the same
+			// deterministic planner the manual form uses, so both doors stay in sync.
+			create: (_userId, req) => exams.createExamPlan(req)
 		}
 	};
 }

@@ -30,6 +30,7 @@ import { byok } from '../byok.svelte';
 import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
+import { makeLocalExams } from './local-exams';
 
 /** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
  *  trees) the thumbnail become `data:` urls the widget fetches directly (no S3, no
@@ -93,6 +94,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Watchlist / tracked media — shared @pendi/media-providers fan-out over the
 	// host fetch (AniList/Open Library/IGDB keyless, TMDB via the BYOK key).
 	const media = makeLocalMedia(repos, engine, core, fetchImpl, byok);
+	// Exam planning — the same deterministic engine orchestration the server runs,
+	// so create/update/confirm/remove work fully on-device (never AI-gated).
+	const exams = makeLocalExams(repos, engine, core);
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
 	// Standalone has no server (so no Google key) — the location picker uses
@@ -151,7 +155,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		saveHealthSnapshot: async () => {},
 		getHealthSnapshot: async () => null,
 		deleteHealthSnapshot: async () => {},
-		getExamPlans: async () => [],
 		getFriends: async () => [],
 		getMeetups: async () => [],
 		calendarIcsUrl: () => serverOnly('Calendar feeds'),
@@ -288,10 +291,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}) => prefs,
 		getVapidKey: async () => null,
 		getNotificationInbox: async () => [],
-		markNotificationRead: async () => {},
-		createExamPlan: () => serverOnly('Exam plans'),
-		updateExamPlan: () => serverOnly('Exam plans'),
-		confirmExamPlan: () => serverOnly('Exam plans')
+		markNotificationRead: async () => {}
 	};
 
 	const impl = {
@@ -302,6 +302,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Watchlist / tracked media (shared providers over host fetch) ──────
 		...media,
+
+		// ── Exam planning (deterministic engine orchestration, fully on-device) ─
+		...exams,
 
 		// ── Profile ──────────────────────────────────────────────────────────
 		getProfile: () => repos.profiles.get(LOCAL_USER),
