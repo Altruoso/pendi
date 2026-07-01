@@ -152,8 +152,10 @@
 	}
 </script>
 
-<main class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5 py-10">
-	<div class="w-full max-w-4xl">
+<main
+	class="flex min-h-[100svh] flex-col px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
+>
+	<div class="mx-auto my-auto w-full max-w-4xl">
 		<div
 			class="relative mx-auto grid w-full gap-10 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 {IS_MOBILE
 				? 'max-w-sm'

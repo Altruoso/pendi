@@ -10,7 +10,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import OnboardingWizard from '@pendi/app-core/components/onboarding-wizard';
-	import { api, auth, takePendingConsent } from '@pendi/app-core';
+	import { api, auth, markOnboarded, takePendingConsent } from '@pendi/app-core';
 	import { conn } from '$lib/conn.svelte';
 
 	let saveError = $state('');
@@ -40,6 +40,11 @@
 				// Attach the consent accepted at the account step (or inline in the wizard).
 				const consent = takePendingConsent();
 				await api.saveProfile(consent ? { ...f.data, consent } : f.data);
+				// api.saveProfile is the raw client call; unlike the app-core saveProfile
+				// wrapper it doesn't touch the onboarding cache, so mark it done here —
+				// otherwise the layout gate loops a fresh remote signup back into this
+				// wizard forever (ensureOnboarded stays cached false for the token).
+				markOnboarded();
 				// Remember a local profile now lives on this device, so a later logout
 				// can offer to resume it instead of walking through setup again.
 				if (conn.mode === 'local') await conn.markLocalProfile(f.data.name);
@@ -75,7 +80,9 @@
 	}
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-12 pb-28">
+<main
+	class="mx-auto max-w-2xl px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+3rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+7rem)]"
+>
 	<OnboardingWizard
 		{form}
 		loggedIn={auth.isLoggedIn}

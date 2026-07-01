@@ -31,8 +31,10 @@
 	}
 </script>
 
-<main class="grid min-h-[calc(100svh-env(safe-area-inset-top))] place-items-center px-5 py-10">
-	<div class="w-full max-w-md space-y-6">
+<main
+	class="flex min-h-[100svh] flex-col px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
+>
+	<div class="mx-auto my-auto w-full max-w-md space-y-6">
 		<header class="space-y-1">
 			<p class="font-display text-lg font-semibold text-primary">Pendi</p>
 			<h1 class="font-display text-2xl font-semibold tracking-tight">A local profile</h1>
