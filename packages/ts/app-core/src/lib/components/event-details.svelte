@@ -6,14 +6,18 @@
 	import type { PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
 	import {
+		CalendarClock,
 		Clock,
 		Flag,
 		FolderKanban,
+		Guitar,
+		Library,
 		Pencil,
 		Trash2,
 		Sparkles,
 		CircleCheck,
-		CircleX
+		CircleX,
+		UtensilsCrossed
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -37,16 +41,44 @@
 	// Every placed block that has a SOURCE OF TRUTH links back to it — the
 	// same close-the-loop affordance project blocks pioneered. The engine's
 	// uid prefixes are the routing table.
-	const sourceLink = (b: PlanBlock): { label: string; href: string } | null => {
+	// Icons mirror each source's own surface: FolderKanban is the projects
+	// nav, CalendarClock the commitments section, Guitar the practices, Flag
+	// the pursuits, Library the media lists, UtensilsCrossed the Essentials
+	// settings entry.
+	type SourceLink = { label: string; href: string; icon: typeof FolderKanban; sfSymbol: string };
+	const sourceLink = (b: PlanBlock): SourceLink | null => {
 		const uid = b.uid;
 		const ref = projectRef(b);
-		if (ref) return { label: 'See the project timeline', href: `/projects?p=${ref}&tab=timeline` };
+		if (ref)
+			return {
+				label: 'See the project timeline',
+				href: `/projects?p=${ref}&tab=timeline`,
+				icon: FolderKanban,
+				sfSymbol: 'chart.bar.doc.horizontal'
+			};
 		if (uid.startsWith('commit-'))
-			return { label: 'See the commitment', href: '/goals?tab=mylife' };
-		if (uid.startsWith('goal-')) return { label: 'See the practice', href: '/goals?tab=tending' };
-		if (uid.startsWith('pursuit-')) return { label: 'See the pursuit', href: '/goals?tab=tending' };
+			return {
+				label: 'See the commitment',
+				href: '/goals?tab=mylife',
+				icon: CalendarClock,
+				sfSymbol: 'calendar.badge.clock'
+			};
+		if (uid.startsWith('goal-'))
+			return {
+				label: 'See the practice',
+				href: '/goals?tab=tending',
+				icon: Guitar,
+				sfSymbol: 'music.note'
+			};
+		if (uid.startsWith('pursuit-'))
+			return { label: 'See the pursuit', href: '/goals?tab=tending', icon: Flag, sfSymbol: 'flag' };
 		if (uid.startsWith('release-'))
-			return { label: 'See your watchlist', href: '/goals?tab=mylife' };
+			return {
+				label: 'See your watchlist',
+				href: '/goals?tab=mylife',
+				icon: Library,
+				sfSymbol: 'play.tv'
+			};
 		if (
 			uid === 'breakfast' ||
 			uid === 'lunch' ||
@@ -54,7 +86,12 @@
 			uid === 'gentle-start' ||
 			uid === 'wind-down'
 		)
-			return { label: 'Tune your essentials', href: '/settings/essentials' };
+			return {
+				label: 'Tune your essentials',
+				href: '/settings/essentials',
+				icon: UtensilsCrossed,
+				sfSymbol: 'fork.knife'
+			};
 		return null;
 	};
 
@@ -166,7 +203,7 @@
 			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
 		{
 			const src = sourceLink(block);
-			if (src) rows.push({ id: 'source', label: src.label, sfSymbol: 'arrow.up.right.square' });
+			if (src) rows.push({ id: 'source', label: src.label, sfSymbol: src.sfSymbol });
 		}
 		if (block.phases?.warmUpMin)
 			rows.push({
@@ -321,7 +358,7 @@
 					void goto(sourceHref(src.href));
 				}}
 			>
-				<FolderKanban class="size-3.5" />
+				<src.icon class="size-3.5" />
 				{src.label}
 			</Button>
 		{/if}
