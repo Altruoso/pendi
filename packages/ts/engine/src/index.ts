@@ -20,6 +20,7 @@ export * from "./energy-model.js";
 export * from "./activities.js";
 export * from "./recommender.js";
 export * from "./day-structure.js";
+export * from "./focus-style.js";
 export * from "./schedule.js";
 export * from "./goal-config.js";
 export * from "./resolve-day.js";

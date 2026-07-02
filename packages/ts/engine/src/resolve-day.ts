@@ -20,7 +20,9 @@
  * choices always win over engine anchors.
  */
 import type { PlanBlock } from "@pendi/types";
+import { FOCUS_TUNING } from "./catalog.js";
 import { energyAt, parseClock } from "./energy-model.js";
+import { hyperfocusProne } from "./focus-style.js";
 import { GOAL_CONFIG } from "./goal-config.js";
 import {
   bandFor,
@@ -65,7 +67,13 @@ export function resolveDayConflicts(
   date: string,
   baseline: number[],
   pinnedUids: ReadonlySet<string> = new Set(),
+  opts?: {
+    /** disengagement "sticky" (docs/ATTENTION_STYLE.md §2): buffer after
+     *  high-interest blocks; wind-down honestly chases them. Absent = today. */
+    sticky?: boolean;
+  },
 ): DayResolution {
+  const sticky = opts?.sticky === true;
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440;
@@ -92,17 +100,45 @@ export function resolveDayConflicts(
   for (const b of blocks) {
     (isFixedBlock(b, pinnedUids) ? fixed : mobiles).push(spanOf(b));
   }
+
+  // Sticky disengagement (§2): a high-interest block occupies a little more
+  // than its clock time — one "just one more" re-engagement cycle — so meal,
+  // goal, and gentle placements never butt right against it. The buffer
+  // widens before wind-down/sleep (protected anchors: sleep > meals > …).
+  const idealWindDownStart =
+    blocks
+      .map((b) =>
+        b.uid === "wind-down" ? unfold(minutesOfISO(b.start)) : null,
+      )
+      .find((m) => m != null) ?? sleep - 60;
+  const stickyBufferAfter = (e: number): number => {
+    if (!sticky) return 0;
+    const preSleep =
+      (idealWindDownStart >= e && idealWindDownStart - e <= 90) ||
+      sleep - e <= 90;
+    return preSleep
+      ? FOCUS_TUNING.stickyBufferPreSleepMin
+      : FOCUS_TUNING.stickyBufferMin;
+  };
+  const guardedEnd = (block: PlanBlock, e: number): number =>
+    sticky && hyperfocusProne(block) ? e + stickyBufferAfter(e) : e;
+
   for (const f of fixed) {
-    placed.push([f.s, f.e]);
+    placed.push([f.s, guardedEnd(f.block, f.e)]);
     out.push(f.block);
   }
 
   // Meals share time with chosen leisure by design — dinner alongside an
   // episode the user placed there is a feature, not a conflict. They only
-  // dodge hard obligations (work/class/meetings) and other anchors.
+  // dodge hard obligations (work/class/meetings) and other anchors — plus,
+  // for sticky users, high-interest blocks: mid-hyperfocus the meal honestly
+  // won't happen ("miss meals" is the AHQ's own cost), so it lands after the
+  // buffer instead.
   const hardPlaced: Interval[] = fixed
-    .filter((f) => f.block.kind === "work")
-    .map((f) => [f.s, f.e]);
+    .filter(
+      (f) => f.block.kind === "work" || (sticky && hyperfocusProne(f.block)),
+    )
+    .map((f) => [f.s, guardedEnd(f.block, f.e)]);
   const anchorPlaced: Interval[] = [];
   const freeForMeal = (s: number, e: number) =>
     !hardPlaced.some(([a, b]) => overlaps(s, e, a, b)) &&
@@ -113,7 +149,7 @@ export function resolveDayConflicts(
     const s = newStart ?? span.s;
     const dur = newDur ?? span.e - span.s;
     const endMin = Math.min(s + dur, 1439 + 1440); // guard absurd spans
-    placed.push([s, s + dur]);
+    placed.push([s, guardedEnd(span.block, s + dur)]);
     if (s === span.s && dur === span.e - span.s) {
       out.push(span.block);
       return;
@@ -133,9 +169,13 @@ export function resolveDayConflicts(
     const wd = mobiles.splice(wdIdx, 1)[0];
     const dur = wd.e - wd.s;
     // Fixed blocks that intrude on the pre-sleep stretch [wind-down, sleep+shift].
-    const intruders = fixed.filter((f) =>
-      overlaps(f.s, f.e, wd.s, sleep + MAX_WIND_DOWN_SHIFT),
-    );
+    // Sticky disengagement (§2): a late-running high-interest block counts
+    // too, even when mobile — wind-down honestly lands after it instead of
+    // pretending they don't overlap.
+    const intruders = [
+      ...fixed,
+      ...(sticky ? mobiles.filter((m) => hyperfocusProne(m.block)) : []),
+    ].filter((f) => overlaps(f.s, f.e, wd.s, sleep + MAX_WIND_DOWN_SHIFT));
     const latestEnd = intruders.length
       ? Math.max(...intruders.map((f) => f.e))
       : null;

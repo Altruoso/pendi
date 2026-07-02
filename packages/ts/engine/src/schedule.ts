@@ -24,11 +24,13 @@ import type {
   ExamSlot,
   Weekday,
   Goal,
+  GoalCategory,
   NatureTag,
   TimeWindow,
 } from "@pendi/types";
 import {
   parseClock,
+  applyFocusWindow,
   baselineEnergy,
   applyActivityEffects,
   applyWorkoutBoosts,
@@ -43,6 +45,14 @@ import {
   SAMPLE_STEP,
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
+import { FOCUS_TUNING } from "./catalog.js";
+import {
+  activationCostOf,
+  dialsOf,
+  firstStepFor,
+  hyperfocusProne,
+  ifThenFor,
+} from "./focus-style.js";
 import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
 import { GOAL_CONFIG } from "./goal-config.js";
@@ -342,8 +352,26 @@ export function buildBaseSchedule(
   });
   markBusy(ORDER, wdS, sleep);
 
-  // Representative energy curve (circadian shape is date-independent).
-  const curve = baselineEnergy(profile, "2026-06-15");
+  // Representative energy curve (circadian shape is date-independent). A
+  // declared peak-focus window boosts it the same way it boosts the live
+  // curve, so demanding work is routed INTO the window (ATTENTION_STYLE §6).
+  const curve = applyFocusWindow(
+    baselineEnergy(profile, "2026-06-15"),
+    profile.focusStyle?.focusWindow,
+  );
+
+  // Attention-style dials (docs/ATTENTION_STYLE.md; unset = today's exact
+  // behavior). `optimistic` doubles the transition gap (§5 — variance beats
+  // bias); the loadShape and activation terms join the scorer below.
+  const dials = dialsOf(profile);
+  const gap =
+    dials.timeSense === "optimistic" ? FOCUS_TUNING.optimisticGapMin : GAP;
+  // Padded spans of already-placed goals per weekday, remembered with their
+  // category so the loadShape term can interleave or consolidate (§4).
+  const placedGoals: Record<
+    Weekday,
+    { s: number; e: number; category: GoalCategory }[]
+  > = { MO: [], TU: [], WE: [], TH: [], FR: [], SA: [], SU: [] };
 
   // The window a goal should land in: the user's pick, else the category's
   // research-backed default (ENERGY_MODEL §6).
@@ -394,7 +422,13 @@ export function buildBaseSchedule(
       : spreadDays(goal.cadencePerWeek);
     const dur = goal.durationMin;
     const commute = goal.commuteMin ?? 0;
-    const pad = commute + GAP;
+    const pad = commute + gap;
+    // Hard-to-start goals (derived activation cost) only matter when the
+    // activation dial says starting is the expensive part (§1).
+    const highActivation =
+      dials.activation === "hard" &&
+      activationCostOf({ category: goal.category }) >=
+        FOCUS_TUNING.activationCostHigh;
     const latest = sleep - cfg.avoidBeforeSleepMin;
     const win = effectiveWindow(goal);
     const [wb0, wb1] = windowBand(win);
@@ -444,13 +478,36 @@ export function buildBaseSchedule(
       )
         ? 0.25
         : 0;
+      // Behavioral momentum (§1, Mace 1988): hard-to-start work earns a bonus
+      // for starting directly AFTER an already-placed block — direction only,
+      // never before. 0 unless the activation dial is "hard".
+      const momentum =
+        highActivation && dayBusy.some(([, b]) => Math.abs(s - pad - b) <= 5)
+          ? FOCUS_TUNING.anchorAfterBonus
+          : 0;
+      // Load shape (§4): shorter-varied interleaves (same-category adjacency
+      // penalized), fewer-longer consolidates (rewarded). 0 when unset.
+      const sameCategoryNear =
+        dials.loadShape != null &&
+        placedGoals[freeDays[0]].some(
+          (g) =>
+            g.category === goal.category &&
+            (Math.abs(s - pad - g.e) <= 5 || Math.abs(g.s - (e + pad)) <= 5),
+        );
+      const shapeTerm = !sameCategoryNear
+        ? 0
+        : dials.loadShape === "shorter-varied"
+          ? -FOCUS_TUNING.sameCategoryAdjacency
+          : FOCUS_TUNING.sameCategoryAdjacency;
       // On long-obligation days, optional leisure belongs after the workday —
       // don't spend the scarce pre-work morning on it.
       const eveningBonus =
         leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
       // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
+      // With activation "hard" the trough is avoided for ALL hard-to-start
+      // goals regardless of energy bias (§1).
       const dipPenalty =
-        cfg.energyBias === "high" &&
+        (cfg.energyBias === "high" || highActivation) &&
         mid >= lunchMin + 30 &&
         mid <= lunchMin + 150
           ? 0.35
@@ -460,6 +517,8 @@ export function buildBaseSchedule(
         energyScore +
         centerCloseness +
         adjacency +
+        momentum +
+        shapeTerm +
         eveningBonus -
         dipPenalty;
       if (
@@ -473,6 +532,13 @@ export function buildBaseSchedule(
     if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
     blocks.push(goalBlock(goal, best.s, best.days));
     markBusy(best.days, best.s - pad, best.s + dur + pad);
+    for (const d of best.days) {
+      placedGoals[d].push({
+        s: best.s - pad,
+        e: best.s + dur + pad,
+        category: goal.category,
+      });
+    }
   }
 
   return blocks;
@@ -1319,6 +1385,100 @@ function placeExamPractice(
   return { blocks: placed, notes };
 }
 
+/** The soft surfacing cue's stem — appended once, never repeated. */
+const PAUSE_CUE = "A good place to pause when you are ready";
+
+/**
+ * Attention-style finishing pass over a day's final blocks
+ * (docs/ATTENTION_STYLE.md). Two dial-gated touches, both no-ops when the
+ * dials are unset:
+ *
+ *  - activation "hard" (§1): every hard-to-start block (derived
+ *    `activationCost` ≥ the high bar) gets its cost stamped and a
+ *    deterministic scaffold — a tiny first step plus an if-then plan cued on
+ *    the block ending nearest before it ("When Lunch ends, I will …"), the
+ *    reminder as the fallback cue. A user-set scaffold always wins; meals,
+ *    rest, wind-down and the gentle start are never scaffolded.
+ *  - disengagement "sticky" (§2): hyperfocus-prone blocks get a soft
+ *    surfacing cue naming the next thing — an invitation, never a countdown.
+ */
+function applyFocusStyleTouches(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+): PlanBlock[] {
+  const dials = dialsOf(profile);
+  const hard = dials.activation === "hard";
+  const sticky = dials.disengagement === "sticky";
+  if (!hard && !sticky) return blocks;
+
+  const wake = parseClock(profile.wake);
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const startOf = (b: PlanBlock) => unfold(minutesOfISO(b.start));
+  const endOf = (b: PlanBlock) =>
+    Math.max(startOf(b) + 5, unfold(minutesOfISO(b.end)));
+
+  // Anchors that never need a scaffold — easing in/out isn't hard to start.
+  const neverScaffold = (b: PlanBlock): boolean =>
+    b.uid === "gentle-start" ||
+    b.uid === "wind-down" ||
+    b.kind === "meal" ||
+    b.activityType === "meal" ||
+    b.activityType === "rest";
+
+  return blocks.map((b) => {
+    let out = b;
+    if (hard && !neverScaffold(out)) {
+      const cost = activationCostOf(out);
+      if (cost >= FOCUS_TUNING.activationCostHigh) {
+        if (out.activationCost == null) out = { ...out, activationCost: cost };
+        if (!out.activation) {
+          // The concrete, perceptible cue: the block ending nearest before
+          // this one starts (latest end wins; ties break on the later start).
+          let prev: PlanBlock | null = null;
+          for (const c of blocks) {
+            if (c === b || endOf(c) > startOf(b)) continue;
+            if (
+              !prev ||
+              endOf(c) > endOf(prev) ||
+              (endOf(c) === endOf(prev) && startOf(c) > startOf(prev))
+            ) {
+              prev = c;
+            }
+          }
+          const firstStep = firstStepFor(out.category, out.activityType);
+          out = {
+            ...out,
+            activation: {
+              firstStep,
+              ifThen: ifThenFor(prev?.title, firstStep),
+            },
+          };
+        }
+      }
+    }
+    if (
+      sticky &&
+      hyperfocusProne(out) &&
+      !out.recommendation.includes(PAUSE_CUE)
+    ) {
+      // Name the next thing — a response-shaped landmark, never an alarm.
+      let next: PlanBlock | null = null;
+      for (const c of blocks) {
+        if (c === b || startOf(c) < endOf(b)) continue;
+        if (!next || startOf(c) < startOf(next)) next = c;
+      }
+      const cue = next ? `${PAUSE_CUE}, then ${next.title}.` : `${PAUSE_CUE}.`;
+      out = {
+        ...out,
+        recommendation: out.recommendation
+          ? `${out.recommendation} ${cue}`
+          : cue,
+      };
+    }
+    return out;
+  });
+}
+
 /**
  * Expand a schedule's recurring blocks for one date, apply that day's overrides,
  * resolve per-day conflicts (anchors yield to that day's fixed obligations),
@@ -1418,12 +1578,17 @@ export function expandSchedule(
 
   // Per-day conflict resolution: anchors and goals yield to the day's fixed
   // obligations (the 21:00–23:00 class pushes wind-down to 23:00, etc.).
+  // The disengagement dial rides along: sticky adds honest transition
+  // buffers after high-interest blocks (docs/ATTENTION_STYLE.md §2).
   const resolution = resolveDayConflicts(
     blocks,
     profile,
     date,
     baseline,
     pinned,
+    {
+      sticky: profile.focusStyle?.disengagement === "sticky",
+    },
   );
   blocks = resolution.blocks;
 
@@ -1530,6 +1695,11 @@ export function expandSchedule(
   blocks = applyAmenitySubstitutions(blocks, weather, profile.amenities);
 
   blocks = blocks.sort((a, b) => (a.start < b.start ? -1 : 1));
+
+  // Attention-style finishing touches (docs/ATTENTION_STYLE.md): activation
+  // scaffolds on hard-to-start blocks (§1) and soft surfacing cues on
+  // hyperfocus-prone ones (§2). Unset dials leave every block untouched.
+  blocks = applyFocusStyleTouches(blocks, profile);
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.

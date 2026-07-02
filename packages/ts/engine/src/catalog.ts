@@ -386,6 +386,82 @@ export const FULFILLMENT_TUNING = {
   reachProjectWeight: 14,
 } as const;
 
+// ── Attention style (docs/ATTENTION_STYLE.md) ────────────────────────────────
+
+/**
+ * The focus-dial constants — `profile.focusStyle` engine modifiers. Every
+ * value traces to docs/ATTENTION_STYLE.md (per-number extractions in
+ * docs/research/EXTRACTED_PARAMETERS.md "Attention style"). Absent dials
+ * never read these: an unset `focusStyle` reproduces today's behavior
+ * byte-for-byte (pinned by the guard test in focus-style.test.ts).
+ */
+export const FOCUS_TUNING = {
+  /**
+   * loadShape §4 — how a day is cut. `shorter-varied` caps the cost of a
+   * single attention lapse with more, shorter, interleaved blocks (RT-
+   * variability tau g = 0.99, Kofler 2013; variety as stimulation, Söderlund
+   * 2016); `fewer-longer` consolidates (adults show ~60% of the child
+   * magnitude). Minute floors are calibrated defaults, user-tunable.
+   */
+  minutesPerEventShort: 105,
+  maxEventsShort: 11,
+  minBlockShortMin: 20,
+  minutesPerEventLong: 200,
+  maxEventsLong: 7,
+  minBlockLongMin: 45,
+  /** §4 — placement-scorer term: penalize same-category adjacency for
+   *  `shorter-varied` (interleave), reward it for `fewer-longer`. */
+  sameCategoryAdjacency: 0.2,
+  /**
+   * recharge §3 — when `engaged`, mastery/control minutes (practice, create)
+   * count toward the leisure/you-time restoration lens at this discounted
+   * weight — deliberately below movement (≈1.0) and green time (≈0.8);
+   * Sonnentag & Fritz 2007 mastery/control recovery, labeled a heuristic.
+   */
+  masteryRestorativeWeight: 0.45,
+  /**
+   * activation §1 — placement bonus for hard-to-start work starting directly
+   * AFTER an already-placed block (behavioral momentum, Mace 1988;
+   * temptation bundling, Milkman 2014; within the [0, +0.25] band the
+   * reward-pathway findings justify, Volkow 2011).
+   */
+  anchorAfterBonus: 0.25,
+  /** §1 — derived cost to BEGIN a block: high for low-interest obligated
+   *  focus work (practice/chores/work-focus), the neutral default else. */
+  activationCostHigh: 0.7,
+  activationCostDefault: 0.3,
+  /**
+   * disengagement §2 — transition buffer after high-interest blocks, sized
+   * past one "just one more" re-engagement cycle (mean minimum hyperfocus
+   * episode 8–18 min, Groen 2020); the pre-sleep variant is wider because
+   * the AHQ's own cost priority puts sleep first (Hupfeld 2024).
+   */
+  stickyBufferMin: 15,
+  stickyBufferPreSleepMin: 25,
+  /** timeSense §5 — transition breathing room between placed goal blocks
+   *  doubles (GAP 10 → 20): variance is the bigger problem than bias
+   *  (precision g = 0.66 > accuracy g = 0.40, Zheng 2022). */
+  optimisticGapMin: 20,
+  /**
+   * focusWindow §6 — trapezoid-with-tail kernel on the energy curve. Shape
+   * from pharmacokinetics read purely as curve geometry (Volkow 2005; Kimko
+   * 1999; Lin 2022); amplitude is a design choice calibrated to the workout
+   * (+0.05…0.12) and nap (+0.12) kernel family, labeled as such.
+   * ramp R = clamp(fwRampFrac·d, fwRampMinMin, fwRampMaxMin); hold fwAmp;
+   * tail τ = clamp(fwTaperFrac·d, fwTaperMinMin, fwTaperMaxMin)/2;
+   * guard d > fwGuardStartMin ⇒ A × max(fwGuardFloor, 1 − (d − 240)/600).
+   */
+  fwAmp: 0.1,
+  fwRampFrac: 0.25,
+  fwRampMinMin: 20,
+  fwRampMaxMin: 45,
+  fwTaperFrac: 0.3,
+  fwTaperMinMin: 45,
+  fwTaperMaxMin: 90,
+  fwGuardStartMin: 240,
+  fwGuardFloor: 0.6,
+} as const;
+
 // ── Spaced practice / retention (retention.ts) ───────────────────────────────
 
 /**

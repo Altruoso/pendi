@@ -30,6 +30,7 @@ import type {
 } from "@pendi/types";
 import {
   FINISH_PUSH_PRIORITY,
+  FOCUS_TUNING,
   PURSUIT_TUNING,
   QUOTA_TUNING,
 } from "./catalog.js";
@@ -422,6 +423,30 @@ export function quotaReportFor(
       balance.freeMin + balance.personalMin - mealMin - plannedSocial,
     );
 
+  // Recharge dial (docs/ATTENTION_STYLE.md §3): when `engaged`, minutes of
+  // mastery/control activity (practice/create blocks not already counted as
+  // leisure-character) satisfy the leisure LENS at a discounted weight —
+  // what counts as restorative changes, never the targets, and a quiet-rest
+  // day is never wrong. Unset = the lens reads exactly today's minutes.
+  const baseLeisureMin = balance.leisureMin ?? 0;
+  const leisureLensMin =
+    profile.focusStyle?.recharge === "engaged"
+      ? baseLeisureMin +
+        Math.round(
+          FOCUS_TUNING.masteryRestorativeWeight *
+            blocks
+              .filter(
+                (b) =>
+                  (b.category === "practice" || b.category === "create") &&
+                  !(
+                    b.natures?.includes("leisure") ||
+                    b.activityType === "leisure"
+                  ),
+              )
+              .reduce((n, b) => n + durOf(b), 0),
+        )
+      : baseLeisureMin;
+
   // Bands stretch to embrace a user-set target (canonical by definition).
   const youFloor = Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget);
   const youCeil = Math.max(QUOTA_TUNING.youTimeCeilMin, youTimeTarget);
@@ -462,7 +487,7 @@ export function quotaReportFor(
             : "ok",
     },
     leisure: lensOf(
-      balance.leisureMin ?? 0,
+      leisureLensMin,
       QUOTA_TUNING.leisureFloorMin,
       QUOTA_TUNING.leisureCeilMin,
     ),

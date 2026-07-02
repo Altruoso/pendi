@@ -11,6 +11,7 @@
  * Cuijpers 2007; activity diversity — Urban-Wojcik 2022).
  */
 import type { OnboardingProfile } from "@pendi/types";
+import { FOCUS_TUNING } from "./catalog.js";
 import { parseClock } from "./energy-model.js";
 
 export interface EventBudget {
@@ -51,10 +52,36 @@ export function wakingMinutes(profile: OnboardingProfile): number {
 export function eventBudget(profile: OnboardingProfile): EventBudget {
   const waking = wakingMinutes(profile);
 
-  let target = Math.round(waking / MINUTES_PER_EVENT);
-  if (profile.age >= 65) target -= 1;
-  target = Math.max(ABS_MIN, Math.min(ABS_MAX, target));
+  // Attention style (docs/ATTENTION_STYLE.md §4): the loadShape dial re-cuts
+  // the day. `shorter-varied` = more, shorter, interleaved blocks (a lapse
+  // costs less; variety supplies stimulation); `fewer-longer` consolidates.
+  // Absent = exactly today's constants.
+  const shape = profile.focusStyle?.loadShape;
+  const perEvent =
+    shape === "shorter-varied"
+      ? FOCUS_TUNING.minutesPerEventShort
+      : shape === "fewer-longer"
+        ? FOCUS_TUNING.minutesPerEventLong
+        : MINUTES_PER_EVENT;
+  const absMax =
+    shape === "shorter-varied"
+      ? FOCUS_TUNING.maxEventsShort
+      : shape === "fewer-longer"
+        ? FOCUS_TUNING.maxEventsLong
+        : ABS_MAX;
+  const minBlockMin =
+    shape === "shorter-varied"
+      ? FOCUS_TUNING.minBlockShortMin
+      : shape === "fewer-longer"
+        ? FOCUS_TUNING.minBlockLongMin
+        : MIN_BLOCK_MIN;
 
+  let target = Math.round(waking / perEvent);
+  if (profile.age >= 65) target -= 1;
+  target = Math.max(ABS_MIN, Math.min(absMax, target));
+
+  // maxFocus derivation is deliberately style-blind: the ~4 h/day
+  // deliberate-practice ceiling (Ericsson 1993) is human capacity, not style.
   const maxFocus = Math.max(
     1,
     Math.min(MAX_FOCUS, Math.round(waking / MINUTES_PER_FOCUS)),
@@ -63,9 +90,9 @@ export function eventBudget(profile: OnboardingProfile): EventBudget {
   return {
     target,
     min: ABS_MIN,
-    max: ABS_MAX,
+    max: absMax,
     maxFocus,
-    minBlockMin: MIN_BLOCK_MIN,
+    minBlockMin,
   };
 }
 

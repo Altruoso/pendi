@@ -208,13 +208,19 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
     (plan.balance ? quotaReportFor(profile, plan.balance, blocks) : undefined);
   if (quota) {
     if (quota.youTime.state === "under") {
+      // Recharge dial (docs/ATTENTION_STYLE.md §3): an `engaged` profile's
+      // you-time reach suggests something alive — making or practicing —
+      // instead of only quiet rest.
+      const engaged = profile.focusStyle?.recharge === "engaged";
       reach.push({
         id: "reach-youtime",
         kind: "reach",
         signal: "youTime",
-        reason: "Your own time is thin today — carve a little back?",
+        reason: engaged
+          ? "Your own time is thin today, so claim a little back to make or practice something of yours?"
+          : "Your own time is thin today — carve a little back?",
         prefill: {
-          title: "Time for yourself",
+          title: engaged ? "Something of your own" : "Time for yourself",
           kind: "personal",
           activityType: "leisure",
         },

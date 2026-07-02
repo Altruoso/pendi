@@ -7,6 +7,7 @@ import type {
   OnboardingProfile,
   PlanBlock,
   EnergyPoint,
+  FocusWindow,
   WeatherSummary,
   HealthSnapshot,
 } from "@pendi/types";
@@ -16,6 +17,7 @@ import {
   BLOCK_KERNEL_DECAY_MIN,
   DIP_TUNING,
   ENTRAINMENT_TUNING,
+  FOCUS_TUNING,
   NAP_TUNING,
   RAMP_TUNING,
   READINESS_TUNING,
@@ -652,6 +654,62 @@ export function napInertiaDips(
 }
 
 /**
+ * The declared peak-focus window's additive deltas per 30-min sample —
+ * a trapezoid-with-tail kernel (docs/ATTENTION_STYLE.md §6), composed like
+ * `workoutBoosts`/`napBoosts` but shaped by the window's own duration:
+ *
+ *   ramp   R = clamp(0.25·d, 20, 45)   rise 0 → A over [s, s+R] (linear)
+ *   hold   A = +0.10                   over [s+R, s+d]
+ *   tail   A·exp(−(t−(s+d))/τ),        τ = clamp(0.30·d, 45, 90)/2
+ *   guard  d > 240 ⇒ A × max(0.6, 1 − (d−240)/600)
+ *
+ * Shape from pharmacokinetics read purely as curve geometry; amplitude is a
+ * design choice calibrated to the kernel family. No post-window dip: a
+ * "crash" is not a clean PK phenomenon, so it is never assumed. Non-medical:
+ * the window is whatever the user says it is ("my mornings", "after coffee").
+ */
+export function focusWindowBoosts(fw: FocusWindow): number[] {
+  const F = FOCUS_TUNING;
+  const s = parseClock(fw.start);
+  const d = fw.durationMin;
+  let amp = F.fwAmp;
+  if (d > F.fwGuardStartMin) {
+    // Long-window guard: the doc's 1 − (d − 240)/600 floor-clamped slope.
+    amp *= Math.max(F.fwGuardFloor, 1 - (d - F.fwGuardStartMin) / 600);
+  }
+  const ramp = Math.min(
+    F.fwRampMaxMin,
+    Math.max(F.fwRampMinMin, F.fwRampFrac * d),
+  );
+  const tau =
+    Math.min(F.fwTaperMaxMin, Math.max(F.fwTaperMinMin, F.fwTaperFrac * d)) / 2;
+  const out: number[] = new Array(SAMPLES).fill(0);
+  for (let i = 0; i < SAMPLES; i++) {
+    const t = i * SAMPLE_STEP;
+    // Unfold so a late window crossing midnight keeps its hold and tail.
+    const tt = t < s ? t + 1440 : t;
+    out[i] =
+      tt <= s + ramp
+        ? (amp * (tt - s)) / ramp
+        : tt <= s + d
+          ? amp
+          : amp * Math.exp(-(tt - (s + d)) / tau);
+  }
+  return out;
+}
+
+/** Add the focus-window kernel to a 48-sample curve, clamped to [0,1].
+ *  No window → the curve is returned untouched (identity, byte-for-byte). */
+export function applyFocusWindow(
+  curve: number[],
+  fw: FocusWindow | undefined,
+): number[] {
+  if (!fw) return curve;
+  const boosts = focusWindowBoosts(fw);
+  return curve.map((v, i) => clamp(v + boosts[i]));
+}
+
+/**
  * Planned movement blocks that an actual workout already covers (≥50%
  * overlap) — their *expected* kernel is suppressed in favor of the observed
  * one, so the boost never counts twice. Outcome offsets still apply.
@@ -775,7 +833,12 @@ export function healthAdjustedBaseline(
   const raw = baselineEnergy(profile, date, wakeEff, phase).map((v) =>
     clamp(v * m),
   );
-  return shapeBaseline(raw, profile, date, opts.health);
+  // Declared peak-focus window (docs/ATTENTION_STYLE.md §6) — composed last
+  // so predict/expand pick it up; unset = the identical curve.
+  return applyFocusWindow(
+    shapeBaseline(raw, profile, date, opts.health),
+    profile.focusStyle?.focusWindow,
+  );
 }
 
 /** Predicted energy curve as EnergyPoint[] (shaped baseline + kernels). */
