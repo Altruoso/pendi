@@ -19,6 +19,7 @@
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { health } from '$lib/health.svelte.js';
 	import { getSettingsCtx } from '$lib/components/settings/context.js';
 
@@ -116,7 +117,9 @@
 <header class="mb-8 flex items-start justify-between">
 	<div class="space-y-1">
 		<h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
-		<p class="text-muted-foreground">Signed in as {auth.user?.email}.</p>
+		<p class="text-muted-foreground">
+			{auth.user?.email ? `Signed in as ${auth.user.email}.` : 'Everything stays on this device.'}
+		</p>
 	</div>
 	<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
 </header>
@@ -139,20 +142,25 @@
 		</button>
 	{/each}
 
-	<a
-		href={api.calendarIcsUrl()}
-		rel="external"
-		class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
-	>
-		<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-			<CalendarDays class="size-5" />
-		</span>
-		<div class="min-w-0 flex-1">
-			<p class="font-medium">Subscribe to your calendar</p>
-			<p class="truncate text-sm text-muted-foreground">
-				Your standing schedule as a live .ics feed.
-			</p>
-		</div>
-		<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
-	</a>
+	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a
+	     server. On-device (no server, no pollable URL) it's hidden — and calling
+	     calendarIcsUrl() there throws, so this guard must wrap the href too. -->
+	{#if runtime.mode() !== 'on-device'}
+		<a
+			href={api.calendarIcsUrl()}
+			rel="external"
+			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+		>
+			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<CalendarDays class="size-5" />
+			</span>
+			<div class="min-w-0 flex-1">
+				<p class="font-medium">Subscribe to your calendar</p>
+				<p class="truncate text-sm text-muted-foreground">
+					Your standing schedule as a live .ics feed.
+				</p>
+			</div>
+			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+		</a>
+	{/if}
 </div>
