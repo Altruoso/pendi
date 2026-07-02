@@ -1,0 +1,278 @@
+<script lang="ts">
+	/**
+	 * Create/edit a project (docs/PROJECTS.md) — the manual form the
+	 * create_project chat tool mirrors 1:1. Steps are managed on the project
+	 * itself; this form owns the frame: what it is, when it's due, whose time
+	 * it draws from, and how much of a day it may take.
+	 */
+	import {
+		CreateProjectRequest,
+		Weekday,
+		type NatureTag,
+		type Project,
+		type ProjectDetail
+	} from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { toast } from 'svelte-sonner';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Form from '@pendi/ui/form';
+	import * as Select from '@pendi/ui/select';
+	import { Input } from '@pendi/ui/input';
+	import { Textarea } from '@pendi/ui/textarea';
+	import { api } from '$lib/api.js';
+
+	let {
+		open = $bindable(false),
+		project = null,
+		onSaved
+	}: {
+		open?: boolean;
+		/** null = create; a project = edit. */
+		project?: Project | null;
+		onSaved: (detail: ProjectDetail | null, updated: Project | null) => void;
+	} = $props();
+
+	const NATURES: { v: NatureTag; l: string; d: string }[] = [
+		{ v: 'personal', l: 'For me', d: 'Draws from your own time' },
+		{ v: 'social', l: 'With people', d: 'Counts as connection too' },
+		{ v: 'obligation', l: 'An obligation', d: 'Sits under your obligations ceiling' },
+		{ v: 'leisure', l: 'Leisure', d: 'Restorative play, wherever it lives' }
+	];
+
+	const BUDGETS: { v: string; l: string }[] = [
+		{ v: 'unset', l: 'Let Pendi pace it' },
+		{ v: '30', l: 'Half an hour a day' },
+		{ v: '45', l: '45 minutes a day' },
+		{ v: '60', l: 'About an hour a day' },
+		{ v: '90', l: 'An hour and a half a day' },
+		{ v: '120', l: 'Two hours a day' },
+		{ v: '180', l: 'Three hours a day' }
+	];
+
+	const DAYS: { v: Weekday; l: string }[] = [
+		{ v: 'MO', l: 'Mon' },
+		{ v: 'TU', l: 'Tue' },
+		{ v: 'WE', l: 'Wed' },
+		{ v: 'TH', l: 'Thu' },
+		{ v: 'FR', l: 'Fri' },
+		{ v: 'SA', l: 'Sat' },
+		{ v: 'SU', l: 'Sun' }
+	];
+
+	function seed() {
+		return {
+			title: project?.title ?? '',
+			description: project?.description,
+			targetDate: project?.targetDate,
+			nature: project?.nature ?? (['obligation'] as NatureTag[]),
+			dailyBudgetMin: project?.dailyBudgetMin,
+			workingDays: project?.workingDays,
+			steps: []
+		};
+	}
+
+	const form = superForm(defaults(seed(), zod4(CreateProjectRequest)), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(CreateProjectRequest),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			try {
+				if (project) {
+					const updated = await api.updateProject(project.id, {
+						title: f.data.title,
+						description: f.data.description ?? null,
+						targetDate: f.data.targetDate ?? null,
+						nature: f.data.nature,
+						dailyBudgetMin: f.data.dailyBudgetMin ?? null,
+						workingDays: f.data.workingDays ?? null
+					});
+					onSaved(null, updated);
+				} else {
+					const detail = await api.createProject(f.data);
+					onSaved(detail, null);
+				}
+				open = false;
+			} catch {
+				toast.error("Couldn't save the project.");
+			}
+		}
+	});
+	const { form: formData, enhance, submitting, reset } = form;
+
+	// Re-seed whenever the modal opens for a (different) project.
+	let seededFor: string | null = null;
+	$effect(() => {
+		if (!open) {
+			seededFor = null;
+			return;
+		}
+		const key = project?.id ?? '__new__';
+		if (seededFor === key) return;
+		seededFor = key;
+		reset({ data: seed() });
+	});
+
+	function toggleNature(v: NatureTag) {
+		const cur = $formData.nature ?? [];
+		const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+		$formData.nature = next.length ? next : ['personal'];
+	}
+
+	const budgetValue = $derived(String($formData.dailyBudgetMin ?? 'unset'));
+	const budgetLabel = $derived(
+		BUDGETS.find((b) => b.v === budgetValue)?.l ?? `${budgetValue} minutes a day`
+	);
+	function setBudget(v: string) {
+		$formData.dailyBudgetMin = v === 'unset' ? undefined : Number(v);
+	}
+
+	function toggleDay(v: Weekday) {
+		const cur = $formData.workingDays ?? [];
+		const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+		// All seven (or none) selected means "any day" — store nothing.
+		$formData.workingDays = next.length === 0 || next.length === 7 ? undefined : next;
+	}
+</script>
+
+<ResponsiveModal
+	bind:open
+	title={project ? 'Edit project' : 'New project'}
+	description={project
+		? 'The frame around the steps: the deadline, the pace, whose time it draws from.'
+		: 'Name it and set the frame; the steps come next.'}
+	contentClass="sm:max-w-md"
+>
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>What are you building?</Form.Label>
+					<Input
+						{...props}
+						bind:value={$formData.title}
+						placeholder="Thesis, side app, the garden…"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="description">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>
+						A line about it <span class="text-muted-foreground">(optional)</span>
+					</Form.Label>
+					<Textarea
+						{...props}
+						bind:value={$formData.description}
+						rows={2}
+						maxlength={1000}
+						placeholder="What done looks like, why it matters…"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<div class="grid grid-cols-2 gap-3">
+			<Form.Field {form} name="targetDate">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							Finish by <span class="text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Input {...props} type="date" bind:value={$formData.targetDate} />
+					{/snippet}
+				</Form.Control>
+				<Form.Description>No date means paced, not deadlined.</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="dailyBudgetMin">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Time per day</Form.Label>
+						<Select.Root
+							type="single"
+							value={budgetValue}
+							onValueChange={setBudget}
+							name={props.name}
+						>
+							<Select.Trigger {...props}>{budgetLabel}</Select.Trigger>
+							<Select.Content>
+								{#each BUDGETS as b (b.v)}
+									<Select.Item value={b.v} label={b.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		</div>
+
+		<Form.Field {form} name="workingDays">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>On these days</Form.Label>
+					<div class="flex flex-wrap gap-1.5" {...props}>
+						{#each DAYS as d (d.v)}
+							{@const on = ($formData.workingDays ?? DAYS.map((x) => x.v)).includes(d.v)}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								aria-pressed={on}
+								onclick={() => toggleDay(d.v)}
+							>
+								{d.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>All lit means any day has room.</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="nature">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>What kind of time is it?</Form.Label>
+					<div class="flex flex-wrap gap-1.5" {...props}>
+						{#each NATURES as n (n.v)}
+							{@const on = ($formData.nature ?? []).includes(n.v)}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								aria-pressed={on}
+								title={n.d}
+								onclick={() => toggleNature(n.v)}
+							>
+								{n.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				Project sessions default to obligated time, under the ceiling; a passion project can re-tag
+				itself.
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<div class="flex justify-end gap-2 pt-1">
+			<Form.Button disabled={$submitting} class="w-full sm:w-auto">
+				{$submitting ? 'Saving…' : project ? 'Save' : 'Create project'}
+			</Form.Button>
+		</div>
+	</form>
+</ResponsiveModal>

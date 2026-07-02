@@ -43,6 +43,7 @@ type AppCorePathname =
 	| '/chat/availability'
 	| '/reader'
 	| '/todos'
+	| '/projects'
 	| '/goals'
 	| '/circle'
 	| '/share'

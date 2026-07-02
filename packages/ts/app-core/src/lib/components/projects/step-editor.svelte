@@ -1,0 +1,258 @@
+<script lang="ts">
+	/**
+	 * Add/edit one project step (docs/PROJECTS.md) — the manual form the
+	 * add_project_steps chat tool mirrors. Effort is a three-point estimate:
+	 * the likely figure anchors, and an optional range feeds the buffer and
+	 * the finish forecast. Dependencies are picked from the sibling steps;
+	 * the server rejects cycles at the door.
+	 */
+	import { CreateProjectStepRequest, type ProjectStep } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { toast } from 'svelte-sonner';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import * as Form from '@pendi/ui/form';
+	import { Input } from '@pendi/ui/input';
+	import { Textarea } from '@pendi/ui/textarea';
+	import { ChevronDown } from '@lucide/svelte';
+	import { api } from '$lib/api.js';
+
+	let {
+		open = $bindable(false),
+		projectId,
+		step = null,
+		siblings = [],
+		onSaved
+	}: {
+		open?: boolean;
+		projectId: string;
+		/** null = new step; a step = edit. */
+		step?: ProjectStep | null;
+		/** The project's other steps (dependency candidates). */
+		siblings?: ProjectStep[];
+		onSaved: () => void;
+	} = $props();
+
+	function seed() {
+		return {
+			title: step?.title ?? '',
+			note: step?.note,
+			dependsOn: step?.dependsOn ?? [],
+			estimateMin: step?.estimateMin,
+			optimisticMin: step?.optimisticMin,
+			pessimisticMin: step?.pessimisticMin,
+			targetDate: step?.targetDate,
+			requiredSkill: step?.requiredSkill,
+			order: step?.order
+		};
+	}
+
+	const form = superForm(defaults(seed(), zod4(CreateProjectStepRequest)), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(CreateProjectStepRequest),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			try {
+				if (step) {
+					await api.updateProjectStep(projectId, step.id, {
+						title: f.data.title,
+						note: f.data.note ?? null,
+						dependsOn: f.data.dependsOn,
+						estimateMin: f.data.estimateMin ?? null,
+						optimisticMin: f.data.optimisticMin ?? null,
+						pessimisticMin: f.data.pessimisticMin ?? null,
+						targetDate: f.data.targetDate ?? null
+					});
+				} else {
+					await api.addProjectStep(projectId, f.data);
+				}
+				onSaved();
+				open = false;
+			} catch {
+				toast.error("Couldn't save the step. Check it doesn't depend on itself through others.");
+			}
+		}
+	});
+	const { form: formData, enhance, submitting, reset } = form;
+
+	let rangeOpen = $state(false);
+	let seededFor: string | null = null;
+	$effect(() => {
+		if (!open) {
+			seededFor = null;
+			return;
+		}
+		const key = step?.id ?? '__new__';
+		if (seededFor === key) return;
+		seededFor = key;
+		reset({ data: seed() });
+		rangeOpen = Boolean(step?.optimisticMin || step?.pessimisticMin);
+	});
+
+	// Dependency candidates: every sibling except the step being edited.
+	const candidates = $derived(siblings.filter((s) => s.id !== step?.id));
+	function toggleDep(id: string) {
+		const cur = $formData.dependsOn ?? [];
+		$formData.dependsOn = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+	}
+</script>
+
+<ResponsiveModal
+	bind:open
+	title={step ? 'Edit step' : 'New step'}
+	description="Small enough to schedule, big enough to matter."
+	contentClass="sm:max-w-md"
+>
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>The step</Form.Label>
+					<Input
+						{...props}
+						bind:value={$formData.title}
+						placeholder="Draft the outline, wire the login flow…"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<div class="grid grid-cols-2 gap-3">
+			<Form.Field {form} name="estimateMin">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Likely effort (minutes)</Form.Label>
+						<Input
+							{...props}
+							type="number"
+							min="5"
+							max="4800"
+							step="5"
+							bind:value={$formData.estimateMin}
+							placeholder="60"
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="targetDate">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							Done by <span class="text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Input {...props} type="date" bind:value={$formData.targetDate} />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		</div>
+
+		<!-- The optional three-point range: honesty about spread, not homework. -->
+		<Collapsible.Root bind:open={rangeOpen}>
+			<Collapsible.Trigger
+				class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"
+			>
+				<span class="flex-1 text-left">
+					If you're less sure, give a range
+					<span class="font-normal text-muted-foreground">(optional)</span>
+				</span>
+				<ChevronDown
+					class="size-4 text-muted-foreground transition-transform {rangeOpen ? 'rotate-180' : ''}"
+				/>
+			</Collapsible.Trigger>
+			<Collapsible.Content>
+				<div class="grid grid-cols-2 gap-3 pt-3">
+					<Form.Field {form} name="optimisticMin">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>If it goes well</Form.Label>
+								<Input
+									{...props}
+									type="number"
+									min="5"
+									max="4800"
+									step="5"
+									bind:value={$formData.optimisticMin}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
+					<Form.Field {form} name="pessimisticMin">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>If it fights back</Form.Label>
+								<Input
+									{...props}
+									type="number"
+									min="5"
+									max="9600"
+									step="5"
+									bind:value={$formData.pessimisticMin}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
+				</div>
+				<p class="pt-2 text-[11px] text-muted-foreground">
+					The spread feeds the project's buffer and the finish range; the padding pools there, never
+					onto this step's dates.
+				</p>
+			</Collapsible.Content>
+		</Collapsible.Root>
+
+		{#if candidates.length}
+			<Form.Field {form} name="dependsOn">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							Waits on <span class="text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<div class="flex flex-wrap gap-1.5" {...props}>
+							{#each candidates as c (c.id)}
+								{@const on = ($formData.dependsOn ?? []).includes(c.id)}
+								<button
+									type="button"
+									class="max-w-full truncate rounded-full border px-2.5 py-1 text-xs transition-colors {on
+										? 'border-primary/50 bg-primary/10 font-medium'
+										: 'text-muted-foreground hover:bg-muted'}"
+									aria-pressed={on}
+									onclick={() => toggleDep(c.id)}
+								>
+									{c.title}
+								</button>
+							{/each}
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>This step won't schedule before these finish.</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+		{/if}
+
+		<Form.Field {form} name="note">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>
+						Notes <span class="text-muted-foreground">(optional)</span>
+					</Form.Label>
+					<Textarea {...props} bind:value={$formData.note} rows={2} maxlength={500} />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<div class="flex justify-end gap-2 pt-1">
+			<Form.Button disabled={$submitting} class="w-full sm:w-auto">
+				{$submitting ? 'Saving…' : step ? 'Save' : 'Add step'}
+			</Form.Button>
+		</div>
+	</form>
+</ResponsiveModal>
