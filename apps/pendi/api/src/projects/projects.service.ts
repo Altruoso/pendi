@@ -35,12 +35,7 @@ import {
   wouldCreateCycle,
   PROJECT_TUNING,
 } from '@pendi/engine';
-import {
-  AvatarRepository,
-  FriendshipRepository,
-  UserRepository,
-  type ProjectMemberRow,
-} from '@pendi/data';
+import { FriendshipRepository, type ProjectMemberRow } from '@pendi/data';
 import {
   ProjectMemberRepository,
   ProjectRepository,
@@ -49,6 +44,7 @@ import {
 import { ProfileRepository } from '../profile/profile.repository';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { UserResolver } from '../db/user-resolver.service';
 
 /** Fresh member rows start at the ProjectMember default: an hour a cycle. */
 const MEMBER_DEFAULT_CAPACITY_MIN = 60;
@@ -91,8 +87,7 @@ export class ProjectsService {
     private readonly members: ProjectMemberRepository,
     private readonly profiles: ProfileRepository,
     private readonly friendships: FriendshipRepository,
-    private readonly users: UserRepository,
-    private readonly avatars: AvatarRepository,
+    private readonly userResolver: UserResolver,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
@@ -830,19 +825,8 @@ export class ProjectsService {
     };
   }
 
-  /** Resolve wire PublicUsers (name/email + hasAvatar) the way circles does. */
-  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
-    const uniq = [...new Set(ids)];
-    const map = new Map<string, PublicUser>();
-    for (const id of uniq) {
-      const u = await this.users.publicById(id);
-      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
-    }
-    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
-    for (const [id, u] of map) {
-      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
-    }
-    return map;
+  private resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    return this.userResolver.resolve(ids);
   }
 
   /** Dependencies must point at real steps of THIS project and never loop.

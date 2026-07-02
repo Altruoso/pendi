@@ -29,6 +29,7 @@ import type {
   TimeWindow,
 } from "@pendi/types";
 import {
+  awakeWindow,
   parseClock,
   applyFocusWindow,
   baselineEnergy,
@@ -64,9 +65,12 @@ import { resolveDayConflicts } from "./resolve-day.js";
 import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
   bandFor,
+  busyIntervalsOf,
   clock,
   daysBetweenISO,
   durationMin,
+  firstFreeSlot,
+  blockSlug as slug,
   isFree,
   isoAt,
   minutesOfISO,
@@ -106,12 +110,6 @@ export function spreadDays(cadence: number): Weekday[] {
   for (let i = 0; i < n; i++) out.add(ORDER[Math.round((i * 7) / n) % 7]);
   return [...out];
 }
-
-const slug = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 
 const cap = (s: string): string =>
   s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
@@ -174,9 +172,7 @@ function goalBlock(
 export function buildBaseSchedule(
   profile: OnboardingProfile,
 ): RecurringBlock[] {
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const dayEnd = Math.min(sleep, 1439);
   const L = sleep - wake;
   const blocks: RecurringBlock[] = [];
@@ -752,9 +748,7 @@ function computeBalance(
   profile: OnboardingProfile,
   blocks: PlanBlock[],
 ): DayBalance {
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const waking = sleep - wake;
   const durOf = (b: PlanBlock) => durationMin(b.start, b.end);
   const obligatedMin = blocks
@@ -823,34 +817,12 @@ function placeReleaseBlock(
   releases?: MediaRelease[],
 ): PlanBlock | null {
   if (!releases?.length) return null;
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // leave wind-down rim
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 45) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 45) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 45) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
+  if (!slot) return null;
 
   const dur = Math.min(60, slot[1] - slot[0]);
   const first = releases[0];
@@ -926,34 +898,12 @@ function placePracticeReviewBlock(
   if (!best) return null;
   const p = best.p;
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55); // evening, after the day's load
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 30) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 30) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 30) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 30);
+  if (!slot) return null;
 
   const dur = Math.min(45, slot[1] - slot[0]);
   const pct = Math.round(best.r * 100);
@@ -1005,13 +955,7 @@ function placeNapBlock(
   if (until - from < 20) return null;
 
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
+  const busy = busyIntervalsOf(blocks, unfold);
 
   let best: number | null = null;
   let bestEnergy = Infinity;
@@ -1098,9 +1042,7 @@ function applyDetectedWorkouts(
   if (!workouts.length) return { blocks, notes: [] };
 
   const notes: string[] = [];
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
   const spanOf = (b: PlanBlock): Interval => {
     const s = unfold(minutesOfISO(b.start));
@@ -1310,9 +1252,7 @@ function placeExamPractice(
   // Absolute day index → rotation offset among free windows (variety/plasticity).
   const dayNum = daysBetweenISO("1970-01-01", date);
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const windDown = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
 
@@ -1518,8 +1458,7 @@ function applyFocusStyleTouches(
   const sticky = dials.disengagement === "sticky";
   if (!hard && !sticky) return blocks;
 
-  const wake = parseClock(profile.wake);
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const { unfold } = awakeWindow(profile);
   const startOf = (b: PlanBlock) => unfold(minutesOfISO(b.start));
   const endOf = (b: PlanBlock) =>
     Math.max(startOf(b) + 5, unfold(minutesOfISO(b.end)));

@@ -65,10 +65,9 @@ describe('ProjectsService.updateStep permissions', () => {
       projects as never,
       steps as never,
       members as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
+      {} as never, // profiles
+      {} as never, // friendships
+      {} as never, // userResolver
       undefined,
       undefined,
     );

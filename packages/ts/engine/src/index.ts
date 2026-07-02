@@ -40,7 +40,7 @@ export * from "./urgency.js";
 export * from "./cycle-donut.js";
 export * from "./pursuit-context.js";
 export * from "./health-context.js";
-export { today, addDays } from "./time.js";
+export { today, addDays, blockSlug } from "./time.js";
 
 /**
  * Generate a day for a profile with no stored schedule: build the base recurring

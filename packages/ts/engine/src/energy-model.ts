@@ -51,12 +51,20 @@ export function parseClock(hhmm: string): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-/** The awake window [wake, sleep) in minutes; sleep may extend past 1440. */
-function awakeWindow(profile: OnboardingProfile) {
+/**
+ * The awake window [wake, sleep) in minutes; sleep may extend past 1440 when it
+ * crosses midnight. `unfold` folds a raw minute-of-day into this frame (a time
+ * before wake belongs to the tail of the cycle → +1440). The single home for
+ * the "cycles, not days" frame — schedule/pursuits/projects/resolve-day all use
+ * it instead of re-deriving `parseClock(wake/sleep) + if (sleep <= wake) …`.
+ */
+export function awakeWindow(
+  profile: Pick<OnboardingProfile, "wake" | "sleep">,
+) {
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440; // sleep after midnight relative to wake
-  return { wake, sleep };
+  return { wake, sleep, unfold: (m: number) => (m < wake ? m + 1440 : m) };
 }
 
 /** Mid-sleep point (minutes, mod 1440) — the chronotype proxy. Computed in

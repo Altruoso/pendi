@@ -35,17 +35,18 @@ import {
   QUOTA_TUNING,
 } from "./catalog.js";
 import { energyAt } from "./energy-model.js";
-import { parseClock } from "./energy-model.js";
+import { awakeWindow, parseClock } from "./energy-model.js";
 import { defaultDelta } from "./activities.js";
 import { sleepNeedMin } from "./health.js";
 import {
   addDaysISO,
   bandFor,
+  busyIntervalsOf,
   clock,
   daysBetweenISO,
   durationMin,
+  firstFreeSlot,
   isoAt,
-  minutesOfISO,
   occursOn,
   rruleFor,
   weekdayOf,
@@ -375,9 +376,7 @@ export function obligatedCeilingFor(profile: OnboardingProfile): number {
   if (profile.quotas?.obligatedMaxMin != null) {
     return profile.quotas.obligatedMaxMin;
   }
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const waking = sleep - wake;
   const ceiling =
     waking - youTimeTargetFor(profile) - QUOTA_TUNING.maintenanceMin;
@@ -714,36 +713,15 @@ export function placePursuitBlock(
   const { p, d } = chosen;
   const obligation = hasTag(p, "obligation");
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const L = sleep - wake;
   // Leisure sessions live in the evening; obligation sessions take the
   // daytime (focus work at waking-day energy, leisure left intact).
   const from = wake + Math.round(L * (obligation ? 0.2 : 0.55));
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 45) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 45) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 45) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
+  if (!slot) return null;
 
   const remaining = pursuitRemainingMin(p);
   const dur = Math.max(
@@ -854,9 +832,7 @@ export function composeFinishPush(
     Math.max(PURSUIT_TUNING.pushDailyMinMin, wanted),
   );
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55);
   const until = sleep - 75; // wind-down anchors at sleep−60; leave its rim

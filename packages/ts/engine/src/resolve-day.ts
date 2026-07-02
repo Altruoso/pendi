@@ -21,7 +21,7 @@
  */
 import type { PlanBlock } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
-import { energyAt, parseClock } from "./energy-model.js";
+import { energyAt, awakeWindow } from "./energy-model.js";
 import { hyperfocusProne } from "./focus-style.js";
 import { GOAL_CONFIG } from "./goal-config.js";
 import {
@@ -78,11 +78,8 @@ export function resolveDayConflicts(
 ): DayResolution {
   const sticky = opts?.sticky === true;
   const hard = opts?.hard === true;
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
   // Unfold a wall-clock minute into the waking frame (early-AM ⇒ next day).
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const { wake, sleep, unfold } = awakeWindow(profile);
 
   const notes: string[] = [];
   const out: PlanBlock[] = [];

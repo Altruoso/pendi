@@ -4,7 +4,7 @@
  * Minutes-domain throughout; a day's waking frame may extend past 1440 when
  * sleep crosses midnight.
  */
-import type { EnergyLevel, Weekday } from "@pendi/types";
+import type { EnergyLevel, PlanBlock, Weekday } from "@pendi/types";
 
 export type Interval = [number, number];
 
@@ -122,9 +122,67 @@ export const durationMin = (startIso: string, endIso: string): number => {
   return e >= s ? e - s : e + 1440 - s;
 };
 
+/**
+ * Blocks → busy intervals in the waking frame, sorted by start (each ≥ 5 min so
+ * a zero-length block still blocks its minute). `unfold` maps a raw
+ * minute-of-day into the frame (see {@link awakeWindow}). The one place the
+ * "busy map" is built — every placement function shares it.
+ */
+export const busyIntervalsOf = (
+  blocks: PlanBlock[],
+  unfold: (m: number) => number,
+): Interval[] =>
+  blocks
+    .map((b) => {
+      const s = unfold(minutesOfISO(b.start));
+      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+      return [s, e] as Interval;
+    })
+    .sort((a, b) => a[0] - b[0]);
+
+/**
+ * The first consolidated free gap of at least `minLen` minutes within
+ * [from, until), scanning past the sorted `busy` intervals. Returns the slot
+ * (clamped to `until`) or null when nothing that long is free. Shared by the
+ * evening placement functions (release, practice-review, …).
+ */
+export function firstFreeSlot(
+  busy: Interval[],
+  from: number,
+  until: number,
+  minLen: number,
+): Interval | null {
+  let cursor = from;
+  let slot: Interval | null = null;
+  for (const [s, e] of busy) {
+    if (e <= cursor) continue;
+    if (s - cursor >= minLen) {
+      slot = [cursor, Math.min(s, until)];
+      break;
+    }
+    cursor = Math.max(cursor, e);
+    if (cursor >= until) break;
+  }
+  if (!slot && until - cursor >= minLen) slot = [cursor, until];
+  if (!slot || slot[1] - slot[0] < minLen) return null;
+  return slot;
+}
+
 /** Continuous energy value → display band. */
 export const bandFor = (v: number): EnergyLevel =>
   v >= 0.66 ? "high" : v >= 0.4 ? "medium" : "low";
 
 /** "HH:MM" of a minutes value for copy ("lights out ≈ 23:45"). */
 export const clockLabel = (min: number): string => clock(min);
+
+/**
+ * URL-safe slug used to build stable block uids (`commit-<slug>-<i>`,
+ * `goal-<slug>`, `practice-<slug>`, …). The one definition — schedule.ts builds
+ * uids with it and the API's plans path re-derives the same slug to MATCH those
+ * uids, so they must never drift.
+ */
+export const blockSlug = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");

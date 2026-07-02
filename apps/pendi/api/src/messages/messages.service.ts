@@ -33,12 +33,10 @@ import {
   type SendAttachment,
 } from '@pendi/types';
 import {
-  AvatarRepository,
   ChatMessageRepository,
   CircleMembershipRepository,
   CircleRepository,
   ConversationReadRepository,
-  DeletedUserRepository,
   FriendshipRepository,
   LibraryRepository,
   MessageReactionRepository,
@@ -53,6 +51,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ClipsService } from '../clips/clips.service';
 import { StorageService } from '../storage/storage.service';
+import { UserResolver } from '../db/user-resolver.service';
 import { EmbedService } from './embed.service';
 
 /** ClipKind subset of MessageMediaKind — the kinds Klipy can track. */
@@ -117,8 +116,7 @@ export class MessagesService {
     private readonly members: CircleMembershipRepository,
     private readonly circles: CircleRepository,
     private readonly users: UserRepository,
-    private readonly deletedUsers: DeletedUserRepository,
-    private readonly avatars: AvatarRepository,
+    private readonly userResolver: UserResolver,
     private readonly chatMessages: ChatMessageRepository,
     private readonly blocks: UserBlockRepository,
     private readonly reactions: MessageReactionRepository,
@@ -635,93 +633,107 @@ export class MessagesService {
     }
     const out: MessageMediaRow[] = [];
     for (const a of attachments) {
-      if (a.source === 'klipy') {
-        const ok = (u?: string): boolean =>
-          !u || !!this.clips?.isAllowedMediaUrl(u);
-        if (!ok(a.url) || !ok(a.previewUrl) || !ok(a.mp4Url)) {
-          throw new BadRequestException('Unrecognized media url');
-        }
-        out.push(
-          clean<MessageMediaRow>({
-            source: 'klipy',
-            kind: a.kind,
-            url: a.url,
-            previewUrl: a.previewUrl,
-            mp4Url: a.mp4Url,
-            width: a.width,
-            height: a.height,
-            blurPreview: a.blurPreview,
-            title: a.title,
-            sourceId: a.sourceId,
-          }),
-        );
-      } else {
-        if (!this.storage) {
-          throw new BadRequestException('Uploads are not available');
-        }
-        // Reject anything that could escape the prefix allowlist below: the key
-        // is an opaque client string, so a `..` / leading-slash / backslash /
-        // double-slash could (on some S3 gateways) resolve a different object.
-        // Also block the pre-transcode `raw/` staging area.
-        if (
-          a.key.includes('..') ||
-          a.key.includes('//') ||
-          a.key.includes('\\') ||
-          a.key.startsWith('/') ||
-          a.key.includes('/raw/')
-        ) {
-          throw new BadRequestException('Invalid attachment key');
-        }
-        // The sender's own message uploads, or a reusable library asset they're
-        // allowed to send (their own personal library, or the shared global one).
-        const isLibrary =
-          a.key.startsWith(`library/${userId}/`) ||
-          a.key.startsWith('library/global/');
-        if (!a.key.startsWith(`messages/${userId}/`) && !isLibrary) {
-          throw new BadRequestException('Invalid attachment key');
-        }
-        // Don't trust the client's mimeType/kind — re-validate the mime against
-        // the allowlist. For ordinary uploads the render kind is DERIVED from the
-        // mime; library assets are pre-transcoded WebP, so honor the picked
-        // gif/sticker kind (else they'd render as a plain image).
-        if (!ATTACH_MIME.has(a.mimeType)) {
-          throw new BadRequestException('Unsupported file type');
-        }
-        const kind: MessageMediaRow['kind'] =
-          isLibrary && (a.kind === 'gif' || a.kind === 'sticker')
-            ? a.kind
-            : a.mimeType.startsWith('image/')
-              ? 'image'
-              : a.mimeType.startsWith('video/')
-                ? 'video'
-                : a.mimeType.startsWith('audio/')
-                  ? 'audio'
-                  : 'file';
-        const head = await this.storage.headObjectAfterUpload(a.key);
-        if (!head) throw new BadRequestException('Attachment was not uploaded');
-        if (head.size > this.attachMaxBytes) {
-          throw new BadRequestException('Attachment is too large');
-        }
-        // A voice note carries its waveform peaks + duration so every viewer
-        // renders the same bars without decoding the (maybe-undecodable) blob.
-        const isAudio = kind === 'audio';
-        out.push(
-          clean<MessageMediaRow>({
-            source: 'upload',
-            kind,
-            key: a.key,
-            mimeType: a.mimeType,
-            width: a.width,
-            height: a.height,
-            filename: a.filename,
-            size: head.size,
-            durationMs: isAudio ? a.durationMs : undefined,
-            waveform: isAudio ? a.waveform : undefined,
-          }),
-        );
-      }
+      out.push(
+        a.source === 'klipy'
+          ? this.normalizeKlipyAttachment(a)
+          : await this.normalizeUploadAttachment(userId, a),
+      );
     }
     return out;
+  }
+
+  /** A Klipy CDN entry — echo its (host-allowlisted) urls to row form. Every
+   *  url must pass the allowlist, so a client can never smuggle an arbitrary one. */
+  private normalizeKlipyAttachment(
+    a: Extract<SendAttachment, { source: 'klipy' }>,
+  ): MessageMediaRow {
+    const ok = (u?: string): boolean =>
+      !u || !!this.clips?.isAllowedMediaUrl(u);
+    if (!ok(a.url) || !ok(a.previewUrl) || !ok(a.mp4Url)) {
+      throw new BadRequestException('Unrecognized media url');
+    }
+    return clean<MessageMediaRow>({
+      source: 'klipy',
+      kind: a.kind,
+      url: a.url,
+      previewUrl: a.previewUrl,
+      mp4Url: a.mp4Url,
+      width: a.width,
+      height: a.height,
+      blurPreview: a.blurPreview,
+      title: a.title,
+      sourceId: a.sourceId,
+    });
+  }
+
+  /** An upload — the key must live under the sender's own prefix (or a library
+   *  asset they may send), the mime must pass the allowlist, and the object must
+   *  exist within the size cap (HEADed here) so nothing is smuggled. */
+  private async normalizeUploadAttachment(
+    userId: string,
+    a: Extract<SendAttachment, { source: 'upload' }>,
+  ): Promise<MessageMediaRow> {
+    if (!this.storage) {
+      throw new BadRequestException('Uploads are not available');
+    }
+    // Reject anything that could escape the prefix allowlist below: the key
+    // is an opaque client string, so a `..` / leading-slash / backslash /
+    // double-slash could (on some S3 gateways) resolve a different object.
+    // Also block the pre-transcode `raw/` staging area.
+    if (
+      a.key.includes('..') ||
+      a.key.includes('//') ||
+      a.key.includes('\\') ||
+      a.key.startsWith('/') ||
+      a.key.includes('/raw/')
+    ) {
+      throw new BadRequestException('Invalid attachment key');
+    }
+    // The sender's own message uploads, or a reusable library asset they're
+    // allowed to send (their own personal library, or the shared global one).
+    const isLibrary =
+      a.key.startsWith(`library/${userId}/`) ||
+      a.key.startsWith('library/global/');
+    if (!a.key.startsWith(`messages/${userId}/`) && !isLibrary) {
+      throw new BadRequestException('Invalid attachment key');
+    }
+    // Don't trust the client's mimeType/kind — re-validate the mime against
+    // the allowlist. For ordinary uploads the render kind is DERIVED from the
+    // mime; library assets are pre-transcoded WebP, so honor the picked
+    // gif/sticker kind (else they'd render as a plain image).
+    if (!ATTACH_MIME.has(a.mimeType)) {
+      throw new BadRequestException('Unsupported file type');
+    }
+    const kind: MessageMediaRow['kind'] =
+      isLibrary && (a.kind === 'gif' || a.kind === 'sticker')
+        ? a.kind
+        : a.mimeType.startsWith('image/')
+          ? 'image'
+          : a.mimeType.startsWith('video/')
+            ? 'video'
+            : a.mimeType.startsWith('audio/')
+              ? 'audio'
+              : 'file';
+    const head = await this.storage.headObjectAfterUpload(a.key);
+    if (!head) throw new BadRequestException('Attachment was not uploaded');
+    if (head.size > this.attachMaxBytes) {
+      throw new BadRequestException('Attachment is too large');
+    }
+    // A voice note carries its waveform peaks + duration so every viewer
+    // renders the same bars without decoding the (maybe-undecodable) blob.
+    const isAudio = kind === 'audio';
+    return clean<MessageMediaRow>({
+      source: 'upload',
+      kind,
+      key: a.key,
+      mimeType: a.mimeType,
+      width: a.width,
+      height: a.height,
+      filename: a.filename,
+      size: head.size,
+      durationMs: isAudio ? a.durationMs : undefined,
+      waveform: isAudio ? a.waveform : undefined,
+    });
   }
 
   /** Snapshot up to MAX_REPLIES valid same-conversation parents (frozen at send). */
@@ -1022,27 +1034,9 @@ export class MessagesService {
     return [];
   }
 
-  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
-    const uniq = [...new Set(ids)];
-    const map = new Map<string, PublicUser>();
-    const missing: string[] = [];
-    for (const id of uniq) {
-      const u = await this.users.publicById(id);
-      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
-      else missing.push(id);
-    }
-    // A hard-deleted account keeps its circle messages but loses its `user`
-    // row — surface a tombstoned "Deleted user" so those messages still render.
-    if (missing.length) {
-      const deleted = await this.deletedUsers.filterDeleted(missing);
-      for (const id of deleted) {
-        map.set(id, { id, name: 'Deleted user', email: '', deleted: true });
-      }
-    }
-    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
-    for (const [id, u] of map) {
-      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
-    }
-    return map;
+  // A hard-deleted account keeps its circle messages but loses its `user` row —
+  // tombstoning surfaces a "Deleted user" so those messages still render.
+  private resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    return this.userResolver.resolve(ids, { tombstoneDeleted: true });
   }
 }

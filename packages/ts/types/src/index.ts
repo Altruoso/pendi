@@ -711,6 +711,22 @@ export const DayBalance = z.object({
 });
 export type DayBalance = z.infer<typeof DayBalance>;
 
+/** A quota with a user/suggested target and a 3-state adherence read —
+ *  you-time and social share this shape. */
+const TargetBand = z.object({
+  plannedMin: z.number().int().min(0),
+  targetMin: z.number().int().min(0),
+  state: z.enum(["under", "ok", "high"]),
+});
+/** A soft-band lens: planned against a floor/ceil research band, no hard
+ *  target and never an alarm — leisure and movement share this shape. */
+const LensBand = z.object({
+  plannedMin: z.number().int().min(0),
+  floorMin: z.number().int().min(0),
+  ceilMin: z.number().int().min(0),
+  state: z.enum(["none", "thin", "ok", "high"]),
+});
+
 /**
  * How the planned day sits against the user's per-cycle quotas
  * (docs/GOALS.md). States carry tone, not judgment: `under` you-time is a
@@ -724,39 +740,17 @@ export const QuotaReport = z.object({
     state: z.enum(["under", "ok"]),
   }),
   /** Solo discretionary time — social is reported separately below. */
-  youTime: z.object({
-    plannedMin: z.number().int().min(0),
-    targetMin: z.number().int().min(0),
-    state: z.enum(["under", "ok", "high"]),
-  }),
+  youTime: TargetBand,
   /** Connection time — its own category, never folded into you-time. */
-  social: z.object({
-    plannedMin: z.number().int().min(0),
-    targetMin: z.number().int().min(0),
-    state: z.enum(["under", "ok", "high"]),
-  }),
+  social: TargetBand,
   /** The user's ceiling when set, the suggested one otherwise. `loaded`
    *  is false on the user's own free days (no obligations scheduled) —
    *  free days are defined by THEIR schedule, never by the calendar. */
   /** The leisure LENS — character minutes across all budgets against a soft
    *  research band. A lens, not a quota: no user target, never an alarm. */
-  leisure: z
-    .object({
-      plannedMin: z.number().int().min(0),
-      floorMin: z.number().int().min(0),
-      ceilMin: z.number().int().min(0),
-      state: z.enum(["none", "thin", "ok", "high"]),
-    })
-    .optional(),
+  leisure: LensBand.optional(),
   /** Body-movement lens (WHO 2020: 150–300 moderate min/week ≈ 21–43/day). */
-  movement: z
-    .object({
-      plannedMin: z.number().int().min(0),
-      floorMin: z.number().int().min(0),
-      ceilMin: z.number().int().min(0),
-      state: z.enum(["none", "thin", "ok", "high"]),
-    })
-    .optional(),
+  movement: LensBand.optional(),
   obligated: z
     .object({
       plannedMin: z.number().int().min(0),
@@ -1786,36 +1780,48 @@ export type ProjectLogEntry = z.infer<typeof ProjectLogEntry>;
  * (Malcolm 1959; MacCrimmon & Ryavec 1962 on its limits). The 80-hour cap is
  * the WBS "8/80" work-package ceiling: bigger than that, break it down.
  */
-export const ProjectStep = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  title: z.string().min(1).max(160),
-  note: z.string().max(500).optional(),
-  /** Manual ordering (drag). Topology still wins: a step never schedules
-   *  before everything in `dependsOn` is done. */
-  order: z.number().int().min(0).default(0),
-  /** Step ids that must finish first — a DAG; cycles are rejected at the door. */
-  dependsOn: z.array(z.string()).default([]),
-  /** Most-likely effort, minutes. Absent → engine default (PROJECT_TUNING). */
+/** PERT three-point effort in minutes (most-likely / optimistic / pessimistic).
+ *  Absent → engine default (PROJECT_TUNING). Shared by the step entity and its
+ *  create variants; the update variant nulls a field to clear it. */
+const pertEffortOptional = {
   estimateMin: z.number().int().min(5).max(4800).optional(),
   optimisticMin: z.number().int().min(5).max(4800).optional(),
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
-  /** The user's desired finish for this step — scheduling honesty, not a whip. */
-  targetDate: z.iso.date().optional(),
-  /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
-   *  the synthesized risk leg (pooling into the buffer, never the dates);
-   *  `love` marks it hyperfocus-prone for the sticky dial. */
-  appeal: TaskAppeal.optional(),
-  status: ProjectStepStatus.default("todo"),
-  /** Minutes actually logged against this step. */
-  loggedMin: z.number().min(0).default(0),
-  /** (Hosted group projects) the member this step is assigned to. */
-  assignee: z.string().optional(),
-  /** (Hosted group projects) skill tag this step wants ("design", "code"…). */
-  requiredSkill: z.string().max(40).optional(),
-  createdAt: z.iso.datetime(),
-  completedAt: z.iso.datetime().optional(),
-});
+};
+const pertEffortNullable = {
+  estimateMin: z.number().int().min(5).max(4800).nullable(),
+  optimisticMin: z.number().int().min(5).max(4800).nullable(),
+  pessimisticMin: z.number().int().min(5).max(9600).nullable(),
+};
+
+export const ProjectStep = z
+  .object({
+    id: z.string(),
+    projectId: z.string(),
+    title: z.string().min(1).max(160),
+    note: z.string().max(500).optional(),
+    /** Manual ordering (drag). Topology still wins: a step never schedules
+     *  before everything in `dependsOn` is done. */
+    order: z.number().int().min(0).default(0),
+    /** Step ids that must finish first — a DAG; cycles are rejected at the door. */
+    dependsOn: z.array(z.string()).default([]),
+    /** The user's desired finish for this step — scheduling honesty, not a whip. */
+    targetDate: z.iso.date().optional(),
+    /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
+     *  the synthesized risk leg (pooling into the buffer, never the dates);
+     *  `love` marks it hyperfocus-prone for the sticky dial. */
+    appeal: TaskAppeal.optional(),
+    status: ProjectStepStatus.default("todo"),
+    /** Minutes actually logged against this step. */
+    loggedMin: z.number().min(0).default(0),
+    /** (Hosted group projects) the member this step is assigned to. */
+    assignee: z.string().optional(),
+    /** (Hosted group projects) skill tag this step wants ("design", "code"…). */
+    requiredSkill: z.string().max(40).optional(),
+    createdAt: z.iso.datetime(),
+    completedAt: z.iso.datetime().optional(),
+  })
+  .extend(pertEffortOptional);
 export type ProjectStep = z.infer<typeof ProjectStep>;
 
 export const Project = z.object({
@@ -1843,17 +1849,16 @@ export type Project = z.infer<typeof Project>;
 
 /** Inline step at project creation — deps reference positions in the same
  *  array (`dependsOnIndex`), mapped to real ids server-side. */
-export const CreateProjectStepInline = z.object({
-  title: z.string().min(1).max(160),
-  note: z.string().max(500).optional(),
-  estimateMin: z.number().int().min(5).max(4800).optional(),
-  optimisticMin: z.number().int().min(5).max(4800).optional(),
-  pessimisticMin: z.number().int().min(5).max(9600).optional(),
-  targetDate: z.iso.date().optional(),
-  appeal: TaskAppeal.optional(),
-  requiredSkill: z.string().max(40).optional(),
-  dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
-});
+export const CreateProjectStepInline = z
+  .object({
+    title: z.string().min(1).max(160),
+    note: z.string().max(500).optional(),
+    targetDate: z.iso.date().optional(),
+    appeal: TaskAppeal.optional(),
+    requiredSkill: z.string().max(40).optional(),
+    dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
+  })
+  .extend(pertEffortOptional);
 export type CreateProjectStepInline = z.infer<typeof CreateProjectStepInline>;
 
 export const CreateProjectRequest = z
@@ -1886,19 +1891,18 @@ export const UpdateProjectRequest = z
   .partial();
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
 
-export const CreateProjectStepRequest = z.object({
-  title: z.string().min(1).max(160),
-  note: z.string().max(500).optional(),
-  /** Ids of EXISTING steps this one waits on. */
-  dependsOn: z.array(z.string()).max(20).default([]),
-  estimateMin: z.number().int().min(5).max(4800).optional(),
-  optimisticMin: z.number().int().min(5).max(4800).optional(),
-  pessimisticMin: z.number().int().min(5).max(9600).optional(),
-  targetDate: z.iso.date().optional(),
-  appeal: TaskAppeal.optional(),
-  requiredSkill: z.string().max(40).optional(),
-  order: z.number().int().min(0).optional(),
-});
+export const CreateProjectStepRequest = z
+  .object({
+    title: z.string().min(1).max(160),
+    note: z.string().max(500).optional(),
+    /** Ids of EXISTING steps this one waits on. */
+    dependsOn: z.array(z.string()).max(20).default([]),
+    targetDate: z.iso.date().optional(),
+    appeal: TaskAppeal.optional(),
+    requiredSkill: z.string().max(40).optional(),
+    order: z.number().int().min(0).optional(),
+  })
+  .extend(pertEffortOptional);
 export type CreateProjectStepRequest = z.infer<typeof CreateProjectStepRequest>;
 
 export const UpdateProjectStepRequest = z
@@ -1906,15 +1910,13 @@ export const UpdateProjectStepRequest = z
     title: z.string().min(1).max(160),
     note: z.string().max(500).nullable(),
     dependsOn: z.array(z.string()).max(20),
-    estimateMin: z.number().int().min(5).max(4800).nullable(),
-    optimisticMin: z.number().int().min(5).max(4800).nullable(),
-    pessimisticMin: z.number().int().min(5).max(9600).nullable(),
     targetDate: z.iso.date().nullable(),
     appeal: TaskAppeal.nullable(),
     requiredSkill: z.string().max(40).nullable(),
     status: ProjectStepStatus,
     order: z.number().int().min(0),
   })
+  .extend(pertEffortNullable)
   .partial();
 export type UpdateProjectStepRequest = z.infer<typeof UpdateProjectStepRequest>;
 

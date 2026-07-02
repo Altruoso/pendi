@@ -12,7 +12,7 @@
  */
 import type { OnboardingProfile } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
-import { parseClock } from "./energy-model.js";
+import { awakeWindow } from "./energy-model.js";
 
 export interface EventBudget {
   /** Ideal number of distinct activity events for this person's day. */
@@ -38,9 +38,7 @@ const MAX_FOCUS = 3;
 
 /** Length of the waking window in minutes (handles wrap past midnight). */
 export function wakingMinutes(profile: OnboardingProfile): number {
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   return sleep - wake;
 }
 

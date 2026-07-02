@@ -39,16 +39,17 @@ import type {
 } from "@pendi/types";
 import { PROJECT_TUNING } from "./catalog.js";
 import { defaultDelta } from "./activities.js";
-import { energyAt, parseClock } from "./energy-model.js";
+import { energyAt, awakeWindow } from "./energy-model.js";
 import { obligatedCeilingFor } from "./pursuits.js";
 import {
   addDaysISO,
   bandFor,
+  busyIntervalsOf,
   daysBetweenISO,
+  firstFreeSlot,
   isoAt,
   minutesOfISO,
   weekdayOf,
-  type Interval,
 } from "./time.js";
 import { dayReferenceMs, todoDeadlineMs, urgencyScore } from "./urgency.js";
 
@@ -947,35 +948,18 @@ export function placeProjectBlock(
 
   // Daytime free-window sweep (the placePursuitBlock obligation path):
   // deadline work runs at waking-day energy, leaving the evening intact.
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.2);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
   const minSlot = PROJECT_TUNING.sessionMinMin;
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= minSlot) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= minSlot) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < minSlot) return none;
+  const slot = firstFreeSlot(
+    busyIntervalsOf(blocks, unfold),
+    from,
+    until,
+    minSlot,
+  );
+  if (!slot) return none;
 
   const remaining = Math.max(1, stepRemainingMin(step, optimistic));
   let dur = Math.min(
