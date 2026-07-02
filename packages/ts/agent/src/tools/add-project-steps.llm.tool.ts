@@ -1,0 +1,87 @@
+import { z } from "zod";
+import type { LlmTool } from "./types";
+
+/**
+ * Mirrors the step editor 1:1 (docs/PROJECTS.md): batch-add steps to an
+ * existing project. Dependencies reference existing step ids (from
+ * list_projects) or earlier positions in this batch (dependsOnIndex).
+ */
+const Step = z.object({
+  title: z.string().min(1).max(160),
+  note: z.string().max(500).optional(),
+  estimateMin: z.number().int().min(5).max(4800).optional(),
+  optimisticMin: z.number().int().min(5).max(4800).optional(),
+  pessimisticMin: z.number().int().min(5).max(9600).optional(),
+  targetDate: z.string().optional(),
+  dependsOn: z.array(z.string()).max(20).default([]),
+  dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
+});
+const Input = z.object({
+  projectId: z.string().min(1),
+  steps: z.array(Step).min(1).max(30),
+});
+
+export const addProjectStepsTool: LlmTool = {
+  declaration: {
+    name: "add_project_steps",
+    description:
+      "Add steps to an EXISTING project (call list_projects first for the projectId and existing step ids). Same decomposition rules as create_project: concrete deliverables ~15 min to ~4 h each, likely effort in estimateMin, honest wider pessimistic leg when unsure, dependencies only for real blockers. dependsOn takes EXISTING step ids; dependsOnIndex takes earlier positions within THIS batch. Steps land as editable fields; the user's edit wins.",
+    input_schema: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 30,
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              note: { type: "string" },
+              estimateMin: { type: "number", minimum: 5, maximum: 4800 },
+              optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
+              pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
+              targetDate: { type: "string", description: "YYYY-MM-DD" },
+              dependsOn: {
+                type: "array",
+                items: { type: "string" },
+                description: "Existing step ids this one waits on.",
+              },
+              dependsOnIndex: {
+                type: "array",
+                items: { type: "number" },
+                description: "Earlier positions in THIS batch it waits on.",
+              },
+            },
+            required: ["title"],
+          },
+        },
+      },
+      required: ["projectId", "steps"],
+    },
+  },
+  async run(ctx, input) {
+    const req = Input.parse(input);
+    const created: { id: string; title: string }[] = [];
+    for (const s of req.steps) {
+      const batchDeps = s.dependsOnIndex
+        .filter((i) => i < created.length)
+        .map((i) => created[i].id);
+      const step = await ctx.projects.addStep(ctx.userId, req.projectId, {
+        title: s.title,
+        note: s.note,
+        estimateMin: s.estimateMin,
+        optimisticMin: s.optimisticMin,
+        pessimisticMin: s.pessimisticMin,
+        targetDate: s.targetDate,
+        dependsOn: [...new Set([...s.dependsOn, ...batchDeps])],
+      });
+      created.push({ id: step.id, title: step.title });
+    }
+    return {
+      result: { ok: true, steps: created },
+      summary: `Added ${created.length} step${created.length === 1 ? "" : "s"} to the project`,
+    };
+  },
+};

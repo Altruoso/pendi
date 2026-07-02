@@ -3003,6 +3003,32 @@ export type AddAvailabilityGrantRequest = z.infer<
   typeof AddAvailabilityGrantRequest
 >;
 
+/** Ask AI to draft a decomposition for the project form's "✨ Draft steps"
+ *  button. The reply only ever PREFILLS the same editable step list; with no
+ *  key configured the form simply starts empty (`aiAvailable: false`). */
+export const SuggestProjectPlanRequest = z.object({
+  title: z.string().min(1).max(120),
+  description: z.string().max(1000).optional(),
+  targetDate: z.iso.date().optional(),
+});
+export type SuggestProjectPlanRequest = z.infer<
+  typeof SuggestProjectPlanRequest
+>;
+
+export const ProjectPlanSuggestion = z.object({
+  steps: z.array(CreateProjectStepInline).max(20).default([]),
+  note: z.string().max(240).optional(),
+});
+export type ProjectPlanSuggestion = z.infer<typeof ProjectPlanSuggestion>;
+
+export const SuggestProjectPlanResponse = z.object({
+  aiAvailable: z.boolean(),
+  suggestion: ProjectPlanSuggestion.optional(),
+});
+export type SuggestProjectPlanResponse = z.infer<
+  typeof SuggestProjectPlanResponse
+>;
+
 // ── Group projects (hosted-only layer over Projects) ─────────────────────────
 
 export const ProjectRole = z.enum(["owner", "member"]);

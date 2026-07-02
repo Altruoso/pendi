@@ -10,6 +10,8 @@ import {
   type OnboardingProfile,
   type SuggestKind,
   type SuggestResponse,
+  SuggestProjectPlanRequest,
+  SuggestProjectPlanResponse,
 } from '@pendi/types';
 import { inferAmenityTags, inferCategory } from '@pendi/engine';
 import {
@@ -25,6 +27,9 @@ import {
   parseSuggest,
   suggestHave,
   suggestUserContent,
+  PROJECT_PLAN_SYSTEM,
+  projectPlanUserContent,
+  parseProjectPlan,
 } from '@pendi/agent';
 import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
@@ -177,6 +182,48 @@ export class SuggestService {
       return { ...parsed.data, windows, aiAvailable: true };
     } catch (err) {
       this.logger.warn(`Exam suggest failed: ${(err as Error).message}`);
+      return empty;
+    }
+  }
+
+  /**
+   * Draft a step decomposition for the project form's "✨ Draft steps" button
+   * (docs/PROJECTS.md). Prompt + parser live in @pendi/agent's refine seam so
+   * the on-device BYOK path shares them verbatim. The reply only PREFILLS the
+   * editable step list; no key means the form simply starts empty.
+   */
+  async suggestProjectPlan(
+    req: SuggestProjectPlanRequest,
+  ): Promise<SuggestProjectPlanResponse> {
+    const empty: SuggestProjectPlanResponse = {
+      aiAvailable: this.aiAvailable,
+    };
+    if (!this.client) return empty;
+    try {
+      const msg = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 1200,
+        system: PROJECT_PLAN_SYSTEM,
+        messages: [
+          {
+            role: 'user',
+            content: projectPlanUserContent(
+              req,
+              new Date().toISOString().slice(0, 10),
+            ),
+          },
+        ],
+      });
+      const text = msg.content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('');
+      const parsed = parseProjectPlan(text);
+      if (!parsed) return empty;
+      return { aiAvailable: true, suggestion: parsed };
+    } catch (err) {
+      this.logger.warn(
+        `Project plan suggest failed: ${(err as Error).message}`,
+      );
       return empty;
     }
   }

@@ -2,7 +2,9 @@ import type {
 	EnrichAmenityResponse,
 	OnboardingProfile,
 	SuggestKind,
-	SuggestResponse
+	SuggestResponse,
+	SuggestProjectPlanRequest,
+	SuggestProjectPlanResponse
 } from '@pendi/types';
 import {
 	createBrowserAnthropic,
@@ -16,7 +18,10 @@ import {
 	parseEnrich,
 	parseSuggest,
 	suggestHave,
-	suggestUserContent
+	suggestUserContent,
+	PROJECT_PLAN_SYSTEM,
+	projectPlanUserContent,
+	parseProjectPlan
 } from '@pendi/agent';
 
 type Engine = typeof import('@pendi/engine');
@@ -69,6 +74,25 @@ export function makeLocalSuggest(
 	});
 
 	return {
+		/** "✨ Draft steps" for the project form — same prompt + parse as the
+		 *  hosted SuggestService via the refine seam; no key = empty form. */
+		suggestProjectPlan: async (
+			req: SuggestProjectPlanRequest
+		): Promise<SuggestProjectPlanResponse> => {
+			if (!byok.hasChat) return { aiAvailable: false };
+			try {
+				const parsed = parseProjectPlan(
+					await complete(
+						PROJECT_PLAN_SYSTEM,
+						projectPlanUserContent(req, new Date().toISOString().slice(0, 10)),
+						1200
+					)
+				);
+				return parsed ? { aiAvailable: true, suggestion: parsed } : { aiAvailable: true };
+			} catch {
+				return { aiAvailable: true };
+			}
+		},
 		/** AI "more ideas" for goals / amenities / feeds. No key → the empty,
 		 *  aiAvailable:false response (the curated presets still carry the UI). */
 		suggest: async (kind: SuggestKind): Promise<SuggestResponse> => {

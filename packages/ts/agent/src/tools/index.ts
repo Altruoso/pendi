@@ -35,6 +35,11 @@ import { trackRhythmTool } from "./track-rhythm.llm.tool";
 import { reclassifyBlockTool } from "./reclassify-block.llm.tool";
 import { setFocusStyleTool } from "./set-focus-style.llm.tool";
 import { breakDownTaskTool } from "./break-down-task.llm.tool";
+import { listProjectsTool } from "./list-projects.llm.tool";
+import { createProjectTool } from "./create-project.llm.tool";
+import { addProjectStepsTool } from "./add-project-steps.llm.tool";
+import { logProjectStepTool } from "./log-project-step.llm.tool";
+import { updateProjectTool } from "./update-project.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -68,6 +73,11 @@ export const LLM_TOOLS: LlmTool[] = [
   reclassifyBlockTool,
   setFocusStyleTool,
   breakDownTaskTool,
+  listProjectsTool,
+  createProjectTool,
+  addProjectStepsTool,
+  logProjectStepTool,
+  updateProjectTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

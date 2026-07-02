@@ -39,24 +39,33 @@ export async function buildContextBlock(
   // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
   const date = clock?.localTime.slice(0, 10) ?? today();
   const nowIso = new Date().toISOString();
-  const [plan, releases, todos, tracked, pastReleases, pursuits, rhythms] =
-    await Promise.all([
-      ctx.plans
-        .generateForDate(userId, date, { profile, health })
-        .catch(() => null),
-      ctx.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
-      ctx.todos.listByUser(userId).catch((): Todo[] => []),
-      ctx.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
-      ctx.releases
-        .forUser(
-          userId,
-          new Date(Date.now() - 30 * 86400000).toISOString(),
-          nowIso,
-        )
-        .catch((): MediaRelease[] => []),
-      ctx.pursuits.list(userId).catch(() => []),
-      ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
-    ]);
+  const [
+    plan,
+    releases,
+    todos,
+    tracked,
+    pastReleases,
+    pursuits,
+    rhythms,
+    projects,
+  ] = await Promise.all([
+    ctx.plans
+      .generateForDate(userId, date, { profile, health })
+      .catch(() => null),
+    ctx.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
+    ctx.todos.listByUser(userId).catch((): Todo[] => []),
+    ctx.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
+    ctx.releases
+      .forUser(
+        userId,
+        new Date(Date.now() - 30 * 86400000).toISOString(),
+        nowIso,
+      )
+      .catch((): MediaRelease[] => []),
+    ctx.pursuits.list(userId).catch(() => []),
+    ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
+    ctx.projects.list(userId).catch(() => []),
+  ]);
   const backlog = computeBacklog(
     tracked,
     [...pastReleases, ...releases],
@@ -165,6 +174,23 @@ export async function buildContextBlock(
           : undefined;
       return hltb ? { ...entry, hltb } : entry;
     }),
+    // Multi-step, deadline-driven work (docs/PROJECTS.md); list_projects has
+    // full step-level ids. Health is the CCPM fever verdict, never a guilt cue.
+    projects: projects.filter((li) => li.project.status === "active").length
+      ? projects
+          .filter((li) => li.project.status === "active")
+          .slice(0, 8)
+          .map((li) => ({
+            id: li.project.id,
+            title: li.project.title,
+            targetDate: li.project.targetDate,
+            health: li.health,
+            stepsDone: li.stepsDone,
+            stepsTotal: li.stepsTotal,
+            remainingMin: li.remainingMin,
+            projectedFinish: li.projectedFinish,
+          }))
+      : undefined,
     // Things they like coming back to that have gone quiet (overdue = days past
     // their cadence). Surfaced so chat can gently mention one if it fits —
     // never as a chore list. track_rhythm records/refreshes these.

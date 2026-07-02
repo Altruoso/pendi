@@ -35,6 +35,16 @@ import type {
   ClassifyGameResponse,
   GeoLocation,
   WeatherSummary,
+  Project,
+  ProjectDetail,
+  ProjectListItem,
+  ProjectStep,
+  ProjectLogEntry,
+  CreateProjectRequest,
+  UpdateProjectRequest,
+  CreateProjectStepRequest,
+  UpdateProjectStepRequest,
+  LogProjectStepRequest,
 } from "@pendi/types";
 
 export interface PlansPort {
@@ -94,6 +104,35 @@ export interface TodosPort {
 
 export interface RemindersPort {
   createFor(userId: string, reminder: Omit<Reminder, "id">): Promise<Reminder>;
+}
+
+export interface ProjectsPort {
+  list(userId: string): Promise<ProjectListItem[]>;
+  detail(userId: string, id: string): Promise<ProjectDetail>;
+  create(userId: string, req: CreateProjectRequest): Promise<ProjectDetail>;
+  update(
+    userId: string,
+    id: string,
+    req: UpdateProjectRequest,
+  ): Promise<Project>;
+  addStep(
+    userId: string,
+    projectId: string,
+    req: CreateProjectStepRequest,
+  ): Promise<ProjectStep>;
+  updateStep(
+    userId: string,
+    projectId: string,
+    stepId: string,
+    req: UpdateProjectStepRequest,
+  ): Promise<ProjectStep>;
+  logStep(
+    userId: string,
+    projectId: string,
+    stepId: string,
+    req: LogProjectStepRequest,
+    source?: ProjectLogEntry["source"],
+  ): Promise<ProjectDetail>;
 }
 
 export interface ProfilesPort {
@@ -169,6 +208,7 @@ export interface ToolCtx {
   rhythms: RhythmsPort;
   exams: ExamsPort;
   gameClassifier: GameClassifierPort;
+  projects: ProjectsPort;
   weather: WeatherPort;
 }
 

@@ -1,0 +1,104 @@
+import { z } from "zod";
+import { CreateProjectRequest } from "@pendi/types";
+import { DATE, type LlmTool } from "./types";
+
+/**
+ * Mirrors the project editor + the step decomposition form 1:1
+ * (docs/PROJECTS.md). The AI's decomposition PREFILLS the same editable
+ * steps the user could type by hand; the schedule math is the engine's
+ * alone. Inline steps reference each other by position (dependsOnIndex),
+ * mapped to real ids at the door.
+ */
+const Input = CreateProjectRequest;
+
+export const createProjectTool: LlmTool = {
+  declaration: {
+    name: "create_project",
+    description:
+      "Create a project: a goal broken into ordered steps with rough effort, optionally a deadline, that Pendi schedules into real days (distinct from a pursuit or a todo). Use when the user describes multi-step work: a thesis, an app, a renovation, an exam portfolio. DECOMPOSITION RULES (evidence-backed, docs/PROJECTS.md): steps are concrete deliverables sized ~15 minutes to ~4 hours of focused effort each (bigger belongs split); estimateMin is the LIKELY effort; when unsure add an honest optimisticMin/pessimisticMin with the pessimistic leg wider (overruns skew up); dependsOnIndex ONLY for real blockers (earlier array positions), not for mere niceness of order; NEVER invent a targetDate the user didn't give. Ask when the goal is too vague to decompose honestly (one clarifying question beats ten invented steps). Everything lands as editable form fields; the user's edit wins.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "1-120 chars." },
+        description: {
+          type: "string",
+          description: "What done looks like, why it matters (optional).",
+        },
+        targetDate: {
+          type: "string",
+          description: "YYYY-MM-DD deadline; omit for paced, not deadlined.",
+        },
+        nature: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["personal", "social", "obligation", "leisure"],
+          },
+          description:
+            "Whose time sessions draw from; default obligation (deadline work under the ceiling).",
+        },
+        dailyBudgetMin: {
+          type: "number",
+          minimum: 15,
+          maximum: 480,
+          description:
+            "The user's minutes per day for this project, if stated.",
+        },
+        workingDays: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+          },
+          description: "Only if the user restricts which days; omit = any day.",
+        },
+        steps: {
+          type: "array",
+          maxItems: 50,
+          description:
+            "The decomposition, in doing order. Each step's dependsOnIndex points at EARLIER positions in this array.",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              note: { type: "string" },
+              estimateMin: { type: "number", minimum: 5, maximum: 4800 },
+              optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
+              pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
+              targetDate: { type: "string", description: "YYYY-MM-DD" },
+              dependsOnIndex: {
+                type: "array",
+                items: { type: "number" },
+                description: "Indices of earlier steps this one waits on.",
+              },
+            },
+            required: ["title"],
+          },
+        },
+      },
+      required: ["title"],
+    },
+  },
+  async run(ctx, input) {
+    const req = Input.parse(input);
+    if (req.targetDate && !DATE.test(req.targetDate)) {
+      throw new Error("targetDate must be YYYY-MM-DD");
+    }
+    const detail = await ctx.projects.create(ctx.userId, req);
+    const finish = detail.schedule.projectedFinish;
+    return {
+      result: {
+        ok: true,
+        id: detail.project.id,
+        stepIds: detail.steps.map((s) => ({ id: s.id, title: s.title })),
+        projectedFinish: finish ?? null,
+        health: detail.schedule.health,
+      },
+      summary: `Started project "${req.title}"${
+        req.steps.length
+          ? ` with ${req.steps.length} step${req.steps.length === 1 ? "" : "s"}`
+          : ""
+      }${finish ? `, landing around ${finish}` : ""}`,
+    };
+  },
+};
