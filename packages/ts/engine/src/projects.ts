@@ -82,9 +82,16 @@ function effortTriple(
 ): { o: number; m: number; p: number } {
   const m = step.estimateMin ?? PROJECT_TUNING.defaultStepEstimateMin;
   const rawO = step.optimisticMin ?? PROJECT_TUNING.synthO * m;
+  // A dreaded step fights back: avoidance and re-approach widen its real
+  // spread, so the SYNTHESIZED pessimistic leg grows — pooling into the
+  // buffer, never onto the step's dates (docs/PROJECTS.md; the user's own
+  // explicit pessimisticMin is never second-guessed).
+  const dread = step.appeal === "dread" ? PROJECT_TUNING.dreadSpreadFactor : 1;
   const rawP =
     step.pessimisticMin ??
-    (optimistic ? PROJECT_TUNING.synthPOptimistic : PROJECT_TUNING.synthP) * m;
+    (optimistic ? PROJECT_TUNING.synthPOptimistic : PROJECT_TUNING.synthP) *
+      dread *
+      m;
   return { o: Math.min(rawO, m), m, p: Math.max(rawP, m) };
 }
 

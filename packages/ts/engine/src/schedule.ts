@@ -46,6 +46,7 @@ import {
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
 import { FOCUS_TUNING } from "./catalog.js";
+import { deadlineUrgency, dayReferenceMs, todoDeadlineMs } from "./urgency.js";
 import {
   activationCostOf,
   dialsOf,
@@ -142,6 +143,7 @@ function goalBlock(
     value: 0.6,
     recommendation: cfg.copy(goal.label),
     natures,
+    ...(goal.appeal ? { appeal: goal.appeal } : {}),
   };
 }
 
@@ -427,8 +429,11 @@ export function buildBaseSchedule(
     // activation dial says starting is the expensive part (§1).
     const highActivation =
       dials.activation === "hard" &&
-      activationCostOf({ category: goal.category }) >=
-        FOCUS_TUNING.activationCostHigh;
+      activationCostOf({
+        category: goal.category,
+        natures: goal.natures,
+        appeal: goal.appeal,
+      }) >= FOCUS_TUNING.activationCostHigh;
     const latest = sleep - cfg.avoidBeforeSleepMin;
     const win = effectiveWindow(goal);
     const [wb0, wb1] = windowBand(win);
@@ -597,6 +602,7 @@ function toPlanBlock(
     expectedEnergyDelta: defaultDelta(rb.activityType),
     value: rb.value,
     ...(rb.natures?.length ? { natures: rb.natures } : {}),
+    ...(rb.appeal ? { appeal: rb.appeal } : {}),
   };
 }
 
@@ -1405,6 +1411,7 @@ const PAUSE_CUE = "A good place to pause when you are ready";
 function applyFocusStyleTouches(
   blocks: PlanBlock[],
   profile: OnboardingProfile,
+  urgencyOf?: (b: PlanBlock) => number,
 ): PlanBlock[] {
   const dials = dialsOf(profile);
   const hard = dials.activation === "hard";
@@ -1428,7 +1435,9 @@ function applyFocusStyleTouches(
   return blocks.map((b) => {
     let out = b;
     if (hard && !neverScaffold(out)) {
-      const cost = activationCostOf(out);
+      // Urgency eases the wall: a due-now block activates on its own (delay
+      // aversion), so it gets no "start small" nudge it doesn't need.
+      const cost = activationCostOf(out, urgencyOf?.(out) ?? 0);
       if (cost >= FOCUS_TUNING.activationCostHigh) {
         if (out.activationCost == null) out = { ...out, activationCost: cost };
         if (!out.activation) {
@@ -1526,6 +1535,7 @@ export function expandSchedule(
             goal: mod.goal ?? rb.goal,
             category: mod.category ?? rb.category,
             natures: mod.natures ?? rb.natures,
+            appeal: mod.appeal === null ? undefined : (mod.appeal ?? rb.appeal),
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -1554,6 +1564,7 @@ export function expandSchedule(
         goal: o.patch.goal,
         category: o.patch.category,
         natures: o.patch.natures,
+        appeal: o.patch.appeal ?? undefined,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: o.patch.recommendation ?? "",
@@ -1699,7 +1710,24 @@ export function expandSchedule(
   // Attention-style finishing touches (docs/ATTENTION_STYLE.md): activation
   // scaffolds on hard-to-start blocks (§1) and soft surfacing cues on
   // hyperfocus-prone ones (§2). Unset dials leave every block untouched.
-  blocks = applyFocusStyleTouches(blocks, profile);
+  // Deadline urgency (projects, dated obligation pursuits) eases the wall:
+  // a due-now task is its own activator, so scaffolds concentrate on
+  // unengaging work whose deadline is far or absent.
+  const refMs = dayReferenceMs(date);
+  const urgencyOf = (b: PlanBlock): number => {
+    for (const p of opts.projects ?? []) {
+      if (p.targetDate && b.uid.startsWith(`project-${p.id}-`)) {
+        return deadlineUrgency(todoDeadlineMs(p.targetDate), refMs);
+      }
+    }
+    for (const p of opts.pursuits ?? []) {
+      if (p.targetDate && b.uid === pursuitStudyUid(p.id)) {
+        return deadlineUrgency(todoDeadlineMs(p.targetDate), refMs);
+      }
+    }
+    return 0;
+  };
+  blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.

@@ -24,6 +24,7 @@ import {
   generateDayPlan,
   healthAdjustedBaseline,
   resolveDayConflicts,
+  activationCostOf,
 } from "./index.js";
 
 const workCommitment: Commitment = {
@@ -200,23 +201,50 @@ describe("focusWindow: trapezoid-with-tail energy kernel (§6)", () => {
 });
 
 describe("activation 'hard': scaffolds + placement (§1)", () => {
-  it("a placed practice block carries its cost and an if-then cued on the previous block", () => {
+  it("scaffolds are task-specific: have-to work gets one, a chosen hobby never does", () => {
     const plan = generateDayPlan(withStyle({ activation: "hard" }), DATE);
-    const piano = plan.blocks.find((b) => b.interest === "piano")!;
-    expect(piano.activationCost).toBeGreaterThanOrEqual(0.7);
-    expect(piano.activation?.firstStep).toBeTruthy();
-    expect(piano.activation?.ifThen).toMatch(/^When .+, I will .+/);
-    // The cue names the block ending nearest before the practice block.
+    // The obligated work commitment is the classic wall: scaffolded, with an
+    // if-then cued on the block ending nearest before it.
+    const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
+    expect(work.activationCost).toBeGreaterThanOrEqual(0.7);
+    expect(work.activation?.firstStep).toBeTruthy();
+    expect(work.activation?.ifThen).toMatch(/^When .+, I will .+/);
     const prev = plan.blocks
-      .filter((b) => b !== piano && minutesOf(b.end) <= minutesOf(piano.start))
+      .filter((b) => b !== work && minutesOf(b.end) <= minutesOf(work.start))
       .sort((a, b) => minutesOf(b.end) - minutesOf(a.end))[0];
     expect(prev).toBeTruthy();
     expect(
-      piano.activation!.ifThen!.startsWith(`When ${prev.title} ends,`),
+      work.activation!.ifThen!.startsWith(`When ${prev.title} ends,`),
     ).toBe(true);
     // Warm and em-dash-free.
-    expect(piano.activation!.firstStep).not.toContain("—");
-    expect(piano.activation!.ifThen).not.toContain("—");
+    expect(work.activation!.firstStep).not.toContain("—");
+    expect(work.activation!.ifThen).not.toContain("—");
+    // A practice the person CHOSE (their own interest) is not hard to start
+    // by default: no patronizing "start small" on someone's passion.
+    const piano = plan.blocks.find((b) => b.interest === "piano")!;
+    expect(piano.activation).toBeUndefined();
+  });
+
+  it("appeal is the per-task override: dread scaffolds a hobby, love unscaffolds anything", () => {
+    // The same chosen practice, but the person says this one fights back.
+    const dreadProfile = withStyle({ activation: "hard" });
+    const dreadGoals = dreadProfile.goals.map((g) =>
+      g.label === "piano" ? { ...g, appeal: "dread" as const } : g,
+    );
+    const plan = generateDayPlan({ ...dreadProfile, goals: dreadGoals }, DATE);
+    const piano = plan.blocks.find((b) => b.interest === "piano")!;
+    expect(piano.appeal).toBe("dread");
+    expect(piano.activation?.ifThen).toBeTruthy();
+    // And a loved obligation stops being a wall.
+    expect(
+      activationCostOf({ kind: "work", activityType: "focus", appeal: "love" }),
+    ).toBeLessThan(0.7);
+  });
+
+  it("urgency dissolves the wall: a due-now dreaded task activates on its own", () => {
+    const dread = { appeal: "dread" as const };
+    expect(activationCostOf(dread, 0)).toBeGreaterThanOrEqual(0.7);
+    expect(activationCostOf(dread, 1)).toBeLessThan(0.7);
   });
 
   it("meals, rest, wind-down and the gentle start are never scaffolded", () => {
@@ -281,6 +309,8 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
         end: `${DATE}T23:00:00Z`,
         activityType: "leisure",
         category: "play",
+        // Absorption is per-task and declared: THIS game is the magnet.
+        appeal: "love",
       }),
     ];
     const bare = resolveDayConflicts(blocks, profile, DATE, baseline);
@@ -303,6 +333,22 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
       true,
     );
     expect(sticky.effectiveSleepMin).toBeGreaterThan(bare.effectiveSleepMin);
+    // The same block DREADED never chases: a hated event gets escaped as
+    // fast as possible, not overrun (the whole point of per-task appeal).
+    const dreadBlocks = blocks.map((b) =>
+      b.uid === "goal-game" ? { ...b, appeal: "dread" as const } : b,
+    );
+    const dreaded = resolveDayConflicts(
+      dreadBlocks,
+      profile,
+      DATE,
+      baseline,
+      new Set(),
+      { sticky: true },
+    );
+    expect(
+      dreaded.blocks.find((b) => b.uid === "wind-down")!.start.slice(11, 16),
+    ).toBe("22:00");
   });
 
   it("a meal never butts against a high-interest evening block (transition buffer)", () => {
@@ -317,6 +363,7 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
           startLocal: "19:30",
           durationMin: 60,
           activityType: "leisure",
+          appeal: "love",
         },
         source: "user",
         createdAt: "2026-06-08T00:00:00Z",

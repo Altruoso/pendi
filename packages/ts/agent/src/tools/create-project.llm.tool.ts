@@ -66,6 +66,12 @@ export const createProjectTool: LlmTool = {
               optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
               pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
               targetDate: { type: "string", description: "YYYY-MM-DD" },
+              appeal: {
+                type: "string",
+                enum: ["dread", "love"],
+                description:
+                  "Only when the user said how a step sits with them; dread widens its honest risk leg, love marks it absorbing.",
+              },
               dependsOnIndex: {
                 type: "array",
                 items: { type: "number" },

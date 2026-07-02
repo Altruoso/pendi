@@ -115,6 +115,20 @@ describe("stepEffortMin / stepSafetyMin", () => {
     expect(stepSafetyMin(step("a", { estimateMin: 100 }))).toBe(50);
   });
 
+  it("a dreaded step widens only its SYNTHESIZED risk leg (pooling into the buffer)", () => {
+    const base = step("a", { estimateMin: 60 });
+    const dread = step("b", { estimateMin: 60, appeal: "dread" });
+    expect(stepSafetyMin(dread)).toBeGreaterThan(stepSafetyMin(base));
+    // The user's own explicit pessimistic figure is never second-guessed.
+    const explicit = step("c", { estimateMin: 60, pessimisticMin: 90 });
+    const explicitDread = step("d", {
+      estimateMin: 60,
+      pessimisticMin: 90,
+      appeal: "dread",
+    });
+    expect(stepSafetyMin(explicitDread)).toBe(stepSafetyMin(explicit));
+  });
+
   it("widens the synthesized P to 1.75·M for an optimistic time sense", () => {
     // te = (51 + 240 + 105) / 6 = 66; SM = 45.
     expect(stepEffortMin(step("a"), true)).toBe(66);

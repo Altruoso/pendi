@@ -13,6 +13,7 @@ const Step = z.object({
   optimisticMin: z.number().int().min(5).max(4800).optional(),
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
   targetDate: z.string().optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
   dependsOn: z.array(z.string()).max(20).default([]),
   dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
 });
@@ -43,6 +44,12 @@ export const addProjectStepsTool: LlmTool = {
               optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
               pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
               targetDate: { type: "string", description: "YYYY-MM-DD" },
+              appeal: {
+                type: "string",
+                enum: ["dread", "love"],
+                description:
+                  "Only when the user said how a step sits with them ('I hate the paperwork part' -> dread). Dread widens its honest risk leg; love marks it absorbing.",
+              },
               dependsOn: {
                 type: "array",
                 items: { type: "string" },
@@ -75,6 +82,7 @@ export const addProjectStepsTool: LlmTool = {
         optimisticMin: s.optimisticMin,
         pessimisticMin: s.pessimisticMin,
         targetDate: s.targetDate,
+        appeal: s.appeal === "neutral" ? undefined : s.appeal,
         dependsOn: [...new Set([...s.dependsOn, ...batchDeps])],
       });
       created.push({ id: step.id, title: step.title });

@@ -91,6 +91,19 @@ const NatureTags = z
     return arr.length ? arr : ["personal"];
   });
 
+/**
+ * How a specific task sits with THIS person — their call, per task, never
+ * assumed from a category (docs/ATTENTION_STYLE.md: engagement is
+ * task-specific; interest drives hyperfocus, aversion drives avoidance —
+ * Ashinoff & Abu-Akel 2021; Volkow 2011). `love` marks work that absorbs
+ * them (guarded landing room when the sticky dial is on, never a "start
+ * small" nudge); `dread` marks work that fights back (a first step + honest
+ * padding, and no absorption buffer — dreaded work gets escaped, not
+ * overrun). Unset = neutral; the engine falls back to derived signals.
+ */
+export const TaskAppeal = z.enum(["dread", "neutral", "love"]);
+export type TaskAppeal = z.infer<typeof TaskAppeal>;
+
 // ── Accounts & auth (web is account-required) ─────────────────────────────────
 
 /** A public user account (never includes the password hash). */
@@ -283,6 +296,8 @@ export const Goal = z.object({
    *  leetcode is work for most, leisure for some madlads). Unset → a
    *  mechanical default from the category, shown in the form. */
   natures: z.array(NatureTag).optional(),
+  /** How this practice sits with them — see {@link TaskAppeal}. */
+  appeal: TaskAppeal.optional(),
 });
 export type Goal = z.infer<typeof Goal>;
 
@@ -580,6 +595,9 @@ export const PlanBlock = z.object({
   /** Nature tags carried from the seeding entity — the balance lens reads
    *  these; `kind` stays the budget the minutes land in. */
   natures: z.array(NatureTag).optional(),
+  /** How this task sits with the person — see {@link TaskAppeal}. Drives the
+   *  task-specific attention machinery (docs/ATTENTION_STYLE.md). */
+  appeal: TaskAppeal.optional(),
   /** Cost to BEGIN this block ∈ [0,1] — task initiation, distinct from the
    *  energy to SUSTAIN it (`energyRequirement`). Engine-derived default from
    *  interest/category; drives activation scaffolds when
@@ -1113,6 +1131,8 @@ export const RecurringBlock = z.object({
   /** Nature tags carried from whatever seeded this block (commitment, goal,
    *  pursuit) — the balance lens reads these, the kind stays the budget. */
   natures: z.array(NatureTag).optional(),
+  /** How this task sits with the person — see {@link TaskAppeal}. */
+  appeal: TaskAppeal.optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1152,6 +1172,8 @@ export const OverridePatch = z
      *  these (a funeral add is social+obligation; a watch party adds
      *  leisure). */
     natures: z.array(NatureTag),
+    /** How the task sits with them (`null` clears back to neutral). */
+    appeal: TaskAppeal.nullable(),
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;
@@ -1767,6 +1789,10 @@ export const ProjectStep = z.object({
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
   /** The user's desired finish for this step — scheduling honesty, not a whip. */
   targetDate: z.iso.date().optional(),
+  /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
+   *  the synthesized risk leg (pooling into the buffer, never the dates);
+   *  `love` marks it hyperfocus-prone for the sticky dial. */
+  appeal: TaskAppeal.optional(),
   status: ProjectStepStatus.default("todo"),
   /** Minutes actually logged against this step. */
   loggedMin: z.number().min(0).default(0),
@@ -1811,6 +1837,7 @@ export const CreateProjectStepInline = z.object({
   optimisticMin: z.number().int().min(5).max(4800).optional(),
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
   targetDate: z.iso.date().optional(),
+  appeal: TaskAppeal.optional(),
   requiredSkill: z.string().max(40).optional(),
   dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
 });
@@ -1855,6 +1882,7 @@ export const CreateProjectStepRequest = z.object({
   optimisticMin: z.number().int().min(5).max(4800).optional(),
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
   targetDate: z.iso.date().optional(),
+  appeal: TaskAppeal.optional(),
   requiredSkill: z.string().max(40).optional(),
   order: z.number().int().min(0).optional(),
 });
@@ -1869,6 +1897,7 @@ export const UpdateProjectStepRequest = z
     optimisticMin: z.number().int().min(5).max(4800).nullable(),
     pessimisticMin: z.number().int().min(5).max(9600).nullable(),
     targetDate: z.iso.date().nullable(),
+    appeal: TaskAppeal.nullable(),
     requiredSkill: z.string().max(40).nullable(),
     status: ProjectStepStatus,
     order: z.number().int().min(0),

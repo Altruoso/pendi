@@ -1,13 +1,26 @@
 /**
- * Attention-style helpers — the small pure vocabulary behind the focus dials
+ * Attention-style helpers — the pure vocabulary behind the focus dials
  * (docs/ATTENTION_STYLE.md; constants in catalog.ts `FOCUS_TUNING`). The
  * dials are functional, self-described engine modifiers: opt-in, never a
  * diagnosis, never named back to the user. Absent dials change nothing.
+ *
+ * THE DIALS GATE, THE TASK DECIDES. Attention dynamics are task-specific:
+ * hyperfocus is triggered by interest in THAT task, never by its category or
+ * difficulty (Ashinoff & Abu-Akel 2021), the activation wall stands in front
+ * of tasks that are unrewarding TO THIS PERSON (Volkow 2011), a dreaded task
+ * gets escaped as fast as possible rather than overrun, and urgency itself
+ * is an activator (delay aversion, Sonuga-Barke; the ICNU vocabulary). So a
+ * dial only turns the machinery on; WHICH blocks it touches is decided per
+ * task from the person's own declaration (`appeal` — always wins) and the
+ * task's signals: a featured interest, its nature tags (want-to vs have-to,
+ * user-declared per entity), and novelty. Category is at most a mild prior.
  */
 import type {
   ActivityType,
   FocusStyle,
   GoalCategory,
+  NatureTag,
+  TaskAppeal,
   TimeKind,
 } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
@@ -17,44 +30,98 @@ export function dialsOf(profile: { focusStyle?: FocusStyle }): FocusStyle {
   return profile.focusStyle ?? {};
 }
 
-/** The shape a block needs to answer the style questions. */
+/** The shape a block/goal/step needs to answer the style questions. */
 export interface FocusBlockish {
   uid?: string;
   kind?: TimeKind;
   category?: GoalCategory;
   activityType?: ActivityType;
   activationCost?: number;
+  /** Which declared interest this features, if any. */
+  interest?: string;
+  natures?: NatureTag[];
+  /** The person's own per-task call — see TaskAppeal. Always wins. */
+  appeal?: TaskAppeal;
+  /** False for one-off adds (novelty); true for the standing schedule. */
+  recurring?: boolean;
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** The person's per-task declaration as a sign: dread −1, love +1, else 0. */
+export function appealOf(b: FocusBlockish): -1 | 0 | 1 {
+  if (b.appeal === "love") return 1;
+  if (b.appeal === "dread") return -1;
+  return 0;
 }
 
 /**
- * Is this block the kind hyperfocus latches onto? Interest-triggered, never
- * difficulty-triggered (Ashinoff & Abu-Akel 2021): play/create goals, fresh
- * releases, and leisure-character blocks.
+ * Task-specific engagement ∈ [0,1] — how much THIS task pulls THIS person.
+ * The user's `appeal` dominates outright (their call is the ground truth);
+ * otherwise a deterministic floor adds the task's own signals: a featured
+ * interest or a tracked release (+), a leisure character the user gave it
+ * (+, restorative play — Vallerand's harmonious engagement), an obligation
+ * character without one (−, have-to — Milyavskaya 2015), novelty for one-off
+ * adds (+, ICNU's N), and mild category priors (chosen play/create lean
+ * engaging; practice/chores/deep work lean effortful) that every explicit
+ * signal overrides. Weights are calibrated defaults, labeled in the doc.
+ */
+export function engagementOf(b: FocusBlockish): number {
+  const a = appealOf(b);
+  if (a > 0) return 1;
+  if (a < 0) return 0;
+  let e = FOCUS_TUNING.engagementBase;
+  if (b.interest) e += FOCUS_TUNING.engagementInterest;
+  if (b.uid?.startsWith("release-")) e += FOCUS_TUNING.engagementInterest;
+  const natures = b.natures ?? [];
+  const leisureChar = natures.includes("leisure");
+  if (leisureChar) e += FOCUS_TUNING.engagementLeisure;
+  // Have-to without restorative character: an obligation nature, or plain
+  // obligated work time (kind "work" is the obligated budget by definition).
+  if (!leisureChar && (natures.includes("obligation") || b.kind === "work")) {
+    e -= FOCUS_TUNING.engagementObligation;
+  }
+  if (b.recurring === false) e += FOCUS_TUNING.engagementNovelty;
+  // Mild category priors — never decisive on their own.
+  if (b.category === "play" || b.category === "create") {
+    e += FOCUS_TUNING.engagementCategoryPrior;
+  } else if (
+    b.category === "practice" ||
+    b.category === "chores" ||
+    b.activityType === "focus"
+  ) {
+    e -= FOCUS_TUNING.engagementCategoryPrior;
+  }
+  return clamp01(e);
+}
+
+/**
+ * Is THIS block one hyperfocus latches onto? Purely engagement-gated: a
+ * loved or interest-featured task of ANY kind is prone (the classic
+ * all-night work session included), a dreaded one never is — dreaded work
+ * gets escaped, not overrun (Ashinoff & Abu-Akel 2021: interest-triggered,
+ * never difficulty-triggered).
  */
 export function hyperfocusProne(b: FocusBlockish): boolean {
-  return (
-    b.category === "play" ||
-    b.category === "create" ||
-    (b.uid?.startsWith("release-") ?? false) ||
-    b.activityType === "leisure"
-  );
+  return engagementOf(b) >= FOCUS_TUNING.hyperfocusEngagement;
 }
 
 /**
  * Derived cost to BEGIN a block ∈ [0,1] — task initiation, distinct from the
- * energy to sustain it. An explicit `activationCost` (user-set) always wins;
- * otherwise low-interest obligated focus work (practice, chores, work-kind
- * focus blocks) is expensive to start, everything else is the neutral default.
+ * energy to sustain it. An explicit `activationCost` (user/AI-set) wins.
+ * Otherwise the wall is as tall as the task is unengaging — and URGENCY
+ * tears it down: a due-now task activates on its own (delay aversion makes
+ * "finally starting at the deadline" the norm, not the exception), so
+ * scaffolds concentrate where they help: unengaging work with a far-off or
+ * absent deadline.
  */
-export function activationCostOf(b: FocusBlockish): number {
+export function activationCostOf(b: FocusBlockish, urgency = 0): number {
   if (b.activationCost != null) return b.activationCost;
-  if (b.category === "practice" || b.category === "chores") {
-    return FOCUS_TUNING.activationCostHigh;
-  }
-  if (b.kind === "work" && b.activityType === "focus") {
-    return FOCUS_TUNING.activationCostHigh;
-  }
-  return FOCUS_TUNING.activationCostDefault;
+  const wall =
+    FOCUS_TUNING.activationBase -
+    FOCUS_TUNING.activationSlope * engagementOf(b);
+  const u = clamp01(urgency);
+  return clamp01(wall * (1 - FOCUS_TUNING.urgencyRelief * u));
 }
 
 /**

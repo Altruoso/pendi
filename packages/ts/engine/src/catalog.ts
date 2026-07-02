@@ -237,6 +237,9 @@ export const PROJECT_TUNING = {
   synthO: 0.85,
   synthP: 1.5,
   synthPOptimistic: 1.75,
+  /** A dreaded step's synthesized pessimistic leg widens by this factor —
+   *  avoidance + re-approach are real risk; it pools into the buffer. */
+  dreadSpreadFactor: 1.25,
   /**
    * Pooled project buffer (RSEM, Newbold 1998; constants via Geekie & Steyn
    * 2008; Leach's floor; Goldratt's cap):
@@ -426,8 +429,29 @@ export const FOCUS_TUNING = {
    * reward-pathway findings justify, Volkow 2011).
    */
   anchorAfterBonus: 0.25,
-  /** §1 — derived cost to BEGIN a block: high for low-interest obligated
-   *  focus work (practice/chores/work-focus), the neutral default else. */
+  /**
+   * §1 — task-specific engagement, the floor under the person's own `appeal`
+   * (which always wins outright: love → 1, dread → 0). Signals: a featured
+   * interest / tracked release, the leisure vs obligation character the USER
+   * gave the entity (want-to vs have-to, Milyavskaya 2015), novelty for
+   * one-off adds (ICNU's N), and mild category priors explicit signals
+   * override. Calibrated defaults, labeled in docs/ATTENTION_STYLE.md.
+   */
+  engagementBase: 0.4,
+  engagementInterest: 0.35,
+  engagementLeisure: 0.3,
+  engagementObligation: 0.3,
+  engagementNovelty: 0.1,
+  engagementCategoryPrior: 0.15,
+  /** §2 — a block is hyperfocus-prone above this engagement (interest-
+   *  triggered, never difficulty-triggered — Ashinoff & Abu-Akel 2021). */
+  hyperfocusEngagement: 0.65,
+  /** §1 — the activation wall: cost = base − slope·engagement, then eased by
+   *  urgency (a due-now task activates on its own — delay aversion). A block
+   *  scaffolds at cost ≥ activationCostHigh. */
+  activationBase: 0.85,
+  activationSlope: 0.7,
+  urgencyRelief: 0.6,
   activationCostHigh: 0.7,
   activationCostDefault: 0.3,
   /**

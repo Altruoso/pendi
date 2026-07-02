@@ -58,6 +58,10 @@ te = (O + 4M + P) / 6        σ = (P − O) / 6        var = σ²
   `focusStyle.timeSense = "optimistic"` the synthesized `P` widens to
   `1.75·M` (`synthPOptimistic`) — the padding lands in the pooled buffer,
   never on the step (see below). Calibrated defaults, labeled as such.
+- A step marked `dread` (the per-task appeal) widens its SYNTHESIZED
+  pessimistic leg by `dreadSpreadFactor = 1.25` — avoidance and re-approach
+  are real risk, and it pools into the buffer, never onto dates; an explicit
+  user-entered pessimistic figure is never second-guessed.
 - The user's own estimate is never discarded or silently replaced —
   predictions stay rank-valid (r = .36–.77, Buehler 1994) — it is only
   buffered around.

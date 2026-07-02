@@ -6,7 +6,7 @@
 	 * the finish forecast. Dependencies are picked from the sibling steps;
 	 * the server rejects cycles at the door.
 	 */
-	import { CreateProjectStepRequest, type ProjectStep } from '@pendi/types';
+	import { CreateProjectStepRequest, type ProjectStep, type TaskAppeal } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { toast } from 'svelte-sonner';
@@ -43,6 +43,7 @@
 			optimisticMin: step?.optimisticMin,
 			pessimisticMin: step?.pessimisticMin,
 			targetDate: step?.targetDate,
+			appeal: step?.appeal,
 			requiredSkill: step?.requiredSkill,
 			order: step?.order
 		};
@@ -64,7 +65,8 @@
 						estimateMin: f.data.estimateMin ?? null,
 						optimisticMin: f.data.optimisticMin ?? null,
 						pessimisticMin: f.data.pessimisticMin ?? null,
-						targetDate: f.data.targetDate ?? null
+						targetDate: f.data.targetDate ?? null,
+						appeal: f.data.appeal ?? null
 					});
 				} else {
 					await api.addProjectStep(projectId, f.data);
@@ -207,6 +209,36 @@
 				</p>
 			</Collapsible.Content>
 		</Collapsible.Root>
+
+		<Form.Field {form} name="appeal">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>
+						How is this step for you? <span class="text-muted-foreground">(optional)</span>
+					</Form.Label>
+					<div class="flex flex-wrap gap-1.5" {...props}>
+						{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+							{@const on = $formData.appeal === a.v}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								aria-pressed={on}
+								onclick={() => ($formData.appeal = on ? undefined : (a.v as TaskAppeal))}
+							>
+								{a.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				A step that fights back gets a wider honest risk leg (it pools into the buffer); a step that
+				absorbs you gets landing room when your stopping dial is on.
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
 
 		{#if candidates.length}
 			<Form.Field {form} name="dependsOn">

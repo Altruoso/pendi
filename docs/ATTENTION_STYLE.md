@@ -33,6 +33,34 @@ per-number extractions in
 | `timeSense` | `reliable · optimistic` | wider transition gaps; wider effort spreads (padding pools into buffers) |
 | `focusWindow` | `{start, durationMin}` | a bounded boost-then-taper kernel on the energy curve |
 
+**The dials gate, the task decides.** Attention dynamics are task-specific:
+hyperfocus latches onto tasks that interest THIS person, never onto a category
+(Ashinoff & Abu-Akel 2021 — interest-triggered, never difficulty-triggered);
+the activation wall stands in front of tasks unrewarding to them (Volkow
+2011); a dreaded task gets escaped as fast as possible, not overrun; and
+urgency is itself an activator (delay aversion — starting at the deadline is
+the norm, not the exception). So a dial only turns machinery on; which blocks
+it touches is decided per task:
+
+- **`appeal`** — the person's own per-task call (`dread | neutral | love`),
+  settable on events, recurring practices, and project steps. It wins
+  outright: love ⇒ engagement 1, dread ⇒ 0.
+- **Engagement floor** (when appeal is unset), `engagementOf` in
+  `focus-style.ts`: base `0.4`, `+0.35` for a featured interest or tracked
+  release, `+0.3` for a leisure character the user gave the entity
+  (want-to — Vallerand's harmonious engagement), `−0.3` for an obligation
+  character or plain obligated work time without one (have-to — Milyavskaya
+  2015), `+0.1` novelty for one-off adds (ICNU's N), `±0.15` mild category
+  priors every explicit signal overrides. Calibrated defaults, labeled.
+- **Urgency relief**: the derived activation cost is
+  `(0.85 − 0.7·engagement) × (1 − 0.6·deadlineUrgency)` — a due-now task
+  activates on its own, so scaffolds concentrate on unengaging work whose
+  deadline is far or absent (projects and dated obligation pursuits feed
+  their deadline urgency in).
+- **Hyperfocus-prone** ⇔ engagement ≥ `0.65`: a loved WORK block gets landing
+  room (the classic all-night session); a dreaded leisure-shaped event never
+  does.
+
 ## 1. Activation — starting is the expensive part (`activation: "hard"`)
 
 The engine models energy to *sustain* a task; task *initiation* is a separate,
@@ -40,9 +68,10 @@ real cost (Barkley 1997: ADHD as self-regulation across time; Volkow 2011:
 motivation tracks reward-pathway function, r = 0.39–0.41, and correlates with
 inattention r ≈ −0.43 — neurobiology, not character). Two levers:
 
-**Activation scaffolds.** Blocks with high derived `activationCost`
-(low-interest obligated focus work) get a deterministic scaffold:
-a tiny first step and an **if-then plan** —
+**Activation scaffolds.** Blocks whose derived `activationCost` clears the
+bar — unengaging for THIS person (dreaded, or have-to without a featured
+interest) and not already activated by a near deadline — get a deterministic
+scaffold: a tiny first step and an **if-then plan** —
 
 ```
 "When <concrete cue>, I will <one tiny action>."
@@ -92,10 +121,12 @@ Abu-Akel 2021).
 
 Engine effects when `sticky`:
 
-- **Transition buffer** `stickyBufferMin = 15` after high-interest blocks
-  (play/create/media/games, releases) — sized past one "just one more"
-  re-engagement cycle (mean minimum episode 8–18 min, Groen 2020) — and
-  `stickyBufferPreSleepMin = 25` when the next anchor is wind-down/sleep.
+- **Transition buffer** `stickyBufferMin = 15` after hyperfocus-prone blocks
+  — engagement-gated per task (loved or interest-featured work of ANY kind;
+  never a dreaded event, which gets escaped rather than overrun) — sized past
+  one "just one more" re-engagement cycle (mean minimum episode 8–18 min,
+  Groen 2020), and `stickyBufferPreSleepMin = 25` when the next anchor is
+  wind-down/sleep.
 - **Wind-down honestly chases high-interest leisure**: the resolve-day pass
   treats a late-running high-interest block like a late class — wind-down
   lands after it with an honest note, instead of pretending they don't

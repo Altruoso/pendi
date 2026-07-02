@@ -441,7 +441,13 @@ export function quotaReportFor(
                   !(
                     b.natures?.includes("leisure") ||
                     b.activityType === "leisure"
-                  ),
+                  ) &&
+                  // Mastery restores only when it's want-to for THIS person:
+                  // a dreaded or purely have-to practice is effort, not
+                  // recovery (Sonnentag's mastery needs engagement; appeal
+                  // and the entity's own nature tags are the per-task call).
+                  b.appeal !== "dread" &&
+                  !(b.natures?.includes("obligation") && b.appeal !== "love"),
               )
               .reduce((n, b) => n + durOf(b), 0),
         )
