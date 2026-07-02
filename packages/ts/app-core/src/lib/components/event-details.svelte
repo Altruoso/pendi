@@ -212,6 +212,23 @@
 		{#if block.recommendation}
 			<p class="text-sm leading-relaxed">{block.recommendation}</p>
 		{/if}
+		{#if block.activation?.firstStep || block.activation?.ifThen}
+			<!-- Activation scaffold (docs/ATTENTION_STYLE.md): the tiny first step
+			     and the if-then plan, rendered gently; never a demand. -->
+			<div class="space-y-1 rounded-lg border border-dashed p-2.5 text-sm">
+				{#if block.activation.firstStep}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Start small:</span>
+						{block.activation.firstStep}
+					</p>
+				{/if}
+				{#if block.activation.ifThen}
+					<p class="text-muted-foreground text-xs leading-snug italic">
+						{block.activation.ifThen}
+					</p>
+				{/if}
+			</div>
+		{/if}
 		{#if block.interest}
 			<p class="text-muted-foreground flex items-center gap-1.5 text-xs">
 				<Sparkles class="size-3.5" /> Featuring {block.interest}

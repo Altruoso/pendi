@@ -818,6 +818,13 @@
 								<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
 									{block.recommendation}
 								</p>
+								{#if block.activation?.firstStep}
+									<!-- The activation scaffold: a tiny first step, shown only when
+									     the engine attached one (docs/ATTENTION_STYLE.md). -->
+									<p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs italic">
+										Start small: {block.activation.firstStep}
+									</p>
+								{/if}
 							{/if}
 							{#if interactive && onResize && !fact}
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
