@@ -31,7 +31,13 @@
 	let accountAvatarUrl = $state<string | null>(null);
 	let accountReminders = $state(0);
 
-	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
+	// Routes reached from the account/profile menu (Reader, Todos, Settings) —
+	// none belong to a page tab, so the profile avatar reads as "selected" on any
+	// of them. Kept in sync with account-menu.svelte's navigation targets.
+	const ACCOUNT_ROUTES = ['/reader', '/todos', '/settings'];
+	const onAccount = $derived(
+		ACCOUNT_ROUTES.some((r) => page.url.pathname === r || page.url.pathname.startsWith(`${r}/`))
+	);
 
 	// The active tab keeps its label; the rest collapse to icons (fits phones).
 	// `id` is the stable key the native Liquid Glass bar reports on tap; `sf`
@@ -55,6 +61,10 @@
 		},
 		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false }
 	];
+	// The account avatar's stable id. It's a SEPARATE element beside the tabs
+	// (an accessory), not a page tab — but the native bar still highlights it by
+	// this id when the user is on Settings (its home), so it reads as selected.
+	const ACCOUNT_ID = '__account__';
 	// Three tabs (Today · Chat · Life) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
@@ -63,11 +73,11 @@
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 	// The lit tab id, or null on routes with no tab of their own (e.g. settings).
 	const activeId = $derived(tabs.find(isActive)?.id ?? null);
-	// What the native bar highlights: the active tab; empty on Settings (a real
-	// page with no tab, so nothing is lit); otherwise the first tab. Defaulting
-	// to the first tab keeps Home lit on open even before the route resolves,
-	// while Settings still clears the selection.
-	const navSelectedId = $derived(activeId ?? (onSettings ? '' : tabs[0].id));
+	// What the native bar highlights: the active tab; the account avatar on any
+	// account route (its home — so the profile button reads as selected);
+	// otherwise the first tab. Defaulting to the first tab keeps Home lit on open
+	// even before the route resolves.
+	const navSelectedId = $derived(activeId ?? (onAccount ? ACCOUNT_ID : tabs[0].id));
 
 	const initials = $derived(initialsFromName(auth.user?.name));
 
@@ -164,13 +174,13 @@
 	// button beside it — its own element in the nav "container", not a tab.
 	// iOS renders it as a native tab-bar accessory (passed in `configure`);
 	// macOS as an overlay button (`setProfileButton`).
-	const ACCOUNT_ID = '__account__';
 	const navItems = (): NativeNavItem[] =>
 		tabs.map((t) => ({ id: t.id, title: t.label, sfSymbol: t.sf }));
 	const accountButton = (): NativeNavAccessory => ({
 		id: ACCOUNT_ID,
 		image: avatarData ?? undefined,
-		sfSymbol: avatarData ? undefined : 'person.crop.circle.fill'
+		sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
+		title: 'You'
 	});
 
 	function onNativeSelect(id: string) {
@@ -392,26 +402,34 @@
 		     the bell moved in. -->
 		<button
 			type="button"
-			aria-label="Account menu"
+			aria-label="You"
+			title="You"
+			aria-current={onAccount ? 'page' : undefined}
 			onclick={openAccount}
 			class={cn(
-				'relative flex min-h-11 items-center justify-center rounded-full px-1.5 transition-colors',
-				onSettings || accountOpen ? 'bg-primary/10' : 'hover:bg-muted'
+				'relative flex min-h-11 items-center rounded-full text-sm font-medium transition-colors',
+				onAccount ? 'gap-2 px-1.5 text-primary min-[390px]:pr-3' : 'justify-center px-1.5',
+				onAccount || accountOpen ? 'bg-primary/10' : 'hover:bg-muted'
 			)}
 		>
-			<Avatar.Root class="size-8">
-				{#if accountAvatarUrl}
-					<Avatar.Image src={accountAvatarUrl} alt="Your profile photo" />
+			<span class="relative flex">
+				<Avatar.Root class="size-8">
+					{#if accountAvatarUrl}
+						<Avatar.Image src={accountAvatarUrl} alt="Your profile photo" />
+					{/if}
+					<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
+				</Avatar.Root>
+				{#if accountReminders}
+					<span
+						class="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
+					>
+						{accountReminders > 9 ? '9+' : accountReminders}
+					</span>
 				{/if}
-				<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
-			</Avatar.Root>
-			{#if accountReminders}
-				<span
-					class="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
-				>
-					{accountReminders > 9 ? '9+' : accountReminders}
-				</span>
-			{/if}
+			</span>
+			<!-- Mirrors the tabs: only the selected (account) state shows its label,
+			     and even that hides on very narrow phones. -->
+			{#if onAccount}<span class="max-[389px]:hidden">You</span>{/if}
 		</button>
 	</nav>
 {/if}

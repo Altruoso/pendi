@@ -34,6 +34,8 @@ export interface NativeNavAccessory {
 	/** Bitmap (base64 / data URL) — takes precedence over `sfSymbol`. */
 	image?: string;
 	sfSymbol?: string;
+	/** Label under the avatar (e.g. "Profile"); iOS renders it like a tab title. */
+	title?: string;
 }
 
 export interface NativeNavConfig {
