@@ -732,9 +732,8 @@ describe("one-off wake override", () => {
   });
 
   it("the engine re-anchors a day to its wake override", async () => {
-    const { expandSchedule: expand, buildBaseSchedule: build } = await import(
-      "./index.js"
-    );
+    const { expandSchedule: expand, buildBaseSchedule: build } =
+      await import("./index.js");
     const overrides = [
       {
         id: `${DATE}:wake`,
@@ -785,9 +784,8 @@ describe("partial entrainment (§2d)", () => {
   });
 
   it("natural chronotype passes whole; work-imposed excess is attenuated", async () => {
-    const { circadianPhaseShift, healthAdjustedBaseline } = await import(
-      "./index.js"
-    );
+    const { circadianPhaseShift, healthAdjustedBaseline } =
+      await import("./index.js");
     // An owl (profile mid-sleep 05:00, +2h from reference) keeps the full shift.
     const owl = { ...profile, wake: "09:00", sleep: "01:00" };
     expect(circadianPhaseShift(owl, undefined, DATE)).toBe(120);

@@ -132,7 +132,10 @@ function goalBlock(
     ? [...new Set(goal.natures)]
     : natureDefaultsForCategory(goal.category);
   return {
-    uid: sitting > 1 ? `goal-${slug(goal.label)}-${sitting}` : `goal-${slug(goal.label)}`,
+    uid:
+      sitting > 1
+        ? `goal-${slug(goal.label)}-${sitting}`
+        : `goal-${slug(goal.label)}`,
     title: cap(goal.label),
     kind: kindForNatures(natures, cfg.kind),
     activityType: natures.includes("leisure")
@@ -474,106 +477,107 @@ export function buildBaseSchedule(
       days: Weekday[],
       dur: number,
     ): { s: number; days: Weekday[]; score: number } | null => {
-    let best: { s: number; days: Weekday[]; score: number } | null = null;
-    // The slot must leave room for commute + a transition gap on both sides.
-    for (
-      let s = wake + commute;
-      s + dur + commute <= Math.min(dayEnd, latest);
-      s += 5
-    ) {
-      const e = s + dur;
-      const freeDays = days.filter((d) => isFree(busy[d], s - pad, e + pad));
-      if (freeDays.length === 0) continue; // never "place" onto zero days
-      if (!freeDays.length) continue;
-      const mid = s + dur / 2;
-      const en = energyAt(curve, mid % 1440);
-      // Demand-matching: high-demand goals want high-energy slots, restful ones
-      // want the valleys, flexible ones sit near the middle, and creative work
-      // wants the OFF-peak — low-ish but still awake — where insight flows best
-      // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
-      const energyScore =
-        cfg.energyBias === "high"
-          ? en
-          : cfg.energyBias === "low"
-            ? 1 - en
-            : cfg.energyBias === "creative"
-              ? 1 - Math.abs(en - 0.35)
-              : 1 - Math.abs(en - 0.5);
-      const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
-      // Within a chosen window, prefer its center (replaces the old
-      // earliest-wins tiebreak that crammed goals into the early morning).
-      const centerCloseness =
-        win === "anytime" || wb1 <= wb0
-          ? 0
-          : 0.5 *
-            Math.max(
-              0,
-              1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2),
-            );
-      // Prefer slots that abut existing blocks — fewer awkward slivers of time.
-      const dayBusy = busy[freeDays[0]];
-      const adjacency = dayBusy.some(
-        ([a, b]) => Math.abs(s - pad - b) <= 5 || Math.abs(a - (e + pad)) <= 5,
-      )
-        ? 0.25
-        : 0;
-      // Behavioral momentum (§1, Mace 1988): hard-to-start work earns a bonus
-      // for starting directly AFTER an already-placed block — direction only,
-      // never before. 0 unless the activation dial is "hard".
-      const momentum =
-        highActivation &&
-        dayBusy.some(
-          ([, b]) =>
-            Math.abs(s - pad - b) <= 5 &&
-            !dreadEnds[freeDays[0]].some((d) => Math.abs(d - b) <= 1),
-        )
-          ? FOCUS_TUNING.anchorAfterBonus
-          : 0;
-      // Load shape (§4): shorter-varied interleaves (same-category adjacency
-      // penalized), fewer-longer consolidates (rewarded). 0 when unset.
-      const sameCategoryNear =
-        dials.loadShape != null &&
-        placedGoals[freeDays[0]].some(
-          (g) =>
-            g.category === goal.category &&
-            (Math.abs(s - pad - g.e) <= 5 || Math.abs(g.s - (e + pad)) <= 5),
-        );
-      const shapeTerm = !sameCategoryNear
-        ? 0
-        : dials.loadShape === "shorter-varied"
-          ? -FOCUS_TUNING.sameCategoryAdjacency
-          : FOCUS_TUNING.sameCategoryAdjacency;
-      // On long-obligation days, optional leisure belongs after the workday —
-      // don't spend the scarce pre-work morning on it.
-      const eveningBonus =
-        leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
-      // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
-      // With activation "hard" the trough is avoided for ALL hard-to-start
-      // goals regardless of energy bias (§1).
-      const dipPenalty =
-        (cfg.energyBias === "high" || highActivation) &&
-        mid >= lunchMin + 30 &&
-        mid <= lunchMin + 150
-          ? 0.35
-          : 0;
-      const score =
-        inWindow * 3 +
-        energyScore +
-        centerCloseness +
-        adjacency +
-        momentum +
-        shapeTerm +
-        eveningBonus -
-        dipPenalty;
-      if (
-        !best ||
-        freeDays.length > best.days.length ||
-        (freeDays.length === best.days.length && score > best.score)
+      let best: { s: number; days: Weekday[]; score: number } | null = null;
+      // The slot must leave room for commute + a transition gap on both sides.
+      for (
+        let s = wake + commute;
+        s + dur + commute <= Math.min(dayEnd, latest);
+        s += 5
       ) {
-        best = { s, days: freeDays, score };
+        const e = s + dur;
+        const freeDays = days.filter((d) => isFree(busy[d], s - pad, e + pad));
+        if (freeDays.length === 0) continue; // never "place" onto zero days
+        if (!freeDays.length) continue;
+        const mid = s + dur / 2;
+        const en = energyAt(curve, mid % 1440);
+        // Demand-matching: high-demand goals want high-energy slots, restful ones
+        // want the valleys, flexible ones sit near the middle, and creative work
+        // wants the OFF-peak — low-ish but still awake — where insight flows best
+        // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
+        const energyScore =
+          cfg.energyBias === "high"
+            ? en
+            : cfg.energyBias === "low"
+              ? 1 - en
+              : cfg.energyBias === "creative"
+                ? 1 - Math.abs(en - 0.35)
+                : 1 - Math.abs(en - 0.5);
+        const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
+        // Within a chosen window, prefer its center (replaces the old
+        // earliest-wins tiebreak that crammed goals into the early morning).
+        const centerCloseness =
+          win === "anytime" || wb1 <= wb0
+            ? 0
+            : 0.5 *
+              Math.max(
+                0,
+                1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2),
+              );
+        // Prefer slots that abut existing blocks — fewer awkward slivers of time.
+        const dayBusy = busy[freeDays[0]];
+        const adjacency = dayBusy.some(
+          ([a, b]) =>
+            Math.abs(s - pad - b) <= 5 || Math.abs(a - (e + pad)) <= 5,
+        )
+          ? 0.25
+          : 0;
+        // Behavioral momentum (§1, Mace 1988): hard-to-start work earns a bonus
+        // for starting directly AFTER an already-placed block — direction only,
+        // never before. 0 unless the activation dial is "hard".
+        const momentum =
+          highActivation &&
+          dayBusy.some(
+            ([, b]) =>
+              Math.abs(s - pad - b) <= 5 &&
+              !dreadEnds[freeDays[0]].some((d) => Math.abs(d - b) <= 1),
+          )
+            ? FOCUS_TUNING.anchorAfterBonus
+            : 0;
+        // Load shape (§4): shorter-varied interleaves (same-category adjacency
+        // penalized), fewer-longer consolidates (rewarded). 0 when unset.
+        const sameCategoryNear =
+          dials.loadShape != null &&
+          placedGoals[freeDays[0]].some(
+            (g) =>
+              g.category === goal.category &&
+              (Math.abs(s - pad - g.e) <= 5 || Math.abs(g.s - (e + pad)) <= 5),
+          );
+        const shapeTerm = !sameCategoryNear
+          ? 0
+          : dials.loadShape === "shorter-varied"
+            ? -FOCUS_TUNING.sameCategoryAdjacency
+            : FOCUS_TUNING.sameCategoryAdjacency;
+        // On long-obligation days, optional leisure belongs after the workday —
+        // don't spend the scarce pre-work morning on it.
+        const eveningBonus =
+          leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
+        // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
+        // With activation "hard" the trough is avoided for ALL hard-to-start
+        // goals regardless of energy bias (§1).
+        const dipPenalty =
+          (cfg.energyBias === "high" || highActivation) &&
+          mid >= lunchMin + 30 &&
+          mid <= lunchMin + 150
+            ? 0.35
+            : 0;
+        const score =
+          inWindow * 3 +
+          energyScore +
+          centerCloseness +
+          adjacency +
+          momentum +
+          shapeTerm +
+          eveningBonus -
+          dipPenalty;
+        if (
+          !best ||
+          freeDays.length > best.days.length ||
+          (freeDays.length === best.days.length && score > best.score)
+        ) {
+          best = { s, days: freeDays, score };
+        }
       }
-    }
-    return best;
+      return best;
     };
 
     // Cover the DECLARED cadence, not just one clock time: the user's cadence
