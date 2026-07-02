@@ -161,7 +161,7 @@
 		<Tabs.Root bind:value={tab.value} class="w-full">
 			<Tabs.List class="grid w-full grid-cols-3">
 				<Tabs.Trigger value="mylife">My life</Tabs.Trigger>
-				<Tabs.Trigger value="tending">What I'm tending</Tabs.Trigger>
+				<Tabs.Trigger value="tending">Cultivate</Tabs.Trigger>
 				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
