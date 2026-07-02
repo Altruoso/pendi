@@ -7,6 +7,7 @@
 	// instead of the desktop sidebar carrying a lone Settings link.
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
 	import { ChevronsUpDown, Goal, House, MessageCircle } from '@lucide/svelte';
@@ -68,7 +69,7 @@
 	<nav class="flex flex-col gap-1">
 		{#each tabs as t (t.href)}
 			{@const Icon = t.icon}
-			<a href={resolve(t.href)} class={linkClass(isActive(t))}>
+			<a href={resolvePath(t.href)} class={linkClass(isActive(t))}>
 				<Icon class="size-4" />
 				{t.label}
 				{#if t.href === '/chat' && chatUnread}

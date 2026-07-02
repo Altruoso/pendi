@@ -49,6 +49,7 @@ type AppCorePathname =
 	| '/settings'
 	| '/settings/profile'
 	| '/settings/essentials'
+	| '/settings/focus'
 	| '/settings/appearance'
 	| '/settings/notifications'
 	| '/settings/health'

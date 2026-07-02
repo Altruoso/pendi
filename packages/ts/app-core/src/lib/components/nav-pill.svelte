@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import { Goal, House, MessageCircle } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
@@ -181,7 +182,7 @@
 			return;
 		}
 		const t = tabs.find((x) => x.id === id);
-		if (t) void goto(resolve(t.href));
+		if (t) void goto(resolvePath(t.href));
 	}
 
 	/** Open the account menu (AccountMenu's ResponsiveModal handles presentation). */
@@ -330,7 +331,7 @@
 	{@const active = isActive(t)}
 	{@const Icon = t.icon}
 	<a
-		href={resolve(t.href)}
+		href={resolvePath(t.href)}
 		aria-label={t.label}
 		title={t.label}
 		aria-current={active ? 'page' : undefined}

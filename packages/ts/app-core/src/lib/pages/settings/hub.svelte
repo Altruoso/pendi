@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
@@ -8,6 +9,7 @@
 		User,
 		HeartPulse,
 		CalendarDays,
+		Focus,
 		Info,
 		KeyRound,
 		Palette,
@@ -55,6 +57,12 @@
 		},
 		// Commitments, Amenities and Hobbies now live in the Goals view ("My world"
 		// + Pursuits → Recurring practices) — they're app-specific, not profile.
+		{
+			href: '/settings/focus',
+			icon: Focus,
+			title: 'How you focus',
+			desc: 'Starting, stopping, recharging, and the shape of your day.'
+		},
 		{
 			href: '/settings/appearance',
 			icon: Palette,
@@ -140,7 +148,7 @@
 	{#each visibleSections as s (s.href)}
 		<button
 			type="button"
-			onclick={() => goto(resolve(s.href))}
+			onclick={() => goto(resolvePath(s.href))}
 			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
 		>
 			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">

@@ -90,6 +90,7 @@ test.describe('signed-in web users reach every settings subpage', () => {
 	const SUBPAGES: { path: string; heading: string }[] = [
 		{ path: '/settings/profile', heading: 'Personal details' },
 		{ path: '/settings/essentials', heading: 'Essentials' },
+		{ path: '/settings/focus', heading: 'How you focus' },
 		{ path: '/settings/appearance', heading: 'Appearance & accessibility' },
 		{ path: '/settings/notifications', heading: 'Notifications' },
 		{ path: '/settings/library', heading: 'Library' },
