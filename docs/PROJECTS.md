@@ -1,0 +1,283 @@
+# Pendi — Projects Model (multi-step, deadline-driven tracking)
+
+Projects are the structured sibling of pursuits: a goal decomposed into ordered
+steps with dependencies, three-point effort, and (optionally) a deadline the
+engine schedules toward. This document is the science of record; the
+deterministic parts are implemented 1:1 in `packages/ts/engine/src/projects.ts`
+(constants in `catalog.ts` `PROJECT_TUNING`), the data model is Zod in
+`packages/ts/types/src/index.ts` (`Project`, `ProjectStep`, `ProjectSchedule`),
+and the vendored sources live in [`docs/research/`](research/README.md#projects--scheduling-estimation--health-projectsmd)
+with per-number extractions in
+[`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
+
+> **Honesty & ethics.** Deadline math is where planning tools turn into
+> taskmasters. Ours must not: the health signal is a comfort cue with honest
+> options ("more time per day, a later date, or less scope"), never an alarm.
+> Where a constant is an engineering calibration rather than a measured
+> finding, this document says so.
+
+## The shape
+
+- A **project** carries a title, an optional `targetDate`, nature tags
+  (default `obligation` — deadline work draws from the obligated budget,
+  under the ceiling), an optional per-cycle `dailyBudgetMin`, and optional
+  `workingDays`.
+- A **step** is a leaf work package: three-point effort, optional
+  `dependsOn` (a DAG; cycles rejected at the door), optional `targetDate`,
+  a status (`todo | in-progress | done`), and logged minutes. "Blocked" is
+  always derived from `dependsOn`, never stored.
+- Everything the engine computes (`ProjectSchedule`) is **recomputed like a
+  day plan** — no schedule state is persisted, so replanning is free and the
+  baseline can never go stale (Herroelen & Leus 2002: continuously updating
+  the chain beats frozen baselines with arbitrary triggers).
+
+Step granularity follows the WBS tradition scaled to one person: the 100%
+rule and mutual exclusivity are invariants (NASA/SP-2010-3404; PMI's 8/80 is
+the numeric lineage), so the step editor nudges — never blocks — outside
+`stepNudgeMinMin = 15` ("fold this into a checklist?") and
+`stepNudgeMaxMin = 240` ("worth splitting?" — 4 h ≈ one cycle's project
+capacity, the personal-scale reporting-period rule, GAO-16-89G BP3/4).
+Depth is deliberately flat: a project → steps, ragged detail welcome
+(NASA guideline j: depth follows risk, never uniformity).
+
+## Effort: PERT three-point, honestly synthesized
+
+Each step's expected effort and spread (Malcolm 1959; error bounds per
+MacCrimmon & Ryavec 1962):
+
+```
+te = (O + 4M + P) / 6        σ = (P − O) / 6        var = σ²
+```
+
+- `M` = the user's most-likely estimate (`estimateMin`), default
+  `defaultStepEstimateMin = 60` when unset.
+- When only `M` is given, the engine synthesizes an **upward-skewed** range —
+  `O = 0.85·M`, `P = 1.5·M` (`synthO`, `synthP`) — skewed up because
+  elicitation error runs asymmetric (MacCrimmon & Ryavec: pessimistic bounds
+  err upward) and field overruns run 1.24–1.84× (Buehler 1994). With
+  `focusStyle.timeSense = "optimistic"` the synthesized `P` widens to
+  `1.75·M` (`synthPOptimistic`) — the padding lands in the pooled buffer,
+  never on the step (see below). Calibrated defaults, labeled as such.
+- The user's own estimate is never discarded or silently replaced —
+  predictions stay rank-valid (r = .36–.77, Buehler 1994) — it is only
+  buffered around.
+
+**Why per-step estimates are NOT multiplied up:** the planning fallacy says a
+best guess is ≈ the 30–40th percentile outcome (Buehler 1994: theses predicted
+33.9 days, actual 55.5; even stated worst cases underestimated the median).
+CCPM's answer — adopted here — is to treat the user's estimate as the
+*aggressive* (≈50%) figure and pool all safety into **one visible buffer** at
+the end, because per-task padding is eaten by Student Syndrome and
+Parkinson's Law (~⅔ of estimators admit embedding safety; padding didn't
+convert to earliness — Ghaffari & Emsley 2015). Pendi therefore never renders
+per-step due dates with embedded slack.
+
+## Dependencies and criticality (CPM)
+
+Forward/backward passes over the step DAG (Kelley & Walker 1959), computed in
+effort-days over the project's capacity calendar (working days ×
+`dailyBudgetMin`), not raw calendar days:
+
+```
+forward:   ES(s) = max EF(pred)          EF(s) = ES(s) + d(s)
+backward:  LF(s) = min LS(succ)          LS(s) = LF(s) − d(s)
+           (LF anchored at targetDate; a step's own targetDate caps its LF)
+float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
+```
+
+- Near-critical band: `TF ≤ max(1 day, 0.05 × remaining duration)`
+  (synthesized from GAO-16-89G's horizon-tailoring examples — GAO gives
+  examples, not a formula).
+- **Negative float is a first-class state**, "this deadline needs recovering
+  or renegotiating" — never silent compression (GAO-16-89G BP7).
+- Float is shared along a chain, so the UI shows chain-level slack, never
+  per-step budgets.
+- Single-resource caveat: with one person, CPM float alone overstates freedom;
+  effective slack = `min(precedence TF, capacity slack)` where capacity slack
+  = available minutes before the deadline minus remaining effort.
+- Expect few critical steps (~10% in Kelley's du Pont data): new/unplanned
+  work routes into high-float steps first, and "give it a push" suggestions
+  are offered only for critical ones.
+
+## Capacity fill: which minutes land on which days
+
+A serial fill (the user is one resource) walks working days from today:
+
+- Day capacity = `dailyBudgetMin` (default `defaultDailyBudgetMin = 60`),
+  bounded at placement time by the day's real obligated ceiling
+  (`obligatedCeilingFor`, docs/GOALS.md).
+- Steps fill in topological order (`dependsOn` first, then `order`), **one
+  step in progress at a time** (`wipStepsPerSession = 1`): interleaving
+  cognitively distinct work burns real switch cost (Rubinstein 2001: 0.65–1.0 s
+  per elementary switch, growing with complexity; Mark 2005: 25 min 26 s to
+  resume a dropped thread). Little's Law (Little 1961: `L = λW`) is surfaced
+  as copy when many projects run at once — with ~1 session/day and 3 projects
+  in flight, each advances every ~3 days; a soft cap
+  `projectsInFlightSoftCap = 3` warns, never forbids.
+- Sessions clamp to `[sessionMinMin = 25, sessionMaxMin = 90]` — the 90-min
+  ceiling doubles as the hyperfocus overrun cap (docs/ATTENTION_STYLE.md).
+  After ~100 min of cognitively demanding same-project work the plan inserts a
+  real break, not a micro one (`macroBreakMin = 15`): micro-breaks restore
+  vigor/fatigue (d ≈ 0.35) but demonstrably NOT performance on cognitive work
+  (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better,
+  never working better.
+- When two different projects must share a day, a
+  `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
+
+## The pooled buffer and the health signal (CCPM)
+
+Per-step safety margins aggregate into one project buffer (RSEM, Newbold 1998;
+formula constants per Geekie & Steyn 2008; Leach's floor):
+
+```
+SM(s) = P(s) − M(s)                          (per-step safety, minutes)
+PB    = clamp( √(Σ SM²) + 0.15·CC ,  0.25·CC ,  0.50·CC )
+```
+
+where `CC` = remaining chain length (Σ te of unfinished steps). The `0.15·CC`
+bias term covers merge/error/rework bias (Leach's 5–30% bands); the `0.25·CC`
+floor fixes RSEM's proven undersizing on short chains (<10 steps — exactly
+personal-project scale); the `0.50·CC` cap is Goldratt's rule, which Geekie &
+Steyn showed already exceeds the 99%-confidence buffer.
+
+**Fever chart** (recomputed statelessly on every read):
+
+```
+PC = chain complete      = done te / total te        (earned-value flavored:
+                                                      a done step earns its
+                                                      BUDGET, not its logged
+                                                      minutes — NASA/SP-2018-599)
+BC = buffer consumed     = 1 − slackDays / PB_days
+     slackDays           = working days between projected finish and targetDate
+health:  done      all steps done
+         ahead     slackDays ≥ PB_days (BC ≤ 0)
+         on-track  BC ≤ max(1/3, PC)
+         at-risk   BC ≤ max(2/3, PC + 1/3)
+         behind    otherwise, or projected finish past targetDate
+```
+
+The `max(…, PC)` terms encode the literature's *relative* zones — burning
+buffer no faster than you complete the chain is always green; zones are
+narrow early and generous late (Geekie & Steyn 2008; Herroelen & Leus 2002;
+zone constants are practitioner canon, labeled tunable). Without a
+`targetDate` there is nothing to miss **by design**: health stays `on-track`
+and the engine reports only the projected finish — no target, no pressure.
+
+`behind` never shouts. It offers the three honest levers: more minutes per
+cycle, a later date, or less scope — and when the remaining plan is provably
+over-optimistic the copy says so plainly (the TCPI > CPI + 0.05 re-plan
+signal, GAO-20-195G, is future work once per-user logging matures).
+
+## The projected finish is a range, not a date
+
+The deterministic chain-sum date is an **optimistic floor** — PERT's
+calculated mean is always biased optimistically at path merges, with network
+errors of 10–30% of the range (MacCrimmon & Ryavec 1962; GAO-16-89G: two
+parallel 60%-likely paths merge at 36%). So the engine runs a **seeded Monte
+Carlo** (`mcIterations = 5000`, within the 2.5k–10k industry band):
+
+- Per remaining step, sample a triangular distribution over `(O, M, P)` by
+  inverse CDF (exact moments: mean `(a+m+b)/3`, MacCrimmon & Ryavec) — chosen
+  because it needs only `sqrt`, which is correctly rounded per IEEE-754, so
+  the same seed gives byte-identical output on every platform.
+- PRNG = mulberry32 seeded from an FNV-1a hash of the project id + step
+  signature — same inputs → same percentiles, so re-renders are stable and
+  the engine stays pure (no `Math.random`).
+- Serial capacity fill per iteration (one resource serializes the DAG; in
+  group mode the DAG forward pass applies), then report **P50** ("likely")
+  and **P85** ("a safe promise") finish dates. P85 is the commitment
+  percentile (GAO uses P80 as the conservative promise; agile practice
+  standardizes P85).
+
+## Which step gets today's session (WSJF)
+
+Deciding *today's* project session among active projects reuses the urgency
+doctrine (`urgency.ts`, docs/GOALS.md) via Smith's rule — sequencing by
+weight/remaining-duration is provably optimal for total weighted completion
+time on a single processor (Smith 1956; WSJF is this rule with weight = cost
+of delay, Reinertsen 2009 — practitioner naming, peer-reviewed math):
+
+```
+score(project) = urgencyScore(deadline → targetDate) / remainingDays
+```
+
+with an **EDD override** — if any candidate would miss its deadline under
+WSJF order, the at-risk subset sorts by earliest deadline instead (EDD
+minimizes maximum tardiness, also Smith 1956). Ties break toward the
+longest-untouched project (anti-starvation). Within the chosen project, the
+next step is simply the first unblocked step in topological order, least
+slack first.
+
+`placeProjectBlock` then places at most **one** project session into the
+day's free time, mirroring `placePursuitBlock`: obligation-natured projects
+take daytime slots and count against the obligated ceiling; the block is
+`kind: "work"`, `activityType: "focus"`, uid `project-<projectId>-<stepId>`.
+Exam practice keeps strict precedence (a dated exam outranks a project
+session); pursuits place after projects (leisure yields to deadline work,
+except on you-time-starved days — the existing doctrine).
+
+## Group projects (hosted): dividing the work
+
+The division is a **deterministic multi-skill scheduler** (MSPSP), not an AI
+call — AI may only annotate the result. Members carry `dailyCapacityMin`,
+working days, time off, and skills with self-rated proficiency 1–5.
+
+Algorithm (priority-rule list scheduling; Kolisch & Hartmann 1999; Vermeire &
+Vanhoucke 2025; Snauwaert & Vanhoucke 2023):
+
+1. Backward CPM pass → `LF`, `LS`, successor counts.
+2. Feasibility gate: every step's `requiredSkill` must be covered by at least
+   one member — a missing skill is reported as a gap, never silently
+   scheduled around.
+3. Parallel schedule-generation over calendar days (natively absorbs time off
+   and per-day capacity): at each day, start eligible steps in priority order
+   — **min LF first, tie-break most-total-successors, then min LS, then id**
+   (LFT is the best-performing classic rule: within ~1.4–2.9% of best-known
+   on standard benchmarks).
+4. Assignment per step: among qualified members, pick the one who **finishes
+   it earliest** given current load and calendar (min-completion-time), with
+   scarce-skill members reserved for the steps that need them (lowest-breadth
+   first — save the generalists). Proficiency scales duration:
+   `duration = te / speed(level)` with `speed = {1: 0.8, 2: 0.9, 3: 1.0,
+   4: 1.12, 5: 1.25}` (`skillSpeed` — calibrated defaults in the varDur
+   tradition, Vermeire & Vanhoucke 2025; labeled tunable).
+5. A manual assignment always wins: the engine proposes for unassigned steps
+   only and reschedules around the user's picks.
+
+Expected quality at Pendi scale (tens of steps, 2–8 people): effectively
+optimal, in milliseconds, with zero model calls.
+
+## LLM seams (the science stays deterministic)
+
+Per the AI-is-never-a-gate rule, every AI touch maps 1:1 to a manual form:
+
+- **Decomposition** (`suggestProjectPlan`): proposes a step list with effort
+  triples — it PREFILLS the same editable step editor; the user's edit wins.
+  Zero keys → the form starts empty and works completely.
+- **Effort autofill** (`estimateStepEffort`): prefills the three-point triple.
+  The estimate form surfaces "last time, a step like this took you…" once
+  history exists — the recall-relevant prompt is the only intervention shown
+  to eliminate the planning fallacy (on-time 60.0% vs 29.3%, Buehler 1994
+  Study 4); the Kahneman & Tversky (1979) reference-class correction
+  (`corrected = classMean + ρ·(estimate − classMean)`) is the follow-up once
+  per-user actuals accumulate.
+- **Chat tools** (`create-project`, `add-project-steps`, `log-project-step`,
+  `set-project-pace`, `plan-project`) call the same services the forms call.
+  The scheduling math is never delegated to the model.
+
+## Sources
+
+Vendored PDFs + extractions: see
+[`research/README.md`](research/README.md#projects--scheduling-estimation--health-projectsmd)
+and [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
+Load-bearing: Kelley & Walker 1959 (CPM); Malcolm 1959 + MacCrimmon & Ryavec
+1962 (PERT and its limits); GAO-16-89G 2015 (schedule practice, merge bias);
+Goldratt 1997 / Newbold 1998 / Leach 1999 via Geekie & Steyn 2008 and
+Herroelen & Leus 2002 (CCPM buffers, fever zones); She, Chen & Hall 2021
+(parametric safety margins); Buehler, Griffin & Ross 1994 + Kahneman &
+Tversky 1979 + Flyvbjerg 2006 (planning fallacy, reference-class); Smith 1956
++ Little 1961 + Reinertsen 2009 (sequencing, WIP); Rubinstein 2001 + Mark
+2005 (switch cost); Lipke 2003 + NASA/SP-2018-599 + GAO-20-195G (earned
+value/schedule); Kolisch & Hartmann 1999 + Hartmann & Briskorn 2010 +
+Snauwaert & Vanhoucke 2023 + Vermeire & Vanhoucke 2025 (RCPSP/MSPSP);
+NASA/SP-2010-3404 (WBS); Albulescu 2022 (micro-breaks).

@@ -381,6 +381,53 @@ export const Personality = z.enum(["introvert", "extrovert"]);
 export type Personality = z.infer<typeof Personality>;
 
 /**
+ * A generically framed peak-focus window ("my mornings", "after coffee") —
+ * NOT medical, never assumes a substance. Feeds a bounded boost-then-taper
+ * kernel on the energy curve (docs/ATTENTION_STYLE.md) so demanding work is
+ * routed into the window and the post-window taper is protected.
+ */
+export const FocusWindow = z.object({
+  start: ClockTime,
+  durationMin: z.number().int().min(30).max(600),
+});
+export type FocusWindow = z.infer<typeof FocusWindow>;
+
+/**
+ * Attention style — how someone tends to work (docs/ATTENTION_STYLE.md).
+ * A set of functional, self-described dials that act as engine *modifiers*,
+ * mirroring the `personality` precedent: opt-in, never a diagnosis, never
+ * named back to the user. Every field optional; **absent = exactly today's
+ * behavior**, so existing profiles are untouched. Dials may change placement
+ * and what-counts-as-restorative, but never add pressure (no new targets to
+ * miss, no streaks, no red states).
+ */
+export const FocusStyle = z.object({
+  /** Task initiation cost. `hard` turns on activation scaffolding: tiny first
+   *  steps + if-then plans (Gollwitzer & Sheeran 2006; Gawrilow & Gollwitzer
+   *  2008 in ADHD) and anchoring hard-to-start work after engaging blocks
+   *  (temptation bundling, Milkman 2014). */
+  activation: z.enum(["easy", "hard"]).optional(),
+  /** Disengagement. `sticky` adds transition buffers after high-interest
+   *  blocks and protects downstream meals/movement/wind-down from overrun
+   *  (hyperfocus; Ashinoff & Abu-Akel 2021). Cues stay soft, never alarms. */
+  disengagement: z.enum(["easy", "sticky"]).optional(),
+  /** What restores. `engaged` lets mastery/control-flavored activity count as
+   *  restorative you-time, not only quiet minutes (Sonnentag & Fritz 2007's
+   *  mastery/control recovery experiences; optimal stimulation, Zentall). */
+  recharge: z.enum(["quiet", "engaged"]).optional(),
+  /** Day shape: `shorter-varied` = more, shorter, interleaved events;
+   *  `fewer-longer` = fewer consolidated immersive blocks. Drives the event
+   *  budget (docs/ENERGY_MODEL.md §5). */
+  loadShape: z.enum(["fewer-longer", "shorter-varied"]).optional(),
+  /** Time sense. `optimistic` pads estimates and transitions (planning
+   *  fallacy, Buehler 1994; time reproduction deficits in ADHD). */
+  timeSense: z.enum(["reliable", "optimistic"]).optional(),
+  /** Optional peak-focus window — see {@link FocusWindow}. Unset = no change. */
+  focusWindow: FocusWindow.optional(),
+});
+export type FocusStyle = z.infer<typeof FocusStyle>;
+
+/**
  * Versions of the legal documents the user accepted at signup. Bump when the
  * Privacy Policy or Terms change materially so a fresh acceptance is recorded.
  */
@@ -489,6 +536,10 @@ export const OnboardingProfile = z.object({
    *  introverts log social time (their deliberate spend), extroverts log
    *  you-time (theirs). Unset = in between / unsaid; nothing is asked. */
   personality: Personality.optional(),
+  /** Attention style — optional dials that tune placement, day shape, and
+   *  what counts as restorative (docs/ATTENTION_STYLE.md). Absent = exactly
+   *  today's behavior; never a diagnosis, never named back to the user. */
+  focusStyle: FocusStyle.optional(),
   /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
    *  Optional so pre-existing profiles validate; new signups always set it. */
   consent: Consent.optional(),
@@ -529,6 +580,21 @@ export const PlanBlock = z.object({
   /** Nature tags carried from the seeding entity — the balance lens reads
    *  these; `kind` stays the budget the minutes land in. */
   natures: z.array(NatureTag).optional(),
+  /** Cost to BEGIN this block ∈ [0,1] — task initiation, distinct from the
+   *  energy to SUSTAIN it (`energyRequirement`). Engine-derived default from
+   *  interest/category; drives activation scaffolds when
+   *  `focusStyle.activation === "hard"` (docs/ATTENTION_STYLE.md). */
+  activationCost: z.number().min(0).max(1).optional(),
+  /** Activation scaffold for hard-to-start blocks: a tiny first step and an
+   *  if-then plan (implementation intentions, Gollwitzer & Sheeran 2006;
+   *  effective in ADHD samples, Gawrilow & Gollwitzer 2008). Deterministic
+   *  templates by default; AI only refines the wording. */
+  activation: z
+    .object({
+      firstStep: z.string().max(200).optional(),
+      ifThen: z.string().max(240).optional(),
+    })
+    .optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
 
@@ -1648,6 +1714,262 @@ export const ClassifyGameResponse = z.object({
 });
 export type ClassifyGameResponse = z.infer<typeof ClassifyGameResponse>;
 
+/* ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
+ * The structured sibling of pursuits: a goal decomposed into ordered steps
+ * (a work-breakdown structure) with dependencies, three-point effort, and a
+ * deadline the deterministic engine schedules toward (CPM float, Kelley &
+ * Walker 1959; PERT effort, Malcolm 1959; an aggregated CCPM-style buffer as
+ * the health signal, Goldratt 1997). Fully useful with zero AI keys; AI only
+ * prefills the same editable forms (decomposition, estimates). Group projects
+ * (members, assignment) are a hosted-only layer on the same entities. */
+
+/** Lifecycle of a project (mirrors PursuitStatus). */
+export const ProjectStatus = z.enum(["active", "done", "shelved"]);
+export type ProjectStatus = z.infer<typeof ProjectStatus>;
+
+/** Lifecycle of one step. "Blocked" is DERIVED from `dependsOn`, never stored. */
+export const ProjectStepStatus = z.enum(["todo", "in-progress", "done"]);
+export type ProjectStepStatus = z.infer<typeof ProjectStepStatus>;
+
+/** One logged-effort event. Corrections are just negative deltas. */
+export const ProjectLogEntry = z.object({
+  at: z.iso.datetime(),
+  /** Which step the minutes landed on (absent for project-level notes). */
+  stepId: z.string().optional(),
+  /** Signed logged minutes. */
+  deltaMin: z.number(),
+  note: z.string().max(200).optional(),
+  source: z.enum(["user", "llm"]).default("user"),
+});
+export type ProjectLogEntry = z.infer<typeof ProjectLogEntry>;
+
+/**
+ * One step of a project — its own row (individually reorderable, dependency-
+ * linked, and assignable in group projects). Effort is a PERT three-point:
+ * `estimateMin` (most likely) anchors; optimistic/pessimistic refine the
+ * expected effort te = (O + 4M + P) / 6 and its spread σ = (P − O) / 6
+ * (Malcolm 1959; MacCrimmon & Ryavec 1962 on its limits). The 80-hour cap is
+ * the WBS "8/80" work-package ceiling: bigger than that, break it down.
+ */
+export const ProjectStep = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  title: z.string().min(1).max(160),
+  note: z.string().max(500).optional(),
+  /** Manual ordering (drag). Topology still wins: a step never schedules
+   *  before everything in `dependsOn` is done. */
+  order: z.number().int().min(0).default(0),
+  /** Step ids that must finish first — a DAG; cycles are rejected at the door. */
+  dependsOn: z.array(z.string()).default([]),
+  /** Most-likely effort, minutes. Absent → engine default (PROJECT_TUNING). */
+  estimateMin: z.number().int().min(5).max(4800).optional(),
+  optimisticMin: z.number().int().min(5).max(4800).optional(),
+  pessimisticMin: z.number().int().min(5).max(9600).optional(),
+  /** The user's desired finish for this step — scheduling honesty, not a whip. */
+  targetDate: z.iso.date().optional(),
+  status: ProjectStepStatus.default("todo"),
+  /** Minutes actually logged against this step. */
+  loggedMin: z.number().min(0).default(0),
+  /** (Hosted group projects) the member this step is assigned to. */
+  assignee: z.string().optional(),
+  /** (Hosted group projects) skill tag this step wants ("design", "code"…). */
+  requiredSkill: z.string().max(40).optional(),
+  createdAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().optional(),
+});
+export type ProjectStep = z.infer<typeof ProjectStep>;
+
+export const Project = z.object({
+  id: z.string(),
+  title: z.string().min(1).max(120),
+  /** What it is and why it matters — context the AI reads for decomposition. */
+  description: z.string().max(1000).optional(),
+  /** The deadline the schedule works back from. Absent → paced, not deadlined. */
+  targetDate: z.iso.date().optional(),
+  status: ProjectStatus.default("active"),
+  /** WHOSE time sessions draw from. Default obligation — deadline-driven work
+   *  under the obligated ceiling; a passion project can re-tag itself. */
+  nature: NatureTags.default(["obligation"]),
+  /** Per-cycle minutes the user gives this project (the "x hours a day").
+   *  Absent → the engine derives a share of free capacity. */
+  dailyBudgetMin: z.number().int().min(15).max(480).optional(),
+  /** Which weekdays get sessions. Absent → every day has room. */
+  workingDays: z.array(Weekday).optional(),
+  sortOrder: z.number().int().min(0).optional(),
+  log: z.array(ProjectLogEntry).default([]),
+  createdAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().optional(),
+});
+export type Project = z.infer<typeof Project>;
+
+/** Inline step at project creation — deps reference positions in the same
+ *  array (`dependsOnIndex`), mapped to real ids server-side. */
+export const CreateProjectStepInline = z.object({
+  title: z.string().min(1).max(160),
+  note: z.string().max(500).optional(),
+  estimateMin: z.number().int().min(5).max(4800).optional(),
+  optimisticMin: z.number().int().min(5).max(4800).optional(),
+  pessimisticMin: z.number().int().min(5).max(9600).optional(),
+  targetDate: z.iso.date().optional(),
+  requiredSkill: z.string().max(40).optional(),
+  dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
+});
+export type CreateProjectStepInline = z.infer<typeof CreateProjectStepInline>;
+
+export const CreateProjectRequest = z
+  .object({
+    title: z.string().min(1).max(120),
+    description: z.string().max(1000).optional(),
+    targetDate: z.iso.date().optional(),
+    nature: NatureTags.optional(),
+    dailyBudgetMin: z.number().int().min(15).max(480).optional(),
+    workingDays: z.array(Weekday).optional(),
+    /** Steps created with the project (the decomposition form / WBS prefill). */
+    steps: z.array(CreateProjectStepInline).max(50).default([]),
+  })
+  .refine(
+    (r) => r.steps.every((s, i) => s.dependsOnIndex.every((d) => d < i)),
+    { message: "A step can only depend on steps listed before it." },
+  );
+export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
+
+export const UpdateProjectRequest = z
+  .object({
+    title: z.string().min(1).max(120),
+    description: z.string().max(1000).nullable(),
+    targetDate: z.iso.date().nullable(),
+    nature: NatureTags,
+    dailyBudgetMin: z.number().int().min(15).max(480).nullable(),
+    workingDays: z.array(Weekday).nullable(),
+    status: ProjectStatus,
+  })
+  .partial();
+export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
+
+export const CreateProjectStepRequest = z.object({
+  title: z.string().min(1).max(160),
+  note: z.string().max(500).optional(),
+  /** Ids of EXISTING steps this one waits on. */
+  dependsOn: z.array(z.string()).max(20).default([]),
+  estimateMin: z.number().int().min(5).max(4800).optional(),
+  optimisticMin: z.number().int().min(5).max(4800).optional(),
+  pessimisticMin: z.number().int().min(5).max(9600).optional(),
+  targetDate: z.iso.date().optional(),
+  requiredSkill: z.string().max(40).optional(),
+  order: z.number().int().min(0).optional(),
+});
+export type CreateProjectStepRequest = z.infer<typeof CreateProjectStepRequest>;
+
+export const UpdateProjectStepRequest = z
+  .object({
+    title: z.string().min(1).max(160),
+    note: z.string().max(500).nullable(),
+    dependsOn: z.array(z.string()).max(20),
+    estimateMin: z.number().int().min(5).max(4800).nullable(),
+    optimisticMin: z.number().int().min(5).max(4800).nullable(),
+    pessimisticMin: z.number().int().min(5).max(9600).nullable(),
+    targetDate: z.iso.date().nullable(),
+    requiredSkill: z.string().max(40).nullable(),
+    status: ProjectStepStatus,
+    order: z.number().int().min(0),
+  })
+  .partial();
+export type UpdateProjectStepRequest = z.infer<typeof UpdateProjectStepRequest>;
+
+export const ReorderProjectsRequest = z.object({
+  ids: z.array(z.string()).min(1).max(200),
+});
+export type ReorderProjectsRequest = z.infer<typeof ReorderProjectsRequest>;
+
+export const ReorderProjectStepsRequest = z.object({
+  ids: z.array(z.string()).min(1).max(200),
+});
+export type ReorderProjectStepsRequest = z.infer<
+  typeof ReorderProjectStepsRequest
+>;
+
+/** Log effort on a step, and/or mark it done. */
+export const LogProjectStepRequest = z
+  .object({
+    deltaMin: z.number().optional(),
+    note: z.string().max(200).optional(),
+    done: z.boolean().optional(),
+  })
+  .refine((r) => r.deltaMin != null || r.done != null, {
+    message: "Log minutes, mark it done, or both.",
+  });
+export type LogProjectStepRequest = z.infer<typeof LogProjectStepRequest>;
+
+/** Engine-computed per-step plan (never stored — recomputed like a day plan). */
+export const ProjectStepPlan = z.object({
+  stepId: z.string(),
+  /** PERT expected effort te, minutes. */
+  effortMin: z.number(),
+  remainingMin: z.number(),
+  /** CPM float in days; 0 or less ⇒ critical (GAO-16-89G convention). */
+  slackDays: z.number().optional(),
+  critical: z.boolean().default(false),
+  /** Waiting on unfinished dependencies. */
+  blocked: z.boolean().default(false),
+  plannedStart: z.iso.date().optional(),
+  plannedFinish: z.iso.date().optional(),
+  sessions: z
+    .array(z.object({ date: z.iso.date(), minutes: z.number().int() }))
+    .default([]),
+});
+export type ProjectStepPlan = z.infer<typeof ProjectStepPlan>;
+
+/** Buffer-burn health (CCPM fever chart). Comfort cues, never alarms. */
+export const ProjectHealth = z.enum([
+  "ahead",
+  "on-track",
+  "at-risk",
+  "behind",
+  "done",
+]);
+export type ProjectHealth = z.infer<typeof ProjectHealth>;
+
+export const ProjectSchedule = z.object({
+  projectId: z.string(),
+  steps: z.array(ProjectStepPlan).default([]),
+  projectedFinish: z.iso.date().optional(),
+  /** Honest range, not false precision (merge bias: the deterministic date is
+   *  an optimistic floor — GAO-16-89G; MacCrimmon & Ryavec 1962). */
+  finishP50: z.iso.date().optional(),
+  finishP85: z.iso.date().optional(),
+  totalRemainingMin: z.number().default(0),
+  /** Aggregated project buffer, days (CCPM; sized from PERT spread). */
+  bufferDays: z.number().default(0),
+  /** Buffer consumed vs chain complete — the fever-chart pair. */
+  bufferConsumedPct: z.number().default(0),
+  chainCompletePct: z.number().default(0),
+  health: ProjectHealth.default("on-track"),
+  notes: z.array(z.string()).default([]),
+});
+export type ProjectSchedule = z.infer<typeof ProjectSchedule>;
+
+/** List row: the project plus computed vitals (server/local computed). */
+export const ProjectListItem = z.object({
+  project: Project,
+  stepsTotal: z.number().int().default(0),
+  stepsDone: z.number().int().default(0),
+  remainingMin: z.number().default(0),
+  health: ProjectHealth.default("on-track"),
+  projectedFinish: z.iso.date().optional(),
+  nextSession: z
+    .object({ date: z.iso.date(), minutes: z.number().int() })
+    .optional(),
+});
+export type ProjectListItem = z.infer<typeof ProjectListItem>;
+
+/** Detail payload: entity + steps + the computed schedule. */
+export const ProjectDetail = z.object({
+  project: Project,
+  steps: z.array(ProjectStep).default([]),
+  schedule: ProjectSchedule,
+});
+export type ProjectDetail = z.infer<typeof ProjectDetail>;
+
 // ── Feeds & in-app reader ────────────────────────────────────────────────────
 
 export const Feed = z.object({
@@ -1791,6 +2113,19 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    * `circle.changed`, which signal relationship / sharing changes.
    */
   z.object({ type: z.literal("availability.changed"), userId: z.string() }),
+  /** A group project's members / settings / steps changed — refetch it. */
+  z.object({ type: z.literal("project.changed"), projectId: z.string() }),
+  /**
+   * A group project's step changed hands or state (assigned, logged, done).
+   * Coarse: carries ids only; the client refetches the project. `assigneeId`
+   * lets the assignee's client surface a gentle "this one's yours now".
+   */
+  z.object({
+    type: z.literal("project.step.changed"),
+    projectId: z.string(),
+    stepId: z.string(),
+    assigneeId: z.string().optional(),
+  }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -2668,6 +3003,84 @@ export type AddAvailabilityGrantRequest = z.infer<
   typeof AddAvailabilityGrantRequest
 >;
 
+// ── Group projects (hosted-only layer over Projects) ─────────────────────────
+
+export const ProjectRole = z.enum(["owner", "member"]);
+export type ProjectRole = z.infer<typeof ProjectRole>;
+
+/** A skill a member brings, with self-rated proficiency (1 = learning,
+ *  5 = specialized). Proficiency scales assigned effort — the
+ *  "user comfort/specialization" input to task division. */
+export const ProjectSkill = z.object({
+  skill: z.string().min(1).max(40),
+  level: z.number().int().min(1).max(5).default(3),
+});
+export type ProjectSkill = z.infer<typeof ProjectSkill>;
+
+export const ProjectMember = z.object({
+  user: PublicUser,
+  role: ProjectRole,
+  /** Minutes per cycle this member gives the project. */
+  dailyCapacityMin: z.number().int().min(15).max(480).default(60),
+  workingDays: z.array(Weekday).optional(),
+  /** Dates this member is away — allocation schedules around them. */
+  timeOff: z.array(z.iso.date()).default([]),
+  skills: z.array(ProjectSkill).default([]),
+});
+export type ProjectMember = z.infer<typeof ProjectMember>;
+
+/** Add existing friends as members (roster mirrors circles). */
+export const AddProjectMembersRequest = z.object({
+  userIds: z.array(z.string()).min(1).max(20),
+});
+export type AddProjectMembersRequest = z.infer<typeof AddProjectMembersRequest>;
+
+export const UpdateProjectMemberRequest = z
+  .object({
+    dailyCapacityMin: z.number().int().min(15).max(480),
+    workingDays: z.array(Weekday).nullable(),
+    timeOff: z.array(z.iso.date()),
+    skills: z.array(ProjectSkill).max(20),
+  })
+  .partial();
+export type UpdateProjectMemberRequest = z.infer<
+  typeof UpdateProjectMemberRequest
+>;
+
+/** Assign/unassign a step. The user's manual assignment always wins over the
+ *  computed division; the schedule recomputes around it. */
+export const AssignProjectStepRequest = z.object({
+  assignee: z.string().nullable(),
+});
+export type AssignProjectStepRequest = z.infer<typeof AssignProjectStepRequest>;
+
+/** Deterministic task-division proposal (skill-matched list scheduling,
+ *  min-completion-time; MSPSP heuristics — docs/PROJECTS.md). Zero AI — the
+ *  engine owns the math; AI may only annotate. */
+export const ProjectAllocation = z.object({
+  /** stepId → userId proposal (unassigned steps only; explicit picks kept). */
+  assignments: z.record(z.string(), z.string()).default({}),
+  perMember: z
+    .array(
+      z.object({
+        userId: z.string(),
+        assignedMin: z.number().default(0),
+        projectedFinish: z.iso.date().optional(),
+      }),
+    )
+    .default([]),
+  projectedFinish: z.iso.date().optional(),
+  notes: z.array(z.string()).default([]),
+});
+export type ProjectAllocation = z.infer<typeof ProjectAllocation>;
+
+/** A project's full group view (hosted): members + steps + the division. */
+export const ProjectMembersDetail = z.object({
+  members: z.array(ProjectMember).default([]),
+  allocation: ProjectAllocation.optional(),
+});
+export type ProjectMembersDetail = z.infer<typeof ProjectMembersDetail>;
+
 export const CircleRole = z.enum(["owner", "member"]);
 export type CircleRole = z.infer<typeof CircleRole>;
 
@@ -2823,6 +3236,14 @@ export type TaskPriority = z.infer<typeof TaskPriority>;
 /** The priority assumed when none is set (P2 — a normal task). */
 export const DEFAULT_PRIORITY = 2;
 
+/** One sub-step of a broken-down to-do — a checklist row, not a child todo. */
+export const TodoSubtask = z.object({
+  id: z.string(),
+  title: z.string().min(1).max(200),
+  done: z.boolean().default(false),
+});
+export type TodoSubtask = z.infer<typeof TodoSubtask>;
+
 export const Todo = z.object({
   id: z.string(),
   title: z.string().min(1),
@@ -2841,6 +3262,16 @@ export const Todo = z.object({
   /** Link back to a goal this advances, if any. */
   goalLabel: z.string().optional(),
   estimatedMin: z.number().int().min(5).max(480).optional(),
+  /** A tiny, concrete first action ("open the doc, write one sentence") —
+   *  the activation scaffold (docs/ATTENTION_STYLE.md). */
+  firstStep: z.string().max(200).optional(),
+  /** If-then plan ("When I finish lunch, I will open the file") — an
+   *  implementation intention (Gollwitzer & Sheeran 2006; large effects in
+   *  ADHD samples, Gawrilow 2011 d≈1.09). Surfaced on the card + reminder. */
+  ifThen: z.string().max(240).optional(),
+  /** "Break it down" checklist. Manual path: the user types them; AI only
+   *  prefills the same editable list. */
+  subtasks: z.array(TodoSubtask).max(20).optional(),
   createdAt: z.iso.datetime(),
   completedAt: z.iso.datetime().optional(),
 });
@@ -2855,6 +3286,19 @@ export const CreateTodoRequest = z.object({
   notBefore: z.iso.datetime().optional(),
   goalLabel: z.string().optional(),
   estimatedMin: z.number().int().min(5).max(480).optional(),
+  firstStep: z.string().max(200).optional(),
+  ifThen: z.string().max(240).optional(),
+  /** Subtask titles; ids are assigned at the data boundary. */
+  subtasks: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        title: z.string().min(1).max(200),
+        done: z.boolean().default(false),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** Also email the reminder (when `remindAt` set). */
   emailReminder: z.boolean().default(false),
 });
