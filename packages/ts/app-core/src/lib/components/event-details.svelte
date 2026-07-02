@@ -116,6 +116,18 @@
 			{ id: 'header', header: true, label: block.title, detail: metaDetail, sfSymbol: 'calendar' }
 		];
 		if (block.recommendation) rows.push({ id: 'rec', kind: 'text', label: block.recommendation });
+		if (block.phases?.warmUpMin)
+			rows.push({
+				id: 'phase-warm',
+				kind: 'text',
+				label: `Ease in, first ${block.phases.warmUpMin} min. A slow start still counts.`
+			});
+		if (block.phases?.wrapUpMin)
+			rows.push({
+				id: 'phase-wrap',
+				kind: 'text',
+				label: `Wrap up, last ${block.phases.wrapUpMin} min. ${block.phases.wrapUp ?? ''}`.trim()
+			});
 		if (block.interest)
 			rows.push({ id: 'interest', kind: 'text', label: `Featuring ${block.interest}` });
 		if (block.notes) rows.push({ id: 'notes', kind: 'text', label: block.notes });
@@ -225,6 +237,24 @@
 				{#if block.activation.ifThen}
 					<p class="text-muted-foreground text-xs leading-snug italic">
 						{block.activation.ifThen}
+					</p>
+				{/if}
+			</div>
+		{/if}
+		{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
+			<!-- Intra-block phases (docs/ATTENTION_STYLE.md §7): the block's gentle
+			     time-shape. Informational, never a timer. -->
+			<div class="space-y-1.5 text-sm">
+				{#if block.phases.warmUpMin}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Ease in · first {block.phases.warmUpMin} min:</span>
+						arriving is part of the block. A slow start still counts.
+					</p>
+				{/if}
+				{#if block.phases.wrapUpMin}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Wrap up · last {block.phases.wrapUpMin} min:</span>
+						{block.phases.wrapUp ?? 'a soft landing before the next thing.'}
 					</p>
 				{/if}
 			</div>

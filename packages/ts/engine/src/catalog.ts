@@ -468,6 +468,24 @@ export const FOCUS_TUNING = {
    *  its start when the activation dial is on) and fast to leave (no reset
    *  period after; its end is a relief moment, not a momentum anchor). */
   dreadLeadInMin: 10,
+  /**
+   * Intra-block phases §7 — the time-shape of the §1 scaffold (ease-in) and
+   * a §2 landing (wrap-up). EXISTENCE is the evidenced part: task starts pay
+   * a goal-reconstruction cost (memory-for-goals, Altmann & Trafton 2002;
+   * real-interruption resumption lag averages 25 min 26 s, Mark 2005), and a
+   * ~1-minute end-of-session ready-to-resume note (where I stopped + the
+   * next step) removes most attention residue (Leroy 2009; Leroy & Glomb
+   * 2018). The minute SHARES below are calibrated defaults, labeled as such
+   * in docs/ATTENTION_STYLE.md — the studies justify the phases, never these
+   * exact fractions.
+   */
+  phaseMinBlockMin: 30,
+  phaseWarmUpFrac: 0.15,
+  phaseWarmUpMinMin: 5,
+  phaseWarmUpMaxMin: 15,
+  phaseWrapUpFrac: 0.08,
+  phaseWrapUpMinMin: 3,
+  phaseWrapUpMaxMin: 8,
   /** timeSense §5 — transition breathing room between placed goal blocks
    *  doubles (GAP 10 → 20): variance is the bigger problem than bias
    *  (precision g = 0.66 > accuracy g = 0.40, Zheng 2022). */

@@ -53,6 +53,9 @@ import {
   firstStepFor,
   hyperfocusProne,
   ifThenFor,
+  warmUpMinutesFor,
+  wrapUpMinutesFor,
+  wrapUpStepFor,
 } from "./focus-style.js";
 import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
@@ -1540,6 +1543,18 @@ function applyFocusStyleTouches(
       const cost = activationCostOf(out, urgencyOf?.(out) ?? 0);
       if (cost >= FOCUS_TUNING.activationCostHigh) {
         if (out.activationCost == null) out = { ...out, activationCost: cost };
+        // §7: the scaffold's time-shape — an ease-in at the block's start
+        // (goal reconstruction is real work: Altmann & Trafton 2002).
+        const d = endOf(out) - startOf(out);
+        if (
+          d >= FOCUS_TUNING.phaseMinBlockMin &&
+          out.phases?.warmUpMin == null
+        ) {
+          out = {
+            ...out,
+            phases: { ...out.phases, warmUpMin: warmUpMinutesFor(d) },
+          };
+        }
         if (!out.activation) {
           // The concrete, perceptible cue: the block ending nearest before
           // this one starts (latest end wins; ties break on the later start).
@@ -1563,6 +1578,22 @@ function applyFocusStyleTouches(
             },
           };
         }
+      }
+    }
+    if (sticky && hyperfocusProne(out) && !neverScaffold(out)) {
+      // §7: the landing — the last minutes close the task out (a ready-to-
+      // resume note releases it: Leroy 2009; Leroy & Glomb 2018). Lives in
+      // phases.wrapUp, never recommendation (saved copy overwrites that).
+      const d = endOf(out) - startOf(out);
+      if (d >= FOCUS_TUNING.phaseMinBlockMin && out.phases?.wrapUpMin == null) {
+        out = {
+          ...out,
+          phases: {
+            ...out.phases,
+            wrapUpMin: wrapUpMinutesFor(d),
+            wrapUp: wrapUpStepFor(),
+          },
+        };
       }
     }
     if (

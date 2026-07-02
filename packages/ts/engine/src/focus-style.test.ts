@@ -26,6 +26,8 @@ import {
   resolveDayConflicts,
   activationCostOf,
   goalCoverage,
+  warmUpMinutesFor,
+  wrapUpMinutesFor,
 } from "./index.js";
 
 const workCommitment: Commitment = {
@@ -565,6 +567,92 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
     for (const b of bare.blocks) {
       expect(b.recommendation).not.toContain(cue);
     }
+  });
+});
+
+describe("intra-block phases: ease in, focused core, land (§7)", () => {
+  it("hard: scaffolded blocks get a warm-up sized by the clamp; chosen practices get none", () => {
+    const plan = generateDayPlan(withStyle({ activation: "hard" }), DATE);
+    const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
+    // The 210-min morning work stretch: 0.15·210 = 31.5 → clamped to 15.
+    expect(work.phases?.warmUpMin).toBe(15);
+    expect(work.phases?.wrapUpMin).toBeUndefined();
+    const piano = plan.blocks.find((b) => b.interest === "piano")!;
+    expect(piano.phases).toBeUndefined();
+  });
+
+  it("sticky: prone blocks get a wrap-up + ready-to-resume note; the note is warm and dash-free", () => {
+    const plan = generateDayPlan(withStyle({ disengagement: "sticky" }), DATE);
+    const game = plan.blocks.find((b) => b.interest === "game")!;
+    expect(game.phases?.wrapUpMin).toBe(3); // 30 min → floor 3
+    expect(game.phases?.wrapUp).toContain("where you stopped");
+    expect(game.phases?.wrapUp).not.toContain("—");
+    expect(game.phases?.wrapUp).not.toContain("–");
+    expect(game.phases?.warmUpMin).toBeUndefined();
+    // The pause cue still rides recommendation exactly once.
+    expect(
+      game.recommendation.split("A good place to pause when you are ready")
+        .length - 1,
+    ).toBe(1);
+  });
+
+  it("the appeal asymmetry: dread eases in and never lands; love lands and never eases in", () => {
+    const p = withStyle({ activation: "hard", disengagement: "sticky" });
+    const dreaded = {
+      ...p,
+      commitments: p.commitments.map((c) => ({
+        ...c,
+        appeal: "dread" as const,
+      })),
+    };
+    const plan = generateDayPlan(dreaded, DATE);
+    const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
+    expect(work.phases?.warmUpMin).toBeGreaterThanOrEqual(5);
+    expect(work.phases?.wrapUpMin).toBeUndefined();
+    const game = plan.blocks.find((b) => b.interest === "game")!;
+    expect(game.phases?.wrapUpMin).toBeGreaterThanOrEqual(3);
+    expect(game.phases?.warmUpMin).toBeUndefined();
+  });
+
+  it("anchors are never carved: meals, rest, wind-down, gentle start stay whole spans", () => {
+    const plan = generateDayPlan(
+      withStyle({ activation: "hard", disengagement: "sticky" }),
+      DATE,
+    );
+    for (const b of plan.blocks) {
+      if (
+        b.uid === "gentle-start" ||
+        b.uid === "wind-down" ||
+        b.kind === "meal" ||
+        b.activityType === "rest"
+      ) {
+        expect(b.phases, b.uid).toBeUndefined();
+      }
+    }
+  });
+
+  it("absent, empty, and easy dials produce no phases anywhere", () => {
+    for (const style of [
+      undefined,
+      {},
+      { activation: "easy" as const, disengagement: "easy" as const },
+    ]) {
+      const plan = generateDayPlan(
+        style ? { ...profile, focusStyle: style } : profile,
+        DATE,
+      );
+      for (const b of plan.blocks) expect(b.phases).toBeUndefined();
+    }
+  });
+
+  it("clamp math", () => {
+    expect(warmUpMinutesFor(30)).toBe(5);
+    expect(warmUpMinutesFor(45)).toBe(7);
+    expect(warmUpMinutesFor(60)).toBe(9);
+    expect(warmUpMinutesFor(480)).toBe(15);
+    expect(wrapUpMinutesFor(30)).toBe(3);
+    expect(wrapUpMinutesFor(60)).toBe(5);
+    expect(wrapUpMinutesFor(480)).toBe(8);
   });
 });
 

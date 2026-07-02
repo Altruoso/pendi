@@ -6,6 +6,10 @@ import {
 } from "@internationalized/date";
 import { z } from "zod";
 
+// Framework-agnostic clock/duration/date formatters, reachable by @pendi/ui
+// (which can't depend on app-core). See ./format.ts.
+export * from "./format.js";
+
 /**
  * Shared Zod schemas for Pendi.
  *
@@ -615,6 +619,22 @@ export const PlanBlock = z.object({
     .object({
       firstStep: z.string().max(200).optional(),
       ifThen: z.string().max(240).optional(),
+    })
+    .optional(),
+  /** Intra-block phases — a gentle time-shape: an ease-in at the start (the
+   *  §1 activation scaffold's runway) and/or a landing at the end (a §2
+   *  ready-to-resume wrap-up). Engine-derived and dial-gated
+   *  (docs/ATTENTION_STYLE.md §7); the focused core is the remainder.
+   *  Absent = one undivided span. */
+  phases: z
+    .object({
+      /** Minutes of ease-in at the block's start. */
+      warmUpMin: z.number().int().min(1).max(60).optional(),
+      /** Minutes of landing at the block's end. */
+      wrapUpMin: z.number().int().min(1).max(30).optional(),
+      /** The wrap-up's ready-to-resume note (deterministic template;
+       *  Leroy & Glomb 2018): where you stopped + the very next step. */
+      wrapUp: z.string().max(200).optional(),
     })
     .optional(),
 });

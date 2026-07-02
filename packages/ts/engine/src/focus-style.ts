@@ -124,6 +124,48 @@ export function activationCostOf(b: FocusBlockish, urgency = 0): number {
   return clamp01(wall * (1 - FOCUS_TUNING.urgencyRelief * u));
 }
 
+const clampInt = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, Math.round(v)));
+
+/**
+ * Ease-in minutes for a scaffolded block — the §1 activation scaffold's
+ * time-shape (docs/ATTENTION_STYLE.md §7). Existence evidenced (goal
+ * reconstruction at task start: Altmann & Trafton 2002; Mark 2005); the
+ * share is a calibrated default.
+ */
+export function warmUpMinutesFor(durationMin: number): number {
+  return clampInt(
+    FOCUS_TUNING.phaseWarmUpFrac * durationMin,
+    FOCUS_TUNING.phaseWarmUpMinMin,
+    FOCUS_TUNING.phaseWarmUpMaxMin,
+  );
+}
+
+/**
+ * Landing minutes for a hyperfocus-prone block — the §2 wrap-up's
+ * time-shape, scaled gently from Leroy & Glomb 2018's ~1-minute
+ * ready-to-resume intervention (calibrated default, labeled).
+ */
+export function wrapUpMinutesFor(durationMin: number): number {
+  return clampInt(
+    FOCUS_TUNING.phaseWrapUpFrac * durationMin,
+    FOCUS_TUNING.phaseWrapUpMinMin,
+    FOCUS_TUNING.phaseWrapUpMaxMin,
+  );
+}
+
+/**
+ * The wrap-up's ready-to-resume note (Leroy & Glomb 2018): externalizing
+ * "where I stopped + the very next step" lets the mind release the task.
+ * A template, never AI; warm, never a demand.
+ */
+export function wrapUpStepFor(): string {
+  return (
+    "Leave a note for future you: where you stopped, and the very next " +
+    "step. Picking this back up will be easy."
+  );
+}
+
 /**
  * Deterministic tiny first step for a hard-to-start block — one warm,
  * concrete line, phrased to sit naturally after "I will …" in the if-then.

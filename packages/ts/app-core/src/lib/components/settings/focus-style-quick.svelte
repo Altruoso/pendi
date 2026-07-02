@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The light onboarding touch for attention style (docs/ATTENTION_STYLE.md
-	 * §7): four soft, non-exclusive phrases inside act 1, fully skippable, all
+	 * §8): four soft, non-exclusive phrases inside act 1, fully skippable, all
 	 * defaulted to unset. Each phrase flips one focusStyle dial; the full
 	 * editor lives in Settings › How you focus and always wins later.
 	 */

@@ -26,8 +26,8 @@ per-number extractions in
 
 | Dial            | Values (unset = today)          | Engine effect                                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `activation`    | `easy · hard`                   | activation scaffolds (tiny first step + if-then) on hard-to-start blocks; anchoring bonus after engaging blocks                                                                                                                                                                                                                                                                                                      |
-| `disengagement` | `easy · sticky`                 | transition buffers after high-interest blocks; wind-down honestly chases them; soft surfacing cues                                                                                                                                                                                                                                                                                                                   |
+| `activation`    | `easy · hard`                   | activation scaffolds (tiny first step + if-then) on hard-to-start blocks; anchoring bonus after engaging blocks; an ease-in phase makes the start part of the plan (§7)                                                                                                                                                                                                                                              |
+| `disengagement` | `easy · sticky`                 | transition buffers after high-interest blocks; wind-down honestly chases them; soft surfacing cues; a wrap-up phase with a ready-to-resume note (§7)                                                                                                                                                                                                                                                                 |
 | `recharge`      | `quiet · engaged`               | mastery/control activity counts (discounted) toward restorative you-time                                                                                                                                                                                                                                                                                                                                             |
 | `loadShape`     | `fewer-longer · shorter-varied` | event budget: count, minimum block length, interleaving vs consolidation; shorter-varied also unlocks the burst fallback: a day that can't hold a practice's full length gets a shorter sitting, never below `minBlockShortMin`, never a silent skip (Lally 2010: automaticity grows with repetition frequency, and a shorter repetition still counts; Cepeda 2006: distributed practice beats massed for retention) |
 | `timeSense`     | `reliable · optimistic`         | wider transition gaps; wider effort spreads (padding pools into buffers)                                                                                                                                                                                                                                                                                                                                             |
@@ -250,7 +250,43 @@ the window (the placement scorer reads the boosted curve), and the taper is
 protected like any low-energy stretch. Strictly non-medical framing; unset =
 no kernel, no change.
 
-## 7. Surfaces
+## 7. Intra-block phases — ease in, focused core, land (rides §1 + §2)
+
+A block that qualifies for the §1 scaffold or the §2 landing gets a gentle
+time-shape: `PlanBlock.phases = { warmUpMin?, wrapUpMin?, wrapUp? }`, the
+focused core being the remainder. Drawn on the timeline as quiet bands and
+spelled out in the event details; informational, never a timer, never an
+alarm.
+
+- **Ease-in (`warmUpMin`)** — stamped on the same blocks that earn a §1
+  scaffold (activation dial `hard`, urgency-eased cost ≥ `activationCostHigh`,
+  never on meals/rest/wind-down/gentle-start). Starting is real work: task
+  starts pay a goal-reconstruction cost (memory-for-goals — Altmann & Trafton
+  2002), and real-world resumption lag averages 25 min 26 s (Mark 2005). The
+  ease-in makes that cost part of the plan instead of a private failure:
+  `warmUpMin = clamp(round(0.15·d), 5, 15)`. The §1 first step is the
+  ease-in's content; the phase gives it minutes.
+- **Wrap-up (`wrapUpMin` + `wrapUp`)** — stamped on hyperfocus-prone blocks
+  under the sticky dial (same per-task engagement gate as §2, same anchor
+  exclusions). Leaving a task without closure leaves attention residue that
+  degrades the next task (Leroy 2009); a ~1-minute **ready-to-resume note**
+  — where I stopped, what the very next step is — removes most of it (Leroy
+  & Glomb 2018) and is itself a response-demanding act, exactly what breaks
+  hyperfocus (Ashinoff & Abu-Akel 2021). `wrapUpMin = clamp(round(0.08·d),
+3, 8)`; `wrapUp` is a deterministic template. It lives in `phases.wrapUp`,
+  never appended to `recommendation` (the saved-copy path overwrites that).
+- **Per-task asymmetry** (§1/§2's appeal logic carries through): a dreaded
+  block eases in and never lands (escaped, not overrun); a loved block lands
+  and never needs an ease-in. Mutually exclusive by construction under
+  derived engagement.
+- **Noise floor**: blocks under `phaseMinBlockMin = 30` stay one undivided
+  span. All shares are calibrated defaults, labeled as such — the studies
+  justify the phases' existence, never these exact fractions.
+- Dial-gated end to end: absent dials produce no `phases` key anywhere (the
+  §0 guard pins this byte-identically). User-editable phases and a
+  wrap-up-start reminder are deferred (§10).
+
+## 8. Surfaces
 
 - **Onboarding**: one gentle, optional, skippable group beside the social
   battery in act 1 ("How do you tend to work?") — soft phrases, no new step,
@@ -261,7 +297,7 @@ no kernel, no change.
 - The word "ADHD" appears nowhere in the product surface. The dials describe
   how someone works, and every one of them helps anyone who picks it.
 
-## 8. AI seams (manual forms first, always)
+## 9. AI seams (manual forms first, always)
 
 - `set-focus-style` chat tool ↔ the settings form, 1:1 ("I really struggle to
   get started in the mornings" → prefilled dials, editable).
@@ -269,7 +305,7 @@ no kernel, no change.
   first step + if-then fields, 1:1. Deterministic templates fill the scaffold
   with zero keys; AI only rephrases wording.
 
-## 9. Researched and deliberately deferred
+## 10. Researched and deliberately deferred
 
 - **Body doubling** ("focus together"): community-originated, subjectively
   valued (84.5% of 220 ND respondents), one tiny positive controlled study
@@ -297,6 +333,9 @@ no kernel, no change.
 Vendored PDFs + extractions: see
 [`research/README.md`](research/README.md#attention-style-attention_stylemd)
 and [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
+Load-bearing for §7: Altmann & Trafton 2002 (memory for goals: task starts
+pay a reconstruction cost); Mark 2005 (25 min 26 s resumption lag); Leroy
+2009 (attention residue); Leroy & Glomb 2018 (the ready-to-resume note).
 Load-bearing: Gawrilow & Gollwitzer 2008 / Gawrilow 2011 / Gawrilow 2013
 (if-then in ADHD); Gollwitzer & Sheeran 2006 (already vendored); Volkow 2011
 

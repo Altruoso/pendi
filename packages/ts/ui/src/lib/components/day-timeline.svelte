@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import type { PlanBlock, EnergyPoint, WeatherEvent } from '@pendi/types';
+	import { fmtClock, type PlanBlock, type EnergyPoint, type WeatherEvent } from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
 	import {
 		AlarmClock,
@@ -170,20 +170,11 @@
 		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
 		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 	};
-	/** Format hours+minutes on the active clock (24h "HH:MM" or 12h "h:mm AM/PM"). */
-	const clock = (h: number, m: number): string => {
-		const mm = String(((m % 60) + 60) % 60).padStart(2, '0');
-		const hr = ((h % 24) + 24) % 24;
-		if (!hour12) return `${String(hr).padStart(2, '0')}:${mm}`;
-		const period = hr < 12 ? 'AM' : 'PM';
-		const h12 = hr % 12 === 0 ? 12 : hr % 12;
-		return `${h12}:${mm} ${period}`;
-	};
-	const hhmm = (min: number): string => clock(Math.floor(min / 60), min % 60);
+	const hhmm = (min: number): string => fmtClock(Math.floor(min / 60), min % 60, hour12);
 	/** Format an "HH:MM" string (e.g. weather stretches) on the same clock. */
 	const fmtHM = (s: string): string => {
 		const [h, m] = s.split(':').map(Number);
-		return Number.isFinite(h) && Number.isFinite(m) ? clock(h, m) : s;
+		return Number.isFinite(h) && Number.isFinite(m) ? fmtClock(h, m, hour12) : s;
 	};
 	/** Compact label for the narrow time axis: in 12h, the hour shows "7 AM" and
 	 *  quarters show "7:15" (the period is implied by the hour above), so labels
@@ -742,6 +733,10 @@
 						{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
+						{@const blockH = Math.max((sp.e - sp.s) * PX_PER_MIN - 4, 32)}
+						{@const warmPx = (block.phases?.warmUpMin ?? 0) * PX_PER_MIN}
+						{@const wrapPx = (block.phases?.wrapUpMin ?? 0) * PX_PER_MIN}
+						{@const showPhases = !!block.phases && blockH >= 56 && warmPx + wrapPx <= 0.5 * blockH}
 						<article
 							data-uid={block.uid}
 							class={cn(
@@ -764,6 +759,38 @@
 								if (!fact) startDrag(e, block, 'move');
 							}}
 						>
+							{#if showPhases && warmPx >= 4}
+								<!-- §7 ease-in: the scaffold's runway, drawn, never demanded. -->
+								<div
+									class="border-border/60 bg-muted/35 pointer-events-none absolute inset-x-0 top-0 border-b border-dashed"
+									style="height:{warmPx}px"
+									title="Easing in until {hhmm(sp.s + (block.phases?.warmUpMin ?? 0))}"
+								>
+									{#if warmPx >= 14 && lane.cols < 2}
+										<span
+											class="text-muted-foreground/70 absolute right-2 bottom-0.5 text-[9px] tracking-wide uppercase"
+										>
+											ease in
+										</span>
+									{/if}
+								</div>
+							{/if}
+							{#if showPhases && wrapPx >= 4}
+								<!-- §7 landing: the last minutes close the task out. -->
+								<div
+									class="border-border/60 bg-muted/35 pointer-events-none absolute inset-x-0 bottom-0 border-t border-dashed"
+									style="height:{wrapPx}px"
+									title="Wrapping up from {hhmm(sp.e - (block.phases?.wrapUpMin ?? 0))}"
+								>
+									{#if wrapPx >= 14 && lane.cols < 2}
+										<span
+											class="text-muted-foreground/70 absolute top-0.5 right-2 text-[9px] tracking-wide uppercase"
+										>
+											wrap up
+										</span>
+									{/if}
+								</div>
+							{/if}
 							<div class="flex items-center gap-2">
 								<span
 									class={cn(
