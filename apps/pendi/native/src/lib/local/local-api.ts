@@ -31,6 +31,7 @@ import { LOCAL_USER, makeLocalCore } from './local-core';
 import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
+import { makeLocalProjects } from './local-projects';
 import { makeLocalReader } from './local-reader';
 import { makeLocalSuggest } from './local-suggest';
 
@@ -116,6 +117,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Exam planning — the same deterministic engine orchestration the server runs,
 	// so create/update/confirm/remove work fully on-device (never AI-gated).
 	const exams = makeLocalExams(repos, engine, core);
+	// Projects — multi-step, deadline-driven tracking, mirroring ProjectsService
+	// line for line (all schedule math is @pendi/engine). Fully on-device.
+	const projects = makeLocalProjects(repos, engine, core);
 	// RSS/Atom reader — the same @pendi/reader orchestration the server runs,
 	// wired to @pendi/data repos + a WebView DOMParser transport (rss-parser needs
 	// Node http, so native tokenizes the XML itself). Fully on-device, never gated.
@@ -319,6 +323,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// ── Exam planning (deterministic engine orchestration, fully on-device) ─
 		...exams,
 
+		// ── Projects (multi-step tracking, fully on-device — docs/PROJECTS.md) ──
+		...projects,
+
 		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,
 
@@ -452,24 +459,32 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// ── Todos / reminders / focus ────────────────────────────────────────
 		getTodos: () => repos.todos.listByUser(LOCAL_USER),
 		createTodo: async (input: Record<string, unknown>) => {
-			// Mirror the hosted API: persist the to-do (incl. deadline/remindAt/priority)
-			// and, when a reminder time is set, create the linked reminder too.
-			const { emailReminder, ...fields } = input as {
+			// Mirror the hosted API: persist the to-do (incl. deadline/remindAt/priority
+			// and the activation scaffold) and, when a reminder time is set, create the
+			// linked reminder too — speaking the full if-then sentence when one exists
+			// (docs/ATTENTION_STYLE.md).
+			const { emailReminder, subtasks, ...fields } = input as {
 				emailReminder?: boolean;
 				title: string;
 				deadline?: string;
 				remindAt?: string;
 				priority?: number;
 				notBefore?: string;
+				ifThen?: string;
+				subtasks?: { id?: string; title: string; done: boolean }[];
 			} & Record<string, unknown>;
 			const todo = await repos.todos.createFor(LOCAL_USER, {
 				...fields,
+				// Subtask rows need stable ids (the entity requires them on read).
+				subtasks: subtasks?.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() })),
 				status: 'open',
 				createdAt: nowIso()
 			} as never);
 			if (fields.remindAt) {
 				await repos.reminders.createFor(LOCAL_USER, {
-					message: fields.deadline ? `${fields.title}, due ${fields.deadline}.` : fields.title,
+					message:
+						fields.ifThen ??
+						(fields.deadline ? `${fields.title}, due ${fields.deadline}.` : fields.title),
 					dueAt: fields.remindAt,
 					email: emailReminder === true,
 					status: 'pending',
@@ -482,7 +497,13 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return todo;
 		},
 		updateTodo: async (id: string, patch: Record<string, unknown>) => {
-			const updated = await repos.todos.patch(LOCAL_USER, id, patch as never);
+			const p = patch as {
+				subtasks?: { id?: string; title: string; done: boolean }[];
+			} & Record<string, unknown>;
+			const normalized = p.subtasks
+				? { ...p, subtasks: p.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() })) }
+				: p;
+			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never);
 			if (!updated) throw new Error('Todo not found');
 			return updated;
 		},

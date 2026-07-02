@@ -216,6 +216,65 @@ export const PURSUIT_TUNING = {
 /** Priority for the temporary ranged finish-push schedule version. */
 export const FINISH_PUSH_PRIORITY = 10;
 
+// ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
+
+export const PROJECT_TUNING = {
+  /** Most-likely effort assumed for a step with no estimate (minutes). */
+  defaultStepEstimateMin: 60,
+  /**
+   * Step-granularity nudges (WBS 8/80 scaled to one person, NASA/SP-2010-3404;
+   * GAO-16-89G BP3/4): under 15 min → "fold into a checklist?", over 240 min
+   * → "worth splitting?". Guidance in the editor, never validation.
+   */
+  stepNudgeMinMin: 15,
+  stepNudgeMaxMin: 240,
+  /**
+   * Single-estimate synthesis, upward-skewed (MacCrimmon & Ryavec 1962:
+   * pessimistic bounds err upward; Buehler 1994: field overruns 1.24–1.84×):
+   * O = 0.85·M, P = 1.5·M — widening to 1.75·M for `timeSense: "optimistic"`
+   * (the padding pools in the buffer, never on the step). Calibrated defaults.
+   */
+  synthO: 0.85,
+  synthP: 1.5,
+  synthPOptimistic: 1.75,
+  /**
+   * Pooled project buffer (RSEM, Newbold 1998; constants via Geekie & Steyn
+   * 2008; Leach's floor; Goldratt's cap):
+   * PB = clamp(√(Σ SM²) + 0.15·CC, 0.25·CC, 0.50·CC), CC = Σ te remaining.
+   */
+  bufferBiasRatio: 0.15,
+  bufferFloorRatio: 0.25,
+  bufferCapRatio: 0.5,
+  /** Seeded Monte Carlo iterations for the P50/P85 finish range (within the
+   *  2.5k–10k industry band; Hulett 1996 shows 2.5k suffices). */
+  mcIterations: 5000,
+  /** Per-cycle minutes a project gets when neither it nor the caller says. */
+  defaultDailyBudgetMin: 60,
+  /** Session clamp (minutes) — the 90 ceiling doubles as the hyperfocus
+   *  overrun cap (docs/ATTENTION_STYLE.md; Albulescu 2022 on real breaks). */
+  sessionMinMin: 25,
+  sessionMaxMin: 90,
+  /** Buffer charged between two DIFFERENT projects sharing a day (Mark 2005:
+   *  25 min 26 s to resume a dropped thread). */
+  contextSwitchGapMin: 25,
+  /** Soft cap on projects in flight (Little's Law copy — warns, never
+   *  forbids: with ~1 session/day and 3 projects, each moves every ~3 days). */
+  projectsInFlightSoftCap: 3,
+  /** Near-critical band: TF ≤ max(1 day, this × remaining duration)
+   *  (synthesized from GAO-16-89G's horizon-tailoring examples). */
+  nearCriticalFrac: 0.05,
+  /** Server-side cap on a project's stored log tail. */
+  logCap: 100,
+  /**
+   * Proficiency → duration scale for group division: duration = te / speed
+   * (varDur tradition, Vermeire & Vanhoucke 2025; calibrated defaults).
+   */
+  skillSpeed: { 1: 0.8, 2: 0.9, 3: 1.0, 4: 1.12, 5: 1.25 } as Record<
+    number,
+    number
+  >,
+} as const;
+
 // ── Per-cycle time quotas (docs/GOALS.md) ────────────────────────────────────
 
 export const QUOTA_TUNING = {
@@ -301,8 +360,10 @@ export const QUOTA_TUNING = {
  * is intentionally out of this pure layer.
  */
 export const FULFILLMENT_TUNING = {
-  /** KEEP: a booked finish-push > a fresh release > a recovery nap. */
+  /** KEEP: a booked finish-push > a project session > a fresh release > a
+   *  recovery nap. */
   keepPursuitPush: 100,
+  keepProject: 98,
   keepRelease: 95,
   keepNap: 90,
   /** REACH base priority by signal (a need beats a quiet rhythm). */
@@ -318,6 +379,11 @@ export const FULFILLMENT_TUNING = {
    *  even the quota deficits while a far-off P3 still sits just above rhythms. */
   reachTodoBase: 42,
   reachTodoWeight: 14,
+  /** REACH projects: an at-risk/behind project sits above the quota deficits'
+   *  bases (deadline work is what the day should make room for), scaled by
+   *  the same urgency score as to-dos so a near date climbs, a far one waits. */
+  reachProjectBase: 45,
+  reachProjectWeight: 14,
 } as const;
 
 // ── Spaced practice / retention (retention.ts) ───────────────────────────────

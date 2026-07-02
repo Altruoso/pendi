@@ -1,0 +1,1333 @@
+/**
+ * Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md). Pure
+ * like the rest of the engine: data in, decisions out; no I/O, no clocks, no
+ * models. Constants live in catalog.ts (`PROJECT_TUNING`) and trace to
+ * docs/research/EXTRACTED_PARAMETERS.md ("Projects — scheduling, estimation
+ * & health").
+ *
+ * Five ideas carry this module:
+ *  - effort is PERT three-point (Malcolm 1959), honestly synthesized when the
+ *    user gives one number — skewed upward, with the padding pooled into ONE
+ *    visible buffer (CCPM; Geekie & Steyn 2008), never per-step slack;
+ *  - criticality is CPM float over the project's own capacity calendar
+ *    (Kelley & Walker 1959); negative float is a first-class "recover or
+ *    renegotiate" state, never silent compression (GAO-16-89G);
+ *  - the health signal is a fever chart recomputed statelessly on every read
+ *    (Herroelen & Leus 2002) — a comfort cue with honest levers, never an
+ *    alarm; no target date means no pressure by design;
+ *  - the projected finish is a RANGE (seeded Monte Carlo, mulberry32 over an
+ *    FNV-1a hash — same inputs, same percentiles), because the deterministic
+ *    date is an optimistic floor at path merges (MacCrimmon & Ryavec 1962);
+ *  - today's one session is picked by WSJF/Smith's rule with an EDD override
+ *    (Smith 1956), and group division is a deterministic multi-skill list
+ *    scheduler (Kolisch & Hartmann 1999) — zero model calls anywhere.
+ */
+import type {
+  LogProjectStepRequest,
+  NatureTag,
+  OnboardingProfile,
+  PlanBlock,
+  Project,
+  ProjectAllocation,
+  ProjectHealth,
+  ProjectListItem,
+  ProjectMember,
+  ProjectSchedule,
+  ProjectStep,
+  ProjectStepPlan,
+  Weekday,
+} from "@pendi/types";
+import { PROJECT_TUNING } from "./catalog.js";
+import { defaultDelta } from "./activities.js";
+import { energyAt, parseClock } from "./energy-model.js";
+import { obligatedCeilingFor } from "./pursuits.js";
+import {
+  addDaysISO,
+  bandFor,
+  daysBetweenISO,
+  isoAt,
+  minutesOfISO,
+  weekdayOf,
+  type Interval,
+} from "./time.js";
+import { dayReferenceMs, todoDeadlineMs, urgencyScore } from "./urgency.js";
+
+export { PROJECT_TUNING };
+
+/** Reference frame for every capacity computation — the caller supplies the
+ *  viewed day (never a clock read) and optional fallbacks the project's own
+ *  settings override. */
+export interface ProjectCapacityCtx {
+  refDate: string;
+  dailyBudgetMin?: number;
+  workingDays?: Weekday[];
+}
+
+// ── Identity ─────────────────────────────────────────────────────────────────
+
+/** uid of a project step's placed session block (shared by engine, API,
+ *  local mode, UI — the `project-` prefix is what keep-rows key off). */
+export function projectUid(projectId: string, stepId: string): string {
+  return `project-${projectId}-${stepId}`;
+}
+
+// ── Effort: PERT three-point, honestly synthesized (docs/PROJECTS.md) ────────
+
+/** The resolved (O, M, P) triple, synthesizing the missing legs upward-skewed
+ *  (O = 0.85·M, P = 1.5·M — 1.75·M for an optimistic time sense). Normalized
+ *  so O ≤ M ≤ P even when a user's explicit legs cross. */
+function effortTriple(
+  step: ProjectStep,
+  optimistic?: boolean,
+): { o: number; m: number; p: number } {
+  const m = step.estimateMin ?? PROJECT_TUNING.defaultStepEstimateMin;
+  const rawO = step.optimisticMin ?? PROJECT_TUNING.synthO * m;
+  const rawP =
+    step.pessimisticMin ??
+    (optimistic ? PROJECT_TUNING.synthPOptimistic : PROJECT_TUNING.synthP) * m;
+  return { o: Math.min(rawO, m), m, p: Math.max(rawP, m) };
+}
+
+/** PERT expected effort te = (O + 4M + P) / 6, minutes (rounded). */
+export function stepEffortMin(step: ProjectStep, optimistic?: boolean): number {
+  const { o, m, p } = effortTriple(step, optimistic);
+  return Math.round((o + 4 * m + p) / 6);
+}
+
+/** Per-step safety margin SM = P − M, minutes (rounded) — the raw material
+ *  the pooled buffer aggregates; never rendered as per-step slack. */
+export function stepSafetyMin(step: ProjectStep, optimistic?: boolean): number {
+  const { m, p } = effortTriple(step, optimistic);
+  return Math.max(0, Math.round(p - m));
+}
+
+/** Remaining effort of one step, minutes (0 when done). */
+function stepRemainingMin(step: ProjectStep, optimistic?: boolean): number {
+  if (step.status === "done") return 0;
+  return Math.max(0, stepEffortMin(step, optimistic) - step.loggedMin);
+}
+
+/** Total remaining effort across steps (in-progress steps count te − logged). */
+export function projectRemainingMin(
+  steps: ProjectStep[],
+  optimistic?: boolean,
+): number {
+  return steps.reduce((n, s) => n + stepRemainingMin(s, optimistic), 0);
+}
+
+// ── Dependencies: DAG hygiene + deterministic topological order ─────────────
+
+/** Would setting `dependsOn` on `stepId` close a dependency loop? (Cycles are
+ *  rejected at the door — the engine tolerates them, the form prevents them.) */
+export function wouldCreateCycle(
+  steps: ProjectStep[],
+  stepId: string,
+  dependsOn: string[],
+): boolean {
+  const deps = new Map(steps.map((s) => [s.id, s.dependsOn]));
+  deps.set(stepId, dependsOn);
+  const seen = new Set<string>();
+  const stack = [...dependsOn];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === stepId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const d of deps.get(id) ?? []) stack.push(d);
+  }
+  return false;
+}
+
+/** Deterministic step comparator: the user's drag order wins, then creation
+ *  time, then id — the tiebreak used everywhere so replans are stable. */
+const stepCmp = (a: ProjectStep, b: ProjectStep): number => {
+  if (a.order !== b.order) return a.order - b.order;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+};
+
+/**
+ * Topological order (Kahn): among ready steps the lowest `order` goes first
+ * (then createdAt, then id). Cycles — which upstream validation should have
+ * prevented — are tolerated by releasing the lowest-ordered stuck step, i.e.
+ * the back-edge into it is dropped rather than the whole plan refused.
+ */
+export function sortSteps(steps: ProjectStep[]): ProjectStep[] {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const placed = new Set<string>();
+  const pending = [...steps];
+  const out: ProjectStep[] = [];
+  while (pending.length) {
+    const ready = pending.filter((s) =>
+      s.dependsOn.every((d) => !byId.has(d) || placed.has(d)),
+    );
+    const pool = ready.length ? ready : pending; // cycle → break by order
+    const pick = pool.reduce((a, b) => (stepCmp(a, b) <= 0 ? a : b));
+    out.push(pick);
+    placed.add(pick.id);
+    pending.splice(pending.indexOf(pick), 1);
+  }
+  return out;
+}
+
+/** Did the step list contain a dependency loop? (Detected from the tolerant
+ *  topo order: a dep that lands AFTER its dependent means an edge was cut.) */
+function hasCycle(ordered: ProjectStep[]): boolean {
+  const pos = new Map(ordered.map((s, i) => [s.id, i]));
+  return ordered.some((s, i) =>
+    s.dependsOn.some((d) => (pos.get(d) ?? -1) > i),
+  );
+}
+
+/** Blocked is DERIVED, never stored: any dependency not done yet. */
+export function stepBlocked(
+  step: ProjectStep,
+  byId: Map<string, ProjectStep>,
+): boolean {
+  return step.dependsOn.some((d) => {
+    const dep = byId.get(d);
+    return dep != null && dep.status !== "done";
+  });
+}
+
+// ── Progress logging (one shared pure mutation — server and local agree) ────
+
+/**
+ * Apply one log/done event to a step. `deltaMin` accumulates (corrections are
+ * negative deltas; logged minutes never drop below 0); `done: true` completes
+ * the step at `at`; `done: false` reopens it (in-progress when minutes are
+ * logged, todo otherwise, completion cleared). Logging minutes on an open
+ * step marks it in-progress. The project-level log entry (and its
+ * `PROJECT_TUNING.logCap` tail) is the caller's to append — this stays a
+ * pure step transform.
+ */
+export function applyStepLog(
+  step: ProjectStep,
+  req: LogProjectStepRequest,
+  at: string,
+): ProjectStep {
+  const loggedMin = Math.max(0, step.loggedMin + (req.deltaMin ?? 0));
+  let status = step.status;
+  let completedAt = step.completedAt;
+  if (req.done === true) {
+    status = "done";
+    completedAt = at;
+  } else if (req.done === false) {
+    status = loggedMin > 0 ? "in-progress" : "todo";
+    completedAt = undefined;
+  } else if (status === "todo" && (req.deltaMin ?? 0) > 0) {
+    status = "in-progress";
+  }
+  return { ...step, loggedMin, status, completedAt };
+}
+
+// ── Working-day calendar (the project's own capacity frame) ──────────────────
+
+type WorkingSet = ReadonlySet<Weekday> | null;
+
+const workingSetFor = (
+  project: Project,
+  ctx: ProjectCapacityCtx,
+): WorkingSet => {
+  const wd = project.workingDays ?? ctx.workingDays;
+  return wd?.length ? new Set(wd) : null;
+};
+
+const budgetFor = (project: Project, ctx: ProjectCapacityCtx): number =>
+  project.dailyBudgetMin ??
+  ctx.dailyBudgetMin ??
+  PROJECT_TUNING.defaultDailyBudgetMin;
+
+const isWorkingDay = (date: string, days: WorkingSet): boolean =>
+  days == null || days.has(weekdayOf(date));
+
+/** Working days in [from, to] inclusive (0 when to < from). Arithmetic over
+ *  whole weeks so year-long ranges stay O(1)-ish. */
+function countWorkingDays(from: string, to: string, days: WorkingSet): number {
+  if (to < from) return 0;
+  const n = daysBetweenISO(from, to) + 1;
+  if (days == null) return n;
+  const weeks = Math.floor(n / 7);
+  let count = weeks * days.size;
+  let date = addDaysISO(from, weeks * 7);
+  for (let i = weeks * 7; i < n; i++) {
+    if (days.has(weekdayOf(date))) count++;
+    date = addDaysISO(date, 1);
+  }
+  return count;
+}
+
+/** Signed working-day span from `ref` to `date`: the count in [ref, date]
+ *  when date ≥ ref (so "due today" reads as 1 available day), negative
+ *  looking backward. */
+function workingSpan(ref: string, date: string, days: WorkingSet): number {
+  if (date >= ref) return countWorkingDays(ref, date, days);
+  return -countWorkingDays(date, addDaysISO(ref, -1), days);
+}
+
+/** Signed working days BETWEEN two dates (slack): 0 when equal, positive
+ *  when `to` is later, negative when already past. */
+function workingDaysBetween(
+  from: string,
+  to: string,
+  days: WorkingSet,
+): number {
+  if (to >= from) return countWorkingDays(addDaysISO(from, 1), to, days);
+  return -countWorkingDays(addDaysISO(to, 1), from, days);
+}
+
+/** Date of the nth working day counting `refDate` itself as day 1 when it
+ *  works (n ≥ 1). Whole-week arithmetic, then a ≤ 2-week walk. */
+function nthWorkingDate(refDate: string, n: number, days: WorkingSet): string {
+  if (days == null) return addDaysISO(refDate, n - 1);
+  let date = refDate;
+  while (!days.has(weekdayOf(date))) date = addDaysISO(date, 1);
+  const perWeek = days.size;
+  const weeks = Math.floor((n - 1) / perWeek);
+  let rem = (n - 1) % perWeek;
+  date = addDaysISO(date, weeks * 7);
+  while (rem > 0) {
+    date = addDaysISO(date, 1);
+    if (days.has(weekdayOf(date))) rem--;
+  }
+  return date;
+}
+
+// ── Capacity fill: which minutes land on which days ─────────────────────────
+
+interface FillStep {
+  step: ProjectStep;
+  remainingMin: number;
+  sessions: { date: string; minutes: number }[];
+}
+
+interface FillResult {
+  ordered: ProjectStep[];
+  byId: Map<string, ProjectStep>;
+  fill: Map<string, FillStep>;
+  /** Date the last remaining minute lands on (undefined when nothing remains
+   *  or the horizon guard tripped). */
+  projectedFinish?: string;
+  totalRemainingMin: number;
+  cycle: boolean;
+}
+
+/** Guard against pathological inputs (a decade of daily sessions is already
+ *  far past any honest personal-project horizon). */
+const FILL_MAX_WORKING_DAYS = 10_000;
+
+/**
+ * Serial fill (the user is one resource): walk working days from `refDate`,
+ * filling steps in topological order. Per day, per step, at most
+ * `sessionMaxMin`; an allocation under `sessionMinMin` is skipped unless it
+ * finishes the step; a following step may take the day's leftover budget
+ * (sequential within the day — never interleaved). Steps blocked by an
+ * unfinished dependency wait.
+ */
+function capacityFill(
+  project: Project,
+  steps: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+  optimistic?: boolean,
+): FillResult {
+  const ordered = sortSteps(steps);
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const cycle = hasCycle(ordered);
+  const budget = budgetFor(project, ctx);
+  const days = workingSetFor(project, ctx);
+  const sessionFloor = Math.min(PROJECT_TUNING.sessionMinMin, budget);
+
+  const fill = new Map<string, FillStep>();
+  const doneInFill = new Set<string>();
+  let total = 0;
+  for (const s of ordered) {
+    const remainingMin = stepRemainingMin(s, optimistic);
+    fill.set(s.id, { step: s, remainingMin, sessions: [] });
+    if (s.status === "done" || remainingMin <= 0) doneInFill.add(s.id);
+    total += remainingMin;
+  }
+  const totalRemainingMin = total;
+
+  let date = ctx.refDate;
+  let worked = 0;
+  let projectedFinish: string | undefined;
+  while (total > 0 && worked < FILL_MAX_WORKING_DAYS) {
+    if (isWorkingDay(date, days)) {
+      worked++;
+      let budgetLeft = budget;
+      for (const s of ordered) {
+        if (budgetLeft <= 0) break;
+        const f = fill.get(s.id)!;
+        if (doneInFill.has(s.id) || f.remainingMin <= 0) continue;
+        if (s.dependsOn.some((d) => byId.has(d) && !doneInFill.has(d))) {
+          continue; // waiting on an unfinished dependency
+        }
+        const alloc = Math.min(
+          f.remainingMin,
+          budgetLeft,
+          PROJECT_TUNING.sessionMaxMin,
+        );
+        if (alloc < sessionFloor && alloc < f.remainingMin) continue; // sliver
+        f.sessions.push({ date, minutes: alloc });
+        f.remainingMin -= alloc;
+        budgetLeft -= alloc;
+        total -= alloc;
+        if (f.remainingMin <= 0) {
+          doneInFill.add(s.id);
+          projectedFinish = date;
+        } else {
+          projectedFinish = date;
+        }
+      }
+    }
+    if (total > 0) date = addDaysISO(date, 1);
+  }
+  if (total > 0) projectedFinish = undefined; // horizon guard tripped
+
+  return { ordered, byId, fill, projectedFinish, totalRemainingMin, cycle };
+}
+
+// ── CPM float over the capacity calendar (Kelley & Walker 1959) ─────────────
+
+/** Precedence-only forward/backward passes in working-day units (durations
+ *  te / dailyBudget). Returns total float per remaining step. */
+function cpmFloats(
+  project: Project,
+  ordered: ProjectStep[],
+  byId: Map<string, ProjectStep>,
+  ctx: ProjectCapacityCtx,
+  optimistic: boolean | undefined,
+  projectedFinish: string | undefined,
+): Map<string, number> {
+  const budget = budgetFor(project, ctx);
+  const days = workingSetFor(project, ctx);
+  const remaining = ordered.filter((s) => s.status !== "done");
+  const remainingIds = new Set(remaining.map((s) => s.id));
+  const dur = new Map(
+    remaining.map((s) => [s.id, stepEffortMin(s, optimistic) / budget]),
+  );
+
+  const es = new Map<string, number>();
+  const ef = new Map<string, number>();
+  for (const s of remaining) {
+    const start = s.dependsOn.reduce(
+      (m, d) => (remainingIds.has(d) ? Math.max(m, ef.get(d) ?? 0) : m),
+      0,
+    );
+    es.set(s.id, start);
+    ef.set(s.id, start + (dur.get(s.id) ?? 0));
+  }
+  const maxEf = remaining.reduce((m, s) => Math.max(m, ef.get(s.id) ?? 0), 0);
+
+  const anchor = project.targetDate
+    ? workingSpan(ctx.refDate, project.targetDate, days)
+    : projectedFinish != null
+      ? workingSpan(ctx.refDate, projectedFinish, days)
+      : maxEf;
+
+  const succs = new Map<string, string[]>();
+  for (const s of remaining) {
+    for (const d of s.dependsOn) {
+      if (!remainingIds.has(d)) continue;
+      succs.set(d, [...(succs.get(d) ?? []), s.id]);
+    }
+  }
+
+  const ls = new Map<string, number>();
+  const lf = new Map<string, number>();
+  for (const s of [...remaining].reverse()) {
+    let late = (succs.get(s.id) ?? []).reduce(
+      (m, id) => Math.min(m, ls.get(id) ?? anchor),
+      anchor,
+    );
+    if (s.targetDate) {
+      late = Math.min(late, workingSpan(ctx.refDate, s.targetDate, days));
+    }
+    lf.set(s.id, late);
+    ls.set(s.id, late - (dur.get(s.id) ?? 0));
+  }
+
+  const tf = new Map<string, number>();
+  for (const s of remaining) {
+    tf.set(s.id, (ls.get(s.id) ?? 0) - (es.get(s.id) ?? 0));
+  }
+  return tf;
+}
+
+// ── Pooled buffer + fever health (CCPM; Geekie & Steyn 2008) ─────────────────
+
+/** PB = clamp(√(Σ SM²) + 0.15·CC, 0.25·CC, 0.50·CC), minutes. */
+function bufferMin(remaining: ProjectStep[], optimistic?: boolean): number {
+  const cc = remaining.reduce((n, s) => n + stepEffortMin(s, optimistic), 0);
+  if (cc <= 0) return 0;
+  const sumSq = remaining.reduce(
+    (n, s) => n + stepSafetyMin(s, optimistic) ** 2,
+    0,
+  );
+  const raw = Math.sqrt(sumSq) + PROJECT_TUNING.bufferBiasRatio * cc;
+  return Math.min(
+    PROJECT_TUNING.bufferCapRatio * cc,
+    Math.max(PROJECT_TUNING.bufferFloorRatio * cc, raw),
+  );
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+// ── Seeded Monte Carlo (mulberry32 over FNV-1a — pure, platform-stable) ─────
+
+/** FNV-1a 32-bit over a string. */
+function fnv1a(str: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/** mulberry32 — tiny, seedable, uniform in [0, 1). */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Triangular(a, m, b) by inverse CDF — needs only `sqrt`, which is correctly
+ *  rounded per IEEE-754, so the same seed is byte-identical everywhere. */
+function sampleTriangular(u: number, a: number, m: number, b: number): number {
+  if (b <= a) return a;
+  const fc = (m - a) / (b - a);
+  return u < fc
+    ? a + Math.sqrt(u * (b - a) * (m - a))
+    : b - Math.sqrt((1 - u) * (b - a) * (b - m));
+}
+
+/** Seeded Monte Carlo over the remaining steps → P50/P85 finish dates. */
+function monteCarloFinish(
+  project: Project,
+  remaining: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+  optimistic?: boolean,
+): { p50: string; p85: string } | null {
+  if (!remaining.length) return null;
+  const budget = budgetFor(project, ctx);
+  const days = workingSetFor(project, ctx);
+  const triples = [...remaining]
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+    .map((s) => effortTriple(s, optimistic));
+  const signature =
+    `${project.id}|${ctx.refDate}|` +
+    [...remaining]
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .map((s, i) => {
+        const t = triples[i];
+        return `${s.id}:${t.o}:${t.m}:${t.p}`;
+      })
+      .join("|");
+  const rand = mulberry32(fnv1a(signature));
+
+  const n = PROJECT_TUNING.mcIterations;
+  const dayCounts = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let total = 0;
+    for (const t of triples) total += sampleTriangular(rand(), t.o, t.m, t.p);
+    dayCounts[i] = Math.max(1, Math.ceil(total / budget));
+  }
+  dayCounts.sort((a, b) => a - b);
+  return {
+    p50: nthWorkingDate(ctx.refDate, dayCounts[Math.floor(0.5 * n)], days),
+    p85: nthWorkingDate(ctx.refDate, dayCounts[Math.floor(0.85 * n)], days),
+  };
+}
+
+// ── The computed schedule (never stored — recomputed like a day plan) ────────
+
+interface ScheduleCore {
+  fill: FillResult;
+  stepPlans: ProjectStepPlan[];
+  bufferDays: number;
+  bufferConsumedPct: number;
+  chainCompletePct: number;
+  health: ProjectHealth;
+  notes: string[];
+  minFloat: number | null;
+}
+
+function scheduleCore(
+  project: Project,
+  steps: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+  optimistic?: boolean,
+): ScheduleCore {
+  const fill = capacityFill(project, steps, ctx, optimistic);
+  const { ordered, byId, projectedFinish } = fill;
+  const budget = budgetFor(project, ctx);
+  const days = workingSetFor(project, ctx);
+  const remaining = ordered.filter((s) => s.status !== "done");
+  const tf = cpmFloats(
+    project,
+    ordered,
+    byId,
+    ctx,
+    optimistic,
+    projectedFinish,
+  );
+
+  const stepPlans: ProjectStepPlan[] = ordered.map((s) => {
+    const f = fill.fill.get(s.id)!;
+    const done = s.status === "done";
+    const slack = tf.get(s.id);
+    return {
+      stepId: s.id,
+      effortMin: stepEffortMin(s, optimistic),
+      remainingMin: stepRemainingMin(s, optimistic),
+      ...(done || slack == null ? {} : { slackDays: round2(slack) }),
+      critical: !done && slack != null && slack <= 1e-9,
+      blocked: !done && stepBlocked(s, byId),
+      ...(f.sessions.length
+        ? {
+            plannedStart: f.sessions[0].date,
+            plannedFinish: f.sessions[f.sessions.length - 1].date,
+          }
+        : {}),
+      sessions: f.sessions,
+    };
+  });
+
+  // Earned progress: a done step earns its BUDGETED te, never its logged
+  // minutes (NASA/SP-2018-599).
+  const totalTe = ordered.reduce((n, s) => n + stepEffortMin(s, optimistic), 0);
+  const doneTe = ordered.reduce(
+    (n, s) => n + (s.status === "done" ? stepEffortMin(s, optimistic) : 0),
+    0,
+  );
+  const pc = totalTe > 0 ? doneTe / totalTe : 0;
+
+  const pbMin = bufferMin(remaining, optimistic);
+  const bufferDays = budget > 0 ? pbMin / budget : 0;
+
+  const minFloat = remaining.length
+    ? remaining.reduce(
+        (m, s) => Math.min(m, tf.get(s.id) ?? Infinity),
+        Infinity,
+      )
+    : null;
+
+  // Fever chart. Without a target there is nothing to miss BY DESIGN — the
+  // engine reports only the projected finish.
+  let health: ProjectHealth = "on-track";
+  let bc = 0;
+  if (ordered.length > 0 && remaining.length === 0) {
+    health = "done";
+  } else if (project.targetDate && projectedFinish && bufferDays > 0) {
+    if (projectedFinish > project.targetDate) {
+      health = "behind";
+      const slackDays = workingDaysBetween(
+        projectedFinish,
+        project.targetDate,
+        days,
+      );
+      bc = 1 - slackDays / bufferDays;
+    } else {
+      const slackDays = workingDaysBetween(
+        projectedFinish,
+        project.targetDate,
+        days,
+      );
+      bc = 1 - slackDays / bufferDays;
+      health =
+        slackDays >= bufferDays
+          ? "ahead"
+          : bc <= Math.max(1 / 3, pc)
+            ? "on-track"
+            : bc <= Math.max(2 / 3, pc + 1 / 3)
+              ? "at-risk"
+              : "behind";
+    }
+  }
+
+  const notes: string[] = [];
+  if (fill.cycle) {
+    notes.push(
+      "Some steps depend on each other in a loop, so they were ordered by their list position instead. Worth a quick look at the dependencies.",
+    );
+  }
+  if (health === "behind" || (minFloat != null && minFloat < 0)) {
+    notes.push(
+      `${project.title} is running past its date. Three honest levers, and any one of them works: a few more minutes per day, a later date, or a little less scope.`,
+    );
+  } else if (health === "at-risk") {
+    notes.push(
+      `${project.title} is leaning on its buffer a bit. A steady session soon keeps things comfortable, no heroics needed.`,
+    );
+  }
+
+  return {
+    fill,
+    stepPlans,
+    bufferDays: round2(bufferDays),
+    bufferConsumedPct: Math.max(0, round3(bc)),
+    chainCompletePct: round3(pc),
+    health,
+    notes,
+    minFloat: minFloat === Infinity ? null : minFloat,
+  };
+}
+
+/**
+ * The full computed schedule: capacity-filled sessions, CPM float, the pooled
+ * buffer and fever health, and the seeded Monte Carlo P50/P85 finish range.
+ * Pure and stateless — recomputed on every read, so replanning is free and
+ * the baseline can never go stale.
+ */
+export function computeProjectSchedule(
+  project: Project,
+  steps: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+  opts: { optimistic?: boolean } = {},
+): ProjectSchedule {
+  const core = scheduleCore(project, steps, ctx, opts.optimistic);
+  const remaining = core.fill.ordered.filter((s) => s.status !== "done");
+  const mc = monteCarloFinish(project, remaining, ctx, opts.optimistic);
+  return {
+    projectId: project.id,
+    steps: core.stepPlans,
+    ...(core.fill.projectedFinish
+      ? { projectedFinish: core.fill.projectedFinish }
+      : {}),
+    ...(mc ? { finishP50: mc.p50, finishP85: mc.p85 } : {}),
+    totalRemainingMin: core.fill.totalRemainingMin,
+    bufferDays: core.bufferDays,
+    bufferConsumedPct: core.bufferConsumedPct,
+    chainCompletePct: core.chainCompletePct,
+    health: core.health,
+    notes: core.notes,
+  };
+}
+
+/** The cheap health read (capacity fill + fever, no Monte Carlo) — for list
+ *  rows, fulfillment and prompt context, where the range isn't needed. */
+export function projectHealthFor(
+  project: Project,
+  steps: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+  opts: { optimistic?: boolean } = {},
+): ProjectHealth {
+  return scheduleCore(project, steps, ctx, opts.optimistic).health;
+}
+
+/** List-row vitals: the project plus its computed schedule summary. */
+export function computeProjectListItem(
+  project: Project,
+  steps: ProjectStep[],
+  ctx: ProjectCapacityCtx,
+): ProjectListItem {
+  const schedule = computeProjectSchedule(project, steps, ctx);
+  let nextSession: { date: string; minutes: number } | undefined;
+  for (const plan of schedule.steps) {
+    for (const sess of plan.sessions) {
+      if (!nextSession || sess.date < nextSession.date) nextSession = sess;
+    }
+  }
+  return {
+    project,
+    stepsTotal: steps.length,
+    stepsDone: steps.filter((s) => s.status === "done").length,
+    remainingMin: schedule.totalRemainingMin,
+    health: schedule.health,
+    ...(schedule.projectedFinish
+      ? { projectedFinish: schedule.projectedFinish }
+      : {}),
+    ...(nextSession ? { nextSession } : {}),
+  };
+}
+
+// ── Which project gets today's session (WSJF + EDD; Smith 1956) ─────────────
+
+interface DayCandidate {
+  project: Project;
+  step: ProjectStep;
+  score: number;
+  tardy: boolean;
+  target: string;
+  staleDays: number;
+}
+
+/** Days since the project's last log entry — anti-starvation tiebreak; an
+ *  untouched project reads as infinitely stale. */
+function staleDaysOf(project: Project, date: string): number {
+  let last: string | null = null;
+  for (const e of project.log) {
+    const day = e.at.slice(0, 10);
+    if (last == null || day > last) last = day;
+  }
+  return last == null ? Infinity : daysBetweenISO(last, date);
+}
+
+function rankTodayProjects(
+  projects: Project[],
+  stepsByProject: Record<string, ProjectStep[]>,
+  date: string,
+): DayCandidate[] {
+  const refMs = dayReferenceMs(date);
+  const candidates: DayCandidate[] = [];
+  for (const p of projects) {
+    if (p.status !== "active") continue;
+    const steps = stepsByProject[p.id] ?? [];
+    const byId = new Map(steps.map((s) => [s.id, s]));
+    const open = steps.filter(
+      (s) => s.status !== "done" && !stepBlocked(s, byId),
+    );
+    if (!open.length) continue;
+
+    const ctx: ProjectCapacityCtx = { refDate: date };
+    const fill = capacityFill(p, steps, ctx);
+    const tf = cpmFloats(
+      p,
+      fill.ordered,
+      byId,
+      ctx,
+      undefined,
+      fill.projectedFinish,
+    );
+    // Within the project: the first unblocked step in topological order,
+    // least slack first (the chain that can least afford to wait).
+    const pos = new Map(fill.ordered.map((s, i) => [s.id, i]));
+    const step = [...open].sort((a, b) => {
+      const fa = tf.get(a.id) ?? Infinity;
+      const fb = tf.get(b.id) ?? Infinity;
+      if (fa !== fb) return fa - fb;
+      return (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0);
+    })[0];
+
+    const remainingDays = fill.totalRemainingMin / budgetFor(p, ctx);
+    const score =
+      urgencyScore({
+        deadlineMs: todoDeadlineMs(p.targetDate),
+        referenceMs: refMs,
+      }) / Math.max(1, remainingDays);
+    const tardy =
+      p.targetDate != null &&
+      fill.projectedFinish != null &&
+      fill.projectedFinish > p.targetDate;
+    candidates.push({
+      project: p,
+      step,
+      score,
+      tardy,
+      target: p.targetDate ?? "9999-12-31",
+      staleDays: staleDaysOf(p, date),
+    });
+  }
+
+  // EDD override: any candidate projected past its date sorts by earliest
+  // deadline FIRST (EDD minimizes maximum tardiness); the rest ride WSJF.
+  return candidates.sort((a, b) => {
+    if (a.tardy !== b.tardy) return a.tardy ? -1 : 1;
+    if (a.tardy && b.tardy) {
+      if (a.target !== b.target) return a.target < b.target ? -1 : 1;
+    } else if (a.score !== b.score) {
+      return b.score - a.score;
+    }
+    if (a.target !== b.target) return a.target < b.target ? -1 : 1;
+    if (a.staleDays !== b.staleDays) return b.staleDays - a.staleDays;
+    return a.project.id < b.project.id ? -1 : 1;
+  });
+}
+
+/** The one project (and its next step) that should get today's session, or
+ *  null when nothing is active and unblocked. */
+export function pickTodayProject(
+  projects: Project[],
+  stepsByProject: Record<string, ProjectStep[]>,
+  date: string,
+): { project: Project; step: ProjectStep } | null {
+  const ranked = rankTodayProjects(projects, stepsByProject, date);
+  return ranked.length
+    ? { project: ranked[0].project, step: ranked[0].step }
+    : null;
+}
+
+// ── Placing today's session (mirrors placePursuitBlock's obligation path) ───
+
+const durOf = (b: PlanBlock): number => {
+  const s = minutesOfISO(b.start);
+  const e = minutesOfISO(b.end);
+  return e >= s ? e - s : e + 1440 - s;
+};
+
+/**
+ * Place at most ONE project session into the day's free daytime. The chosen
+ * project follows WSJF/EDD ({@link pickTodayProject}) gated to projects whose
+ * working days include `date`; obligation-natured sessions stay under the
+ * obligated ceiling (deadline work is owed time, never disguised leisure).
+ * Dismissable via the ordinary `exclude` override on the block's uid.
+ */
+export function placeProjectBlock(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  date: string,
+  curve: number[],
+  effectiveSleepMin: number,
+  projects: Project[],
+  stepsByProject: Record<string, ProjectStep[]>,
+  excluded: ReadonlySet<string> = new Set(),
+): { block: PlanBlock | null; notes: string[] } {
+  const none = { block: null, notes: [] as string[] };
+  if (!projects.length) return none;
+  // One project session per day, and a block the user already has (pinned or
+  // previously placed) is never doubled.
+  if (blocks.some((b) => b.uid.startsWith("project-"))) return none;
+
+  const weekday = weekdayOf(date);
+  let candidates = projects.filter(
+    (p) =>
+      p.status === "active" &&
+      (p.workingDays == null ||
+        p.workingDays.length === 0 ||
+        p.workingDays.includes(weekday)),
+  );
+
+  let pick: { project: Project; step: ProjectStep } | null = null;
+  let uid = "";
+  for (;;) {
+    pick = pickTodayProject(candidates, stepsByProject, date);
+    if (!pick) return none;
+    uid = projectUid(pick.project.id, pick.step.id);
+    if (!excluded.has(uid)) break;
+    const skipId = pick.project.id;
+    candidates = candidates.filter((p) => p.id !== skipId);
+  }
+  const { project, step } = pick;
+  const optimistic = profile.focusStyle?.timeSense === "optimistic";
+
+  // Daytime free-window sweep (the placePursuitBlock obligation path):
+  // deadline work runs at waking-day energy, leaving the evening intact.
+  const wake = parseClock(profile.wake);
+  let sleep = parseClock(profile.sleep);
+  if (sleep <= wake) sleep += 1440;
+  const L = sleep - wake;
+  const from = wake + Math.round(L * 0.2);
+  const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
+  const unfold = (m: number) => (m < wake ? m + 1440 : m);
+  const busy: Interval[] = blocks
+    .map((b) => {
+      const s = unfold(minutesOfISO(b.start));
+      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
+      return [s, e] as Interval;
+    })
+    .sort((a, b) => a[0] - b[0]);
+
+  const minSlot = PROJECT_TUNING.sessionMinMin;
+  let slot: Interval | null = null;
+  let cursor = from;
+  for (const [s, e] of busy) {
+    if (e <= cursor) continue;
+    if (s - cursor >= minSlot) {
+      slot = [cursor, Math.min(s, until)];
+      break;
+    }
+    cursor = Math.max(cursor, e);
+    if (cursor >= until) break;
+  }
+  if (!slot && until - cursor >= minSlot) slot = [cursor, until];
+  if (!slot || slot[1] - slot[0] < minSlot) return none;
+
+  const remaining = Math.max(1, stepRemainingMin(step, optimistic));
+  let dur = Math.min(
+    Math.max(remaining, PROJECT_TUNING.sessionMinMin),
+    PROJECT_TUNING.sessionMaxMin,
+    slot[1] - slot[0],
+  );
+
+  // Obligation-natured sessions count against the obligated ceiling — the
+  // day's honest line between its duties and the life around them.
+  const natures: NatureTag[] = project.nature?.length
+    ? project.nature
+    : ["obligation"];
+  if (natures.includes("obligation")) {
+    const obligated = blocks
+      .filter((b) => b.kind === "work")
+      .reduce((n, b) => n + durOf(b), 0);
+    const room = obligatedCeilingFor(profile) - obligated;
+    if (room < PROJECT_TUNING.sessionMinMin) return none;
+    dur = Math.min(dur, room);
+  }
+
+  const notes: string[] = [];
+  const inFlight = projects.filter(
+    (p) =>
+      p.status === "active" &&
+      (stepsByProject[p.id] ?? []).some((s) => s.status !== "done"),
+  ).length;
+  if (inFlight > PROJECT_TUNING.projectsInFlightSoftCap) {
+    notes.push(
+      `${inFlight} projects are in flight right now. With about one session a day, each moves every ${inFlight} days or so. Fewer at once finishes sooner, if finishing is the goal.`,
+    );
+  }
+
+  const recommendation = project.targetDate
+    ? `A steady session on ${project.title}. ${step.title} is the next step, and blocks like this keep ${project.targetDate} comfortable.`
+    : `A steady session on ${project.title}. ${step.title} is the next step, and steady beats heroic every time.`;
+
+  return {
+    block: {
+      id: `${date}-${uid}`,
+      uid,
+      recurring: false,
+      title: step.title,
+      start: isoAt(date, slot[0]),
+      end: isoAt(date, slot[0] + dur),
+      kind: "work",
+      energy: bandFor(energyAt(curve, slot[0] % 1440)),
+      recommendation,
+      activityType: "focus",
+      interest: project.title,
+      energyRequirement: 0.7,
+      expectedEnergyDelta: defaultDelta("focus"),
+      value: 0.8,
+      natures,
+    },
+    notes,
+  };
+}
+
+// ── Group division (deterministic MSPSP list scheduling — hosted layer) ─────
+
+/** A member's position on their own capacity calendar: `day` is the offset
+ *  from refDate, `used` the minutes already spent of that day's budget. */
+interface MemberPoint {
+  day: number;
+  used: number;
+}
+
+const memberWorks = (
+  m: ProjectMember,
+  refDate: string,
+  day: number,
+  timeOff: ReadonlySet<string>,
+): boolean => {
+  const date = addDaysISO(refDate, day);
+  if (timeOff.has(date)) return false;
+  return (
+    m.workingDays == null ||
+    m.workingDays.length === 0 ||
+    m.workingDays.includes(weekdayOf(date))
+  );
+};
+
+/**
+ * Divide a group project's remaining steps deterministically (MSPSP priority-
+ * rule list scheduling — docs/PROJECTS.md): backward-pass priorities (min LF,
+ * tie most-total-successors, then min LS, then id), min-completion-time
+ * assignment among skill-qualified members (specialists preferred among near
+ * ties, saving the generalists), proficiency-scaled durations, and manual
+ * assignments always kept. Zero model calls; AI may only annotate the result.
+ */
+export function computeProjectAllocation(
+  project: Project,
+  steps: ProjectStep[],
+  members: ProjectMember[],
+  refDate: string,
+): ProjectAllocation {
+  const notes: string[] = [];
+  const ordered = sortSteps(steps);
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const remaining = ordered.filter((s) => s.status !== "done");
+  const perMember = members.map((m) => ({
+    userId: m.user.id,
+    assignedMin: 0,
+    projectedFinish: undefined as string | undefined,
+  }));
+  if (!members.length || !remaining.length) {
+    return { assignments: {}, perMember, notes };
+  }
+
+  // Feasibility gate: a missing skill is reported as a gap, never silently
+  // scheduled around (Snauwaert & Vanhoucke 2023).
+  const hasSkill = (m: ProjectMember, skill: string): boolean =>
+    m.skills.some((s) => s.skill === skill);
+  const covered = (skill: string): boolean =>
+    members.some((m) => hasSkill(m, skill));
+  const gaps = [
+    ...new Set(
+      remaining
+        .filter((s) => s.requiredSkill && !covered(s.requiredSkill))
+        .map((s) => s.requiredSkill!),
+    ),
+  ];
+  if (gaps.length) {
+    notes.push(
+      `Nobody on the team covers ${gaps.join(", ")} yet, so those steps will wait. Adding the skill to someone's profile (or reshaping the step) unblocks them.`,
+    );
+  }
+  const schedulable = remaining.filter(
+    (s) => !s.requiredSkill || covered(s.requiredSkill),
+  );
+
+  // Backward CPM pass over the remaining DAG (te minutes; only relative
+  // priority matters here) → LF, LS, transitive successor counts.
+  const remainingIds = new Set(remaining.map((s) => s.id));
+  const te = new Map(remaining.map((s) => [s.id, stepEffortMin(s)]));
+  const es = new Map<string, number>();
+  const ef = new Map<string, number>();
+  for (const s of remaining) {
+    const start = s.dependsOn.reduce(
+      (m, d) => (remainingIds.has(d) ? Math.max(m, ef.get(d) ?? 0) : m),
+      0,
+    );
+    es.set(s.id, start);
+    ef.set(s.id, start + (te.get(s.id) ?? 0));
+  }
+  const anchor = remaining.reduce((m, s) => Math.max(m, ef.get(s.id) ?? 0), 0);
+  const succsOf = new Map<string, string[]>();
+  for (const s of remaining) {
+    for (const d of s.dependsOn) {
+      if (!remainingIds.has(d)) continue;
+      succsOf.set(d, [...(succsOf.get(d) ?? []), s.id]);
+    }
+  }
+  const ls = new Map<string, number>();
+  const lf = new Map<string, number>();
+  for (const s of [...remaining].reverse()) {
+    const late = (succsOf.get(s.id) ?? []).reduce(
+      (m, id) => Math.min(m, ls.get(id) ?? anchor),
+      anchor,
+    );
+    lf.set(s.id, late);
+    ls.set(s.id, late - (te.get(s.id) ?? 0));
+  }
+  const totalSuccs = new Map<string, number>();
+  const countSuccs = (id: string, seen: Set<string>): void => {
+    for (const succ of succsOf.get(id) ?? []) {
+      if (seen.has(succ)) continue;
+      seen.add(succ);
+      countSuccs(succ, seen);
+    }
+  };
+  for (const s of remaining) {
+    const seen = new Set<string>();
+    countSuccs(s.id, seen);
+    totalSuccs.set(s.id, seen.size);
+  }
+
+  // Priority order: min LF, tie most-total-successors, then min LS, then id
+  // (LFT is the best-performing classic rule — Kolisch & Hartmann 1999).
+  const priorityCmp = (a: ProjectStep, b: ProjectStep): number => {
+    const dlf = (lf.get(a.id) ?? 0) - (lf.get(b.id) ?? 0);
+    if (dlf !== 0) return dlf;
+    const dsucc = (totalSuccs.get(b.id) ?? 0) - (totalSuccs.get(a.id) ?? 0);
+    if (dsucc !== 0) return dsucc;
+    const dls = (ls.get(a.id) ?? 0) - (ls.get(b.id) ?? 0);
+    if (dls !== 0) return dls;
+    return a.id < b.id ? -1 : 1;
+  };
+
+  const byUserId = new Map(members.map((m) => [m.user.id, m]));
+  const timeOffOf = new Map(
+    members.map((m) => [m.user.id, new Set(m.timeOff)] as const),
+  );
+  const memberFree = new Map<string, MemberPoint>(
+    members.map((m) => [m.user.id, { day: 0, used: 0 }]),
+  );
+  const load = new Map<string, number>(members.map((m) => [m.user.id, 0]));
+  const lastFinish = new Map<string, number>();
+
+  const ALLOC_MAX_DAYS = 20_000;
+  const advance = (m: ProjectMember, p: MemberPoint): MemberPoint | null => {
+    const off = timeOffOf.get(m.user.id)!;
+    let { day, used } = p;
+    let guard = 0;
+    while (
+      (!memberWorks(m, refDate, day, off) || used >= m.dailyCapacityMin) &&
+      guard++ < ALLOC_MAX_DAYS
+    ) {
+      day++;
+      used = 0;
+    }
+    return guard >= ALLOC_MAX_DAYS ? null : { day, used };
+  };
+  const walk = (
+    m: ProjectMember,
+    start: MemberPoint,
+    minutes: number,
+  ): MemberPoint | null => {
+    let point = advance(m, start);
+    let left = minutes;
+    while (point && left > 0) {
+      const take = Math.min(m.dailyCapacityMin - point.used, left);
+      point = { day: point.day, used: point.used + take };
+      left -= take;
+      if (left > 0) point = advance(m, { day: point.day + 1, used: 0 });
+    }
+    return point;
+  };
+  const pointTime = (m: ProjectMember, p: MemberPoint): number =>
+    p.day + p.used / m.dailyCapacityMin;
+  const startPoint = (m: ProjectMember, release: number): MemberPoint => {
+    const free = memberFree.get(m.user.id)!;
+    if (pointTime(m, free) >= release) return free;
+    const day = Math.floor(release);
+    return {
+      day,
+      used: Math.min(
+        m.dailyCapacityMin,
+        Math.ceil((release - day) * m.dailyCapacityMin),
+      ),
+    };
+  };
+  const durationFor = (m: ProjectMember, s: ProjectStep): number => {
+    const level = s.requiredSkill
+      ? (m.skills.find((k) => k.skill === s.requiredSkill)?.level ?? 3)
+      : 3;
+    const speed = PROJECT_TUNING.skillSpeed[level] ?? 1;
+    return Math.max(1, Math.round((te.get(s.id) ?? 0) / speed));
+  };
+
+  const doneAt = new Map<string, number>(); // stepId → completion time (float days)
+  const assignments: Record<string, string> = {};
+  const pending = [...schedulable];
+  let projectedFinishDay: number | null = null;
+
+  while (pending.length) {
+    const eligible = pending.filter((s) =>
+      s.dependsOn.every((d) => {
+        const dep = byId.get(d);
+        return dep == null || dep.status === "done" || doneAt.has(d);
+      }),
+    );
+    if (!eligible.length) break; // waits on a gapped/looped step — already noted
+    eligible.sort(priorityCmp);
+    const s = eligible[0];
+    pending.splice(pending.indexOf(s), 1);
+
+    const release = s.dependsOn.reduce(
+      (m, d) => Math.max(m, doneAt.get(d) ?? 0),
+      0,
+    );
+    const qualified = s.requiredSkill
+      ? members.filter((m) => hasSkill(m, s.requiredSkill!))
+      : members;
+
+    let chosen: ProjectMember | null = null;
+    if (s.assignee && byUserId.has(s.assignee)) {
+      chosen = byUserId.get(s.assignee)!; // a manual assignment always wins
+    } else if (s.assignee) {
+      // Assigned to someone off the roster — theirs to keep; not simulatable.
+      doneAt.set(s.id, release);
+      continue;
+    } else {
+      // Min-completion-time among the qualified; among near ties (±1 day)
+      // the narrowest skill set wins — save the generalists.
+      const options = qualified
+        .map((m) => {
+          const end = walk(m, startPoint(m, release), durationFor(m, s));
+          return end ? { m, endTime: pointTime(m, end) } : null;
+        })
+        .filter((o): o is { m: ProjectMember; endTime: number } => o != null)
+        .sort((a, b) =>
+          a.endTime !== b.endTime
+            ? a.endTime - b.endTime
+            : a.m.user.id < b.m.user.id
+              ? -1
+              : 1,
+        );
+      if (!options.length) continue;
+      const best = options[0].endTime;
+      chosen = options
+        .filter((o) => o.endTime <= best + 1)
+        .sort((a, b) => {
+          if (a.m.skills.length !== b.m.skills.length) {
+            return a.m.skills.length - b.m.skills.length;
+          }
+          if (a.endTime !== b.endTime) return a.endTime - b.endTime;
+          return a.m.user.id < b.m.user.id ? -1 : 1;
+        })[0].m;
+    }
+
+    const duration = durationFor(chosen, s);
+    const end = walk(chosen, startPoint(chosen, release), duration);
+    if (!end) continue;
+    const endTime = pointTime(chosen, end);
+    memberFree.set(chosen.user.id, end);
+    doneAt.set(s.id, endTime);
+    load.set(chosen.user.id, (load.get(chosen.user.id) ?? 0) + duration);
+    lastFinish.set(
+      chosen.user.id,
+      Math.max(lastFinish.get(chosen.user.id) ?? 0, end.day),
+    );
+    projectedFinishDay = Math.max(projectedFinishDay ?? 0, end.day);
+    if (!s.assignee) assignments[s.id] = chosen.user.id;
+  }
+
+  return {
+    assignments,
+    perMember: members.map((m) => ({
+      userId: m.user.id,
+      assignedMin: load.get(m.user.id) ?? 0,
+      ...(lastFinish.has(m.user.id)
+        ? { projectedFinish: addDaysISO(refDate, lastFinish.get(m.user.id)!) }
+        : {}),
+    })),
+    ...(projectedFinishDay != null
+      ? { projectedFinish: addDaysISO(refDate, projectedFinishDay) }
+      : {}),
+    notes,
+  };
+}
+
+// ── Prompt context (mirrors pursuit-context.ts — derived numbers only) ──────
+
+/** The compact, prompt-ready view of one project — what the AI layer sees.
+ *  Derived numbers only, stable for a given day. */
+export interface ProjectContextEntry {
+  id: string;
+  title: string;
+  targetDate?: string;
+  health: ProjectHealth;
+  remainingMin: number;
+  nextStepTitle?: string;
+  stepsDone: number;
+  stepsTotal: number;
+}
+
+/** Compact AI/prompt view of the active projects — nearest deadline first,
+ *  capped at 8 (the same restraint as pursuitContextFor). */
+export function projectContextFor(
+  projects: Project[],
+  stepsByProject: Record<string, ProjectStep[]>,
+  date: string,
+): ProjectContextEntry[] {
+  return projects
+    .filter((p) => p.status === "active")
+    .map((p): ProjectContextEntry => {
+      const steps = stepsByProject[p.id] ?? [];
+      const byId = new Map(steps.map((s) => [s.id, s]));
+      const next = sortSteps(steps).find(
+        (s) => s.status !== "done" && !stepBlocked(s, byId),
+      );
+      return {
+        id: p.id,
+        title: p.title,
+        ...(p.targetDate ? { targetDate: p.targetDate } : {}),
+        health: projectHealthFor(p, steps, { refDate: date }),
+        remainingMin: projectRemainingMin(steps),
+        ...(next ? { nextStepTitle: next.title } : {}),
+        stepsDone: steps.filter((s) => s.status === "done").length,
+        stepsTotal: steps.length,
+      };
+    })
+    .sort((a, b) => {
+      const ta = a.targetDate ?? "9999-12-31";
+      const tb = b.targetDate ?? "9999-12-31";
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return a.id < b.id ? -1 : 1;
+    })
+    .slice(0, 8);
+}

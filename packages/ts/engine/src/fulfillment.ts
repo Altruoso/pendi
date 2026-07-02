@@ -25,6 +25,8 @@ import type {
   ActivityType,
   GeneratedDayPlan,
   OnboardingProfile,
+  Project,
+  ProjectStep,
   QuotaReport,
   Reminder,
   Rhythm,
@@ -34,6 +36,7 @@ import type {
   WeatherSummary,
 } from "@pendi/types";
 import { FULFILLMENT_TUNING } from "./catalog.js";
+import { projectHealthFor } from "./projects.js";
 import { quotaReportFor } from "./pursuits.js";
 import { rankRhythms } from "./rhythms.js";
 import { dayReferenceMs, todoDeadlineMs, urgencyScore } from "./urgency.js";
@@ -45,6 +48,7 @@ const deficitValue = (base: number, targetMin: number, plannedMin: number) =>
 
 export type FulfillmentSignal =
   | "pursuit"
+  | "project"
   | "release"
   | "nap"
   | "youTime"
@@ -84,6 +88,11 @@ export interface FulfillmentInput {
   /** Pending reminders — surfaced as "reminder" reach rows (those mirroring a
    *  to-do via entityRef are skipped to avoid duplicates). */
   reminders?: Reminder[];
+  /** Projects (docs/PROJECTS.md) — an at-risk/behind one earns a "project"
+   *  reach row, suppressed when the day already keeps its placed session. */
+  projects?: Project[];
+  /** Steps per project id — the health read needs the DAG. */
+  projectSteps?: Record<string, ProjectStep[]>;
   /** Row ids the user dismissed/snoozed this cycle (cooldown lives in the UI). */
   suppressed?: ReadonlyArray<string>;
   weather?: WeatherSummary;
@@ -135,6 +144,16 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
       reason: `Pendi found a slot for ${title} — keep it on today?`,
       blockUid: uid,
       score: FULFILLMENT_TUNING.keepPursuitPush,
+    };
+  }
+  if (uid.startsWith("project-")) {
+    return {
+      id: uid,
+      kind: "keep",
+      signal: "project",
+      reason: `${title} is booked today, one steady step on a bigger thing.`,
+      blockUid: uid,
+      score: FULFILLMENT_TUNING.keepProject,
     };
   }
   if (uid.startsWith("release-")) {
@@ -288,6 +307,36 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
         r.id,
       ),
     );
+  }
+
+  // Projects leaning on their buffer — deadline work the day should make room
+  // for, scored like to-dos (base above quiet rhythms + urgency by date). A
+  // day already keeping the project's placed session is left alone.
+  for (const p of input.projects ?? []) {
+    if (p.status !== "active" || !p.targetDate) continue;
+    if (keep.some((k) => k.blockUid?.startsWith(`project-${p.id}-`))) continue;
+    const health = projectHealthFor(p, (input.projectSteps ?? {})[p.id] ?? [], {
+      refDate: date,
+    });
+    if (health !== "at-risk" && health !== "behind") continue;
+    reach.push({
+      id: `reach-project-${p.id}`,
+      kind: "reach",
+      signal: "project",
+      reason: `${p.title} could use a session today, and ${p.targetDate} will feel easier for it.`,
+      prefill: {
+        title: `A session on ${p.title}`,
+        kind: "work",
+        activityType: "focus",
+      },
+      score:
+        FULFILLMENT_TUNING.reachProjectBase +
+        FULFILLMENT_TUNING.reachProjectWeight *
+          urgencyScore({
+            deadlineMs: todoDeadlineMs(p.targetDate),
+            referenceMs: refMs,
+          }),
+    });
   }
 
   // Rhythms that have gone quiet — no auto-placer exists for these, so they are

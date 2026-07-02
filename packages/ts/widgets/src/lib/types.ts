@@ -13,6 +13,8 @@ import type {
 	MediaRelease,
 	OnboardingProfile,
 	PlanBlock,
+	Project,
+	ProjectStep,
 	Reminder,
 	Rhythm,
 	TimeKind,
@@ -202,6 +204,13 @@ export interface WidgetContext {
 		toggle: (todo: Todo, done: boolean) => void;
 		remove: (todo: Todo) => void;
 		startFocus: (todo: Todo | null) => void;
+	};
+	/** Active projects + their steps, threaded in by the app so the keyless
+	 *  fulfillment recommender can surface an at-risk project's session
+	 *  (docs/PROJECTS.md). Optional: modes without projects omit it. */
+	projects?: {
+		list: Project[];
+		steps: Record<string, ProjectStep[]>;
 	};
 	/** Per-placement opaque config (the board threads each placement's `config`
 	 *  slice in here; widget types read their own keys). */

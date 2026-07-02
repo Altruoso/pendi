@@ -7,6 +7,8 @@ import type {
 	HealthSnapshot,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
+	Project,
+	ProjectStep,
 	Pursuit,
 	PursuitLogEntry,
 	SaveOverrideRequest,
@@ -65,10 +67,26 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		// Pursuits work fully offline: suggestion blocks + quota reports come
 		// from the same engine code the server runs.
 		const pursuits = await repos.pursuits.listByUser(LOCAL_USER).catch(() => []);
+		// Active projects + their steps: a deadline-driven project may claim the
+		// day's one focus session, ahead of pursuit leisure (docs/PROJECTS.md) —
+		// mirrors PlansService exactly.
+		const projects = (
+			await repos.projects.listByUser(LOCAL_USER).catch(() => [] as Project[])
+		).filter((p) => p.status === 'active');
+		const projectSteps: Record<string, ProjectStep[]> = {};
+		if (projects.length) {
+			for (const p of projects) projectSteps[p.id] = [];
+			const steps = await repos.projectSteps
+				.listByUser(LOCAL_USER)
+				.catch(() => [] as ProjectStep[]);
+			for (const s of steps) projectSteps[s.projectId]?.push(s);
+		}
 		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
 			health,
 			nextWakeOverride,
-			pursuits
+			pursuits,
+			projects,
+			projectSteps
 		});
 	}
 

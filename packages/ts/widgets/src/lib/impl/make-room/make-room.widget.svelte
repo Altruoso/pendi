@@ -115,6 +115,8 @@
 				rhythms: ctx.rhythmNudge ? rhythms : [],
 				todos: ctx.todos.items,
 				reminders,
+				projects: ctx.projects?.list,
+				projectSteps: ctx.projects?.steps,
 				suppressed: Object.keys(snoozed),
 				weather: ctx.plan.weather,
 				maxReach: reachCap

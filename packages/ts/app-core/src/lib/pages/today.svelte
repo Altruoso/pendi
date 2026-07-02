@@ -55,6 +55,7 @@
 	import { treeState } from '$lib/tree-state.svelte.js';
 	import { consumePendingTree, openTreeStudio } from '$lib/tree-studio.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
+	import { projectsData } from '$lib/projects-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
@@ -237,6 +238,14 @@
 				startFocus: (t) => {
 					pomoTodo = t;
 					pomoOpen = true;
+				}
+			},
+			projects: {
+				get list() {
+					return projectsData.active;
+				},
+				get steps() {
+					return projectsData.steps;
 				}
 			},
 			// `config` is replaced per-placement by the board; this is just the
@@ -638,6 +647,7 @@
 
 	onMount(async () => {
 		void todosData.load();
+		void projectsData.load();
 		await auth.restore();
 		// Logged out → the login screen IS the root; the app never shows a
 		// logged-out landing. On-device (local) mode has no account but is still

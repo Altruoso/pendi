@@ -75,6 +75,10 @@ export class PurgeService {
        DELETE focus_session WHERE ${USER_WHERE};
        DELETE exam_plan WHERE ${USER_WHERE};
        DELETE pursuit WHERE ${USER_WHERE};
+       DELETE project_member WHERE user = $uid
+         OR project IN (SELECT VALUE meta::id(id) FROM project WHERE ${USER_WHERE});
+       DELETE project_step WHERE ${USER_WHERE};
+       DELETE project WHERE ${USER_WHERE};
        DELETE cycle_log WHERE ${USER_WHERE};
        DELETE user_block WHERE blocker = $uid OR blocked = $uid;
        DELETE content_report WHERE reporter = $uid;

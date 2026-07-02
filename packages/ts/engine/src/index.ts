@@ -30,6 +30,7 @@ export * from "./sleep-guidance.js";
 export * from "./pursuits.js";
 export * from "./media-pursuits.js";
 export * from "./exam-planner.js";
+export * from "./projects.js";
 export * from "./rhythms.js";
 export * from "./retention.js";
 export * from "./backlog.js";

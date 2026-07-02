@@ -54,6 +54,8 @@
 				profile: ctx.profile,
 				date: ctx.date,
 				rhythms: ctx.rhythmNudge ? rhythms : [],
+				projects: ctx.projects?.list,
+				projectSteps: ctx.projects?.steps,
 				weather: ctx.plan.weather
 			});
 		} catch {

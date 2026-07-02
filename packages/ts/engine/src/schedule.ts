@@ -18,6 +18,8 @@ import type {
   CycleActuals,
   HealthSnapshot,
   MediaRelease,
+  Project,
+  ProjectStep,
   Pursuit,
   ExamSlot,
   Weekday,
@@ -68,6 +70,7 @@ import {
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
+import { placeProjectBlock } from "./projects.js";
 import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
@@ -547,6 +550,11 @@ export interface ExpandOptions {
   /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
    *  evening session; the day's quota report reads the user's quotas. */
   pursuits?: Pursuit[];
+  /** Active projects (docs/PROJECTS.md) — the WSJF-picked one may get today's
+   *  single suggested focus session, under the obligated ceiling. */
+  projects?: Project[];
+  /** Steps per project id — the dependency DAG the session pick reads. */
+  projectSteps?: Record<string, ProjectStep[]>;
   /** User-logged actuals (social / you-time) for THIS cycle — reality over
    *  allotment for unmet-need detection, so a logged cycle isn't nudged
    *  "under" against the plan (docs/GOALS.md). */
@@ -1439,6 +1447,21 @@ export function expandSchedule(
     blocks.push(...examPractice.blocks);
   }
 
+  // Today's ONE project session (docs/PROJECTS.md): a dated exam outranks it
+  // (exam practice placed above), and pursuits place after it — leisure
+  // yields to deadline work, except on you-time-starved days.
+  const projectPlacement = placeProjectBlock(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.projects ?? [],
+    opts.projectSteps ?? {},
+    excluded,
+  );
+  if (projectPlacement.block) blocks.push(projectPlacement.block);
+
   // A near-finish pursuit gets one suggested session in prime evening time
   // (placed first, so a release suggestion lands in a second gap if any).
   const pursuitBlock = placePursuitBlock(
@@ -1544,6 +1567,7 @@ export function expandSchedule(
     conflictNotes: [
       ...resolution.conflictNotes,
       ...examPractice.notes,
+      ...projectPlacement.notes,
       ...detected.notes,
       ...quotaNotes(profile, quota),
     ],

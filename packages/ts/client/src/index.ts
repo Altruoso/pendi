@@ -37,6 +37,17 @@ import {
   FinishPushResponse,
   Pursuit,
   PursuitSuggestionsResponse,
+  Project,
+  ProjectDetail,
+  ProjectListItem,
+  ProjectStep,
+  type CreateProjectRequest,
+  type CreateProjectStepRequest,
+  type LogProjectStepRequest,
+  type ReorderProjectStepsRequest,
+  type ReorderProjectsRequest,
+  type UpdateProjectRequest,
+  type UpdateProjectStepRequest,
   Rhythm,
   RhythmSuggestionsResponse,
   type CreateRhythmRequest,
@@ -1082,6 +1093,114 @@ export class PendiClient {
   async classifyGame(title: string): Promise<ClassifyGameResponse> {
     return ClassifyGameResponse.parse(
       await this.post(`/pursuits/classify`, { title }),
+    );
+  }
+
+  // ── Projects (multi-step, deadline-driven — docs/PROJECTS.md) ─────────────
+
+  /** All projects with computed vitals (health, remaining, next session). */
+  async getProjects(): Promise<ProjectListItem[]> {
+    return z.array(ProjectListItem).parse(await this.json(`/projects`));
+  }
+
+  /** Create a project, optionally with its inline step decomposition. */
+  async createProject(input: CreateProjectRequest): Promise<ProjectDetail> {
+    return ProjectDetail.parse(await this.post(`/projects`, input));
+  }
+
+  /** One project: entity + steps + the recomputed schedule (never stale). */
+  async getProject(id: string): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.json(`/projects/${encodeURIComponent(id)}`),
+    );
+  }
+
+  async updateProject(
+    id: string,
+    patch: UpdateProjectRequest,
+  ): Promise<Project> {
+    return Project.parse(
+      await this.json(`/projects/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
+  }
+
+  async deleteProject(id: string): Promise<void> {
+    const res = await this.request(`/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete project`);
+    }
+  }
+
+  /** Persist a drag-to-reorder: the shelf's project ids in their new order. */
+  async reorderProjects(input: ReorderProjectsRequest): Promise<void> {
+    await this.postVoid(`/projects/reorder`, input);
+  }
+
+  async addProjectStep(
+    id: string,
+    input: CreateProjectStepRequest,
+  ): Promise<ProjectStep> {
+    return ProjectStep.parse(
+      await this.post(`/projects/${encodeURIComponent(id)}/steps`, input),
+    );
+  }
+
+  async updateProjectStep(
+    id: string,
+    sid: string,
+    patch: UpdateProjectStepRequest,
+  ): Promise<ProjectStep> {
+    return ProjectStep.parse(
+      await this.json(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      ),
+    );
+  }
+
+  async deleteProjectStep(id: string, sid: string): Promise<void> {
+    const res = await this.request(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for delete project step`);
+    }
+  }
+
+  /** Persist a drag-to-reorder of one project's steps (topology still wins). */
+  async reorderProjectSteps(
+    id: string,
+    input: ReorderProjectStepsRequest,
+  ): Promise<void> {
+    await this.postVoid(
+      `/projects/${encodeURIComponent(id)}/steps/reorder`,
+      input,
+    );
+  }
+
+  /** Log minutes on a step and/or mark it done — returns the fresh detail
+   *  (schedule and health recompute on every read). */
+  async logProjectStep(
+    id: string,
+    sid: string,
+    input: LogProjectStepRequest,
+  ): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.post(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/log`,
+        input,
+      ),
     );
   }
 

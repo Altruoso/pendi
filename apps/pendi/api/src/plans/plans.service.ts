@@ -6,6 +6,8 @@ import type {
   GeneratedDayPlan,
   HealthSnapshot,
   OnboardingProfile,
+  Project,
+  ProjectStep,
   Pursuit,
   LogCycleActualsRequest,
   SaveOverrideRequest,
@@ -25,6 +27,8 @@ import {
   CycleLogRepository,
   DayCopyRepository,
   HealthSnapshotRepository,
+  ProjectRepository,
+  ProjectStepRepository,
   PursuitRepository,
   type DayCopy,
 } from '@pendi/data';
@@ -78,6 +82,8 @@ export class PlansService {
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly dayCopies: DayCopyRepository,
     private readonly pursuits: PursuitRepository,
+    private readonly projects: ProjectRepository,
+    private readonly projectSteps: ProjectStepRepository,
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
@@ -202,6 +208,19 @@ export class PlansService {
     // Active pursuits: a near-finish one may earn a suggested evening session;
     // the quota report reads the profile's quotas (docs/GOALS.md).
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
+    // Active projects + their steps: a deadline-driven project may claim the
+    // day's one focus session, ahead of pursuit leisure (docs/PROJECTS.md).
+    const projects = (
+      await this.projects.listByUser(userId).catch(() => [] as Project[])
+    ).filter((p) => p.status === 'active');
+    const projectSteps: Record<string, ProjectStep[]> = {};
+    if (projects.length) {
+      for (const p of projects) projectSteps[p.id] = [];
+      const steps = await this.projectSteps
+        .listByUser(userId)
+        .catch(() => [] as ProjectStep[]);
+      for (const s of steps) projectSteps[s.projectId]?.push(s);
+    }
     // User-logged actuals for this cycle: reality over allotment for unmet-need
     // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
     const actuals = (
@@ -212,6 +231,8 @@ export class PlansService {
       health,
       nextWakeOverride,
       pursuits,
+      projects,
+      projectSteps,
       actuals,
     });
 
