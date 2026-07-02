@@ -797,6 +797,14 @@ function computeBalance(
     label,
     minutes,
   }));
+  // Project sessions: an "of which" slice inside the obligated share, broken
+  // out so the day's time views show project time as its own block (emitted
+  // only when present — a projectless day's balance is byte-identical).
+  // Work-kind only, so the donut can subtract it from Obligations exactly; a
+  // leisure-retagged passion project already lives in the personal share.
+  const projectMin = blocks
+    .filter((b) => b.uid.startsWith("project-") && b.kind === "work")
+    .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,
@@ -806,6 +814,7 @@ function computeBalance(
     leisureMin,
     movementMin,
     focusMin,
+    ...(projectMin > 0 ? { projectMin } : {}),
     ...(practice.length ? { practice } : {}),
   };
 }

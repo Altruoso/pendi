@@ -90,9 +90,20 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
       youTimePlanned + (plannedSleep - sleep) + (socialPlanned - social),
     );
   const upkeep = Math.max(0, 1440 - sleep - obligated - youTime - social);
+  // Project sessions are obligated time with their own face: the slice is
+  // carved OUT of Obligations (same ceiling, separate block on the ring),
+  // so a day without project time renders exactly as before.
+  const projects = Math.min(balance.projectMin ?? 0, obligated);
+  const PROJECT_COLOR =
+    "color-mix(in oklch, var(--kind-work) 45%, var(--color-primary))";
   const segments: CycleDonutSlice[] = [
     { label: "Sleep", minutes: sleep, color: "var(--kind-rest)" },
-    { label: "Obligations", minutes: obligated, color: "var(--kind-work)" },
+    {
+      label: "Obligations",
+      minutes: obligated - projects,
+      color: "var(--kind-work)",
+    },
+    { label: "Projects", minutes: projects, color: PROJECT_COLOR },
     { label: "You time", minutes: youTime, color: "var(--kind-personal)" },
     { label: "Social", minutes: social, color: "var(--kind-connection)" },
     { label: "Meals & easing", minutes: upkeep, color: "var(--kind-meal)" },
@@ -108,13 +119,15 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
       1440 - sleepTarget - idealObligated - socialTarget - idealUpkeep,
     ),
   );
+  const idealProjects = Math.min(projects, idealObligated);
   const ideal: CycleDonutSlice[] = [
     { label: "Sleep", minutes: sleepTarget, color: "var(--kind-rest)" },
     {
       label: "Obligations",
-      minutes: idealObligated,
+      minutes: idealObligated - idealProjects,
       color: "var(--kind-work)",
     },
+    { label: "Projects", minutes: idealProjects, color: PROJECT_COLOR },
     { label: "You time", minutes: idealYouTime, color: "var(--kind-personal)" },
     { label: "Social", minutes: socialTarget, color: "var(--kind-connection)" },
     {

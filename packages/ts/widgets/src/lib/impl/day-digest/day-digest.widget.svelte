@@ -11,7 +11,7 @@
 	import type { WidgetProps } from '../../types.js';
 	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
 	import { pixelDensity, shapeOf } from '../../sizes.js';
-	import { NotebookPen, PenLine } from '@lucide/svelte';
+	import { FolderKanban, NotebookPen, PenLine } from '@lucide/svelte';
 	import DayContext from './day-context.svelte';
 	import { filterDayContext, releaseWindow } from './digest-data.js';
 
@@ -72,6 +72,20 @@
 
 	const data = $derived(filterDayContext(ctx.date, { ...raw, todos: ctx.todos.items }));
 	const journal = $derived(ctx.resolveJournal?.(ctx.date));
+
+	// Project sessions get their own line: their time block is separate from
+	// the rest of the day's obligations (ctx.plan is date-guarded upstream).
+	const projectBlocks = $derived(
+		(ctx.plan?.blocks ?? []).filter((b) => b.uid.startsWith('project-'))
+	);
+	const clockOf = (iso: string) => {
+		const m = /T(\d{2}):(\d{2})/.exec(iso);
+		if (!m) return '';
+		const h = Number(m[1]);
+		return ctx.hour12
+			? `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? 'am' : 'pm'}`
+			: `${m[1]}:${m[2]}`;
+	};
 
 	// Glanceable counts for the collapsed shapes.
 	const remCount = $derived(data.reminders.length + data.dueTodos.length);
@@ -146,6 +160,24 @@
 		</div>
 
 		<div class="min-h-0 flex-1 overflow-auto border-t px-4 py-3">
+			{#if projectBlocks.length}
+				<!-- Project time, listed apart: it's owed time with its own block. -->
+				<div class="mb-3 space-y-1.5">
+					<p class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+						<FolderKanban class="size-3.5" /> Project time
+					</p>
+					<ul class="space-y-1">
+						{#each projectBlocks as b (b.uid)}
+							<li class="flex items-center gap-2 text-sm">
+								<span class="min-w-0 flex-1 truncate">{b.title}</span>
+								<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+									{clockOf(b.start)}–{clockOf(b.end)}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
 			<DayContext
 				{data}
 				{cap}

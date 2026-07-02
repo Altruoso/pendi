@@ -697,6 +697,10 @@ export const DayBalance = z.object({
   leisureMin: z.number().int().min(0).optional(),
   /** Body movement minutes (movement-kind blocks — workouts, walks). */
   movementMin: z.number().int().min(0).optional(),
+  /** Project-session minutes — an "of which" slice INSIDE the obligated
+   *  share (deadline work is owed time, under the same ceiling), broken out
+   *  so the day's time views can show project time as its own block. */
+  projectMin: z.number().int().min(0).optional(),
   /** Mental-engagement minutes — focus-character blocks wherever they live
    *  (a workday IS engagement). Purely descriptive: no band, no state —
    *  the per-skill practice envelope lives in `practice` instead. */
