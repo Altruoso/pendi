@@ -78,3 +78,33 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 });
+
+// Every settings subpage was reworked to be local-mode-aware (server-only bits
+// gated behind runtime.mode()==='on-device', which is always false on web). That
+// must NOT break the hosted experience: each subpage still has to render its own
+// heading for a signed-in web user, never crash, never fall back to the login
+// wall. The About page especially — its support-config call used to throw
+// synchronously on-device; the guard must leave the hosted path untouched. Health
+// is native-only (the hub hides it on web), so it's excluded here.
+test.describe('signed-in web users reach every settings subpage', () => {
+	const SUBPAGES: { path: string; heading: string }[] = [
+		{ path: '/settings/profile', heading: 'Personal details' },
+		{ path: '/settings/essentials', heading: 'Essentials' },
+		{ path: '/settings/appearance', heading: 'Appearance & accessibility' },
+		{ path: '/settings/notifications', heading: 'Notifications' },
+		{ path: '/settings/library', heading: 'Library' },
+		{ path: '/settings/advanced', heading: 'Advanced' },
+		{ path: '/settings/about', heading: 'About Pendi' },
+		{ path: '/settings/account', heading: 'Account' }
+	];
+
+	for (const { path, heading } of SUBPAGES) {
+		test(`${path} renders ready, not the guest wall`, async ({ page, request }) => {
+			await loginOnboarded(page, request);
+			await page.goto(path);
+			await expect(page).toHaveURL(new RegExp(`${path.replace(/\//g, '\\/')}$`));
+			await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible();
+			await expectNoLoginWall(page);
+		});
+	}
+});
