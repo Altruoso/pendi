@@ -48,7 +48,11 @@
 			.map((x) => x.title)
 			.join(', ');
 
-	const canMove = (s: ProjectStep) => isOwner || (meId != null && s.assignee === meId);
+	// Moving a card = doing the work: the owner, or the person who ACCEPTED
+	// the hand-off (a proposed one isn't yours until you say yes).
+	const canMove = (s: ProjectStep) =>
+		isOwner ||
+		(meId != null && s.assignee === meId && (s.assigneeStatus ?? 'accepted') === 'accepted');
 
 	// HTML5 drag (desktop): the dragged step id + the hovered column.
 	let dragging = $state<string | null>(null);
@@ -133,7 +137,7 @@
 											{/if}
 										{/each}
 									{/if}
-									{#if isOwner && members.length > 1}
+									{#if members.length > 1}
 										<DropdownMenu.Separator />
 										<DropdownMenu.Sub>
 											<DropdownMenu.SubTrigger>Assign to</DropdownMenu.SubTrigger>
@@ -165,14 +169,17 @@
 						</div>
 						<div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
 							{#if owner}
+								{@const pending = s.assigneeStatus === 'proposed'}
 								<span
-									class="rounded-full px-1.5 py-0.5"
+									class="rounded-full px-1.5 py-0.5 {pending ? 'opacity-60' : ''}"
 									style="background:{memberColorMuted(
 										owner.user.id
 									)}; box-shadow: inset 0 0 0 1px {memberColor(owner.user.id)}"
-									title="Assigned to {owner.user.name}"
+									title={pending
+										? `${owner.user.name} hasn't picked this up yet`
+										: `Assigned to ${owner.user.name}`}
 								>
-									{owner.user.name}
+									{owner.user.name}{pending ? ' · asked' : ''}
 								</span>
 							{/if}
 							{#if !done && plan}

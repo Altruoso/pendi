@@ -328,6 +328,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// Group projects are a hosted, multi-user feature — the members read
 		// returns a calm empty (the UI hides the group section) and roster /
 		// assignment mutations are server-bound, like the circles stubs above.
+		getProjectHandoffs: async () => [],
+		acceptProjectHandoff: serverOnly('Project hand-offs'),
+		declineProjectHandoff: serverOnly('Project hand-offs'),
 		getProjectInvites: async () => [],
 		acceptProjectInvite: serverOnly('Project invites'),
 		declineProjectInvite: serverOnly('Project invites'),

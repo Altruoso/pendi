@@ -216,6 +216,20 @@ export function effectiveShelf(
   return pastDue(project, refDate) ? "past-due" : "active";
 }
 
+/**
+ * The assignee whose work this step IS — a `proposed` hand-off counts as
+ * nobody's until the delegate accepts (consent before workload; absent
+ * status = accepted, covering self-pickup and legacy rows).
+ */
+export function effectiveAssignee(
+  s: Pick<ProjectStep, "assignee" | "assigneeStatus">,
+): string | undefined {
+  if (!s.assignee) return undefined;
+  return (s.assigneeStatus ?? "accepted") === "accepted"
+    ? s.assignee
+    : undefined;
+}
+
 export function stepBlocked(
   step: ProjectStep,
   byId: Map<string, ProjectStep>,
@@ -1245,10 +1259,13 @@ export function computeProjectAllocation(
       ? members.filter((m) => hasSkill(m, s.requiredSkill!))
       : members;
 
+    // Consent gate: only an ACCEPTED assignment is someone's work; a proposed
+    // hand-off keeps the step in the shared pool until the delegate says yes.
+    const assignee = effectiveAssignee(s);
     let chosen: ProjectMember | null = null;
-    if (s.assignee && byUserId.has(s.assignee)) {
-      chosen = byUserId.get(s.assignee)!; // a manual assignment always wins
-    } else if (s.assignee) {
+    if (assignee && byUserId.has(assignee)) {
+      chosen = byUserId.get(assignee)!; // an accepted assignment always wins
+    } else if (assignee) {
       // Assigned to someone off the roster — theirs to keep; not simulatable.
       doneAt.set(s.id, release);
       continue;
@@ -1293,7 +1310,7 @@ export function computeProjectAllocation(
       Math.max(lastFinish.get(chosen.user.id) ?? 0, end.day),
     );
     projectedFinishDay = Math.max(projectedFinishDay ?? 0, end.day);
-    if (!s.assignee) assignments[s.id] = chosen.user.id;
+    if (!assignee) assignments[s.id] = chosen.user.id;
   }
 
   return {

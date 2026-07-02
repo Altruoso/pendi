@@ -23,6 +23,7 @@ import {
   type Project,
   type ProjectDetail,
   type ProjectInvite,
+  type ProjectHandoff,
   type ProjectListItem,
   type ProjectMembersDetail,
   type ProjectStep,
@@ -66,6 +67,32 @@ export class ProjectsController {
   @Get('invites')
   async invites(@CurrentUserId() userId: string): Promise<ProjectInvite[]> {
     return this.projects.listInvites(userId);
+  }
+
+  /** Steps handed to me awaiting my yes — consent before workload. */
+  @Get('handoffs')
+  async handoffs(@CurrentUserId() userId: string): Promise<ProjectHandoff[]> {
+    return this.projects.listHandoffs(userId);
+  }
+
+  @Post(':id/steps/:sid/handoff/accept')
+  async acceptHandoff(
+    @Param('id') id: string,
+    @Param('sid') sid: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.acceptHandoff(userId, id, sid);
+    return { ok: true };
+  }
+
+  @Post(':id/steps/:sid/handoff/decline')
+  async declineHandoff(
+    @Param('id') id: string,
+    @Param('sid') sid: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.declineHandoff(userId, id, sid);
+    return { ok: true };
   }
 
   @Post(':id/invite/accept')

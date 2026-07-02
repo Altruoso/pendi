@@ -138,6 +138,7 @@ import {
   SuggestProjectPlanRequest,
   SuggestProjectPlanResponse,
   ProjectInvite,
+  ProjectHandoff,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies).
@@ -1180,6 +1181,25 @@ export class PendiClient {
   // ── Group projects (hosted): roster + the deterministic division ──────────
 
   /** Roster (owner first) + the engine's division proposal when it applies. */
+  /** Steps handed to me awaiting my yes — consent before workload. */
+  async getProjectHandoffs(): Promise<ProjectHandoff[]> {
+    return z.array(ProjectHandoff).parse(await this.json(`/projects/handoffs`));
+  }
+
+  async acceptProjectHandoff(id: string, sid: string): Promise<void> {
+    await this.json(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/handoff/accept`,
+      { method: "POST" },
+    );
+  }
+
+  async declineProjectHandoff(id: string, sid: string): Promise<void> {
+    await this.json(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/handoff/decline`,
+      { method: "POST" },
+    );
+  }
+
   /** Pending project invites for me — accept or decline below. */
   async getProjectInvites(): Promise<ProjectInvite[]> {
     return z.array(ProjectInvite).parse(await this.json(`/projects/invites`));

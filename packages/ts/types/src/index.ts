@@ -1811,6 +1811,10 @@ export const ProjectStep = z
      *  the synthesized risk leg (pooling into the buffer, never the dates);
      *  `love` marks it hyperfocus-prone for the sticky dial. */
     appeal: TaskAppeal.optional(),
+    /** Consent on delegation: an assignment someone ELSE made starts
+     *  `proposed` and counts as nobody's work until the delegate accepts
+     *  (absent = accepted, covering self-pickup and legacy rows). */
+    assigneeStatus: z.enum(["proposed", "accepted"]).optional(),
     status: ProjectStepStatus.default("todo"),
     /** Minutes actually logged against this step. */
     loggedMin: z.number().min(0).default(0),
@@ -3148,6 +3152,15 @@ export const ProjectAllocation = z.object({
 export type ProjectAllocation = z.infer<typeof ProjectAllocation>;
 
 /** A project's full group view (hosted): members + steps + the division. */
+/** A step handed to me that I haven't accepted — my consent to give. */
+export const ProjectHandoff = z.object({
+  projectId: z.string(),
+  projectTitle: z.string(),
+  stepId: z.string(),
+  stepTitle: z.string(),
+});
+export type ProjectHandoff = z.infer<typeof ProjectHandoff>;
+
 /** A pending project invite, from the invitee's side — enough to decide. */
 export const ProjectInvite = z.object({
   projectId: z.string(),

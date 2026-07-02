@@ -14,7 +14,8 @@
 		type ProjectStep,
 		type ProjectStepPlan,
 		type ProjectMembersDetail,
-		type ProjectInvite
+		type ProjectInvite,
+		type ProjectHandoff
 	} from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -58,9 +59,21 @@
 	// Invites are the security boundary: nobody lands on a project roster
 	// without saying yes here first (hosted only; on-device has no groups).
 	let invites = $state<ProjectInvite[]>([]);
+	let handoffs = $state<ProjectHandoff[]>([]);
 	async function loadInvites() {
 		if (!serverBacked()) return;
 		invites = await api.getProjectInvites().catch(() => []);
+		handoffs = await api.getProjectHandoffs().catch(() => []);
+	}
+	async function answerHandoff(h: ProjectHandoff, accept: boolean) {
+		try {
+			if (accept) await api.acceptProjectHandoff(h.projectId, h.stepId);
+			else await api.declineProjectHandoff(h.projectId, h.stepId);
+			handoffs = handoffs.filter((x) => !(x.projectId === h.projectId && x.stepId === h.stepId));
+			await refresh();
+		} catch {
+			toast.error("Couldn't answer that.");
+		}
 	}
 	async function answerInvite(inv: ProjectInvite, accept: boolean) {
 		try {
@@ -379,6 +392,32 @@
 				<Plus class="size-4" /> New project
 			</Button>
 		</header>
+
+		{#if handoffs.length}
+			<div class="mb-4 space-y-2">
+				{#each handoffs as h (h.projectId + h.stepId)}
+					<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+						<p class="min-w-0 flex-1 text-sm">
+							<span class="font-medium">{h.stepTitle}</span>
+							in
+							<span class="font-medium">{h.projectTitle}</span>
+							was handed to you.
+						</p>
+						<Button size="sm" class="h-7 text-xs" onclick={() => answerHandoff(h, true)}>
+							Pick it up
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="h-7 text-xs text-muted-foreground"
+							onclick={() => answerHandoff(h, false)}
+						>
+							Pass
+						</Button>
+					</div>
+				{/each}
+			</div>
+		{/if}
 
 		{#if invites.length}
 			<div class="mb-4 space-y-2">

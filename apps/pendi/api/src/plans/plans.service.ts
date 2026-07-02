@@ -20,6 +20,7 @@ import {
   buildBaseSchedule,
   resolveSchedule,
   expandSchedule,
+  effectiveAssignee,
   wakeOverrideOf,
 } from '@pendi/engine';
 import { WeatherService } from '../weather/weather.service';
@@ -241,10 +242,13 @@ export class PlansService {
     } catch {
       /* shared projects are best-effort — the owned day never breaks */
     }
-    // Whose step lands on MY day: assigned-to-me always; unassigned only on
-    // the owner's day (manual assignment wins, docs/PROJECTS.md).
-    const myProjectStep = (s: ProjectStep) =>
-      s.assignee == null ? ownedIds.has(s.projectId) : s.assignee === userId;
+    // Whose step lands on MY day: an ACCEPTED assignment to me always; a
+    // proposed hand-off is nobody's until consented; unassigned stays on the
+    // owner's day (docs/PROJECTS.md).
+    const myProjectStep = (s: ProjectStep) => {
+      const a = effectiveAssignee(s);
+      return a == null ? ownedIds.has(s.projectId) : a === userId;
+    };
     // User-logged actuals for this cycle: reality over allotment for unmet-need
     // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
     const actuals = (

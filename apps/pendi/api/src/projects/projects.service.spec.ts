@@ -236,3 +236,130 @@ describe('ProjectsService invites', () => {
     );
   });
 });
+
+/**
+ * Delegation consent: anyone on the roster can propose an assignment, but the
+ * step is nobody's work until the delegate accepts; declining returns it to
+ * the pool; a proposed assignee cannot move the card.
+ */
+describe('ProjectsService hand-offs', () => {
+  const OWNER = 'owner-1';
+  const MEMBER = 'member-1';
+  const PID = 'proj-1';
+  const project = {
+    id: PID,
+    title: 'Group build',
+    status: 'active',
+    nature: ['obligation'],
+    log: [],
+    createdAt: '2026-01-01T00:00:00Z',
+  } as never;
+
+  function build(step: Record<string, unknown>) {
+    const patches: Record<string, unknown>[] = [];
+    const members = {
+      get: jest.fn(async (_pid: string, uid: string) =>
+        uid === MEMBER
+          ? { project: PID, user: MEMBER, role: 'member', joinedAt: 'x' }
+          : null,
+      ),
+      listByProject: jest.fn(async () => [
+        { project: PID, user: OWNER, role: 'owner', joinedAt: 'x' },
+        { project: PID, user: MEMBER, role: 'member', joinedAt: 'x' },
+      ]),
+      listByUser: jest.fn(async () => []),
+    };
+    const steps = {
+      get: jest.fn(async () => step),
+      listByProject: jest.fn(async () => [step]),
+      patch: jest.fn(async (_u: string, _sid: string, data: unknown) => {
+        patches.push(data as Record<string, unknown>);
+        return { ...step, ...(data as object) };
+      }),
+      clearCompletion: jest.fn(async () => undefined),
+    };
+    const projects = {
+      get: jest.fn(async (userId: string, id: string) =>
+        userId === OWNER && id === PID ? project : null,
+      ),
+    };
+    const svc = new ProjectsService(
+      projects as never,
+      steps as never,
+      members as never,
+      { get: async () => null } as never,
+      {} as never,
+      { resolve: async () => new Map() } as never,
+      undefined,
+      undefined,
+    );
+    return { svc, patches };
+  }
+
+  const baseStep = {
+    id: 'step-1',
+    projectId: PID,
+    title: 'Wire it',
+    status: 'todo',
+    dependsOn: [],
+    loggedMin: 0,
+    order: 0,
+    createdAt: 'x',
+  };
+
+  it('a MEMBER may assign; handing to someone else starts proposed, self-pickup is accepted', async () => {
+    const other = build({ ...baseStep });
+    await other.svc.assignStep(MEMBER, PID, 'step-1', { assignee: OWNER });
+    expect(other.patches[0]).toMatchObject({
+      assignee: OWNER,
+      assigneeStatus: 'proposed',
+    });
+    const self = build({ ...baseStep });
+    await self.svc.assignStep(MEMBER, PID, 'step-1', { assignee: MEMBER });
+    expect(self.patches[0]).toMatchObject({
+      assignee: MEMBER,
+      assigneeStatus: 'accepted',
+    });
+  });
+
+  it('accept flips to accepted; decline returns the step to the pool', async () => {
+    const a = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'proposed',
+    });
+    await a.svc.acceptHandoff(MEMBER, PID, 'step-1');
+    expect(a.patches[0]).toMatchObject({ assigneeStatus: 'accepted' });
+
+    const d = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'proposed',
+    });
+    await d.svc.declineHandoff(MEMBER, PID, 'step-1');
+    expect(d.patches[0]).toMatchObject({
+      assignee: null,
+      assigneeStatus: null,
+    });
+  });
+
+  it('a proposed assignee cannot move the card; accepted can', async () => {
+    const proposed = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'proposed',
+    });
+    await expect(
+      proposed.svc.updateStep(MEMBER, PID, 'step-1', { status: 'in-progress' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    const accepted = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'accepted',
+    });
+    const out = await accepted.svc.updateStep(MEMBER, PID, 'step-1', {
+      status: 'in-progress',
+    });
+    expect(out.status).toBe('in-progress');
+  });
+});

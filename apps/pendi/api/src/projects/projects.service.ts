@@ -18,6 +18,7 @@ import type {
   ProjectMember,
   ProjectMembersDetail,
   ProjectInvite,
+  ProjectHandoff,
   ProjectRole,
   ProjectStep,
   PublicUser,
@@ -455,9 +456,12 @@ export class ProjectsService {
     if (access.role !== 'owner') {
       const keys = Object.keys(patch);
       const statusOnly = keys.length === 1 && keys[0] === 'status';
-      if (!statusOnly || step.assignee !== userId) {
+      const acceptedMine =
+        step.assignee === userId &&
+        (step.assigneeStatus ?? 'accepted') === 'accepted';
+      if (!statusOnly || !acceptedMine) {
         throw new ForbiddenException(
-          'Only the project owner can change this. Steps assigned to you can be moved from the board.',
+          'Only the project owner can change this. Steps you have picked up can be moved from the board.',
         );
       }
     }
@@ -708,6 +712,86 @@ export class ProjectsService {
     });
   }
 
+  /** Steps handed to me that I haven't answered — consent before workload. */
+  async listHandoffs(userId: string): Promise<ProjectHandoff[]> {
+    const out: ProjectHandoff[] = [];
+    const scopes: { ownerId: string; projectId: string }[] = [];
+    for (const p of await this.projects.listByUser(userId)) {
+      scopes.push({ ownerId: userId, projectId: p.id });
+    }
+    const rows = (await this.members.listByUser(userId)).filter(
+      (r) => r.status !== 'invited' && r.role !== 'owner',
+    );
+    for (const row of rows) {
+      const roster = await this.members.listByProject(row.project);
+      const ownerId = roster.find((r) => r.role === 'owner')?.user;
+      if (ownerId && ownerId !== userId) {
+        scopes.push({ ownerId, projectId: row.project });
+      }
+    }
+    for (const { ownerId, projectId } of scopes) {
+      const project = await this.projects.get(ownerId, projectId);
+      if (!project) continue;
+      const steps = await this.steps.listByProject(ownerId, projectId);
+      for (const s of steps) {
+        if (
+          s.assignee === userId &&
+          s.assigneeStatus === 'proposed' &&
+          s.status !== 'done'
+        ) {
+          out.push({
+            projectId,
+            projectTitle: project.title,
+            stepId: s.id,
+            stepTitle: s.title,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Accept a hand-off: from now on this step is my work (it lands on my day). */
+  async acceptHandoff(
+    userId: string,
+    projectId: string,
+    sid: string,
+  ): Promise<void> {
+    const { ownerId } = await this.requireMemberOrOwner(userId, projectId);
+    const step = await this.ownedStep(ownerId, projectId, sid);
+    if (step.assignee !== userId || step.assigneeStatus !== 'proposed') {
+      throw new NotFoundException('No such hand-off');
+    }
+    await this.steps.patch(ownerId, sid, { assigneeStatus: 'accepted' });
+    await this.notifyProject(projectId, {
+      type: 'project.step.changed',
+      projectId,
+      stepId: sid,
+    });
+  }
+
+  /** Decline a hand-off: the step returns to the shared pool, no hard feelings. */
+  async declineHandoff(
+    userId: string,
+    projectId: string,
+    sid: string,
+  ): Promise<void> {
+    const { ownerId } = await this.requireMemberOrOwner(userId, projectId);
+    const step = await this.ownedStep(ownerId, projectId, sid);
+    if (step.assignee !== userId || step.assigneeStatus !== 'proposed') {
+      throw new NotFoundException('No such hand-off');
+    }
+    await this.steps.patch(ownerId, sid, {
+      assignee: null,
+      assigneeStatus: null,
+    });
+    await this.notifyProject(projectId, {
+      type: 'project.step.changed',
+      projectId,
+      stepId: sid,
+    });
+  }
+
   /** Patch capacity/working days/time off/skills on a member row. Members
    *  tune themselves; the owner may tune anyone (their own row is created
    *  lazily on first tune, role kept "owner"). */
@@ -816,8 +900,16 @@ export class ProjectsService {
         throw new BadRequestException('That person is not on this project.');
       }
     }
+    // Consent on delegation: assigning to YOURSELF is picking the work up
+    // (accepted immediately); handing it to someone ELSE is a proposal that
+    // loads onto their day only after they say yes.
     const updated = await this.steps.patch(ownerId, sid, {
       assignee: req.assignee ?? null,
+      assigneeStatus: req.assignee
+        ? req.assignee === userId
+          ? 'accepted'
+          : 'proposed'
+        : null,
     });
     if (!updated) throw new NotFoundException('No such step');
     await this.notifyProject(projectId, {
