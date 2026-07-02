@@ -780,6 +780,7 @@
 				<span class="flex shrink-0 gap-8 pr-8">
 					<span>energy-aware</span><span>·</span><span>weather-true</span><span>·</span>
 					<span>backlog-sized</span><span>·</span><span>overlap-friendly</span><span>·</span>
+					<span>step-planned</span><span>·</span><span>start-friendly</span><span>·</span>
 					<span>research-grounded</span><span>·</span><span>guilt-free</span><span>·</span>
 				</span>
 			{/each}
