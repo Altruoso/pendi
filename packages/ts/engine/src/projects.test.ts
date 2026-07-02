@@ -162,6 +162,71 @@ describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
   });
 });
 
+describe("pickTodayProject with a workstream predicate (group projects)", () => {
+  const proj = {
+    id: "g1",
+    title: "Group",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("a member's day picks THEIR assigned step; unassigned steps stay with the scheduler", () => {
+    const steps = {
+      g1: [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1" }),
+        step("c", { estimateMin: 60 }), // unassigned
+      ],
+    };
+    const mineFor = (uid: string, owner: boolean) => (s: ProjectStep) =>
+      s.assignee == null ? owner : s.assignee === uid;
+    const memberPick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("member-1", false),
+    );
+    expect(memberPick?.step.id).toBe("b");
+    const ownerPick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("owner-1", true),
+    );
+    expect(ownerPick?.step.id).toBe("a");
+    // Nothing of mine open -> no session for my day.
+    const stranger = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("nobody", false),
+    );
+    expect(stranger).toBeNull();
+  });
+
+  it("blocking reads the FULL chain: my step waiting on a teammate's work never jumps", () => {
+    const steps = {
+      g1: [
+        step("theirs", { estimateMin: 60, assignee: "owner-1" }),
+        step("mine", {
+          estimateMin: 60,
+          assignee: "member-1",
+          dependsOn: ["theirs"],
+        }),
+      ],
+    };
+    const pick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      (s) => s.assignee === "member-1",
+    );
+    expect(pick).toBeNull();
+  });
+});
+
 describe("stepEffortMin / stepSafetyMin", () => {
   it("synthesizes O = 0.85·M and P = 1.5·M around a bare estimate", () => {
     // M = 60 (the default) → te = (51 + 240 + 90) / 6 = 63.5 → 64; SM = 30.

@@ -726,6 +726,9 @@ export interface ExpandOptions {
   projects?: Project[];
   /** Steps per project id — the dependency DAG the session pick reads. */
   projectSteps?: Record<string, ProjectStep[]>;
+  /** Group projects: which steps belong on THIS user's day (assignee-aware).
+   *  Absent = every step (single-user behavior, unchanged). */
+  myProjectStep?: (s: ProjectStep) => boolean;
   /** User-logged actuals (social / you-time) for THIS cycle — reality over
    *  allotment for unmet-need detection, so a logged cycle isn't nudged
    *  "under" against the plan (docs/GOALS.md). */
@@ -1703,6 +1706,7 @@ export function expandSchedule(
     opts.projects ?? [],
     opts.projectSteps ?? {},
     excluded,
+    opts.myProjectStep,
   );
   if (projectPlacement.block) blocks.push(projectPlacement.block);
 

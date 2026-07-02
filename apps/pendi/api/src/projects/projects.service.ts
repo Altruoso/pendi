@@ -277,6 +277,9 @@ export class ProjectsService {
     // computed vitals. My own anchor rows dedupe against the owned list.
     const seen = new Set(projects.map((p) => p.id));
     for (const m of await this.members.listByUser(userId)) {
+      // A pending INVITE shares nothing: the project appears only after the
+      // person accepts (the invites strip is its only surface until then).
+      if (m.status === 'invited') continue;
       if (seen.has(m.project)) continue;
       seen.add(m.project);
       const shared = await this.sharedEntry(m.project);

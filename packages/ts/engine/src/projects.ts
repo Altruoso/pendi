@@ -810,6 +810,7 @@ function rankTodayProjects(
   projects: Project[],
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
+  mine?: (s: ProjectStep) => boolean,
 ): DayCandidate[] {
   const refMs = dayReferenceMs(date);
   const candidates: DayCandidate[] = [];
@@ -819,8 +820,13 @@ function rankTodayProjects(
     if (p.status !== "active" || pastDue(p, date)) continue;
     const steps = stepsByProject[p.id] ?? [];
     const byId = new Map(steps.map((s) => [s.id, s]));
+    // In a group project, MY day places MY workstream: steps assigned to me
+    // (or unassigned ones when I'm the scheduler — the caller's predicate
+    // decides). Blocking still reads the FULL chain, so a step waiting on a
+    // teammate's unfinished work never jumps the queue.
     const open = steps.filter(
-      (s) => s.status !== "done" && !stepBlocked(s, byId),
+      (s) =>
+        s.status !== "done" && !stepBlocked(s, byId) && (mine?.(s) ?? true),
     );
     if (!open.length) continue;
 
@@ -885,8 +891,9 @@ export function pickTodayProject(
   projects: Project[],
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
+  mine?: (s: ProjectStep) => boolean,
 ): { project: Project; step: ProjectStep } | null {
-  const ranked = rankTodayProjects(projects, stepsByProject, date);
+  const ranked = rankTodayProjects(projects, stepsByProject, date, mine);
   return ranked.length
     ? { project: ranked[0].project, step: ranked[0].step }
     : null;
@@ -916,6 +923,7 @@ export function placeProjectBlock(
   projects: Project[],
   stepsByProject: Record<string, ProjectStep[]>,
   excluded: ReadonlySet<string> = new Set(),
+  mine?: (s: ProjectStep) => boolean,
 ): { block: PlanBlock | null; notes: string[] } {
   const none = { block: null, notes: [] as string[] };
   if (!projects.length) return none;
@@ -936,7 +944,7 @@ export function placeProjectBlock(
   let pick: { project: Project; step: ProjectStep } | null = null;
   let uid = "";
   for (;;) {
-    pick = pickTodayProject(candidates, stepsByProject, date);
+    pick = pickTodayProject(candidates, stepsByProject, date, mine);
     if (!pick) return none;
     uid = projectUid(pick.project.id, pick.step.id);
     if (!excluded.has(uid)) break;

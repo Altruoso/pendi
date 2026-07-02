@@ -30,6 +30,7 @@ import {
   HealthSnapshotRepository,
   ProjectRepository,
   ProjectStepRepository,
+  ProjectMemberRepository,
   PursuitRepository,
   type DayCopy,
 } from '@pendi/data';
@@ -78,6 +79,7 @@ export class PlansService {
     private readonly pursuits: PursuitRepository,
     private readonly projects: ProjectRepository,
     private readonly projectSteps: ProjectStepRepository,
+    private readonly projectMembers: ProjectMemberRepository,
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
@@ -204,17 +206,45 @@ export class PlansService {
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
     // Active projects + their steps: a deadline-driven project may claim the
     // day's one focus session, ahead of pursuit leisure (docs/PROJECTS.md).
-    const projects = (
+    const owned = (
       await this.projects.listByUser(userId).catch(() => [] as Project[])
     ).filter((p) => p.status === 'active');
+    const ownedIds = new Set(owned.map((p) => p.id));
+    const projects: Project[] = [...owned];
     const projectSteps: Record<string, ProjectStep[]> = {};
-    if (projects.length) {
-      for (const p of projects) projectSteps[p.id] = [];
+    for (const p of owned) projectSteps[p.id] = [];
+    if (owned.length) {
       const steps = await this.projectSteps
         .listByUser(userId)
         .catch(() => [] as ProjectStep[]);
       for (const s of steps) projectSteps[s.projectId]?.push(s);
     }
+    // Group projects shared WITH me (accepted only): my day carries MY
+    // workstream — steps assigned to me — resolved through the owner's scope.
+    // The full chain rides along so blocking stays honest.
+    try {
+      const rows = (await this.projectMembers.listByUser(userId)).filter(
+        (r) => r.status !== 'invited' && !ownedIds.has(r.project),
+      );
+      for (const row of rows) {
+        const roster = await this.projectMembers.listByProject(row.project);
+        const ownerId = roster.find((r) => r.role === 'owner')?.user;
+        if (!ownerId || ownerId === userId) continue;
+        const project = await this.projects.get(ownerId, row.project);
+        if (!project || project.status !== 'active') continue;
+        projects.push(project);
+        projectSteps[project.id] = await this.projectSteps.listByProject(
+          ownerId,
+          project.id,
+        );
+      }
+    } catch {
+      /* shared projects are best-effort — the owned day never breaks */
+    }
+    // Whose step lands on MY day: assigned-to-me always; unassigned only on
+    // the owner's day (manual assignment wins, docs/PROJECTS.md).
+    const myProjectStep = (s: ProjectStep) =>
+      s.assignee == null ? ownedIds.has(s.projectId) : s.assignee === userId;
     // User-logged actuals for this cycle: reality over allotment for unmet-need
     // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
     const actuals = (
@@ -227,6 +257,7 @@ export class PlansService {
       pursuits,
       projects,
       projectSteps,
+      myProjectStep,
       actuals,
     });
 
