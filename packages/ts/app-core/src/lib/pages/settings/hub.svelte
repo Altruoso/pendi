@@ -28,7 +28,7 @@
 	const sections: {
 		href: Pathname;
 		icon: Component;
-		title: string;
+		title: string | (() => string);
 		desc: string | (() => string);
 	}[] = [
 		{
@@ -65,7 +65,10 @@
 			href: '/settings/notifications',
 			icon: Bell,
 			title: 'Notifications',
-			desc: 'What Pendi notifies you about, and on which devices.'
+			desc: () =>
+				runtime.mode() === 'on-device'
+					? 'How Pendi nudges you on this device.'
+					: 'What Pendi notifies you about, and on which devices.'
 		},
 		{
 			href: '/settings/library',
@@ -87,7 +90,7 @@
 			href: '/settings/advanced',
 			icon: KeyRound,
 			title: 'Advanced',
-			desc: 'App lock, devices, and on-device keys.'
+			desc: 'App lock and on-device keys.'
 		},
 		{
 			href: '/settings/about',
@@ -98,8 +101,11 @@
 		{
 			href: '/settings/account',
 			icon: ShieldAlert,
-			title: 'Account',
-			desc: 'Sign out, or permanently delete your account.'
+			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account'),
+			desc: () =>
+				runtime.mode() === 'on-device'
+					? 'Log out, or erase everything on this device.'
+					: 'Sign out, or permanently delete your account.'
 		}
 	];
 
@@ -109,7 +115,13 @@
 	);
 
 	async function logout() {
-		await auth.logout();
+		// auth.logout() rejects on-device (no server session); its finally clears
+		// local state, so navigate regardless — lands on /welcome.
+		try {
+			await auth.logout();
+		} catch {
+			/* already cleared in logout()'s finally */
+		}
 		void goto(resolve('/'));
 	}
 </script>
@@ -135,8 +147,8 @@
 				<s.icon class="size-5" />
 			</span>
 			<div class="min-w-0 flex-1">
-				<p class="font-medium">{s.title}</p>
-				<p class="truncate text-sm text-muted-foreground">{text(s.desc)}</p>
+				<p class="font-medium">{text(s.title)}</p>
+				<p class="line-clamp-2 text-sm leading-snug text-muted-foreground">{text(s.desc)}</p>
 			</div>
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>

@@ -73,6 +73,23 @@ function rowToItem(row: LibraryItemRow): LibraryItem {
  * empty states). `fetchImpl` is the host fetch (Tauri plugin-http) the BYOK
  * Anthropic client uses to reach the provider without CORS.
  */
+/**
+ * Erase the on-device database — the whole embedded SurrealKV store (ns/db
+ * `pendi/pendi`), every table and row. Backs the local "delete everything on
+ * this device" action; re-onboarding recreates a fresh schema. All TauriSurreal
+ * handles share the one native connection, so this reaches the same store the
+ * running api uses. Best-effort: a missing db is already "wiped".
+ */
+export async function wipeLocalData(): Promise<void> {
+	const { ensureNsDb } = await import('@pendi/data');
+	const { TauriSurreal } = await import('./tauri-surreal');
+	const shim = new TauriSurreal();
+	await shim.connect();
+	const db = shim as unknown as Surreal;
+	await ensureNsDb(db, 'pendi', 'pendi');
+	await db.query('REMOVE DATABASE IF EXISTS pendi;');
+}
+
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
 	const [{ createRepositories, ensureNsDb, defineCoreSchema, bytesToBase64 }, engine] =
 		await Promise.all([import('@pendi/data'), import('@pendi/engine')]);

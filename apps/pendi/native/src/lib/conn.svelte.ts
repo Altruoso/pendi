@@ -133,6 +133,17 @@ class ConnStore {
 		this.token = undefined;
 		await this.#persist();
 	}
+
+	/** A full local wipe: forget the profile markers too, not just the session,
+	 *  so /welcome offers a clean start rather than "Continue as …". The embedded
+	 *  db is erased separately (runtime.wipeLocal → wipeLocalData). */
+	async clearLocalProfile(): Promise<void> {
+		this.mode = null;
+		this.token = undefined;
+		this.hasLocalProfile = false;
+		this.localProfileName = undefined;
+		await this.#persist();
+	}
 }
 
 export const conn = new ConnStore();

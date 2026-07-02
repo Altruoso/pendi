@@ -82,6 +82,15 @@ export async function initNativeRuntime(): Promise<void> {
 		stt: sttBridge,
 		share: shareBridge,
 		notifications: notificationsBridge,
+		// Local "delete everything on this device": wipe the embedded db + forget
+		// the profile markers, then re-resolve the api. Set on the base config so
+		// it survives the local-mode re-init merge below.
+		wipeLocal: async () => {
+			const { wipeLocalData } = await import('./local/local-api');
+			await wipeLocalData();
+			await conn.clearLocalProfile();
+			resetApi();
+		},
 		createApi: () => {
 			if (conn.mode === 'local') {
 				throw new Error('local api must be set before use'); // replaced below

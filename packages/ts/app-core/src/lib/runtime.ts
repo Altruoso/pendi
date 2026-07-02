@@ -53,6 +53,13 @@ export interface AppRuntime {
 	 */
 	createApi?(): PendiApi;
 	/**
+	 * Erase everything on this device: wipe the embedded database and clear the
+	 * local-profile markers so the shell returns to a fresh /welcome. Provided by
+	 * the native shell for on-device mode; undefined on web/hosted (there is no
+	 * local data to wipe). Backs the local "delete account" action.
+	 */
+	wipeLocal?(): Promise<void>;
+	/**
 	 * Native-only health-data bridge (HealthKit / Health Connect). Provided by
 	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
 	 */
@@ -170,6 +177,8 @@ export const runtime = {
 	/** The shell's external-URL opener, or undefined on web (uses redirects). */
 	openExternal: (): AppRuntime['openExternal'] => current.openExternal,
 	createApi: (): PendiApi | undefined => current.createApi?.(),
+	/** Erase on-device data (native local mode only), or undefined on web/hosted. */
+	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
 	lock: (): LockBridge | undefined => current.lock,
