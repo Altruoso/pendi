@@ -69,6 +69,14 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
+	test('projects (/projects) renders ready, not the guest wall', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await expect(page).toHaveURL(/\/projects$/);
+		await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+		await expectNoLoginWall(page);
+	});
+
 	test('the reader (/reader) renders ready, not the guest wall', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		await page.goto('/reader');
