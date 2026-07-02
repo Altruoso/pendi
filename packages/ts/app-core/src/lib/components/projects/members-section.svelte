@@ -17,30 +17,21 @@
 	let {
 		projectId,
 		steps,
+		detail = null,
 		onChanged
 	}: {
 		projectId: string;
 		steps: ProjectStep[];
+		/** Roster + division proposal, fetched ONCE by the page and shared with
+		 *  the board and timeline views (who-does-what reads identically). */
+		detail: ProjectMembersDetail | null;
 		onChanged: () => void;
 	} = $props();
 
-	let detail = $state<ProjectMembersDetail | null>(null);
 	let addOpen = $state(false);
 	let friends = $state<PublicUser[]>([]);
 	let picked = $state<Record<string, boolean>>({});
 	let busy = $state(false);
-
-	async function load() {
-		try {
-			detail = await api.getProjectMembers(projectId);
-		} catch {
-			detail = null;
-		}
-	}
-	$effect(() => {
-		void projectId;
-		void load();
-	});
 
 	const me = $derived(auth.user?.id ?? null);
 	const owner = $derived(detail?.members.find((m) => m.role === 'owner')?.user.id ?? null);
@@ -78,7 +69,7 @@
 	async function remove(userId: string) {
 		try {
 			await api.removeProjectMember(projectId, userId);
-			await load();
+			onChanged();
 			onChanged();
 		} catch {
 			toast.error("Couldn't update the roster.");
@@ -87,7 +78,7 @@
 	async function applyProposal(stepId: string, userId: string) {
 		try {
 			await api.assignProjectStep(projectId, stepId, { assignee: userId });
-			await load();
+			onChanged();
 			onChanged();
 		} catch {
 			toast.error("Couldn't assign that.");

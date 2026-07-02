@@ -239,6 +239,9 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			return step;
 		},
 
+		// Parity note: the hosted service adds an assignee-may-move-status
+		// carve-out (board drag by members). Roster-dependent, so vacuous here:
+		// on-device is single-user and always the owner.
 		updateProjectStep: async (
 			id: string,
 			sid: string,

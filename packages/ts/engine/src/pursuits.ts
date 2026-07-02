@@ -43,6 +43,7 @@ import {
   bandFor,
   clock,
   daysBetweenISO,
+  durationMin,
   isoAt,
   minutesOfISO,
   occursOn,
@@ -383,11 +384,7 @@ export function obligatedCeilingFor(profile: OnboardingProfile): number {
   return Math.min(780, Math.max(300, ceiling));
 }
 
-const durOf = (b: PlanBlock): number => {
-  const s = minutesOfISO(b.start);
-  const e = minutesOfISO(b.end);
-  return e >= s ? e - s : e + 1440 - s;
-};
+const durOf = (b: PlanBlock): number => durationMin(b.start, b.end);
 
 /**
  * The planned day against the per-cycle quotas. "You time" is SOLO

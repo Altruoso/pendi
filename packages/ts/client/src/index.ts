@@ -16,7 +16,7 @@ import {
   type ClipFeedMode,
   type ClipKind,
   type ClipTrackRequest,
-  type SendAttachment,
+  SendMessageRequest,
   type PresignUploadRequest,
   EmojiCatalog,
   LibraryItem,
@@ -139,13 +139,9 @@ import {
   SuggestProjectPlanResponse,
 } from "@pendi/types";
 
-/** Body for sending a DM or circle message (text and/or attachments + replies). */
-export interface SendMessageBody {
-  text?: string;
-  attachments?: SendAttachment[];
-  replyToIds?: string[];
-  clientMsgId?: string;
-}
+/** Body for sending a DM or circle message (text and/or attachments + replies).
+ *  The input shape of the shared wire schema, so client and server can't drift. */
+export type SendMessageBody = z.input<typeof SendMessageRequest>;
 
 /** Drop empty fields so the wire body stays minimal. */
 function sendPayload(b: SendMessageBody): Record<string, unknown> {
@@ -298,6 +294,48 @@ export class PendiClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  }
+
+  /**
+   * Parse a Server-Sent-Events response body into validated events. Splits on
+   * blank-line frame boundaries, reads `event:`/`data:`, wraps each as
+   * `{ type, ...payload }` and validates against `schema` (dropping anything
+   * that fails). Heartbeat comments (no `data:`) are skipped. Shared by
+   * `chatStream` and `subscribeUpdates`; the caller guarantees `res.body`.
+   */
+  private async *sseFrames<T>(
+    res: Response,
+    schema: z.ZodType<T>,
+  ): AsyncGenerator<T> {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let event = "message";
+          let data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event: ")) event = line.slice(7).trim();
+            else if (line.startsWith("data: ")) data += line.slice(6);
+          }
+          if (!data) continue;
+          const parsed = schema.safeParse({
+            type: event,
+            ...(JSON.parse(data) as object),
+          });
+          if (parsed.success) yield parsed.data;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   /** Liveness check — resolves true if the API base URL is reachable. */
@@ -2057,35 +2095,7 @@ export class PendiClient {
     if (!res.ok || !res.body) {
       throw new Error(`Pendi API ${res.status} ${res.statusText} for /chat`);
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
-          let event = "message";
-          let data = "";
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event: ")) event = line.slice(7).trim();
-            else if (line.startsWith("data: ")) data += line.slice(6);
-          }
-          if (!data) continue;
-          const parsed = ChatStreamEvent.safeParse({
-            type: event,
-            ...(JSON.parse(data) as object),
-          });
-          if (parsed.success) yield parsed.data;
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    yield* this.sseFrames(res, ChatStreamEvent);
   }
 
   /**
@@ -2113,35 +2123,6 @@ export class PendiClient {
         `Pendi API ${res.status} ${res.statusText} for /realtime/stream`,
       );
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
-          let event = "message";
-          let data = "";
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event: ")) event = line.slice(7).trim();
-            else if (line.startsWith("data: ")) data += line.slice(6);
-          }
-          // Heartbeat comments (": ping") carry no data — skip them.
-          if (!data) continue;
-          const parsed = RealtimeEvent.safeParse({
-            type: event,
-            ...(JSON.parse(data) as object),
-          });
-          if (parsed.success) yield parsed.data;
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    yield* this.sseFrames(res, RealtimeEvent);
   }
 }

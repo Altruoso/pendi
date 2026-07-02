@@ -1341,6 +1341,16 @@ export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
 const nullish = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === null ? undefined : v), schema.optional());
 
+/** Provider metadata for a media item (playtime estimates, counts). Shared by
+ *  the search hit, the tracked item, and the track request so they can't drift. */
+const MediaMeta = z.object({
+  hltbMainHours: nullish(z.number()),
+  hltbMainExtraHours: nullish(z.number()),
+  hltbCompletionistHours: nullish(z.number()),
+  episodes: nullish(z.number().int()),
+  runtimeMin: nullish(z.number().int()),
+});
+
 export const MediaSearchResult = z.object({
   provider: z.string(),
   externalId: z.string(),
@@ -1351,15 +1361,7 @@ export const MediaSearchResult = z.object({
   url: nullish(z.string()),
   /** Secondary line — genres, author, studio… */
   subtitle: nullish(z.string()),
-  meta: z
-    .object({
-      hltbMainHours: nullish(z.number()),
-      hltbMainExtraHours: nullish(z.number()),
-      hltbCompletionistHours: nullish(z.number()),
-      episodes: nullish(z.number().int()),
-      runtimeMin: nullish(z.number().int()),
-    })
-    .optional(),
+  meta: MediaMeta.optional(),
 });
 export type MediaSearchResult = z.infer<typeof MediaSearchResult>;
 
@@ -1380,15 +1382,7 @@ export const TrackedMedia = z.object({
   imageUrl: z.string().optional(),
   url: z.string().optional(),
   /** Provider metadata captured at track time (episode counts, runtime…). */
-  meta: z
-    .object({
-      hltbMainHours: nullish(z.number()),
-      hltbMainExtraHours: nullish(z.number()),
-      hltbCompletionistHours: nullish(z.number()),
-      episodes: nullish(z.number().int()),
-      runtimeMin: nullish(z.number().int()),
-    })
-    .optional(),
+  meta: MediaMeta.optional(),
   /** Episode/chapter numbers the user has marked watched/read. */
   watchedEpisodes: z.array(z.number().int()).default([]),
   /** Set when everything's watched (auto) or the user marks it done. */
@@ -1430,15 +1424,7 @@ export const TrackMediaRequest = z.object({
   title: z.string().min(1),
   imageUrl: z.string().optional(),
   url: z.string().optional(),
-  meta: z
-    .object({
-      hltbMainHours: nullish(z.number()),
-      hltbMainExtraHours: nullish(z.number()),
-      hltbCompletionistHours: nullish(z.number()),
-      episodes: nullish(z.number().int()),
-      runtimeMin: nullish(z.number().int()),
-    })
-    .optional(),
+  meta: MediaMeta.optional(),
 });
 export type TrackMediaRequest = z.infer<typeof TrackMediaRequest>;
 

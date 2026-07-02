@@ -31,6 +31,8 @@ import {
   stepSafetyMin,
   wouldCreateCycle,
   PROJECT_TUNING,
+  pastDue,
+  effectiveShelf,
 } from "./index.js";
 import { FULFILLMENT_TUNING } from "./catalog.js";
 
@@ -104,6 +106,61 @@ const block = (uid: string, title: string, start = "19:00", end = "19:45") =>
 const NO_EM_DASH = (s: string) => expect(s).not.toMatch(/—/);
 
 // ── Effort synthesis (PERT + upward-skewed single-estimate defaults) ────────
+
+describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
+  const proj = (over: Partial<Project> = {}): Project =>
+    ({
+      id: "p1",
+      title: "Thesis",
+      status: "active",
+      nature: ["obligation"],
+      log: [],
+      createdAt: "2026-01-01T00:00:00Z",
+      ...over,
+    }) as Project;
+
+  it("due TODAY is still active; the shelf begins the day after", () => {
+    expect(pastDue(proj({ targetDate: "2026-06-10" }), "2026-06-10")).toBe(
+      false,
+    );
+    expect(pastDue(proj({ targetDate: "2026-06-10" }), "2026-06-11")).toBe(
+      true,
+    );
+    expect(pastDue(proj({}), "2026-06-11")).toBe(false); // undated never
+  });
+
+  it("effectiveShelf: stored status wins; past-due only for active", () => {
+    expect(
+      effectiveShelf(proj({ targetDate: "2026-06-01" }), "2026-06-10"),
+    ).toBe("past-due");
+    expect(
+      effectiveShelf(
+        proj({ status: "shelved", targetDate: "2026-06-01" }),
+        "2026-06-10",
+      ),
+    ).toBe("resting");
+    expect(
+      effectiveShelf(
+        proj({ status: "done", targetDate: "2026-06-01" }),
+        "2026-06-10",
+      ),
+    ).toBe("done");
+    expect(effectiveShelf(proj({}), "2026-06-10")).toBe("active");
+  });
+
+  it("the engine stops placing sessions for past-due projects", () => {
+    const overdue = proj({ id: "over", targetDate: "2026-06-01" });
+    const future = proj({ id: "fut", targetDate: "2026-08-01" });
+    const steps = {
+      over: [step("a", { estimateMin: 60 })],
+      fut: [step("b", { estimateMin: 60 })],
+    };
+    const pick = pickTodayProject([overdue, future], steps, "2026-06-10");
+    expect(pick?.project.id).toBe("fut");
+    // Everything past due: nothing gets a session.
+    expect(pickTodayProject([overdue], steps, "2026-06-10")).toBeNull();
+  });
+});
 
 describe("stepEffortMin / stepSafetyMin", () => {
   it("synthesizes O = 0.85·M and P = 1.5·M around a bare estimate", () => {

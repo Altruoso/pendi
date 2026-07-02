@@ -7,11 +7,18 @@
 	 * it works identically hosted, self-hosted, BYOK, and on-device with zero
 	 * AI keys.
 	 */
-	import type { Project, ProjectDetail, ProjectStep, ProjectStepPlan } from '@pendi/types';
+	import {
+		formatDuration,
+		type Project,
+		type ProjectDetail,
+		type ProjectStep,
+		type ProjectStepPlan,
+		type ProjectMembersDetail
+	} from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
-	import { getLocalTimeZone, parseDate, DateFormatter } from '@internationalized/date';
+	import { getLocalTimeZone, parseDate, today, DateFormatter } from '@internationalized/date';
 	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
@@ -29,6 +36,12 @@
 	import StepEditor from '$lib/components/projects/step-editor.svelte';
 	import HealthChip from '$lib/components/projects/health-chip.svelte';
 	import MembersSection from '$lib/components/projects/members-section.svelte';
+	import KanbanView from '$lib/components/projects/kanban-view.svelte';
+	import GanttView from '$lib/components/projects/gantt-view.svelte';
+	import * as Tabs from '@pendi/ui/tabs';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import { ChevronDown } from '@lucide/svelte';
+	import { effectiveShelf } from '@pendi/engine';
 
 	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
 	// members surface and live refresh exist only against a server.
@@ -37,7 +50,11 @@
 	let ready = $state(false);
 	let selected = $state<string | null>(null);
 	let detail = $state<ProjectDetail | null>(null);
+	let membersDetail = $state<ProjectMembersDetail | null>(null);
 	let detailLoading = $state(false);
+	// The expanded card's view. One preference shared across cards.
+	let viewTab = $state<'steps' | 'board' | 'timeline'>('steps');
+	let pastDueOpen = $state(false);
 
 	let editorOpen = $state(false);
 	let editorProject = $state<Project | null>(null);
@@ -55,11 +72,16 @@
 		// Coarse live refresh: a co-member's change refetches the slice.
 		const reload = (projectId: string) => {
 			void projectsData.load();
-			if (selected === projectId)
+			if (selected === projectId) {
 				void api
 					.getProject(projectId)
 					.then((d) => (detail = d))
 					.catch(() => undefined);
+				void api
+					.getProjectMembers(projectId)
+					.then((m) => (membersDetail = m))
+					.catch(() => undefined);
+			}
 		};
 		const offA = onLive('project.changed', (ev) => reload(ev.projectId));
 		const offB = onLive('project.step.changed', (ev) => reload(ev.projectId));
@@ -78,7 +100,14 @@
 		selected = id;
 		detailLoading = true;
 		try {
-			detail = await api.getProject(id);
+			// The roster + division proposal feed every view (board bars, gantt
+			// hues, the People section), so it loads once alongside the detail.
+			const [d, m] = await Promise.all([
+				api.getProject(id),
+				serverBacked() ? api.getProjectMembers(id).catch(() => null) : Promise.resolve(null)
+			]);
+			detail = d;
+			membersDetail = m;
 		} catch {
 			toast.error("Couldn't load that project.");
 			selected = null;
@@ -91,7 +120,12 @@
 		await projectsData.load();
 		if (keepDetail && selected) {
 			try {
-				detail = await api.getProject(selected);
+				const [d, m] = await Promise.all([
+					api.getProject(selected),
+					serverBacked() ? api.getProjectMembers(selected).catch(() => null) : Promise.resolve(null)
+				]);
+				detail = d;
+				membersDetail = m;
 			} catch {
 				/* list stays */
 			}
@@ -183,11 +217,7 @@
 	const tz = getLocalTimeZone();
 	const dfmt = new DateFormatter('en', { month: 'short', day: 'numeric' });
 	const fmtDate = (iso?: string) => (iso ? dfmt.format(parseDate(iso).toDate(tz)) : null);
-	const fmtMin = (min: number) => {
-		const h = Math.floor(min / 60);
-		const m = Math.round(min % 60);
-		return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
-	};
+	const fmtMin = (min: number) => formatDuration(min);
 
 	const planFor = $derived.by(() => {
 		const map = new SvelteMap<string, ProjectStepPlan>();
@@ -204,8 +234,65 @@
 		return Math.round((detail.steps.filter((s) => s.status === 'done').length / total) * 100);
 	});
 
-	const active = $derived(projectsData.items.filter((li) => li.project.status === 'active'));
-	const resting = $derived(projectsData.items.filter((li) => li.project.status !== 'active'));
+	// Shelves are DERIVED (docs/PROJECTS.md): a project past its date presents
+	// on its own shelf and the engine pauses its sessions; a new date brings
+	// it right back. Nothing is stored, nothing is guilt-tripped.
+	const todayISO = $derived(today(tz).toString());
+	const active = $derived(
+		projectsData.items.filter((li) => effectiveShelf(li.project, todayISO) === 'active')
+	);
+	const pastDueItems = $derived(
+		projectsData.items.filter((li) => effectiveShelf(li.project, todayISO) === 'past-due')
+	);
+	const resting = $derived(
+		projectsData.items.filter((li) =>
+			['resting', 'done'].includes(effectiveShelf(li.project, todayISO))
+		)
+	);
+
+	// Local/single-user mode is always the owner; hosted resolves from the roster.
+	const meId = $derived(auth.user?.id ?? null);
+	const isOwner = $derived(
+		!serverBacked() ||
+			membersDetail == null ||
+			membersDetail.members.length === 0 ||
+			membersDetail.members.find((m) => m.role === 'owner')?.user.id === meId
+	);
+
+	// Board moves: done-transitions ride the log (member-allowed, keeps the
+	// record honest); todo/in-progress ride the structure patch (owner, or the
+	// step's assignee via the server carve-out).
+	async function moveStep(s: ProjectStep, to: ProjectStep['status']) {
+		if (!detail) return;
+		try {
+			if (to === 'done') {
+				detail = await api.logProjectStep(detail.project.id, s.id, { done: true });
+				void projectsData.load();
+			} else if (s.status === 'done') {
+				await api.logProjectStep(detail.project.id, s.id, { done: false });
+				const now = (await api.getProject(detail.project.id)).steps.find((x) => x.id === s.id);
+				if (now && now.status !== to)
+					await api.updateProjectStep(detail.project.id, s.id, { status: to });
+				await refresh();
+			} else {
+				await api.updateProjectStep(detail.project.id, s.id, { status: to });
+				await refresh();
+			}
+		} catch (e) {
+			toast.error("Couldn't move that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+	async function assignStep(s: ProjectStep, userId: string | null) {
+		if (!detail) return;
+		try {
+			detail = await api.assignProjectStep(detail.project.id, s.id, { assignee: userId });
+			void refresh();
+		} catch {
+			toast.error("Couldn't assign that step.");
+		}
+	}
 </script>
 
 <div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-28 sm:px-6">
@@ -246,263 +333,372 @@
 				<Button class="mt-4" onclick={openCreate}>Start a project</Button>
 			</div>
 		{:else}
-			<div class="space-y-3">
-				{#each [...active, ...resting] as li (li.project.id)}
-					{@const p = li.project}
-					{@const isOpen = selected === p.id}
-					<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
-						<button
-							type="button"
-							class="flex w-full items-center gap-3 p-4 text-left"
-							aria-expanded={isOpen}
-							onclick={() => select(p.id)}
-						>
-							<div class="min-w-0 flex-1">
-								<div class="flex items-center gap-2">
+			{#snippet projectCard(li: (typeof projectsData.items)[number])}
+				{@const p = li.project}
+				{@const isOpen = selected === p.id}
+				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
+					<button
+						type="button"
+						class="flex w-full items-center gap-3 p-4 text-left"
+						aria-expanded={isOpen}
+						onclick={() => select(p.id)}
+					>
+						<div class="min-w-0 flex-1">
+							<div class="flex items-center gap-2">
+								<span
+									class="truncate font-medium {p.status !== 'active'
+										? 'text-muted-foreground'
+										: ''}"
+								>
+									{p.title}
+								</span>
+								<HealthChip health={li.health} />
+								{#if p.status === 'shelved'}
 									<span
-										class="truncate font-medium {p.status !== 'active'
-											? 'text-muted-foreground'
-											: ''}"
+										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
 									>
-										{p.title}
+										resting
 									</span>
-									<HealthChip health={li.health} />
-									{#if p.status === 'shelved'}
-										<span
-											class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-										>
-											resting
-										</span>
-									{/if}
-								</div>
-								<p class="mt-0.5 text-xs text-muted-foreground">
-									{li.stepsDone} of {li.stepsTotal} steps
-									{#if li.remainingMin > 0}&nbsp;· about {fmtMin(li.remainingMin)} left{/if}
-									{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
-									{#if li.projectedFinish && p.status === 'active'}
-										&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
-									{/if}
-								</p>
+								{:else if effectiveShelf(p, todayISO) === 'past-due'}
+									<span
+										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+									>
+										past its date
+									</span>
+								{/if}
 							</div>
-						</button>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								{li.stepsDone} of {li.stepsTotal} steps
+								{#if li.remainingMin > 0}&nbsp;· about {fmtMin(li.remainingMin)} left{/if}
+								{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
+								{#if li.projectedFinish && p.status === 'active'}
+									&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
+								{/if}
+							</p>
+						</div>
+					</button>
 
-						{#if isOpen}
-							<div class="border-t px-4 pt-3 pb-4">
-								{#if detailLoading}
-									<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
-								{:else if detail}
-									<!-- The schedule, honestly: finish, range, buffer. -->
-									<div class="space-y-2">
-										<div class="flex items-center gap-3">
-											<Progress value={donePct} class="h-1.5 flex-1" />
-											<span class="text-xs tabular-nums text-muted-foreground">{donePct}%</span>
-										</div>
-										<p class="text-xs text-muted-foreground">
-											{#if detail.schedule.projectedFinish}
-												Finishes ≈ <span class="font-medium text-foreground"
-													>{fmtDate(detail.schedule.projectedFinish)}</span
-												>
-												{#if detail.schedule.finishP50 && detail.schedule.finishP85}
-													&nbsp;· likely by {fmtDate(detail.schedule.finishP50)}, safely by {fmtDate(
-														detail.schedule.finishP85
-													)}
-												{/if}
-												{#if detail.project.targetDate && detail.schedule.bufferDays > 0}
-													&nbsp;· buffer {Math.max(
-														0,
-														Math.round(100 - detail.schedule.bufferConsumedPct * 100)
-													)}% intact
-												{/if}
-											{:else if detail.steps.every((s) => s.status === 'done') && detail.steps.length}
-												All steps done. Lovely.
-											{:else}
-												Add a step or two and the schedule appears.
-											{/if}
-										</p>
-										{#each detail.schedule.notes as note (note)}
-											<p class="text-xs text-muted-foreground italic">{note}</p>
-										{/each}
+					{#if isOpen}
+						<div class="border-t px-4 pt-3 pb-4">
+							{#if detailLoading}
+								<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
+							{:else if detail}
+								<!-- The schedule, honestly: finish, range, buffer. -->
+								<div class="space-y-2">
+									<div class="flex items-center gap-3">
+										<Progress value={donePct} class="h-1.5 flex-1" />
+										<span class="text-xs tabular-nums text-muted-foreground">{donePct}%</span>
 									</div>
-
-									<!-- Steps, in working order. -->
-									<ul class="mt-4 space-y-1.5">
-										{#each detail.steps as s (s.id)}
-											{@const plan = planFor.get(s.id)}
-											{@const done = s.status === 'done'}
-											<li
-												class="group flex min-h-9 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40"
+									<p class="text-xs text-muted-foreground">
+										{#if detail.schedule.projectedFinish}
+											Finishes ≈ <span class="font-medium text-foreground"
+												>{fmtDate(detail.schedule.projectedFinish)}</span
 											>
-												<Checkbox
-													checked={done}
-													onCheckedChange={(v) => logStep(s, { done: v === true })}
-													aria-label="Mark {s.title} {done ? 'open' : 'done'}"
-												/>
-												<span class="min-w-0 flex-1">
-													<span
-														class="block truncate text-sm {done
-															? 'text-muted-foreground line-through'
-															: ''}"
-													>
-														{s.title}
+											{#if detail.schedule.finishP50 && detail.schedule.finishP85}
+												&nbsp;· likely by {fmtDate(detail.schedule.finishP50)}, safely by {fmtDate(
+													detail.schedule.finishP85
+												)}
+											{/if}
+											{#if detail.project.targetDate && detail.schedule.bufferDays > 0}
+												&nbsp;· buffer {Math.max(
+													0,
+													Math.round(100 - detail.schedule.bufferConsumedPct * 100)
+												)}% intact
+											{/if}
+										{:else if detail.steps.every((s) => s.status === 'done') && detail.steps.length}
+											All steps done. Lovely.
+										{:else}
+											Add a step or two and the schedule appears.
+										{/if}
+									</p>
+									{#each detail.schedule.notes as note (note)}
+										<p class="text-xs text-muted-foreground italic">{note}</p>
+									{/each}
+								</div>
+
+								{#if effectiveShelf(detail.project, todayISO) === 'past-due'}
+									<div class="mt-3 space-y-2 rounded-lg border border-dashed p-3">
+										<p class="text-xs text-muted-foreground">
+											This one is past its date, so Pendi paused its sessions. A new date brings it
+											right back.
+										</p>
+										<div class="flex flex-wrap gap-2">
+											<Button
+												variant="outline"
+												size="sm"
+												class="h-7 text-xs"
+												onclick={() => openEdit(detail!.project)}
+											>
+												Give it a new date
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												class="h-7 text-xs text-muted-foreground"
+												onclick={async () => {
+													try {
+														await api.updateProject(detail!.project.id, { status: 'done' });
+														await refresh();
+													} catch {
+														toast.error("Couldn't update the project.");
+													}
+												}}
+											>
+												Mark it done
+											</Button>
+										</div>
+									</div>
+								{/if}
+
+								<Tabs.Root bind:value={viewTab} class="mt-4">
+									<Tabs.List class="h-8">
+										<Tabs.Trigger value="steps" class="text-xs">Steps</Tabs.Trigger>
+										<Tabs.Trigger value="board" class="text-xs">Board</Tabs.Trigger>
+										<Tabs.Trigger value="timeline" class="text-xs">Timeline</Tabs.Trigger>
+									</Tabs.List>
+
+									<Tabs.Content value="board" class="mt-3">
+										{#if viewTab === 'board'}
+											<KanbanView
+												{detail}
+												members={membersDetail?.members ?? []}
+												{isOwner}
+												{meId}
+												onMove={moveStep}
+												onAssign={assignStep}
+												onEditStep={openEditStep}
+											/>
+										{/if}
+									</Tabs.Content>
+									<Tabs.Content value="timeline" class="mt-3">
+										{#if viewTab === 'timeline'}
+											<GanttView
+												steps={detail.steps}
+												schedule={detail.schedule}
+												members={membersDetail?.members ?? []}
+												targetDate={detail.project.targetDate ?? null}
+												refDate={todayISO}
+											/>
+										{/if}
+									</Tabs.Content>
+									<Tabs.Content value="steps">
+										<!-- Steps, in working order. -->
+										<ul class="mt-4 space-y-1.5">
+											{#each detail.steps as s (s.id)}
+												{@const plan = planFor.get(s.id)}
+												{@const done = s.status === 'done'}
+												<li
+													class="group flex min-h-9 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40"
+												>
+													<Checkbox
+														checked={done}
+														onCheckedChange={(v) => logStep(s, { done: v === true })}
+														aria-label="Mark {s.title} {done ? 'open' : 'done'}"
+													/>
+													<span class="min-w-0 flex-1">
+														<span
+															class="block truncate text-sm {done
+																? 'text-muted-foreground line-through'
+																: ''}"
+														>
+															{s.title}
+														</span>
+														{#if !done && plan?.blocked}
+															<span class="block text-[11px] text-muted-foreground">
+																waits on {detail.steps
+																	.filter((x) => s.dependsOn.includes(x.id) && x.status !== 'done')
+																	.map((x) => x.title)
+																	.join(', ')}
+															</span>
+														{/if}
 													</span>
-													{#if !done && plan?.blocked}
-														<span class="block text-[11px] text-muted-foreground">
-															waits on {detail.steps
-																.filter((x) => s.dependsOn.includes(x.id) && x.status !== 'done')
-																.map((x) => x.title)
-																.join(', ')}
+													{#if s.id === nextStepId}
+														<span
+															class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+														>
+															up next
 														</span>
 													{/if}
-												</span>
-												{#if s.id === nextStepId}
-													<span
-														class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
-													>
-														up next
-													</span>
-												{/if}
-												{#if !done && plan}
-													<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-														{fmtMin(Math.max(0, plan.effortMin - s.loggedMin))}
-													</span>
-												{/if}
-												{#if !done}
-													<Popover.Root
-														open={logOpenFor === s.id}
-														onOpenChange={(v) => (logOpenFor = v ? s.id : null)}
-													>
-														<Popover.Trigger
-															class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-primary focus-visible:opacity-100"
-															aria-label="Log time on {s.title}"
-															title="Log time"
+													{#if !done && plan}
+														<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+															{fmtMin(Math.max(0, plan.effortMin - s.loggedMin))}
+														</span>
+													{/if}
+													{#if !done}
+														<Popover.Root
+															open={logOpenFor === s.id}
+															onOpenChange={(v) => (logOpenFor = v ? s.id : null)}
 														>
-															<Plus class="size-3.5" />
-														</Popover.Trigger>
-														<Popover.Content align="end" class="w-60 space-y-2 p-3">
-															<p class="text-xs font-medium">Log time on it</p>
-															<div class="flex gap-1.5">
-																{#each [15, 30, 60] as m (m)}
+															<Popover.Trigger
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-primary focus-visible:opacity-100"
+																aria-label="Log time on {s.title}"
+																title="Log time"
+															>
+																<Plus class="size-3.5" />
+															</Popover.Trigger>
+															<Popover.Content align="end" class="w-60 space-y-2 p-3">
+																<p class="text-xs font-medium">Log time on it</p>
+																<div class="flex gap-1.5">
+																	{#each [15, 30, 60] as m (m)}
+																		<Button
+																			variant="outline"
+																			size="sm"
+																			class="h-7 flex-1 text-xs"
+																			onclick={() =>
+																				logStep(s, {
+																					deltaMin: m,
+																					note: logNote.trim() || undefined
+																				})}
+																		>
+																			+{fmtMin(m)}
+																		</Button>
+																	{/each}
+																</div>
+																<div class="flex gap-1.5">
+																	<Input
+																		bind:value={logCustom}
+																		type="number"
+																		min="1"
+																		placeholder="minutes"
+																		class="h-7 flex-1 text-xs"
+																		aria-label="Custom minutes"
+																	/>
 																	<Button
 																		variant="outline"
 																		size="sm"
-																		class="h-7 flex-1 text-xs"
+																		class="h-7 text-xs"
+																		disabled={!Number(logCustom)}
 																		onclick={() =>
 																			logStep(s, {
-																				deltaMin: m,
+																				deltaMin: Number(logCustom),
 																				note: logNote.trim() || undefined
 																			})}
 																	>
-																		+{fmtMin(m)}
+																		Log
 																	</Button>
-																{/each}
-															</div>
-															<div class="flex gap-1.5">
+																</div>
 																<Input
-																	bind:value={logCustom}
-																	type="number"
-																	min="1"
-																	placeholder="minutes"
-																	class="h-7 flex-1 text-xs"
-																	aria-label="Custom minutes"
-																/>
-																<Button
-																	variant="outline"
-																	size="sm"
+																	bind:value={logNote}
+																	placeholder="note (optional)"
 																	class="h-7 text-xs"
-																	disabled={!Number(logCustom)}
-																	onclick={() =>
-																		logStep(s, {
-																			deltaMin: Number(logCustom),
-																			note: logNote.trim() || undefined
-																		})}
-																>
-																	Log
-																</Button>
-															</div>
-															<Input
-																bind:value={logNote}
-																placeholder="note (optional)"
-																class="h-7 text-xs"
-																aria-label="Log note"
-															/>
-														</Popover.Content>
-													</Popover.Root>
-												{/if}
-												<button
-													type="button"
-													class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
-													aria-label="Edit {s.title}"
-													title="Edit step"
-													onclick={() => openEditStep(s)}
-												>
-													<Pencil class="size-3.5" />
-												</button>
-												<button
-													type="button"
-													class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
-													aria-label="Remove {s.title}"
-													title="Remove step"
-													onclick={() => removeStep(s)}
-												>
-													<X class="size-3.5" />
-												</button>
-											</li>
-										{/each}
-									</ul>
+																	aria-label="Log note"
+																/>
+															</Popover.Content>
+														</Popover.Root>
+													{/if}
+													<button
+														type="button"
+														class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+														aria-label="Edit {s.title}"
+														title="Edit step"
+														onclick={() => openEditStep(s)}
+													>
+														<Pencil class="size-3.5" />
+													</button>
+													<button
+														type="button"
+														class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
+														aria-label="Remove {s.title}"
+														title="Remove step"
+														onclick={() => removeStep(s)}
+													>
+														<X class="size-3.5" />
+													</button>
+												</li>
+											{/each}
+										</ul>
+									</Tabs.Content>
+								</Tabs.Root>
 
-									<div class="mt-3 flex flex-wrap items-center gap-2">
-										<Button variant="outline" size="sm" onclick={openAddStep} aria-label="Add step">
-											<Plus class="size-3.5" /> Add step
-										</Button>
-										<span class="flex-1"></span>
+								<div class="mt-3 flex flex-wrap items-center gap-2">
+									<Button variant="outline" size="sm" onclick={openAddStep} aria-label="Add step">
+										<Plus class="size-3.5" /> Add step
+									</Button>
+									<span class="flex-1"></span>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-muted-foreground"
+										onclick={() => openEdit(detail!.project)}
+									>
+										Edit
+									</Button>
+									{#if detail.project.status === 'active'}
 										<Button
 											variant="ghost"
 											size="sm"
 											class="text-muted-foreground"
-											onclick={() => openEdit(detail!.project)}
+											onclick={() => setStatus(detail!.project, 'shelved')}
 										>
-											Edit
+											Let it rest
 										</Button>
-										{#if detail.project.status === 'active'}
-											<Button
-												variant="ghost"
-												size="sm"
-												class="text-muted-foreground"
-												onclick={() => setStatus(detail!.project, 'shelved')}
-											>
-												Let it rest
-											</Button>
-										{:else}
-											<Button
-												variant="ghost"
-												size="sm"
-												class="text-muted-foreground"
-												onclick={() => setStatus(detail!.project, 'active')}
-											>
-												Pick it back up
-											</Button>
-										{/if}
+									{:else}
 										<Button
 											variant="ghost"
 											size="sm"
-											class="text-muted-foreground hover:text-destructive"
-											onclick={() => (confirmDelete = detail!.project)}
+											class="text-muted-foreground"
+											onclick={() => setStatus(detail!.project, 'active')}
 										>
-											Delete
+											Pick it back up
 										</Button>
-									</div>
-
-									{#if serverBacked()}
-										<MembersSection
-											projectId={detail.project.id}
-											steps={detail.steps}
-											onChanged={() => refresh()}
-										/>
 									{/if}
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-muted-foreground hover:text-destructive"
+										onclick={() => (confirmDelete = detail!.project)}
+									>
+										Delete
+									</Button>
+								</div>
+
+								{#if serverBacked()}
+									<MembersSection
+										projectId={detail.project.id}
+										steps={detail.steps}
+										detail={membersDetail}
+										onChanged={() => refresh()}
+									/>
 								{/if}
-							</div>
-						{/if}
-					</section>
+							{/if}
+						</div>
+					{/if}
+				</section>
+			{/snippet}
+
+			<div class="space-y-3">
+				{#each active as li (li.project.id)}
+					{@render projectCard(li)}
+				{/each}
+
+				{#if pastDueItems.length}
+					<Collapsible.Root bind:open={pastDueOpen}>
+						<Collapsible.Trigger
+							class="flex w-full items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-left text-sm transition-colors hover:bg-muted/40"
+						>
+							<span class="font-medium">Past their date</span>
+							<span class="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+								{pastDueItems.length}
+							</span>
+							<span class="flex-1 truncate text-xs text-muted-foreground">
+								The date came and went, and that's okay.
+							</span>
+							<ChevronDown
+								class="size-4 shrink-0 text-muted-foreground transition-transform {pastDueOpen
+									? 'rotate-180'
+									: ''}"
+							/>
+						</Collapsible.Trigger>
+						<Collapsible.Content class="mt-3 space-y-3">
+							{#each pastDueItems as li (li.project.id)}
+								{@render projectCard(li)}
+							{/each}
+						</Collapsible.Content>
+					</Collapsible.Root>
+				{/if}
+
+				{#each resting as li (li.project.id)}
+					{@render projectCard(li)}
 				{/each}
 			</div>
 		{/if}

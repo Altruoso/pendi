@@ -1,5 +1,5 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helpers';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
 
 // Guard suite for the on-device parity work. Bringing the single-user pages to
 // local mode meant swapping their `!auth.isLoggedIn` gate for a shared
@@ -19,10 +19,7 @@ import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helper
 async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
 	const { token, email } = await mintSession(request, { name: 'Parity User' });
 	await seedProfile(request, token);
-	await page.goto('/login');
-	await page.getByLabel('Email').fill(email);
-	await page.getByLabel('Password').fill(MOCK_PASSWORD);
-	await page.getByRole('button', { name: 'Log in' }).click();
+	await formLogin(page, email, MOCK_PASSWORD);
 	await expectDayView(page);
 }
 

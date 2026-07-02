@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { LayerCake, Svg } from 'layercake';
-	import { DateFormatter, parseDate } from '@internationalized/date';
+	import { parseDate } from '@internationalized/date';
+	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
 	import { monotonePath } from '$lib/internal/monotone-path.js';
 
@@ -44,12 +45,7 @@
 	const xDomain = $derived([t0, Math.max(tEnd, t0 + dayMs)] as [number, number]);
 	const yMax = $derived(Math.max(total * 1.05, ...pts.map((p) => p.v), 1));
 
-	const dayFmt = new DateFormatter(
-		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
-		{ month: 'short', day: 'numeric' }
-	);
-	const dayLabel = (iso: string): string =>
-		dayFmt.format(parseDate(iso.slice(0, 10)).toDate('UTC'));
+	const dayLabel = (iso: string): string => formatCalendarDate(iso);
 </script>
 
 <div class={cn('text-primary h-24 w-full', className)}>

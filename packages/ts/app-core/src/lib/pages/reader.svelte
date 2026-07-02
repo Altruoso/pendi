@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { MediaQuery, SvelteDate, SvelteSet } from 'svelte/reactivity';
+	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import { ADULT_AGE, type FeedItem, type FeedRecommendation } from '@pendi/types';
+	import {
+		ADULT_AGE,
+		relativeDayLabel,
+		timeAgo as timeAgoOf,
+		type FeedItem,
+		type FeedRecommendation
+	} from '@pendi/types';
 	import { dashboards } from '@pendi/widgets';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
@@ -482,25 +488,8 @@
 	/** Sanitize, then bionic-format text nodes when the reading pref is on. */
 	const cleanForReading = (html: string): string =>
 		prefs.current.bionic ? applyBionic(clean(html)) : clean(html);
-	const timeAgo = (iso?: string): string => {
-		if (!iso) return '';
-		const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-		if (mins < 60) return `${mins}m`;
-		const h = Math.round(mins / 60);
-		if (h < 24) return `${h}h`;
-		return `${Math.round(h / 24)}d`;
-	};
-	const dayLabel = (iso?: string): string => {
-		if (!iso) return 'Earlier';
-		const d = new Date(iso);
-		const today = new Date();
-		const yesterday = new SvelteDate(today);
-		yesterday.setDate(today.getDate() - 1);
-		const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-		if (same(d, today)) return 'Today';
-		if (same(d, yesterday)) return 'Yesterday';
-		return d.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' });
-	};
+	const timeAgo = (iso?: string): string => timeAgoOf(iso, Date.now());
+	const dayLabel = (iso?: string): string => (iso ? relativeDayLabel(iso) : 'Earlier');
 	const hideBrokenImg = (e: Event) =>
 		((e.currentTarget as HTMLImageElement).style.display = 'none');
 

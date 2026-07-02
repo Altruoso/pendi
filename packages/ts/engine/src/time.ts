@@ -110,6 +110,18 @@ export const minutesOfISO = (iso: string): number => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
 };
 
+/**
+ * Duration in minutes between two ISO datetimes read as wall-clock on the same
+ * day, wrapping once past midnight (end-before-start ⇒ crosses into the next
+ * day). The one place block length is computed — schedule/pursuits/projects all
+ * share it instead of re-deriving `e >= s ? e - s : e + 1440 - s`.
+ */
+export const durationMin = (startIso: string, endIso: string): number => {
+  const s = minutesOfISO(startIso);
+  const e = minutesOfISO(endIso);
+  return e >= s ? e - s : e + 1440 - s;
+};
+
 /** Continuous energy value → display band. */
 export const bandFor = (v: number): EnergyLevel =>
   v >= 0.66 ? "high" : v >= 0.4 ? "medium" : "low";

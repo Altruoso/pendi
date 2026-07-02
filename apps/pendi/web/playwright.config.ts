@@ -18,7 +18,11 @@ export default defineConfig({
 	retries: process.env.CI ? 2 : 0,
 	workers: process.env.CI ? 2 : undefined,
 	timeout: 60_000,
-	expect: { timeout: 10_000 },
+	// The full suite runs every worker against ONE compose stack (one node API,
+	// one SurrealDB); at suite scale the earliest readiness assertions can sit
+	// behind a burst of plan generations. 15s absorbs saturation without hiding
+	// a genuinely stuck page (the test timeout still caps at 60s).
+	expect: { timeout: 15_000 },
 	globalSetup: './e2e/global-setup',
 	reporter: process.env.CI
 		? [['github'], ['list'], ['html', { open: 'never' }]]

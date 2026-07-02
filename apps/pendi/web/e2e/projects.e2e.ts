@@ -1,5 +1,5 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helpers';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
 
 // The Projects surface end to end against the real stack (docs/PROJECTS.md):
 // create a project through the manual form, decompose it into steps with a
@@ -10,10 +10,7 @@ import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helper
 async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
 	const { token, email } = await mintSession(request, { name: 'Project User' });
 	await seedProfile(request, token);
-	await page.goto('/login');
-	await page.getByLabel('Email').fill(email);
-	await page.getByLabel('Password').fill(MOCK_PASSWORD);
-	await page.getByRole('button', { name: 'Log in' }).click();
+	await formLogin(page, email, MOCK_PASSWORD);
 	await expectDayView(page);
 }
 
@@ -91,6 +88,95 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await page.getByRole('button', { name: 'Delete' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
 		await expect(page.getByText('A passing thought')).toHaveCount(0);
+	});
+	test('create never fails silently: a cleared step estimate surfaces an error', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Quiet failure hunt');
+		// Manual step row (zero AI keys), then invalidate its minutes.
+		await page.getByRole('button', { name: 'Add a step' }).click();
+		await page.getByLabel('Step 1', { exact: true }).fill('Only step');
+		await page.getByLabel('Step 1 minutes').fill('3'); // below min(5)
+		await page.getByRole('button', { name: 'Create project' }).click();
+		// The button is no longer a dead end: an error line appears.
+		await expect(page.getByRole('alert')).toBeVisible();
+		// Fix it and create for real.
+		await page.getByLabel('Step 1 minutes').fill('30');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page.getByText('Quiet failure hunt')).toBeVisible();
+		await expect(page.getByText('Only step')).toBeVisible();
+	});
+
+	test('board and timeline views: menu-move persists, bars carry labels', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Board trip');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page.getByText('Add a step or two and the schedule appears.')).toBeVisible();
+		await page.getByRole('button', { name: 'Add step' }).click();
+		await page.getByLabel('The step').fill('Sand the frame');
+		await page.getByLabel('Likely effort (minutes)').fill('60');
+		await page.getByRole('button', { name: 'Add step', exact: true }).last().click();
+		await expect(page.getByText('Sand the frame')).toBeVisible();
+
+		// Board: the card starts in To do; the menu moves it (drag is a
+		// desktop-only enhancement HTML5 events cannot exercise here).
+		await page.getByRole('tab', { name: 'Board' }).click();
+		await expect(page.getByRole('group', { name: 'To do column' })).toBeVisible();
+		await page.getByRole('button', { name: 'Step actions for Sand the frame' }).click();
+		await page.getByRole('menuitem', { name: 'Move to In progress' }).click();
+		// The card lands in its new column before we trust persistence.
+		await expect(
+			page.getByRole('group', { name: 'In progress column' }).getByText('Sand the frame')
+		).toBeVisible();
+		// Persisted: reload, reopen, still in progress.
+		await page.reload();
+		await page.getByRole('button', { name: /Board trip/ }).click();
+		await page.getByRole('tab', { name: 'Board' }).click();
+		await page.getByRole('button', { name: 'Step actions for Sand the frame' }).click();
+		await expect(page.getByRole('menuitem', { name: 'Move to To do' })).toBeVisible();
+		await page.keyboard.press('Escape');
+
+		// Timeline: the bar announces itself with dates.
+		await page.getByRole('tab', { name: 'Timeline' }).click();
+		await expect(page.getByLabel(/Sand the frame, \d\d\/\d\d to \d\d\/\d\d/)).toBeVisible();
+		await expect(page.getByText('today', { exact: true })).toBeVisible();
+	});
+
+	test('a project past its date moves to the calm shelf and comes back with a new date', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Yesterday thing');
+		await page.getByLabel('Finish by (optional)').fill('2026-01-01');
+		await page.getByRole('button', { name: 'Create project' }).click();
+
+		// Straight onto the derived shelf: collapsed section with the count.
+		const shelf = page.getByRole('button', { name: /Past their date/ });
+		await expect(shelf).toBeVisible();
+		await shelf.click();
+		// The freshly created project is already expanded inside the shelf.
+		await expect(page.getByText('Yesterday thing')).toBeVisible();
+		await expect(page.getByText('Pendi paused its sessions', { exact: false })).toBeVisible();
+
+		// Give it a new date → it returns to the active list.
+		await page.getByRole('button', { name: 'Give it a new date' }).click();
+		await page.getByLabel('Finish by (optional)').fill('2027-01-01');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByRole('button', { name: /Past their date/ })).toHaveCount(0);
+		await expect(page.getByText('Yesterday thing')).toBeVisible();
 	});
 });
 

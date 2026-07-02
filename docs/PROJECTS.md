@@ -10,6 +10,12 @@ and the vendored sources live in [`docs/research/`](research/README.md#projects-
 with per-number extractions in
 [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
 
+> **Auto-archive is derived, never stored.** An active project whose
+> `targetDate` has passed presents on a "past their date" shelf
+> (`effectiveShelf` / `pastDue` in `engine/projects.ts`) and the engine stops
+> placing sessions for it — no cron, no status mutation, and a new date brings
+> it right back. Due TODAY still counts as active.
+
 > **Honesty & ethics.** Deadline math is where planning tools turn into
 > taskmasters. Ours must not: the health signal is a comfort cue with honest
 > options ("more time per day, a later date, or less scope"), never an alarm.
@@ -70,7 +76,7 @@ te = (O + 4M + P) / 6        σ = (P − O) / 6        var = σ²
 best guess is ≈ the 30–40th percentile outcome (Buehler 1994: theses predicted
 33.9 days, actual 55.5; even stated worst cases underestimated the median).
 CCPM's answer — adopted here — is to treat the user's estimate as the
-*aggressive* (≈50%) figure and pool all safety into **one visible buffer** at
+_aggressive_ (≈50%) figure and pool all safety into **one visible buffer** at
 the end, because per-task padding is eaten by Student Syndrome and
 Parkinson's Law (~⅔ of estimators admit embedding safety; padding didn't
 convert to earliness — Ghaffari & Emsley 2015). Pendi therefore never renders
@@ -160,7 +166,7 @@ health:  done      all steps done
          behind    otherwise, or projected finish past targetDate
 ```
 
-The `max(…, PC)` terms encode the literature's *relative* zones — burning
+The `max(…, PC)` terms encode the literature's _relative_ zones — burning
 buffer no faster than you complete the chain is always green; zones are
 narrow early and generous late (Geekie & Steyn 2008; Herroelen & Leus 2002;
 zone constants are practitioner canon, labeled tunable). Without a
@@ -195,7 +201,7 @@ Carlo** (`mcIterations = 5000`, within the 2.5k–10k industry band):
 
 ## Which step gets today's session (WSJF)
 
-Deciding *today's* project session among active projects reuses the urgency
+Deciding _today's_ project session among active projects reuses the urgency
 doctrine (`urgency.ts`, docs/GOALS.md) via Smith's rule — sequencing by
 weight/remaining-duration is provably optimal for total weighted completion
 time on a single processor (Smith 1956; WSJF is this rule with weight = cost
@@ -243,7 +249,7 @@ Vanhoucke 2025; Snauwaert & Vanhoucke 2023):
    scarce-skill members reserved for the steps that need them (lowest-breadth
    first — save the generalists). Proficiency scales duration:
    `duration = te / speed(level)` with `speed = {1: 0.8, 2: 0.9, 3: 1.0,
-   4: 1.12, 5: 1.25}` (`skillSpeed` — calibrated defaults in the varDur
+4: 1.12, 5: 1.25}` (`skillSpeed` — calibrated defaults in the varDur
    tradition, Vermeire & Vanhoucke 2025; labeled tunable).
 5. A manual assignment always wins: the engine proposes for unassigned steps
    only and reschedules around the user's picks.
@@ -280,8 +286,9 @@ Goldratt 1997 / Newbold 1998 / Leach 1999 via Geekie & Steyn 2008 and
 Herroelen & Leus 2002 (CCPM buffers, fever zones); She, Chen & Hall 2021
 (parametric safety margins); Buehler, Griffin & Ross 1994 + Kahneman &
 Tversky 1979 + Flyvbjerg 2006 (planning fallacy, reference-class); Smith 1956
-+ Little 1961 + Reinertsen 2009 (sequencing, WIP); Rubinstein 2001 + Mark
-2005 (switch cost); Lipke 2003 + NASA/SP-2018-599 + GAO-20-195G (earned
-value/schedule); Kolisch & Hartmann 1999 + Hartmann & Briskorn 2010 +
-Snauwaert & Vanhoucke 2023 + Vermeire & Vanhoucke 2025 (RCPSP/MSPSP);
-NASA/SP-2010-3404 (WBS); Albulescu 2022 (micro-breaks).
+
+- Little 1961 + Reinertsen 2009 (sequencing, WIP); Rubinstein 2001 + Mark
+  2005 (switch cost); Lipke 2003 + NASA/SP-2018-599 + GAO-20-195G (earned
+  value/schedule); Kolisch & Hartmann 1999 + Hartmann & Briskorn 2010 +
+  Snauwaert & Vanhoucke 2023 + Vermeire & Vanhoucke 2025 (RCPSP/MSPSP);
+  NASA/SP-2010-3404 (WBS); Albulescu 2022 (micro-breaks).

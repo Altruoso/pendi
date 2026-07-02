@@ -66,6 +66,7 @@ import {
   bandFor,
   clock,
   daysBetweenISO,
+  durationMin,
   isFree,
   isoAt,
   minutesOfISO,
@@ -755,11 +756,7 @@ function computeBalance(
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440;
   const waking = sleep - wake;
-  const durOf = (b: PlanBlock) => {
-    const s = minutesOfISO(b.start);
-    const e = minutesOfISO(b.end);
-    return e >= s ? e - s : e + 1440 - s;
-  };
+  const durOf = (b: PlanBlock) => durationMin(b.start, b.end);
   const obligatedMin = blocks
     .filter((b) => b.kind === "work")
     .reduce((n, b) => n + durOf(b), 0);

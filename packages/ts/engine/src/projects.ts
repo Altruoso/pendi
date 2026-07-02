@@ -187,6 +187,34 @@ function hasCycle(ordered: ProjectStep[]): boolean {
 }
 
 /** Blocked is DERIVED, never stored: any dependency not done yet. */
+/**
+ * True when an active project's deadline has passed without a decision.
+ * Due TODAY is still active; the shelf begins the day after `targetDate`.
+ * Derived, never stored — extending the date un-archives instantly
+ * (deadline honesty, docs/PROJECTS.md).
+ */
+export function pastDue(
+  project: Pick<Project, "status" | "targetDate">,
+  refDate: string,
+): boolean {
+  return (
+    project.status === "active" &&
+    project.targetDate != null &&
+    project.targetDate < refDate
+  );
+}
+
+/** The shelf a project presents on for a given day — derived, never stored. */
+export type ProjectShelf = "active" | "past-due" | "resting" | "done";
+export function effectiveShelf(
+  project: Pick<Project, "status" | "targetDate">,
+  refDate: string,
+): ProjectShelf {
+  if (project.status === "done") return "done";
+  if (project.status === "shelved") return "resting";
+  return pastDue(project, refDate) ? "past-due" : "active";
+}
+
 export function stepBlocked(
   step: ProjectStep,
   byId: Map<string, ProjectStep>,
@@ -785,7 +813,9 @@ function rankTodayProjects(
   const refMs = dayReferenceMs(date);
   const candidates: DayCandidate[] = [];
   for (const p of projects) {
-    if (p.status !== "active") continue;
+    // Past-due active projects are auto-archived (derived): the engine stops
+    // placing sessions until the user gives a new date or a decision.
+    if (p.status !== "active" || pastDue(p, date)) continue;
     const steps = stepsByProject[p.id] ?? [];
     const byId = new Map(steps.map((s) => [s.id, s]));
     const open = steps.filter(
@@ -896,6 +926,7 @@ export function placeProjectBlock(
   let candidates = projects.filter(
     (p) =>
       p.status === "active" &&
+      !pastDue(p, date) &&
       (p.workingDays == null ||
         p.workingDays.length === 0 ||
         p.workingDays.includes(weekday)),

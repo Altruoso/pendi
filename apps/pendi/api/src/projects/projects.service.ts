@@ -445,25 +445,36 @@ export class ProjectsService {
     sid: string,
     patch: UpdateProjectStepRequest,
   ): Promise<ProjectStep> {
-    const project = await this.requireOwner(userId, projectId);
-    const step = await this.ownedStep(userId, projectId, sid);
+    // The owner edits structure; an ASSIGNEE may move only their own step's
+    // status (the board drag). Everything else stays owner-only.
+    const access = await this.requireMemberOrOwner(userId, projectId);
+    const step = await this.ownedStep(access.ownerId, projectId, sid);
+    if (access.role !== 'owner') {
+      const keys = Object.keys(patch);
+      const statusOnly = keys.length === 1 && keys[0] === 'status';
+      if (!statusOnly || step.assignee !== userId) {
+        throw new ForbiddenException(
+          'Only the project owner can change this. Steps assigned to you can be moved from the board.',
+        );
+      }
+    }
     if (patch.dependsOn) {
-      const steps = await this.steps.listByProject(userId, projectId);
+      const steps = await this.steps.listByProject(access.ownerId, projectId);
       this.assertValidDeps(steps, sid, patch.dependsOn);
     }
     const data: Parameters<ProjectStepRepository['patch']>[2] = { ...patch };
     if (patch.status === 'done' && step.status !== 'done') {
       data.completedAt = new Date().toISOString();
     }
-    let updated = await this.steps.patch(userId, sid, data);
+    let updated = await this.steps.patch(access.ownerId, sid, data);
     if (!updated) throw new NotFoundException('No such step');
     if (patch.status && patch.status !== 'done' && step.completedAt) {
-      await this.steps.clearCompletion(userId, sid);
+      await this.steps.clearCompletion(access.ownerId, sid);
       updated = { ...updated, completedAt: undefined };
     }
     if (patch.status && patch.status !== step.status) {
-      const steps = await this.steps.listByProject(userId, projectId);
-      await this.reconcileStatus(userId, project, steps);
+      const steps = await this.steps.listByProject(access.ownerId, projectId);
+      await this.reconcileStatus(access.ownerId, access.project, steps);
     }
     await this.notifyProject(
       projectId,

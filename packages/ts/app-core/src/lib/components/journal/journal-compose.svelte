@@ -13,7 +13,7 @@
 	import { DayContext, filterDayContext, releaseWindow } from '@pendi/widgets';
 	import FeedArticleSheet from '../feed-article-sheet.svelte';
 	import { Button } from '@pendi/ui/button';
-	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
+	import { relativeDayLabel, type FeedItem, type MediaRelease, type Reminder } from '@pendi/types';
 	import {
 		Check,
 		LoaderCircle,
@@ -109,17 +109,7 @@
 	// editor immediately, so it can never remount carrying the prior day's snapshot.
 	const loading = $derived(loadedFor !== date);
 
-	const todayStr = new Date().toISOString().slice(0, 10);
-	const label = $derived.by(() => {
-		if (date === todayStr) return 'Today';
-		const d = new Date(`${date}T00:00:00`);
-		const diffDays = Math.round(
-			(d.getTime() - new Date(`${todayStr}T00:00:00`).getTime()) / 86400000
-		);
-		if (diffDays === -1) return 'Yesterday';
-		if (diffDays === 1) return 'Tomorrow';
-		return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-	});
+	const label = $derived(relativeDayLabel(date, { weekday: 'long' }));
 	const fullDate = $derived(
 		new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
 			weekday: 'long',

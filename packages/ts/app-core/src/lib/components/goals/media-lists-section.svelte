@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SvelteDate } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import type { MediaKind, MediaRelease, MediaSearchResult, TrackedMedia } from '@pendi/types';
+	import {
+		relativeDayLabel,
+		type MediaKind,
+		type MediaRelease,
+		type MediaSearchResult,
+		type TrackedMedia
+	} from '@pendi/types';
 	import * as Select from '@pendi/ui/select';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
@@ -226,21 +231,10 @@
 		{ v: 'book', l: 'Book' }
 	];
 
-	const releaseDay = (iso: string): string => {
-		// Compare LOCAL calendar days — slicing the ISO string compares UTC
-		// dates, which says "today" for yesterday's drop east of Greenwich.
-		const d = new Date(iso);
-		const now = new Date();
-		const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-		if (sameDay(d, now)) return 'today';
-		const tomorrow = new SvelteDate(now);
-		tomorrow.setDate(now.getDate() + 1);
-		if (sameDay(d, tomorrow)) return 'tomorrow';
-		const yesterday = new SvelteDate(now);
-		yesterday.setDate(now.getDate() - 1);
-		if (sameDay(d, yesterday)) return 'yesterday';
-		return d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
-	};
+	// Compare LOCAL calendar days — slicing the ISO string compares UTC dates,
+	// which says "today" for yesterday's drop east of Greenwich.
+	const releaseDay = (iso: string): string =>
+		relativeDayLabel(iso, { lowercase: true, weekday: 'short' });
 
 	onMount(() => {
 		void media.load();

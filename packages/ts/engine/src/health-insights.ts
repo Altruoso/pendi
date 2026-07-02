@@ -10,6 +10,7 @@ import type {
   OnboardingProfile,
 } from "@pendi/types";
 import { parseClock, sleepAnchors } from "./energy-model.js";
+import { clock as fmtClock } from "./time.js";
 import { localDateOf, localMinutesOf } from "./health.js";
 import { sleepGuidance } from "./sleep-guidance.js";
 
@@ -18,11 +19,6 @@ const MAX_INSIGHTS = 3;
 const fmtH = (h: number) => {
   const r = Math.round(h * 2) / 2;
   return Number.isInteger(r) ? `${r}h` : `${r}h`.replace(".5h", "½h");
-};
-
-const fmtClock = (min: number) => {
-  const m = ((min % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 };
 
 /**
