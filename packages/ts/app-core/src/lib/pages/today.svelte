@@ -313,62 +313,69 @@
 			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
 			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,
 			// and hands them over as a ready view-model the widget just renders.
-			dayView: {
-				model: dayModel,
-				relLabel,
-				isToday,
-				date: dateStr,
-				blocks: plan?.blocks ?? [],
-				energyCurve: plan?.energyCurve ?? [],
-				wake: plan?.wakeOverride ?? profile?.wake,
-				sleep: profile?.sleep,
-				sunrise: plan?.weather?.sunrise,
-				sunset: plan?.weather?.sunset,
-				weatherEvents: plan?.weather?.events ?? [],
-				melatonin,
-				groggy,
-				recBedtime,
-				recWake,
-				recWakeHint,
-				hour12: prefs.current.clock === '12h',
-				upNext: upNextBlock
-					? {
-							uid: upNextBlock.uid,
-							title: upNextBlock.title,
-							startLabel: clockOf(upNextBlock.start)
+			// Same date guard as ctx.plan above: while a day switch is in flight
+			// the held plan is the PREVIOUS date's, and the your-day detail must
+			// see empty blocks + planLoading, never yesterday rendered as today.
+			dayView: (() => {
+				const dayPlan = plan && plan.date === dateStr ? plan : null;
+				return {
+					model: dayModel,
+					relLabel,
+					isToday,
+					date: dateStr,
+					blocks: dayPlan?.blocks ?? [],
+					energyCurve: dayPlan?.energyCurve ?? [],
+					wake: dayPlan?.wakeOverride ?? profile?.wake,
+					sleep: profile?.sleep,
+					sunrise: dayPlan?.weather?.sunrise,
+					sunset: dayPlan?.weather?.sunset,
+					weatherEvents: dayPlan?.weather?.events ?? [],
+					melatonin: dayPlan ? melatonin : undefined,
+					groggy: dayPlan ? groggy : [],
+					recBedtime: dayPlan ? recBedtime : undefined,
+					recWake: dayPlan ? recWake : undefined,
+					recWakeHint: dayPlan ? recWakeHint : undefined,
+					hour12: prefs.current.clock === '12h',
+					upNext:
+						dayPlan && upNextBlock
+							? {
+									uid: upNextBlock.uid,
+									title: upNextBlock.title,
+									startLabel: clockOf(upNextBlock.start)
+								}
+							: null,
+					planDraftHref,
+					wakeOverride: dayPlan?.wakeOverride,
+					standingWake: profile?.wake,
+					focusRequest: timelineFocus ?? undefined,
+					offerFreeTime: () => (offerOpen = true),
+					addEvent: (startMin) => openAdd(startMin),
+					editBlock: (block) => openDetails(block),
+					moveBlock: commitMove,
+					resizeBlock: commitResize,
+					removeBlock: commitRemove,
+					setWake: async (value) => {
+						try {
+							await setWakeForDay(dateStr, value);
+							await refreshQuiet(false);
+							toast.success(`Wake set to ${value} for this day.`);
+						} catch (e) {
+							toast.error("Couldn't set the wake time.");
+							throw e;
 						}
-					: null,
-				planDraftHref,
-				wakeOverride: plan?.wakeOverride,
-				standingWake: profile?.wake,
-				focusRequest: timelineFocus ?? undefined,
-				offerFreeTime: () => (offerOpen = true),
-				addEvent: (startMin) => openAdd(startMin),
-				editBlock: (block) => openDetails(block),
-				moveBlock: commitMove,
-				resizeBlock: commitResize,
-				removeBlock: commitRemove,
-				setWake: async (value) => {
-					try {
-						await setWakeForDay(dateStr, value);
-						await refreshQuiet(false);
-						toast.success(`Wake set to ${value} for this day.`);
-					} catch (e) {
-						toast.error("Couldn't set the wake time.");
-						throw e;
+					},
+					clearWake: async () => {
+						try {
+							await clearWakeForDay(dateStr);
+							await refreshQuiet(false);
+							toast.success('Back to your usual wake.');
+						} catch (e) {
+							toast.error("Couldn't clear it.");
+							throw e;
+						}
 					}
-				},
-				clearWake: async () => {
-					try {
-						await clearWakeForDay(dateStr);
-						await refreshQuiet(false);
-						toast.success('Back to your usual wake.');
-					} catch (e) {
-						toast.error("Couldn't clear it.");
-						throw e;
-					}
-				}
-			}
+				};
+			})()
 		})
 	);
 

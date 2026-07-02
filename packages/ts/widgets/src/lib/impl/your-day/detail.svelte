@@ -68,7 +68,13 @@
 	}
 </script>
 
-{#if view}
+{#if ctx.planLoading && !ctx.plan}
+	<!-- A day switch in flight: never render another day's blocks as this one. -->
+	<div class="flex min-h-[40vh] flex-col items-center justify-center gap-3">
+		<div class="size-32 animate-pulse rounded-full bg-muted/60"></div>
+		<p class="text-sm text-muted-foreground">Shaping your day…</p>
+	</div>
+{:else if view}
 	{@const v = view}
 	<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
 		<div class="flex shrink-0 flex-col items-stretch gap-3">
