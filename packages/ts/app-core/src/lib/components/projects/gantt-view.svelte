@@ -10,6 +10,7 @@
 	import type { ProjectMember, ProjectSchedule, ProjectStep } from '@pendi/types';
 	import { addDays } from '@pendi/engine';
 	import { formatDuration } from '@pendi/types';
+	import { CalendarDays } from '@lucide/svelte';
 	import * as Avatar from '@pendi/ui/avatar';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { initialsFromName } from '$lib/avatar.js';
@@ -26,7 +27,8 @@
 		avatarUrls = {},
 		dayCapacityMin = 60,
 		onAssign,
-		onResizeEffort
+		onResizeEffort,
+		onOpenDay
 	}: {
 		steps: ProjectStep[];
 		schedule: ProjectSchedule;
@@ -43,6 +45,9 @@
 		dayCapacityMin?: number;
 		onAssign?: (step: ProjectStep, userId: string | null) => Promise<void>;
 		onResizeEffort?: (step: ProjectStep, estimateMin: number) => Promise<void>;
+		/** Jump to a specific day's Today view — the bar menu offers the step's
+		 *  planned session days so the allotment can be checked in place. */
+		onOpenDay?: (date: string) => void;
 	} = $props();
 
 	// Drag-to-resize (owner, or the delegate who picked the step up): the
@@ -126,6 +131,17 @@
 		Math.max((Math.max(daysBetween(from, to), 0) + 1) / domain.span, 0.01) * 100;
 
 	const fmt = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}`;
+
+	// The date axis: adaptive tick cadence (every day on short spans, weekly
+	// past two weeks, wider on long hauls) so a bar can be read against real
+	// calendar days, with hairline gridlines behind the rows.
+	const ticks = $derived.by(() => {
+		const step = domain.span <= 16 ? 1 : domain.span <= 70 ? 7 : Math.ceil(domain.span / 70) * 7;
+		const out: string[] = [];
+		for (let i = 0; i <= domain.span; i += step) out.push(addDays(domain.min, i));
+		return { dates: out, daily: step === 1 };
+	});
+
 	const bufferEnd = $derived(
 		schedule.projectedFinish && schedule.bufferDays > 0
 			? addDays(schedule.projectedFinish, Math.round(schedule.bufferDays))
@@ -137,6 +153,9 @@
 	<div class="relative" style="min-width: max(100%, {domain.span * 14}px)">
 		<!-- Full-height markers behind the rows. -->
 		<div class="pointer-events-none absolute inset-0" aria-hidden="true">
+			{#each ticks.dates as t (t)}
+				<div class="absolute inset-y-0 border-l border-border/40" style="left:{pct(t)}%"></div>
+			{/each}
 			{#if bufferEnd && schedule.projectedFinish}
 				<div
 					class="absolute inset-y-0 bg-muted/50"
@@ -183,6 +202,15 @@
 			{/if}
 		</div>
 
+		<!-- The date axis: which calendar day is where. -->
+		<div class="relative h-4 text-[9px] text-muted-foreground/80" aria-hidden="true">
+			{#each ticks.dates as t (t)}
+				<span class="absolute -translate-x-1/2 tabular-nums" style="left:{pct(t)}%">
+					{ticks.daily ? t.slice(8, 10) : fmt(t)}
+				</span>
+			{/each}
+		</div>
+
 		<div class="grid gap-y-1" style="grid-template-columns: minmax(6.5rem, 11rem) 1fr">
 			{#each steps as s (s.id)}
 				{@const plan = planFor.get(s.id)}
@@ -226,6 +254,22 @@
 							plan.critical ? 'border-l-2' : 'border'
 						} ${plan.blocked ? 'opacity-50' : ''} ${ghost ? 'ring-1 ring-primary/40' : ''}`}
 						{#snippet barBody()}
+							{#if !ghost}
+								<!-- Session notches: the exact days the engine plans this step's
+								     work, so the allotment reads against the axis. -->
+								{#each plan.sessions as sess (sess.date)}
+									<span
+										class="absolute bottom-0 h-1.5 w-0.5 -translate-x-1/2 rounded-t-full bg-foreground/40"
+										style="left:{plan.plannedStart
+											? Math.min(
+													99,
+													Math.max(1, ((pct(sess.date) - pct(plan.plannedStart)) / barWidth) * 100)
+												)
+											: 0}%"
+										title="{formatDuration(sess.minutes)} on {fmt(sess.date)}"
+									></span>
+								{/each}
+							{/if}
 							{#if owner}
 								<Avatar.Root
 									class="pointer-events-none absolute top-1/2 left-0.5 size-4 -translate-y-1/2 ring-1 {s.assigneeStatus ===
@@ -265,7 +309,7 @@
 								</span>
 							{/if}
 						{/snippet}
-						{#if onAssign && members.length > 1}
+						{#if (onAssign && members.length > 1) || (onOpenDay && plan.sessions.length)}
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger
 									class={barClass}
@@ -277,23 +321,45 @@
 								>
 									{@render barBody()}
 								</DropdownMenu.Trigger>
-								<DropdownMenu.Content align="start" class="w-44">
-									<DropdownMenu.Label class="text-xs">Hand this step to</DropdownMenu.Label>
-									{#each members as m (m.user.id)}
-										<DropdownMenu.Item
-											disabled={s.assignee === m.user.id}
-											onclick={() => onAssign(s, m.user.id)}
-										>
-											<span
-												class="mr-1.5 size-2 rounded-full"
-												style="background:{memberColor(m.user.id)}"
-											></span>
-											{m.user.name}
+								<DropdownMenu.Content align="start" class="w-48">
+									{#if onOpenDay && plan.sessions.length}
+										<DropdownMenu.Label class="text-xs">See it on your day</DropdownMenu.Label>
+										{#each plan.sessions.slice(0, 3) as sess (sess.date)}
+											<DropdownMenu.Item onclick={() => onOpenDay(sess.date)}>
+												<CalendarDays class="mr-1.5 size-3.5 text-muted-foreground" />
+												{fmt(sess.date)}
+												<span class="ml-auto text-[11px] text-muted-foreground">
+													{formatDuration(sess.minutes)}
+												</span>
+											</DropdownMenu.Item>
+										{/each}
+										{#if plan.sessions.length > 3}
+											<DropdownMenu.Label class="text-[10px] font-normal text-muted-foreground">
+												and {plan.sessions.length - 3} more days
+											</DropdownMenu.Label>
+										{/if}
+									{/if}
+									{#if onAssign && members.length > 1}
+										{#if onOpenDay && plan.sessions.length}
+											<DropdownMenu.Separator />
+										{/if}
+										<DropdownMenu.Label class="text-xs">Hand this step to</DropdownMenu.Label>
+										{#each members as m (m.user.id)}
+											<DropdownMenu.Item
+												disabled={s.assignee === m.user.id}
+												onclick={() => onAssign(s, m.user.id)}
+											>
+												<span
+													class="mr-1.5 size-2 rounded-full"
+													style="background:{memberColor(m.user.id)}"
+												></span>
+												{m.user.name}
+											</DropdownMenu.Item>
+										{/each}
+										<DropdownMenu.Item disabled={!s.assignee} onclick={() => onAssign(s, null)}>
+											Nobody yet
 										</DropdownMenu.Item>
-									{/each}
-									<DropdownMenu.Item disabled={!s.assignee} onclick={() => onAssign(s, null)}>
-										Nobody yet
-									</DropdownMenu.Item>
+									{/if}
 								</DropdownMenu.Content>
 							</DropdownMenu.Root>
 						{:else}

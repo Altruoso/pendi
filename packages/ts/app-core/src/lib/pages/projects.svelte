@@ -20,6 +20,7 @@
 	import { onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { getLocalTimeZone, parseDate, today, DateFormatter } from '@internationalized/date';
 	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -606,6 +607,7 @@
 												dayCapacityMin={detail.project.dailyBudgetMin ?? 60}
 												onAssign={assignStep}
 												onResizeEffort={resizeStepEffort}
+												onOpenDay={(d) => goto(`${resolve('/')}?d=${d}`)}
 											/>
 										{/if}
 									</Tabs.Content>

@@ -657,6 +657,16 @@
 	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
+		// Deep link onto a specific day (`?d=YYYY-MM-DD`) — how other surfaces
+		// (the project timeline's "see that day") land here already focused.
+		const d = page.url.searchParams.get('d');
+		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+			try {
+				selectedDate = parseDate(d);
+			} catch {
+				/* malformed date param: stay on today */
+			}
+		}
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
