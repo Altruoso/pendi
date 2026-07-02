@@ -103,6 +103,11 @@
 		if (s) await onResizeEffort?.(s, ghostEffort(stepId, ghostDays, baseDays));
 	}
 
+	const waitsOn = (s: ProjectStep) =>
+		steps
+			.filter((x) => s.dependsOn.includes(x.id) && x.status !== 'done')
+			.map((x) => x.title)
+			.join(', ');
 	const planFor = $derived(new Map(schedule.steps.map((p) => [p.stepId, p])));
 	const memberOf = (userId?: string) => members.find((m) => m.user.id === userId);
 
@@ -321,22 +326,39 @@
 								>
 									{@render barBody()}
 								</DropdownMenu.Trigger>
-								<DropdownMenu.Content align="start" class="w-48">
+								<DropdownMenu.Content align="start" class="w-52">
 									{#if onOpenDay && plan.sessions.length}
-										<DropdownMenu.Label class="text-xs">See it on your day</DropdownMenu.Label>
-										{#each plan.sessions.slice(0, 3) as sess (sess.date)}
-											<DropdownMenu.Item onclick={() => onOpenDay(sess.date)}>
-												<CalendarDays class="mr-1.5 size-3.5 text-muted-foreground" />
-												{fmt(sess.date)}
-												<span class="ml-auto text-[11px] text-muted-foreground">
-													{formatDuration(sess.minutes)}
-												</span>
-											</DropdownMenu.Item>
-										{/each}
-										{#if plan.sessions.length > 3}
-											<DropdownMenu.Label class="text-[10px] font-normal text-muted-foreground">
-												and {plan.sessions.length - 3} more days
+										{#if plan.blocked}
+											<!-- The dates are the PLAN; a day only holds work you can start. -->
+											<DropdownMenu.Label class="text-xs font-normal">
+												Waits on <span class="font-medium">{waitsOn(s)}</span>. It lands on a day
+												once that's done.
 											</DropdownMenu.Label>
+										{:else if s.assignee && s.assigneeStatus === 'proposed'}
+											<DropdownMenu.Label class="text-xs font-normal">
+												Waiting for {memberOf(s.assignee)?.user.name ?? 'them'} to pick this up.
+											</DropdownMenu.Label>
+										{:else if s.assignee && meId != null && s.assignee !== meId}
+											<DropdownMenu.Label class="text-xs font-normal">
+												{memberOf(s.assignee)?.user.name ?? 'A teammate'}'s work. It lands on their
+												days, not yours.
+											</DropdownMenu.Label>
+										{:else}
+											<DropdownMenu.Label class="text-xs">See it on your day</DropdownMenu.Label>
+											{#each plan.sessions.slice(0, 3) as sess (sess.date)}
+												<DropdownMenu.Item onclick={() => onOpenDay(sess.date)}>
+													<CalendarDays class="mr-1.5 size-3.5 text-muted-foreground" />
+													{fmt(sess.date)}
+													<span class="ml-auto text-[11px] text-muted-foreground">
+														{formatDuration(sess.minutes)}
+													</span>
+												</DropdownMenu.Item>
+											{/each}
+											{#if plan.sessions.length > 3}
+												<DropdownMenu.Label class="text-[10px] font-normal text-muted-foreground">
+													and {plan.sessions.length - 3} more days
+												</DropdownMenu.Label>
+											{/if}
 										{/if}
 									{/if}
 									{#if onAssign && members.length > 1}
