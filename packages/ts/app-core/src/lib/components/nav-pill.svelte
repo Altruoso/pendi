@@ -351,7 +351,10 @@
 </script>
 
 {#snippet tabLink(t: (typeof tabs)[number])}
-	{@const active = isActive(t)}
+	<!-- Highlight off `navSelectedId`, not raw `isActive`, so the pill shares the
+	     native bar's "default to Today" fallback — otherwise a cold launch where
+	     `page.url.pathname` isn't yet exactly "/" leaves no tab lit. -->
+	{@const active = navSelectedId === t.id}
 	{@const Icon = t.icon}
 	<a
 		href={resolve(t.href)}
