@@ -584,8 +584,9 @@ export function buildBaseSchedule(
     // is canonical, so when no single time fits every wanted day (a 9-5 plus
     // an evening practice leaves weekends on a different rhythm), the same
     // practice lands at different times on the remaining days — up to a few
-    // sittings, consistency over sameness (Lally 2010: showing up daily beats
-    // session shape; Kofler 2013: distributed sessions cap a lapse's cost).
+    // sittings, consistency over sameness (Lally 2010: automaticity grows
+    // with repetition frequency — skipped days are lost repetitions; Cepeda
+    // 2006: distributed practice beats massed for retention/skill).
     // With loadShape "shorter-varied" a day that can't fit the full length
     // gets a shorter burst instead of a silent skip (never below
     // minBlockShortMin, and only on the dial — session length is user-set).

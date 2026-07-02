@@ -24,14 +24,14 @@ per-number extractions in
 
 ## The dials at a glance
 
-| Dial | Values (unset = today) | Engine effect |
-|---|---|---|
-| `activation` | `easy · hard` | activation scaffolds (tiny first step + if-then) on hard-to-start blocks; anchoring bonus after engaging blocks |
-| `disengagement` | `easy · sticky` | transition buffers after high-interest blocks; wind-down honestly chases them; soft surfacing cues |
-| `recharge` | `quiet · engaged` | mastery/control activity counts (discounted) toward restorative you-time |
-| `loadShape` | `fewer-longer · shorter-varied` | event budget: count, minimum block length, interleaving vs consolidation; shorter-varied also unlocks the burst fallback (a day that can't hold a practice's full length gets a shorter sitting, never below `minBlockShortMin`, never a silent skip) |
-| `timeSense` | `reliable · optimistic` | wider transition gaps; wider effort spreads (padding pools into buffers) |
-| `focusWindow` | `{start, durationMin}` | a bounded boost-then-taper kernel on the energy curve |
+| Dial            | Values (unset = today)          | Engine effect                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `activation`    | `easy · hard`                   | activation scaffolds (tiny first step + if-then) on hard-to-start blocks; anchoring bonus after engaging blocks                                                                                                                                                                                                                                                                                                      |
+| `disengagement` | `easy · sticky`                 | transition buffers after high-interest blocks; wind-down honestly chases them; soft surfacing cues                                                                                                                                                                                                                                                                                                                   |
+| `recharge`      | `quiet · engaged`               | mastery/control activity counts (discounted) toward restorative you-time                                                                                                                                                                                                                                                                                                                                             |
+| `loadShape`     | `fewer-longer · shorter-varied` | event budget: count, minimum block length, interleaving vs consolidation; shorter-varied also unlocks the burst fallback: a day that can't hold a practice's full length gets a shorter sitting, never below `minBlockShortMin`, never a silent skip (Lally 2010: automaticity grows with repetition frequency, and a shorter repetition still counts; Cepeda 2006: distributed practice beats massed for retention) |
+| `timeSense`     | `reliable · optimistic`         | wider transition gaps; wider effort spreads (padding pools into buffers)                                                                                                                                                                                                                                                                                                                                             |
+| `focusWindow`   | `{start, durationMin}`          | a bounded boost-then-taper kernel on the energy curve                                                                                                                                                                                                                                                                                                                                                                |
 
 **The dials gate, the task decides.** Attention dynamics are task-specific:
 hyperfocus latches onto tasks that interest THIS person, never onto a category
@@ -68,7 +68,7 @@ it touches is decided per task:
 
 ## 1. Activation — starting is the expensive part (`activation: "hard"`)
 
-The engine models energy to *sustain* a task; task *initiation* is a separate,
+The engine models energy to _sustain_ a task; task _initiation_ is a separate,
 real cost (Barkley 1997: ADHD as self-regulation across time; Volkow 2011:
 motivation tracks reward-pathway function, r = 0.39–0.41, and correlates with
 inattention r ≈ −0.43 — neurobiology, not character). Two levers:
@@ -83,7 +83,7 @@ scaffold: a tiny first step and an **if-then plan** —
 ```
 
 Implementation intentions are the single best-evidenced technique in this
-space, replicated *in ADHD samples*: replacing a bare goal with an if-then
+space, replicated _in ADHD samples_: replacing a bare goal with an if-then
 gave d ≈ 1.09 for initiation/waiting (Gawrilow 2011, 2 studies) and d ≈ 0.48
 for inhibition (Gawrilow 2008); a bare goal reminder did roughly nothing.
 Hard rules the studies establish, encoded in the templates:
@@ -139,7 +139,7 @@ Engine effects when `sticky`:
   movement > everything else.
 - **Soft surfacing cue** on the block ("a good place to pause when you're
   ready — ⟨next thing⟩ is next"): names the next anchor, never a countdown,
-  never an alarm. The cue *copy* ships now; an escalating response-demanding
+  never an alarm. The cue _copy_ ships now; an escalating response-demanding
   reminder ladder is documented future work (the disengagement tactics
   themselves have no controlled-trial backing — engineering translation of
   the duration data plus labeled practitioner consensus).
@@ -150,7 +150,7 @@ Engine effects when `sticky`:
 ## 3. Recharge — what restores is personal (`recharge: "engaged"`)
 
 The quota model counts quiet minutes as restoration. For an under-aroused
-nervous system that reads as flat: added stimulation *normalizes* performance
+nervous system that reads as flat: added stimulation _normalizes_ performance
 in ADHD while impairing already-optimal controls (white noise, η² ≈ .15,
 Söderlund 2007/2016; optimal-stimulation theory, Zentall & Zentall 1983) — so
 this reweight is **dial-gated, never a global default**.
@@ -164,7 +164,7 @@ aerobic exercise on ADHD attention SMD ≈ 0.84, Cerrillo-Urbina 2015; ~30 min
 canonical bout, Den Heijer 2017) and green time (≈0.8; a 20-min park walk
 d ≈ 0.52–0.77, medication-comparable, Faber Taylor & Kuo 2009). The direct
 evidence for engaged-mastery-as-recovery is theory-plus-proxy, so the weight
-is labeled a heuristic. Hard guards: targets never change (what *satisfies*
+is labeled a heuristic. Hard guards: targets never change (what _satisfies_
 them changes); sleep and movement are never crowded out; no new deficit
 state exists — a quiet-rest day is never "wrong".
 
@@ -197,7 +197,7 @@ absent:          exactly today's { target, 5–9, maxFocus 3, 30 }
 `maxFocus` stays 3 in both — the ~4 h/day deliberate-practice ceiling
 (Ericsson 1993) is about human capacity, not style. The exact minute floors
 (20/45) are calibrated defaults in the Pomodoro/CBT tradition — the trials
-prescribe *idiographic*, timer-measured spans (Safren 2005/2010), so the
+prescribe _idiographic_, timer-measured spans (Safren 2005/2010), so the
 numbers are user-tunable, not measured constants. Micro-breaks between short
 blocks restore vigor/fatigue (d ≈ 0.35) regardless of activity, but not
 cognitive performance (Albulescu 2022) — break copy promises energy, never
@@ -206,7 +206,7 @@ output.
 ## 5. Time sense — estimates are input, not truth (`timeSense: "optimistic"`)
 
 Time perception in ADHD shows a medium accuracy deficit (g ≈ 0.40) and a
-larger *precision* deficit (g ≈ 0.66, Zheng 2022) with an overestimation
+larger _precision_ deficit (g ≈ 0.66, Zheng 2022) with an overestimation
 tendency; everyone underestimates completion times (actual/predicted
 1.24–1.84×, Buehler 1994). Because **variance is the bigger problem than
 bias**, the dial widens buffers more than it shifts point estimates:
@@ -238,14 +238,14 @@ tail   A·exp(−(t−(s+d))/τ), τ = clamp(0.30·d, 45, 90)/2
 guard  d > 240 min ⇒ A × max(0.6, 1 − (d−240)/600)
 ```
 
-The *shape* is grounded in pharmacokinetics read purely as curve geometry
+The _shape_ is grounded in pharmacokinetics read purely as curve geometry
 (onset ~20–60 min, peak by ~1–2 h, taper over a ~2.5–5 h half-life —
-Volkow 2005; Kimko 1999; Lin 2022; IOM 2001); the *amplitude* is a design
+Volkow 2005; Kimko 1999; Lin 2022; IOM 2001); the _amplitude_ is a design
 choice calibrated to the existing kernel family (workout +0.05…0.12/decay 90;
 nap +0.12/decay 120) and labeled as such. A post-window "crash" dip ships
 **off**: within-dose crashes are not a clean PK phenomenon (documented dips
 are clinical rebound in a subset, and withdrawal in habituated users) — so it
-is not assumed for a generic window. High-activation work is routed *into*
+is not assumed for a generic window. High-activation work is routed _into_
 the window (the placement scorer reads the boosted curve), and the taper is
 protected like any low-energy stretch. Strictly non-medical framing; unset =
 no kernel, no change.
@@ -281,7 +281,7 @@ no kernel, no change.
   initiation ("was it easier?") as the only metric, never partner-visible
   productivity stats.
 - **Interest term in urgency**: GO with a hard clamp per the evidence review
-  (interest may reorder *within* a deadline band, never across bands — ADHD
+  (interest may reorder _within_ a deadline band, never across bands — ADHD
   users already under-weight distant deadlines, delay discounting d = 0.43,
   Jackson & MacKillop 2016), but it touches the ordering doctrine, so it
   ships behind the fulfillment reach copy only (interest-flavored phrasing),
@@ -299,12 +299,13 @@ Vendored PDFs + extractions: see
 and [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
 Load-bearing: Gawrilow & Gollwitzer 2008 / Gawrilow 2011 / Gawrilow 2013
 (if-then in ADHD); Gollwitzer & Sheeran 2006 (already vendored); Volkow 2011
-+ Luman 2005 + Tripp & Wickens 2008 + Jackson & MacKillop 2016 (interest and
-immediacy); Milkman 2014 + Kirgios 2020 + Mace 1988 (bundling/momentum);
-Ashinoff & Abu-Akel 2021 + Groen 2020 + Hupfeld 2019/2024 (hyperfocus);
-Kofler 2013 + Söderlund 2007/2016 + Zentall 1983 + Safren 2005/2010 (load
-shape); Barkley 1997 + Ptacek 2019 + Zheng 2022 + Sonuga-Barke (time sense,
-delay aversion); Buehler 1994 (planning fallacy); Volkow 2005 + Kimko 1999 +
-Lin 2022 + IOM 2001 (focus-window curve shape); Cerrillo-Urbina 2015 +
-Den Heijer 2017 + Faber Taylor & Kuo 2009 + Sonnentag & Fritz 2007
-(recharge); Eagle 2023/2024 + Ara 2025 + Schuenke 2025 (body doubling).
+
+- Luman 2005 + Tripp & Wickens 2008 + Jackson & MacKillop 2016 (interest and
+  immediacy); Milkman 2014 + Kirgios 2020 + Mace 1988 (bundling/momentum);
+  Ashinoff & Abu-Akel 2021 + Groen 2020 + Hupfeld 2019/2024 (hyperfocus);
+  Kofler 2013 + Söderlund 2007/2016 + Zentall 1983 + Safren 2005/2010 (load
+  shape); Barkley 1997 + Ptacek 2019 + Zheng 2022 + Sonuga-Barke (time sense,
+  delay aversion); Buehler 1994 (planning fallacy); Volkow 2005 + Kimko 1999 +
+  Lin 2022 + IOM 2001 (focus-window curve shape); Cerrillo-Urbina 2015 +
+  Den Heijer 2017 + Faber Taylor & Kuo 2009 + Sonnentag & Fritz 2007
+  (recharge); Eagle 2023/2024 + Ara 2025 + Schuenke 2025 (body doubling).

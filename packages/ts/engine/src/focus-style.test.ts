@@ -285,8 +285,8 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     // the user's call: the same practice may sit at different times on
     // different day-groups, and with loadShape shorter-varied a day that
     // can't hold the full length gets a shorter burst, never a silent skip
-    // (Lally 2010: consistency beats session shape; Kofler 2013: distributed
-    // sessions cap a lapse's cost).
+    // (Lally 2010: automaticity tracks repetition frequency, a short
+    // repetition still counts; Cepeda 2006: distributed beats massed).
     const p: OnboardingProfile = {
       ...profile,
       goals: [
