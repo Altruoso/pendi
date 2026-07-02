@@ -45,9 +45,10 @@
 		onResizeEffort?: (step: ProjectStep, estimateMin: number) => Promise<void>;
 	} = $props();
 
-	// Drag-to-resize (owner): the bar's right edge sets the step's EFFORT —
-	// days dragged convert at the project's daily capacity; the engine then
-	// recomputes the real dates (you declare work, the schedule stays honest).
+	// Drag-to-resize (owner, or the delegate who picked the step up): the
+	// bar's right edge sets the step's EFFORT — days dragged convert at the
+	// project's daily capacity; the engine then recomputes the real dates
+	// (you declare work, the schedule stays honest).
 	let drag = $state<{
 		stepId: string;
 		startX: number;
@@ -201,7 +202,7 @@
 						>
 					{/if}
 				</span>
-				<div class="relative h-7">
+				<div class="relative h-7" data-gantt-row>
 					{#if done}
 						<div
 							class="absolute top-1/2 h-1 w-2 -translate-y-1/2 rounded-full bg-muted-foreground/40"
@@ -251,13 +252,17 @@
 							{#if canResize(s)}
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<span
-									class="absolute inset-y-0 -right-1 w-2.5 cursor-ew-resize touch-none rounded-r-md hover:bg-foreground/10"
+									class="absolute inset-y-0 -right-1.5 flex w-4 cursor-ew-resize touch-none items-center justify-center"
 									aria-hidden="true"
 									onpointerdown={(e) => startResize(e, s, barDays)}
 									onpointermove={moveResize}
 									onpointerup={endResize}
 									onpointercancel={() => (drag = null)}
-								></span>
+									onclick={(e) => e.stopPropagation()}
+								>
+									<!-- Always-visible grip: the bar tells you it stretches. -->
+									<span class="h-3 w-1 rounded-full bg-foreground/30"></span>
+								</span>
 							{/if}
 						{/snippet}
 						{#if onAssign && members.length > 1}
