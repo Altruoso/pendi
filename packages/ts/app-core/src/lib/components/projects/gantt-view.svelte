@@ -9,6 +9,10 @@
 	 */
 	import type { ProjectMember, ProjectSchedule, ProjectStep } from '@pendi/types';
 	import { addDays } from '@pendi/engine';
+	import { formatDuration } from '@pendi/types';
+	import * as Avatar from '@pendi/ui/avatar';
+	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
+	import { initialsFromName } from '$lib/avatar.js';
 	import { memberColor, memberColorMuted } from './member-colors.js';
 
 	let {
@@ -16,14 +20,72 @@
 		schedule,
 		members = [],
 		targetDate = null,
-		refDate = new Date().toISOString().slice(0, 10)
+		refDate = new Date().toISOString().slice(0, 10),
+		isOwner = false,
+		avatarUrls = {},
+		dayCapacityMin = 60,
+		onAssign,
+		onResizeEffort
 	}: {
 		steps: ProjectStep[];
 		schedule: ProjectSchedule;
 		members?: ProjectMember[];
 		targetDate?: string | null;
 		refDate?: string;
+		/** Owner-only chart edits: assign from the bar, drag its end to resize. */
+		isOwner?: boolean;
+		/** Resolved avatar URLs per userId (null/absent → initials fallback). */
+		avatarUrls?: Record<string, string | null>;
+		/** Minutes one working day holds — the drag's day→effort conversion. */
+		dayCapacityMin?: number;
+		onAssign?: (step: ProjectStep, userId: string | null) => Promise<void>;
+		onResizeEffort?: (step: ProjectStep, estimateMin: number) => Promise<void>;
 	} = $props();
+
+	// Drag-to-resize (owner): the bar's right edge sets the step's EFFORT —
+	// days dragged convert at the project's daily capacity; the engine then
+	// recomputes the real dates (you declare work, the schedule stays honest).
+	let drag = $state<{
+		stepId: string;
+		startX: number;
+		pxPerDay: number;
+		baseDays: number;
+		ghostDays: number;
+	} | null>(null);
+	const stepById = $derived(new Map(steps.map((s) => [s.id, s])));
+	function ghostEffort(stepId: string, ghostDays: number, baseDays: number): number {
+		const est = stepById.get(stepId)?.estimateMin ?? 60;
+		const next = est + (ghostDays - baseDays) * dayCapacityMin;
+		return Math.max(5, Math.round(next / 5) * 5);
+	}
+	function startResize(e: PointerEvent, s: ProjectStep, baseDays: number) {
+		if (!isOwner || !onResizeEffort) return;
+		e.stopPropagation();
+		e.preventDefault();
+		const cell = (e.currentTarget as HTMLElement).closest('[data-gantt-row]');
+		if (!cell) return;
+		drag = {
+			stepId: s.id,
+			startX: e.clientX,
+			pxPerDay: (cell as HTMLElement).clientWidth / domain.span,
+			baseDays,
+			ghostDays: baseDays
+		};
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+	function moveResize(e: PointerEvent) {
+		if (!drag) return;
+		const delta = Math.round((e.clientX - drag.startX) / drag.pxPerDay);
+		drag = { ...drag, ghostDays: Math.max(1, drag.baseDays + delta) };
+	}
+	async function endResize() {
+		if (!drag) return;
+		const { stepId, ghostDays, baseDays } = drag;
+		drag = null;
+		if (ghostDays === baseDays) return;
+		const s = stepById.get(stepId);
+		if (s) await onResizeEffort?.(s, ghostEffort(stepId, ghostDays, baseDays));
+	}
 
 	const planFor = $derived(new Map(schedule.steps.map((p) => [p.stepId, p])));
 	const memberOf = (userId?: string) => members.find((m) => m.user.id === userId);
@@ -137,25 +199,97 @@
 							aria-label="{s.title}, done"
 						></div>
 					{:else if plan?.plannedStart && plan?.plannedFinish}
-						<div
-							class="absolute inset-y-1 rounded-md {plan.critical
-								? 'border-l-2'
-								: 'border'} {plan.blocked ? 'opacity-50' : ''}"
-							style="left:{pct(plan.plannedStart)}%; width:{widthPct(
-								plan.plannedStart,
-								plan.plannedFinish
-							)}%; background:{hue ? memberColorMuted(hue) : 'var(--color-primary)'}{hue
-								? ''
-								: '40'}; border-color:{hue
-								? memberColor(hue)
-								: 'var(--color-primary)'}; {plan.blocked
+						{@const barDays = daysBetween(plan.plannedStart, plan.plannedFinish) + 1}
+						{@const ghost = drag?.stepId === s.id ? drag.ghostDays : null}
+						{@const barWidth = ghost
+							? (ghost / domain.span) * 100
+							: widthPct(plan.plannedStart, plan.plannedFinish)}
+						{@const barStyle = `left:${pct(plan.plannedStart)}%; width:${barWidth}%; background:${
+							hue ? memberColorMuted(hue) : 'var(--color-primary)'
+						}${hue ? '' : '40'}; border-color:${hue ? memberColor(hue) : 'var(--color-primary)'}; ${
+							plan.blocked
 								? 'background-image: repeating-linear-gradient(45deg, transparent, transparent 4px, color-mix(in oklch, var(--color-muted-foreground) 25%, transparent) 4px, color-mix(in oklch, var(--color-muted-foreground) 25%, transparent) 6px);'
-								: ''}"
-							title={plan.critical ? 'No slack. A slip here moves the finish.' : undefined}
-							aria-label="{s.title}, {fmt(plan.plannedStart)} to {fmt(plan.plannedFinish)}{owner
-								? `, with ${owner.user.name}`
-								: ''}"
-						></div>
+								: ''
+						}`}
+						{@const barClass = `absolute inset-y-1 rounded-md ${
+							plan.critical ? 'border-l-2' : 'border'
+						} ${plan.blocked ? 'opacity-50' : ''} ${ghost ? 'ring-1 ring-primary/40' : ''}`}
+						{#snippet barBody()}
+							{#if owner}
+								<Avatar.Root
+									class="pointer-events-none absolute top-1/2 left-0.5 size-4 -translate-y-1/2 ring-1"
+									style="--tw-ring-color: {memberColor(owner.user.id)}"
+								>
+									{#if avatarUrls[owner.user.id]}
+										<Avatar.Image src={avatarUrls[owner.user.id]} alt="" />
+									{/if}
+									<Avatar.Fallback class="text-[8px]">
+										{initialsFromName(owner.user.name)}
+									</Avatar.Fallback>
+								</Avatar.Root>
+							{/if}
+							{#if ghost}
+								<span
+									class="absolute -top-4 right-0 rounded bg-popover px-1 text-[10px] whitespace-nowrap text-popover-foreground shadow-sm"
+								>
+									≈ {formatDuration(ghostEffort(s.id, ghost, barDays))} of work
+								</span>
+							{/if}
+							{#if isOwner && onResizeEffort}
+								<!-- svelte-ignore a11y_no_static_element_interactions -->
+								<span
+									class="absolute inset-y-0 -right-1 w-2.5 cursor-ew-resize touch-none rounded-r-md hover:bg-foreground/10"
+									aria-hidden="true"
+									onpointerdown={(e) => startResize(e, s, barDays)}
+									onpointermove={moveResize}
+									onpointerup={endResize}
+									onpointercancel={() => (drag = null)}
+								></span>
+							{/if}
+						{/snippet}
+						{#if isOwner && onAssign}
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger
+									class={barClass}
+									style={barStyle}
+									title={plan.critical ? 'No slack. A slip here moves the finish.' : undefined}
+									aria-label="{s.title}, {fmt(plan.plannedStart)} to {fmt(plan.plannedFinish)}{owner
+										? `, with ${owner.user.name}`
+										: ''}"
+								>
+									{@render barBody()}
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Content align="start" class="w-44">
+									<DropdownMenu.Label class="text-xs">Hand this step to</DropdownMenu.Label>
+									{#each members as m (m.user.id)}
+										<DropdownMenu.Item
+											disabled={s.assignee === m.user.id}
+											onclick={() => onAssign(s, m.user.id)}
+										>
+											<span
+												class="mr-1.5 size-2 rounded-full"
+												style="background:{memberColor(m.user.id)}"
+											></span>
+											{m.user.name}
+										</DropdownMenu.Item>
+									{/each}
+									<DropdownMenu.Item disabled={!s.assignee} onclick={() => onAssign(s, null)}>
+										Nobody yet
+									</DropdownMenu.Item>
+								</DropdownMenu.Content>
+							</DropdownMenu.Root>
+						{:else}
+							<div
+								class={barClass}
+								style={barStyle}
+								title={plan.critical ? 'No slack. A slip here moves the finish.' : undefined}
+								aria-label="{s.title}, {fmt(plan.plannedStart)} to {fmt(plan.plannedFinish)}{owner
+									? `, with ${owner.user.name}`
+									: ''}"
+							>
+								{@render barBody()}
+							</div>
+						{/if}
 						{#if (plan.slackDays ?? 0) >= 1 && plan.plannedFinish}
 							<div
 								class="absolute inset-y-2.5 rounded-r-md border border-l-0 border-dashed border-muted-foreground/30"

@@ -276,6 +276,36 @@
 		(membersDetail?.members ?? []).filter((m) => m.status !== 'invited')
 	);
 
+	// Assignee faces for the timeline bars — fetched once per roster (presigned
+	// URLs), initials fall back when someone has no photo.
+	let memberAvatars = $state<Record<string, string | null>>({});
+	$effect(() => {
+		const withPhoto = acceptedMembers.filter(
+			(m) => m.user.hasAvatar && memberAvatars[m.user.id] === undefined
+		);
+		if (!withPhoto.length) return;
+		for (const m of withPhoto) {
+			void api
+				.getAvatarUrl(m.user.id)
+				.catch(() => null)
+				.then((url) => (memberAvatars = { ...memberAvatars, [m.user.id]: url }));
+		}
+	});
+
+	// Drag-to-resize on the timeline declares new EFFORT for a step; the
+	// engine recomputes the honest dates from it (owner-only, structure).
+	async function resizeStepEffort(s: ProjectStep, estimateMin: number) {
+		if (!detail) return;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, { estimateMin });
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't resize that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
 	// Local/single-user mode is always the owner; hosted resolves from the roster.
 	const meId = $derived(auth.user?.id ?? null);
 	const isOwner = $derived(
@@ -531,6 +561,11 @@
 												members={acceptedMembers}
 												targetDate={detail.project.targetDate ?? null}
 												refDate={todayISO}
+												{isOwner}
+												avatarUrls={memberAvatars}
+												dayCapacityMin={detail.project.dailyBudgetMin ?? 60}
+												onAssign={assignStep}
+												onResizeEffort={resizeStepEffort}
 											/>
 										{/if}
 									</Tabs.Content>
