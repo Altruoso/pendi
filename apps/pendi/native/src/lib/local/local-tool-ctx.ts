@@ -34,13 +34,18 @@ export function makeLocalToolCtx(
 	health?: HealthSnapshot,
 	fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): ToolCtx {
-	// Release providers for get_watch_backlog's sync (AniList/IGDB keyless, TMDB
-	// via the BYOK key) over the Tauri host fetch — the shared fan-out the
-	// server's ReleaseSyncService also runs.
+	// Release providers for get_watch_backlog's sync (AniList keyless, TMDB via
+	// the BYOK key, IGDB via the BYOK Twitch creds) over the Tauri host fetch —
+	// the shared fan-out the server's ReleaseSyncService also runs. Built per
+	// chat turn, so a key added in Settings takes effect on the next turn.
 	const releaseProviders: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'> = {
 		anilist: new AnilistClient({ fetch: fetchImpl }),
 		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb }),
-		igdb: new IgdbClient({ fetch: fetchImpl })
+		igdb: new IgdbClient({
+			fetch: fetchImpl,
+			clientId: byok.igdbClientId,
+			clientSecret: byok.igdbClientSecret
+		})
 	};
 	// The same deterministic exam planner the manual form uses on-device — the
 	// chat tool and the form share one door, so AI is never a gate the form isn't.

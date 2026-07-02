@@ -28,6 +28,8 @@ type Engine = typeof import('@pendi/engine');
 /** The slice of the BYOK store this factory reads (live, at call-time). */
 interface ByokLike {
 	readonly tmdb?: string;
+	readonly igdbClientId?: string;
+	readonly igdbClientSecret?: string;
 	readonly hasChat: boolean;
 }
 
@@ -58,17 +60,21 @@ export function makeLocalMedia(
 	fetchImpl: typeof globalThis.fetch,
 	byok: ByokLike
 ) {
-	// Keyless clients are stable; TMDB is rebuilt per-call so a BYOK key added
-	// in Settings takes effect without an app restart (see the note above).
+	// Keyless clients are stable; the keyed ones (TMDB, IGDB) are rebuilt per-call
+	// so a BYOK key added in Settings takes effect without an app restart (see the
+	// note above). IGDB stays dark until both Twitch creds are set.
 	const anilist = new AnilistClient({ fetch: fetchImpl });
 	const openLibrary = new OpenLibraryClient({ fetch: fetchImpl });
-	const igdb = new IgdbClient({ fetch: fetchImpl }); // no Twitch creds → dark
 	const hltb = new HltbClient({ fetchImpl });
 	const providers = (): MediaProviders => ({
 		anilist,
 		openLibrary,
-		igdb,
 		hltb,
+		igdb: new IgdbClient({
+			fetch: fetchImpl,
+			clientId: byok.igdbClientId,
+			clientSecret: byok.igdbClientSecret
+		}),
 		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb })
 	});
 

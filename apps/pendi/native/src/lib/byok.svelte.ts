@@ -5,7 +5,9 @@ import { resetApi } from '@pendi/app-core';
 export interface ByokState {
 	anthropic?: string; // Anthropic API key — powers on-device chat/AI
 	chatModel?: string; // optional model-id override for chat
-	tmdb?: string; // Phase 2 — TMDB key for media data
+	tmdb?: string; // TMDB key — film & TV metadata + release dates
+	igdbClientId?: string; // Twitch/IGDB client id — game metadata + box art
+	igdbClientSecret?: string; // Twitch/IGDB client secret (pairs with the id)
 }
 
 const FILE = 'pendi-byok.json';
@@ -25,6 +27,8 @@ class ByokStore {
 	anthropic = $state<string | undefined>(undefined);
 	chatModel = $state<string | undefined>(undefined);
 	tmdb = $state<string | undefined>(undefined);
+	igdbClientId = $state<string | undefined>(undefined);
+	igdbClientSecret = $state<string | undefined>(undefined);
 	loaded = $state(false);
 	#store: Store | null = null;
 
@@ -36,6 +40,17 @@ class ByokStore {
 	/** The model on-device chat runs (BYOK override, else the default). */
 	get model(): string {
 		return this.chatModel?.trim() || DEFAULT_CHAT_MODEL;
+	}
+
+	/** A TMDB key is present → on-device film & TV data + releases light up. */
+	get hasTmdb(): boolean {
+		return !!this.tmdb?.trim();
+	}
+
+	/** Both Twitch/IGDB creds present → on-device game metadata lights up
+	 *  (IGDB needs the client id AND secret to fetch a Twitch token). */
+	get hasIgdb(): boolean {
+		return !!(this.igdbClientId?.trim() && this.igdbClientSecret?.trim());
 	}
 
 	async init(): Promise<void> {
@@ -60,32 +75,45 @@ class ByokStore {
 		this.anthropic = s.anthropic;
 		this.chatModel = s.chatModel;
 		this.tmdb = s.tmdb;
+		this.igdbClientId = s.igdbClientId;
+		this.igdbClientSecret = s.igdbClientSecret;
 	}
 
 	async #persist(): Promise<void> {
 		const snap: ByokState = {
 			anthropic: this.anthropic,
 			chatModel: this.chatModel,
-			tmdb: this.tmdb
+			tmdb: this.tmdb,
+			igdbClientId: this.igdbClientId,
+			igdbClientSecret: this.igdbClientSecret
 		};
 		if (this.#store) await this.#store.set('byok', snap);
 		else localStorage.setItem(LS_KEY, JSON.stringify(snap));
 	}
 
 	/** Merge a patch (omit a field to leave it; '' to clear it), persist, then
-	 *  re-resolve the api so chat capabilities refresh on the next read. */
+	 *  re-resolve the api so capabilities refresh on the next read. Every keyed
+	 *  provider reads these fields live per-call, so a key added later takes
+	 *  effect with no app restart. */
 	async set(patch: Partial<ByokState>): Promise<void> {
 		if ('anthropic' in patch) this.anthropic = patch.anthropic?.trim() || undefined;
 		if ('chatModel' in patch) this.chatModel = patch.chatModel?.trim() || undefined;
 		if ('tmdb' in patch) this.tmdb = patch.tmdb?.trim() || undefined;
+		if ('igdbClientId' in patch) this.igdbClientId = patch.igdbClientId?.trim() || undefined;
+		if ('igdbClientSecret' in patch)
+			this.igdbClientSecret = patch.igdbClientSecret?.trim() || undefined;
 		await this.#persist();
 		resetApi();
 	}
 
+	/** Wipe every stored key. Granular removal (just chat, just media) goes
+	 *  through `set` with empty fields; this is the reset-everything door. */
 	async clear(): Promise<void> {
 		this.anthropic = undefined;
 		this.chatModel = undefined;
 		this.tmdb = undefined;
+		this.igdbClientId = undefined;
+		this.igdbClientSecret = undefined;
 		await this.#persist();
 		resetApi();
 	}
