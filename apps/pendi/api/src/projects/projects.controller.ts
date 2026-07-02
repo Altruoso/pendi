@@ -22,6 +22,7 @@ import {
   UpdateProjectStepRequest,
   type Project,
   type ProjectDetail,
+  type ProjectInvite,
   type ProjectListItem,
   type ProjectMembersDetail,
   type ProjectStep,
@@ -59,6 +60,30 @@ export class ProjectsController {
     const parsed = CreateProjectRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.projects.create(userId, parsed.data);
+  }
+
+  /** Pending invites for me — answer with accept or decline below. */
+  @Get('invites')
+  async invites(@CurrentUserId() userId: string): Promise<ProjectInvite[]> {
+    return this.projects.listInvites(userId);
+  }
+
+  @Post(':id/invite/accept')
+  async acceptInvite(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.acceptInvite(userId, id);
+    return { ok: true };
+  }
+
+  @Post(':id/invite/decline')
+  async declineInvite(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.declineInvite(userId, id);
+    return { ok: true };
   }
 
   @Get(':id')

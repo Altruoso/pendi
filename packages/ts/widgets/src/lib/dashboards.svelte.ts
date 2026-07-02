@@ -141,6 +141,20 @@ class DashboardStore {
 		this.knownTypes = knownTypes;
 		if (this.started) return;
 		this.started = true;
+		// The active board follows the viewport LIVE: crossing a breakpoint
+		// re-resolves exactly like a reload would (an explicit per-device pin
+		// still wins) — dragging the window from phone to desktop width flips
+		// the shell to the sidebar without a refresh.
+		if (typeof window !== 'undefined' && window.matchMedia) {
+			const reresolve = () => {
+				if (!this.state.dashboards.length) return;
+				const next = resolveActiveId(this.state.dashboards, readActivePin());
+				if (next !== this.state.activeId) this.state.activeId = next;
+			};
+			for (const q of ['(min-width: 1024px)', '(min-width: 768px)']) {
+				window.matchMedia(q).addEventListener('change', reresolve);
+			}
+		}
 		try {
 			const raw = localStorage.getItem(KEY);
 			if (!raw) return;
@@ -279,6 +293,16 @@ class DashboardStore {
 		this.state.activeId = id;
 		writeActivePin(id); // adding a board switches to it on THIS device
 		this.persist();
+	}
+
+	/** Rename a board in place (the switcher's inline edit) — autosaves. */
+	rename(id: string, name: string) {
+		const trimmed = name.trim();
+		if (!trimmed) return;
+		this.state.dashboards = this.state.dashboards.map((d) =>
+			d.id === id ? { ...d, name: trimmed } : d
+		);
+		this.queueSave();
 	}
 
 	removeDashboard(id: string) {

@@ -133,6 +133,12 @@
 								{m.user.name}
 								{#if m.role === 'owner'}
 									<span class="text-[11px] text-muted-foreground">· owner</span>
+								{:else if m.status === 'invited'}
+									<span
+										class="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+									>
+										invited
+									</span>
 								{/if}
 							</span>
 							{#if per && per.assignedMin > 0}

@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
 import type { Project, ProjectStep } from '@pendi/types';
 
@@ -109,5 +109,130 @@ describe('ProjectsService.updateStep permissions', () => {
     });
     expect(patched[0].completedAt).toBeTruthy();
     expect(patched[0].title).toBe('Wire the API v2');
+  });
+});
+
+/**
+ * The invite boundary: an added person is INVITED, not enrolled — no access
+ * until they accept, decline always available, allocation never divides work
+ * onto a pending row.
+ */
+describe('ProjectsService invites', () => {
+  const OWNER = 'owner-1';
+  const INVITEE = 'invitee-1';
+  const PID = 'proj-1';
+  const project = {
+    id: PID,
+    title: 'Group build',
+    status: 'active',
+    nature: ['obligation'],
+    log: [],
+    createdAt: '2026-01-01T00:00:00Z',
+  } as never;
+
+  function build(rows: Record<string, unknown>[]) {
+    const upserts: Record<string, unknown>[] = [];
+    const removed: string[] = [];
+    const members = {
+      get: jest.fn(
+        async (_pid: string, uid: string) =>
+          rows.find((r) => r.user === uid) ?? null,
+      ),
+      listByProject: jest.fn(async () => rows),
+      listByUser: jest.fn(async (uid: string) =>
+        rows.filter((r) => r.user === uid),
+      ),
+      upsert: jest.fn(async (row: Record<string, unknown>) => {
+        upserts.push(row);
+      }),
+      remove: jest.fn(async (_pid: string, uid: string) => {
+        removed.push(uid);
+      }),
+    };
+    const projects = {
+      get: jest.fn(async (userId: string, id: string) =>
+        userId === OWNER && id === PID ? project : null,
+      ),
+    };
+    const friendships = {
+      between: jest.fn(async () => ({ status: 'accepted' })),
+    };
+    const svc = new ProjectsService(
+      projects as never,
+      { listByProject: jest.fn(async () => []) } as never,
+      members as never,
+      {} as never,
+      friendships as never,
+      {} as never,
+      {} as never,
+      undefined,
+      undefined,
+    );
+    return { svc, upserts, removed };
+  }
+
+  it('addMembers creates INVITED rows, never instant members', async () => {
+    const { svc, upserts } = build([
+      {
+        project: PID,
+        user: OWNER,
+        role: 'owner',
+        joinedAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    // buildMembersDetail needs the user resolver — stub it.
+    (svc as never as { userResolver: unknown }).userResolver = {
+      resolve: async () => new Map(),
+    };
+    await svc.addMembers(OWNER, PID, { userIds: [INVITEE] });
+    const row = upserts.find((u) => u.user === INVITEE);
+    expect(row?.status).toBe('invited');
+  });
+
+  it('a pending invitee has NO project access', async () => {
+    const { svc } = build([
+      {
+        project: PID,
+        user: OWNER,
+        role: 'owner',
+        joinedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        project: PID,
+        user: INVITEE,
+        role: 'member',
+        status: 'invited',
+        joinedAt: '2026-01-02T00:00:00Z',
+      },
+    ]);
+    await expect(svc.detail(INVITEE, PID)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('accept flips the row to member; decline removes it', async () => {
+    const invitedRow = {
+      project: PID,
+      user: INVITEE,
+      role: 'member',
+      status: 'invited',
+      dailyCapacityMin: 60,
+      timeOff: [],
+      skills: [],
+      joinedAt: '2026-01-02T00:00:00Z',
+    };
+    const a = build([invitedRow]);
+    await a.svc.acceptInvite(INVITEE, PID);
+    expect(a.upserts[0].status).toBe('member');
+
+    const b = build([{ ...invitedRow }]);
+    await b.svc.declineInvite(INVITEE, PID);
+    expect(b.removed).toEqual([INVITEE]);
+
+    // Nothing to answer → NotFound (a member can't "decline" retroactively).
+    const c = build([{ ...invitedRow, status: 'member' }]);
+    await expect(c.svc.declineInvite(INVITEE, PID)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });

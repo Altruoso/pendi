@@ -3096,6 +3096,9 @@ export const ProjectMember = z.object({
   /** Dates this member is away — allocation schedules around them. */
   timeOff: z.array(z.iso.date()).default([]),
   skills: z.array(ProjectSkill).default([]),
+  /** Invite lifecycle: 'invited' = pending (no project access until they
+   *  accept — declining is always available); absent/'member' = accepted. */
+  status: z.enum(["invited", "member"]).default("member"),
 });
 export type ProjectMember = z.infer<typeof ProjectMember>;
 
@@ -3145,6 +3148,15 @@ export const ProjectAllocation = z.object({
 export type ProjectAllocation = z.infer<typeof ProjectAllocation>;
 
 /** A project's full group view (hosted): members + steps + the division. */
+/** A pending project invite, from the invitee's side — enough to decide. */
+export const ProjectInvite = z.object({
+  projectId: z.string(),
+  title: z.string(),
+  owner: PublicUser,
+  invitedAt: z.iso.datetime(),
+});
+export type ProjectInvite = z.infer<typeof ProjectInvite>;
+
 export const ProjectMembersDetail = z.object({
   members: z.array(ProjectMember).default([]),
   allocation: ProjectAllocation.optional(),

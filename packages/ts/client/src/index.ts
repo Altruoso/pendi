@@ -137,6 +137,7 @@ import {
   type UpdateTrackedRequest,
   SuggestProjectPlanRequest,
   SuggestProjectPlanResponse,
+  ProjectInvite,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies).
@@ -1179,6 +1180,23 @@ export class PendiClient {
   // ── Group projects (hosted): roster + the deterministic division ──────────
 
   /** Roster (owner first) + the engine's division proposal when it applies. */
+  /** Pending project invites for me — accept or decline below. */
+  async getProjectInvites(): Promise<ProjectInvite[]> {
+    return z.array(ProjectInvite).parse(await this.json(`/projects/invites`));
+  }
+
+  async acceptProjectInvite(id: string): Promise<void> {
+    await this.json(`/projects/${encodeURIComponent(id)}/invite/accept`, {
+      method: "POST",
+    });
+  }
+
+  async declineProjectInvite(id: string): Promise<void> {
+    await this.json(`/projects/${encodeURIComponent(id)}/invite/decline`, {
+      method: "POST",
+    });
+  }
+
   async getProjectMembers(id: string): Promise<ProjectMembersDetail> {
     return ProjectMembersDetail.parse(
       await this.json(`/projects/${encodeURIComponent(id)}/members`),

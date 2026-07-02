@@ -181,6 +181,19 @@
 		};
 	}
 
+	// Inline rename in the switcher: click the ACTIVE board's name to edit it
+	// in place; Enter/blur saves (the store autosaves), Escape backs out.
+	let renamingId = $state<string | null>(null);
+	let renameDraft = $state('');
+	function startRename(id: string, name: string) {
+		renamingId = id;
+		renameDraft = name;
+	}
+	function commitRename() {
+		if (renamingId) dashboards.rename(renamingId, renameDraft);
+		renamingId = null;
+	}
+
 	/** Cycle a widget through its grid-fitting allowed sizes (explicit resize). */
 	function cycleSize(w: PlacedWidget) {
 		const sizes = fittingSizes(w.type);
@@ -209,20 +222,41 @@
 				</p>
 				{#each dashboards.all as d (d.id)}
 					<div class="flex items-center gap-1">
-						<button
-							type="button"
-							class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60 {d.id ===
-							active.id
-								? 'bg-muted/60 font-medium'
-								: ''}"
-							onclick={() => {
-								dashboards.setActive(d.id);
-								switcherOpen = false;
-							}}
-						>
-							<span class="truncate">{d.name}</span>
-							<span class="ml-auto text-[10px] text-muted-foreground capitalize">{d.type}</span>
-						</button>
+						{#if renamingId === d.id}
+							<!-- svelte-ignore a11y_autofocus -->
+							<input
+								class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-primary/40"
+								bind:value={renameDraft}
+								autofocus
+								aria-label="Dashboard name"
+								onblur={commitRename}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') commitRename();
+									if (e.key === 'Escape') renamingId = null;
+								}}
+							/>
+						{:else}
+							<button
+								type="button"
+								class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60 {d.id ===
+								active.id
+									? 'bg-muted/60 font-medium'
+									: ''}"
+								title={d.id === active.id ? 'Click the name to rename' : undefined}
+								onclick={() => {
+									// The active board's name edits in place; other rows switch.
+									if (d.id === active.id) {
+										startRename(d.id, d.name);
+									} else {
+										dashboards.setActive(d.id);
+										switcherOpen = false;
+									}
+								}}
+							>
+								<span class="truncate">{d.name}</span>
+								<span class="ml-auto text-[10px] text-muted-foreground capitalize">{d.type}</span>
+							</button>
+						{/if}
 						{#if dashboards.all.length > 1}
 							<button
 								type="button"

@@ -17,6 +17,7 @@ import type {
   ProjectLogEntry,
   ProjectMember,
   ProjectMembersDetail,
+  ProjectInvite,
   ProjectRole,
   ProjectStep,
   PublicUser,
@@ -116,7 +117,9 @@ export class ProjectsService {
     const own = await this.projects.get(userId, projectId);
     if (own) return { project: own, ownerId: userId, role: 'owner' };
     const mine = await this.members.get(projectId, userId);
-    if (!mine) throw new NotFoundException('No such project');
+    // A pending INVITE is not membership: no reads, no writes, until accepted.
+    if (!mine || mine.status === 'invited')
+      throw new NotFoundException('No such project');
     const ownerId = (await this.members.listByProject(projectId)).find(
       (r) => r.role === 'owner',
     )?.user;
@@ -132,7 +135,9 @@ export class ProjectsService {
     projectId: string,
     ownerId: string,
   ): Promise<string[]> {
-    const rows = await this.members.listByProject(projectId);
+    const rows = (await this.members.listByProject(projectId)).filter(
+      (r) => r.status !== 'invited',
+    );
     return [...new Set([ownerId, ...rows.map((r) => r.user)])];
   }
 
@@ -626,10 +631,13 @@ export class ProjectsService {
     for (const id of candidates) {
       // Re-adding someone keeps their tuned row (capacity, skills, time off).
       if (await this.members.get(projectId, id)) continue;
+      // An INVITE, never a silent add: the row carries no access until the
+      // person accepts, and declining is always available (security).
       await this.members.upsert({
         project: projectId,
         user: id,
         role: 'member',
+        status: 'invited',
         dailyCapacityMin: MEMBER_DEFAULT_CAPACITY_MIN,
         timeOff: [],
         skills: [],
@@ -641,6 +649,60 @@ export class ProjectsService {
       projectId,
     });
     return this.buildMembersDetail(project, userId);
+  }
+
+  /** The projects I've been INVITED to and haven't answered — my call to make. */
+  async listInvites(userId: string): Promise<ProjectInvite[]> {
+    const rows = (await this.members.listByUser(userId)).filter(
+      (r) => r.status === 'invited',
+    );
+    const out: ProjectInvite[] = [];
+    for (const row of rows) {
+      const roster = await this.members.listByProject(row.project);
+      const ownerId = roster.find((r) => r.role === 'owner')?.user;
+      if (!ownerId) continue;
+      const project = await this.projects.get(ownerId, row.project);
+      if (!project) continue;
+      const owner = (await this.resolveUsers([ownerId])).get(ownerId);
+      if (!owner) continue;
+      out.push({
+        projectId: project.id,
+        title: project.title,
+        owner,
+        invitedAt: row.joinedAt,
+      });
+    }
+    return out.sort((a, b) => b.invitedAt.localeCompare(a.invitedAt));
+  }
+
+  /** Accept an invite: the row becomes a real membership from now. */
+  async acceptInvite(userId: string, projectId: string): Promise<void> {
+    const row = await this.members.get(projectId, userId);
+    if (!row || row.status !== 'invited') {
+      throw new NotFoundException('No such invite');
+    }
+    await this.members.upsert({
+      ...row,
+      status: 'member',
+      joinedAt: new Date().toISOString(),
+    });
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+  }
+
+  /** Decline an invite: the row disappears; nothing was ever shared. */
+  async declineInvite(userId: string, projectId: string): Promise<void> {
+    const row = await this.members.get(projectId, userId);
+    if (!row || row.status !== 'invited') {
+      throw new NotFoundException('No such invite');
+    }
+    await this.members.remove(projectId, userId);
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
   }
 
   /** Patch capacity/working days/time off/skills on a member row. Members
@@ -792,20 +854,22 @@ export class ProjectsService {
         ),
       );
     }
-    const invited = rows
+    const others = rows
       .filter((r) => r.user !== ownerId)
       .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
-    for (const row of invited) {
+    for (const row of others) {
       const user = users.get(row.user);
       if (user) members.push(this.toMember(user, 'member', row));
     }
     const steps = await this.steps.listByProject(ownerId, project.id);
     const unfinished = steps.some((s) => s.status !== 'done');
     // Deterministic MSPSP list scheduling (@pendi/engine) — zero model calls.
-    // Only computed when there is work left AND more than one pair of hands.
+    // Only computed when there is work left AND more than one ACCEPTED pair
+    // of hands: a pending invite never gets work divided onto them.
+    const accepted = members.filter((m) => m.status !== 'invited');
     const allocation =
-      unfinished && members.length > 1
-        ? computeProjectAllocation(project, steps, members, today())
+      unfinished && accepted.length > 1
+        ? computeProjectAllocation(project, steps, accepted, today())
         : undefined;
     return { members, ...(allocation ? { allocation } : {}) };
   }
@@ -822,6 +886,7 @@ export class ProjectsService {
       ...(row?.workingDays ? { workingDays: row.workingDays } : {}),
       timeOff: row?.timeOff ?? [],
       skills: row?.skills ?? [],
+      status: row?.status ?? 'member',
     };
   }
 

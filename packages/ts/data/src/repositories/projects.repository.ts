@@ -178,6 +178,9 @@ export interface ProjectMemberRow {
   timeOff: string[];
   skills: ProjectSkill[];
   joinedAt: string;
+  /** Invite lifecycle — absent (legacy rows) reads as an accepted member.
+   *  'invited' rows carry NO project access until accepted (security). */
+  status?: "invited" | "member";
 }
 
 export class ProjectMemberRepository extends BaseRepository {
@@ -195,7 +198,7 @@ export class ProjectMemberRepository extends BaseRepository {
     userId: string,
   ): Promise<ProjectMemberRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt
+      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt, status
          FROM type::record('project_member', [$pid, $uid]);`,
       { pid: projectId, uid: userId },
     );
@@ -211,7 +214,7 @@ export class ProjectMemberRepository extends BaseRepository {
 
   async listByProject(projectId: string): Promise<ProjectMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt
+      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt, status
          FROM project_member WHERE project = $pid;`,
       { pid: projectId },
     );
@@ -223,7 +226,7 @@ export class ProjectMemberRepository extends BaseRepository {
 
   async listByUser(userId: string): Promise<ProjectMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt
+      `SELECT project, user, role, dailyCapacityMin, workingDays, timeOff, skills, joinedAt, status
          FROM project_member WHERE user = $uid;`,
       { uid: userId },
     );

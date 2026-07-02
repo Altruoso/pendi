@@ -13,7 +13,8 @@
 		type ProjectDetail,
 		type ProjectStep,
 		type ProjectStepPlan,
-		type ProjectMembersDetail
+		type ProjectMembersDetail,
+		type ProjectInvite
 	} from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -54,6 +55,23 @@
 	let detailLoading = $state(false);
 	// The expanded card's view. One preference shared across cards.
 	let viewTab = $state<'steps' | 'board' | 'timeline'>('steps');
+	// Invites are the security boundary: nobody lands on a project roster
+	// without saying yes here first (hosted only; on-device has no groups).
+	let invites = $state<ProjectInvite[]>([]);
+	async function loadInvites() {
+		if (!serverBacked()) return;
+		invites = await api.getProjectInvites().catch(() => []);
+	}
+	async function answerInvite(inv: ProjectInvite, accept: boolean) {
+		try {
+			if (accept) await api.acceptProjectInvite(inv.projectId);
+			else await api.declineProjectInvite(inv.projectId);
+			invites = invites.filter((i) => i.projectId !== inv.projectId);
+			if (accept) await projectsData.load();
+		} catch {
+			toast.error("Couldn't answer the invite.");
+		}
+	}
 	let pastDueOpen = $state(false);
 
 	let editorOpen = $state(false);
@@ -66,12 +84,14 @@
 		void (async () => {
 			await auth.restore().catch(() => undefined);
 			await projectsData.load();
+			await loadInvites();
 			ready = true;
 		})();
 		if (!serverBacked()) return;
 		// Coarse live refresh: a co-member's change refetches the slice.
 		const reload = (projectId: string) => {
 			void projectsData.load();
+			void loadInvites();
 			if (selected === projectId) {
 				void api
 					.getProject(projectId)
@@ -250,6 +270,12 @@
 		)
 	);
 
+	// Only ACCEPTED members appear on the board/timeline: work is never divided
+	// onto someone who hasn't said yes.
+	const acceptedMembers = $derived(
+		(membersDetail?.members ?? []).filter((m) => m.status !== 'invited')
+	);
+
 	// Local/single-user mode is always the owner; hosted resolves from the roster.
 	const meId = $derived(auth.user?.id ?? null);
 	const isOwner = $derived(
@@ -295,7 +321,9 @@
 	}
 </script>
 
-<div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-28 sm:px-6">
+<!-- Contained on phones; full-bleed on tablet/desktop where the board and
+     timeline views earn the room. -->
+<div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-28 sm:px-6 md:max-w-none md:px-8 xl:px-12">
 	{#if !ready}
 		<div class="space-y-3" aria-hidden="true">
 			<div class="h-8 w-40 animate-pulse rounded-lg bg-muted"></div>
@@ -321,6 +349,31 @@
 				<Plus class="size-4" /> New project
 			</Button>
 		</header>
+
+		{#if invites.length}
+			<div class="mb-4 space-y-2">
+				{#each invites as inv (inv.projectId)}
+					<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+						<p class="min-w-0 flex-1 text-sm">
+							<span class="font-medium">{inv.owner.name}</span>
+							invited you to
+							<span class="font-medium">{inv.title}</span>
+						</p>
+						<Button size="sm" class="h-7 text-xs" onclick={() => answerInvite(inv, true)}>
+							Accept
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="h-7 text-xs text-muted-foreground"
+							onclick={() => answerInvite(inv, false)}
+						>
+							Decline
+						</Button>
+					</div>
+				{/each}
+			</div>
+		{/if}
 
 		{#if !projectsData.items.length}
 			<div class="rounded-xl border border-dashed p-8 text-center">
@@ -461,7 +514,7 @@
 										{#if viewTab === 'board'}
 											<KanbanView
 												{detail}
-												members={membersDetail?.members ?? []}
+												members={acceptedMembers}
 												{isOwner}
 												{meId}
 												onMove={moveStep}
@@ -475,7 +528,7 @@
 											<GanttView
 												steps={detail.steps}
 												schedule={detail.schedule}
-												members={membersDetail?.members ?? []}
+												members={acceptedMembers}
 												targetDate={detail.project.targetDate ?? null}
 												refDate={todayISO}
 											/>
