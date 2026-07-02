@@ -3,7 +3,6 @@
 	import type { Component } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import { Goal, House, MessageCircle } from '@lucide/svelte';
@@ -182,6 +181,7 @@
 			return;
 		}
 		const t = tabs.find((x) => x.id === id);
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
 		if (t) void goto(resolvePath(t.href));
 	}
 
@@ -330,6 +330,7 @@
 {#snippet tabLink(t: (typeof tabs)[number])}
 	{@const active = isActive(t)}
 	{@const Icon = t.icon}
+	<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 	<a
 		href={resolvePath(t.href)}
 		aria-label={t.label}
@@ -357,6 +358,7 @@
 		     that hides on very narrow phones); aria-label/title keep the name. -->
 		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
 	</a>
+	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 {/snippet}
 
 {#if showPill}

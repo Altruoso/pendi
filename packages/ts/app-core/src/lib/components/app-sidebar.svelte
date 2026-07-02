@@ -69,6 +69,7 @@
 	<nav class="flex flex-col gap-1">
 		{#each tabs as t (t.href)}
 			{@const Icon = t.icon}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 			<a href={resolvePath(t.href)} class={linkClass(isActive(t))}>
 				<Icon class="size-4" />
 				{t.label}

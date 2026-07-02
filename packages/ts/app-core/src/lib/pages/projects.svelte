@@ -9,6 +9,7 @@
 	 */
 	import type { Project, ProjectDetail, ProjectStep, ProjectStepPlan } from '@pendi/types';
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { getLocalTimeZone, parseDate, DateFormatter } from '@internationalized/date';
 	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
@@ -189,7 +190,7 @@
 	};
 
 	const planFor = $derived.by(() => {
-		const map = new Map<string, ProjectStepPlan>();
+		const map = new SvelteMap<string, ProjectStepPlan>();
 		for (const p of detail?.schedule.steps ?? []) map.set(p.stepId, p);
 		return map;
 	});

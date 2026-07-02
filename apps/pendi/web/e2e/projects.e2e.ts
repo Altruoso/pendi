@@ -83,6 +83,9 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await page.getByRole('button', { name: 'Delete' }).click();
 		await expect(page.getByText('Delete "A passing thought"?')).toBeVisible();
 		await page.getByRole('button', { name: 'Keep it' }).click();
+		// The dialog animates out; wait for it to be gone so the page's Delete
+		// button is the only one left (CI machines lose this race).
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await expect(page.getByText('A passing thought')).toBeVisible();
 
 		await page.getByRole('button', { name: 'Delete' }).click();

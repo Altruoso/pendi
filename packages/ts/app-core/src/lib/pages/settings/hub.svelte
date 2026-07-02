@@ -146,6 +146,7 @@
 
 <div class="space-y-3">
 	{#each visibleSections as s (s.href)}
+		<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 		<button
 			type="button"
 			onclick={() => goto(resolvePath(s.href))}
@@ -160,6 +161,7 @@
 			</div>
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
+		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	{/each}
 
 	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a
