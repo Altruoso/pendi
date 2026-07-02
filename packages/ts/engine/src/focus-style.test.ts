@@ -25,6 +25,7 @@ import {
   healthAdjustedBaseline,
   resolveDayConflicts,
   activationCostOf,
+  goalCoverage,
 } from "./index.js";
 
 const workCommitment: Commitment = {
@@ -109,6 +110,9 @@ describe("THE GUARD: absent focusStyle is byte-identical to today", () => {
     }
   });
 
+  // The snapshot pins the no-dial baseline. It moves ONLY on intentional,
+  // universal engine changes (regenerate with -u and say why in the commit);
+  // the hard invariant is the undefined ≡ {} equality above.
   it("matches the pre-change snapshot of the engine's output", () => {
     for (const date of DATES) {
       const plan = generateDayPlan(profile, date);
@@ -273,6 +277,65 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     expect(workBoth.recommendation).not.toContain(
       "A good place to pause when you are ready",
     );
+  });
+
+  it("declared cadence is honored across day-groups: three daily practices around a 9-5 all land daily", () => {
+    // The real-world report that drove this: cadence-7 practices collapsing
+    // to weekends because no SINGLE clock time was free all week. Coverage is
+    // the user's call: the same practice may sit at different times on
+    // different day-groups, and with loadShape shorter-varied a day that
+    // can't hold the full length gets a shorter burst, never a silent skip
+    // (Lally 2010: consistency beats session shape; Kofler 2013: distributed
+    // sessions cap a lapse's cost).
+    const p: OnboardingProfile = {
+      ...profile,
+      goals: [
+        goal({
+          label: "cardio",
+          category: "exercise",
+          cadencePerWeek: 7,
+          durationMin: 45,
+        }),
+        goal({
+          label: "piano",
+          category: "practice",
+          cadencePerWeek: 7,
+          durationMin: 45,
+        }),
+        goal({
+          label: "digital art",
+          category: "practice",
+          cadencePerWeek: 7,
+          durationMin: 45,
+        }),
+      ],
+      focusStyle: {
+        activation: "hard",
+        disengagement: "sticky",
+        loadShape: "shorter-varied",
+        recharge: "engaged",
+        timeSense: "optimistic",
+      },
+    };
+    for (const g of goalCoverage(p)) {
+      expect(g.got, `${g.label} covers ${g.got}/${g.want} days`).toBe(7);
+    }
+    // A workday holds all three (one may be a shorter burst, never < 20 min).
+    const thu = generateDayPlan(p, "2026-06-11");
+    const practices = thu.blocks.filter((b) => b.uid.startsWith("goal-"));
+    expect(new Set(practices.map((b) => b.interest)).size).toBe(3);
+    for (const b of practices) {
+      expect(minutesOf(b.end) - minutesOf(b.start)).toBeGreaterThanOrEqual(20);
+    }
+    // The burst fallback is DIAL-GATED: without shorter-varied the engine
+    // still splits across day-groups but never shortens a user-set session.
+    const noDial = { ...p, focusStyle: undefined };
+    const durs = new Set(
+      buildBaseSchedule(noDial)
+        .filter((b) => b.uid.startsWith("goal-"))
+        .map((b) => b.durationMin),
+    );
+    expect(durs).toEqual(new Set([45]));
   });
 
   it("hard entry runway: nothing lands butting a dreaded block's start", () => {
@@ -507,8 +570,17 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
 
 describe("recharge 'engaged': mastery minutes satisfy the leisure lens (§3)", () => {
   it("the lens counts practice/create minutes at 0.45, targets untouched", () => {
-    const bare = generateDayPlan(profile, DATE);
-    const engaged = generateDayPlan(withStyle({ recharge: "engaged" }), DATE);
+    // Drop the read goal so the bare day's leisure sits thin (30 min) — the
+    // point here is the lens LIFT, so start below the floor.
+    const thin = {
+      ...profile,
+      goals: profile.goals.filter((g) => g.label !== "read"),
+    };
+    const bare = generateDayPlan(thin, DATE);
+    const engaged = generateDayPlan(
+      { ...thin, focusStyle: { recharge: "engaged" as const } },
+      DATE,
+    );
     // Identical blocks — the dial changes what counts, never the placement.
     expect(JSON.stringify(engaged.blocks)).toBe(JSON.stringify(bare.blocks));
     const durOf = (b: PlanBlock) => minutesOf(b.end) - minutesOf(b.start);
@@ -624,7 +696,8 @@ describe("loadShape placement: interleave vs consolidate (§4)", () => {
     // consolidating and pushes apart when interleaving.
     expect(consolidated).toBe(60);
     expect(interleaved).toBeGreaterThan(consolidated);
-    // Absent → today's placement exactly (also pinned by THE GUARD).
-    expect(choreDistance(undefined)).toBe(60);
+    // Absent → the neutral placement (no consolidation promise; also pinned
+    // by THE GUARD's snapshot).
+    expect(choreDistance(undefined)).toBe(105);
   });
 });

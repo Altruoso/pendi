@@ -71,6 +71,7 @@ import {
   weekdayOf,
   WEEKDAY_ORDER,
   type Interval,
+  daysOfRrule,
 } from "./time.js";
 import {
   kindForNatures,
@@ -111,11 +112,16 @@ const slug = (s: string): string =>
 const cap = (s: string): string =>
   s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 
-/** A goal's recurring block at a chosen start, on the days it could be placed. */
+/** A goal's recurring block at a chosen start, on the days it could be placed.
+ *  `sitting` numbers additional day-group placements of the SAME goal (a
+ *  weekday-evening piano and a weekend-morning piano are sittings 1 and 2);
+ *  `sessDur` overrides the length for a shorter-varied burst. */
 function goalBlock(
   goal: Goal,
   startMin: number,
   days: Weekday[],
+  sitting = 1,
+  sessDur?: number,
 ): RecurringBlock {
   const cfg = GOAL_CONFIG[goal.category];
   // The user's nature tags are canonical (never auto-labelled); unset falls
@@ -126,7 +132,7 @@ function goalBlock(
     ? [...new Set(goal.natures)]
     : natureDefaultsForCategory(goal.category);
   return {
-    uid: `goal-${slug(goal.label)}`,
+    uid: sitting > 1 ? `goal-${slug(goal.label)}-${sitting}` : `goal-${slug(goal.label)}`,
     title: cap(goal.label),
     kind: kindForNatures(natures, cfg.kind),
     activityType: natures.includes("leisure")
@@ -136,7 +142,7 @@ function goalBlock(
         : cfg.activityType,
     rrule: rruleFor(days),
     startLocal: clock(startMin),
-    durationMin: goal.durationMin,
+    durationMin: sessDur ?? goal.durationMin,
     goal: goal.label,
     category: goal.category,
     energyRequirement: cfg.energyReq,
@@ -461,17 +467,23 @@ export function buildBaseSchedule(
     const [wb0, wb1] = windowBand(win);
     const leisureish =
       cfg.activityType === "leisure" || cfg.activityType === "rest";
+    // Find the best slot covering as many of `days` as possible at ONE clock
+    // time (coverage first, comfort second). The 5-minute step matters: a
+    // 15-minute grid walks straight past the only span wide pads leave open.
+    const findSlot = (
+      days: Weekday[],
+      dur: number,
+    ): { s: number; days: Weekday[]; score: number } | null => {
     let best: { s: number; days: Weekday[]; score: number } | null = null;
     // The slot must leave room for commute + a transition gap on both sides.
     for (
       let s = wake + commute;
       s + dur + commute <= Math.min(dayEnd, latest);
-      s += 15
+      s += 5
     ) {
       const e = s + dur;
-      const freeDays = wantDays.filter((d) =>
-        isFree(busy[d], s - pad, e + pad),
-      );
+      const freeDays = days.filter((d) => isFree(busy[d], s - pad, e + pad));
+      if (freeDays.length === 0) continue; // never "place" onto zero days
       if (!freeDays.length) continue;
       const mid = s + dur / 2;
       const en = energyAt(curve, mid % 1440);
@@ -561,22 +573,74 @@ export function buildBaseSchedule(
         best = { s, days: freeDays, score };
       }
     }
-    if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
-    blocks.push(goalBlock(goal, best.s, best.days));
-    markBusy(best.days, best.s - pad, best.s + dur + pad);
-    if (goal.appeal === "dread") {
-      for (const d of best.days) dreadEnds[d].push(best.s + dur + pad);
-    }
-    for (const d of best.days) {
-      placedGoals[d].push({
-        s: best.s - pad,
-        e: best.s + dur + pad,
-        category: goal.category,
-      });
+    return best;
+    };
+
+    // Cover the DECLARED cadence, not just one clock time: the user's cadence
+    // is canonical, so when no single time fits every wanted day (a 9-5 plus
+    // an evening practice leaves weekends on a different rhythm), the same
+    // practice lands at different times on the remaining days — up to a few
+    // sittings, consistency over sameness (Lally 2010: showing up daily beats
+    // session shape; Kofler 2013: distributed sessions cap a lapse's cost).
+    // With loadShape "shorter-varied" a day that can't fit the full length
+    // gets a shorter burst instead of a silent skip (never below
+    // minBlockShortMin, and only on the dial — session length is user-set).
+    let remaining = wantDays;
+    let sitting = 0;
+    while (remaining.length && sitting < 4) {
+      let hit = findSlot(remaining, dur);
+      let sessDur = dur;
+      if (!hit && dials.loadShape === "shorter-varied") {
+        const burst = Math.max(
+          FOCUS_TUNING.minBlockShortMin,
+          Math.ceil(dur / 2 / 5) * 5,
+        );
+        if (burst < dur) {
+          hit = findSlot(remaining, burst);
+          if (hit) sessDur = burst;
+        }
+      }
+      if (!hit) break; // the rest genuinely doesn't fit — `goalCoverage` says so
+      sitting += 1;
+      blocks.push(goalBlock(goal, hit.s, hit.days, sitting, sessDur));
+      markBusy(hit.days, hit.s - pad, hit.s + sessDur + pad);
+      if (goal.appeal === "dread") {
+        for (const d of hit.days) dreadEnds[d].push(hit.s + sessDur + pad);
+      }
+      for (const d of hit.days) {
+        placedGoals[d].push({
+          s: hit.s - pad,
+          e: hit.s + sessDur + pad,
+          category: goal.category,
+        });
+      }
+      remaining = remaining.filter((d) => !hit.days.includes(d));
     }
   }
 
   return blocks;
+}
+
+/**
+ * Honest per-goal coverage: how many of the declared weekly days the base
+ * schedule actually holds (union across sittings). The cadence is the user's
+ * call, so a shortfall is surfaced, never silently absorbed.
+ */
+export function goalCoverage(
+  profile: OnboardingProfile,
+): { label: string; want: number; got: number }[] {
+  const blocks = buildBaseSchedule(profile);
+  return profile.goals.map((g) => {
+    const want = g.byDays?.length
+      ? new Set(g.byDays).size
+      : Math.max(1, Math.min(7, Math.round(g.cadencePerWeek)));
+    const got = new Set(
+      blocks
+        .filter((b) => b.goal === g.label)
+        .flatMap((b) => daysOfRrule(b.rrule)),
+    ).size;
+    return { label: g.label, want, got };
+  });
 }
 
 /** Goal labels the engine couldn't fit anywhere in the week ("didn't fit" advisory). */

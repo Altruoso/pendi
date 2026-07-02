@@ -29,7 +29,7 @@ per-number extractions in
 | `activation` | `easy · hard` | activation scaffolds (tiny first step + if-then) on hard-to-start blocks; anchoring bonus after engaging blocks |
 | `disengagement` | `easy · sticky` | transition buffers after high-interest blocks; wind-down honestly chases them; soft surfacing cues |
 | `recharge` | `quiet · engaged` | mastery/control activity counts (discounted) toward restorative you-time |
-| `loadShape` | `fewer-longer · shorter-varied` | event budget: count, minimum block length, interleaving vs consolidation |
+| `loadShape` | `fewer-longer · shorter-varied` | event budget: count, minimum block length, interleaving vs consolidation; shorter-varied also unlocks the burst fallback (a day that can't hold a practice's full length gets a shorter sitting, never below `minBlockShortMin`, never a silent skip) |
 | `timeSense` | `reliable · optimistic` | wider transition gaps; wider effort spreads (padding pools into buffers) |
 | `focusWindow` | `{start, durationMin}` | a bounded boost-then-taper kernel on the energy curve |
 

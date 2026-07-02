@@ -40,6 +40,15 @@ export function occursOn(rrule: string, date: string): boolean {
   return true; // DAILY or unknown → treat as every day
 }
 
+/** The weekdays a (simple) RRULE covers — the inverse of {@link rruleFor}. */
+export function daysOfRrule(rrule: string): Weekday[] {
+  const m = /BYDAY=([A-Z,]+)/.exec(rrule);
+  if (!m) return [...WEEKDAY_ORDER];
+  return m[1]
+    .split(",")
+    .filter((d): d is Weekday => (WEEKDAY_ORDER as string[]).includes(d));
+}
+
 /** RRULE string for a set of weekdays (everything → FREQ=DAILY). */
 export const rruleFor = (days: Weekday[]): string =>
   days.length >= 7 || days.length === 0

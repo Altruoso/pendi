@@ -413,8 +413,10 @@ export const FOCUS_TUNING = {
   maxEventsLong: 7,
   minBlockLongMin: 45,
   /** §4 — placement-scorer term: penalize same-category adjacency for
-   *  `shorter-varied` (interleave), reward it for `fewer-longer`. */
-  sameCategoryAdjacency: 0.2,
+   *  `shorter-varied` (interleave), reward it for `fewer-longer`. Sized so
+   *  that with the plain adjacency bonus (0.25) it outweighs the window-
+   *  center pull (max 0.5): consolidation must actually consolidate. */
+  sameCategoryAdjacency: 0.3,
   /**
    * recharge §3 — when `engaged`, mastery/control minutes (practice, create)
    * count toward the leisure/you-time restoration lens at this discounted
