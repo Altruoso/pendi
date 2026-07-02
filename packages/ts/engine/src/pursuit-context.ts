@@ -33,7 +33,7 @@ export interface PursuitContextEntry {
   paceNeededMinPerWeek?: number;
   /** Played well past the estimate without finishing — likely a comfort
    *  game now; speak to it warmly, never push it. */
-  comfort?: boolean; /** How it sits with them, when they've said (docs/ATTENTION_STYLE.md). */
+  comfort?: boolean /** How it sits with them, when they've said (docs/ATTENTION_STYLE.md). */;
   appeal?: TaskAppeal;
 }
 
