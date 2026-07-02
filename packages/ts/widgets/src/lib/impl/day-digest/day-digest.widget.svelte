@@ -36,6 +36,10 @@
 		feedItems: []
 	});
 	let loading = $state(false);
+	// The date the CURRENT rows were fetched for — a day switch must show the
+	// skeleton instead of the previous day's rows filtered to the new date;
+	// same-day refetches keep the rows in place (no flash).
+	let loadedFor = $state<string | null>(null);
 	$effect(() => {
 		const date = ctx.date;
 		let alive = true;
@@ -47,10 +51,16 @@
 			ctx.getFeedItems?.({ limit: 80 }) ?? Promise.resolve([])
 		])
 			.then(([reminders, releases, feedItems]) => {
-				if (alive) raw = { reminders, releases, feedItems };
+				if (alive) {
+					raw = { reminders, releases, feedItems };
+					loadedFor = date;
+				}
 			})
 			.catch(() => {
-				if (alive) raw = { reminders: [], releases: [], feedItems: [] };
+				if (alive) {
+					raw = { reminders: [], releases: [], feedItems: [] };
+					loadedFor = date;
+				}
 			})
 			.finally(() => {
 				if (alive) loading = false;
@@ -140,7 +150,7 @@
 				{data}
 				{cap}
 				{editing}
-				{loading}
+				loading={loading && loadedFor !== ctx.date}
 				hour12={ctx.hour12}
 				onOpenFeedItem={ctx.openFeedItem}
 			/>

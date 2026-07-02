@@ -219,7 +219,11 @@
 	// preference, measured health, the to-do plate + its actions) here.
 	const widgetCtx = $derived.by(
 		(): WidgetContext => ({
-			plan,
+			// Never hand widgets a plan for a DIFFERENT day: while a day switch is
+			// in flight the held plan is the PREVIOUS date's, and stale content
+			// rendered as the new day reads as "same schedule" (wrong). Null +
+			// planLoading makes every plan-consuming widget show its own loader.
+			plan: plan && plan.date === dateStr ? plan : null,
 			profile,
 			date: dateStr,
 			isToday,
