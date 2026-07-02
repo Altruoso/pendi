@@ -33,6 +33,8 @@ import { classifyGameAmenityTool } from "./classify-game-amenity.llm.tool";
 import { planExamPrepTool } from "./plan-exam-prep.llm.tool";
 import { trackRhythmTool } from "./track-rhythm.llm.tool";
 import { reclassifyBlockTool } from "./reclassify-block.llm.tool";
+import { setFocusStyleTool } from "./set-focus-style.llm.tool";
+import { breakDownTaskTool } from "./break-down-task.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -64,6 +66,8 @@ export const LLM_TOOLS: LlmTool[] = [
   planExamPrepTool,
   trackRhythmTool,
   reclassifyBlockTool,
+  setFocusStyleTool,
+  breakDownTaskTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

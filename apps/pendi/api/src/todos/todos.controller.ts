@@ -24,6 +24,7 @@ import {
   type Reminder,
   type Todo,
 } from '@pendi/types';
+import { randomUUID } from 'node:crypto';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   ExamPlanRepository,
@@ -68,17 +69,25 @@ export class TodosController {
   ): Promise<Todo> {
     const parsed = CreateTodoRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { emailReminder, ...fields } = parsed.data;
+    const { emailReminder, subtasks, ...fields } = parsed.data;
     const todo = await this.todosRepo.createFor(userId, {
       ...fields,
+      // Subtask rows need stable ids (the entity requires them); mint any the
+      // client didn't send so reads stay schema-valid.
+      subtasks: subtasks?.map((s) => ({ ...s, id: s.id ?? randomUUID() })),
       status: 'open',
       createdAt: new Date().toISOString(),
     });
     if (fields.remindAt) {
+      // A reminder speaks the full if-then sentence when one exists: the
+      // mechanism is cue detection, and a bare goal nudge does roughly
+      // nothing for the users this scaffold serves (docs/ATTENTION_STYLE.md).
       await this.remindersRepo.createFor(userId, {
-        message: fields.deadline
-          ? `${fields.title}, due ${fields.deadline}.`
-          : fields.title,
+        message:
+          fields.ifThen ??
+          (fields.deadline
+            ? `${fields.title}, due ${fields.deadline}.`
+            : fields.title),
         dueAt: fields.remindAt,
         email: emailReminder,
         status: 'pending',
@@ -99,8 +108,14 @@ export class TodosController {
   ): Promise<Todo> {
     const parsed = UpdateTodoRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { emailReminder: _ignored, status, ...rest } = parsed.data;
+    const { emailReminder: _ignored, status, subtasks, ...rest } = parsed.data;
     const patch: Partial<Omit<Todo, 'id'>> = { ...rest };
+    if (subtasks) {
+      patch.subtasks = subtasks.map((s) => ({
+        ...s,
+        id: s.id ?? randomUUID(),
+      }));
+    }
     if (status) {
       patch.status = status;
       patch.completedAt =

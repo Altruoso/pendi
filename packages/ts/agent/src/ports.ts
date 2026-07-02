@@ -85,6 +85,11 @@ export interface TrackedMediaPort {
 export interface TodosPort {
   createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo>;
   listByUser(userId: string): Promise<Todo[]>;
+  patch(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, "id">>,
+  ): Promise<Todo | null>;
 }
 
 export interface RemindersPort {
