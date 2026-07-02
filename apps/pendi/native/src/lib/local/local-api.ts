@@ -325,6 +325,14 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// ── Projects (multi-step tracking, fully on-device — docs/PROJECTS.md) ──
 		...projects,
+		// Group projects are a hosted, multi-user feature — the members read
+		// returns a calm empty (the UI hides the group section) and roster /
+		// assignment mutations are server-bound, like the circles stubs above.
+		getProjectMembers: async () => ({ members: [], allocation: undefined }),
+		addProjectMembers: () => serverOnly('Group projects'),
+		updateProjectMember: () => serverOnly('Group projects'),
+		removeProjectMember: () => serverOnly('Group projects'),
+		assignProjectStep: () => serverOnly('Group projects'),
 
 		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,

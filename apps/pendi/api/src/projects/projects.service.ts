@@ -1,9 +1,13 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type {
+  AddProjectMembersRequest,
+  AssignProjectStepRequest,
   CreateProjectRequest,
   CreateProjectStepRequest,
   LogProjectStepRequest,
@@ -11,12 +15,19 @@ import type {
   ProjectDetail,
   ProjectListItem,
   ProjectLogEntry,
+  ProjectMember,
+  ProjectMembersDetail,
+  ProjectRole,
   ProjectStep,
+  PublicUser,
+  RealtimeEvent,
+  UpdateProjectMemberRequest,
   UpdateProjectRequest,
   UpdateProjectStepRequest,
 } from '@pendi/types';
 import {
   applyStepLog,
+  computeProjectAllocation,
   computeProjectListItem,
   computeProjectSchedule,
   sortSteps,
@@ -25,11 +36,22 @@ import {
   PROJECT_TUNING,
 } from '@pendi/engine';
 import {
+  AvatarRepository,
+  FriendshipRepository,
+  UserRepository,
+  type ProjectMemberRow,
+} from '@pendi/data';
+import {
   ProjectMemberRepository,
   ProjectRepository,
   ProjectStepRepository,
 } from './projects.repository';
 import { ProfileRepository } from '../profile/profile.repository';
+import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
+
+/** Fresh member rows start at the ProjectMember default: an hour a cycle. */
+const MEMBER_DEFAULT_CAPACITY_MIN = 60;
 
 /** Shelf order: the user's drag order wins; undragged projects sink, oldest
  *  first (mirrors sortPursuits). */
@@ -39,12 +61,27 @@ const shelfOrder = (a: Project, b: Project): number => {
   return ao !== bo ? ao - bo : a.createdAt.localeCompare(b.createdAt);
 };
 
+/** A caller's resolved standing on one project: the entity, WHOSE user scope
+ *  its rows live under (project/step reads are owner-scoped), and their role. */
+interface ProjectAccess {
+  project: Project;
+  ownerId: string;
+  role: ProjectRole;
+}
+
 /**
  * Projects — the one mutation path for multi-step tracking (REST and the chat
  * tools both come through here, like PursuitsService). All schedule math
  * (PERT effort, CPM float, the CCPM buffer, Monte Carlo finish range) lives
  * in @pendi/engine's `projects.ts` so the embedded local mode behaves
  * identically; this service owns persistence + ownership checks only.
+ *
+ * Group projects (hosted layer, docs/PROJECTS.md §Group projects): the project
+ * row's user stays the OWNER; invited friends get `project_member` rows.
+ * Members may view, log their own reality, and assign steps; every structure
+ * mutation stays owner-only. The division is deterministic engine math
+ * (`computeProjectAllocation`) — AI is never in this loop. A single-user
+ * project (no member rows) behaves exactly as before and emits nothing.
  */
 @Injectable()
 export class ProjectsService {
@@ -53,12 +90,104 @@ export class ProjectsService {
     private readonly steps: ProjectStepRepository,
     private readonly members: ProjectMemberRepository,
     private readonly profiles: ProfileRepository,
+    private readonly friendships: FriendshipRepository,
+    private readonly users: UserRepository,
+    private readonly avatars: AvatarRepository,
+    @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
-  private async owned(userId: string, id: string): Promise<Project> {
+  /** Owner-only gate for structure mutations: a member gets a plain "not
+   *  yours to change", anyone else the usual 404. */
+  private async requireOwner(userId: string, id: string): Promise<Project> {
     const project = await this.projects.get(userId, id);
-    if (!project) throw new NotFoundException('No such project');
-    return project;
+    if (project) return project;
+    if (await this.members.get(id, userId)) {
+      throw new ForbiddenException('Only the project owner can change this.');
+    }
+    throw new NotFoundException('No such project');
+  }
+
+  /**
+   * Owner or invited member. The owner resolves through the Phase-1
+   * owner-scoped read (single-user behavior unchanged); a member resolves the
+   * owner via the stored owner row (anchored when the first member is added),
+   * because project and step reads are scoped to the owner's user id.
+   */
+  private async requireMemberOrOwner(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectAccess> {
+    const own = await this.projects.get(userId, projectId);
+    if (own) return { project: own, ownerId: userId, role: 'owner' };
+    const mine = await this.members.get(projectId, userId);
+    if (!mine) throw new NotFoundException('No such project');
+    const ownerId = (await this.members.listByProject(projectId)).find(
+      (r) => r.role === 'owner',
+    )?.user;
+    const project = ownerId
+      ? await this.projects.get(ownerId, projectId)
+      : null;
+    if (!ownerId || !project) throw new NotFoundException('No such project');
+    return { project, ownerId, role: 'member' };
+  }
+
+  /** Everyone on the project: the owner plus every member row's user. */
+  private async memberIds(
+    projectId: string,
+    ownerId: string,
+  ): Promise<string[]> {
+    const rows = await this.members.listByProject(projectId);
+    return [...new Set([ownerId, ...rows.map((r) => r.user)])];
+  }
+
+  // ── Live updates (group projects only) ─────────────────────────────────────
+
+  /**
+   * Fan a live event out to a project's whole roster — actor included; clients
+   * dedupe by refetching (the circles notify pattern). A single-user project
+   * (no member rows, or only the owner's anchor row) emits nothing, so the
+   * Phase-1 behavior is untouched.
+   */
+  private async notifyProject(
+    projectId: string,
+    event: RealtimeEvent,
+  ): Promise<void> {
+    if (!this.realtime) return;
+    const ids = new Set(
+      (await this.members.listByProject(projectId)).map((r) => r.user),
+    );
+    if (ids.size < 2) return;
+    this.realtime.emitToUsers(ids, event);
+  }
+
+  /** Warm best-effort push to the member a step was just handed to. */
+  private async pushAssigned(
+    recipientId: string,
+    actorId: string,
+    project: Project,
+    step: ProjectStep,
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title: 'A step landed with you',
+          body: `"${step.title}" on ${project.title} is yours now.`,
+          // @pendi/types has no project push kind/category yet, so this rides
+          // the general messages channel; tapping it simply opens the app.
+          data: {
+            kind: 'message',
+            actorId,
+            collapseKey: `project-${project.id}`,
+          },
+        },
+        'messages',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   private async ownedStep(
@@ -140,11 +269,38 @@ export class ProjectsService {
     for (const s of allSteps) {
       byProject.set(s.projectId, [...(byProject.get(s.projectId) ?? []), s]);
     }
+    const entries = projects.map((p) => ({
+      project: p,
+      steps: byProject.get(p.id) ?? [],
+    }));
+    // Group projects shared WITH me: resolved through their owner row, same
+    // computed vitals. My own anchor rows dedupe against the owned list.
+    const seen = new Set(projects.map((p) => p.id));
+    for (const m of await this.members.listByUser(userId)) {
+      if (seen.has(m.project)) continue;
+      seen.add(m.project);
+      const shared = await this.sharedEntry(m.project);
+      if (shared) entries.push(shared);
+    }
     const ctx = { refDate: today() };
-    return projects
-      .slice()
-      .sort(shelfOrder)
-      .map((p) => computeProjectListItem(p, byProject.get(p.id) ?? [], ctx));
+    return entries
+      .sort((a, b) => shelfOrder(a.project, b.project))
+      .map((e) => computeProjectListItem(e.project, e.steps, ctx));
+  }
+
+  /** Load a project I'm invited to (entity + steps) through its owner row. */
+  private async sharedEntry(
+    projectId: string,
+  ): Promise<{ project: Project; steps: ProjectStep[] } | null> {
+    const rows = await this.members.listByProject(projectId);
+    const ownerId = rows.find((r) => r.role === 'owner')?.user;
+    if (!ownerId) return null;
+    const project = await this.projects.get(ownerId, projectId);
+    if (!project) return null;
+    return {
+      project,
+      steps: await this.steps.listByProject(ownerId, projectId),
+    };
   }
 
   async create(
@@ -190,8 +346,9 @@ export class ProjectsService {
   }
 
   async detail(userId: string, id: string): Promise<ProjectDetail> {
-    const project = await this.owned(userId, id);
-    const steps = await this.steps.listByProject(userId, id);
+    // Members may view; the schedule buffers with the VIEWER's time sense.
+    const { project, ownerId } = await this.requireMemberOrOwner(userId, id);
+    const steps = await this.steps.listByProject(ownerId, id);
     return this.buildDetail(userId, project, steps);
   }
 
@@ -200,25 +357,37 @@ export class ProjectsService {
     id: string,
     patch: UpdateProjectRequest,
   ): Promise<Project> {
-    const existing = await this.owned(userId, id);
+    const existing = await this.requireOwner(userId, id);
     const data: Parameters<ProjectRepository['patch']>[2] = { ...patch };
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
     }
     const updated = await this.projects.patch(userId, id, data);
     if (!updated) throw new NotFoundException('No such project');
+    let result = updated;
     if (patch.status && patch.status !== 'done' && existing.completedAt) {
       await this.projects.clearCompletion(userId, id);
-      return { ...updated, completedAt: undefined };
+      result = { ...updated, completedAt: undefined };
     }
-    return updated;
+    await this.notifyProject(id, { type: 'project.changed', projectId: id });
+    return result;
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    await this.owned(userId, id);
+    await this.requireOwner(userId, id);
+    // Capture the roster BEFORE the member rows go, so members hear it drop.
+    const roster = new Set(
+      (await this.members.listByProject(id)).map((r) => r.user),
+    );
     await this.steps.removeByProject(userId, id);
     await this.members.removeByProject(id);
     await this.projects.remove(userId, id);
+    if (this.realtime && roster.size >= 2) {
+      this.realtime.emitToUsers(roster, {
+        type: 'project.changed',
+        projectId: id,
+      });
+    }
   }
 
   /** Persist a drag-to-reorder: each owned id's position becomes its
@@ -240,7 +409,7 @@ export class ProjectsService {
     projectId: string,
     req: CreateProjectStepRequest,
   ): Promise<ProjectStep> {
-    const project = await this.owned(userId, projectId);
+    const project = await this.requireOwner(userId, projectId);
     const steps = await this.steps.listByProject(userId, projectId);
     this.assertValidDeps(steps, '', req.dependsOn);
     const order =
@@ -261,6 +430,10 @@ export class ProjectsService {
     });
     // A new unfinished step re-opens a done project.
     await this.reconcileStatus(userId, project, [...steps, step]);
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
     return step;
   }
 
@@ -270,7 +443,7 @@ export class ProjectsService {
     sid: string,
     patch: UpdateProjectStepRequest,
   ): Promise<ProjectStep> {
-    const project = await this.owned(userId, projectId);
+    const project = await this.requireOwner(userId, projectId);
     const step = await this.ownedStep(userId, projectId, sid);
     if (patch.dependsOn) {
       const steps = await this.steps.listByProject(userId, projectId);
@@ -290,6 +463,12 @@ export class ProjectsService {
       const steps = await this.steps.listByProject(userId, projectId);
       await this.reconcileStatus(userId, project, steps);
     }
+    await this.notifyProject(
+      projectId,
+      patch.status
+        ? { type: 'project.step.changed', projectId, stepId: sid }
+        : { type: 'project.changed', projectId },
+    );
     return updated;
   }
 
@@ -298,7 +477,7 @@ export class ProjectsService {
     projectId: string,
     sid: string,
   ): Promise<void> {
-    const project = await this.owned(userId, projectId);
+    const project = await this.requireOwner(userId, projectId);
     await this.ownedStep(userId, projectId, sid);
     await this.steps.remove(userId, sid);
     // Dependencies on the removed step dissolve; nothing stays blocked on a
@@ -314,6 +493,10 @@ export class ProjectsService {
         ),
     );
     await this.reconcileStatus(userId, project, remaining);
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
   }
 
   /** Persist a drag-to-reorder of one project's steps. Topology still wins
@@ -323,7 +506,7 @@ export class ProjectsService {
     projectId: string,
     ids: string[],
   ): Promise<void> {
-    await this.owned(userId, projectId);
+    await this.requireOwner(userId, projectId);
     const owned = new Set(
       (await this.steps.listByProject(userId, projectId)).map((s) => s.id),
     );
@@ -332,10 +515,15 @@ export class ProjectsService {
         .filter((id) => owned.has(id))
         .map((id, i) => this.steps.patch(userId, id, { order: i })),
     );
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
   }
 
   /** Log minutes on a step and/or mark it done — the explicit act. Clamping,
-   *  completion and reopening are engine logic (`applyStepLog`). */
+   *  completion and reopening are engine logic (`applyStepLog`). Members log
+   *  their own reality too; the rows stay under the owner's user scope. */
   async logStep(
     userId: string,
     projectId: string,
@@ -343,11 +531,14 @@ export class ProjectsService {
     req: LogProjectStepRequest,
     source: ProjectLogEntry['source'] = 'user',
   ): Promise<ProjectDetail> {
-    const project = await this.owned(userId, projectId);
-    const step = await this.ownedStep(userId, projectId, sid);
+    const { project, ownerId } = await this.requireMemberOrOwner(
+      userId,
+      projectId,
+    );
+    const step = await this.ownedStep(ownerId, projectId, sid);
     const at = new Date().toISOString();
     const next = applyStepLog(step, req, at);
-    const updated = await this.steps.patch(userId, sid, {
+    const updated = await this.steps.patch(ownerId, sid, {
       status: next.status,
       loggedMin: next.loggedMin,
       ...(next.completedAt ? { completedAt: next.completedAt } : {}),
@@ -355,7 +546,7 @@ export class ProjectsService {
     if (!updated) throw new NotFoundException('No such step');
     // A correction re-opened a done step → unset the stamp explicitly.
     if (step.completedAt && !next.completedAt) {
-      await this.steps.clearCompletion(userId, sid);
+      await this.steps.clearCompletion(ownerId, sid);
     }
     const entry: ProjectLogEntry = {
       at,
@@ -366,10 +557,279 @@ export class ProjectsService {
     };
     const log = [...project.log, entry].slice(-PROJECT_TUNING.logCap);
     const withLog =
-      (await this.projects.patch(userId, projectId, { log })) ?? project;
-    const steps = await this.steps.listByProject(userId, projectId);
-    const fresh = await this.reconcileStatus(userId, withLog, steps);
+      (await this.projects.patch(ownerId, projectId, { log })) ?? project;
+    const steps = await this.steps.listByProject(ownerId, projectId);
+    const fresh = await this.reconcileStatus(ownerId, withLog, steps);
+    await this.notifyProject(projectId, {
+      type: 'project.step.changed',
+      projectId,
+      stepId: sid,
+    });
     return this.buildDetail(userId, fresh, steps);
+  }
+
+  // ── Group members (hosted layer — division is engine math, never AI) ───────
+
+  /** The group view: roster (owner first) + the deterministic division
+   *  proposal when there is work left to divide between more than one person. */
+  async membersDetail(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectMembersDetail> {
+    const { project, ownerId } = await this.requireMemberOrOwner(
+      userId,
+      projectId,
+    );
+    return this.buildMembersDetail(project, ownerId);
+  }
+
+  /**
+   * Add accepted friends as members (owner only). The first add also anchors
+   * the owner's own row (role "owner"), which is what lets invited members
+   * resolve the project back through the owner-scoped reads.
+   */
+  async addMembers(
+    userId: string,
+    projectId: string,
+    req: AddProjectMembersRequest,
+  ): Promise<ProjectMembersDetail> {
+    const project = await this.requireOwner(userId, projectId);
+    const candidates = [...new Set(req.userIds)].filter((id) => id !== userId);
+    for (const id of candidates) {
+      const f = await this.friendships.between(userId, id);
+      if (f?.status !== 'accepted') {
+        throw new BadRequestException(
+          'You can only add people you are already friends with on Pendi.',
+        );
+      }
+    }
+    const now = new Date().toISOString();
+    if (!(await this.members.get(projectId, userId))) {
+      await this.members.upsert({
+        project: projectId,
+        user: userId,
+        role: 'owner',
+        dailyCapacityMin: MEMBER_DEFAULT_CAPACITY_MIN,
+        timeOff: [],
+        skills: [],
+        joinedAt: now,
+      });
+    }
+    for (const id of candidates) {
+      // Re-adding someone keeps their tuned row (capacity, skills, time off).
+      if (await this.members.get(projectId, id)) continue;
+      await this.members.upsert({
+        project: projectId,
+        user: id,
+        role: 'member',
+        dailyCapacityMin: MEMBER_DEFAULT_CAPACITY_MIN,
+        timeOff: [],
+        skills: [],
+        joinedAt: now,
+      });
+    }
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+    return this.buildMembersDetail(project, userId);
+  }
+
+  /** Patch capacity/working days/time off/skills on a member row. Members
+   *  tune themselves; the owner may tune anyone (their own row is created
+   *  lazily on first tune, role kept "owner"). */
+  async updateMember(
+    userId: string,
+    projectId: string,
+    targetId: string,
+    patch: UpdateProjectMemberRequest,
+  ): Promise<ProjectMembersDetail> {
+    const { project, ownerId, role } = await this.requireMemberOrOwner(
+      userId,
+      projectId,
+    );
+    if (role !== 'owner' && targetId !== userId) {
+      throw new ForbiddenException(
+        'You can only change your own settings on this project.',
+      );
+    }
+    const existing = await this.members.get(projectId, targetId);
+    if (!existing && targetId !== ownerId) {
+      throw new NotFoundException('No such member');
+    }
+    const row: ProjectMemberRow = existing ?? {
+      project: projectId,
+      user: targetId,
+      role: 'owner',
+      dailyCapacityMin: MEMBER_DEFAULT_CAPACITY_MIN,
+      timeOff: [],
+      skills: [],
+      joinedAt: new Date().toISOString(),
+    };
+    if (patch.dailyCapacityMin !== undefined) {
+      row.dailyCapacityMin = patch.dailyCapacityMin;
+    }
+    if (patch.timeOff !== undefined) row.timeOff = patch.timeOff;
+    if (patch.skills !== undefined) row.skills = patch.skills;
+    if (patch.workingDays !== undefined) {
+      // null clears the restriction (every day has room again).
+      if (patch.workingDays === null) delete row.workingDays;
+      else row.workingDays = patch.workingDays;
+    }
+    await this.members.upsert(row);
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+    return this.buildMembersDetail(project, ownerId);
+  }
+
+  /** Owner removes anyone; a member removes only themselves (leave). The
+   *  departing user's step assignments dissolve so nothing stays pinned to
+   *  someone who is gone. */
+  async removeMember(
+    userId: string,
+    projectId: string,
+    targetId: string,
+  ): Promise<void> {
+    const { ownerId, role } = await this.requireMemberOrOwner(
+      userId,
+      projectId,
+    );
+    if (role !== 'owner' && targetId !== userId) {
+      throw new ForbiddenException(
+        'Only the project owner can remove someone else.',
+      );
+    }
+    if (targetId === ownerId) {
+      throw new BadRequestException(
+        'The owner stays with their project. Delete the project to disband it.',
+      );
+    }
+    if (!(await this.members.get(projectId, targetId))) return; // idempotent
+    // Capture the roster BEFORE removal so the leaver hears the change too.
+    const roster = await this.memberIds(projectId, ownerId);
+    await this.members.remove(projectId, targetId);
+    const steps = await this.steps.listByProject(ownerId, projectId);
+    await Promise.all(
+      steps
+        .filter((s) => s.assignee === targetId)
+        .map((s) => this.steps.patch(ownerId, s.id, { assignee: null })),
+    );
+    if (this.realtime && roster.length >= 2) {
+      this.realtime.emitToUsers(roster, {
+        type: 'project.changed',
+        projectId,
+      });
+    }
+  }
+
+  /** Assign or clear a step's person. Owner or any member (collaborative);
+   *  a manual pick always wins over the computed division (docs/PROJECTS.md). */
+  async assignStep(
+    userId: string,
+    projectId: string,
+    sid: string,
+    req: AssignProjectStepRequest,
+  ): Promise<ProjectDetail> {
+    const { project, ownerId } = await this.requireMemberOrOwner(
+      userId,
+      projectId,
+    );
+    await this.ownedStep(ownerId, projectId, sid);
+    if (req.assignee) {
+      const roster = await this.memberIds(projectId, ownerId);
+      if (!roster.includes(req.assignee)) {
+        throw new BadRequestException('That person is not on this project.');
+      }
+    }
+    const updated = await this.steps.patch(ownerId, sid, {
+      assignee: req.assignee ?? null,
+    });
+    if (!updated) throw new NotFoundException('No such step');
+    await this.notifyProject(projectId, {
+      type: 'project.step.changed',
+      projectId,
+      stepId: sid,
+      ...(req.assignee ? { assigneeId: req.assignee } : {}),
+    });
+    if (req.assignee && req.assignee !== userId) {
+      void this.pushAssigned(req.assignee, userId, project, updated).catch(
+        () => undefined,
+      );
+    }
+    const steps = await this.steps.listByProject(ownerId, projectId);
+    return this.buildDetail(userId, project, steps);
+  }
+
+  /** Roster + optional division. The owner is an implicit member — their
+   *  entry is synthesized from defaults until they tune it (anchor row). */
+  private async buildMembersDetail(
+    project: Project,
+    ownerId: string,
+  ): Promise<ProjectMembersDetail> {
+    const rows = await this.members.listByProject(project.id);
+    const users = await this.resolveUsers([
+      ownerId,
+      ...rows.map((r) => r.user),
+    ]);
+    const members: ProjectMember[] = [];
+    const owner = users.get(ownerId);
+    if (owner) {
+      members.push(
+        this.toMember(
+          owner,
+          'owner',
+          rows.find((r) => r.user === ownerId),
+        ),
+      );
+    }
+    const invited = rows
+      .filter((r) => r.user !== ownerId)
+      .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
+    for (const row of invited) {
+      const user = users.get(row.user);
+      if (user) members.push(this.toMember(user, 'member', row));
+    }
+    const steps = await this.steps.listByProject(ownerId, project.id);
+    const unfinished = steps.some((s) => s.status !== 'done');
+    // Deterministic MSPSP list scheduling (@pendi/engine) — zero model calls.
+    // Only computed when there is work left AND more than one pair of hands.
+    const allocation =
+      unfinished && members.length > 1
+        ? computeProjectAllocation(project, steps, members, today())
+        : undefined;
+    return { members, ...(allocation ? { allocation } : {}) };
+  }
+
+  private toMember(
+    user: PublicUser,
+    role: ProjectRole,
+    row?: ProjectMemberRow,
+  ): ProjectMember {
+    return {
+      user,
+      role,
+      dailyCapacityMin: row?.dailyCapacityMin ?? MEMBER_DEFAULT_CAPACITY_MIN,
+      ...(row?.workingDays ? { workingDays: row.workingDays } : {}),
+      timeOff: row?.timeOff ?? [],
+      skills: row?.skills ?? [],
+    };
+  }
+
+  /** Resolve wire PublicUsers (name/email + hasAvatar) the way circles does. */
+  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    const uniq = [...new Set(ids)];
+    const map = new Map<string, PublicUser>();
+    for (const id of uniq) {
+      const u = await this.users.publicById(id);
+      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
+    }
+    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
+    for (const [id, u] of map) {
+      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
+    }
+    return map;
   }
 
   /** Dependencies must point at real steps of THIS project and never loop.

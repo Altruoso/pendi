@@ -40,12 +40,16 @@ import {
   Project,
   ProjectDetail,
   ProjectListItem,
+  ProjectMembersDetail,
   ProjectStep,
+  type AddProjectMembersRequest,
+  type AssignProjectStepRequest,
   type CreateProjectRequest,
   type CreateProjectStepRequest,
   type LogProjectStepRequest,
   type ReorderProjectStepsRequest,
   type ReorderProjectsRequest,
+  type UpdateProjectMemberRequest,
   type UpdateProjectRequest,
   type UpdateProjectStepRequest,
   Rhythm,
@@ -131,6 +135,8 @@ import {
   type UpdatePursuitRequest,
   type UpdateTodoRequest,
   type UpdateTrackedRequest,
+  SuggestProjectPlanRequest,
+  SuggestProjectPlanResponse,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies). */
@@ -1201,6 +1207,79 @@ export class PendiClient {
         `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/log`,
         input,
       ),
+    );
+  }
+
+  // ── Group projects (hosted): roster + the deterministic division ──────────
+
+  /** Roster (owner first) + the engine's division proposal when it applies. */
+  async getProjectMembers(id: string): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.json(`/projects/${encodeURIComponent(id)}/members`),
+    );
+  }
+
+  /** Add accepted friends as members (owner only) — the refreshed roster. */
+  async addProjectMembers(
+    id: string,
+    input: AddProjectMembersRequest,
+  ): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.post(`/projects/${encodeURIComponent(id)}/members`, input),
+    );
+  }
+
+  /** Tune a member's capacity/working days/time off/skills (self or owner). */
+  async updateProjectMember(
+    id: string,
+    userId: string,
+    patch: UpdateProjectMemberRequest,
+  ): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.json(
+        `/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      ),
+    );
+  }
+
+  /** Remove a member (owner), or yourself (leave). */
+  async removeProjectMember(id: string, userId: string): Promise<void> {
+    const res = await this.request(
+      `/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} for remove project member`);
+    }
+  }
+
+  /** Assign or clear a step (owner or member) — the manual pick always wins;
+   *  returns the recomputed detail. */
+  async assignProjectStep(
+    id: string,
+    sid: string,
+    input: AssignProjectStepRequest,
+  ): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.post(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/assign`,
+        input,
+      ),
+    );
+  }
+
+  /** "✨ Draft steps" for the project form — the reply only ever PREFILLS the
+   *  editable step list; no key configured means `aiAvailable: false`. */
+  async suggestProjectPlan(
+    input: SuggestProjectPlanRequest,
+  ): Promise<SuggestProjectPlanResponse> {
+    return SuggestProjectPlanResponse.parse(
+      await this.post("/projects/suggest-plan", input),
     );
   }
 

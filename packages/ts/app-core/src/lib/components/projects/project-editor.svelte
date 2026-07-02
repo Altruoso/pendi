@@ -15,9 +15,11 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { toast } from 'svelte-sonner';
+	import { Sparkles, X } from '@lucide/svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
+	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { api } from '$lib/api.js';
@@ -135,6 +137,39 @@
 		// All seven (or none) selected means "any day" — store nothing.
 		$formData.workingDays = next.length === 0 || next.length === 7 ? undefined : next;
 	}
+
+	// "✨ Draft steps": AI PREFILLS the same editable step list (create only);
+	// every drafted row is editable/removable before anything is saved, and the
+	// form works exactly the same with zero keys (docs/PROJECTS.md).
+	let drafting = $state(false);
+	let draftNote = $state<string | null>(null);
+	async function draftSteps() {
+		if (!$formData.title.trim() || drafting) return;
+		drafting = true;
+		draftNote = null;
+		try {
+			const res = await api.suggestProjectPlan({
+				title: $formData.title.trim(),
+				description: $formData.description || undefined,
+				targetDate: $formData.targetDate || undefined
+			});
+			if (!res.aiAvailable) {
+				toast.info('No AI key set up. Add steps by hand; the schedule works the same.');
+			} else if (res.suggestion?.steps.length) {
+				$formData.steps = res.suggestion.steps;
+				draftNote = res.suggestion.note ?? null;
+			} else {
+				toast.info("Couldn't draft steps for that. Adding them by hand works just as well.");
+			}
+		} catch {
+			toast.error("Couldn't draft steps just now.");
+		} finally {
+			drafting = false;
+		}
+	}
+	function removeDraftStep(i: number) {
+		$formData.steps = $formData.steps.filter((_, idx) => idx !== i);
+	}
 </script>
 
 <ResponsiveModal
@@ -239,6 +274,67 @@
 			<Form.Description>All lit means any day has room.</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>
+
+		{#if !project}
+			<!-- The decomposition, draftable by AI but always an editable prefill. -->
+			<div class="space-y-2 rounded-xl border p-3">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-sm font-medium">
+						Steps <span class="font-normal text-muted-foreground">(optional here, add anytime)</span
+						>
+					</span>
+					<Button
+						variant="outline"
+						size="sm"
+						class="h-7 gap-1.5 text-xs"
+						disabled={!$formData.title.trim() || drafting}
+						aria-label="Draft steps with AI"
+						onclick={draftSteps}
+					>
+						<Sparkles class="size-3.5" />
+						{drafting ? 'Drafting…' : 'Draft steps'}
+					</Button>
+				</div>
+				{#if $formData.steps.length}
+					<ul class="space-y-1.5">
+						{#each $formData.steps as s, i (i)}
+							<li class="flex items-center gap-2">
+								<Input
+									bind:value={$formData.steps[i].title}
+									class="h-8 flex-1"
+									aria-label={`Step ${i + 1}`}
+								/>
+								<Input
+									bind:value={$formData.steps[i].estimateMin}
+									type="number"
+									min="5"
+									max="4800"
+									step="5"
+									class="h-8 w-20"
+									aria-label={`Step ${i + 1} minutes`}
+									title="Likely minutes"
+								/>
+								<Button
+									variant="ghost"
+									size="icon"
+									class="size-8 shrink-0"
+									aria-label={`Remove ${s.title}`}
+									onclick={() => removeDraftStep(i)}
+								>
+									<X class="size-3.5" />
+								</Button>
+							</li>
+						{/each}
+					</ul>
+					{#if draftNote}
+						<p class="text-[11px] text-muted-foreground italic">{draftNote}</p>
+					{/if}
+					<p class="text-[11px] text-muted-foreground">
+						A draft is a starting point. Edit, remove, resize; your version wins.
+					</p>
+				{/if}
+			</div>
+		{/if}
 
 		<Form.Field {form} name="nature">
 			<Form.Control>

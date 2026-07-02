@@ -10,16 +10,20 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  AddProjectMembersRequest,
+  AssignProjectStepRequest,
   CreateProjectRequest,
   CreateProjectStepRequest,
   LogProjectStepRequest,
   ReorderProjectStepsRequest,
   ReorderProjectsRequest,
+  UpdateProjectMemberRequest,
   UpdateProjectRequest,
   UpdateProjectStepRequest,
   type Project,
   type ProjectDetail,
   type ProjectListItem,
+  type ProjectMembersDetail,
   type ProjectStep,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -143,5 +147,67 @@ export class ProjectsController {
     const parsed = LogProjectStepRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.projects.logStep(userId, id, sid, parsed.data);
+  }
+
+  // ── Group members (hosted layer — the division is engine math, never AI) ──
+
+  /** Roster (owner first) + the deterministic division proposal, when it
+   *  applies. Members may look. */
+  @Get(':id/members')
+  async members(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectMembersDetail> {
+    return this.projects.membersDetail(userId, id);
+  }
+
+  /** Add accepted friends as members (owner only) — returns the fresh roster. */
+  @Post(':id/members')
+  async addMembers(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectMembersDetail> {
+    const parsed = AddProjectMembersRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.projects.addMembers(userId, id, parsed.data);
+  }
+
+  /** Tune a member's capacity/working days/time off/skills (self or owner). */
+  @Patch(':id/members/:userId')
+  async updateMember(
+    @Param('id') id: string,
+    @Param('userId') targetId: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectMembersDetail> {
+    const parsed = UpdateProjectMemberRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.projects.updateMember(userId, id, targetId, parsed.data);
+  }
+
+  /** Owner removes anyone; a member leaves by removing themselves. */
+  @Delete(':id/members/:userId')
+  async removeMember(
+    @Param('id') id: string,
+    @Param('userId') targetId: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.removeMember(userId, id, targetId);
+    return { ok: true };
+  }
+
+  /** Assign or clear a step (owner or member) — the manual pick always wins
+   *  over the computed division; returns the recomputed detail. */
+  @Post(':id/steps/:sid/assign')
+  async assignStep(
+    @Param('id') id: string,
+    @Param('sid') sid: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectDetail> {
+    const parsed = AssignProjectStepRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.projects.assignStep(userId, id, sid, parsed.data);
   }
 }

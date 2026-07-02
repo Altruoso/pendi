@@ -20,11 +20,18 @@
 	import * as Popover from '@pendi/ui/popover';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
+	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
 	import StepEditor from '$lib/components/projects/step-editor.svelte';
 	import HealthChip from '$lib/components/projects/health-chip.svelte';
+	import MembersSection from '$lib/components/projects/members-section.svelte';
+
+	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
+	// members surface and live refresh exist only against a server.
+	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
 	let ready = $state(false);
 	let selected = $state<string | null>(null);
@@ -37,10 +44,28 @@
 	let editorStep = $state<ProjectStep | null>(null);
 	let confirmDelete = $state<Project | null>(null);
 
-	onMount(async () => {
-		await auth.restore().catch(() => undefined);
-		await projectsData.load();
-		ready = true;
+	onMount(() => {
+		void (async () => {
+			await auth.restore().catch(() => undefined);
+			await projectsData.load();
+			ready = true;
+		})();
+		if (!serverBacked()) return;
+		// Coarse live refresh: a co-member's change refetches the slice.
+		const reload = (projectId: string) => {
+			void projectsData.load();
+			if (selected === projectId)
+				void api
+					.getProject(projectId)
+					.then((d) => (detail = d))
+					.catch(() => undefined);
+		};
+		const offA = onLive('project.changed', (ev) => reload(ev.projectId));
+		const offB = onLive('project.step.changed', (ev) => reload(ev.projectId));
+		return () => {
+			offA();
+			offB();
+		};
 	});
 
 	async function select(id: string) {
@@ -465,6 +490,14 @@
 											Delete
 										</Button>
 									</div>
+
+									{#if serverBacked()}
+										<MembersSection
+											projectId={detail.project.id}
+											steps={detail.steps}
+											onChanged={() => refresh()}
+										/>
+									{/if}
 								{/if}
 							</div>
 						{/if}
