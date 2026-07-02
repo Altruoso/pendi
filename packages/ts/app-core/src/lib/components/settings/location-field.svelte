@@ -144,7 +144,7 @@
 									<div class="px-3 py-4 text-sm text-muted-foreground">
 										{q.length < 3
 											? 'Type at least 3 letters to search.'
-											: 'No matches — you can still use what you typed below.'}
+											: 'No matches. You can still use what you typed below.'}
 									</div>
 								{/if}
 								{#if candidates.length}

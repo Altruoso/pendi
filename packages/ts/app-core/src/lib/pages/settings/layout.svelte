@@ -8,6 +8,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { ChevronLeft } from '@lucide/svelte';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
+	import { runtime } from '$lib/runtime.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { setSettingsCtx } from '$lib/components/settings/context.js';
 
@@ -29,7 +30,11 @@
 			profile = await loadProfile();
 			view = 'ready';
 		} catch {
-			toast.error("Couldn't reach Pendi. Check your connection.");
+			toast.error(
+				runtime.mode() === 'on-device'
+					? "Couldn't open your on-device data."
+					: "Couldn't reach Pendi. Check your connection."
+			);
 			view = 'ready';
 		}
 	});
@@ -50,7 +55,9 @@
 	const isHub = $derived(page.url.pathname.replace(/\/$/, '') === '/settings');
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-12 pb-28">
+<main
+	class="mx-auto max-w-2xl px-5 py-12 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]"
+>
 	{#if view === 'guest'}
 		<div class="rounded-xl border border-dashed p-8 text-center">
 			<p class="font-medium">Please log in to manage your settings.</p>

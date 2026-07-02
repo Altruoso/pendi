@@ -115,7 +115,7 @@
 			// Track via the shared media store so the Goals → Lists tab reflects it
 			// immediately (the store refreshes `media.tracked`, which that tab renders).
 			await media.track(r);
-			toast.success(`Tracking "${r.title}" — it's in your Goals lists now.`);
+			toast.success(`Tracking "${r.title}". It's in your Goals lists now.`);
 		} catch {
 			toast.error("Couldn't track that.");
 		}
@@ -163,7 +163,7 @@
 			<div class="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5">
 				<span class="min-w-0 flex-1 text-xs text-muted-foreground">
 					Track <span class="font-medium text-foreground">{trackSuggestion.title}</span> in your gamelist
-					too? Releases land on your timeline — and if it has an ending, it can become a pursuit.
+					too? Releases land on your timeline, and if it has an ending, it can become a pursuit.
 				</span>
 				<button
 					type="button"

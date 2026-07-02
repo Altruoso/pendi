@@ -34,7 +34,7 @@
 			try {
 				await auth.setPassword(f.data.newPassword);
 				hasPassword = true;
-				toast.success('Password set — you can now sign in with your email too.');
+				toast.success('Password set. You can now sign in with your email too.');
 			} catch (e) {
 				toast.error(e instanceof Error ? e.message : 'Could not set a password');
 			}

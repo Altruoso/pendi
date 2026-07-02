@@ -3,7 +3,6 @@
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import { Button } from '@pendi/ui/button';
-	import { Bell } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import type { NotificationPrefs } from '@pendi/types';
 	import { api } from '$lib/api.js';
@@ -37,6 +36,7 @@
 		const m = runtime.mode();
 		return m === 'hosted' || m === 'self-hosted';
 	};
+	const onDevice = runtime.mode() === 'on-device';
 	const isNative = !!runtime.notifications();
 	const canWebPush = $derived(!isNative && notifications.webPushSupported() && vapidAvailable);
 
@@ -65,7 +65,7 @@
 		try {
 			await api.setNotificationPrefs(next);
 		} catch {
-			toast.error("Couldn't save that — try again.");
+			toast.error("Couldn't save that. Try again.");
 		}
 	}
 
@@ -97,20 +97,24 @@
 </script>
 
 <header class="mb-8 space-y-1">
-	<h1 class="flex items-center gap-2 font-display text-3xl font-semibold tracking-tight">
-		<Bell class="size-6" /> Notifications
-	</h1>
-	<p class="text-muted-foreground">What Pendi tells you about, and on which devices.</p>
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Notifications</h1>
+	<p class="text-sm text-muted-foreground">
+		{onDevice
+			? 'The gentle reminders and nudges Pendi keeps for you, right on this device.'
+			: 'What Pendi tells you about, and where.'}
+	</p>
 </header>
 
 <!-- Local suggestion preferences — work in every mode (a client-side pref). -->
 <section class="mb-8 space-y-3">
 	<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggestions</h2>
-	<label class="flex items-center justify-between gap-4 rounded-xl border p-4">
+	<label
+		class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+	>
 		<div class="min-w-0">
 			<Label class="font-medium">Pick-it-back-up nudges</Label>
 			<p class="text-sm text-muted-foreground">
-				A quiet line on Today when something you like coming back to — a hobby, a chore, a console —
+				A quiet line on Today when something you like coming back to (a hobby, a chore, a console)
 				has gone quiet. Snoozable any day; track these under Goals → Rhythms.
 			</p>
 		</div>
@@ -123,26 +127,37 @@
 
 {#if !serverBacked()}
 	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-		Notifications need a Pendi server — in on-device mode, Pendi stays quietly with you.
+		Push notifications need a Pendi server. In on-device mode, Pendi stays quietly with you and your
+		nudges live right here.
 	</p>
 {:else}
 	<!-- This device -->
 	<section class="mb-8 space-y-3">
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">This device</h2>
 		{#if isNative}
-			<div class="flex items-center justify-between gap-4 rounded-xl border p-4">
+			<div
+				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+			>
 				<div class="min-w-0">
 					<p class="font-medium">Push notifications</p>
 					<p class="text-sm text-muted-foreground">
 						Get notified on this device even when Pendi is closed.
 					</p>
 				</div>
-				<Button size="sm" variant="outline" disabled={nativeBusy} onclick={enableNative}>
+				<Button
+					size="sm"
+					variant="outline"
+					class="w-full sm:w-auto"
+					disabled={nativeBusy}
+					onclick={enableNative}
+				>
 					{nativeBusy ? 'Enabling…' : 'Enable'}
 				</Button>
 			</div>
 		{:else if canWebPush}
-			<label class="flex items-center justify-between gap-4 rounded-xl border p-4">
+			<label
+				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+			>
 				<div class="min-w-0">
 					<p class="font-medium">Notifications in this browser</p>
 					<p class="text-sm text-muted-foreground">
@@ -168,7 +183,9 @@
 			Notify me about
 		</h2>
 		{#each CATEGORIES as c (c.key)}
-			<label class="flex items-center justify-between gap-4 rounded-xl border p-4">
+			<label
+				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+			>
 				<div class="min-w-0">
 					<Label class="font-medium">{c.title}</Label>
 					<p class="text-sm text-muted-foreground">{c.desc}</p>

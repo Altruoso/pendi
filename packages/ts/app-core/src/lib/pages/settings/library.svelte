@@ -38,6 +38,12 @@
 		isLibraryMediaAccepted
 	} from '$lib/message-attachments.js';
 
+	// On-device (native, no account/server) only the locally-persisted kinds
+	// exist — the local API stores trees + Showcase media inline and rejects the
+	// chat/server-bound emoji/sticker/gif kinds. So on-device we request just
+	// those kinds and hide the emoji/sticker/gif upload + sections entirely.
+	const onDevice = runtime.mode() === 'on-device';
+
 	const KINDS = [
 		{ value: 'emoji' as const, label: 'Emoji', icon: Smile },
 		{ value: 'sticker' as const, label: 'Sticker', icon: Sticker },
@@ -123,7 +129,11 @@
 		// Returning from the Tree Studio? Finish the save before listing.
 		await consumePendingTree().catch(() => null);
 		try {
-			items = await api.listLibraryItems();
+			// On-device: ask only for the kinds the local store keeps (trees +
+			// Showcase media) so we never hit the server-only path. Hosted: all kinds.
+			items = onDevice
+				? await api.listLibraryItems(['tree', 'media'])
+				: await api.listLibraryItems();
 		} catch (e) {
 			if (e instanceof ServerRequiredError) unavailable = true;
 		} finally {
@@ -233,16 +243,18 @@
 	}
 </script>
 
-<h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">Library</h1>
-<p class="mb-6 text-sm text-muted-foreground">
-	Your custom emoji, stickers, saved gifs, Showcase media, and trees. Type <code
-		class="rounded bg-muted px-1">:name:</code
-	>
-	for an emoji or <code class="rounded bg-muted px-1">::name::</code> for a sticker in chat. Emoji, stickers
-	and gifs are converted to WebP; Showcase media (for the home widget) keeps its full quality.
-</p>
+<header class="mb-8 space-y-1">
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Library</h1>
+	<p class="text-sm text-muted-foreground">
+		{#if onDevice}
+			Your trees and Showcase media, saved on this device for the home widget.
+		{:else}
+			Your custom emoji, stickers, saved gifs, Showcase media, and trees, all in one place.
+		{/if}
+	</p>
+</header>
 
-{#if unavailable}
+{#if unavailable && !onDevice}
 	<div class="rounded-xl border bg-muted/40 p-6 text-center">
 		<Sticker class="mx-auto mb-2 size-6 text-muted-foreground" />
 		<p class="font-medium">The library needs a Pendi server.</p>
@@ -251,102 +263,109 @@
 		</p>
 	</div>
 {:else}
-	<!-- Upload form -->
-	<form method="POST" use:enhance class="mb-8 space-y-4 rounded-xl border p-4">
-		<div class="flex items-start gap-4">
-			<label
-				class="flex size-24 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed bg-muted/40 transition-colors hover:bg-muted"
-			>
-				{#if previewUrl}
-					<img src={previewUrl} alt="" class="size-full object-contain" />
-				{:else}
-					<span class="flex flex-col items-center gap-1 text-muted-foreground">
-						<Upload class="size-5" />
-						<span class="text-[10px]">Choose</span>
-					</span>
-				{/if}
-				<input
-					type="file"
-					accept="image/png,image/jpeg,image/gif,image/webp"
-					class="hidden"
-					onchange={onFile}
-				/>
-			</label>
+	<!-- Upload form (emoji/sticker/gif) — chat assets, hosted only -->
+	{#if !onDevice}
+		<form method="POST" use:enhance class="mb-8 space-y-4 rounded-xl border p-4">
+			<div class="flex items-start gap-4">
+				<label
+					class="flex size-24 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed bg-muted/40 transition-colors hover:bg-muted"
+				>
+					{#if previewUrl}
+						<img src={previewUrl} alt="" class="size-full object-contain" />
+					{:else}
+						<span class="flex flex-col items-center gap-1 text-muted-foreground">
+							<Upload class="size-5" />
+							<span class="text-[10px]">Choose</span>
+						</span>
+					{/if}
+					<input
+						type="file"
+						accept="image/png,image/jpeg,image/gif,image/webp"
+						class="hidden"
+						onchange={onFile}
+					/>
+				</label>
 
-			<div class="min-w-0 flex-1 space-y-3">
-				<!-- Kind toggle (emoji = small sticker, sticker = large emoji) -->
-				<div class="flex gap-1.5">
-					{#each KINDS as k (k.value)}
-						<button
-							type="button"
-							onclick={() => ($formData.kind = k.value)}
-							class={cn(
-								'flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors',
-								$formData.kind === k.value
-									? 'border-primary bg-primary/10 text-primary'
-									: 'text-muted-foreground hover:bg-muted'
-							)}
-						>
-							<k.icon class="size-4" />
-							{k.label}
-						</button>
-					{/each}
-				</div>
+				<div class="min-w-0 flex-1 space-y-3">
+					<!-- Kind toggle (emoji = small sticker, sticker = large emoji) -->
+					<div class="flex gap-1.5">
+						{#each KINDS as k (k.value)}
+							<button
+								type="button"
+								onclick={() => ($formData.kind = k.value)}
+								class={cn(
+									'flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors',
+									$formData.kind === k.value
+										? 'border-primary bg-primary/10 text-primary'
+										: 'text-muted-foreground hover:bg-muted'
+								)}
+							>
+								<k.icon class="size-4" />
+								{k.label}
+							</button>
+						{/each}
+					</div>
 
-				{#if $formData.kind !== 'gif'}
-					<Form.Field {form} name="shortcode">
+					{#if $formData.kind !== 'gif'}
+						<Form.Field {form} name="shortcode">
+							<Form.Control>
+								{#snippet children({ props })}
+									<Form.Label>Shortcode</Form.Label>
+									<Input
+										{...props}
+										bind:value={$formData.shortcode}
+										placeholder="partyblob"
+										class="font-mono"
+										autocapitalize="none"
+										autocorrect="off"
+									/>
+								{/snippet}
+							</Form.Control>
+							<Form.Description>
+								Used as <code>:{$formData.shortcode || 'name'}:</code> in chat.
+							</Form.Description>
+							<Form.FieldErrors />
+						</Form.Field>
+					{/if}
+
+					<Form.Field {form} name="keywords">
 						<Form.Control>
 							{#snippet children({ props })}
-								<Form.Label>Shortcode</Form.Label>
+								<Form.Label
+									>Keywords <span class="text-muted-foreground">(optional)</span></Form.Label
+								>
 								<Input
 									{...props}
-									bind:value={$formData.shortcode}
-									placeholder="partyblob"
-									class="font-mono"
-									autocapitalize="none"
-									autocorrect="off"
+									bind:value={$formData.keywords}
+									placeholder="happy, excited, yay"
 								/>
 							{/snippet}
 						</Form.Control>
 						<Form.Description>
-							Used as <code>:{$formData.shortcode || 'name'}:</code> in chat.
+							Comma-separated. Surfaces this in the <code>:</code> autocomplete even when the name doesn’t
+							match.
 						</Form.Description>
-						<Form.FieldErrors />
 					</Form.Field>
-				{/if}
-
-				<Form.Field {form} name="keywords">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Keywords <span class="text-muted-foreground">(optional)</span></Form.Label
-							>
-							<Input {...props} bind:value={$formData.keywords} placeholder="happy, excited, yay" />
-						{/snippet}
-					</Form.Control>
-					<Form.Description>
-						Comma-separated. Surfaces this in the <code>:</code> autocomplete even when the name doesn’t
-						match.
-					</Form.Description>
-				</Form.Field>
+				</div>
 			</div>
-		</div>
 
-		{#if error}
-			<p class="text-sm text-destructive">{error}</p>
-		{/if}
-
-		<div class="flex items-center justify-end gap-3">
-			{#if uploading}
-				<span class="text-xs text-muted-foreground">{Math.round(progress * 100)}%</span>
+			{#if error}
+				<p class="text-sm text-destructive">{error}</p>
 			{/if}
-			<Button type="submit" disabled={!file || uploading || $submitting}>
+
+			<div class="flex items-center justify-end gap-3">
 				{#if uploading}
-					<LoaderCircle class="size-4 animate-spin" />
+					<span class="text-xs text-muted-foreground">{Math.round(progress * 100)}%</span>
 				{/if}
-				Add to library
-			</Button>
-		</div>
-	</form>
+				<Button type="submit" disabled={!file || uploading || $submitting}>
+					{#if uploading}
+						<LoaderCircle class="size-4 animate-spin" />
+					{/if}
+					Add to library
+				</Button>
+			</div>
+		</form>
+	{/if}
 
 	<!-- Management -->
 	{#snippet exportOverlay(item: LibraryItem)}
@@ -355,7 +374,7 @@
 			onclick={() => exportItem(item)}
 			disabled={exporting === item.id}
 			aria-label="Export"
-			class="absolute top-1 left-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-100"
+			class="absolute top-1 left-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity disabled:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
 		>
 			{#if exporting === item.id}
 				<LoaderCircle class="size-3.5 animate-spin" />
@@ -370,67 +389,70 @@
 			<LoaderCircle class="size-5 animate-spin" />
 		</div>
 	{:else}
-		{#if emojiItems.length}
-			<h2 class="mb-2 text-sm font-semibold">Emoji & stickers</h2>
-			<div class="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3">
-				{#each emojiItems as item (item.id)}
-					<div class="flex items-center gap-2 rounded-lg border p-2">
-						<img src={item.url} alt={item.shortcode} class="size-9 shrink-0 object-contain" />
-						<span class="min-w-0 flex-1 truncate font-mono text-xs">
-							{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
-						</span>
-						<button
-							type="button"
-							onclick={() => exportItem(item)}
-							disabled={exporting === item.id}
-							aria-label="Export"
-							class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-						>
-							{#if exporting === item.id}
-								<LoaderCircle class="size-4 animate-spin" />
-							{:else}
-								<Download class="size-4" />
+		<!-- Emoji, stickers & gifs — chat assets, hosted only -->
+		{#if !onDevice}
+			{#if emojiItems.length}
+				<h2 class="mb-2 text-sm font-semibold">Emoji & stickers</h2>
+				<div class="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+					{#each emojiItems as item (item.id)}
+						<div class="flex items-center gap-2 rounded-lg border p-2">
+							<img src={item.url} alt={item.shortcode} class="size-9 shrink-0 object-contain" />
+							<span class="min-w-0 flex-1 truncate font-mono text-xs">
+								{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
+							</span>
+							<button
+								type="button"
+								onclick={() => exportItem(item)}
+								disabled={exporting === item.id}
+								aria-label="Export"
+								class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+							>
+								{#if exporting === item.id}
+									<LoaderCircle class="size-4 animate-spin" />
+								{:else}
+									<Download class="size-4" />
+								{/if}
+							</button>
+							{#if item.owned}
+								<button
+									type="button"
+									onclick={() => remove(item)}
+									aria-label="Delete"
+									class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive"
+								>
+									<Trash2 class="size-4" />
+								</button>
 							{/if}
-						</button>
-						{#if item.owned}
-							<button
-								type="button"
-								onclick={() => remove(item)}
-								aria-label="Delete"
-								class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
-							>
-								<Trash2 class="size-4" />
-							</button>
-						{/if}
-					</div>
-				{/each}
-			</div>
-		{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
 
-		{#if gifItems.length}
-			<h2 class="mb-2 text-sm font-semibold">Saved gifs</h2>
-			<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
-				{#each gifItems as item (item.id)}
-					<div class="group relative overflow-hidden rounded-lg border bg-muted">
-						<img
-							src={item.previewUrl ?? item.url}
-							alt=""
-							class="aspect-square w-full object-cover"
-						/>
-						{@render exportOverlay(item)}
-						{#if item.owned}
-							<button
-								type="button"
-								onclick={() => remove(item)}
-								aria-label="Delete"
-								class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
-							>
-								<Trash2 class="size-3.5" />
-							</button>
-						{/if}
-					</div>
-				{/each}
-			</div>
+			{#if gifItems.length}
+				<h2 class="mb-2 text-sm font-semibold">Saved gifs</h2>
+				<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
+					{#each gifItems as item (item.id)}
+						<div class="group relative overflow-hidden rounded-lg border bg-muted">
+							<img
+								src={item.previewUrl ?? item.url}
+								alt=""
+								class="aspect-square w-full object-cover"
+							/>
+							{@render exportOverlay(item)}
+							{#if item.owned}
+								<button
+									type="button"
+									onclick={() => remove(item)}
+									aria-label="Delete"
+									class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
+								>
+									<Trash2 class="size-3.5" />
+								</button>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
 		{/if}
 
 		<!-- Showcase media (full-fidelity images + video for the home widget) -->
@@ -481,7 +503,7 @@
 							type="button"
 							onclick={() => remove(item)}
 							aria-label="Delete"
-							class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
+							class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
 						>
 							<Trash2 class="size-3.5" />
 						</button>
@@ -523,7 +545,7 @@
 							type="button"
 							onclick={() => remove(item)}
 							aria-label="Delete"
-							class="absolute top-1 right-1 rounded-full bg-foreground/60 p-1 text-background opacity-0 transition-opacity group-hover:opacity-100"
+							class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
 						>
 							<Trash2 class="size-3.5" />
 						</button>
@@ -534,7 +556,11 @@
 
 		{#if !emojiItems.length && !gifItems.length && !mediaItems.length && !treeItems.length}
 			<p class="py-10 text-center text-sm text-muted-foreground">
-				Nothing in your library yet. Add an emoji, sticker, Showcase media, or a tree above.
+				{#if onDevice}
+					Nothing here yet. Grow a tree or add Showcase media above.
+				{:else}
+					Nothing in your library yet. Add an emoji, sticker, Showcase media, or a tree above.
+				{/if}
 			</p>
 		{/if}
 	{/if}
