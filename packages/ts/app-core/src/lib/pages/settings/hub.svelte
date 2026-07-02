@@ -14,7 +14,7 @@
 		Bell,
 		ShieldAlert,
 		UtensilsCrossed,
-		Smile,
+		Library,
 		ChevronRight
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
@@ -68,9 +68,9 @@
 		},
 		{
 			href: '/settings/library',
-			icon: Smile,
-			title: 'Emoji & stickers',
-			desc: 'Your custom emoji, stickers, and saved gifs.'
+			icon: Library,
+			title: 'Library',
+			desc: 'Emoji, stickers, gifs, Showcase media, and trees.'
 		},
 		{
 			// Native mobile only — filtered out below when no health bridge.

@@ -235,7 +235,7 @@
 
 <h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">Library</h1>
 <p class="mb-6 text-sm text-muted-foreground">
-	Your custom emoji, stickers, saved gifs, and Showcase media. Type <code
+	Your custom emoji, stickers, saved gifs, Showcase media, and trees. Type <code
 		class="rounded bg-muted px-1">:name:</code
 	>
 	for an emoji or <code class="rounded bg-muted px-1">::name::</code> for a sticker in chat. Emoji, stickers
