@@ -762,15 +762,15 @@
 							{#if showPhases && warmPx >= 4}
 								<!-- §7 ease-in: the scaffold's runway, drawn, never demanded. -->
 								<div
-									class="border-border/60 bg-muted/35 pointer-events-none absolute inset-x-0 top-0 border-b border-dashed"
+									class="border-border bg-muted/60 pointer-events-none absolute inset-x-0 top-0 border-b border-dashed"
 									style="height:{warmPx}px"
 									title="Easing in until {hhmm(sp.s + (block.phases?.warmUpMin ?? 0))}"
 								>
-									{#if warmPx >= 14 && lane.cols < 2}
+									{#if warmPx >= 12 && lane.cols < 2}
 										<span
-											class="text-muted-foreground/70 absolute right-2 bottom-0.5 text-[9px] tracking-wide uppercase"
+											class="text-muted-foreground absolute right-2 bottom-0.5 text-[9px] tracking-wide uppercase"
 										>
-											ease in
+											ease in · {block.phases?.warmUpMin}m
 										</span>
 									{/if}
 								</div>
@@ -778,15 +778,15 @@
 							{#if showPhases && wrapPx >= 4}
 								<!-- §7 landing: the last minutes close the task out. -->
 								<div
-									class="border-border/60 bg-muted/35 pointer-events-none absolute inset-x-0 bottom-0 border-t border-dashed"
+									class="border-border bg-muted/60 pointer-events-none absolute inset-x-0 bottom-0 border-t border-dashed"
 									style="height:{wrapPx}px"
 									title="Wrapping up from {hhmm(sp.e - (block.phases?.wrapUpMin ?? 0))}"
 								>
-									{#if wrapPx >= 14 && lane.cols < 2}
+									{#if wrapPx >= 12 && lane.cols < 2}
 										<span
-											class="text-muted-foreground/70 absolute top-0.5 right-2 text-[9px] tracking-wide uppercase"
+											class="text-muted-foreground absolute top-0.5 right-2 text-[9px] tracking-wide uppercase"
 										>
-											wrap up
+											wrap up · {block.phases?.wrapUpMin}m
 										</span>
 									{/if}
 								</div>
@@ -850,6 +850,16 @@
 									     the engine attached one (docs/ATTENTION_STYLE.md). -->
 									<p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs italic">
 										Start small: {block.activation.firstStep}
+									</p>
+								{/if}
+								{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
+									<p class="text-muted-foreground mt-0.5 text-[10px]">
+										{[
+											block.phases.warmUpMin ? `ease in first ${block.phases.warmUpMin}m` : '',
+											block.phases.wrapUpMin ? `land the last ${block.phases.wrapUpMin}m` : ''
+										]
+											.filter(Boolean)
+											.join(' · ')}
 									</p>
 								{/if}
 							{/if}

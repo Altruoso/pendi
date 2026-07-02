@@ -5,12 +5,27 @@
 	import { toast } from 'svelte-sonner';
 	import type { PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
-	import { Clock, Flag, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
+	import {
+		Clock,
+		Flag,
+		FolderKanban,
+		Pencil,
+		Trash2,
+		Sparkles,
+		CircleCheck,
+		CircleX
+	} from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
+
+	// A project-placed block's uid is `project-<projectId>-<stepId>`.
+	const projectRef = (b: PlanBlock): string | null =>
+		/^project-([^-]+)-[^-]+$/.exec(b.uid)?.[1] ?? null;
 
 	let {
 		open = $bindable(false),
@@ -240,6 +255,24 @@
 					</p>
 				{/if}
 			</div>
+		{/if}
+		{#if projectRef(block)}
+			<!-- The block was placed BY a project: close the loop back to its
+			     timeline, where the whole plan and the team's lanes live. -->
+			<Button
+				variant="outline"
+				size="sm"
+				class="w-full gap-1.5"
+				onclick={() => {
+					const ref = projectRef(block!);
+					if (!ref) return;
+					open = false;
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
+					void goto(`${resolve('/projects')}?p=${ref}&tab=timeline`);
+				}}
+			>
+				<FolderKanban class="size-3.5" /> See the project timeline
+			</Button>
 		{/if}
 		{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
 			<!-- Intra-block phases (docs/ATTENTION_STYLE.md §7): the block's gentle

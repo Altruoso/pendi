@@ -21,6 +21,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { getLocalTimeZone, parseDate, today, DateFormatter } from '@internationalized/date';
 	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -100,6 +101,15 @@
 			await projectsData.load();
 			await loadInvites();
 			ready = true;
+			// Deep link from a day's project block: ?p=<projectId>&tab=timeline
+			// expands that project straight onto the requested view.
+			const p = page.url.searchParams.get('p');
+			const tab = page.url.searchParams.get('tab');
+			if (tab === 'steps' || tab === 'board' || tab === 'timeline') viewTab = tab;
+			if (p && projectsData.items.some((li) => li.project.id === p)) {
+				pastDueOpen = true; // in case it lives on the collapsed shelf
+				await select(p);
+			}
 		})();
 		if (!serverBacked()) return;
 		// Coarse live refresh: a co-member's change refetches the slice.
@@ -305,6 +315,12 @@
 				.then((url) => (memberAvatars = { ...memberAvatars, [m.user.id]: url }));
 		}
 	});
+
+	// Jump from a timeline bar to that day's Today view.
+	function openDay(d: string) {
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
+		void goto(`${resolve('/')}?d=${d}`);
+	}
 
 	// Un-chain: parallel is the default in real projects — the owner clears a
 	// step's dependencies in one tap and it stops waiting on anything.
@@ -621,7 +637,7 @@
 												dayCapacityMin={detail.project.dailyBudgetMin ?? 60}
 												onAssign={assignStep}
 												onResizeEffort={resizeStepEffort}
-												onOpenDay={(d) => goto(`${resolve('/')}?d=${d}`)}
+												onOpenDay={openDay}
 												onUnchain={isOwner ? unchainStep : undefined}
 											/>
 										{/if}
