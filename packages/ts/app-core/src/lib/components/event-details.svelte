@@ -27,6 +27,37 @@
 	const projectRef = (b: PlanBlock): string | null =>
 		/^project-([^-]+)-[^-]+$/.exec(b.uid)?.[1] ?? null;
 
+	// Route a source href through resolve() (base-path aware). The path part
+	// before '?' is always one of the app's own routes.
+	const sourceHref = (href: string): string => {
+		const [path, query] = href.split('?');
+		return `${resolve(path as '/')}${query ? `?${query}` : ''}`;
+	};
+
+	// Every placed block that has a SOURCE OF TRUTH links back to it — the
+	// same close-the-loop affordance project blocks pioneered. The engine's
+	// uid prefixes are the routing table.
+	const sourceLink = (b: PlanBlock): { label: string; href: string } | null => {
+		const uid = b.uid;
+		const ref = projectRef(b);
+		if (ref) return { label: 'See the project timeline', href: `/projects?p=${ref}&tab=timeline` };
+		if (uid.startsWith('commit-'))
+			return { label: 'See the commitment', href: '/goals?tab=mylife' };
+		if (uid.startsWith('goal-')) return { label: 'See the practice', href: '/goals?tab=tending' };
+		if (uid.startsWith('pursuit-')) return { label: 'See the pursuit', href: '/goals?tab=tending' };
+		if (uid.startsWith('release-'))
+			return { label: 'See your watchlist', href: '/goals?tab=mylife' };
+		if (
+			uid === 'breakfast' ||
+			uid === 'lunch' ||
+			uid === 'dinner' ||
+			uid === 'gentle-start' ||
+			uid === 'wind-down'
+		)
+			return { label: 'Tune your essentials', href: '/settings/essentials' };
+		return null;
+	};
+
 	let {
 		open = $bindable(false),
 		block,
@@ -133,6 +164,10 @@
 		if (block.recommendation) rows.push({ id: 'rec', kind: 'text', label: block.recommendation });
 		if (block.blockedBy)
 			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
+		{
+			const src = sourceLink(block);
+			if (src) rows.push({ id: 'source', label: src.label, sfSymbol: 'arrow.up.right.square' });
+		}
 		if (block.phases?.warmUpMin)
 			rows.push({
 				id: 'phase-warm',
@@ -194,6 +229,15 @@
 				open = false;
 				onRemove?.(b);
 				break;
+			case 'source': {
+				const src = sourceLink(b);
+				if (src) {
+					open = false;
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim
+					void goto(sourceHref(src.href));
+				}
+				break;
+			}
 		}
 	}
 </script>
@@ -264,22 +308,21 @@
 				slot so the day's shape stays honest; it starts the moment that lands.
 			</p>
 		{/if}
-		{#if projectRef(block)}
-			<!-- The block was placed BY a project: close the loop back to its
-			     timeline, where the whole plan and the team's lanes live. -->
+		{#if sourceLink(block)}
+			{@const src = sourceLink(block)!}
+			<!-- Close the loop: the block links back to the thing that placed it. -->
 			<Button
 				variant="outline"
 				size="sm"
 				class="w-full gap-1.5"
 				onclick={() => {
-					const ref = projectRef(block!);
-					if (!ref) return;
 					open = false;
-					// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
-					void goto(`${resolve('/projects')}?p=${ref}&tab=timeline`);
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim below
+					void goto(sourceHref(src.href));
 				}}
 			>
-				<FolderKanban class="size-3.5" /> See the project timeline
+				<FolderKanban class="size-3.5" />
+				{src.label}
 			</Button>
 		{/if}
 		{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
