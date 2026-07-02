@@ -18,22 +18,44 @@ export type { Dashboard, DashboardState, DashboardType, DashboardSyncPort };
 
 const KEY = 'pendi_dashboards';
 // The ACTIVE board is per-device and never synced: a phone must not inherit the
-// desktop board you picked on a laptop. This key holds the id you explicitly pinned
-// on THIS device; absent → fall back to the board matching the device's viewport.
+// desktop board you picked on a laptop. Pins live PER FORM FACTOR — one choice
+// for phone width, one for tablet, one for desktop — so a board picked at one
+// width never freezes the others: crossing a breakpoint lands on THAT width's
+// pin when you made one, else the board matching the width.
 const ACTIVE_KEY = 'pendi_dashboards_active';
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
 
-function readActivePin(): string | null {
+type ActivePins = Partial<Record<DashboardType, string>>;
+function readActivePins(dashboards: Dashboard[]): ActivePins {
 	try {
-		return localStorage.getItem(ACTIVE_KEY);
+		const raw = localStorage.getItem(ACTIVE_KEY);
+		if (!raw) return {};
+		if (raw.startsWith('{')) return JSON.parse(raw) as ActivePins;
+		// Legacy single-id pin: file it under its board's own type, so the old
+		// choice survives at its home width without gluing the other widths.
+		const board = dashboards.find((d) => d.id === raw);
+		return board ? { [board.type]: raw } : {};
 	} catch {
-		return null;
+		return {};
 	}
 }
-function writeActivePin(id: string) {
+function writeActivePin(factor: DashboardType, id: string, dashboards: Dashboard[]) {
 	try {
-		localStorage.setItem(ACTIVE_KEY, id);
+		const pins = { ...readActivePins(dashboards), [factor]: id };
+		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
+	} catch {
+		/* session-only is fine */
+	}
+}
+/** Drop every factor's pin that points at a deleted board. */
+function scrubPins(id: string, dashboards: Dashboard[]) {
+	try {
+		const pins = readActivePins(dashboards);
+		for (const k of Object.keys(pins) as DashboardType[]) {
+			if (pins[k] === id) delete pins[k];
+		}
+		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
 	} catch {
 		/* session-only is fine */
 	}
@@ -48,12 +70,13 @@ function deviceFactor(): DashboardType {
 	return 'mobile';
 }
 
-/** Which board THIS device shows: your explicit pin here if it still exists, else
- *  the board matching this device's form factor, else a mobile board, else the
- *  first. Never inherited from another device via server sync. */
-function resolveActiveId(dashboards: Dashboard[], pinned: string | null): string {
-	if (pinned && dashboards.some((d) => d.id === pinned)) return pinned;
+/** Which board THIS device shows AT THIS WIDTH: the pin you made at this form
+ *  factor if the board still exists, else the board matching the factor, else
+ *  a mobile board, else the first. Never inherited via server sync. */
+function resolveActiveId(dashboards: Dashboard[], pins: ActivePins): string {
 	const factor = deviceFactor();
+	const pinned = pins[factor];
+	if (pinned && dashboards.some((d) => d.id === pinned)) return pinned;
 	return (
 		dashboards.find((d) => d.type === factor)?.id ??
 		dashboards.find((d) => d.type === 'mobile')?.id ??
@@ -148,7 +171,7 @@ class DashboardStore {
 		if (typeof window !== 'undefined' && window.matchMedia) {
 			const reresolve = () => {
 				if (!this.state.dashboards.length) return;
-				const next = resolveActiveId(this.state.dashboards, readActivePin());
+				const next = resolveActiveId(this.state.dashboards, readActivePins(this.state.dashboards));
 				if (next !== this.state.activeId) this.state.activeId = next;
 			};
 			for (const q of ['(min-width: 1024px)', '(min-width: 768px)']) {
@@ -169,7 +192,7 @@ class DashboardStore {
 				this.state = {
 					version: 1,
 					dashboards,
-					activeId: resolveActiveId(dashboards, readActivePin())
+					activeId: resolveActiveId(dashboards, readActivePins(dashboards))
 				};
 			}
 		} catch {
@@ -222,7 +245,7 @@ class DashboardStore {
 					this.state = {
 						version: 1,
 						dashboards,
-						activeId: resolveActiveId(dashboards, readActivePin())
+						activeId: resolveActiveId(dashboards, readActivePins(dashboards))
 					};
 					try {
 						localStorage.setItem(KEY, JSON.stringify(this.state));
@@ -277,7 +300,8 @@ class DashboardStore {
 	setActive(id: string) {
 		if (this.state.dashboards.some((d) => d.id === id)) {
 			this.state.activeId = id;
-			writeActivePin(id); // remember your choice on THIS device only
+			// The choice sticks for THIS width only; other widths keep theirs.
+			writeActivePin(deviceFactor(), id, this.state.dashboards);
 			this.persist();
 		}
 	}
@@ -291,7 +315,8 @@ class DashboardStore {
 			{ id, name, type, widgets: defaultWidgets(type) }
 		];
 		this.state.activeId = id;
-		writeActivePin(id); // adding a board switches to it on THIS device
+		// Adding a board switches to it at this width on this device.
+		writeActivePin(deviceFactor(), id, this.state.dashboards);
 		this.persist();
 	}
 
@@ -308,9 +333,12 @@ class DashboardStore {
 	removeDashboard(id: string) {
 		if (this.state.dashboards.length <= 1) return; // always keep one
 		this.state.dashboards = this.state.dashboards.filter((d) => d.id !== id);
+		scrubPins(id, this.state.dashboards);
 		if (this.state.activeId === id) {
-			this.state.activeId = resolveActiveId(this.state.dashboards, null);
-			writeActivePin(this.state.activeId);
+			this.state.activeId = resolveActiveId(
+				this.state.dashboards,
+				readActivePins(this.state.dashboards)
+			);
 		}
 		this.persist();
 	}
