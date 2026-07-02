@@ -343,6 +343,38 @@ describe('ProjectsService hand-offs', () => {
     });
   });
 
+  it('an ACCEPTED assignee may resize their own effort; a proposed one may not', async () => {
+    const accepted = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'accepted',
+    });
+    await accepted.svc.updateStep(MEMBER, PID, 'step-1', { estimateMin: 120 });
+    expect(accepted.patches[0]).toMatchObject({ estimateMin: 120 });
+
+    const proposed = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'proposed',
+    });
+    await expect(
+      proposed.svc.updateStep(MEMBER, PID, 'step-1', { estimateMin: 120 }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // Structure stays the owner's: title on an accepted step is still walled.
+    const structural = build({
+      ...baseStep,
+      assignee: MEMBER,
+      assigneeStatus: 'accepted',
+    });
+    await expect(
+      structural.svc.updateStep(MEMBER, PID, 'step-1', {
+        estimateMin: 120,
+        title: 'Renamed',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('a proposed assignee cannot move the card; accepted can', async () => {
     const proposed = build({
       ...baseStep,

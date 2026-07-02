@@ -601,6 +601,7 @@
 												targetDate={detail.project.targetDate ?? null}
 												refDate={todayISO}
 												{isOwner}
+												{meId}
 												avatarUrls={memberAvatars}
 												dayCapacityMin={detail.project.dailyBudgetMin ?? 60}
 												onAssign={assignStep}

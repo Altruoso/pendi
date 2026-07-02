@@ -22,6 +22,7 @@
 		targetDate = null,
 		refDate = new Date().toISOString().slice(0, 10),
 		isOwner = false,
+		meId = null,
 		avatarUrls = {},
 		dayCapacityMin = 60,
 		onAssign,
@@ -32,8 +33,10 @@
 		members?: ProjectMember[];
 		targetDate?: string | null;
 		refDate?: string;
-		/** Owner-only chart edits: assign from the bar, drag its end to resize. */
+		/** The owner steers every bar; a delegate steers the steps they PICKED
+		 *  UP (assignment itself is every member's move, consent guards it). */
 		isOwner?: boolean;
+		meId?: string | null;
 		/** Resolved avatar URLs per userId (null/absent → initials fallback). */
 		avatarUrls?: Record<string, string | null>;
 		/** Minutes one working day holds — the drag's day→effort conversion. */
@@ -58,8 +61,15 @@
 		const next = est + (ghostDays - baseDays) * dayCapacityMin;
 		return Math.max(5, Math.round(next / 5) * 5);
 	}
+	// Whose bar may stretch: the owner's hand reaches every step; a delegate's
+	// reaches the steps they PICKED UP (a proposed hand-off isn't theirs yet).
+	function canResize(s: ProjectStep): boolean {
+		if (!onResizeEffort) return false;
+		if (isOwner) return true;
+		return meId != null && s.assignee === meId && (s.assigneeStatus ?? 'accepted') === 'accepted';
+	}
 	function startResize(e: PointerEvent, s: ProjectStep, baseDays: number) {
-		if (!isOwner || !onResizeEffort) return;
+		if (!canResize(s)) return;
 		e.stopPropagation();
 		e.preventDefault();
 		const cell = (e.currentTarget as HTMLElement).closest('[data-gantt-row]');
@@ -217,7 +227,10 @@
 						{#snippet barBody()}
 							{#if owner}
 								<Avatar.Root
-									class="pointer-events-none absolute top-1/2 left-0.5 size-4 -translate-y-1/2 ring-1"
+									class="pointer-events-none absolute top-1/2 left-0.5 size-4 -translate-y-1/2 ring-1 {s.assigneeStatus ===
+									'proposed'
+										? 'opacity-50'
+										: ''}"
 									style="--tw-ring-color: {memberColor(owner.user.id)}"
 								>
 									{#if avatarUrls[owner.user.id]}
@@ -235,7 +248,7 @@
 									≈ {formatDuration(ghostEffort(s.id, ghost, barDays))} of work
 								</span>
 							{/if}
-							{#if isOwner && onResizeEffort}
+							{#if canResize(s)}
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<span
 									class="absolute inset-y-0 -right-1 w-2.5 cursor-ew-resize touch-none rounded-r-md hover:bg-foreground/10"
@@ -247,7 +260,7 @@
 								></span>
 							{/if}
 						{/snippet}
-						{#if isOwner && onAssign}
+						{#if onAssign && members.length > 1}
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger
 									class={barClass}

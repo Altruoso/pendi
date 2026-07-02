@@ -454,14 +454,24 @@ export class ProjectsService {
     const access = await this.requireMemberOrOwner(userId, projectId);
     const step = await this.ownedStep(access.ownerId, projectId, sid);
     if (access.role !== 'owner') {
+      // The work you PICKED UP is yours to steer: its board status and its
+      // effort estimate (the three-point figures behind your own timeline
+      // bar). Structure — title, dependencies, dates — stays the owner's.
+      const MINE_EDITABLE = new Set([
+        'status',
+        'estimateMin',
+        'optimisticMin',
+        'pessimisticMin',
+      ]);
       const keys = Object.keys(patch);
-      const statusOnly = keys.length === 1 && keys[0] === 'status';
+      const mineOnly =
+        keys.length > 0 && keys.every((k) => MINE_EDITABLE.has(k));
       const acceptedMine =
         step.assignee === userId &&
         (step.assigneeStatus ?? 'accepted') === 'accepted';
-      if (!statusOnly || !acceptedMine) {
+      if (!mineOnly || !acceptedMine) {
         throw new ForbiddenException(
-          'Only the project owner can change this. Steps you have picked up can be moved from the board.',
+          'Only the project owner can change this. Steps you have picked up can be moved and resized.',
         );
       }
     }
