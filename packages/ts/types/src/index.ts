@@ -621,6 +621,11 @@ export const PlanBlock = z.object({
       ifThen: z.string().max(240).optional(),
     })
     .optional(),
+  /** Unfinished dependencies this planned session waits on (project blocks):
+   *  the block holds its place in the day's IDEAL shape — the engagement is
+   *  visible, honestly marked as not-yet-startable, never shown as free
+   *  time. Absent = startable. */
+  blockedBy: z.string().max(300).optional(),
   /** Intra-block phases — a gentle time-shape: an ease-in at the start (the
    *  §1 activation scaffold's runway) and/or a landing at the end (a §2
    *  ready-to-resume wrap-up). Engine-derived and dial-gated

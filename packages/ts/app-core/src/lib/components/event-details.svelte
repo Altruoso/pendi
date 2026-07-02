@@ -131,6 +131,8 @@
 			{ id: 'header', header: true, label: block.title, detail: metaDetail, sfSymbol: 'calendar' }
 		];
 		if (block.recommendation) rows.push({ id: 'rec', kind: 'text', label: block.recommendation });
+		if (block.blockedBy)
+			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
 		if (block.phases?.warmUpMin)
 			rows.push({
 				id: 'phase-warm',
@@ -255,6 +257,12 @@
 					</p>
 				{/if}
 			</div>
+		{/if}
+		{#if block.blockedBy}
+			<p class="rounded-lg border border-dashed p-2.5 text-sm text-muted-foreground">
+				Waits on <span class="font-medium text-foreground">{block.blockedBy}</span>. It holds this
+				slot so the day's shape stays honest; it starts the moment that lands.
+			</p>
 		{/if}
 		{#if projectRef(block)}
 			<!-- The block was placed BY a project: close the loop back to its

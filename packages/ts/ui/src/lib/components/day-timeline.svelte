@@ -743,6 +743,7 @@
 								'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
 								missed && 'opacity-55',
+								block.blockedBy && 'border-dashed opacity-80',
 								block.id === currentId && 'ring-primary ring-2 ring-inset',
 								block.uid === focusedUid && 'pendi-focus-pulse ring-primary ring-2',
 								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
@@ -807,6 +808,14 @@
 									{block.title}
 								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
+									{#if block.blockedBy}
+										<span
+											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px]"
+											title="Waits on {block.blockedBy}"
+										>
+											waits
+										</span>
+									{/if}
 									{#if block.outcome}
 										<span
 											class={cn(

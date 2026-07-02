@@ -807,6 +807,10 @@ interface DayCandidate {
   tardy: boolean;
   target: string;
   staleDays: number;
+  /** No startable step of mine exists — `step` is the next one WAITING on
+   *  unfinished dependencies. It still claims its place in the day's ideal
+   *  shape (marked, never silently dissolved into free time). */
+  waiting: boolean;
 }
 
 /** Days since the project's last log entry — anti-starvation tiebreak; an
@@ -842,7 +846,13 @@ function rankTodayProjects(
       (s) =>
         s.status !== "done" && !stepBlocked(s, byId) && (mine?.(s) ?? true),
     );
-    if (!open.length) continue;
+    // Nothing of mine is startable: fall back to my next WAITING step, so
+    // the day still shows where the engagement sits (the ideal shape),
+    // honestly marked as blocked rather than surrendered to free time.
+    const waitingPool = open.length
+      ? []
+      : steps.filter((s) => s.status !== "done" && (mine?.(s) ?? true));
+    if (!open.length && !waitingPool.length) continue;
 
     const ctx: ProjectCapacityCtx = { refDate: date };
     const fill = capacityFill(p, steps, ctx);
@@ -857,12 +867,20 @@ function rankTodayProjects(
     // Within the project: the first unblocked step in topological order,
     // least slack first (the chain that can least afford to wait).
     const pos = new Map(fill.ordered.map((s, i) => [s.id, i]));
-    const step = [...open].sort((a, b) => {
-      const fa = tf.get(a.id) ?? Infinity;
-      const fb = tf.get(b.id) ?? Infinity;
-      if (fa !== fb) return fa - fb;
-      return (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0);
-    })[0];
+    const waiting = !open.length;
+    // Startable work: least slack first (the chain that can least afford to
+    // wait). A WAITING placeholder instead shows the NEXT thing in plan
+    // order — "what I'd be doing now" is the ideal day's honest answer.
+    const step = waiting
+      ? [...waitingPool].sort(
+          (a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0),
+        )[0]
+      : [...open].sort((a, b) => {
+          const fa = tf.get(a.id) ?? Infinity;
+          const fb = tf.get(b.id) ?? Infinity;
+          if (fa !== fb) return fa - fb;
+          return (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0);
+        })[0];
 
     const remainingDays = fill.totalRemainingMin / budgetFor(p, ctx);
     const score =
@@ -881,12 +899,15 @@ function rankTodayProjects(
       tardy,
       target: p.targetDate ?? "9999-12-31",
       staleDays: staleDaysOf(p, date),
+      waiting,
     });
   }
 
   // EDD override: any candidate projected past its date sorts by earliest
   // deadline FIRST (EDD minimizes maximum tardiness); the rest ride WSJF.
   return candidates.sort((a, b) => {
+    // Real, startable work always outranks a waiting placeholder.
+    if (a.waiting !== b.waiting) return a.waiting ? 1 : -1;
     if (a.tardy !== b.tardy) return a.tardy ? -1 : 1;
     if (a.tardy && b.tardy) {
       if (a.target !== b.target) return a.target < b.target ? -1 : 1;
@@ -906,11 +927,25 @@ export function pickTodayProject(
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
   mine?: (s: ProjectStep) => boolean,
-): { project: Project; step: ProjectStep } | null {
+): {
+  project: Project;
+  step: ProjectStep;
+  waiting: boolean;
+  blockers: string[];
+} | null {
   const ranked = rankTodayProjects(projects, stepsByProject, date, mine);
-  return ranked.length
-    ? { project: ranked[0].project, step: ranked[0].step }
-    : null;
+  if (!ranked.length) return null;
+  const { project, step, waiting } = ranked[0];
+  const byId = new Map(
+    (stepsByProject[project.id] ?? []).map((s) => [s.id, s]),
+  );
+  const blockers = waiting
+    ? step.dependsOn
+        .map((d) => byId.get(d))
+        .filter((d): d is ProjectStep => d != null && d.status !== "done")
+        .map((d) => d.title)
+    : [];
+  return { project, step, waiting, blockers };
 }
 
 // ── Placing today's session (mirrors placePursuitBlock's obligation path) ───
@@ -965,7 +1000,7 @@ export function placeProjectBlock(
     const skipId = pick.project.id;
     candidates = candidates.filter((p) => p.id !== skipId);
   }
-  const { project, step } = pick;
+  const { project, step, waiting, blockers } = pick;
   const optimistic = profile.focusStyle?.timeSense === "optimistic";
 
   // Daytime free-window sweep (the placePursuitBlock obligation path):
@@ -1016,9 +1051,14 @@ export function placeProjectBlock(
     );
   }
 
-  const recommendation = project.targetDate
-    ? `A steady session on ${project.title}. ${step.title} is the next step, and blocks like this keep ${project.targetDate} comfortable.`
-    : `A steady session on ${project.title}. ${step.title} is the next step, and steady beats heroic every time.`;
+  // A WAITING session keeps its place in the day's ideal shape — the
+  // engagement stays visible and honestly marked, never shown as free time.
+  const blockedBy = waiting ? blockers.join(", ") : undefined;
+  const recommendation = waiting
+    ? `${project.title} holds this slot. ${step.title} starts once ${blockedBy || "its earlier steps"} lands — the shape of the day stays honest meanwhile.`
+    : project.targetDate
+      ? `A steady session on ${project.title}. ${step.title} is the next step, and blocks like this keep ${project.targetDate} comfortable.`
+      : `A steady session on ${project.title}. ${step.title} is the next step, and steady beats heroic every time.`;
 
   return {
     block: {
@@ -1037,6 +1077,7 @@ export function placeProjectBlock(
       expectedEnergyDelta: defaultDelta("focus"),
       value: 0.8,
       natures,
+      ...(blockedBy ? { blockedBy } : {}),
     },
     notes,
   };

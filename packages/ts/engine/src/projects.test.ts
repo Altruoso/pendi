@@ -249,7 +249,7 @@ describe("pickTodayProject with a workstream predicate (group projects)", () => 
     expect(stranger).toBeNull();
   });
 
-  it("blocking reads the FULL chain: my step waiting on a teammate's work never jumps", () => {
+  it("blocking reads the FULL chain: a waiting step holds its place, marked, never startable", () => {
     const steps = {
       g1: [
         step("theirs", { estimateMin: 60, assignee: "owner-1" }),
@@ -266,7 +266,24 @@ describe("pickTodayProject with a workstream predicate (group projects)", () => 
       "2026-06-10",
       (s) => s.assignee === "member-1",
     );
-    expect(pick).toBeNull();
+    // The day still shows WHERE the engagement sits (ideal shape), honestly
+    // flagged as waiting on the teammate's unfinished step.
+    expect(pick?.step.id).toBe("mine");
+    expect(pick?.waiting).toBe(true);
+    expect(pick?.blockers).toEqual(["Step theirs"]);
+    // Startable work elsewhere always outranks a waiting placeholder.
+    const other = { ...proj, id: "g2" } as typeof proj;
+    const both = pickTodayProject(
+      [proj, other],
+      {
+        ...steps,
+        g2: [step("free", { estimateMin: 30, assignee: "member-1" })],
+      },
+      "2026-06-10",
+      (s) => s.assignee === "member-1",
+    );
+    expect(both?.project.id).toBe("g2");
+    expect(both?.waiting).toBe(false);
   });
 });
 
