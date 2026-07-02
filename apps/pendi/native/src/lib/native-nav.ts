@@ -65,7 +65,7 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 						...config.items,
 						{
 							id: config.accessory.id,
-							title: '',
+							title: config.accessory.title ?? '',
 							image: config.accessory.image,
 							sfSymbol: config.accessory.sfSymbol,
 							circular: true
