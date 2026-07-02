@@ -8,7 +8,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Check, Goal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import BalanceSection from '$lib/components/goals/balance-section.svelte';
@@ -115,7 +115,10 @@
 
 	onMount(async () => {
 		await auth.restore();
-		if (!auth.isLoggedIn) {
+		// On-device has no session, but the Life tab (profile/world, pursuits,
+		// rhythms) is fully local; server-bound sub-sections (watchlist, exam prep)
+		// degrade on their own. So a local profile is "in", never a guest.
+		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}

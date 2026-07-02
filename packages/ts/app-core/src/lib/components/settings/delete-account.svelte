@@ -12,21 +12,44 @@
 	import { Button } from '@pendi/ui/button';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { runtime } from '$lib/runtime.js';
+
+	// On-device there is no account or server: "delete" means erasing this
+	// device's local profile + embedded data, confirmed by the typed phrase.
+	const onDevice = runtime.mode() === 'on-device';
 
 	let open = $state(false);
 
 	// Whether the account has a password (a `credential` provider) decides which
 	// confirmation the dialog asks for. On any error, assume it does — so the
 	// weaker typed-phrase path is never offered to someone who has a password.
-	const passwordCheck = auth
-		.listLinkedAccounts()
-		.then((accounts) => accounts.some((a) => a.providerId === 'credential'))
-		.catch(() => true);
+	// On-device skips the (server) check entirely and always uses the typed phrase.
+	const passwordCheck = onDevice
+		? Promise.resolve(false)
+		: auth
+				.listLinkedAccounts()
+				.then((accounts) => accounts.some((a) => a.providerId === 'credential'))
+				.catch(() => true);
 
 	async function finishDeleted() {
 		open = false;
 		toast.success('Your account has been deleted.');
 		await goto(resolve('/'));
+	}
+
+	// Local wipe: erase the embedded db + forget the profile, then land on a
+	// fresh /welcome. Best-effort — surface any failure rather than silently no-op.
+	async function eraseDevice() {
+		try {
+			await runtime.wipeLocal()?.();
+			open = false;
+			toast.success('Everything on this device has been erased.');
+			// conn is cleared (mode=null) inside wipeLocal, so the native shell
+			// funnels '/' to a fresh /welcome (no "Continue as …" resume).
+			await goto(resolve('/'));
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not erase this device');
+		}
 	}
 
 	// ── Password path: accounts with a `credential` (email/password) ───────────
@@ -63,6 +86,10 @@
 		validators: zod4Client(ConfirmForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
+			if (onDevice) {
+				await eraseDevice();
+				return;
+			}
 			try {
 				await auth.deleteAccountWithConfirmation(f.data.confirmation);
 				await finishDeleted();
@@ -77,24 +104,36 @@
 <div class="mt-10 space-y-3 rounded-xl border border-destructive/40 p-4">
 	<div class="space-y-1">
 		<h2 class="flex items-center gap-2 font-medium text-destructive">
-			<TriangleAlert class="size-4" /> Delete account
+			<TriangleAlert class="size-4" />
+			{onDevice ? 'Erase this device' : 'Delete account'}
 		</h2>
 		<p class="text-sm text-muted-foreground">
-			Permanently delete your account and everything in it — profile, schedule, day adjustments and
-			photo. This can't be undone.
+			{#if onDevice}
+				Permanently erase this profile and everything stored on this device: your schedule, day
+				adjustments, library and photos. This can't be undone.
+			{:else}
+				Permanently delete your account and everything in it: profile, schedule, day adjustments and
+				photo. This can't be undone.
+			{/if}
 		</p>
 	</div>
 	<Button type="button" variant="destructive" size="sm" onclick={() => (open = true)}>
-		Delete account
+		{onDevice ? 'Erase this device' : 'Delete account'}
 	</Button>
 </div>
 
 <Dialog.Root bind:open>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
-			<Dialog.Title>Delete your account?</Dialog.Title>
+			<Dialog.Title>{onDevice ? 'Erase this device?' : 'Delete your account?'}</Dialog.Title>
 			<Dialog.Description>
-				This permanently erases your profile, schedule, day adjustments and photo. There's no undo.
+				{#if onDevice}
+					This permanently erases this profile and everything stored on this device. There's no
+					undo.
+				{:else}
+					This permanently erases your profile, schedule, day adjustments and photo. There's no
+					undo.
+				{/if}
 				{#await passwordCheck then hasPassword}
 					{#if hasPassword}
 						Enter your password to confirm.
@@ -153,7 +192,11 @@
 					<div class="flex justify-end gap-2">
 						<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
 						<Form.Button variant="destructive" disabled={$confirmSubmitting}>
-							{$confirmSubmitting ? 'Deleting…' : 'Delete my account'}
+							{#if $confirmSubmitting}
+								{onDevice ? 'Erasing…' : 'Deleting…'}
+							{:else}
+								{onDevice ? 'Erase everything' : 'Delete my account'}
+							{/if}
 						</Form.Button>
 					</div>
 				</form>

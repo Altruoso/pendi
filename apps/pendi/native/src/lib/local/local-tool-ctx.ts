@@ -1,7 +1,16 @@
 import type { ToolCtx } from '@pendi/agent';
 import type { ClassifyGameResponse, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
+import {
+	AnilistClient,
+	IgdbClient,
+	TmdbClient,
+	fetchReleases,
+	type MediaProviders
+} from '@pendi/media-providers';
+import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
+import { makeLocalExams } from './local-exams';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -22,8 +31,25 @@ export function makeLocalToolCtx(
 	engine: Engine,
 	core: LocalCore,
 	profile: OnboardingProfile,
-	health?: HealthSnapshot
+	health?: HealthSnapshot,
+	fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): ToolCtx {
+	// Release providers for get_watch_backlog's sync (AniList keyless, TMDB via
+	// the BYOK key, IGDB via the BYOK Twitch creds) over the Tauri host fetch —
+	// the shared fan-out the server's ReleaseSyncService also runs. Built per
+	// chat turn, so a key added in Settings takes effect on the next turn.
+	const releaseProviders: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'> = {
+		anilist: new AnilistClient({ fetch: fetchImpl }),
+		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb }),
+		igdb: new IgdbClient({
+			fetch: fetchImpl,
+			clientId: byok.igdbClientId,
+			clientSecret: byok.igdbClientSecret
+		})
+	};
+	// The same deterministic exam planner the manual form uses on-device — the
+	// chat tool and the form share one door, so AI is never a gate the form isn't.
+	const exams = makeLocalExams(repos, engine, core);
 	return {
 		userId: LOCAL_USER,
 		profile,
@@ -56,11 +82,19 @@ export function makeLocalToolCtx(
 		profiles: repos.profiles,
 		rhythms: repos.rhythms,
 
-		// ── Provider-backed ports → graceful Phase 1 degradation ─────────────
+		// ── Provider-backed ports → shared release fan-out ───────────────────
 		releaseSync: {
-			// No keyless release source on-device yet — tracked items don't
-			// auto-sync; get_watch_backlog reads whatever's already stored.
-			syncFor: async () => {}
+			// Fetch + persist upcoming releases for the given items right away —
+			// the same @pendi/media-providers fan-out the server's ReleaseSync
+			// runs. Best-effort: a provider hiccup must not fail the tool.
+			syncFor: async (items) => {
+				try {
+					const releases = await fetchReleases(releaseProviders, items);
+					if (releases.length) await repos.mediaReleases.upsertMany(releases);
+				} catch {
+					// Best-effort — leave whatever's already stored.
+				}
+			}
 		},
 		weather: {
 			// Keyless on-device weather (Open-Meteo via Tauri fetch) is Phase 2;
@@ -84,13 +118,9 @@ export function makeLocalToolCtx(
 			}
 		},
 		exams: {
-			// On-device exam planning (form + chat alike) is Phase 2 — both doors
-			// degrade together, so AI is never a gate the form isn't.
-			create: async () => {
-				throw new Error(
-					'Exam planning isn’t available on-device yet — set it up in the hosted app.'
-				);
-			}
+			// On-device exam planning — the chat tool delegates to the same
+			// deterministic planner the manual form uses, so both doors stay in sync.
+			create: (_userId, req) => exams.createExamPlan(req)
 		}
 	};
 }

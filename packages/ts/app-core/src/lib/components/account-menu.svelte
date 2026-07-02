@@ -28,7 +28,7 @@
 	import type { HealthInsight, OnboardingProfile } from '@pendi/types';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { Button } from '@pendi/ui/button';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
 	import { fetchAvatarUrl, initialsFromName } from '$lib/avatar.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
@@ -112,7 +112,9 @@
 		}
 	}
 	$effect(() => {
-		if (!auth.isLoggedIn) {
+		// On-device reminders live in the embedded db, so the badge should count
+		// them too — only a truly signed-out remote session has nothing to show.
+		if (!isLoggedInOrLocal()) {
 			reminderCount = 0;
 			return;
 		}

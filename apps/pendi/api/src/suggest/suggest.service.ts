@@ -1,14 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { z } from 'zod';
 import Anthropic from '@anthropic-ai/sdk';
 import {
-  AmenityCategory,
-  AmenitySuggestion,
   EnrichAmenityResponse,
   ExamSuggestion,
-  FeedSuggestion,
-  GoalSuggestion,
   type AssessPlanResponse,
   type GenerateMotivationResponse,
   type GeneratedDayPlan,
@@ -16,42 +11,29 @@ import {
   type SuggestKind,
   type SuggestResponse,
 } from '@pendi/types';
-import { inferAmenityTags } from '@pendi/engine';
+import { inferAmenityTags, inferCategory } from '@pendi/engine';
+import {
+  ENRICH_SCHEMA,
+  ENRICH_SYSTEM,
+  MOTIVATE_SYSTEM,
+  SUGGEST_SYSTEM,
+  cleanMotivate,
+  enrichUserContent,
+  mergeEnrich,
+  motivateUserContent,
+  parseEnrich,
+  parseSuggest,
+  suggestHave,
+  suggestUserContent,
+} from '@pendi/agent';
 import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
 
-/** JSON Schema for the amenity-enrichment structured output (shared shape). */
-const AMENITY_ENRICH_SCHEMA = jsonSchemaBody(
-  z.toJSONSchema(EnrichAmenityResponse) as Record<string, unknown>,
-);
-
-/** Heuristic category for a free-text amenity label (AI refines when keyed). */
-function inferCategory(label: string): AmenityCategory {
-  const l = label.toLowerCase();
-  if (
-    /saber|supernatural|fitxr|ring fit|just dance|zwift|stardew|chess|valorant|minecraft|fortnite|golf/.test(
-      l,
-    )
-  )
-    return 'game';
-  if (
-    /quest|psvr|vive|index|switch|playstation|ps5|xbox|gaming pc|e-?reader|kindle|tablet|headphone|tv|monitor/.test(
-      l,
-    )
-  )
-    return 'tech';
-  if (
-    /gym|dumbbell|kettlebell|treadmill|elliptical|yoga|mat|rope|weights|barbell|bike trainer|running shoes/.test(
-      l,
-    )
-  )
-    return 'fitness';
-  if (/park|trail|pool|court|beach|garden|lake/.test(l)) return 'outdoor';
-  if (/kitchen|desk|balcony|terrace|bathtub|nook|room|studio/.test(l))
-    return 'home';
-  return 'other';
-}
+/** JSON Schema for the amenity-enrichment structured output (shared shape). The
+ *  schema comes from `@pendi/agent`; this strips the `$schema` header for the
+ *  hub's OpenAI-compatible providers (Sarvam). */
+const AMENITY_ENRICH_SCHEMA = jsonSchemaBody(ENRICH_SCHEMA);
 
 /**
  * Optional AI layer behind the "More ideas ✨" buttons and free-text amenity
@@ -92,83 +74,20 @@ export class SuggestService {
     };
     if (!this.client) return empty;
 
-    const have =
-      kind === 'goals'
-        ? profile.goals.map((g) => g.label)
-        : kind === 'amenities'
-          ? profile.amenities.map((a) => a.label)
-          : [];
-    const shape =
-      kind === 'goals'
-        ? '{"items":[{"label":string,"category":"exercise|practice|create|play|read|social|relax|chores|other","durationMin":number,"cadencePerWeek":1-7,"preferredWindow":"morning|midday|afternoon|evening|anytime","blurb":string}]}'
-        : kind === 'amenities'
-          ? '{"items":[{"label":string,"category":"home|fitness|outdoor|tech|game|other","tags":string[],"blurb":string}]}'
-          : '{"items":[{"title":string,"url":string,"blurb":string}]}';
-    const ask =
-      kind === 'goals'
-        ? 'Suggest up to 6 NEW goals/hobbies/practices this person would plausibly love, given their age, location, amenities, and existing goals. Mix maintenance (fitness) and growth (skills, exams relevant to their age/region). Short warm blurbs.'
-        : kind === 'amenities'
-          ? 'Suggest up to 6 amenities (spaces, gear, games) this person likely has or would benefit from listing, given their goals and location. Tags are capability markers like "indoor","cardio","vr","art".'
-          : 'Suggest up to 6 RSS/Atom feeds (real, well-known, working URLs only) matching their interests. Prefer official feeds.';
-
+    const have = suggestHave(kind, profile);
     try {
       const msg = await this.client.messages.create({
         model: this.model,
         max_tokens: 1200,
-        system:
-          'You are Pendi, a warm day-planning companion. Personalize suggestions to the profile. ' +
-          'Never suggest something already in their lists. Return ONLY JSON, exactly the shape requested.',
+        system: SUGGEST_SYSTEM,
         messages: [
-          {
-            role: 'user',
-            content:
-              `${ask}\nReturn JSON: ${shape}\n\nProfile: ` +
-              JSON.stringify({
-                age: profile.age,
-                sex: profile.sex,
-                location: profile.location.label,
-                amenities: profile.amenities.map((a) => a.label),
-                goals: profile.goals.map((g) => `${g.label} (${g.category})`),
-                already: have,
-              }),
-          },
+          { role: 'user', content: suggestUserContent(kind, profile, have) },
         ],
       });
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))
         .join('');
-      const json = JSON.parse(
-        text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1),
-      ) as { items?: unknown[] };
-      const items = (json.items ?? []).slice(0, 8);
-      const haveSet = new Set(have.map((l) => l.toLowerCase()));
-      const fresh = <T extends { label?: string; title?: string }>(x: T) =>
-        !haveSet.has((x.label ?? x.title ?? '').toLowerCase());
-
-      if (kind === 'goals') {
-        return {
-          ...empty,
-          goals: items
-            .map((i) => GoalSuggestion.safeParse(i))
-            .flatMap((p) => (p.success ? [p.data] : []))
-            .filter(fresh),
-        };
-      }
-      if (kind === 'amenities') {
-        return {
-          ...empty,
-          amenities: items
-            .map((i) => AmenitySuggestion.safeParse(i))
-            .flatMap((p) => (p.success ? [p.data] : []))
-            .filter(fresh),
-        };
-      }
-      return {
-        ...empty,
-        feeds: items
-          .map((i) => FeedSuggestion.safeParse(i))
-          .flatMap((p) => (p.success ? [p.data] : [])),
-      };
+      return parseSuggest(kind, text, have, this.aiAvailable);
     } catch (err) {
       this.logger.warn(`Suggest failed: ${(err as Error).message}`);
       return empty;
@@ -200,27 +119,14 @@ export class SuggestService {
       const msg = await this.client.messages.create({
         model: this.model,
         max_tokens: 120,
-        system:
-          'You are Pendi, a warm, calm day-planning companion. Reply with EXACTLY ONE ' +
-          'original, gentle line of encouragement to set the tone for the day. No clichés, ' +
-          'no quotation marks, no emojis, no author or attribution, no preamble or sign-off ' +
-          '— output only the line itself.',
+        system: MOTIVATE_SYSTEM,
         messages: [
-          {
-            role: 'user',
-            content:
-              `Write the line in at most ${maxWords} words. Keep it a complete thought ` +
-              `(never cut it off or end with an ellipsis). Make variation #${seed} distinct ` +
-              `from earlier ones.`,
-          },
+          { role: 'user', content: motivateUserContent(maxWords, seed) },
         ],
       });
-      const text = msg.content
-        .map((c) => (c.type === 'text' ? c.text : ''))
-        .join('')
-        .trim()
-        .replace(/^["']+|["']+$/g, '')
-        .trim();
+      const text = cleanMotivate(
+        msg.content.map((c) => (c.type === 'text' ? c.text : '')).join(''),
+      );
       if (!text) return { text: null, aiAvailable: true };
       await this.cache.setJson(cacheKey, text, 6 * 3600);
       return { text, aiAvailable: true };
@@ -349,24 +255,13 @@ export class SuggestService {
     try {
       const res = await this.hub.complete('amenity-enrich', {
         maxTokens: 200,
-        system:
-          'Classify an amenity (space, gear, or game someone has access to) for a day-planning app. ' +
-          'Return ONLY JSON: {"category":"home|fitness|outdoor|tech|game|other","tags":string[]}. ' +
-          'Tags are lowercase capability markers from: indoor, outdoor, cardio, strength, flexibility, ' +
-          'vr, console, pc, art, music, reading, cooking, social, relax, focus, cozy, rhythm, dance, ' +
-          'daylight, cycling, gaming — plus at most one custom tag if essential.',
-        messages: [{ role: 'user', content: `Amenity: ${label}` }],
+        system: ENRICH_SYSTEM,
+        messages: [{ role: 'user', content: enrichUserContent(label) }],
         json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
       });
-      const parsed = EnrichAmenityResponse.safeParse(res?.json);
-      if (!parsed.success) return heuristic;
-      const merged: EnrichAmenityResponse = {
-        category:
-          parsed.data.category === 'other'
-            ? heuristic.category
-            : parsed.data.category,
-        tags: [...new Set([...heuristic.tags, ...parsed.data.tags])],
-      };
+      const parsed = parseEnrich(res?.json);
+      if (!parsed) return heuristic;
+      const merged = mergeEnrich(heuristic, parsed);
       await this.cache.setJson(cacheKey, merged, 7 * 24 * 3600);
       return merged;
     } catch (err) {

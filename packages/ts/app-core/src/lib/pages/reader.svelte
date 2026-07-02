@@ -30,7 +30,7 @@
 		RefreshCw
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -511,7 +511,9 @@
 			return;
 		}
 		await auth.restore();
-		if (!auth.isLoggedIn) {
+		// Exempt on-device (no session, but the reader runs fully locally) — the
+		// same treatment today.svelte gives; hosted signed-out still sees "guest".
+		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}

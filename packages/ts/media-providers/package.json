@@ -1,0 +1,42 @@
+{
+  "name": "@pendi/media-providers",
+  "version": "0.0.1",
+  "description": "Shared media metadata + release providers for Pendi (AniList, TMDB, IGDB, Open Library, HLTB). Framework-agnostic clients with an injectable fetch so the server and on-device local mode run byte-identical provider code.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "dependencies": {
+    "@pendi/hltb": "workspace:*",
+    "@pendi/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^4.0.18",
+    "tsdown": "^0.22.3"
+  }
+}

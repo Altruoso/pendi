@@ -1,0 +1,128 @@
+/**
+ * The provider fan-out — moved verbatim from the server's `MediaService` and
+ * `ReleaseSyncService` so hosted and on-device local mode run byte-identical
+ * search/detail/release logic. The provider lineup is passed in (structural
+ * ports), so the server hands its `@Injectable` wrappers and local mode hands
+ * the shared clients — same code path either way.
+ */
+import type {
+  MediaDetail,
+  MediaKind,
+  MediaRelease,
+  MediaSearchResponse,
+  MediaSearchResult,
+  TrackedMedia,
+} from "@pendi/types";
+import type { MediaProviders } from "./ports.js";
+
+/**
+ * Unified media search over the free-first provider lineup: AniList
+ * (anime/manga, keyless), TMDB (movies/TV, free key), IGDB (games, free
+ * Twitch creds, + HowLongToBeat enrichment), Open Library (books, keyless).
+ * Webtoons/serial fiction are tracked via their per-title RSS feeds instead.
+ * Each provider self-reports availability; absent keys just narrow the lineup.
+ */
+export async function searchMedia(
+  providers: MediaProviders,
+  query: string,
+  kind?: MediaKind,
+): Promise<MediaSearchResponse> {
+  const { anilist, tmdb, openLibrary, igdb, hltb } = providers;
+  const providerIds: string[] = [];
+  const jobs: Promise<MediaSearchResult[]>[] = [];
+  const want = (k: MediaKind) => !kind || kind === k;
+
+  if ((want("anime") || want("manga")) && anilist.available) {
+    providerIds.push(anilist.id);
+    if (want("anime")) jobs.push(anilist.search(query, "anime"));
+    if (want("manga")) jobs.push(anilist.search(query, "manga"));
+  }
+  if ((want("movie") || want("tv")) && tmdb.available) {
+    providerIds.push(tmdb.id);
+    if (want("movie")) jobs.push(tmdb.search(query, "movie"));
+    if (want("tv")) jobs.push(tmdb.search(query, "tv"));
+  }
+  if ((want("book") || want("fiction")) && openLibrary.available) {
+    providerIds.push(openLibrary.id);
+    jobs.push(openLibrary.search(query));
+  }
+  if (want("game") && igdb.available) {
+    providerIds.push(igdb.id);
+    jobs.push(
+      igdb.searchGames(query).then(async (games) =>
+        Promise.all(
+          games.map(async (g, i) => {
+            if (i >= 3) return g;
+            // Full HLTB pace map (main / extras / 100%) — the AI uses it
+            // to convert story positions into hours against a finish line.
+            const stats = await hltb.stats(g.title);
+            return stats
+              ? {
+                  ...g,
+                  meta: {
+                    ...g.meta,
+                    hltbMainHours: stats.mainHours ?? undefined,
+                    hltbMainExtraHours: stats.mainExtraHours ?? undefined,
+                    hltbCompletionistHours:
+                      stats.completionistHours ?? undefined,
+                  },
+                }
+              : g;
+          }),
+        ),
+      ),
+    );
+  }
+
+  const settled = await Promise.all(jobs);
+  const perJobCap = kind ? 8 : 5;
+  const results = settled.flatMap((r) => r.slice(0, perJobCap));
+  return { results, providers: [...new Set(providerIds)] };
+}
+
+/** Provider-backed rich detail; null when the provider can't answer. */
+export async function mediaDetail(
+  providers: MediaProviders,
+  provider: string,
+  externalId: string,
+  kind: MediaKind,
+): Promise<MediaDetail | null> {
+  if (provider === "anilist" && (kind === "anime" || kind === "manga")) {
+    return providers.anilist.detail(externalId, kind);
+  }
+  if (provider === "tmdb" && (kind === "movie" || kind === "tv")) {
+    return providers.tmdb.detail(externalId, kind);
+  }
+  return null; // igdb/openlibrary/rss items fall back to the tracked row
+}
+
+/**
+ * Fetch upcoming releases for a set of tracked media: AniList airing
+ * schedules (anime), TMDB next-episodes & movie dates, IGDB game release
+ * dates. Webtoons/serial fiction arrive as per-title RSS feeds instead.
+ */
+export async function fetchReleases(
+  providers: Pick<MediaProviders, "anilist" | "tmdb" | "igdb">,
+  tracked: TrackedMedia[],
+): Promise<MediaRelease[]> {
+  const { anilist, tmdb, igdb } = providers;
+  const animeIds = tracked
+    .filter((t) => t.provider === "anilist" && t.kind === "anime")
+    .map((t) => t.externalId);
+  const tmdbItems = tracked
+    .filter(
+      (t): t is TrackedMedia & { kind: "movie" | "tv" } =>
+        t.provider === "tmdb" && (t.kind === "movie" || t.kind === "tv"),
+    )
+    .map((t) => ({ externalId: t.externalId, kind: t.kind }));
+  const gameIds = tracked
+    .filter((t) => t.provider === "igdb")
+    .map((t) => t.externalId);
+
+  const [anime, screen, games] = await Promise.all([
+    anilist.upcomingEpisodes(animeIds),
+    tmdb.available ? tmdb.upcomingFor(tmdbItems) : [],
+    igdb.upcomingFor(gameIds),
+  ]);
+  return [...anime, ...screen, ...games];
+}

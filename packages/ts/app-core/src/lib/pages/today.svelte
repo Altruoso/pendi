@@ -34,7 +34,7 @@
 	import * as Popover from '@pendi/ui/popover';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
@@ -50,7 +50,7 @@
 	import JournalCompose from '../components/journal/journal-compose.svelte';
 	import FeedArticleSheet from '../components/feed-article-sheet.svelte';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
-	import { uploadLibraryMedia } from '$lib/message-attachments.js';
+	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
 	import { consumePendingTree, openTreeStudio } from '$lib/tree-studio.js';
@@ -254,17 +254,7 @@
 			library: {
 				list: (kinds) => api.listLibraryItems(kinds),
 				uploadMedia: async (file, onProgress) => {
-					const up = await uploadLibraryMedia(file, onProgress);
-					const created = await api.createLibraryItem({
-						rawKey: up.rawKey,
-						kind: 'media',
-						scope: 'user',
-						keywords: [],
-						mimeType: up.mimeType,
-						...(up.width ? { width: up.width } : {}),
-						...(up.height ? { height: up.height } : {}),
-						...(up.durationMs != null ? { durationMs: up.durationMs } : {})
-					});
+					const created = await saveLibraryMediaItem(file, onProgress);
 					mediaLibrary.prime(created);
 					return created;
 				},
@@ -653,7 +643,7 @@
 		// logged-out landing. On-device (local) mode has no account but is still
 		// "in", so it falls through to load the local profile. Native aliases
 		// /login to its /welcome funnel.
-		if (!auth.isLoggedIn && runtime.mode() !== 'on-device') {
+		if (!isLoggedInOrLocal()) {
 			void goto(resolve('/login'), { replaceState: true });
 			return;
 		}

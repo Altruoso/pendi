@@ -14,10 +14,13 @@
 	import { appLock } from '$lib/lock.svelte.js';
 	import { prefs, VOICE_BITRATE_OPTIONS } from '$lib/prefs.svelte.js';
 	import { loadUploadLimit, getMaxUploadBytes, formatBytes } from '$lib/message-attachments.js';
+	import { runtime } from '$lib/runtime.js';
 
 	let { children }: { children?: Snippet } = $props();
 	let lockBusy = $state(false);
 	let uploadCap = $state(getMaxUploadBytes());
+
+	const onDevice = runtime.mode() === 'on-device';
 
 	const bitrateLabel = $derived(
 		VOICE_BITRATE_OPTIONS.find((o) => o.value === prefs.current.voiceBitrate)?.label ?? 'Standard'
@@ -25,7 +28,11 @@
 
 	onMount(() => {
 		void appLock.init();
-		void loadUploadLimit().then((n) => (uploadCap = n));
+		// Voice notes are a chat feature that only exists with a server, so the
+		// upload cap is meaningless on-device and the media config call is skipped.
+		if (!onDevice) {
+			void loadUploadLimit().then((n) => (uploadCap = n));
+		}
 	});
 
 	async function toggleLock(on: boolean) {
@@ -45,112 +52,131 @@
 	}
 </script>
 
-<header class="mb-6 space-y-1">
+<header class="mb-8 space-y-1">
 	<h1 class="font-display text-2xl font-semibold tracking-tight">Advanced</h1>
-	<p class="text-sm text-muted-foreground">Device lock and on-device options.</p>
+	<p class="text-sm text-muted-foreground">
+		{#if onDevice}
+			Lock Pendi to this device and fine-tune the extras.
+		{:else}
+			Lock Pendi, tune voice notes, and fine-tune the extras.
+		{/if}
+	</p>
 </header>
 
-<!-- App lock — opt-in biometric gate, off by default. -->
-<section class="space-y-4 rounded-xl border p-4">
-	<div class="flex items-center gap-3">
-		<Fingerprint class="size-5 text-muted-foreground" />
-		<div class="min-w-0">
-			<p class="font-medium">App lock</p>
-			<p class="text-sm text-muted-foreground">
-				Require Face ID, Touch ID, or your device passcode to open Pendi. Off by default.
-			</p>
+<div class="space-y-6">
+	<!-- App lock — opt-in biometric gate, off by default. -->
+	<section class="space-y-4 rounded-xl border p-4">
+		<div class="flex items-center gap-3">
+			<Fingerprint class="size-5 shrink-0 text-muted-foreground" />
+			<div class="min-w-0">
+				<p class="font-medium">App lock</p>
+				<p class="text-sm text-muted-foreground">
+					Require Face ID, Touch ID, or your device passcode to open Pendi. Off by default.
+				</p>
+			</div>
+			{#if appLock.enabled}
+				<span class="ml-auto flex shrink-0 items-center gap-1 text-sm text-primary">
+					<ShieldCheck class="size-4" /> On
+				</span>
+			{/if}
 		</div>
-		{#if appLock.enabled}
-			<span class="ml-auto flex items-center gap-1 text-sm text-primary">
-				<ShieldCheck class="size-4" /> On
-			</span>
-		{/if}
-	</div>
 
-	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-		<div class="space-y-0.5">
-			<Label for="app-lock" class="text-sm font-medium">Lock on launch</Label>
-			<p class="text-xs text-muted-foreground">
-				{#if !appLock.available}
-					Biometric unlock isn't available on this device.
-				{:else if appLock.enabled}
-					Pendi asks to unlock each time it opens.
-				{:else}
-					Pendi opens straight to your day.
-				{/if}
-			</p>
-		</div>
-		<Switch
-			id="app-lock"
-			checked={appLock.enabled}
-			disabled={!appLock.available || lockBusy}
-			onCheckedChange={toggleLock}
-		/>
-	</div>
-</section>
-
-<!-- Voice messages — recording quality (bitrate), capped to the server limit. -->
-<section class="space-y-4 rounded-xl border p-4">
-	<div class="flex items-center gap-3">
-		<Mic class="size-5 text-muted-foreground" />
-		<div class="min-w-0">
-			<p class="font-medium">Voice messages</p>
-			<p class="text-sm text-muted-foreground">
-				Recording quality for the voice notes you send. Lower quality means smaller files.
-			</p>
-		</div>
-	</div>
-
-	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-		<div class="space-y-0.5">
-			<Label class="text-sm font-medium">Quality</Label>
-			<p class="text-xs text-muted-foreground">
-				Notes are capped at {formatBytes(uploadCap)} — at lower quality you can record for longer before
-				reaching it.
-			</p>
-		</div>
-		<Select.Root
-			type="single"
-			value={String(prefs.current.voiceBitrate)}
-			onValueChange={(v) => v && prefs.set('voiceBitrate', Number(v))}
+		<div
+			class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
 		>
-			<Select.Trigger class="w-44 shrink-0">{bitrateLabel}</Select.Trigger>
-			<Select.Content>
-				{#each VOICE_BITRATE_OPTIONS as o (o.value)}
-					<Select.Item value={String(o.value)} label={o.label} />
-				{/each}
-			</Select.Content>
-		</Select.Root>
-	</div>
-
-	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-		<div class="space-y-0.5">
-			<Label for="voice-echo" class="text-sm font-medium">Echo cancellation</Label>
-			<p class="text-xs text-muted-foreground">
-				Reduces echo from speakers. Off by default — on some phones it makes recordings very quiet.
-			</p>
+			<div class="space-y-0.5">
+				<Label for="app-lock" class="text-sm font-medium">Lock on launch</Label>
+				<p class="text-xs text-muted-foreground">
+					{#if !appLock.available}
+						Biometric unlock isn't available on this device.
+					{:else if appLock.enabled}
+						Pendi asks to unlock each time it opens.
+					{:else}
+						Pendi opens straight to your day.
+					{/if}
+				</p>
+			</div>
+			<Switch
+				id="app-lock"
+				checked={appLock.enabled}
+				disabled={!appLock.available || lockBusy}
+				onCheckedChange={toggleLock}
+			/>
 		</div>
-		<Switch
-			id="voice-echo"
-			checked={prefs.current.voiceEchoCancellation}
-			onCheckedChange={(v) => prefs.set('voiceEchoCancellation', v)}
-		/>
-	</div>
+	</section>
 
-	<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-		<div class="space-y-0.5">
-			<Label for="voice-noise" class="text-sm font-medium">Noise suppression</Label>
-			<p class="text-xs text-muted-foreground">
-				Filters background noise. Off by default — can also lower the recording volume on some
-				phones.
-			</p>
-		</div>
-		<Switch
-			id="voice-noise"
-			checked={prefs.current.voiceNoiseSuppression}
-			onCheckedChange={(v) => prefs.set('voiceNoiseSuppression', v)}
-		/>
-	</div>
-</section>
+	{#if !onDevice}
+		<!-- Voice messages — recording quality (bitrate), capped to the server limit. -->
+		<section class="space-y-4 rounded-xl border p-4">
+			<div class="flex items-center gap-3">
+				<Mic class="size-5 shrink-0 text-muted-foreground" />
+				<div class="min-w-0">
+					<p class="font-medium">Voice messages</p>
+					<p class="text-sm text-muted-foreground">
+						Recording quality for the voice notes you send. Lower quality means smaller files.
+					</p>
+				</div>
+			</div>
 
-{@render children?.()}
+			<div
+				class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+			>
+				<div class="space-y-0.5">
+					<Label class="text-sm font-medium">Quality</Label>
+					<p class="text-xs text-muted-foreground">
+						Notes are capped at {formatBytes(uploadCap)}. At lower quality you can record for longer
+						before reaching it.
+					</p>
+				</div>
+				<Select.Root
+					type="single"
+					value={String(prefs.current.voiceBitrate)}
+					onValueChange={(v) => v && prefs.set('voiceBitrate', Number(v))}
+				>
+					<Select.Trigger class="w-full shrink-0 sm:w-44">{bitrateLabel}</Select.Trigger>
+					<Select.Content>
+						{#each VOICE_BITRATE_OPTIONS as o (o.value)}
+							<Select.Item value={String(o.value)} label={o.label} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+			</div>
+
+			<div
+				class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+			>
+				<div class="space-y-0.5">
+					<Label for="voice-echo" class="text-sm font-medium">Echo cancellation</Label>
+					<p class="text-xs text-muted-foreground">
+						Reduces echo from speakers. Off by default. On some phones it makes recordings very
+						quiet.
+					</p>
+				</div>
+				<Switch
+					id="voice-echo"
+					checked={prefs.current.voiceEchoCancellation}
+					onCheckedChange={(v) => prefs.set('voiceEchoCancellation', v)}
+				/>
+			</div>
+
+			<div
+				class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+			>
+				<div class="space-y-0.5">
+					<Label for="voice-noise" class="text-sm font-medium">Noise suppression</Label>
+					<p class="text-xs text-muted-foreground">
+						Filters background noise. Off by default. It can also lower the recording volume on some
+						phones.
+					</p>
+				</div>
+				<Switch
+					id="voice-noise"
+					checked={prefs.current.voiceNoiseSuppression}
+					onCheckedChange={(v) => prefs.set('voiceNoiseSuppression', v)}
+				/>
+			</div>
+		</section>
+	{/if}
+
+	{@render children?.()}
+</div>

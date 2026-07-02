@@ -27,6 +27,7 @@ import {
   type LibraryItemKind,
   type LibraryPresignRequest,
   type SaveTreeInput,
+  type SaveMediaInput,
   type SaveClipToLibraryRequest,
   type SaveEmojiToLibraryRequest,
   ClassifyGameResponse,
@@ -1719,6 +1720,36 @@ export class PendiClient {
       rawKey: blobPresign.rawKey,
       thumbRawKey: thumbPresign.rawKey,
       treeSpec: input.spec,
+    });
+  }
+
+  /** Persist a Showcase `media` item: presign + direct PUT for the raw bytes
+   *  (stored as-is, never transcoded), then finalize with the client-probed
+   *  metadata the server can't decode. Mirrors {@link saveTree}; the on-device
+   *  adapter stores the bytes inline instead, so callers just `api.saveMedia(...)`
+   *  regardless of mode. */
+  async saveMedia(input: SaveMediaInput): Promise<LibraryItem> {
+    const presign = await this.presignLibraryUpload({
+      contentType: input.mimeType,
+      size: input.bytes.byteLength,
+      kind: "media",
+    });
+    const put = await this.fetchImpl(presign.uploadUrl, {
+      method: "PUT",
+      headers: presign.requiredHeaders,
+      body: new Blob([input.bytes]),
+    });
+    if (!put.ok) throw new Error(`Media upload failed (${put.status})`);
+
+    return this.createLibraryItem({
+      kind: "media",
+      scope: "user",
+      keywords: input.keywords ?? [],
+      rawKey: presign.rawKey,
+      mimeType: input.mimeType,
+      ...(input.width ? { width: input.width } : {}),
+      ...(input.height ? { height: input.height } : {}),
+      ...(input.durationMs != null ? { durationMs: input.durationMs } : {}),
     });
   }
 

@@ -39,9 +39,9 @@
 
 	// Social battery — a modifier, never a box. 'between' stores nothing.
 	const PERSONALITY_LABEL: Record<string, string> = {
-		introvert: 'Introvert — people time costs energy',
+		introvert: 'Introvert, people time costs energy',
 		between: 'Somewhere in between',
-		extrovert: 'Extrovert — alone time costs energy'
+		extrovert: 'Extrovert, alone time costs energy'
 	};
 	const personalityValue = $derived($formData.personality ?? 'between');
 	function setPersonality(v: string) {
@@ -51,7 +51,7 @@
 
 <AvatarField name={$formData.name} />
 
-<div class="mt-6 grid gap-4 sm:grid-cols-2">
+<div class="mt-6 grid gap-5 sm:grid-cols-2">
 	<Form.Field {form} name="name">
 		<Form.Control>
 			{#snippet children({ props })}
@@ -163,7 +163,7 @@
 			{/snippet}
 		</Form.Control>
 		<Form.Description>
-			A line of context the AI reads so its reflections fit your situation — a light workday means
+			A line of context the AI reads so its reflections fit your situation. A light workday means
 			something different to a student than to someone retired. Never judged, easy to clear.
 		</Form.Description>
 		<Form.FieldErrors />
@@ -188,7 +188,7 @@
 			private, and always overridable.
 		</p>
 		{#if $formData.cycle!.enabled}
-			<div class="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2">
 				<Form.Field {form} name="cycle.lastPeriodStart">
 					<Form.Control>
 						{#snippet children({ props })}

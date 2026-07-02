@@ -18,7 +18,7 @@ export type * from './share-bridge.js';
 export type * from './native-nav.js';
 export type * from './notifications-bridge.js';
 export { notifications } from './notifications.svelte';
-export { auth, type SignupInput, type LoginInput } from './auth.svelte';
+export { auth, isLoggedInOrLocal, type SignupInput, type LoginInput } from './auth.svelte';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 // Live SSE control — the shells open ONE app-wide stream for the signed-in

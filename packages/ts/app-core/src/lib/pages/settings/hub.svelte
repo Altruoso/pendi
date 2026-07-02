@@ -14,11 +14,12 @@
 		Bell,
 		ShieldAlert,
 		UtensilsCrossed,
-		Smile,
+		Library,
 		ChevronRight
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { health } from '$lib/health.svelte.js';
 	import { getSettingsCtx } from '$lib/components/settings/context.js';
 
@@ -27,7 +28,7 @@
 	const sections: {
 		href: Pathname;
 		icon: Component;
-		title: string;
+		title: string | (() => string);
 		desc: string | (() => string);
 	}[] = [
 		{
@@ -64,13 +65,16 @@
 			href: '/settings/notifications',
 			icon: Bell,
 			title: 'Notifications',
-			desc: 'What Pendi notifies you about, and on which devices.'
+			desc: () =>
+				runtime.mode() === 'on-device'
+					? 'How Pendi nudges you on this device.'
+					: 'What Pendi notifies you about, and on which devices.'
 		},
 		{
 			href: '/settings/library',
-			icon: Smile,
-			title: 'Emoji & stickers',
-			desc: 'Your custom emoji, stickers, and saved gifs.'
+			icon: Library,
+			title: 'Library',
+			desc: 'Emoji, stickers, gifs, Showcase media, and trees.'
 		},
 		{
 			// Native mobile only — filtered out below when no health bridge.
@@ -86,7 +90,7 @@
 			href: '/settings/advanced',
 			icon: KeyRound,
 			title: 'Advanced',
-			desc: 'App lock, devices, and on-device keys.'
+			desc: 'App lock and on-device keys.'
 		},
 		{
 			href: '/settings/about',
@@ -97,8 +101,11 @@
 		{
 			href: '/settings/account',
 			icon: ShieldAlert,
-			title: 'Account',
-			desc: 'Sign out, or permanently delete your account.'
+			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account'),
+			desc: () =>
+				runtime.mode() === 'on-device'
+					? 'Log out, or erase everything on this device.'
+					: 'Sign out, or permanently delete your account.'
 		}
 	];
 
@@ -108,7 +115,13 @@
 	);
 
 	async function logout() {
-		await auth.logout();
+		// auth.logout() rejects on-device (no server session); its finally clears
+		// local state, so navigate regardless — lands on /welcome.
+		try {
+			await auth.logout();
+		} catch {
+			/* already cleared in logout()'s finally */
+		}
 		void goto(resolve('/'));
 	}
 </script>
@@ -116,7 +129,9 @@
 <header class="mb-8 flex items-start justify-between">
 	<div class="space-y-1">
 		<h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
-		<p class="text-muted-foreground">Signed in as {auth.user?.email}.</p>
+		<p class="text-muted-foreground">
+			{auth.user?.email ? `Signed in as ${auth.user.email}.` : 'Everything stays on this device.'}
+		</p>
 	</div>
 	<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
 </header>
@@ -132,27 +147,32 @@
 				<s.icon class="size-5" />
 			</span>
 			<div class="min-w-0 flex-1">
-				<p class="font-medium">{s.title}</p>
-				<p class="truncate text-sm text-muted-foreground">{text(s.desc)}</p>
+				<p class="font-medium">{text(s.title)}</p>
+				<p class="line-clamp-2 text-sm leading-snug text-muted-foreground">{text(s.desc)}</p>
 			</div>
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
 	{/each}
 
-	<a
-		href={api.calendarIcsUrl()}
-		rel="external"
-		class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
-	>
-		<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-			<CalendarDays class="size-5" />
-		</span>
-		<div class="min-w-0 flex-1">
-			<p class="font-medium">Subscribe to your calendar</p>
-			<p class="truncate text-sm text-muted-foreground">
-				Your standing schedule as a live .ics feed.
-			</p>
-		</div>
-		<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
-	</a>
+	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a
+	     server. On-device (no server, no pollable URL) it's hidden — and calling
+	     calendarIcsUrl() there throws, so this guard must wrap the href too. -->
+	{#if runtime.mode() !== 'on-device'}
+		<a
+			href={api.calendarIcsUrl()}
+			rel="external"
+			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+		>
+			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<CalendarDays class="size-5" />
+			</span>
+			<div class="min-w-0 flex-1">
+				<p class="font-medium">Subscribe to your calendar</p>
+				<p class="truncate text-sm text-muted-foreground">
+					Your standing schedule as a live .ics feed.
+				</p>
+			</div>
+			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+		</a>
+	{/if}
 </div>

@@ -5,7 +5,7 @@
 	// gated to that mode; the hosted/self-hosted paths keep keys on the server.
 	import SettingsAdvanced from '@pendi/app-core/pages/settings/advanced';
 	import { runtime } from '@pendi/app-core';
-	import { KeyRound, ShieldCheck, Loader2 } from '@lucide/svelte';
+	import { KeyRound, ShieldCheck, Loader2, Clapperboard } from '@lucide/svelte';
 	import { toast } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
@@ -18,6 +18,13 @@
 	let model = $state(byok.chatModel ?? '');
 	let testing = $state(false);
 	let saving = $state(false);
+
+	// Media data keys (film/TV via TMDB, games via IGDB's Twitch app). Empty
+	// fields leave any saved value untouched, mirroring the Anthropic key.
+	let tmdbKey = $state('');
+	let igdbId = $state('');
+	let igdbSecret = $state('');
+	let savingMedia = $state(false);
 
 	async function test() {
 		const apiKey = key.trim() || byok.anthropic;
@@ -57,10 +64,43 @@
 	}
 
 	async function remove() {
-		await byok.clear();
+		// Just the chat key — media keys are removed from their own section.
+		await byok.set({ anthropic: '', chatModel: '' });
 		key = '';
 		model = '';
 		toast('Key removed.', { description: 'On-device chat is off until you add one again.' });
+	}
+
+	async function saveMedia() {
+		savingMedia = true;
+		try {
+			await byok.set({
+				...(tmdbKey.trim() ? { tmdb: tmdbKey } : {}),
+				...(igdbId.trim() ? { igdbClientId: igdbId } : {}),
+				...(igdbSecret.trim() ? { igdbClientSecret: igdbSecret } : {})
+			});
+			tmdbKey = '';
+			igdbId = '';
+			igdbSecret = '';
+			// IGDB needs both halves; nudge if only one ended up set.
+			if (!byok.hasIgdb && (byok.igdbClientId || byok.igdbClientSecret)) {
+				toast('Saved.', {
+					description: 'IGDB needs both the Client ID and Secret before games light up.'
+				});
+			} else {
+				toast.success('Saved.');
+			}
+		} finally {
+			savingMedia = false;
+		}
+	}
+
+	async function removeMedia() {
+		await byok.set({ tmdb: '', igdbClientId: '', igdbClientSecret: '' });
+		tmdbKey = '';
+		igdbId = '';
+		igdbSecret = '';
+		toast('Media keys removed.', { description: 'AniList, Open Library and HLTB still work.' });
 	}
 </script>
 
@@ -128,13 +168,82 @@
 			</div>
 		</section>
 
-		<section class="mt-4 space-y-2 rounded-xl border border-dashed p-4">
-			<p class="text-sm font-medium">More provider keys are coming</p>
-			<p class="text-sm text-muted-foreground">
-				Soon you'll be able to add low-stakes data keys (TMDB, IGDB) here too. Those are free,
-				rate-limited keys — little harm if exposed, and easy to rotate — so you can just enter them
-				directly. They'll light up media tracking and release dates on-device.
-			</p>
+		<!-- Media data keys — low-stakes, free, rate-limited providers. -->
+		<section class="mt-4 space-y-4 rounded-xl border p-4">
+			<div class="flex items-center gap-3">
+				<Clapperboard class="size-5 text-muted-foreground" />
+				<div>
+					<p class="font-medium">Media data keys</p>
+					<p class="text-sm text-muted-foreground">
+						Optional keys that fill in your watchlist. TMDB covers film and TV, IGDB (a free Twitch
+						app) covers games. AniList, Open Library and How Long to Beat already work without any
+						key. These are free, rate-limited keys with little at stake, so you can enter them
+						directly.
+					</p>
+				</div>
+			</div>
+
+			<div class="space-y-2">
+				<div class="flex items-center justify-between">
+					<Label for="tmdb-key">TMDB API key</Label>
+					{#if byok.hasTmdb}
+						<span class="flex items-center gap-1 text-sm text-primary">
+							<ShieldCheck class="size-4" /> Saved
+						</span>
+					{/if}
+				</div>
+				<Input
+					id="tmdb-key"
+					type="password"
+					autocomplete="off"
+					placeholder={byok.hasTmdb ? 'Enter a new key to replace it' : 'TMDB API key'}
+					bind:value={tmdbKey}
+				/>
+				<p class="text-sm text-muted-foreground">
+					From themoviedb.org, under Settings then API. Adds movies, TV, and release dates.
+				</p>
+			</div>
+
+			<div class="space-y-2">
+				<div class="flex items-center justify-between">
+					<Label for="igdb-id">IGDB (Twitch) Client ID</Label>
+					{#if byok.hasIgdb}
+						<span class="flex items-center gap-1 text-sm text-primary">
+							<ShieldCheck class="size-4" /> Saved
+						</span>
+					{/if}
+				</div>
+				<Input
+					id="igdb-id"
+					autocomplete="off"
+					placeholder={byok.hasIgdb ? 'Enter a new ID to replace it' : 'Client ID'}
+					bind:value={igdbId}
+				/>
+			</div>
+
+			<div class="space-y-2">
+				<Label for="igdb-secret">IGDB (Twitch) Client Secret</Label>
+				<Input
+					id="igdb-secret"
+					type="password"
+					autocomplete="off"
+					placeholder={byok.hasIgdb ? 'Enter a new secret to replace it' : 'Client Secret'}
+					bind:value={igdbSecret}
+				/>
+				<p class="text-sm text-muted-foreground">
+					IGDB uses Twitch's login. Create a free app at dev.twitch.tv, under Applications, to get a
+					Client ID and Secret (you need both). Adds game metadata and box art.
+				</p>
+			</div>
+
+			<div class="flex flex-wrap gap-2">
+				<Button onclick={saveMedia} disabled={savingMedia}>
+					{savingMedia ? 'Saving…' : 'Save'}
+				</Button>
+				{#if byok.hasTmdb || byok.igdbClientId || byok.igdbClientSecret}
+					<Button variant="ghost" class="text-destructive" onclick={removeMedia}>Remove</Button>
+				{/if}
+			</div>
 		</section>
 	{/if}
 </SettingsAdvanced>

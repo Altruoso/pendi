@@ -47,17 +47,19 @@
 	];
 </script>
 
-<h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">Essentials</h1>
-<p class="mb-6 text-sm text-muted-foreground">
-	The daily anchors Pendi plans around. Set the times you actually eat — or leave one blank and
-	Pendi places it from your wake and sleep rhythm.
-</p>
+<header class="mb-8 space-y-1">
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Essentials</h1>
+	<p class="text-sm text-muted-foreground">
+		The meal times Pendi plans your day around. Leave one blank and it finds a time from your
+		rhythm.
+	</p>
+</header>
 
 <form method="POST" use:enhance class="space-y-6">
 	<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
 		{#each MEALS as meal (meal.key)}
 			{@const skipped = $formData.essentials[meal.skipKey] === true}
-			<div class="space-y-2.5">
+			<div class="space-y-4 rounded-xl border p-4">
 				<Form.Field {form} name={meal.name}>
 					<Form.Control>
 						{#snippet children({ props })}
@@ -65,13 +67,14 @@
 							<Input
 								{...props}
 								type="time"
+								class="h-9 w-full"
 								disabled={skipped}
 								bind:value={$formData.essentials[meal.key]}
 							/>
 						{/snippet}
 					</Form.Control>
 					<Form.Description>
-						{skipped ? 'Not scheduled — the time stays free.' : meal.hint}
+						{skipped ? 'Not scheduled; the time stays free.' : meal.hint}
 					</Form.Description>
 					<Form.FieldErrors />
 				</Form.Field>

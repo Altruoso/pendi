@@ -497,3 +497,17 @@ class AuthStore {
 }
 
 export const auth = new AuthStore();
+
+/**
+ * "In" for a single-user surface. A remote/self-hosted account has a session
+ * (`auth.isLoggedIn`); a native on-device profile never has one (there is no
+ * account, so `auth.isLoggedIn` is always false) yet its backing runs fully
+ * locally. Pages whose capability works on-device gate on THIS instead of raw
+ * `isLoggedIn`, so local mode is never sent to a "Log in" guest state — the same
+ * exemption today.svelte makes inline, kept in one place. The inverse case (a
+ * genuinely server-backed / multi-person feature) keeps checking the mode
+ * explicitly via `serverBacked()`.
+ */
+export function isLoggedInOrLocal(): boolean {
+	return auth.isLoggedIn || runtime.mode() === 'on-device';
+}

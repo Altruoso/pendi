@@ -25,6 +25,7 @@
 	// modes and carry a URL; byok/on-device are standalone (no server).
 	const mode = runtime.mode();
 	const isApi = mode === 'hosted' || mode === 'self-hosted';
+	const onDevice = mode === 'on-device';
 	const apiUrl = isApi ? runtime.apiUrl() : '';
 	const CONNECTION: Record<ConnectivityMode, { icon: typeof Cloud; label: string; blurb: string }> =
 		{
@@ -65,11 +66,15 @@
 
 	// A community/support link (e.g. Discord) set in the admin console, shown only
 	// when one is configured and enabled. Optional, so a failure folds to undefined
-	// (the section just stays hidden) and the promise never rejects.
-	const supportDiscord = api
-		.getSupportConfig()
-		.then((c) => c.discordUrl)
-		.catch(() => undefined);
+	// (the section just stays hidden) and the promise never rejects. On-device there
+	// is no server: getSupportConfig() throws ServerRequiredError SYNCHRONOUSLY, so we
+	// must skip the call entirely rather than lean on .catch (which never runs).
+	const supportDiscord: Promise<string | undefined> = onDevice
+		? Promise.resolve(undefined)
+		: api
+				.getSupportConfig()
+				.then((c) => c.discordUrl)
+				.catch(() => undefined);
 
 	const science: { group: string; items: { cite: string; grounds: string; url: string }[] }[] = [
 		{
@@ -225,13 +230,14 @@
 	</span>
 {/snippet}
 
-<h1 class="mb-2 font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
-<p class="mb-8 text-sm text-muted-foreground">
-	A day-planning companion that learns your energy and rhythms, then builds a day worth living. The
-	honest mechanics and credits are below.
-</p>
+<header class="mb-8 space-y-1">
+	<h1 class="font-display text-2xl font-semibold tracking-tight">About Pendi</h1>
+	<p class="text-sm text-muted-foreground">
+		How Pendi plans, the science it stands on, and its credits.
+	</p>
+</header>
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<!-- ── How this client is connected ──────────────────────────────────── -->
 	<section class="space-y-3">
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Connection</h2>
@@ -256,7 +262,7 @@
 						type="button"
 						onclick={copyApiUrl}
 						aria-label="Copy the API URL"
-						class="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+						class="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 					>
 						{#if copied}<Check class="size-4 text-primary" />{:else}<Copy class="size-4" />{/if}
 					</button>
@@ -293,7 +299,7 @@
 	<!-- ── How it plans ──────────────────────────────────────────────────── -->
 	<section class="space-y-3">
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">How it plans</h2>
-		<div class="space-y-3 text-sm leading-relaxed">
+		<div class="space-y-3 rounded-xl border p-4 text-sm leading-relaxed">
 			<p>
 				The schedule comes from a <span class="font-medium">deterministic engine</span>: a circadian
 				energy model (sleep pressure against your internal clock) that places commitments, hobbies,

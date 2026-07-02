@@ -1,0 +1,275 @@
+import type {
+	MediaDetail,
+	MediaKind,
+	MediaRelease,
+	MediaSearchResponse,
+	PromotePursuitRequest,
+	Pursuit,
+	TrackMediaRequest,
+	TrackedMedia,
+	UpdateTrackedRequest
+} from '@pendi/types';
+import type { PendiRepositories } from '@pendi/data';
+import {
+	AnilistClient,
+	HltbClient,
+	IgdbClient,
+	OpenLibraryClient,
+	TmdbClient,
+	fetchReleases,
+	mediaDetail,
+	searchMedia,
+	type MediaProviders
+} from '@pendi/media-providers';
+import { LOCAL_USER, type LocalCore } from './local-core';
+
+type Engine = typeof import('@pendi/engine');
+
+/** The slice of the BYOK store this factory reads (live, at call-time). */
+interface ByokLike {
+	readonly tmdb?: string;
+	readonly igdbClientId?: string;
+	readonly igdbClientSecret?: string;
+	readonly hasChat: boolean;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (iso: string, n: number) =>
+	new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+/**
+ * The on-device watchlist / tracked-media surface — the same nine methods
+ * PendiClient exposes for media, backed by @pendi/data repos + the SHARED
+ * `@pendi/media-providers` fan-out (AniList/Open Library/IGDB keyless, TMDB via
+ * the user's BYOK key), so search / detail / releases run byte-identical to the
+ * hosted API. The controller's orchestration (episode-count heal on track +
+ * tracked read, auto-complete on progress, targeted release sync, detail
+ * tracked-row fallback) is reproduced here; the pursuit derivation + candidate
+ * shaping come from @pendi/engine (`pursuitInputFromMedia` / `buildSuggestions`),
+ * the same helpers the server's PursuitsService delegates to.
+ *
+ * All provider calls use `fetchImpl` (the Tauri host fetch — CORS-free). TMDB
+ * key + chat availability are read from `byok` at call-time: the settings
+ * screen persists via `byok.set` → `resetApi`, which re-binds the cached api
+ * WITHOUT rebuilding this factory, so a snapshot taken here would go stale.
+ */
+export function makeLocalMedia(
+	repos: PendiRepositories,
+	engine: Engine,
+	core: LocalCore,
+	fetchImpl: typeof globalThis.fetch,
+	byok: ByokLike
+) {
+	// Keyless clients are stable; the keyed ones (TMDB, IGDB) are rebuilt per-call
+	// so a BYOK key added in Settings takes effect without an app restart (see the
+	// note above). IGDB stays dark until both Twitch creds are set.
+	const anilist = new AnilistClient({ fetch: fetchImpl });
+	const openLibrary = new OpenLibraryClient({ fetch: fetchImpl });
+	const hltb = new HltbClient({ fetchImpl });
+	const providers = (): MediaProviders => ({
+		anilist,
+		openLibrary,
+		hltb,
+		igdb: new IgdbClient({
+			fetch: fetchImpl,
+			clientId: byok.igdbClientId,
+			clientSecret: byok.igdbClientSecret
+		}),
+		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb })
+	});
+
+	/**
+	 * Backfill a show's episode count (+ runtime) from provider detail. TMDB's
+	 * /search never returns `number_of_episodes` (only /tv/{id} detail does), so
+	 * a tracked TV show lands with `meta.episodes` undefined — dropping it from
+	 * the "out now, unwatched" backlog and starving a promoted pursuit's finish
+	 * line. Mirrors MediaController.healEpisodeCounts; one-time per row, best-effort.
+	 */
+	async function healEpisodeCounts(rows: TrackedMedia[]): Promise<TrackedMedia[]> {
+		return Promise.all(
+			rows.map(async (r) => {
+				if ((r.kind !== 'tv' && r.kind !== 'anime') || r.meta?.episodes != null) {
+					return r;
+				}
+				const detail = await mediaDetail(providers(), r.provider, r.externalId, r.kind).catch(
+					() => null
+				);
+				if (detail?.episodes == null) return r;
+				const meta = {
+					...r.meta,
+					episodes: detail.episodes,
+					...(detail.runtimeMin != null ? { runtimeMin: detail.runtimeMin } : {})
+				};
+				await repos.trackedMedia.setMeta(LOCAL_USER, r.id, meta).catch(() => undefined);
+				return { ...r, meta };
+			})
+		);
+	}
+
+	/**
+	 * Games tracked without HLTB hours get a best-effort backfill so finish
+	 * lines light up — mirrors PursuitsService.healGameHoursFor. A miss just
+	 * leaves the game unsized.
+	 */
+	async function healGameHoursFor(media: TrackedMedia): Promise<TrackedMedia> {
+		if (media.kind !== 'game' || media.meta?.hltbMainHours != null) return media;
+		const stats = await hltb.stats(media.title).catch(() => null);
+		if (!stats?.mainHours) return media;
+		const meta = {
+			...media.meta,
+			hltbMainHours: stats.mainHours,
+			...(stats.mainExtraHours != null ? { hltbMainExtraHours: stats.mainExtraHours } : {}),
+			...(stats.completionistHours != null
+				? { hltbCompletionistHours: stats.completionistHours }
+				: {})
+		};
+		await repos.trackedMedia.setMeta(LOCAL_USER, media.id, meta).catch(() => {});
+		return { ...media, meta };
+	}
+
+	/** Fetch + persist releases for a subset right away (mirrors ReleaseSync.syncFor). */
+	async function syncReleasesFor(items: TrackedMedia[]): Promise<void> {
+		try {
+			const releases = await fetchReleases(providers(), items);
+			if (releases.length) await repos.mediaReleases.upsertMany(releases);
+		} catch {
+			// Best-effort — a provider hiccup must not fail the track.
+		}
+	}
+
+	return {
+		/** Search across whichever providers have keys (AniList/Open Library/IGDB
+		 *  keyless; TMDB when a BYOK key is set). Mirrors the controller's guard. */
+		searchMedia: async (query: string, kind?: MediaKind): Promise<MediaSearchResponse> => {
+			const q = (query ?? '').trim();
+			if (q.length < 2) return { results: [], providers: [] };
+			return searchMedia(providers(), q, kind);
+		},
+
+		/** Rich title detail; falls back to the stored tracked row for providers
+		 *  without a detail API (IGDB/Open Library/RSS). */
+		getMediaDetail: async (
+			provider: string,
+			externalId: string,
+			kind: MediaKind
+		): Promise<MediaDetail> => {
+			const rich = await mediaDetail(providers(), provider, externalId, kind);
+			if (rich) return rich;
+			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find(
+				(t) => t.provider === provider && t.externalId === externalId
+			);
+			if (!row) throw new Error('No detail available');
+			return {
+				provider,
+				externalId,
+				kind: row.kind,
+				title: row.title,
+				imageUrl: row.imageUrl,
+				url: row.url,
+				genres: [],
+				episodes: row.meta?.episodes ?? undefined,
+				runtimeMin: row.meta?.runtimeMin ?? undefined
+			};
+		},
+
+		/** Track a picked result; heal its episode count now (TMDB omits it) then
+		 *  sync releases so "Coming up" is populated. Best-effort on both. */
+		trackMedia: async (input: TrackMediaRequest): Promise<TrackedMedia> => {
+			const tracked = await repos.trackedMedia.track(LOCAL_USER, input);
+			const [healed] = await healEpisodeCounts([tracked]);
+			await syncReleasesFor([healed]);
+			return healed;
+		},
+
+		untrackMedia: async (id: string): Promise<void> => {
+			await repos.trackedMedia.untrack(LOCAL_USER, id);
+		},
+
+		/** Patch watch progress; full coverage auto-completes, explicit flag wins.
+		 *  Mirrors MediaController.updateTracked exactly. */
+		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
+			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
+			if (!row) throw new Error('Not tracking that');
+			const watched = input.watchedEpisodes ?? row.watchedEpisodes ?? [];
+			const epCount = row.meta?.episodes ?? undefined;
+			let completedAt: string | null;
+			if (input.completed === true) {
+				completedAt = row.completedAt ?? new Date().toISOString();
+			} else if (input.completed === false) {
+				completedAt = null;
+			} else if (epCount && watched.length >= epCount) {
+				completedAt = row.completedAt ?? new Date().toISOString();
+			} else if (epCount && row.completedAt) {
+				completedAt = null; // un-watching after auto-complete reopens it
+			} else {
+				completedAt = row.completedAt ?? null;
+			}
+			const updated = await repos.trackedMedia.updateProgress(LOCAL_USER, id, {
+				watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
+				completedAt
+			});
+			if (!updated) throw new Error('Not tracking that');
+			return updated;
+		},
+
+		/** Tracked list; heal any show still missing its episode count. */
+		getTrackedMedia: async (): Promise<TrackedMedia[]> => {
+			return healEpisodeCounts(await repos.trackedMedia.listByUser(LOCAL_USER));
+		},
+
+		/** Upcoming releases for tracked media (default: next 14 days). */
+		getReleases: async (from?: string, to?: string): Promise<MediaRelease[]> => {
+			const valid = (v?: string) => (v && !Number.isNaN(Date.parse(v)) ? v : undefined);
+			const f = valid(from) ?? today();
+			const t = valid(to) ?? addDays(f.slice(0, 10), 14);
+			return repos.mediaReleases.forUser(LOCAL_USER, f, t);
+		},
+
+		/** Promote a tracked item — kind/unit/total derived, watch progress
+		 *  credited (via the shared engine helper). Idempotent per item. */
+		promoteMediaToPursuit: async (input: PromotePursuitRequest): Promise<Pursuit> => {
+			const existing = await repos.pursuits.byMediaId(LOCAL_USER, input.mediaId);
+			if (existing) return existing;
+			let media = (await repos.trackedMedia.listByUser(LOCAL_USER)).find(
+				(m) => m.id === input.mediaId
+			);
+			if (!media) throw new Error('No such tracked item');
+			media = await healGameHoursFor(media);
+			return core.createPursuit({
+				...engine.pursuitInputFromMedia(media),
+				targetDate: input.targetDate,
+				linkedGoalLabel: input.linkedGoalLabel
+			});
+		},
+
+		/** Promote candidates from the lists. Deterministic shaping via the shared
+		 *  engine helper; `aiAvailable` reports whether BYOK chat could polish. */
+		getPursuitSuggestions: async () => {
+			const [trackedRaw, pursuits, profile] = await Promise.all([
+				repos.trackedMedia.listByUser(LOCAL_USER).catch(() => [] as TrackedMedia[]),
+				repos.pursuits.listByUser(LOCAL_USER),
+				repos.profiles.get(LOCAL_USER)
+			]);
+			// Best-effort HLTB backfill for a few unsized games per visit.
+			let heals = 0;
+			const tracked = await Promise.all(
+				trackedRaw.map(async (m) => {
+					if (m.kind !== 'game' || m.meta?.hltbMainHours != null || heals >= 3) {
+						return m;
+					}
+					heals += 1;
+					return healGameHoursFor(m);
+				})
+			);
+			return {
+				aiAvailable: byok.hasChat,
+				suggestions: engine.buildSuggestions(
+					tracked,
+					pursuits,
+					profile,
+					engine.classifyGameHeuristic
+				)
+			};
+		}
+	};
+}

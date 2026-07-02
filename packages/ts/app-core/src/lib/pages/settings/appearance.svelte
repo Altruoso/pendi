@@ -46,7 +46,7 @@
 		{
 			id: 'atkinson',
 			family: "'Atkinson Hyperlegible', sans-serif",
-			hint: 'Designed for low vision — unambiguous letterforms'
+			hint: 'Designed for low vision, unambiguous letterforms'
 		},
 		{
 			id: 'opendyslexic',
@@ -56,7 +56,7 @@
 		{
 			id: 'apple',
 			family: "-apple-system, 'SF Pro Text', system-ui, sans-serif",
-			hint: 'SF Pro — the native macOS / iOS system font'
+			hint: 'SF Pro, the native macOS / iOS system font'
 		}
 	];
 
@@ -69,17 +69,17 @@
 </script>
 
 <header class="mb-8 space-y-1">
-	<h1 class="font-display text-3xl font-semibold tracking-tight">Appearance & accessibility</h1>
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Appearance & accessibility</h1>
 	<p class="text-sm text-muted-foreground">
 		How Pendi looks and reads. These apply on this device.
 	</p>
 </header>
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<!-- Theme -->
-	<section class="space-y-3">
+	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Theme</Label>
-		<div class="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
+		<div class="grid grid-cols-3 gap-3 sm:grid-cols-5">
 			{#each themes as t (t.id)}
 				<button
 					type="button"
@@ -119,9 +119,9 @@
 	</section>
 
 	<!-- Accent -->
-	<section class="space-y-3">
+	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Accent</Label>
-		<div class="flex flex-wrap gap-2.5">
+		<div class="flex flex-wrap gap-3">
 			{#each accents as a (a.id)}
 				<button
 					type="button"
@@ -130,7 +130,7 @@
 					title={ACCENT_LABELS[a.id]}
 					aria-label={ACCENT_LABELS[a.id]}
 					class={cn(
-						'flex size-8 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+						'flex size-9 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 						prefs.current.accent === a.id ? 'ring-2 ring-foreground' : 'hover:scale-110'
 					)}
 					style={`background:${a.color}`}
@@ -144,9 +144,9 @@
 	</section>
 
 	<!-- App font -->
-	<section class="space-y-3">
+	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Typeface</Label>
-		<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+		<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
 			{#each fonts as f (f.id)}
 				<button
 					type="button"
@@ -170,8 +170,8 @@
 	</section>
 
 	<!-- Bionic reading -->
-	<section class="space-y-3">
-		<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
+	<section class="space-y-3 rounded-xl border p-4">
+		<div class="flex items-center justify-between gap-4">
 			<div class="space-y-0.5">
 				<Label for="bionic" class="text-sm font-medium">Bionic reading</Label>
 				<p class="text-xs text-muted-foreground">
@@ -195,9 +195,9 @@
 	</section>
 
 	<!-- Clock format -->
-	<section class="space-y-3">
+	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Clock</Label>
-		<div class="grid grid-cols-2 gap-2 sm:max-w-xs">
+		<div class="grid grid-cols-2 gap-3 sm:max-w-xs">
 			{#each clocks as c (c.id)}
 				<button
 					type="button"

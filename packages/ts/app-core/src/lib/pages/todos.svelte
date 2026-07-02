@@ -2,7 +2,7 @@
 	import { ListChecks } from '@lucide/svelte';
 	import type { OnboardingProfile } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
-	import { auth } from '$lib/auth.svelte.js';
+	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import PlateSection from '$lib/components/goals/plate-section.svelte';
 
@@ -20,7 +20,9 @@
 		} catch {
 			/* offline — fall through; an unrestored session reads as guest */
 		}
-		if (!auth.isLoggedIn) return { kind: 'guest' };
+		// On-device has no session (isLoggedIn is false) but todos/reminders run
+		// fully locally, so treat a local profile as "in" — never a guest state.
+		if (!isLoggedInOrLocal()) return { kind: 'guest' };
 		return { kind: 'ready', profile: await loadProfile().catch(() => null) };
 	}
 	const plate = loadPlate();

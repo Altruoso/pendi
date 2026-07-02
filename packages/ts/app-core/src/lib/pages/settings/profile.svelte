@@ -21,7 +21,11 @@
 	const { enhance, submitting } = form;
 </script>
 
-<h1 class="mb-6 font-display text-2xl font-semibold tracking-tight">Personal details</h1>
+<header class="mb-8 space-y-1">
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Personal details</h1>
+	<p class="text-sm text-muted-foreground">The basics Pendi uses to shape days around you.</p>
+</header>
+
 <form method="POST" use:enhance class="space-y-6">
 	<PersonalFields {form} />
 	<Form.Button disabled={$submitting} class="w-full sm:w-auto">

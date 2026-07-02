@@ -9,6 +9,13 @@ import type {
   ReaderState,
 } from '@pendi/types';
 import {
+  createReader,
+  mapRawItems,
+  type NormalizedRawItem,
+  type Reader,
+  type ReaderPorts,
+} from '@pendi/reader';
+import {
   FeedItemRepository,
   FeedRepository,
   FeedSubscriptionRepository,
@@ -17,34 +24,14 @@ import {
 } from '@pendi/data';
 import { CacheService } from '../cache/cache.service';
 
-type RawItem = {
-  guid?: string;
-  id?: string;
-  link?: string;
-  title?: string;
-  isoDate?: string;
-  pubDate?: string;
-  summary?: string;
-  contentSnippet?: string;
-  content?: string;
-  'content:encoded'?: string;
-  enclosure?: { url?: string; type?: string };
-  mediaContent?: { $?: { url?: string; medium?: string; type?: string } }[];
-  mediaThumbnail?: { $?: { url?: string } }[];
-  itunesImage?: { $?: { href?: string } };
-  /** YouTube (and other Media RSS feeds) nest thumbnail/description in a group. */
-  mediaGroup?: {
-    'media:thumbnail'?: { $?: { url?: string } }[];
-    'media:description'?: string[];
-  };
-};
-
 /**
  * Per the RSS/Atom + Media RSS specs, items legitimately carry media:
  * enclosures (podcast audio, video files), `media:content`/`media:thumbnail`
  * (previews), and embedded `<video>`/`<iframe>` players in `content:encoded`.
  * We allow those through — restricted to safe attributes and known embed
- * hosts — so "Play Video" actually plays.
+ * hosts — so "Play Video" actually plays. This heavy allowlist stays on the
+ * server: it runs at ingest and the on-device client relies on render-time
+ * DOMPurify instead (see `@pendi/reader`'s injected `sanitize`).
  */
 const SANITIZE: sanitizeHtml.IOptions = {
   allowedTags: [
@@ -115,16 +102,17 @@ const SANITIZE: sanitizeHtml.IOptions = {
   },
 };
 
-const FIRST_IMG = /<img[^>]+src=["']([^"']+)["']/i;
-const YT_LINK =
-  /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([\w-]{6,})/;
-
 /**
  * The in-app reader's server side. Feeds are global and deduped by URL;
  * subscriptions, folders, and read marks are PER-USER and live here on the
  * server, so the reader follows the account across devices. Items are
  * fetched, parsed, and sanitized at ingest (subscribe, refresh, poll cron);
  * a short Valkey cache absorbs refresh bursts without hammering publishers.
+ *
+ * The item mapping + reader orchestration are the shared `@pendi/reader`
+ * package (so on-device runs byte-identical logic); this service supplies the
+ * server transport: `rss-parser` as tokenizer, Valkey as the fetch cache, and
+ * `sanitize-html` as the injected sanitizer.
  */
 @Injectable()
 export class FeedsService {
@@ -141,6 +129,7 @@ export class FeedsService {
       ],
     },
   });
+  private readonly reader: Reader;
 
   constructor(
     private readonly cache: CacheService,
@@ -149,59 +138,58 @@ export class FeedsService {
     private readonly subs: FeedSubscriptionRepository,
     private readonly folders: ReaderFolderRepository,
     private readonly reads: ItemReadRepository,
-  ) {}
+  ) {
+    // The shared orchestration over this service's repos + the server transport.
+    const ports: ReaderPorts = {
+      feeds: {
+        upsertByUrl: (feed) => this.feedsRepo.upsertByUrl(feed),
+        byIds: (ids) => this.feedsRepo.byIds(ids),
+        patch: (feedId, data) => this.feedsRepo.patch(feedId, data),
+      },
+      items: {
+        insertMany: (feedId, list) => this.items.insertMany(feedId, list),
+        latestFor: (ids, limit, before) =>
+          this.items.latestFor(ids, limit, before),
+      },
+      subs: {
+        upsert: (userId, feedId, extra) =>
+          this.subs.upsert(userId, feedId, extra),
+        listFor: (userId) => this.subs.listFor(userId),
+      },
+      folders: { listFor: (userId) => this.folders.listFor(userId) },
+      reads: {
+        guidsFor: (userId) => this.reads.guidsFor(userId),
+        markMany: (userId, guids) => this.reads.markMany(userId, guids),
+      },
+      fetchAndParse: (url, opts) => this.fetchAndParse(url, opts),
+      now: () => new Date().toISOString(),
+      log: (msg) => this.logger.debug(msg),
+    };
+    this.reader = createReader(ports);
+  }
 
-  // ── Server-side reader state ───────────────────────────────────────────
+  // ── Server-side reader state (delegated to the shared reader) ────────────
 
   /** Validate + fetch a feed URL, register it, subscribe the user, ingest. */
-  async subscribeByUrl(
+  subscribeByUrl(
     userId: string,
     url: string,
     folderId?: string,
   ): Promise<FeedSubscription> {
-    const fetched = await this.fetch(url);
-    const feed = await this.feedsRepo.upsertByUrl({
-      url,
-      title: fetched.feed.title,
-      siteUrl: fetched.feed.siteUrl,
-      imageUrl: fetched.feed.imageUrl,
-    });
-    await this.subs.upsert(userId, feed.id, { folderId });
-    await this.ingest(feed.id, fetched.items);
-    return { feed, addedAt: new Date().toISOString(), folderId };
+    return this.reader.subscribeByUrl(userId, url, folderId);
   }
 
   /** The user's whole reader organization in one shot. */
-  async readerState(userId: string): Promise<ReaderState> {
-    const [folders, subRows] = await Promise.all([
-      this.folders.listFor(userId),
-      this.subs.listFor(userId),
-    ]);
-    const feeds = await this.feedsRepo.byIds(subRows.map((s) => s.feedId));
-    const byId = new Map(feeds.map((f) => [f.id, f]));
-    const subs = subRows
-      .flatMap((s) => {
-        const feed = byId.get(s.feedId);
-        return feed
-          ? [{ feed, addedAt: s.addedAt, folderId: s.folderId, order: s.order }]
-          : [];
-      })
-      .sort(
-        (a, b) =>
-          (a.order ?? Number.MAX_SAFE_INTEGER) -
-            (b.order ?? Number.MAX_SAFE_INTEGER) ||
-          a.feed.title.localeCompare(b.feed.title),
-      );
-    return { folders, subs };
+  readerState(userId: string): Promise<ReaderState> {
+    return this.reader.readerState(userId);
   }
 
   /**
    * Newest items across the user's subscriptions, with read flags. `before` is
-   * a keyset cursor (the oldest item already loaded) for infinite scroll —
-   * pass the last item's publishedAt + guid to page backwards through the
-   * timeline.
+   * a keyset cursor (the oldest item already loaded) for infinite scroll — pass
+   * the last item's publishedAt + guid to page backwards through the timeline.
    */
-  async itemsFor(
+  itemsFor(
     userId: string,
     query: {
       feedId?: string;
@@ -210,82 +198,39 @@ export class FeedsService {
       before?: { publishedAt: string; guid: string };
     } = {},
   ): Promise<FeedItem[]> {
-    const limit = Math.min(query.limit ?? 200, 500);
-    const state = await this.readerState(userId);
-    const feedIds = state.subs
-      .map((s) => s.feed.id)
-      .filter((id) => !query.feedId || id === query.feedId);
-    if (!feedIds.length) return [];
-    const titles = new Map(state.subs.map((s) => [s.feed.id, s.feed.title]));
-    const [rows, read] = await Promise.all([
-      this.items.latestFor(feedIds, limit * 2, query.before),
-      this.reads.guidsFor(userId),
-    ]);
-    return rows
-      .map((r) => ({
-        ...r,
-        feedTitle: titles.get(String(r.feedId)) ?? '',
-        read: read.has(String(r.guid)),
-      }))
-      .filter((it) => !query.unreadOnly || !it.read)
-      .slice(0, limit) as FeedItem[];
+    return this.reader.itemsFor(userId, query);
   }
 
-  async markRead(userId: string, guids: string[] | 'all'): Promise<void> {
-    const list =
-      guids === 'all'
-        ? (await this.itemsFor(userId, { unreadOnly: true, limit: 500 })).map(
-            (i) => i.guid,
-          )
-        : guids;
-    await this.reads.markMany(userId, list);
+  markRead(userId: string, guids: string[] | 'all'): Promise<void> {
+    return this.reader.markRead(userId, guids);
   }
 
   /** Poll one feed: fetch (cache-busting), ingest new items, bookkeeping. */
-  async poll(feed: Feed, bustCache = false): Promise<number> {
-    try {
-      if (bustCache) await this.cache.del(`feed:fetch:v2:${feed.url}`);
-      const fetched = await this.fetch(feed.url);
-      const added = await this.ingest(feed.id, fetched.items);
-      await this.feedsRepo.patch(feed.id, {
-        title: fetched.feed.title || feed.title,
-        siteUrl: fetched.feed.siteUrl,
-        imageUrl: fetched.feed.imageUrl,
-        lastPolledAt: new Date().toISOString(),
-        lastError: undefined,
-      });
-      if (added > 0) this.logger.debug(`${feed.title}: ${added} new item(s)`);
-      return added;
-    } catch (err) {
-      await this.feedsRepo.patch(feed.id, {
-        lastPolledAt: new Date().toISOString(),
-        lastError: (err as Error).message.slice(0, 200),
-      });
-      return 0;
-    }
+  poll(feed: Feed, bustCache = false): Promise<number> {
+    return this.reader.poll(feed, bustCache);
   }
 
   /** Refresh just this user's feeds now (the reader's refresh button). */
-  async refreshFor(userId: string): Promise<number> {
-    const state = await this.readerState(userId);
-    let added = 0;
-    for (const sub of state.subs) added += await this.poll(sub.feed, true);
-    return added;
+  refreshFor(userId: string): Promise<number> {
+    return this.reader.refreshFor(userId);
   }
 
-  private async ingest(feedId: string, items: FeedItem[]): Promise<number> {
-    return this.items.insertMany(
-      feedId,
-      items.map(({ feedId: _f, feedTitle: _t, read: _r, ...rest }) => rest),
-    );
-  }
-
-  async fetch(url: string): Promise<FetchedFeed> {
+  /**
+   * The server transport handed to the shared reader: a short Valkey cache in
+   * front of the `rss-parser` fetch + `mapRawItems` (with `sanitize-html` as
+   * the injected sanitizer). Cache-busting lives here — the orchestration only
+   * passes `{ bustCache }` through — so the reader stays cache-agnostic.
+   */
+  private async fetchAndParse(
+    url: string,
+    opts: { bustCache?: boolean } = {},
+  ): Promise<FetchedFeed> {
     const cacheKey = `feed:fetch:v2:${url}`;
+    if (opts.bustCache) await this.cache.del(cacheKey);
     const cached = await this.cache.getJson<FetchedFeed>(cacheKey);
     if (cached) return cached;
 
-    let parsed: Parser.Output<RawItem>;
+    let parsed: Parser.Output<NormalizedRawItem>;
     try {
       parsed = await this.parser.parseURL(url);
     } catch (err) {
@@ -294,46 +239,14 @@ export class FeedsService {
       );
     }
     const title = parsed.title?.trim() || new URL(url).hostname;
-    const items: FeedItem[] = (parsed.items ?? [])
-      .slice(0, 100)
-      .flatMap((r) => {
-        const guid = (r.guid || r.id || r.link || r.title || '').trim();
-        if (!guid) return [];
-        const groupDesc = r.mediaGroup?.['media:description']?.[0];
-        let html = r['content:encoded'] || r.content || '';
-        // YouTube items ship no content — synthesize a playable embed (the
-        // sanitizer's iframe allowlist already covers youtube-nocookie).
-        const ytId = YT_LINK.exec(r.link ?? '')?.[1];
-        if (!html && ytId) {
-          html =
-            `<iframe src="https://www.youtube-nocookie.com/embed/${ytId}" allowfullscreen frameborder="0" allow="encrypted-media; picture-in-picture"></iframe>` +
-            (groupDesc ? `<p>${groupDesc}</p>` : '');
-        }
-        const enclosureIsMedia =
-          r.enclosure?.type?.startsWith('video/') ||
-          r.enclosure?.type?.startsWith('audio/');
-        return [
-          {
-            feedId: url,
-            feedTitle: title,
-            guid,
-            title: (r.title || '(untitled)').trim().slice(0, 300),
-            link: r.link,
-            summary: sanitizeHtml(
-              r.summary || r.contentSnippet || groupDesc || '',
-              SANITIZE,
-            ).slice(0, 2000),
-            content: html
-              ? sanitizeHtml(html, SANITIZE).slice(0, 80_000)
-              : undefined,
-            imageUrl: this.thumbnailOf(r, html),
-            videoUrl: enclosureIsMedia ? r.enclosure?.url : undefined,
-            videoType: enclosureIsMedia ? r.enclosure?.type : undefined,
-            publishedAt: this.toIso(r.isoDate || r.pubDate),
-            read: false,
-          } satisfies FeedItem,
-        ];
-      });
+    // rss-parser's custom-field item shape already matches NormalizedRawItem,
+    // so this hands the parsed items straight through with no adaptation.
+    const items = mapRawItems(
+      (parsed.items ?? []) as NormalizedRawItem[],
+      url,
+      title,
+      (h) => sanitizeHtml(h, SANITIZE),
+    );
 
     const result: FetchedFeed = {
       feed: {
@@ -346,30 +259,5 @@ export class FeedsService {
     };
     await this.cache.setJson(cacheKey, result, 600); // 10 min
     return result;
-  }
-
-  /** Preview image: media:thumbnail (incl. media:group) → media:content image → image enclosure → first <img>. */
-  private thumbnailOf(r: RawItem, html: string): string | undefined {
-    const thumb =
-      r.mediaThumbnail?.[0]?.$?.url ??
-      r.mediaGroup?.['media:thumbnail']?.[0]?.$?.url;
-    if (thumb) return thumb;
-    const media = r.mediaContent?.find(
-      (m) =>
-        m.$?.medium === 'image' ||
-        m.$?.type?.startsWith('image/') ||
-        /\.(jpe?g|png|webp|gif)(\?|$)/i.test(m.$?.url ?? ''),
-    )?.$?.url;
-    if (media) return media;
-    if (r.enclosure?.type?.startsWith('image/')) return r.enclosure.url;
-    const itunes = r.itunesImage?.$?.href;
-    if (itunes) return itunes;
-    return FIRST_IMG.exec(html || r.summary || '')?.[1];
-  }
-
-  private toIso(s?: string): string | undefined {
-    if (!s) return undefined;
-    const t = Date.parse(s);
-    return Number.isNaN(t) ? undefined : new Date(t).toISOString();
   }
 }
