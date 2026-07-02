@@ -53,7 +53,7 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await page.getByRole('button', { name: 'Add step' }).first().click();
 		await page.getByLabel('The step').fill('Print and bind');
 		await page.getByLabel('Likely effort (minutes)').fill('60');
-		await page.getByRole('button', { name: 'Write the eight pages' }).click();
+		await page.getByRole('button', { name: 'Write the eight pages', exact: true }).click();
 		await page.getByRole('button', { name: 'Add step', exact: true }).last().click();
 		await expect(page.getByText('Print and bind')).toBeVisible();
 		await expect(page.getByText('waits on Write the eight pages')).toBeVisible();
@@ -99,7 +99,7 @@ test.describe('the focus settings page persists dials', () => {
 
 		// Pick a side; the quiet autosave persists it.
 		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
-		await expect(page.getByText('Saved')).toBeVisible();
+		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
 		await page.reload();
 		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
@@ -109,7 +109,7 @@ test.describe('the focus settings page persists dials', () => {
 
 		// Tap again to clear — unset must mean exactly the usual planning.
 		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
-		await expect(page.getByText('Saved')).toBeVisible();
+		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
 			'aria-pressed',
