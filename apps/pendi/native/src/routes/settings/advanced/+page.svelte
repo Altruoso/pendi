@@ -82,7 +82,14 @@
 			tmdbKey = '';
 			igdbId = '';
 			igdbSecret = '';
-			toast.success('Saved.');
+			// IGDB needs both halves; nudge if only one ended up set.
+			if (!byok.hasIgdb && (byok.igdbClientId || byok.igdbClientSecret)) {
+				toast('Saved.', {
+					description: 'IGDB needs both the Client ID and Secret before games light up.'
+				});
+			} else {
+				toast.success('Saved.');
+			}
 		} finally {
 			savingMedia = false;
 		}
@@ -233,7 +240,7 @@
 				<Button onclick={saveMedia} disabled={savingMedia}>
 					{savingMedia ? 'Saving…' : 'Save'}
 				</Button>
-				{#if byok.hasTmdb || byok.hasIgdb}
+				{#if byok.hasTmdb || byok.igdbClientId || byok.igdbClientSecret}
 					<Button variant="ghost" class="text-destructive" onclick={removeMedia}>Remove</Button>
 				{/if}
 			</div>
