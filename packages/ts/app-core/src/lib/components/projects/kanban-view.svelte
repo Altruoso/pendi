@@ -20,7 +20,8 @@
 		meId,
 		onMove,
 		onAssign,
-		onEditStep
+		onEditStep,
+		onUnchain
 	}: {
 		detail: ProjectDetail;
 		members?: ProjectMember[];
@@ -29,6 +30,8 @@
 		onMove: (step: ProjectStep, to: ProjectStepStatus) => Promise<void>;
 		onAssign: (step: ProjectStep, userId: string | null) => Promise<void>;
 		onEditStep: (step: ProjectStep) => void;
+		/** Owner: clear this step's dependencies — it can run in parallel. */
+		onUnchain?: (step: ProjectStep) => Promise<void>;
 	} = $props();
 
 	const COLUMNS: { v: ProjectStepStatus; l: string }[] = [
@@ -162,6 +165,11 @@
 									{/if}
 									{#if isOwner}
 										<DropdownMenu.Separator />
+										{#if s.dependsOn.length}
+											<DropdownMenu.Item onclick={() => onUnchain?.(s)}>
+												Doesn't need to wait
+											</DropdownMenu.Item>
+										{/if}
 										<DropdownMenu.Item onclick={() => onEditStep(s)}>Edit step</DropdownMenu.Item>
 									{/if}
 								</DropdownMenu.Content>

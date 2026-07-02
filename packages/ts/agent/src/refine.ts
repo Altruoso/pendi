@@ -246,7 +246,7 @@ export const PROJECT_PLAN_SYSTEM =
   "each sized between 15 minutes and 4 hours of focused effort (split anything bigger); " +
   "estimateMin is the LIKELY effort in minutes; when unsure include optimisticMin and " +
   "pessimisticMin with the pessimistic leg WIDER than the optimistic one (overruns skew up); " +
-  "dependsOnIndex lists indices of EARLIER steps only, and only for real blockers, not preferred order; " +
+  "dependsOnIndex lists indices of EARLIER steps only, and ONLY when doing this step before the other would be physically impossible or produce rework - PARALLEL IS THE DEFAULT: most steps in a real project run side by side, so most steps should have NO dependencies (setting up a repo never waits on defining scope; design never waits on tooling); a fully sequential chain is almost always wrong; " +
   "6 to 12 steps suits most personal projects (fewer is fine, never pad); NEVER invent dates. " +
   "Everything you return prefills an editable form; the person's edit wins. " +
   'Return ONLY JSON: {"steps":[{"title":string ≤160,"note":string (optional),' +

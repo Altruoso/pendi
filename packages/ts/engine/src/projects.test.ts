@@ -107,6 +107,49 @@ const NO_EM_DASH = (s: string) => expect(s).not.toMatch(/—/);
 
 // ── Effort synthesis (PERT + upward-skewed single-estimate defaults) ────────
 
+describe("computeProjectAllocation — member-parallel windows", () => {
+  const member = (id: string): ProjectMember =>
+    ({
+      user: { id, name: id, email: `${id}@x.test` },
+      role: id === "owner-1" ? "owner" : "member",
+      dailyCapacityMin: 60,
+      timeOff: [],
+      skills: [],
+    }) as unknown as ProjectMember;
+  const proj = {
+    id: "g1",
+    title: "Group",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("two INDEPENDENT steps with different people overlap in time", () => {
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1" }),
+      ],
+      [member("owner-1"), member("member-1")],
+      "2026-06-10",
+    );
+    expect(alloc.windows?.a?.plannedStart).toBe("2026-06-10");
+    expect(alloc.windows?.b?.plannedStart).toBe("2026-06-10"); // PARALLEL
+    const chained = computeProjectAllocation(
+      proj,
+      [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1", dependsOn: ["a"] }),
+      ],
+      [member("owner-1"), member("member-1")],
+      "2026-06-10",
+    );
+    expect(chained.windows?.b?.plannedStart! > "2026-06-10").toBe(true);
+  });
+});
+
 describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
   const proj = (over: Partial<Project> = {}): Project =>
     ({

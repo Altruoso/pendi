@@ -3141,6 +3141,26 @@ export type AssignProjectStepRequest = z.infer<typeof AssignProjectStepRequest>;
 export const ProjectAllocation = z.object({
   /** stepId → userId proposal (unassigned steps only; explicit picks kept). */
   assignments: z.record(z.string(), z.string()).default({}),
+  /** Member-parallel planned windows per step (group projects): when two
+   *  independent steps sit with different people they overlap in time —
+   *  the timeline view prefers these over the single-resource fill. */
+  windows: z
+    .record(
+      z.string(),
+      z.object({
+        plannedStart: z.iso.date(),
+        plannedFinish: z.iso.date(),
+        sessions: z
+          .array(
+            z.object({
+              date: z.iso.date(),
+              minutes: z.number().int().min(1),
+            }),
+          )
+          .default([]),
+      }),
+    )
+    .optional(),
   perMember: z
     .array(
       z.object({

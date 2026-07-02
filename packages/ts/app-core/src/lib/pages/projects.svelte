@@ -306,6 +306,19 @@
 		}
 	});
 
+	// Un-chain: parallel is the default in real projects — the owner clears a
+	// step's dependencies in one tap and it stops waiting on anything.
+	async function unchainStep(s: ProjectStep) {
+		if (!detail) return;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, { dependsOn: [] });
+			await refresh();
+			toast.success('It runs in parallel now.');
+		} catch {
+			toast.error("Couldn't update the step.");
+		}
+	}
+
 	// Drag-to-resize on the timeline declares new EFFORT for a step; the
 	// engine recomputes the honest dates from it (owner-only, structure).
 	async function resizeStepEffort(s: ProjectStep, estimateMin: number) {
@@ -590,6 +603,7 @@
 												onMove={moveStep}
 												onAssign={assignStep}
 												onEditStep={openEditStep}
+												onUnchain={isOwner ? unchainStep : undefined}
 											/>
 										{/if}
 									</Tabs.Content>
@@ -608,6 +622,7 @@
 												onAssign={assignStep}
 												onResizeEffort={resizeStepEffort}
 												onOpenDay={(d) => goto(`${resolve('/')}?d=${d}`)}
+												onUnchain={isOwner ? unchainStep : undefined}
 											/>
 										{/if}
 									</Tabs.Content>
@@ -639,6 +654,16 @@
 																	.filter((x) => s.dependsOn.includes(x.id) && x.status !== 'done')
 																	.map((x) => x.title)
 																	.join(', ')}
+																{#if isOwner}
+																	·
+																	<button
+																		type="button"
+																		class="text-primary underline-offset-2 hover:underline"
+																		onclick={() => unchainStep(s)}
+																	>
+																		it doesn't need to wait
+																	</button>
+																{/if}
 															</span>
 														{/if}
 													</span>

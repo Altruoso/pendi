@@ -219,16 +219,42 @@ export class ProjectsService {
   ): Promise<ProjectDetail> {
     const ordered = sortSteps(steps);
     const optimistic = await this.optimisticFor(userId);
-    return {
+    const schedule = computeProjectSchedule(
       project,
-      steps: ordered,
-      schedule: computeProjectSchedule(
-        project,
-        ordered,
-        { refDate: today() },
-        { optimistic },
-      ),
-    };
+      ordered,
+      { refDate: today() },
+      { optimistic },
+    );
+    // Group projects run member-PARALLEL: with two or more accepted hands the
+    // single-resource fill overstates the calendar (independent steps with
+    // different people overlap), so per-step dates prefer the allocation's
+    // walk. Chain math (slack, critical, buffer, health) stays CPM-derived.
+    try {
+      const rows = (await this.members.listByProject(project.id)).filter(
+        (r) => r.status !== 'invited',
+      );
+      if (rows.length >= 2) {
+        const users = await this.resolveUsers(rows.map((r) => r.user));
+        const roster = rows.flatMap((r) => {
+          const u = users.get(r.user);
+          return u ? [this.toMember(u, r.role, r)] : [];
+        });
+        const windows = computeProjectAllocation(
+          project,
+          ordered,
+          roster,
+          today(),
+        ).windows;
+        if (windows) {
+          schedule.steps = schedule.steps.map((p) =>
+            windows[p.stepId] ? { ...p, ...windows[p.stepId] } : p,
+          );
+        }
+      }
+    } catch {
+      /* parallel dates are best-effort; the chain fill always stands */
+    }
+    return { project, steps: ordered, schedule };
   }
 
   /**

@@ -1201,11 +1201,13 @@ export function computeProjectAllocation(
     m: ProjectMember,
     start: MemberPoint,
     minutes: number,
+    record?: (day: number, take: number) => void,
   ): MemberPoint | null => {
     let point = advance(m, start);
     let left = minutes;
     while (point && left > 0) {
       const take = Math.min(m.dailyCapacityMin - point.used, left);
+      record?.(point.day, take);
       point = { day: point.day, used: point.used + take };
       left -= take;
       if (left > 0) point = advance(m, { day: point.day + 1, used: 0 });
@@ -1236,6 +1238,7 @@ export function computeProjectAllocation(
 
   const doneAt = new Map<string, number>(); // stepId → completion time (float days)
   const assignments: Record<string, string> = {};
+  const windows: NonNullable<ProjectAllocation["windows"]> = {};
   const pending = [...schedulable];
   let projectedFinishDay: number | null = null;
 
@@ -1299,8 +1302,26 @@ export function computeProjectAllocation(
     }
 
     const duration = durationFor(chosen, s);
-    const end = walk(chosen, startPoint(chosen, release), duration);
+    // Record the real per-day takes so the timeline can show member-PARALLEL
+    // windows: two independent steps with different people overlap honestly.
+    const takes: { day: number; minutes: number }[] = [];
+    const end = walk(
+      chosen,
+      startPoint(chosen, release),
+      duration,
+      (day, take) => takes.push({ day, minutes: take }),
+    );
     if (!end) continue;
+    if (takes.length) {
+      windows[s.id] = {
+        plannedStart: addDaysISO(refDate, takes[0].day),
+        plannedFinish: addDaysISO(refDate, takes[takes.length - 1].day),
+        sessions: takes.map((t) => ({
+          date: addDaysISO(refDate, t.day),
+          minutes: t.minutes,
+        })),
+      };
+    }
     const endTime = pointTime(chosen, end);
     memberFree.set(chosen.user.id, end);
     doneAt.set(s.id, endTime);
@@ -1315,6 +1336,7 @@ export function computeProjectAllocation(
 
   return {
     assignments,
+    ...(Object.keys(windows).length ? { windows } : {}),
     perMember: members.map((m) => ({
       userId: m.user.id,
       assignedMin: load.get(m.user.id) ?? 0,

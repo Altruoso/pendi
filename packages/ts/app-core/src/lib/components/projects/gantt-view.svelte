@@ -28,7 +28,8 @@
 		dayCapacityMin = 60,
 		onAssign,
 		onResizeEffort,
-		onOpenDay
+		onOpenDay,
+		onUnchain
 	}: {
 		steps: ProjectStep[];
 		schedule: ProjectSchedule;
@@ -48,6 +49,8 @@
 		/** Jump to a specific day's Today view — the bar menu offers the step's
 		 *  planned session days so the allotment can be checked in place. */
 		onOpenDay?: (date: string) => void;
+		/** Owner: clear a blocked step's dependencies — it runs in parallel. */
+		onUnchain?: (step: ProjectStep) => Promise<void>;
 	} = $props();
 
 	// Drag-to-resize (owner, or the delegate who picked the step up): the
@@ -334,6 +337,11 @@
 												Waits on <span class="font-medium">{waitsOn(s)}</span>. It lands on a day
 												once that's done.
 											</DropdownMenu.Label>
+											{#if isOwner && onUnchain}
+												<DropdownMenu.Item onclick={() => onUnchain(s)}>
+													It doesn't need to wait
+												</DropdownMenu.Item>
+											{/if}
 										{:else if s.assignee && s.assigneeStatus === 'proposed'}
 											<DropdownMenu.Label class="text-xs font-normal">
 												Waiting for {memberOf(s.assignee)?.user.name ?? 'them'} to pick this up.

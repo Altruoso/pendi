@@ -82,6 +82,21 @@ Parkinson's Law (~⅔ of estimators admit embedding safety; padding didn't
 convert to earliness — Ghaffari & Emsley 2015). Pendi therefore never renders
 per-step due dates with embedded slack.
 
+## Parallelism is the default
+
+Real project steps almost never form a straight line. `dependsOn` is the ONLY
+sequencing in the model, and it means "physically impossible or wasteful to
+start before" — never preferred order. Everything without a dependency runs
+in parallel: the CPM float math already treats it so, the AI drafter is
+instructed that a fully sequential chain is almost always wrong, and every
+surface that shows a blocked step (the list's "waits on", the board card, the
+timeline bar) offers the owner a one-tap "it doesn't need to wait" that
+clears the chain. On group projects the timeline uses the allocation's
+member-parallel windows: two independent steps with different people OVERLAP
+on the calendar instead of pretending one person does everything in sequence
+(the single-resource fill remains the solo truth — one person genuinely
+cannot parallelize themselves).
+
 ## Dependencies and criticality (CPM)
 
 Forward/backward passes over the step DAG (Kelley & Walker 1959), computed in
