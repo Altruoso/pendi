@@ -15,7 +15,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { toast } from 'svelte-sonner';
-	import { Sparkles, X } from '@lucide/svelte';
+	import { Sparkles, X, Plus } from '@lucide/svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
@@ -97,12 +97,14 @@
 					onSaved(detail, null);
 				}
 				open = false;
-			} catch {
-				toast.error("Couldn't save the project.");
+			} catch (e) {
+				toast.error("Couldn't save the project.", {
+					description: e instanceof Error ? e.message : 'Please try again in a moment.'
+				});
 			}
 		}
 	});
-	const { form: formData, enhance, submitting, reset } = form;
+	const { form: formData, enhance, submitting, reset, errors, allErrors } = form;
 
 	// Re-seed whenever the modal opens for a (different) project.
 	let seededFor: string | null = null;
@@ -283,17 +285,29 @@
 						Steps <span class="font-normal text-muted-foreground">(optional here, add anytime)</span
 						>
 					</span>
-					<Button
-						variant="outline"
-						size="sm"
-						class="h-7 gap-1.5 text-xs"
-						disabled={!$formData.title.trim() || drafting}
-						aria-label="Draft steps with AI"
-						onclick={draftSteps}
-					>
-						<Sparkles class="size-3.5" />
-						{drafting ? 'Drafting…' : 'Draft steps'}
-					</Button>
+					<span class="flex items-center gap-1.5">
+						<Button
+							variant="ghost"
+							size="sm"
+							class="h-7 gap-1 text-xs"
+							aria-label="Add a step"
+							onclick={() =>
+								($formData.steps = [...$formData.steps, { title: '', dependsOnIndex: [] }])}
+						>
+							<Plus class="size-3.5" /> Add one
+						</Button>
+						<Button
+							variant="outline"
+							size="sm"
+							class="h-7 gap-1.5 text-xs"
+							disabled={!$formData.title.trim() || drafting}
+							aria-label="Draft steps with AI"
+							onclick={draftSteps}
+						>
+							<Sparkles class="size-3.5" />
+							{drafting ? 'Drafting…' : 'Draft steps'}
+						</Button>
+					</span>
 				</div>
 				{#if $formData.steps.length}
 					<ul class="space-y-1.5">
@@ -305,7 +319,12 @@
 									aria-label={`Step ${i + 1}`}
 								/>
 								<Input
-									bind:value={$formData.steps[i].estimateMin}
+									bind:value={
+										() => $formData.steps[i].estimateMin,
+										(v) =>
+											($formData.steps[i].estimateMin =
+												typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+									}
 									type="number"
 									min="5"
 									max="4800"
@@ -324,8 +343,16 @@
 									<X class="size-3.5" />
 								</Button>
 							</li>
+							{#if $errors.steps?.[i]?.title?.length || $errors.steps?.[i]?.estimateMin?.length}
+								<li class="text-xs text-destructive">
+									{$errors.steps[i].title?.[0] ?? $errors.steps[i].estimateMin?.[0]}
+								</li>
+							{/if}
 						{/each}
 					</ul>
+					{#if $errors.steps?._errors?.length}
+						<p class="text-xs text-destructive">{$errors.steps._errors[0]}</p>
+					{/if}
 					{#if draftNote}
 						<p class="text-[11px] text-muted-foreground italic">{draftNote}</p>
 					{/if}
@@ -364,6 +391,12 @@
 			</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>
+
+		{#if $allErrors.length}
+			<p class="text-xs text-destructive" role="alert">
+				Almost there. One of the fields above needs a look.
+			</p>
+		{/if}
 
 		<div class="flex justify-end gap-2 pt-1">
 			<Form.Button disabled={$submitting} class="w-full sm:w-auto">

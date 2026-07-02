@@ -73,8 +73,11 @@
 				}
 				onSaved();
 				open = false;
-			} catch {
-				toast.error("Couldn't save the step. Check it doesn't depend on itself through others.");
+			} catch (e) {
+				toast.error("Couldn't save the step.", {
+					description:
+						e instanceof Error ? e.message : "Check it doesn't depend on itself through others."
+				});
 			}
 		}
 	});
@@ -134,7 +137,12 @@
 							min="5"
 							max="4800"
 							step="5"
-							bind:value={$formData.estimateMin}
+							bind:value={
+								() => $formData.estimateMin,
+								(v) =>
+									($formData.estimateMin =
+										typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+							}
 							placeholder="60"
 						/>
 					{/snippet}
@@ -180,7 +188,12 @@
 									min="5"
 									max="4800"
 									step="5"
-									bind:value={$formData.optimisticMin}
+									bind:value={
+										() => $formData.optimisticMin,
+										(v) =>
+											($formData.optimisticMin =
+												typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+									}
 								/>
 							{/snippet}
 						</Form.Control>
@@ -196,7 +209,12 @@
 									min="5"
 									max="9600"
 									step="5"
-									bind:value={$formData.pessimisticMin}
+									bind:value={
+										() => $formData.pessimisticMin,
+										(v) =>
+											($formData.pessimisticMin =
+												typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+									}
 								/>
 							{/snippet}
 						</Form.Control>
