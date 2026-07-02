@@ -71,9 +71,13 @@ export function resolveDayConflicts(
     /** disengagement "sticky" (docs/ATTENTION_STYLE.md §2): buffer after
      *  high-interest blocks; wind-down honestly chases them. Absent = today. */
     sticky?: boolean;
+    /** activation "hard" (§1): dreaded blocks get entry runway (hard to
+     *  enter, fast to leave). Absent = today. */
+    hard?: boolean;
   },
 ): DayResolution {
   const sticky = opts?.sticky === true;
+  const hard = opts?.hard === true;
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
   if (sleep <= wake) sleep += 1440;
@@ -122,9 +126,14 @@ export function resolveDayConflicts(
   };
   const guardedEnd = (block: PlanBlock, e: number): number =>
     sticky && hyperfocusProne(block) ? e + stickyBufferAfter(e) : e;
+  // A dreaded block is hard to ENTER: pad its runway so nothing butts against
+  // its start (the wall is at the door). Its end stays tight, since dreaded
+  // work is left fast, with no reset period (escape, not absorption).
+  const guardedStart = (block: PlanBlock, s: number): number =>
+    hard && block.appeal === "dread" ? s - FOCUS_TUNING.dreadLeadInMin : s;
 
   for (const f of fixed) {
-    placed.push([f.s, guardedEnd(f.block, f.e)]);
+    placed.push([guardedStart(f.block, f.s), guardedEnd(f.block, f.e)]);
     out.push(f.block);
   }
 
@@ -138,7 +147,7 @@ export function resolveDayConflicts(
     .filter(
       (f) => f.block.kind === "work" || (sticky && hyperfocusProne(f.block)),
     )
-    .map((f) => [f.s, guardedEnd(f.block, f.e)]);
+    .map((f) => [guardedStart(f.block, f.s), guardedEnd(f.block, f.e)]);
   const anchorPlaced: Interval[] = [];
   const freeForMeal = (s: number, e: number) =>
     !hardPlaced.some(([a, b]) => overlaps(s, e, a, b)) &&

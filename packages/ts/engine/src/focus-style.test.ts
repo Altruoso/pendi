@@ -247,6 +247,93 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     expect(activationCostOf(dread, 1)).toBeLessThan(0.7);
   });
 
+  it("a dreaded commitment is mandatory but hard to enter: appeal rides its block and it scaffolds", () => {
+    const p = withStyle({ activation: "hard" });
+    const dreaded = {
+      ...p,
+      commitments: p.commitments.map((c) => ({
+        ...c,
+        appeal: "dread" as const,
+      })),
+    };
+    const plan = generateDayPlan(dreaded, DATE);
+    const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
+    expect(work.appeal).toBe("dread");
+    expect(work.activation?.ifThen).toBeTruthy();
+    // Fast to leave: a dreaded block is never treated as absorbing, so no
+    // surfacing cue even with the sticky dial on too.
+    const both = generateDayPlan(
+      {
+        ...dreaded,
+        focusStyle: { activation: "hard", disengagement: "sticky" },
+      },
+      DATE,
+    );
+    const workBoth = both.blocks.find((b) => b.uid.startsWith("commit-"))!;
+    expect(workBoth.recommendation).not.toContain(
+      "A good place to pause when you are ready",
+    );
+  });
+
+  it("hard entry runway: nothing lands butting a dreaded block's start", () => {
+    const baseline = baselineEnergy(profile, DATE);
+    const mkResolve = (over: Partial<PlanBlock>): PlanBlock => ({
+      id: over.uid ?? "x",
+      uid: "x",
+      recurring: false,
+      title: "x",
+      start: `${DATE}T12:00:00Z`,
+      end: `${DATE}T12:30:00Z`,
+      kind: "personal",
+      energy: "medium",
+      recommendation: "",
+      activityType: "other",
+      energyRequirement: 0.5,
+      expectedEnergyDelta: 0,
+      value: 0.5,
+      ...over,
+    });
+    const blocks = [
+      mkResolve({
+        uid: "commit-class",
+        title: "Coaching class",
+        start: `${DATE}T18:00:00Z`,
+        end: `${DATE}T20:00:00Z`,
+        kind: "work",
+        activityType: "focus",
+        appeal: "dread",
+      }),
+      mkResolve({
+        uid: "goal-read",
+        title: "Reading",
+        start: `${DATE}T17:30:00Z`,
+        end: `${DATE}T18:00:00Z`,
+        recurring: true,
+        activityType: "leisure",
+      }),
+    ];
+    // Without the dial: the goal may sit flush against the class start.
+    const bare = resolveDayConflicts(blocks, profile, DATE, baseline);
+    const bareRead = bare.blocks.find((b) => b.uid === "goal-read");
+    expect(bareRead?.end.slice(11, 16)).toBe("18:00");
+    // With activation hard: the class gets entry runway, so the flush goal
+    // relocates clear of the lead-in (ends at or before 17:50).
+    const hard = resolveDayConflicts(
+      blocks,
+      profile,
+      DATE,
+      baseline,
+      new Set(),
+      {
+        hard: true,
+      },
+    );
+    const read = hard.blocks.find((b) => b.uid === "goal-read");
+    if (read) {
+      expect(read.end.slice(11, 16) <= "17:50").toBe(true);
+    }
+  });
+
   it("meals, rest, wind-down and the gentle start are never scaffolded", () => {
     const plan = generateDayPlan(withStyle({ activation: "hard" }), DATE);
     for (const b of plan.blocks) {

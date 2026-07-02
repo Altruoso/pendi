@@ -462,6 +462,10 @@ export const FOCUS_TUNING = {
    */
   stickyBufferMin: 15,
   stickyBufferPreSleepMin: 25,
+  /** §1/§2 asymmetry — a DREADED block is hard to enter (extra runway before
+   *  its start when the activation dial is on) and fast to leave (no reset
+   *  period after; its end is a relief moment, not a momentum anchor). */
+  dreadLeadInMin: 10,
   /** timeSense §5 — transition breathing room between placed goal blocks
    *  doubles (GAP 10 → 20): variance is the bigger problem than bias
    *  (precision g = 0.66 > accuracy g = 0.40, Zheng 2022). */

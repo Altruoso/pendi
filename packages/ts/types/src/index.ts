@@ -250,6 +250,10 @@ export const Commitment = z.object({
    *  also be social and/or leisure (the weekly team dinner, community
    *  service, a standing volunteer shift). Unset → ["obligation"]. */
   natures: z.array(NatureTag).optional(),
+  /** How this commitment sits with them — see {@link TaskAppeal}. A dreaded
+   *  coaching class is still mandatory, but it's hard to enter (extra lead-in,
+   *  a scaffold) and fast to leave (no reset period after). */
+  appeal: TaskAppeal.optional(),
 });
 export type Commitment = z.infer<typeof Commitment>;
 
@@ -1527,6 +1531,8 @@ export const Pursuit = z.object({
   linkedGoalLabel: z.string().optional(),
   /** Recovery experiences a session affords (docs/GOALS.md). */
   affordances: z.array(RecoveryAffordance).optional(),
+  /** How this pursuit sits with them — see {@link TaskAppeal}. */
+  appeal: TaskAppeal.optional(),
   /** Combinable nature tags (see NatureTag) — whose time, what character. */
   nature: NatureTags.default(["personal"]),
   /** Manual shelf position (drag to reorder) — lower first, unset sinks. */
@@ -1552,6 +1558,7 @@ export const CreatePursuitRequest = z.object({
   exam: PursuitExam.optional(),
   linkedGoalLabel: z.string().optional(),
   affordances: z.array(RecoveryAffordance).optional(),
+  appeal: TaskAppeal.optional(),
   nature: z.array(NatureTag).optional(),
 });
 export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
@@ -3327,6 +3334,8 @@ export const Todo = z.object({
   /** "Break it down" checklist. Manual path: the user types them; AI only
    *  prefills the same editable list. */
   subtasks: z.array(TodoSubtask).max(20).optional(),
+  /** How this task sits with them — see {@link TaskAppeal}. */
+  appeal: TaskAppeal.optional(),
   createdAt: z.iso.datetime(),
   completedAt: z.iso.datetime().optional(),
 });
@@ -3343,6 +3352,7 @@ export const CreateTodoRequest = z.object({
   estimatedMin: z.number().int().min(5).max(480).optional(),
   firstStep: z.string().max(200).optional(),
   ifThen: z.string().max(240).optional(),
+  appeal: TaskAppeal.optional(),
   /** Subtask titles; ids are assigned at the data boundary. */
   subtasks: z
     .array(

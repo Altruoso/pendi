@@ -7,7 +7,7 @@
 	// "Break it down" is the manual activation scaffold (docs/ATTENTION_STYLE.md):
 	// subtask checklist + a tiny first step + an if-then plan. AI may only prefill
 	// these same fields; the user's edit always wins.
-	import type { Todo } from '@pendi/types';
+	import type { TaskAppeal, Todo } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
@@ -36,6 +36,7 @@
 				firstStep?: string;
 				ifThen?: string;
 				subtasks?: SubtaskDraft[];
+				appeal?: TaskAppeal;
 			},
 			existing: Todo | null
 		) => void;
@@ -77,6 +78,7 @@
 	let firstStep = $state('');
 	let ifThen = $state('');
 	let subtasks = $state<SubtaskDraft[]>([]);
+	let appeal = $state<TaskAppeal | undefined>(undefined);
 	let newStep = $state('');
 	let breakdownOpen = $state(false);
 
@@ -99,6 +101,7 @@
 		firstStep = todo?.firstStep ?? '';
 		ifThen = todo?.ifThen ?? '';
 		subtasks = (todo?.subtasks ?? []).map((s) => ({ ...s }));
+		appeal = todo?.appeal;
 		newStep = '';
 		// The scaffold starts folded (plain block first, upgrade second) but opens
 		// itself when this to-do already carries one.
@@ -129,7 +132,8 @@
 				emailReminder: email,
 				firstStep: firstStep.trim() || undefined,
 				ifThen: ifThen.trim() || undefined,
-				subtasks: steps.length ? steps : undefined
+				subtasks: steps.length ? steps : undefined,
+				appeal
 			},
 			todo
 		);
@@ -167,6 +171,25 @@
 					>
 						{op.label}
 						<span class="block text-[10px] font-normal opacity-80">{op.hint}</span>
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div class="space-y-1.5">
+			<span class="text-xs font-medium text-muted-foreground">How is it for you? (optional)</span>
+			<div class="flex gap-1.5">
+				{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+					{@const on = appeal === a.v}
+					<button
+						type="button"
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => (appeal = on ? undefined : (a.v as TaskAppeal))}
+					>
+						{a.l}
 					</button>
 				{/each}
 			</div>

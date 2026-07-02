@@ -1,6 +1,12 @@
 <script lang="ts">
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile, Commitment, CommitmentType, Weekday } from '@pendi/types';
+	import type {
+		OnboardingProfile,
+		Commitment,
+		CommitmentType,
+		Weekday,
+		TaskAppeal
+	} from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -265,6 +271,31 @@
 			<p class="text-xs text-muted-foreground">
 				Obligated either way, but a team dinner or volunteer shift can feed your social and leisure
 				needs too, and the balance view will see it.
+			</p>
+		</div>
+
+		<div class="space-y-1">
+			<Label class="text-xs">
+				How is it for you? <span class="font-normal text-muted-foreground">(optional)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+					{@const on = draft.appeal === a.v}
+					<button
+						type="button"
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => (draft.appeal = on ? undefined : (a.v as TaskAppeal))}
+					>
+						{a.l}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				Still happens either way. A dreaded class gets extra runway into it and a tiny first step;
+				leaving it needs no wind-down, so the time right after stays free.
 			</p>
 		</div>
 

@@ -78,6 +78,7 @@
 			firstStep?: string;
 			ifThen?: string;
 			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		},
 		existing: Todo | null
 	) {
@@ -90,7 +91,8 @@
 				notBefore: data.notBefore,
 				firstStep: data.firstStep,
 				ifThen: data.ifThen,
-				subtasks: data.subtasks
+				subtasks: data.subtasks,
+				appeal: data.appeal
 			});
 		} else {
 			ctx.todos.add(data.title, {
@@ -101,7 +103,8 @@
 				emailReminder: data.emailReminder,
 				firstStep: data.firstStep,
 				ifThen: data.ifThen,
-				subtasks: data.subtasks
+				subtasks: data.subtasks,
+				appeal: data.appeal
 			});
 		}
 	}

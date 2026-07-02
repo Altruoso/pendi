@@ -17,6 +17,7 @@ import type {
 	ProjectStep,
 	Reminder,
 	Rhythm,
+	TaskAppeal,
 	TimeKind,
 	Todo,
 	TreeSpec,
@@ -184,6 +185,7 @@ export interface WidgetContext {
 				firstStep?: string;
 				ifThen?: string;
 				subtasks?: { id?: string; title: string; done: boolean }[];
+				appeal?: TaskAppeal;
 			}
 		) => void;
 		/** Patch an existing to-do (deadline / reminder time / priority / notBefore /
@@ -199,6 +201,7 @@ export interface WidgetContext {
 				firstStep?: string;
 				ifThen?: string;
 				subtasks?: { id?: string; title: string; done: boolean }[];
+				appeal?: TaskAppeal;
 			}
 		) => void;
 		toggle: (todo: Todo, done: boolean) => void;

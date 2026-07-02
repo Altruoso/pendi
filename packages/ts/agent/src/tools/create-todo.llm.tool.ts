@@ -5,6 +5,7 @@ const Input = z.object({
   title: z.string().min(1).max(200),
   deadline: z.string().regex(DATE).optional(),
   remindAt: z.iso.datetime().optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
 });
 
 export const createTodoTool: LlmTool = {
@@ -18,6 +19,12 @@ export const createTodoTool: LlmTool = {
         title: { type: "string" },
         deadline: { type: "string", description: "YYYY-MM-DD" },
         remindAt: { type: "string", description: "ISO datetime" },
+        appeal: {
+          type: "string",
+          enum: ["dread", "love"],
+          description:
+            "Only when the user said how the task sits with them. Never guessed.",
+        },
       },
       required: ["title"],
     },
@@ -28,6 +35,7 @@ export const createTodoTool: LlmTool = {
       title: req.title,
       deadline: req.deadline,
       remindAt: req.remindAt,
+      appeal: req.appeal === "neutral" ? undefined : req.appeal,
       status: "open",
       createdAt: new Date().toISOString(),
     });

@@ -178,6 +178,17 @@ export function buildBaseSchedule(
     SA: [],
     SU: [],
   };
+  // Ends of dreaded blocks per weekday: relief moments, not momentum anchors
+  // (the anchor must be reinforcing — Mace 1988; Zuluaga & Normand 2008).
+  const dreadEnds: Record<Weekday, number[]> = {
+    MO: [],
+    TU: [],
+    WE: [],
+    TH: [],
+    FR: [],
+    SA: [],
+    SU: [],
+  };
   const markBusy = (days: Weekday[], s: number, e: number) => {
     for (const d of days.length ? days : ORDER) busy[d].push([s, e]);
   };
@@ -328,12 +339,23 @@ export function buildBaseSchedule(
           ? `${cap(c.label)} — at ${c.location}.`
           : `${cap(c.label)}.`,
         natures: cNatures,
+        ...(c.appeal ? { appeal: c.appeal } : {}),
       });
     });
     // Reserve the commute buffer around the commitment so nothing is scheduled
-    // into the time it takes to get there and back.
+    // into the time it takes to get there and back. A DREADED commitment is
+    // hard to enter (extra lead-in — the wall is at the door) but fast to
+    // leave (escape, no reset period), so only its START pads further; its
+    // end is also a poor momentum anchor (tracked below).
     const commute = c.commuteMin ?? 0;
-    markBusy(c.days, cs - commute, ce + commute);
+    const leadIn =
+      profile.focusStyle?.activation === "hard" && c.appeal === "dread"
+        ? FOCUS_TUNING.dreadLeadInMin
+        : 0;
+    markBusy(c.days, cs - commute - leadIn, ce + commute);
+    if (c.appeal === "dread") {
+      for (const d of c.days) dreadEnds[d].push(ce + commute);
+    }
   });
 
   // Wind down (daily) — a consistent pre-sleep routine is one of the
@@ -487,7 +509,12 @@ export function buildBaseSchedule(
       // for starting directly AFTER an already-placed block — direction only,
       // never before. 0 unless the activation dial is "hard".
       const momentum =
-        highActivation && dayBusy.some(([, b]) => Math.abs(s - pad - b) <= 5)
+        highActivation &&
+        dayBusy.some(
+          ([, b]) =>
+            Math.abs(s - pad - b) <= 5 &&
+            !dreadEnds[freeDays[0]].some((d) => Math.abs(d - b) <= 1),
+        )
           ? FOCUS_TUNING.anchorAfterBonus
           : 0;
       // Load shape (§4): shorter-varied interleaves (same-category adjacency
@@ -537,6 +564,9 @@ export function buildBaseSchedule(
     if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
     blocks.push(goalBlock(goal, best.s, best.days));
     markBusy(best.days, best.s - pad, best.s + dur + pad);
+    if (goal.appeal === "dread") {
+      for (const d of best.days) dreadEnds[d].push(best.s + dur + pad);
+    }
     for (const d of best.days) {
       placedGoals[d].push({
         s: best.s - pad,
@@ -1378,6 +1408,7 @@ function placeExamPractice(
       expectedEnergyDelta: defaultDelta("focus"),
       value: 0.75,
       natures: ["obligation"],
+      ...(p.appeal ? { appeal: p.appeal } : {}),
     });
     if (clash) {
       notes.push(
@@ -1599,6 +1630,7 @@ export function expandSchedule(
     pinned,
     {
       sticky: profile.focusStyle?.disengagement === "sticky",
+      hard: profile.focusStyle?.activation === "hard",
     },
   );
   blocks = resolution.blocks;

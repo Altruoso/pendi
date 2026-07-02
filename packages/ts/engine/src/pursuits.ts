@@ -797,6 +797,7 @@ export function placePursuitBlock(
     ),
     value: obligation ? 0.7 : 0.6,
     natures: p.nature,
+    ...(p.appeal ? { appeal: p.appeal } : {}),
   };
 }
 
@@ -948,6 +949,7 @@ export function composeFinishPush(
           ? 0.6
           : 0.35,
       value: 0.65,
+      ...(pursuit.appeal ? { appeal: pursuit.appeal } : {}),
       recommendation: `This slot is spoken for — it's how the ending of ${pursuit.title} happens. Everything else comes back after ${range.to}.`,
       natures: pursuit.nature,
     }),

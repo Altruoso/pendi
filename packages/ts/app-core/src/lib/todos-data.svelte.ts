@@ -32,6 +32,7 @@ class TodosData {
 			firstStep?: string;
 			ifThen?: string;
 			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		}
 	) => {
 		const t = title.trim();
@@ -46,7 +47,8 @@ class TodosData {
 				emailReminder: opts?.emailReminder ?? false,
 				firstStep: opts?.firstStep,
 				ifThen: opts?.ifThen,
-				subtasks: opts?.subtasks
+				subtasks: opts?.subtasks,
+				appeal: opts?.appeal
 			});
 			this.items = [created, ...this.items];
 		} catch {
@@ -68,6 +70,7 @@ class TodosData {
 			firstStep?: string;
 			ifThen?: string;
 			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		}
 	) => {
 		// Subtask rows need stable ids (the entity requires them); mint any the

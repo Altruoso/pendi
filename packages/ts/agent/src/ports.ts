@@ -25,6 +25,7 @@ import type {
   Reminder,
   Pursuit,
   CreatePursuitRequest,
+  UpdatePursuitRequest,
   Rhythm,
   LogPursuitProgressRequest,
   PursuitLogEntry,
@@ -146,6 +147,11 @@ export interface ProfilesPort {
 export interface PursuitsPort {
   list(userId: string): Promise<Pursuit[]>;
   create(userId: string, req: CreatePursuitRequest): Promise<Pursuit>;
+  update(
+    userId: string,
+    id: string,
+    req: UpdatePursuitRequest,
+  ): Promise<Pursuit>;
   logProgress(
     userId: string,
     id: string,

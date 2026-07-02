@@ -46,6 +46,7 @@ export const listProjectsTool: LlmTool = {
             loggedMin: s.loggedMin,
             dependsOn: s.dependsOn,
             targetDate: s.targetDate,
+            appeal: s.appeal,
           })),
           schedule: {
             projectedFinish: d.schedule.projectedFinish,

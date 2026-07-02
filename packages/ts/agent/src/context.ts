@@ -95,10 +95,18 @@ export async function buildContextBlock(
         label: a.label,
         tags: a.tags,
       })),
-      goals: profile.goals.map((g) => `${g.label} (${g.category})`),
-      commitments: profile.commitments.map(
-        (c) => `${c.label} ${c.days.join(",")} ${c.start}-${c.end}`,
+      goals: profile.goals.map(
+        (g) =>
+          `${g.label} (${g.category}${g.appeal ? `, ${g.appeal === "love" ? "loves it" : "not their thing"}` : ""})`,
       ),
+      commitments: profile.commitments.map(
+        (c) =>
+          `${c.label} ${c.days.join(",")} ${c.start}-${c.end}${c.appeal ? ` (${c.appeal === "love" ? "loves it" : "not their thing"})` : ""}`,
+      ),
+      // Attention style (docs/ATTENTION_STYLE.md): the dials gate machinery;
+      // per-task appeal decides which blocks it touches. Set via
+      // set_focus_style / set_task_appeal — only ever from their own words.
+      focusStyle: profile.focusStyle ?? undefined,
     },
     // Real device data (sleep, naps, workouts, recovery) — the energy
     // curve behind todayPlan already accounts for it. `bedtime` is the

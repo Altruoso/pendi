@@ -43,8 +43,13 @@ the norm, not the exception). So a dial only turns machinery on; which blocks
 it touches is decided per task:
 
 - **`appeal`** — the person's own per-task call (`dread | neutral | love`),
-  settable on events, recurring practices, and project steps. It wins
-  outright: love ⇒ engagement 1, dread ⇒ 0.
+  settable on events, commitments, recurring practices, pursuits, to-dos, and
+  project steps. It wins outright: love ⇒ engagement 1, dread ⇒ 0. A dreaded
+  commitment is still mandatory, but it is hard to ENTER (entry runway
+  `dreadLeadInMin = 10` when the activation dial is on, plus a scaffold) and
+  fast to LEAVE (no reset period after; its end is a relief moment, never a
+  momentum anchor — the anchor must be reinforcing, Mace 1988 / Zuluaga &
+  Normand 2008).
 - **Engagement floor** (when appeal is unset), `engagementOf` in
   `focus-style.ts`: base `0.4`, `+0.35` for a featured interest or tracked
   release, `+0.3` for a leisure character the user gave the entity

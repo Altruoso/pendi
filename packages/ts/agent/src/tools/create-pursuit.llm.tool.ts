@@ -20,6 +20,7 @@ const Input = z.object({
   total: z.number().positive().optional(),
   current: z.number().min(0).default(0),
   targetDate: z.string().regex(DATE).optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
 });
 
 /** Mirrors the pursuit editor form 1:1. */
@@ -70,6 +71,12 @@ export const createPursuitTool: LlmTool = {
           description: "Progress already made, in units",
         },
         targetDate: { type: "string", description: "YYYY-MM-DD, optional" },
+        appeal: {
+          type: "string",
+          enum: ["dread", "love"],
+          description:
+            "Only when the user said how it sits with them ('forcing myself through this book' -> dread; 'my comfort game' -> love). Never guessed.",
+        },
       },
       required: ["title", "kind"],
     },
@@ -87,6 +94,7 @@ export const createPursuitTool: LlmTool = {
         minPerUnit: req.unit === "hours" ? 60 : undefined,
       },
       targetDate: req.targetDate,
+      appeal: req.appeal === "neutral" ? undefined : req.appeal,
     });
     const endowed =
       req.current > 0 && req.total

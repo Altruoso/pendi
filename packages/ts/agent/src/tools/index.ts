@@ -40,6 +40,7 @@ import { createProjectTool } from "./create-project.llm.tool";
 import { addProjectStepsTool } from "./add-project-steps.llm.tool";
 import { logProjectStepTool } from "./log-project-step.llm.tool";
 import { updateProjectTool } from "./update-project.llm.tool";
+import { setTaskAppealTool } from "./set-task-appeal.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -78,6 +79,7 @@ export const LLM_TOOLS: LlmTool[] = [
   addProjectStepsTool,
   logProjectStepTool,
   updateProjectTool,
+  setTaskAppealTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);
