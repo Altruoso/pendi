@@ -18,11 +18,14 @@ import type {
 import {
   blockSlug,
   buildBaseSchedule,
+  computeProjectAllocation,
   resolveSchedule,
   expandSchedule,
   effectiveAssignee,
+  sortSteps,
   wakeOverrideOf,
 } from '@pendi/engine';
+import type { ProjectAllocation, ProjectMember } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { ProfileRepository } from '../profile/profile.repository';
 import {
@@ -44,6 +47,7 @@ import {
   healthContextFor,
   pursuitContextFor,
   today,
+  todayInTz,
   addDays,
 } from '@pendi/engine';
 
@@ -249,6 +253,45 @@ export class PlansService {
       const a = effectiveAssignee(s);
       return a == null ? ownedIds.has(s.projectId) : a === userId;
     };
+    // The ideal timeline anchors at the USER's local today (their profile's
+    // resolved timezone; UTC fallback) — the plan's `date` arrives client-
+    // local, and comparing it against a UTC anchor would blank the real
+    // today every evening west of UTC.
+    const projectsRefDate = todayInTz(profile.location?.timezone);
+    // Group projects run member-PARALLEL: the day places sessions from the
+    // allocation's per-member walk (the same windows the project timeline
+    // shows), so the two surfaces can never disagree. The allocation math
+    // only needs the roster rows, never resolved users. Best-effort.
+    const projectAllocWindows: Record<
+      string,
+      NonNullable<ProjectAllocation['windows']>
+    > = {};
+    for (const p of projects) {
+      try {
+        const rows = (await this.projectMembers.listByProject(p.id)).filter(
+          (r) => r.status !== 'invited',
+        );
+        if (rows.length < 2) continue;
+        const roster: ProjectMember[] = rows.map((r) => ({
+          user: { id: r.user, name: '', email: '' },
+          role: r.role,
+          dailyCapacityMin: r.dailyCapacityMin ?? 60,
+          workingDays: r.workingDays,
+          timeOff: r.timeOff ?? [],
+          skills: r.skills ?? [],
+          status: r.status ?? 'member',
+        }));
+        const windows = computeProjectAllocation(
+          p,
+          sortSteps(projectSteps[p.id] ?? []),
+          roster,
+          projectsRefDate,
+        ).windows;
+        if (windows) projectAllocWindows[p.id] = windows;
+      } catch {
+        /* member-parallel windows are best-effort; the fill always stands */
+      }
+    }
     // User-logged actuals for this cycle: reality over allotment for unmet-need
     // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
     const actuals = (
@@ -262,6 +305,10 @@ export class PlansService {
       projects,
       projectSteps,
       myProjectStep,
+      // The ideal timeline anchors at the user's real today: a future day's
+      // plan shows THAT day's planned sessions, a past day's history only.
+      projectsRefDate,
+      projectAllocWindows,
       actuals,
     });
 

@@ -33,7 +33,7 @@ import {
   computeProjectListItem,
   computeProjectSchedule,
   sortSteps,
-  today,
+  todayInTz,
   wouldCreateCycle,
   PROJECT_TUNING,
 } from '@pendi/engine';
@@ -210,6 +210,14 @@ export class ProjectsService {
     return profile?.focusStyle?.timeSense === 'optimistic';
   }
 
+  /** The user's LOCAL today (profile timezone, UTC fallback) — the anchor for
+   *  every schedule read, so the timeline and the day plan agree with the
+   *  user's wall clock, never the server's. */
+  private async refDateFor(userId: string): Promise<string> {
+    const profile = await this.profiles.get(userId).catch(() => null);
+    return todayInTz(profile?.location?.timezone);
+  }
+
   /** The detail payload: entity + topologically sorted steps + a schedule
    *  recomputed on every read, like a day plan (never persisted). */
   private async buildDetail(
@@ -218,11 +226,13 @@ export class ProjectsService {
     steps: ProjectStep[],
   ): Promise<ProjectDetail> {
     const ordered = sortSteps(steps);
-    const optimistic = await this.optimisticFor(userId);
+    const profile = await this.profiles.get(userId).catch(() => null);
+    const optimistic = profile?.focusStyle?.timeSense === 'optimistic';
+    const refDate = todayInTz(profile?.location?.timezone);
     const schedule = computeProjectSchedule(
       project,
       ordered,
-      { refDate: today() },
+      { refDate },
       { optimistic },
     );
     // Group projects run member-PARALLEL: with two or more accepted hands the
@@ -243,7 +253,7 @@ export class ProjectsService {
           project,
           ordered,
           roster,
-          today(),
+          refDate,
         ).windows;
         if (windows) {
           schedule.steps = schedule.steps.map((p) =>
@@ -312,7 +322,7 @@ export class ProjectsService {
       const shared = await this.sharedEntry(m.project);
       if (shared) entries.push(shared);
     }
-    const ctx = { refDate: today() };
+    const ctx = { refDate: await this.refDateFor(userId) };
     return entries
       .sort((a, b) => shelfOrder(a.project, b.project))
       .map((e) => computeProjectListItem(e.project, e.steps, ctx));
@@ -488,11 +498,13 @@ export class ProjectsService {
         'estimateMin',
         'optimisticMin',
         'pessimisticMin',
-        // Their timeline is theirs to steer: the finish target and the
-        // start-no-earlier-than a dragged bar writes.
+        // Their timeline is theirs to steer: the finish target, the
+        // start-no-earlier-than a dragged bar writes, per-day minute pins,
+        // and their own declared break periods.
         'targetDate',
         'notBefore',
         'dayBudgets',
+        'breaks',
       ]);
       const keys = Object.keys(patch);
       const mineOnly =
@@ -1005,7 +1017,12 @@ export class ProjectsService {
     const accepted = members.filter((m) => m.status !== 'invited');
     const allocation =
       unfinished && accepted.length > 1
-        ? computeProjectAllocation(project, steps, accepted, today())
+        ? computeProjectAllocation(
+            project,
+            steps,
+            accepted,
+            await this.refDateFor(ownerId),
+          )
         : undefined;
     return { members, ...(allocation ? { allocation } : {}) };
   }

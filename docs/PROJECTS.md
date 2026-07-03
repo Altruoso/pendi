@@ -30,12 +30,19 @@ with per-number extractions in
   `workingDays`.
 - A **step** is a leaf work package: three-point effort, optional
   `dependsOn` (a DAG; cycles rejected at the door), optional `targetDate`,
-  a status (`todo | in-progress | done`), and logged minutes. "Blocked" is
+  a status (`todo | in-progress | done`), logged minutes, and three pieces
+  of the user's own hand the fill honors: `notBefore` (start no earlier
+  than — the classic SNET constraint, what dragging a bar's start writes),
+  `dayBudgets` (per-day minute pins: "on THIS date, exactly N minutes";
+  0 = a rest day for the step), and `breaks` (declared pause periods —
+  inclusive date ranges that get literally zero minutes). "Blocked" is
   always derived from `dependsOn`, never stored.
 - Everything the engine computes (`ProjectSchedule`) is **recomputed like a
   day plan** — no schedule state is persisted, so replanning is free and the
   baseline can never go stale (Herroelen & Leus 2002: continuously updating
-  the chain beats frozen baselines with arbitrary triggers).
+  the chain beats frozen baselines with arbitrary triggers). Pins and SNET
+  dates are user INPUT stored on the step — confirmations the fill schedules
+  around — never computed schedule state.
 
 Step granularity follows the WBS tradition scaled to one person: the 100%
 rule and mutual exclusivity are invariants (NASA/SP-2010-3404; PMI's 8/80 is
@@ -128,24 +135,43 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
 
 A serial fill (the user is one resource) walks working days from today:
 
-- Day capacity = `dailyBudgetMin` (default `defaultDailyBudgetMin = 60`),
-  bounded at placement time by the day's real obligated ceiling
-  (`obligatedCeilingFor`, docs/GOALS.md).
+- Day capacity = `dailyBudgetMin` (default `defaultDailyBudgetMin = 60`);
+  at placement time the day's real obligated ceiling (`obligatedCeilingFor`,
+  docs/GOALS.md) is watched as an honest NOTE, never a gate — reserved work
+  is never silently dropped.
 - Steps fill in topological order (`dependsOn` first, then `order`), **one
   step in progress at a time** (`wipStepsPerSession = 1`): interleaving
   cognitively distinct work burns real switch cost (Rubinstein 2001: 0.65–1.0 s
   per elementary switch, growing with complexity; Mark 2005: 25 min 26 s to
   resume a dropped thread). Little's Law (Little 1961: `L = λW`) is surfaced
-  as copy when many projects run at once — with ~1 session/day and 3 projects
-  in flight, each advances every ~3 days; a soft cap
+  as copy when many projects run at once — a soft cap
   `projectsInFlightSoftCap = 3` warns, never forbids.
-- Sessions clamp to `[sessionMinMin = 25, sessionMaxMin = 90]` — the 90-min
-  ceiling doubles as the hyperfocus overrun cap (docs/ATTENTION_STYLE.md).
-  After ~100 min of cognitively demanding same-project work the plan inserts a
-  real break, not a micro one (`macroBreakMin = 15`): micro-breaks restore
-  vigor/fatigue (d ≈ 0.35) but demonstrably NOT performance on cognitive work
-  (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better,
-  never working better.
+- AUTO-FILLED sessions clamp to `[sessionMinMin = 25, sessionMaxMin = 90]` —
+  the 90-min ceiling doubles as the hyperfocus overrun cap
+  (docs/ATTENTION_STYLE.md). After ~100 min of cognitively demanding
+  same-project work the plan inserts a real break, not a micro one
+  (`macroBreakMin = 15`): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
+  demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu
+  2022) — so break copy promises feeling better, never working better.
+- **Pins beat gates.** A `dayBudgets` pin is the user's explicit call for a
+  date: the fill allocates the pinned minutes VERBATIM — skipping the
+  dependency gate, the `notBefore` gate, the session clamp, the shared daily
+  budget, and even the step's remaining effort ("I intend to take 120
+  minutes on this" stands whatever the estimate says; only the bookkeeping
+  of what's left caps at the remainder). Future pinned minutes stay reserved
+  so the auto-fill can never eat the effort a pinned day is owed; a 0-minute
+  pin keeps the day clear of that step. Pins are how the timeline and the
+  day plan talk BOTH ways: resizing a placed session block on a day writes
+  that date's pin, and pinning a date on the timeline changes what that
+  day's plan holds.
+- **Breaks beat everything.** A declared break period (`step.breaks`, an
+  inclusive date range written from the timeline's bar menu) is absolute:
+  the fill and the group walk assign literally ZERO minutes inside it —
+  no auto session, and a pin on a break day neither lands nor reserves
+  effort. Stepping away from one step for a stretch is a first-class,
+  guilt-free move: the schedule flows around the break and picks the step
+  back up the day after, recomputed like everything else. (A whole-project
+  pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
   `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
 
@@ -214,32 +240,52 @@ Carlo** (`mcIterations = 5000`, within the 2.5k–10k industry band):
   percentile (GAO uses P80 as the conservative promise; agile practice
   standardizes P85).
 
-## Which step gets today's session (WSJF)
+## The day mirrors the ideal timeline
 
-Deciding _today's_ project session among active projects reuses the urgency
-doctrine (`urgency.ts`, docs/GOALS.md) via Smith's rule — sequencing by
-weight/remaining-duration is provably optimal for total weighted completion
-time on a single processor (Smith 1956; WSJF is this rule with weight = cost
-of delay, Reinertsen 2009 — practitioner naming, peer-reviewed math):
+`placeProjectBlocks` lays EVERY session the fill (or, on group projects,
+the allocation's member-parallel walk) plans for a date onto that day's
+plan — one block per (project, step) session: `kind: "work"`,
+`activityType: "focus"`, uid `project-<projectId>-<stepId>`. The day plan
+and the timeline view are one computation read two ways, so the two
+surfaces can never disagree:
 
-```
-score(project) = urgencyScore(deadline → targetDate) / remainingDays
-```
+- **Accepted work reserves its time.** A step assigned-and-accepted (or the
+  owner's own/unassigned work) holds its planned days whether it is blocked
+  today or starts weeks out. A blocked step's sessions sit where the fill
+  projects them — after its dependencies finish IN THE PLAN — so only a pin
+  can put a still-blocked step's work on a day, and that block wears an
+  honest "waits on X" chip. A proposed hand-off is nobody's work until
+  consented.
+- **Anchored at the real today.** The fill runs from `projectsRefDate` (the
+  actual today), so a future day's plan shows THAT day's planned sessions,
+  never a fresh restart, and past days hold history only. Nothing is
+  stored: any change to steps, assignments, pins, or dates reflows every
+  member's days on the next read (the Herroelen & Leus stance, unchanged).
+- **The user's hand stays on top.** A day's block is dismissable via the
+  ordinary `exclude` override on its uid (the UI writes a 0-minute pin
+  alongside, so the timeline shows the day going quiet); moving it writes a
+  position-only `modify` override the placer honors; resizing writes the
+  date's pin — the pin is the single truth for minutes, never duplicated
+  into an override. Overrides on `project-` uids are always PATCHES over the
+  placed session (legacy `add` rows included), never a second materialized
+  block.
+- **Ceilings inform, never gate.** Obligation-natured sessions count against
+  the obligated ceiling (docs/GOALS.md), but a day past its ceiling gets an
+  honest note instead of silently dropped work; a day too full to hold every
+  session at size notes the trim. When the day is tight, the
+  earliest-target-date project takes the best slot.
 
-with an **EDD override** — if any candidate would miss its deadline under
-WSJF order, the at-risk subset sorts by earliest deadline instead (EDD
-minimizes maximum tardiness, also Smith 1956). Ties break toward the
-longest-untouched project (anti-starvation). Within the chosen project, the
-next step is simply the first unblocked step in topological order, least
-slack first.
-
-`placeProjectBlock` then places at most **one** project session into the
-day's free time, mirroring `placePursuitBlock`: obligation-natured projects
-take daytime slots and count against the obligated ceiling; the block is
-`kind: "work"`, `activityType: "focus"`, uid `project-<projectId>-<stepId>`.
-Exam practice keeps strict precedence (a dated exam outranks a project
-session); pursuits place after projects (leisure yields to deadline work,
+Exam practice keeps strict precedence (a dated exam outranks project
+sessions); pursuits place after projects (leisure yields to deadline work,
 except on you-time-starved days — the existing doctrine).
+
+For pick-ONE surfaces ("what first?"), the WSJF/EDD ordering remains
+available (`pickTodayProject`), reusing the urgency doctrine (`urgency.ts`,
+docs/GOALS.md) via Smith's rule — `score = urgencyScore(targetDate) /
+remainingDays`, provably optimal for total weighted completion time on a
+single processor — with an **EDD override** for any at-risk subset (EDD
+minimizes maximum tardiness; both Smith 1956) and anti-starvation tiebreaks
+toward the longest-untouched project.
 
 ## Group projects (hosted): dividing the work
 
@@ -256,9 +302,11 @@ Vanhoucke 2025; Snauwaert & Vanhoucke 2023):
    scheduled around.
 3. Parallel schedule-generation over calendar days (natively absorbs time off
    and per-day capacity): at each day, start eligible steps in priority order
-   — **min LF first, tie-break most-total-successors, then min LS, then id**
-   (LFT is the best-performing classic rule: within ~1.4–2.9% of best-known
-   on standard benchmarks).
+   — **min LF first, tie-break most-total-successors, then min LS, then the
+   user's own drag order, then id** (LFT is the best-performing classic rule:
+   within ~1.4–2.9% of best-known on standard benchmarks; the order tiebreak
+   is the human's say once the deadline math is exhausted — dragging a bar
+   earlier re-ranks it).
 4. Assignment per step: among qualified members, pick the one who **finishes
    it earliest** given current load and calendar (min-completion-time), with
    scarce-skill members reserved for the steps that need them (lowest-breadth
@@ -268,6 +316,16 @@ Vanhoucke 2025; Snauwaert & Vanhoucke 2023):
    tradition, Vermeire & Vanhoucke 2025; labeled tunable).
 5. A manual assignment always wins: the engine proposes for unassigned steps
    only and reschedules around the user's picks.
+
+Assignment is consent-gated end to end: joining the roster starts as an
+INVITE (`project_member.status: "invited"` — no project access until the
+person accepts, declining always available), and a step handed to someone
+else starts `assigneeStatus: "proposed"`, counting as NOBODY's work until
+the delegate accepts (absent = accepted, covering self-pickup and legacy
+rows). Only an ACCEPTED assignment reserves time on someone's day, and that
+reservation follows the allocation's member-parallel windows — each
+member's day plan mirrors the same timeline everyone sees, recomputed for
+everyone on every change.
 
 Expected quality at Pendi scale (tens of steps, 2–8 people): effectively
 optimal, in milliseconds, with zero model calls.

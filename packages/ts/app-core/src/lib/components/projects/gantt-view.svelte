@@ -13,10 +13,12 @@
 	 * parallelism is literally visible). Pure presentational: no api calls.
 	 */
 	import type { ProjectMember, ProjectSchedule, ProjectStep, ProjectStepPlan } from '@pendi/types';
-	import { addDays } from '@pendi/engine';
+	import { addDays, onBreak } from '@pendi/engine';
 	import { formatDuration } from '@pendi/types';
-	import { CalendarDays, Check } from '@lucide/svelte';
+	import { CalendarDays, Check, Clock, Coffee } from '@lucide/svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import * as Avatar from '@pendi/ui/avatar';
+	import { Button } from '@pendi/ui/button';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { initialsFromName } from '$lib/avatar.js';
 	import { memberColor, memberHsl } from './member-colors.js';
@@ -39,6 +41,10 @@
 		onMarkDone,
 		onSetDeadline,
 		onEditDayBudget,
+		onEditBreaks,
+		onBreakMany,
+		onAssignMany,
+		onMarkDoneMany,
 		onReopen
 	}: {
 		steps: ProjectStep[];
@@ -56,9 +62,9 @@
 		dayCapacityMin?: number;
 		onAssign?: (step: ProjectStep, userId: string | null) => Promise<void>;
 		onResizeEffort?: (step: ProjectStep, estimateMin: number) => Promise<void>;
-		/** Jump to a specific day's Today view — the bar menu offers the step's
-		 *  planned session days so the allotment can be checked in place. */
-		onOpenDay?: (date: string) => void;
+		/** Jump to a specific day's Today view, landed on this step's block —
+		 *  the bar menu offers the step's planned session days. */
+		onOpenDay?: (date: string, step: ProjectStep) => void;
 		/** Owner: clear a blocked step's dependencies — it runs in parallel. */
 		onUnchain?: (step: ProjectStep) => Promise<void>;
 		/** Dragging a bar's START grip writes the step's not-before date. */
@@ -69,6 +75,14 @@
 		onSetDeadline?: (step: ProjectStep) => void;
 		/** Tap a day cell inside a bar to pin that day's minutes for the step. */
 		onEditDayBudget?: (step: ProjectStep, date: string, minutes: number) => void;
+		/** Declare/clear the step's BREAK periods — days that get literally
+		 *  zero minutes; the plan flows around them and resumes after. */
+		onEditBreaks?: (step: ProjectStep) => void;
+		/** Batch moves over a SELECTION of bars (the timeline's select mode):
+		 *  one break/hand-off/done for many steps, instead of bar by bar. */
+		onBreakMany?: (steps: ProjectStep[]) => void;
+		onAssignMany?: (steps: ProjectStep[], userId: string | null) => Promise<void>;
+		onMarkDoneMany?: (steps: ProjectStep[]) => Promise<void>;
 		/** Undo a mistaken "done" — the step reopens where it left off. */
 		onReopen?: (step: ProjectStep) => Promise<void>;
 	} = $props();
@@ -78,6 +92,58 @@
 	const vertical = $derived(cw > 0 && cw < 560);
 	/** Vertical scale — one day of the plan is this many pixels tall. */
 	const PXV = 32;
+	/** Horizontal label column — FIXED so the header/grid/bars share one
+	 *  coordinate space (a variable column would shift every date). */
+	const LABEL_W = '9rem';
+	const LABEL_PX = 144;
+
+	// Select mode: tap bars to gather a SELECTION, then act on all of them at
+	// once (break / hand-off / done) — nobody should have to repeat the same
+	// move bar by bar. Selection is component state; the actions are the
+	// page's batch handlers.
+	let selecting = $state(false);
+	let batchBusy = $state(false);
+	const selectedIds = new SvelteSet<string>();
+	const selectedSteps = $derived(steps.filter((s) => selectedIds.has(s.id)));
+	const canSelect = $derived(
+		Boolean(onBreakMany || onMarkDoneMany || (onAssignMany && members.length > 1))
+	);
+	function toggleSelect(id: string) {
+		if (selectedIds.has(id)) selectedIds.delete(id);
+		else selectedIds.add(id);
+	}
+	function exitSelect() {
+		selecting = false;
+		selectedIds.clear();
+	}
+	async function runBatch(run: () => Promise<void> | void) {
+		batchBusy = true;
+		try {
+			await run();
+			exitSelect();
+		} finally {
+			batchBusy = false;
+		}
+	}
+
+	// Open the horizontal chart AT today: the domain can begin well in the
+	// past, and the present must never load hidden under the label column.
+	let hscroll = $state<HTMLDivElement | null>(null);
+	let hscrolled = false;
+	$effect(() => {
+		if (vertical || !hscroll) {
+			hscrolled = false;
+			return;
+		}
+		if (hscrolled) return;
+		hscrolled = true;
+		const el = hscroll;
+		requestAnimationFrame(() => {
+			const chartW = el.scrollWidth - LABEL_PX;
+			const dayPx = chartW / Math.max(domain.span, 1);
+			el.scrollLeft = Math.max(0, off(refDate) * dayPx - dayPx);
+		});
+	});
 
 	// Drag-to-resize (owner, or the delegate who picked the step up): the
 	// bar's far edge sets the step's EFFORT — days dragged convert at the
@@ -105,7 +171,7 @@
 		return meId != null && s.assignee === meId && (s.assigneeStatus ?? 'accepted') === 'accepted';
 	}
 	function startResize(e: PointerEvent, s: ProjectStep, baseDays: number, axisY: boolean) {
-		if (!canResize(s)) return;
+		if (selecting || !canResize(s)) return;
 		e.stopPropagation();
 		e.preventDefault();
 		let pxPerDay = PXV;
@@ -236,8 +302,41 @@
 		Math.round(25 + 60 * Math.min(1, minutes / Math.max(dayCapacityMin, 1)));
 	const sessionMinutesOn = (plan: ProjectStepPlan, date: string): number =>
 		plan.sessions.find((x) => x.date === date)?.minutes ?? 0;
-	const dayCellDates = (startDay: number, days: number): string[] =>
-		Array.from({ length: Math.max(days, 1) }, (_, i) => addDays(domain.min, startDay + i));
+	// The pinnable dates for a bar: every EXISTING pin (so a pin is always
+	// visible and clearable, wherever its date drifted), then the planned span
+	// plus a week beyond, so an assignee can stretch their work across days
+	// the fill didn't pick (capped so a months-long bar stays a scrollable
+	// list, not an avalanche).
+	const budgetDates = (s: ProjectStep, plan: ProjectStepPlan): string[] => {
+		const start = plan.plannedStart ?? refDate;
+		const end = addDays(plan.plannedFinish ?? start, 7);
+		const out = new Set<string>(Object.keys(s.dayBudgets ?? {}));
+		for (let d = start; out.size < 30 && d <= end; d = addDays(d, 1)) out.add(d);
+		return [...out].sort();
+	};
+	// A hand-pinned day wears a small dot on its cell (0 = rest day included).
+	const pinnedDatesIn = (s: ProjectStep, startDay: number, days: number): string[] =>
+		Object.keys(s.dayBudgets ?? {}).filter((d) => {
+			const o = off(d);
+			return o >= startDay && o < startDay + Math.max(days, 1);
+		});
+	// Declared break days inside the bar span — rendered as a visible pause.
+	const breakDatesIn = (s: ProjectStep, startDay: number, days: number): string[] => {
+		const out = new Set<string>();
+		for (const b of s.breaks ?? []) {
+			const lo = b.from <= b.to ? b.from : b.to;
+			const hi = b.from <= b.to ? b.to : b.from;
+			for (let d = lo; d <= hi; d = addDays(d, 1)) {
+				const o = off(d);
+				if (o >= startDay && o < startDay + Math.max(days, 1)) out.add(d);
+			}
+		}
+		return [...out];
+	};
+	// The pause pattern: same stripe language as "blocked", but lighter — the
+	// step isn't stuck, the user stepped away on purpose.
+	const BREAK_STRIPES =
+		'background-image: repeating-linear-gradient(-45deg, transparent, transparent 3px, color-mix(in oklch, var(--color-foreground) 18%, transparent) 3px, color-mix(in oklch, var(--color-foreground) 18%, transparent) 5px);';
 
 	const barBg = (hue: string | null, blocked: boolean) =>
 		`background:${hslFor(hue, 18, 62, 0.28)}; border-color:${hslFor(hue, 55, 55)}; ${
@@ -257,7 +356,7 @@
 		axisY: boolean;
 	} | null>(null);
 	function startMove(e: PointerEvent, s: ProjectStep, baseStart: number, axisY: boolean) {
-		if (!canResize(s) || !onMoveStart) return;
+		if (selecting || !canResize(s) || !onMoveStart) return;
 		e.stopPropagation();
 		e.preventDefault();
 		let pxPerDay = PXV;
@@ -293,38 +392,59 @@
 </script>
 
 <!-- The bar's menu — identical in both orientations: honesty first, then the
-     day links, then the hand-off roster. -->
+     day links (the ideal timeline reserves a step's time even while it
+     waits), then per-day minutes, then the hand-off roster. -->
 {#snippet barMenu(s: ProjectStep, plan: ProjectStepPlan)}
-	<DropdownMenu.Content align="start" class="w-52">
+	{@const proposed = s.assignee != null && s.assigneeStatus === 'proposed'}
+	{@const acceptedAssignee = proposed ? null : (s.assignee ?? null)}
+	<!-- Whose day the block lands on mirrors the placer exactly: an accepted
+	     assignment is theirs; unassigned (and a proposed hand-off) sits on the
+	     OWNER's days until someone says yes. -->
+	{@const mine = acceptedAssignee != null ? meId != null && acceptedAssignee === meId : isOwner}
+	{@const theirs = acceptedAssignee != null && !mine}
+	<DropdownMenu.Content align="start" class="w-56">
 		{#if onOpenDay && plan.sessions.length}
 			{#if plan.blocked}
-				<!-- The dates are the PLAN; a day only holds work you can start. -->
+				<!-- Honest for every assignee state: it waits on something, AND
+				     its planned days stay reserved. -->
 				<DropdownMenu.Label class="text-xs font-normal">
-					Waits on <span class="font-medium">{waitsOn(s)}</span>. It lands on a day once that's
-					done.
+					Waits on <span class="font-medium">{waitsOn(s)}</span>.{mine
+						? ' Its days below stay reserved meanwhile.'
+						: ''}
 				</DropdownMenu.Label>
 				{#if isOwner && onUnchain}
 					<DropdownMenu.Item onclick={() => onUnchain(s)}>
 						It doesn't need to wait
 					</DropdownMenu.Item>
 				{/if}
-			{:else if s.assignee && s.assigneeStatus === 'proposed'}
+			{/if}
+			{#if proposed}
 				<DropdownMenu.Label class="text-xs font-normal">
-					Waiting for {memberOf(s.assignee)?.user.name ?? 'them'} to pick this up.
+					Waiting for {memberOf(s.assignee)?.user.name ?? 'them'} to pick this up. Until then it sits
+					on {members.find((m) => m.role === 'owner')?.user.name ?? 'the owner'}'s days.
 				</DropdownMenu.Label>
-			{:else if s.assignee && meId != null && s.assignee !== meId}
+			{:else if theirs}
 				<DropdownMenu.Label class="text-xs font-normal">
 					{memberOf(s.assignee)?.user.name ?? 'A teammate'}'s work. It lands on their days, not
 					yours.
 				</DropdownMenu.Label>
+			{:else if !mine}
+				<DropdownMenu.Label class="text-xs font-normal">
+					Nobody has picked this up yet. It sits on
+					{members.find((m) => m.role === 'owner')?.user.name ?? 'the owner'}'s days until someone
+					does.
+				</DropdownMenu.Label>
 			{:else}
 				<DropdownMenu.Label class="text-xs">See it on your day</DropdownMenu.Label>
 				{#each plan.sessions.slice(0, 3) as sess (sess.date)}
-					<DropdownMenu.Item onclick={() => onOpenDay?.(sess.date)}>
+					<DropdownMenu.Item onclick={() => onOpenDay?.(sess.date, s)}>
 						<CalendarDays class="mr-1.5 size-3.5 text-muted-foreground" />
 						{fmt(sess.date)}
-						<span class="ml-auto text-[11px] text-muted-foreground">
-							{formatDuration(sess.minutes)}
+						<span
+							class="ml-auto text-[11px] text-muted-foreground tabular-nums"
+							title={s.dayBudgets?.[sess.date] != null ? 'Pinned by hand' : undefined}
+						>
+							{formatDuration(sess.minutes)}{s.dayBudgets?.[sess.date] != null ? ' •' : ''}
 						</span>
 					</DropdownMenu.Item>
 				{/each}
@@ -332,6 +452,48 @@
 					<DropdownMenu.Label class="text-[10px] font-normal text-muted-foreground">
 						and {plan.sessions.length - 3} more days
 					</DropdownMenu.Label>
+				{/if}
+				{#if onEditDayBudget && canResize(s)}
+					<!-- Per-day minutes: the assignee's own word on how long each
+					     day gets — pinned days hold exactly their minutes and the
+					     rest of the effort flows around them. -->
+					<DropdownMenu.Sub>
+						<DropdownMenu.SubTrigger>
+							<Clock class="mr-1.5 size-3.5 text-muted-foreground" />
+							Set a day's minutes
+						</DropdownMenu.SubTrigger>
+						<DropdownMenu.SubContent class="max-h-64 w-48 overflow-y-auto">
+							{#each budgetDates(s, plan) as date (date)}
+								{@const m = sessionMinutesOn(plan, date)}
+								{@const pin = s.dayBudgets?.[date]}
+								{@const paused = onBreak(s, date)}
+								<DropdownMenu.Item
+									onclick={() => (paused ? onEditBreaks?.(s) : onEditDayBudget?.(s, date, m))}
+								>
+									{fmt(date)}
+									<span class="ml-auto text-[11px] text-muted-foreground tabular-nums">
+										{paused
+											? 'on a break'
+											: pin != null
+												? pin === 0
+													? 'rest day •'
+													: `${formatDuration(pin)} •`
+												: m
+													? formatDuration(m)
+													: 'free'}
+									</span>
+								</DropdownMenu.Item>
+							{/each}
+						</DropdownMenu.SubContent>
+					</DropdownMenu.Sub>
+				{/if}
+				{#if onEditBreaks && canResize(s)}
+					<!-- Stepping away for a stretch is a first-class move: break
+					     days get literally zero minutes and the plan resumes after. -->
+					<DropdownMenu.Item onclick={() => onEditBreaks?.(s)}>
+						<Coffee class="mr-1.5 size-3.5 text-muted-foreground" />
+						{s.breaks?.length ? 'Breaks…' : 'Take a break…'}
+					</DropdownMenu.Item>
 				{/if}
 			{/if}
 		{/if}
@@ -386,6 +548,21 @@
 {/snippet}
 
 <div bind:clientWidth={cw}>
+	{#if canSelect}
+		<div class="mb-2 flex items-center justify-end gap-2">
+			{#if selecting}
+				<span class="text-xs text-muted-foreground">Tap bars to gather them</span>
+			{/if}
+			<Button
+				variant="ghost"
+				size="sm"
+				class="h-7 text-xs"
+				onclick={() => (selecting ? exitSelect() : (selecting = true))}
+			>
+				{selecting ? 'Done' : 'Select'}
+			</Button>
+		</div>
+	{/if}
 	{#if vertical}
 		<!-- ── Vertical: time runs DOWN; scrolling scrolls into the future. ── -->
 		<div class="grid gap-x-2" style="grid-template-columns: 3.25rem 1fr">
@@ -482,6 +659,26 @@
 									title="{formatDuration(sess.minutes)} on {fmt(sess.date)}"
 								></span>
 							{/each}
+							<!-- Hand-pinned days wear a dot (0-minute rest days included). -->
+							{#each pinnedDatesIn(s, b.startDay, barDays) as pd (pd)}
+								<span
+									class="pointer-events-none absolute right-1 size-1 -translate-y-1/2 rounded-full bg-foreground/70"
+									style="top:{((off(pd) - b.startDay + 0.5) / Math.max(barDays, 1)) * 100}%"
+									title="{s.dayBudgets?.[pd] === 0
+										? 'Rest day'
+										: formatDuration(s.dayBudgets?.[pd] ?? 0)} pinned on {fmt(pd)}"
+								></span>
+							{/each}
+							<!-- Break days: a visible pause — zero minutes land here. -->
+							{#each breakDatesIn(s, b.startDay, barDays) as bd (bd)}
+								<span
+									class="pointer-events-none absolute inset-x-0"
+									style="top:{((off(bd) - b.startDay) / Math.max(barDays, 1)) * 100}%; height:{(1 /
+										Math.max(barDays, 1)) *
+										100}%; {BREAK_STRIPES}"
+									title="On a break on {fmt(bd)}"
+								></span>
+							{/each}
 						{/if}
 						{#if canResize(s) && onMoveStart}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -543,7 +740,18 @@
 							</span>
 						{/if}
 					{/snippet}
-					{#if (onAssign && members.length > 1) || (onOpenDay && plan.sessions.length)}
+					{#if selecting}
+						<button
+							type="button"
+							class="{barClass} {selectedIds.has(s.id) ? 'ring-2 ring-primary' : ''}"
+							style={barStyle}
+							aria-pressed={selectedIds.has(s.id)}
+							aria-label="Select {s.title}"
+							onclick={() => toggleSelect(s.id)}
+						>
+							{@render vBody()}
+						</button>
+					{:else if (onAssign && members.length > 1) || (onOpenDay && plan.sessions.length)}
 						<DropdownMenu.Root>
 							<DropdownMenu.Trigger
 								class={barClass}
@@ -596,11 +804,18 @@
 			</div>
 		{/if}
 	{:else}
-		<!-- ── Horizontal: the classic chart for wide hosts. ── -->
-		<div class="overflow-x-auto">
-			<div class="relative" style="min-width: max(100%, {domain.span * 14}px)">
+		<!-- ── Horizontal: the classic chart for wide hosts. The label column is a
+		     FIXED width and every dated layer (gridlines, markers, axis) starts
+		     after it, so a date's x-position is identical in the header and in
+		     the bar rows — "today" can never drift into the titles. ── -->
+		<div class="overflow-x-auto" bind:this={hscroll}>
+			<div class="relative" style="min-width: max(100%, calc({LABEL_W} + {domain.span * 14}px))">
 				<!-- Full-height markers behind the rows. -->
-				<div class="pointer-events-none absolute inset-0" aria-hidden="true">
+				<div
+					class="pointer-events-none absolute inset-y-0 right-0"
+					style="left:{LABEL_W}"
+					aria-hidden="true"
+				>
 					{#each ticks as t (t.date)}
 						<div
 							class="absolute inset-y-0 border-l {t.major ? 'border-border' : 'border-border/40'}"
@@ -636,7 +851,7 @@
 				</div>
 
 				<!-- Header labels for the markers. -->
-				<div class="relative h-5 text-[10px] text-muted-foreground">
+				<div class="relative h-5 text-[10px] text-muted-foreground" style="margin-left:{LABEL_W}">
 					<span class="absolute -translate-x-1/2" style="left:{pct(refDate)}%">today</span>
 					{#if targetDate}
 						<span class="absolute -translate-x-1/2" style="left:{pct(targetDate)}%">
@@ -654,7 +869,11 @@
 				</div>
 
 				<!-- The date axis: which calendar day is where. -->
-				<div class="relative h-4 text-[9px] text-muted-foreground/80" aria-hidden="true">
+				<div
+					class="relative h-4 text-[9px] text-muted-foreground/80"
+					style="margin-left:{LABEL_W}"
+					aria-hidden="true"
+				>
 					{#each ticks as t (t.date)}
 						<span
 							class="absolute -translate-x-1/2 tabular-nums {t.major ? 'font-semibold' : ''}"
@@ -665,7 +884,7 @@
 					{/each}
 				</div>
 
-				<div class="grid gap-y-1" style="grid-template-columns: minmax(6.5rem, 11rem) 1fr">
+				<div class="grid gap-y-1" style="grid-template-columns: {LABEL_W} 1fr">
 					{#each steps as s (s.id)}
 						{@const plan = planFor.get(s.id)}
 						{@const done = s.status === 'done'}
@@ -730,6 +949,25 @@
 												title="{formatDuration(sess.minutes)} on {fmt(sess.date)}"
 											></span>
 										{/each}
+										<!-- Hand-pinned days wear a dot (0-minute rest days included). -->
+										{#each pinnedDatesIn(s, startDay, barDaysH) as pd (pd)}
+											<span
+												class="pointer-events-none absolute top-0.5 size-1 -translate-x-1/2 rounded-full bg-foreground/70"
+												style="left:{((off(pd) - startDay + 0.5) / Math.max(barDaysH, 1)) * 100}%"
+												title="{s.dayBudgets?.[pd] === 0
+													? 'Rest day'
+													: formatDuration(s.dayBudgets?.[pd] ?? 0)} pinned on {fmt(pd)}"
+											></span>
+										{/each}
+										<!-- Break days: a visible pause — zero minutes land here. -->
+										{#each breakDatesIn(s, startDay, barDaysH) as bd (bd)}
+											<span
+												class="pointer-events-none absolute inset-y-0"
+												style="left:{((off(bd) - startDay) / Math.max(barDaysH, 1)) *
+													100}%; width:{(1 / Math.max(barDaysH, 1)) * 100}%; {BREAK_STRIPES}"
+												title="On a break on {fmt(bd)}"
+											></span>
+										{/each}
 									{/if}
 									{#if canResize(s) && onMoveStart}
 										<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -782,7 +1020,18 @@
 										</span>
 									{/if}
 								{/snippet}
-								{#if (onAssign && members.length > 1) || (onOpenDay && plan.sessions.length)}
+								{#if selecting}
+									<button
+										type="button"
+										class="{barClass} {selectedIds.has(s.id) ? 'ring-2 ring-primary' : ''}"
+										style={barStyle}
+										aria-pressed={selectedIds.has(s.id)}
+										aria-label="Select {s.title}"
+										onclick={() => toggleSelect(s.id)}
+									>
+										{@render barBody()}
+									</button>
+								{:else if (onAssign && members.length > 1) || (onOpenDay && plan.sessions.length)}
 									<DropdownMenu.Root>
 										<DropdownMenu.Trigger
 											class={barClass}
@@ -828,6 +1077,73 @@
 					{/each}
 				</div>
 			</div>
+		</div>
+	{/if}
+
+	{#if selecting && selectedSteps.length}
+		<!-- One move for the whole selection — the point of select mode. -->
+		<div
+			class="sticky bottom-2 z-20 mt-3 flex flex-wrap items-center gap-2 rounded-xl border bg-background/95 p-2 shadow-sm"
+		>
+			<span class="px-1 text-xs text-muted-foreground">{selectedSteps.length} selected</span>
+			{#if onBreakMany}
+				<Button
+					variant="outline"
+					size="sm"
+					class="h-7 text-xs"
+					disabled={batchBusy}
+					onclick={() => {
+						onBreakMany?.(selectedSteps);
+						exitSelect();
+					}}
+				>
+					<Coffee class="mr-1 size-3.5" /> Take a break…
+				</Button>
+			{/if}
+			{#if onAssignMany && members.length > 1}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger
+						class="inline-flex h-7 items-center rounded-md border px-2.5 text-xs transition-colors hover:bg-muted/40 disabled:opacity-50"
+						disabled={batchBusy}
+					>
+						Hand to…
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="start" class="w-44">
+						{#each members as m (m.user.id)}
+							<DropdownMenu.Item
+								onclick={() => runBatch(() => onAssignMany?.(selectedSteps, m.user.id))}
+							>
+								<span class="mr-1.5 size-2 rounded-full" style="background:{memberColor(m.user.id)}"
+								></span>
+								{m.user.name}
+							</DropdownMenu.Item>
+						{/each}
+						<DropdownMenu.Item onclick={() => runBatch(() => onAssignMany?.(selectedSteps, null))}>
+							Nobody yet
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{/if}
+			{#if onMarkDoneMany}
+				<Button
+					variant="outline"
+					size="sm"
+					class="h-7 text-xs"
+					disabled={batchBusy}
+					onclick={() => runBatch(() => onMarkDoneMany?.(selectedSteps))}
+				>
+					<Check class="mr-1 size-3.5" /> Mark done
+				</Button>
+			{/if}
+			<Button
+				variant="ghost"
+				size="sm"
+				class="ml-auto h-7 text-xs text-muted-foreground"
+				disabled={batchBusy}
+				onclick={exitSelect}
+			>
+				Cancel
+			</Button>
 		</div>
 	{/if}
 

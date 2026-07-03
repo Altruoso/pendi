@@ -70,6 +70,23 @@ export function addDaysISO(date: string, n: number): string {
  */
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
+/**
+ * Current date as ISO `yyyy-mm-dd` in the USER's wall-clock zone — the anchor
+ * for anything compared against a client-requested local date (the project
+ * fill's refDate). `timeZone` comes from the profile's resolved location; no
+ * zone falls back to the SYSTEM zone (a server container runs UTC = `today()`;
+ * on-device the system zone IS the user's). en-CA formats as yyyy-mm-dd.
+ */
+export function todayInTz(timeZone?: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      ...(timeZone ? { timeZone } : {}),
+    }).format(new Date());
+  } catch {
+    return today(); // an invalid zone id never breaks planning
+  }
+}
+
 /** Alias of {@link addDaysISO} — ISO date `n` days after `iso`. */
 export const addDays = addDaysISO;
 

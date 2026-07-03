@@ -18,14 +18,18 @@
  *  - the projected finish is a RANGE (seeded Monte Carlo, mulberry32 over an
  *    FNV-1a hash — same inputs, same percentiles), because the deterministic
  *    date is an optimistic floor at path merges (MacCrimmon & Ryavec 1962);
- *  - today's one session is picked by WSJF/Smith's rule with an EDD override
- *    (Smith 1956), and group division is a deterministic multi-skill list
- *    scheduler (Kolisch & Hartmann 1999) — zero model calls anywhere.
+ *  - the day MIRRORS the ideal timeline: every session the fill (or the group
+ *    allocation) plans for a date lands on that day's plan, so accepted work
+ *    reserves its time — blocked or future — and any change reflows every
+ *    member's days on the next read; group division is a deterministic
+ *    multi-skill list scheduler (Kolisch & Hartmann 1999) — zero model calls
+ *    anywhere.
  */
 import type {
   LogProjectStepRequest,
   NatureTag,
   OnboardingProfile,
+  OverridePatch,
   PlanBlock,
   Project,
   ProjectAllocation,
@@ -70,6 +74,35 @@ export interface ProjectCapacityCtx {
  *  local mode, UI — the `project-` prefix is what keep-rows key off). */
 export function projectUid(projectId: string, stepId: string): string {
   return `project-${projectId}-${stepId}`;
+}
+
+/** Is `date` inside one of the step's declared BREAK periods? Absolute: a
+ *  break day gets literally zero minutes — no auto fill, no pin — and the
+ *  schedule reflows around it (reversed ranges are read min/max, tolerant). */
+export function onBreak(step: ProjectStep, date: string): boolean {
+  return (step.breaks ?? []).some((b) => {
+    const lo = b.from <= b.to ? b.from : b.to;
+    const hi = b.from <= b.to ? b.to : b.from;
+    return date >= lo && date <= hi;
+  });
+}
+
+/** Parse a placed project block's uid back to its project + step. Record ids
+ *  may themselves contain dashes, so the uid is matched against the KNOWN
+ *  project ids instead of split blindly. Null when it isn't a project block
+ *  (or the project isn't in the caller's list). */
+export function projectRefOfUid(
+  uid: string,
+  projectIds: Iterable<string>,
+): { projectId: string; stepId: string } | null {
+  if (!uid.startsWith("project-")) return null;
+  for (const id of projectIds) {
+    const prefix = `project-${id}-`;
+    if (uid.startsWith(prefix) && uid.length > prefix.length) {
+      return { projectId: id, stepId: uid.slice(prefix.length) };
+    }
+  }
+  return null;
 }
 
 // ── Effort: PERT three-point, honestly synthesized (docs/PROJECTS.md) ────────
@@ -408,7 +441,9 @@ function capacityFill(
     if (!s.dayBudgets) continue;
     let sum = 0;
     for (const [d, m] of Object.entries(s.dayBudgets)) {
-      if (d >= ctx.refDate) sum += m;
+      // A pin inside a break is dead: it will never be consumed, so it must
+      // never reserve effort either (that would starve the auto-fill forever).
+      if (d >= ctx.refDate && !onBreak(s, d)) sum += m;
     }
     if (sum > 0) pinnedAhead.set(s.id, sum);
   }
@@ -420,6 +455,9 @@ function capacityFill(
         if (budgetLeft <= 0) break;
         const f = fill.get(s.id)!;
         if (doneInFill.has(s.id) || f.remainingMin <= 0) continue;
+        // A declared break is absolute — zero minutes, pins included; the
+        // step resumes where it left off once the break ends.
+        if (onBreak(s, date)) continue;
         const pin = s.dayBudgets?.[date];
         if (pin === 0) continue; // an explicit rest day for this step
         if (pin == null) {
@@ -438,16 +476,21 @@ function capacityFill(
         // Effort a future pinned day is owed stays untouchable today.
         const reserved = pin == null ? (pinnedAhead.get(s.id) ?? 0) : 0;
         const spendable = Math.max(0, f.remainingMin - reserved);
+        // A pin is the user's declaration, VERBATIM — it clears the shared
+        // daily budget and even the step's remaining effort ("I intend to
+        // take 120 minutes on this" stands whatever the estimate says); only
+        // the bookkeeping of what's left caps at what the step still holds.
         const alloc =
           pin != null
-            ? Math.min(pin, f.remainingMin, budgetLeft)
+            ? pin
             : Math.min(spendable, budgetLeft, PROJECT_TUNING.sessionMaxMin);
         if (alloc <= 0) continue;
         if (pin == null && alloc < sessionFloor && alloc < spendable) continue; // sliver
+        const spent = Math.min(alloc, f.remainingMin);
         f.sessions.push({ date, minutes: alloc });
-        f.remainingMin -= alloc;
+        f.remainingMin -= spent;
         budgetLeft -= alloc;
-        total -= alloc;
+        total -= spent;
         if (f.remainingMin <= 0) {
           doneInFill.add(s.id);
           projectedFinish = date;
@@ -869,7 +912,7 @@ function rankTodayProjects(
     // decides). Blocking still reads the FULL chain, so a step waiting on a
     // teammate's unfinished work never jumps the queue.
     const deferred = (s: ProjectStep) =>
-      s.notBefore != null && date < s.notBefore;
+      (s.notBefore != null && date < s.notBefore) || onBreak(s, date);
     const open = steps.filter(
       (s) =>
         s.status !== "done" &&
@@ -981,7 +1024,7 @@ export function pickTodayProject(
   return { project, step, waiting, blockers };
 }
 
-// ── Placing today's session (mirrors placePursuitBlock's obligation path) ───
+// ── Placing the day's sessions (the ideal timeline, mirrored onto the day) ──
 
 const durOf = (b: PlanBlock): number => {
   const s = minutesOfISO(b.start);
@@ -989,14 +1032,33 @@ const durOf = (b: PlanBlock): number => {
   return e >= s ? e - s : e + 1440 - s;
 };
 
+export interface ProjectPlacementOpts {
+  /** The real "today" anchoring the fill (defaults to `date`) — a future
+   *  day's plan shows THAT day's planned sessions, never a fresh restart. */
+  refDate?: string;
+  /** Whose steps land on this day (group projects) — absent = every step. */
+  mine?: (s: ProjectStep) => boolean;
+  /** Member-parallel session windows per project id (group projects): the
+   *  allocation's walk, preferred over the single-resource fill so the day
+   *  and the project timeline can never disagree. */
+  allocWindows?: Record<string, NonNullable<ProjectAllocation["windows"]>>;
+  /** Override patches by block uid (`modify` AND legacy `add` ops both land
+   *  here): a project block is always placed from the timeline's sessions,
+   *  then patched with the user's explicit hand (position, outcome, legacy
+   *  minutes) — never materialized twice. */
+  patches?: ReadonlyMap<string, OverridePatch>;
+}
+
 /**
- * Place at most ONE project session into the day's free daytime. The chosen
- * project follows WSJF/EDD ({@link pickTodayProject}) gated to projects whose
- * working days include `date`; obligation-natured sessions stay under the
- * obligated ceiling (deadline work is owed time, never disguised leisure).
- * Dismissable via the ordinary `exclude` override on the block's uid.
+ * Place EVERY session the ideal timeline plans for `date` into the day —
+ * one block per (project, step) session, exactly what the project timeline
+ * shows (docs/PROJECTS.md). Accepted work reserves its time whether the step
+ * is blocked today or starts far in the future: the plan is recomputed on
+ * every read, so any change to assignments or dates simply reflows every
+ * member's days. A step is dismissable for a day via the ordinary `exclude`
+ * override on its uid; a per-day pin (`dayBudgets`) is the duration's truth.
  */
-export function placeProjectBlock(
+export function placeProjectBlocks(
   blocks: PlanBlock[],
   profile: OnboardingProfile,
   date: string,
@@ -1005,36 +1067,121 @@ export function placeProjectBlock(
   projects: Project[],
   stepsByProject: Record<string, ProjectStep[]>,
   excluded: ReadonlySet<string> = new Set(),
-  mine?: (s: ProjectStep) => boolean,
-): { block: PlanBlock | null; notes: string[] } {
-  const none = { block: null, notes: [] as string[] };
-  if (!projects.length) return none;
-  // One project session per day, and a block the user already has (pinned or
-  // previously placed) is never doubled.
-  if (blocks.some((b) => b.uid.startsWith("project-"))) return none;
+  opts: ProjectPlacementOpts = {},
+): { blocks: PlanBlock[]; notes: string[] } {
+  const placed: PlanBlock[] = [];
+  const notes: string[] = [];
+  const refDate = opts.refDate ?? date;
+  if (!projects.length) return { blocks: placed, notes };
 
-  const weekday = weekdayOf(date);
-  let candidates = projects.filter(
-    (p) =>
-      p.status === "active" &&
-      !pastDue(p, date) &&
-      (p.workingDays == null ||
-        p.workingDays.length === 0 ||
-        p.workingDays.includes(weekday)),
-  );
-
-  let pick: { project: Project; step: ProjectStep } | null = null;
-  let uid = "";
-  for (;;) {
-    pick = pickTodayProject(candidates, stepsByProject, date, mine);
-    if (!pick) return none;
-    uid = projectUid(pick.project.id, pick.step.id);
-    if (!excluded.has(uid)) break;
-    const skipId = pick.project.id;
-    candidates = candidates.filter((p) => p.id !== skipId);
-  }
-  const { project, step, waiting, blockers } = pick;
   const optimistic = profile.focusStyle?.timeSense === "optimistic";
+
+  // The ideal timeline runs forward from the real today. A PAST day holds
+  // history, never fresh reservations: the user's own recorded hand (moved /
+  // resized / done-marked blocks, per-day pins) is re-rendered from the
+  // patches and pins, so a done-mark or an edited session survives the day
+  // rolling over.
+  if (date < refDate) {
+    const seen = new Set<string>();
+    for (const p of projects) {
+      for (const s of stepsByProject[p.id] ?? []) {
+        const uid = projectUid(p.id, s.id);
+        if (seen.has(uid) || excluded.has(uid)) continue;
+        seen.add(uid);
+        if (blocks.some((b) => b.uid === uid)) continue;
+        const patch = opts.patches?.get(uid);
+        // A pin inside a declared break never landed — it isn't history.
+        const pin = onBreak(s, date) ? undefined : s.dayBudgets?.[date];
+        if (!patch && (pin == null || pin <= 0)) continue;
+        const minutes = Math.max(
+          5,
+          pin != null && pin > 0
+            ? pin
+            : (patch?.durationMin ?? PROJECT_TUNING.sessionMinMin),
+        );
+        const [h, m] = (patch?.startLocal ?? "12:00").split(":").map(Number);
+        const startMin = (h % 24) * 60 + m;
+        const dur = Math.min(minutes, 1440 - startMin);
+        placed.push({
+          id: `${date}-${uid}`,
+          uid,
+          recurring: false,
+          title: patch?.title ?? s.title,
+          start: isoAt(date, startMin),
+          end: isoAt(date, startMin + dur),
+          kind: patch?.kind ?? "work",
+          energy: patch?.energy ?? bandFor(energyAt(curve, startMin % 1440)),
+          recommendation: "",
+          activityType: patch?.activityType ?? "focus",
+          interest: p.title,
+          energyRequirement: 0.7,
+          expectedEnergyDelta: defaultDelta(patch?.activityType ?? "focus"),
+          value: 0.8,
+          natures: patch?.natures ?? p.nature ?? ["obligation"],
+          ...(patch?.appeal ? { appeal: patch.appeal } : {}),
+          ...(patch?.outcome ? { outcome: patch.outcome } : {}),
+        });
+      }
+    }
+    return { blocks: placed, notes };
+  }
+
+  interface Placement {
+    project: Project;
+    step: ProjectStep;
+    uid: string;
+    minutes: number;
+    pinned: boolean;
+    blockedNow: boolean;
+    blockers: string[];
+  }
+  const placements: Placement[] = [];
+  // Earliest target date first — when the day is tight, the project that can
+  // least afford to wait gets the best slot.
+  const candidates = projects
+    .filter((p) => p.status === "active" && !pastDue(p, refDate))
+    .sort((a, b) => {
+      const ta = a.targetDate ?? "9999-12-31";
+      const tb = b.targetDate ?? "9999-12-31";
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return a.id < b.id ? -1 : 1;
+    });
+  for (const p of candidates) {
+    const steps = stepsByProject[p.id] ?? [];
+    if (!steps.length) continue;
+    const byId = new Map(steps.map((s) => [s.id, s]));
+    const windows = opts.allocWindows?.[p.id];
+    // The fill is always computed: it is the per-step FALLBACK when the
+    // allocation omitted a step (a skill nobody covers), mirroring the
+    // detail view's overlay so the two surfaces list the same dates.
+    const fill = capacityFill(p, steps, { refDate }, optimistic);
+    for (const s of fill.ordered) {
+      if (s.status === "done" || !(opts.mine?.(s) ?? true)) continue;
+      const sessions =
+        windows?.[s.id]?.sessions ?? fill.fill.get(s.id)?.sessions ?? [];
+      const minutes = sessions.find((x) => x.date === date)?.minutes ?? 0;
+      if (minutes <= 0) continue;
+      const uid = projectUid(p.id, s.id);
+      if (excluded.has(uid)) continue;
+      if (blocks.some((b) => b.uid === uid)) continue;
+      const blockedNow = stepBlocked(s, byId);
+      placements.push({
+        project: p,
+        step: s,
+        uid,
+        minutes,
+        pinned: s.dayBudgets?.[date] != null,
+        blockedNow,
+        blockers: blockedNow
+          ? s.dependsOn
+              .map((d) => byId.get(d))
+              .filter((d): d is ProjectStep => d != null && d.status !== "done")
+              .map((d) => d.title)
+          : [],
+      });
+    }
+  }
+  if (!placements.length) return { blocks: placed, notes };
 
   // Daytime free-window sweep (the placePursuitBlock obligation path):
   // deadline work runs at waking-day energy, leaving the evening intact.
@@ -1042,78 +1189,126 @@ export function placeProjectBlock(
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.2);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
-  const minSlot = PROJECT_TUNING.sessionMinMin;
-  const slot = firstFreeSlot(
-    busyIntervalsOf(blocks, unfold),
-    from,
-    until,
-    minSlot,
-  );
-  if (!slot) return none;
+  let trimmed = false;
+  const dropped: string[] = [];
 
-  const remaining = Math.max(1, stepRemainingMin(step, optimistic));
-  let dur = Math.min(
-    Math.max(remaining, PROJECT_TUNING.sessionMinMin),
-    PROJECT_TUNING.sessionMaxMin,
-    slot[1] - slot[0],
-  );
+  // User-positioned blocks land FIRST, so the free-slot sweep for the auto
+  // placements already sees their intervals as busy and never stacks an auto
+  // session on top of a spot the user explicitly chose.
+  const orderedPlacements = [
+    ...placements.filter((pl) => opts.patches?.get(pl.uid)?.startLocal != null),
+    ...placements.filter((pl) => opts.patches?.get(pl.uid)?.startLocal == null),
+  ];
+  for (const pl of orderedPlacements) {
+    const patch = opts.patches?.get(pl.uid);
+    // Duration truth: a pinned day IS the declaration (the fill already
+    // carries it); otherwise an override's explicit minutes win over the
+    // fill's auto allocation.
+    const wanted = Math.max(
+      5,
+      pl.pinned ? pl.minutes : (patch?.durationMin ?? pl.minutes),
+    );
+    let startMin: number;
+    let dur = wanted;
+    if (patch?.startLocal != null) {
+      // The user put this block HERE — exact placement, their call stands
+      // even when the day is crowded (overlaps render side by side); it only
+      // clips at midnight so the block can never wrap past the day.
+      const [h, m] = patch.startLocal.split(":").map(Number);
+      startMin = (h % 24) * 60 + m;
+      if (startMin + dur > 1440) {
+        dur = Math.max(5, 1440 - startMin);
+        trimmed = true;
+      }
+    } else {
+      const slot = firstFreeSlot(
+        busyIntervalsOf([...blocks, ...placed], unfold),
+        from,
+        until,
+        Math.min(PROJECT_TUNING.sessionMinMin, wanted),
+      );
+      if (!slot) {
+        dropped.push(pl.step.title);
+        continue;
+      }
+      startMin = slot[0];
+      if (slot[1] - slot[0] < wanted) trimmed = true;
+      dur = Math.min(wanted, slot[1] - slot[0]);
+    }
 
-  // Obligation-natured sessions count against the obligated ceiling — the
-  // day's honest line between its duties and the life around them.
-  const natures: NatureTag[] = project.nature?.length
-    ? project.nature
-    : ["obligation"];
-  if (natures.includes("obligation")) {
-    const obligated = blocks
-      .filter((b) => b.kind === "work")
-      .reduce((n, b) => n + durOf(b), 0);
-    const room = obligatedCeilingFor(profile) - obligated;
-    if (room < PROJECT_TUNING.sessionMinMin) return none;
-    dur = Math.min(dur, room);
+    const natures: NatureTag[] = pl.project.nature?.length
+      ? pl.project.nature
+      : ["obligation"];
+    // Honesty chip: a still-blocked step's block wears "waits on X" whenever
+    // that blockedness is CURRENT reality — a pinned day (the user's call)
+    // and the real today (where the fill may schedule a dependent step right
+    // after its dependency finishes in-plan). Future auto sessions carry no
+    // chip: by their day, the plan has the dependencies done.
+    const blockedBy =
+      pl.blockedNow && (pl.pinned || date === refDate)
+        ? pl.blockers.join(", ")
+        : undefined;
+    const recommendation = blockedBy
+      ? pl.pinned
+        ? `${pl.step.title} still waits on ${blockedBy}, and you set this time aside for it anyway. Your call stands.`
+        : `${pl.step.title} waits on ${blockedBy}. The earlier block clears the way, and this slot holds its place.`
+      : pl.project.targetDate
+        ? `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and blocks like this keep ${pl.project.targetDate} comfortable.`
+        : `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and steady beats heroic every time.`;
+
+    placed.push({
+      id: `${date}-${pl.uid}`,
+      uid: pl.uid,
+      recurring: false,
+      title: patch?.title ?? pl.step.title,
+      start: isoAt(date, startMin),
+      end: isoAt(date, startMin + dur),
+      kind: patch?.kind ?? "work",
+      energy: patch?.energy ?? bandFor(energyAt(curve, startMin % 1440)),
+      recommendation,
+      activityType: patch?.activityType ?? "focus",
+      interest: pl.project.title,
+      energyRequirement: 0.7,
+      expectedEnergyDelta: defaultDelta(patch?.activityType ?? "focus"),
+      value: 0.8,
+      natures: patch?.natures ?? natures,
+      ...(patch?.appeal ? { appeal: patch.appeal } : {}),
+      ...(patch?.outcome ? { outcome: patch.outcome } : {}),
+      ...(blockedBy ? { blockedBy } : {}),
+    });
   }
 
-  const notes: string[] = [];
-  const inFlight = projects.filter(
-    (p) =>
-      p.status === "active" &&
-      (stepsByProject[p.id] ?? []).some((s) => s.status !== "done"),
+  // Honesty notes — information, never a gate: the reservation stands.
+  if (dropped.length) {
+    notes.push(
+      `The day was too full to hold ${dropped.join(", ")}. Nothing is lost; the timeline reflows around what actually happens.`,
+    );
+  }
+  if (trimmed) {
+    notes.push(
+      "The day couldn't hold every planned session at full size, so some project time got trimmed. Nothing is lost; the timeline recomputes around what actually happens.",
+    );
+  }
+  const obligated = [...blocks, ...placed]
+    .filter((b) => b.kind === "work")
+    .reduce((n, b) => n + durOf(b), 0);
+  if (
+    obligated > obligatedCeilingFor(profile) &&
+    placed.some((b) => b.natures?.includes("obligation"))
+  ) {
+    notes.push(
+      `This day carries about ${Math.round(obligated / 6) / 10} hours of obligated work, past the point that usually feels sustainable. The plan holds; it's worth asking if one piece can breathe.`,
+    );
+  }
+  const inFlight = candidates.filter((p) =>
+    (stepsByProject[p.id] ?? []).some((s) => s.status !== "done"),
   ).length;
   if (inFlight > PROJECT_TUNING.projectsInFlightSoftCap) {
     notes.push(
-      `${inFlight} projects are in flight right now. With about one session a day, each moves every ${inFlight} days or so. Fewer at once finishes sooner, if finishing is the goal.`,
+      `${inFlight} projects are in flight right now. Fewer at once means each one gets real momentum, and finishes sooner if finishing is the goal.`,
     );
   }
-
-  // A WAITING session keeps its place in the day's ideal shape — the
-  // engagement stays visible and honestly marked, never shown as free time.
-  const blockedBy = waiting ? blockers.join(", ") : undefined;
-  const recommendation = waiting
-    ? `${project.title} holds this slot. ${step.title} starts once ${blockedBy || "its earlier steps"} lands — the shape of the day stays honest meanwhile.`
-    : project.targetDate
-      ? `A steady session on ${project.title}. ${step.title} is the next step, and blocks like this keep ${project.targetDate} comfortable.`
-      : `A steady session on ${project.title}. ${step.title} is the next step, and steady beats heroic every time.`;
-
-  return {
-    block: {
-      id: `${date}-${uid}`,
-      uid,
-      recurring: false,
-      title: step.title,
-      start: isoAt(date, slot[0]),
-      end: isoAt(date, slot[0] + dur),
-      kind: "work",
-      energy: bandFor(energyAt(curve, slot[0] % 1440)),
-      recommendation,
-      activityType: "focus",
-      interest: project.title,
-      energyRequirement: 0.7,
-      expectedEnergyDelta: defaultDelta("focus"),
-      value: 0.8,
-      natures,
-      ...(blockedBy ? { blockedBy } : {}),
-    },
-    notes,
-  };
+  return { blocks: placed, notes };
 }
 
 // ── Group division (deterministic MSPSP list scheduling — hosted layer) ─────
@@ -1244,6 +1439,9 @@ export function computeProjectAllocation(
     if (dsucc !== 0) return dsucc;
     const dls = (ls.get(a.id) ?? 0) - (ls.get(b.id) ?? 0);
     if (dls !== 0) return dls;
+    // Deadline math exhausted: the user's own drag order is the human's say
+    // on what comes first (dragging a bar earlier re-ranks it).
+    if (a.order !== b.order) return a.order - b.order;
     return a.id < b.id ? -1 : 1;
   };
 
@@ -1277,11 +1475,18 @@ export function computeProjectAllocation(
     minutes: number,
     record?: (day: number, take: number) => void,
     pins?: Record<string, number>,
+    step?: ProjectStep,
   ): MemberPoint | null => {
     let point = advance(m, start);
     let left = minutes;
     while (point && left > 0) {
-      const pin = pins?.[addDaysISO(refDate, point.day)];
+      const date = addDaysISO(refDate, point.day);
+      if (step && onBreak(step, date)) {
+        // A declared break is absolute — zero minutes; hop to the next day.
+        point = advance(m, { day: point.day + 1, used: 0 });
+        continue;
+      }
+      const pin = pins?.[date];
       if (pin === 0) {
         // An explicit rest day for this step: hop to the next day.
         point = advance(m, { day: point.day + 1, used: 0 });
@@ -1360,7 +1565,14 @@ export function computeProjectAllocation(
       // the narrowest skill set wins — save the generalists.
       const options = qualified
         .map((m) => {
-          const end = walk(m, startPoint(m, release), durationFor(m, s));
+          const end = walk(
+            m,
+            startPoint(m, release),
+            durationFor(m, s),
+            undefined,
+            undefined,
+            s,
+          );
           return end ? { m, endTime: pointTime(m, end) } : null;
         })
         .filter((o): o is { m: ProjectMember; endTime: number } => o != null)
@@ -1394,6 +1606,7 @@ export function computeProjectAllocation(
       duration,
       (day, take) => takes.push({ day, minutes: take }),
       s.dayBudgets,
+      s,
     );
     if (!end) continue;
     if (takes.length) {

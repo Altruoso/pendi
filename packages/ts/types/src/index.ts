@@ -1827,6 +1827,15 @@ export const ProjectStep = z
     dayBudgets: z
       .record(z.iso.date(), z.number().int().min(0).max(1440))
       .optional(),
+    /** Declared BREAK periods (inclusive date ranges): stepping away from
+     *  this step for a stretch and coming back. Absolute — the fill and the
+     *  group walk assign literally ZERO minutes inside a break (a pin on a
+     *  break day neither lands nor reserves effort); everything reflows
+     *  around it on the next read. Written from the timeline's bar menu. */
+    breaks: z
+      .array(z.object({ from: z.iso.date(), to: z.iso.date() }))
+      .max(50)
+      .optional(),
     /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
      *  the synthesized risk leg (pooling into the buffer, never the dates);
      *  `love` marks it hyperfocus-prone for the sticky dial. */
@@ -1940,6 +1949,10 @@ export const UpdateProjectStepRequest = z
     notBefore: z.iso.date().nullable(),
     dayBudgets: z
       .record(z.iso.date(), z.number().int().min(0).max(1440))
+      .nullable(),
+    breaks: z
+      .array(z.object({ from: z.iso.date(), to: z.iso.date() }))
+      .max(50)
       .nullable(),
     requiredSkill: z.string().max(40).nullable(),
     status: ProjectStepStatus,

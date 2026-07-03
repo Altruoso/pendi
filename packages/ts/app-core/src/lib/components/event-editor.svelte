@@ -26,6 +26,7 @@
 		removeThisDay,
 		fieldsOf,
 		hhmm,
+		type EventFields,
 		type Weekday
 	} from '$lib/events.js';
 
@@ -35,7 +36,8 @@
 		block = null,
 		defaultStartMin = 540,
 		prefill = null,
-		onsaved
+		onsaved,
+		onEdited
 	}: {
 		open?: boolean;
 		date: string;
@@ -44,6 +46,9 @@
 		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		onsaved: () => void;
+		/** After a this-day edit of an existing block, before the refresh —
+		 *  the page mirrors project-block minutes back onto the step's pin. */
+		onEdited?: (block: PlanBlock, fields: EventFields) => Promise<void> | void;
 	} = $props();
 
 	const EventForm = z.object({
@@ -135,6 +140,7 @@
 					await editAll(date, block, fields, days);
 				} else {
 					await editThisDay(date, block, fields);
+					await onEdited?.(block, fields);
 				}
 				open = false;
 				onsaved();

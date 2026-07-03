@@ -19,7 +19,7 @@ import {
   computeProjectSchedule,
   expandSchedule,
   pickTodayProject,
-  placeProjectBlock,
+  placeProjectBlocks,
   projectContextFor,
   projectHealthFor,
   projectRemainingMin,
@@ -232,6 +232,99 @@ describe("dayBudgets (per-day minute pins from the timeline)", () => {
       (alloc.windows?.a?.sessions ?? []).map((x) => [x.date, x.minutes]),
     );
     expect(sess.get("2026-06-10")).toBe(20);
+  });
+});
+
+describe("breaks (declared pause periods — literally zero minutes)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("the fill assigns nothing inside a break and resumes right after", () => {
+    // 2026-06-10 (Wed) .. 2026-06-12 (Fri) paused; work resumes Saturday.
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        breaks: [{ from: "2026-06-11", to: "2026-06-12" }],
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const dates = sched.steps[0].sessions.map((x) => x.date);
+    expect(dates).toContain("2026-06-10");
+    expect(dates).not.toContain("2026-06-11");
+    expect(dates).not.toContain("2026-06-12");
+    expect(dates).toContain("2026-06-13"); // picks right back up
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0])); // nothing lost, only moved
+  });
+
+  it("a pin inside a break neither lands nor starves the auto-fill", () => {
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        dayBudgets: { "2026-06-11": 90 },
+        breaks: [{ from: "2026-06-11", to: "2026-06-11" }],
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const sess = new Map(
+      sched.steps[0].sessions.map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.has("2026-06-11")).toBe(false); // the break is absolute
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0])); // dead pin reserved nothing
+  });
+
+  it("the group walk skips a member's break days for that step", () => {
+    const members = [
+      {
+        user: { id: "m1", name: "M", email: "m@x" },
+        role: "owner",
+        dailyCapacityMin: 60,
+        timeOff: [],
+        skills: [],
+      },
+    ] as never;
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", {
+          estimateMin: 90,
+          assignee: "m1",
+          breaks: [{ from: "2026-06-10", to: "2026-06-10" }],
+        }),
+      ],
+      members,
+      "2026-06-10",
+    );
+    const dates = (alloc.windows?.a?.sessions ?? []).map((x) => x.date);
+    expect(dates).not.toContain("2026-06-10");
+    expect(dates).toContain("2026-06-11");
+  });
+
+  it("no day block lands on a break day", () => {
+    const brokenToday = step("a", {
+      breaks: [{ from: DATE, to: DATE }],
+    });
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      DATE,
+      baselineEnergy(profile, DATE),
+      23 * 60,
+      [project()],
+      { P: [brokenToday] },
+    );
+    expect(placed).toEqual([]);
   });
 });
 
@@ -854,80 +947,117 @@ describe("pickTodayProject", () => {
   });
 });
 
-// ── Placing today's session ─────────────────────────────────────────────────
+// ── Placing the day's sessions (the ideal timeline mirrored onto the day) ───
 
-describe("placeProjectBlock", () => {
+describe("placeProjectBlocks", () => {
   const curve = baselineEnergy(profile, DATE);
   const SLEEP_MIN = 23 * 60;
-
-  it("places one daytime focus session on an open day", () => {
-    const { block: b, notes } = placeProjectBlock(
-      [],
+  const place = (
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+    excluded?: Set<string>,
+    opts?: Parameters<typeof placeProjectBlocks>[8],
+  ) =>
+    placeProjectBlocks(
+      blocks,
       profile,
       DATE,
       curve,
       SLEEP_MIN,
-      [project()],
-      { P: [step("a")] },
+      projects,
+      steps,
+      excluded,
+      opts,
     );
-    expect(b).not.toBeNull();
-    expect(b!.uid).toBe(projectUid("P", "a"));
-    expect(b!.start).toBe(`${DATE}T10:12:00Z`); // wake + 0.2·L
-    expect(b!.end).toBe(`${DATE}T11:16:00Z`); // te 64 fits whole
-    expect(b!.kind).toBe("work");
-    expect(b!.activityType).toBe("focus");
-    expect(b!.natures).toEqual(["obligation"]);
-    expect(b!.energyRequirement).toBe(0.7);
-    expect(b!.value).toBe(0.8);
-    expect(b!.title).toBe("Step a");
-    expect(b!.recommendation).toContain("Portfolio site");
-    NO_EM_DASH(b!.recommendation);
+
+  it("places the day's planned session as a daytime focus block", () => {
+    const { blocks: placed, notes } = place([], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toHaveLength(1);
+    const b = placed[0];
+    expect(b.uid).toBe(projectUid("P", "a"));
+    expect(b.start).toBe(`${DATE}T10:12:00Z`); // wake + 0.2·L
+    expect(b.end).toBe(`${DATE}T11:12:00Z`); // the fill's 60-min day-one session
+    expect(b.kind).toBe("work");
+    expect(b.activityType).toBe("focus");
+    expect(b.natures).toEqual(["obligation"]);
+    expect(b.energyRequirement).toBe(0.7);
+    expect(b.value).toBe(0.8);
+    expect(b.title).toBe("Step a");
+    expect(b.recommendation).toContain("Portfolio site");
+    NO_EM_DASH(b.recommendation);
     expect(notes).toEqual([]);
   });
 
   it("sweeps past busy time (a 9 to 5 pushes the session after work)", () => {
     const work = block("commit-work-0", "Work", "09:00", "17:00");
-    const { block: b } = placeProjectBlock(
-      [{ ...work, kind: "work" }],
-      profile,
-      DATE,
-      curve,
-      SLEEP_MIN,
-      [project()],
-      { P: [step("a")] },
-    );
-    expect(b).not.toBeNull();
-    expect(b!.start).toBe(`${DATE}T17:00:00Z`);
+    const { blocks: placed } = place([{ ...work, kind: "work" }], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T17:00:00Z`);
   });
 
   it("skips a non-working day", () => {
-    const { block: b } = placeProjectBlock(
+    const { blocks: placed } = place(
       [],
-      profile,
-      DATE, // a Monday
-      curve,
-      SLEEP_MIN,
-      [project({ workingDays: ["TU"] })],
+      [project({ workingDays: ["TU"] })], // DATE is a Monday
       { P: [step("a")] },
     );
-    expect(b).toBeNull();
+    expect(placed).toEqual([]);
+  });
+
+  it("reserves time for a BLOCKED step on the day its session lands", () => {
+    const steps = [
+      step("a", { order: 0 }),
+      step("b", { order: 1, dependsOn: ["a"] }),
+    ];
+    const sched = computeProjectSchedule(project(), steps, { refDate: DATE });
+    const bPlan = sched.steps.find((p) => p.stepId === "b")!;
+    expect(bPlan.blocked).toBe(true); // waiting in reality today…
+    const day = bPlan.sessions[0].date; // …but the ideal timeline holds its day
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      day,
+      baselineEnergy(profile, day),
+      SLEEP_MIN,
+      [project()],
+      { P: steps },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed.some((x) => x.uid === projectUid("P", "b"))).toBe(true);
+  });
+
+  it("a past date holds history, never reserved work", () => {
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      "2026-06-05",
+      baselineEnergy(profile, "2026-06-05"),
+      SLEEP_MIN,
+      [project()],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toEqual([]);
   });
 
   it("respects an excluded uid (the dismissal override)", () => {
-    const { block: b } = placeProjectBlock(
+    const { blocks: placed } = place(
       [],
-      profile,
-      DATE,
-      curve,
-      SLEEP_MIN,
       [project()],
       { P: [step("a")] },
       new Set([projectUid("P", "a")]),
     );
-    expect(b).toBeNull();
+    expect(placed).toEqual([]);
   });
 
-  it("stays under the obligated ceiling (owed time, honestly counted)", () => {
+  it("the obligated ceiling is an honest note now, never a gate", () => {
     const capped: OnboardingProfile = {
       ...profile,
       quotas: { obligatedMaxMin: 480, weekAnchor: "MO" },
@@ -936,7 +1066,7 @@ describe("placeProjectBlock", () => {
       ...block("commit-work-0", "Work", "09:00", "17:00"),
       kind: "work" as const,
     };
-    const { block: b } = placeProjectBlock(
+    const { blocks: placed, notes } = placeProjectBlocks(
       [work],
       capped,
       DATE,
@@ -945,26 +1075,170 @@ describe("placeProjectBlock", () => {
       [project()],
       { P: [step("a")] },
     );
-    expect(b).toBeNull(); // 480 obligated + a session would breach 480
+    expect(placed).toHaveLength(1); // the reservation stands
+    expect(notes.some((n) => n.includes("obligated work"))).toBe(true);
+    notes.forEach(NO_EM_DASH);
   });
 
-  it("places at most one project block per day", () => {
-    const existing = block(
-      projectUid("Q", "x"),
-      "Other step",
-      "10:00",
-      "11:00",
-    );
-    const { block: b } = placeProjectBlock(
-      [existing],
+  it("never doubles a uid the day already carries", () => {
+    const existing = block(projectUid("P", "a"), "Step a", "10:00", "11:00");
+    const { blocks: placed } = place([existing], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toEqual([]);
+  });
+
+  it("every project's planned session shares the day, clear of each other", () => {
+    const projects = [
+      project({ id: "P", title: "One" }),
+      project({ id: "Q", title: "Two" }),
+    ];
+    const steps = {
+      P: [step("a")],
+      Q: [step("b", { projectId: "Q" })],
+    };
+    const { blocks: placed } = place([], projects, steps);
+    expect(placed.map((b) => b.uid).sort()).toEqual([
+      projectUid("P", "a"),
+      projectUid("Q", "b"),
+    ]);
+    const min = (iso: string) => {
+      const m = /T(\d{2}):(\d{2})/.exec(iso)!;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const [x, y] = [...placed].sort((a, b) => min(a.start) - min(b.start));
+    expect(min(x.end)).toBeLessThanOrEqual(min(y.start));
+  });
+
+  it("a pin drives the block's minutes, past the shared daily budget", () => {
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { estimateMin: 240, dayBudgets: { [DATE]: 120 } })],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T10:12:00Z`);
+    expect(placed[0].end).toBe(`${DATE}T12:12:00Z`); // 120 pinned minutes
+  });
+
+  it("a pin is verbatim even past the step's remaining effort", () => {
+    // te for a 30-min estimate is ~32 min; the user's declared 120 stands.
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { estimateMin: 30, dayBudgets: { [DATE]: 120 } })],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].end).toBe(`${DATE}T12:12:00Z`); // 10:12 + 120 min
+  });
+
+  it("user-positioned blocks land first, so auto sessions never stack on them", () => {
+    // A (dated) sorts before B (undated) — but B was dragged to the exact
+    // start of the free window, so A's auto sweep must skip past it.
+    const projects = [
+      project({ id: "A", title: "Dated", targetDate: "2026-08-01" }),
+      project({ id: "B", title: "Undated" }),
+    ];
+    const steps = {
+      A: [step("a", { projectId: "A" })],
+      B: [step("b", { projectId: "B" })],
+    };
+    const patches = new Map([[projectUid("B", "b"), { startLocal: "10:12" }]]);
+    const { blocks: placed } = place([], projects, steps, undefined, {
+      patches,
+    });
+    const byUid = new Map(placed.map((b) => [b.uid, b]));
+    expect(byUid.get(projectUid("B", "b"))!.start).toBe(`${DATE}T10:12:00Z`);
+    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:12:00Z`);
+  });
+
+  it("a past day re-renders the user's recorded hand, never fresh reservations", () => {
+    const past = "2026-06-05";
+    const uid = projectUid("P", "a");
+    const patches = new Map([
+      [uid, { startLocal: "09:00", outcome: "success" as const }],
+    ]);
+    const { blocks: placed } = placeProjectBlocks(
+      [],
       profile,
-      DATE,
-      curve,
+      past,
+      baselineEnergy(profile, past),
       SLEEP_MIN,
       [project()],
-      { P: [step("a")] },
+      { P: [step("a"), step("x")] },
+      undefined,
+      { refDate: DATE, patches },
     );
-    expect(b).toBeNull();
+    expect(placed.map((b) => b.uid)).toEqual([uid]); // only the touched step
+    expect(placed[0].start).toBe(`${past}T09:00:00Z`);
+    expect(placed[0].outcome).toBe("success");
+  });
+
+  it("a step the group allocation omitted falls back to the fill's dates", () => {
+    // Allocation windows cover only step a (e.g. b's skill has no owner);
+    // b must still reserve its fill session instead of vanishing.
+    const steps = [step("a", { order: 0 }), step("b", { order: 1 })];
+    const { blocks: placed } = place(
+      [],
+      [project({ dailyBudgetMin: 480 })],
+      { P: steps },
+      undefined,
+      {
+        allocWindows: {
+          P: { a: { plannedStart: DATE, plannedFinish: DATE, sessions: [] } },
+        },
+      },
+    );
+    expect(placed.some((b) => b.uid === projectUid("P", "b"))).toBe(true);
+  });
+
+  it("a still-blocked step placed TODAY wears the waits-on chip, unpinned too", () => {
+    // A generous budget lands a and its dependent b on the same real today;
+    // b is blocked in reality (a isn't done), so honesty rides the block.
+    const steps = [
+      step("a", { order: 0 }),
+      step("b", { order: 1, dependsOn: ["a"] }),
+    ];
+    const { blocks: placed } = place([], [project({ dailyBudgetMin: 480 })], {
+      P: steps,
+    });
+    const b = placed.find((x) => x.uid === projectUid("P", "b"));
+    expect(b).toBeDefined();
+    expect(b!.blockedBy).toContain("Step a");
+  });
+
+  it("override patches: position is exact, legacy minutes apply, a pin outranks them", () => {
+    const patches = new Map([
+      [projectUid("P", "a"), { startLocal: "20:00", durationMin: 45 }],
+    ]);
+    const { blocks: legacy } = place(
+      [],
+      [project()],
+      { P: [step("a")] },
+      undefined,
+      {
+        patches,
+      },
+    );
+    expect(legacy[0].start).toBe(`${DATE}T20:00:00Z`);
+    expect(legacy[0].end).toBe(`${DATE}T20:45:00Z`);
+
+    const { blocks: pinned } = place(
+      [],
+      [project()],
+      { P: [step("a", { estimateMin: 240, dayBudgets: { [DATE]: 90 } })] },
+      undefined,
+      { patches },
+    );
+    expect(pinned[0].start).toBe(`${DATE}T20:00:00Z`); // position: the patch
+    expect(pinned[0].end).toBe(`${DATE}T21:30:00Z`); // minutes: the pin (90)
+  });
+
+  it("only MY steps land on my day (group predicate)", () => {
+    const steps = [
+      step("a", { order: 0, assignee: "me" }),
+      step("b", { order: 1, assignee: "them" }),
+    ];
+    const { blocks: placed } = place([], [project()], { P: steps }, undefined, {
+      mine: (s) => s.assignee === "me",
+    });
+    expect(placed.map((b) => b.uid)).toEqual([projectUid("P", "a")]);
   });
 
   it("warns gently past the in-flight soft cap, never forbids", () => {
@@ -974,19 +1248,11 @@ describe("placeProjectBlock", () => {
     const steps = Object.fromEntries(
       projects.map((p) => [p.id, [step(`${p.id}-s`, { projectId: p.id })]]),
     );
-    const { block: b, notes } = placeProjectBlock(
-      [],
-      profile,
-      DATE,
-      curve,
-      SLEEP_MIN,
-      projects,
-      steps,
-    );
-    expect(b).not.toBeNull();
-    expect(notes.length).toBe(1);
-    expect(notes[0]).toContain("4 projects");
-    NO_EM_DASH(notes[0]);
+    const { blocks: placed, notes } = place([], projects, steps);
+    expect(placed.length).toBe(4); // every project's session still lands
+    const capNote = notes.find((n) => n.includes("4 projects"));
+    expect(capNote).toBeDefined();
+    NO_EM_DASH(capNote!);
   });
 });
 
@@ -1153,6 +1419,7 @@ describe("computeProjectAllocation", () => {
     dailyCapacityMin: 60,
     timeOff: [],
     skills: [],
+    status: "member",
     ...over,
   });
 

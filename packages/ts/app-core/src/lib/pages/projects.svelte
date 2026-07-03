@@ -46,7 +46,7 @@
 	import * as Tabs from '@pendi/ui/tabs';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { ChevronDown } from '@lucide/svelte';
-	import { effectiveShelf } from '@pendi/engine';
+	import { effectiveShelf, projectUid } from '@pendi/engine';
 
 	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
 	// members surface and live refresh exist only against a server.
@@ -89,6 +89,15 @@
 		}
 	}
 	let pastDueOpen = $state(false);
+	// The page's top-level lens: what's in motion, what rests, who's asking.
+	// Resting and Invites only render when they hold something (no dead chrome);
+	// answering the last invite bounces back to Active.
+	let listTab = $state<'active' | 'resting' | 'invites'>('active');
+	const pendingCount = $derived(invites.length + handoffs.length);
+	$effect(() => {
+		if (listTab === 'invites' && !pendingCount) listTab = 'active';
+		if (listTab === 'resting' && !resting.length) listTab = 'active';
+	});
 
 	let editorOpen = $state(false);
 	let editorProject = $state<Project | null>(null);
@@ -107,9 +116,22 @@
 			const p = page.url.searchParams.get('p');
 			const tab = page.url.searchParams.get('tab');
 			if (tab === 'steps' || tab === 'board' || tab === 'timeline') viewTab = tab;
-			if (p && projectsData.items.some((li) => li.project.id === p)) {
+			// Someone with only pending invites came for the invites — land there.
+			if ((invites.length || handoffs.length) && !projectsData.items.length) {
+				listTab = 'invites';
+			}
+			const target = p ? projectsData.items.find((li) => li.project.id === p) : undefined;
+			if (target) {
 				pastDueOpen = true; // in case it lives on the collapsed shelf
-				await select(p);
+				// A resting/done project lives on the Resting tab — land there.
+				if (['resting', 'done'].includes(effectiveShelf(target.project, todayISO))) {
+					listTab = 'resting';
+				}
+				await select(target.project.id);
+			} else if (p && invites.some((i) => i.projectId === p)) {
+				// A deep link to a project the user was only INVITED to: the
+				// invite strip is its one surface until they say yes.
+				listTab = 'invites';
 			}
 		})();
 		if (!serverBacked()) return;
@@ -322,12 +344,39 @@
 		await moveStep(s, 'done');
 	}
 
-	// Dragging a bar's start grip writes the SNET date; the engine reflows.
+	// Dragging a bar's start grip. LATER is a floor (the SNET date). EARLIER
+	// is a statement of intent — "work on THIS one first" — so the step also
+	// jumps the queue (owner reorder; topology still wins), and when the
+	// engine still can't land it there the reason is said out loud instead of
+	// the bar silently snapping back.
+	const fmtDay = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
 	async function moveStepStart(s: ProjectStep, date: string) {
 		if (!detail) return;
+		const projectId = detail.project.id;
+		const before = detail.schedule.steps.find((p) => p.stepId === s.id)?.plannedStart;
+		const target = date < todayISO ? todayISO : date; // the past holds no plans
+		const movingEarlier = before != null && target < before;
 		try {
-			await api.updateProjectStep(detail.project.id, s.id, { notBefore: date });
+			await api.updateProjectStep(projectId, s.id, { notBefore: target });
+			if (movingEarlier && isOwner && detail.steps.length > 1) {
+				await api.reorderProjectSteps(projectId, {
+					ids: [s.id, ...detail.steps.filter((x) => x.id !== s.id).map((x) => x.id)]
+				});
+			}
 			await refresh();
+			const after = detail?.schedule.steps.find((p) => p.stepId === s.id)?.plannedStart;
+			if (movingEarlier && after && after > target) {
+				const fresh = detail?.steps.find((x) => x.id === s.id);
+				const waits = (fresh?.dependsOn ?? [])
+					.map((d) => detail?.steps.find((x) => x.id === d))
+					.filter((d) => d != null && d.status !== 'done')
+					.map((d) => d!.title);
+				toast.info(`It starts ${fmtDay(after)} at the earliest.`, {
+					description: waits.length
+						? `It waits on ${waits.join(', ')} first.`
+						: 'The earlier days are already spoken for. Pin minutes on a day to claim room there.'
+				});
+			}
 		} catch (e) {
 			toast.error("Couldn't move that step.", {
 				description: e instanceof Error ? e.message : undefined
@@ -397,10 +446,89 @@
 		}
 	}
 
-	// Jump from a timeline bar to that day's Today view.
-	function openDay(d: string) {
+	// Break periods: stepping away from a step for a stretch is first-class —
+	// zero minutes land inside a break, the plan flows around it and resumes
+	// after. One step (from a bar's menu) or a whole SELECTION (from the
+	// timeline's select mode) share the modal; steps re-resolve from the
+	// refreshed detail so the list is never stale.
+	let breakStepIds = $state<string[]>([]);
+	let breakFrom = $state('');
+	let breakTo = $state('');
+	const breakSteps = $derived(
+		detail ? detail.steps.filter((s) => breakStepIds.includes(s.id)) : []
+	);
+	const breakStep = $derived(breakSteps.length === 1 ? breakSteps[0] : null);
+	function openBreaks(s: ProjectStep) {
+		openBreaksMany([s]);
+	}
+	function openBreaksMany(stepsToPause: ProjectStep[]) {
+		breakStepIds = stepsToPause.map((s) => s.id);
+		breakFrom = todayISO;
+		breakTo = todayISO;
+	}
+	async function addBreak() {
+		if (!detail || !breakSteps.length || !breakFrom || !breakTo) return;
+		const pid = detail.project.id;
+		const from = breakFrom <= breakTo ? breakFrom : breakTo;
+		const to = breakFrom <= breakTo ? breakTo : breakFrom;
+		const results = await Promise.allSettled(
+			breakSteps.map((s) =>
+				api.updateProjectStep(pid, s.id, { breaks: [...(s.breaks ?? []), { from, to }] })
+			)
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${results.length} steps couldn't take the break.`);
+		else if (breakSteps.length > 1) breakStepIds = [];
+	}
+	async function endBreak(i: number) {
+		if (!breakStep || !detail) return;
+		const next = (breakStep.breaks ?? []).filter((_, idx) => idx !== i);
+		try {
+			await api.updateProjectStep(detail.project.id, breakStep.id, {
+				breaks: next.length ? next : null
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't update the breaks.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// Batch moves over a timeline selection — one refresh, honest tallies.
+	async function assignMany(stepsToAssign: ProjectStep[], userId: string | null) {
+		if (!detail) return;
+		const pid = detail.project.id;
+		const results = await Promise.allSettled(
+			stepsToAssign.map((s) => api.assignProjectStep(pid, s.id, { assignee: userId }))
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${results.length} couldn't be handed over.`);
+		else toast.success(userId ? 'Handed over. They get the final say.' : 'Nobody has them now.');
+	}
+	async function markDoneMany(stepsToFinish: ProjectStep[]) {
+		if (!detail) return;
+		const pid = detail.project.id;
+		const open = stepsToFinish.filter((s) => s.status !== 'done');
+		const results = await Promise.allSettled(
+			open.map((s) => api.logProjectStep(pid, s.id, { done: true }))
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${open.length} couldn't be marked done.`);
+		else if (open.length) toast.success(`${open.length} marked done.`);
+	}
+
+	// Jump from a timeline bar to that day's Today view — with the Your-day
+	// timeline OPEN (?w=your-day) and scrolled to the step's block (?focus=),
+	// so "see it on your day" lands on the block, not just the date.
+	function openDay(d: string, step: ProjectStep) {
+		if (!detail) return;
+		const focus = encodeURIComponent(projectUid(detail.project.id, step.id));
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
-		void goto(`${resolve('/')}?d=${d}`);
+		void goto(`${resolve('/')}?d=${d}&w=your-day&focus=${focus}`);
 	}
 
 	// Un-chain: parallel is the default in real projects — the owner clears a
@@ -504,58 +632,7 @@
 			</Button>
 		</header>
 
-		{#if handoffs.length}
-			<div class="mb-4 space-y-2">
-				{#each handoffs as h (h.projectId + h.stepId)}
-					<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
-						<p class="min-w-0 flex-1 text-sm">
-							<span class="font-medium">{h.stepTitle}</span>
-							in
-							<span class="font-medium">{h.projectTitle}</span>
-							was handed to you.
-						</p>
-						<Button size="sm" class="h-7 text-xs" onclick={() => answerHandoff(h, true)}>
-							Pick it up
-						</Button>
-						<Button
-							variant="ghost"
-							size="sm"
-							class="h-7 text-xs text-muted-foreground"
-							onclick={() => answerHandoff(h, false)}
-						>
-							Pass
-						</Button>
-					</div>
-				{/each}
-			</div>
-		{/if}
-
-		{#if invites.length}
-			<div class="mb-4 space-y-2">
-				{#each invites as inv (inv.projectId)}
-					<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
-						<p class="min-w-0 flex-1 text-sm">
-							<span class="font-medium">{inv.owner.name}</span>
-							invited you to
-							<span class="font-medium">{inv.title}</span>
-						</p>
-						<Button size="sm" class="h-7 text-xs" onclick={() => answerInvite(inv, true)}>
-							Accept
-						</Button>
-						<Button
-							variant="ghost"
-							size="sm"
-							class="h-7 text-xs text-muted-foreground"
-							onclick={() => answerInvite(inv, false)}
-						>
-							Decline
-						</Button>
-					</div>
-				{/each}
-			</div>
-		{/if}
-
-		{#if !projectsData.items.length}
+		{#if !projectsData.items.length && !invites.length && !handoffs.length}
 			<div class="rounded-xl border border-dashed p-8 text-center">
 				<FolderKanban class="mx-auto size-8 text-muted-foreground" />
 				<p class="mt-3 font-medium">Something you're building, studying for, or making?</p>
@@ -723,6 +800,10 @@
 												onMoveStart={moveStepStart}
 												onMarkDone={markStepDone}
 												onEditDayBudget={openDayBudget}
+												onEditBreaks={openBreaks}
+												onBreakMany={openBreaksMany}
+												onAssignMany={serverBacked() ? assignMany : undefined}
+												onMarkDoneMany={markDoneMany}
 												onReopen={reopenStep}
 												onUnchain={isOwner ? unchainStep : undefined}
 												onSetDeadline={openDeadline}
@@ -924,41 +1005,123 @@
 				</section>
 			{/snippet}
 
-			<div class="space-y-3">
-				{#each active as li (li.project.id)}
-					{@render projectCard(li)}
-				{/each}
+			<Tabs.Root bind:value={listTab}>
+				<Tabs.List class="mb-4 h-8">
+					<Tabs.Trigger value="active" class="text-xs">Active</Tabs.Trigger>
+					{#if resting.length}
+						<Tabs.Trigger value="resting" class="text-xs">Resting</Tabs.Trigger>
+					{/if}
+					{#if pendingCount}
+						<Tabs.Trigger value="invites" class="text-xs">
+							Invites
+							<span
+								class="ml-1 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary tabular-nums"
+							>
+								{pendingCount}
+							</span>
+						</Tabs.Trigger>
+					{/if}
+				</Tabs.List>
 
-				{#if pastDueItems.length}
-					<Collapsible.Root bind:open={pastDueOpen}>
-						<Collapsible.Trigger
-							class="flex w-full items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-left text-sm transition-colors hover:bg-muted/40"
-						>
-							<span class="font-medium">Past their date</span>
-							<span class="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-								{pastDueItems.length}
-							</span>
-							<span class="flex-1 truncate text-xs text-muted-foreground">
-								The date came and went, and that's okay.
-							</span>
-							<ChevronDown
-								class="size-4 shrink-0 text-muted-foreground transition-transform {pastDueOpen
-									? 'rotate-180'
-									: ''}"
-							/>
-						</Collapsible.Trigger>
-						<Collapsible.Content class="mt-3 space-y-3">
-							{#each pastDueItems as li (li.project.id)}
+				<Tabs.Content value="active">
+					<div class="space-y-3">
+						{#each active as li (li.project.id)}
+							{@render projectCard(li)}
+						{/each}
+
+						{#if pastDueItems.length}
+							<Collapsible.Root bind:open={pastDueOpen}>
+								<Collapsible.Trigger
+									class="flex w-full items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-left text-sm transition-colors hover:bg-muted/40"
+								>
+									<span class="font-medium">Past their date</span>
+									<span class="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+										{pastDueItems.length}
+									</span>
+									<span class="flex-1 truncate text-xs text-muted-foreground">
+										The date came and went, and that's okay.
+									</span>
+									<ChevronDown
+										class="size-4 shrink-0 text-muted-foreground transition-transform {pastDueOpen
+											? 'rotate-180'
+											: ''}"
+									/>
+								</Collapsible.Trigger>
+								<Collapsible.Content class="mt-3 space-y-3">
+									{#each pastDueItems as li (li.project.id)}
+										{@render projectCard(li)}
+									{/each}
+								</Collapsible.Content>
+							</Collapsible.Root>
+						{/if}
+
+						{#if !active.length && !pastDueItems.length}
+							<div class="rounded-xl border border-dashed p-6 text-center">
+								<p class="text-sm text-muted-foreground">Nothing in motion right now.</p>
+								<Button size="sm" class="mt-3" onclick={openCreate}>Start a project</Button>
+							</div>
+						{/if}
+					</div>
+				</Tabs.Content>
+
+				{#if resting.length}
+					<Tabs.Content value="resting">
+						<div class="space-y-3">
+							{#each resting as li (li.project.id)}
 								{@render projectCard(li)}
 							{/each}
-						</Collapsible.Content>
-					</Collapsible.Root>
+						</div>
+					</Tabs.Content>
 				{/if}
 
-				{#each resting as li (li.project.id)}
-					{@render projectCard(li)}
-				{/each}
-			</div>
+				{#if pendingCount}
+					<Tabs.Content value="invites">
+						<div class="space-y-2">
+							{#each handoffs as h (h.projectId + h.stepId)}
+								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+									<p class="min-w-0 flex-1 text-sm">
+										<span class="font-medium">{h.stepTitle}</span>
+										in
+										<span class="font-medium">{h.projectTitle}</span>
+										was handed to you.
+									</p>
+									<Button size="sm" class="h-7 text-xs" onclick={() => answerHandoff(h, true)}>
+										Pick it up
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="h-7 text-xs text-muted-foreground"
+										onclick={() => answerHandoff(h, false)}
+									>
+										Pass
+									</Button>
+								</div>
+							{/each}
+							{#each invites as inv (inv.projectId)}
+								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+									<p class="min-w-0 flex-1 text-sm">
+										<span class="font-medium">{inv.owner.name}</span>
+										invited you to
+										<span class="font-medium">{inv.title}</span>
+									</p>
+									<Button size="sm" class="h-7 text-xs" onclick={() => answerInvite(inv, true)}>
+										Accept
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="h-7 text-xs text-muted-foreground"
+										onclick={() => answerInvite(inv, false)}
+									>
+										Decline
+									</Button>
+								</div>
+							{/each}
+						</div>
+					</Tabs.Content>
+				{/if}
+			</Tabs.Root>
 		{/if}
 	{/if}
 </div>
@@ -1022,6 +1185,54 @@
 				</Button>
 			{/if}
 			<Button onclick={() => saveDayBudget(false)} disabled={budgetDraft === ''}>Pin it</Button>
+		</div>
+	</div>
+</ResponsiveModal>
+
+<!-- Break periods: a declared pause — zero minutes land inside it, the plan
+     flows around it and picks back up after. -->
+<ResponsiveModal
+	open={breakSteps.length > 0}
+	onOpenChange={(v) => !v && (breakStepIds = [])}
+	title="Take a break"
+	description={breakStep ? breakStep.title : `${breakSteps.length} steps pause together`}
+>
+	<div class="space-y-4">
+		{#if breakStep?.breaks?.length}
+			<ul class="space-y-2">
+				{#each breakStep.breaks as b, i (i)}
+					<li class="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm">
+						<span class="flex-1 tabular-nums">
+							{b.from.slice(5).replace('-', '/')} – {b.to.slice(5).replace('-', '/')}
+						</span>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="h-7 text-xs text-muted-foreground"
+							onclick={() => endBreak(i)}
+						>
+							Back on it
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<div class="grid grid-cols-2 gap-2">
+			<div class="space-y-1">
+				<span class="text-xs text-muted-foreground">From</span>
+				<Input type="date" bind:value={breakFrom} aria-label="Break starts" />
+			</div>
+			<div class="space-y-1">
+				<span class="text-xs text-muted-foreground">Until</span>
+				<Input type="date" bind:value={breakTo} aria-label="Break ends" />
+			</div>
+		</div>
+		<p class="text-xs text-muted-foreground">
+			Zero minutes land on these days. The plan flows around the break and picks the step back up
+			after, no guilt attached.
+		</p>
+		<div class="flex justify-end">
+			<Button onclick={addBreak} disabled={!breakFrom || !breakTo}>Take the break</Button>
 		</div>
 	</div>
 </ResponsiveModal>

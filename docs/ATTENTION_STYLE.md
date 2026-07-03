@@ -145,7 +145,9 @@ Engine effects when `sticky`:
   the duration data plus labeled practitioner consensus).
 - Open-ended high-interest sessions cap near 90 min (the pursuit/project
   session ceilings double as the overrun cap; episode right tail runs
-  ~78 min with SD ≈ 136, Groen 2020).
+  ~78 min with SD ≈ 136, Groen 2020). An explicit per-day minute pin on a
+  project step (docs/PROJECTS.md §Pins) is the user's own declared call, no
+  longer open-ended, and exempt from the cap.
 
 ## 3. Recharge — what restores is personal (`recharge: "engaged"`)
 

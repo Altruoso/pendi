@@ -18,7 +18,9 @@ import type {
   CycleActuals,
   HealthSnapshot,
   MediaRelease,
+  OverridePatch,
   Project,
+  ProjectAllocation,
   ProjectStep,
   Pursuit,
   ExamSlot,
@@ -90,7 +92,7 @@ import {
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
-import { placeProjectBlock } from "./projects.js";
+import { placeProjectBlocks } from "./projects.js";
 import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
@@ -721,14 +723,24 @@ export interface ExpandOptions {
   /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
    *  evening session; the day's quota report reads the user's quotas. */
   pursuits?: Pursuit[];
-  /** Active projects (docs/PROJECTS.md) — the WSJF-picked one may get today's
-   *  single suggested focus session, under the obligated ceiling. */
+  /** Active projects (docs/PROJECTS.md) — the day mirrors the ideal timeline:
+   *  every session the fill plans for this date lands as a block. */
   projects?: Project[];
-  /** Steps per project id — the dependency DAG the session pick reads. */
+  /** Steps per project id — the dependency DAG the capacity fill reads. */
   projectSteps?: Record<string, ProjectStep[]>;
   /** Group projects: which steps belong on THIS user's day (assignee-aware).
    *  Absent = every step (single-user behavior, unchanged). */
   myProjectStep?: (s: ProjectStep) => boolean;
+  /** The real "today" anchoring the project fill (defaults to `date`), so a
+   *  future day's plan shows THAT day's planned sessions, never a restart. */
+  projectsRefDate?: string;
+  /** Group projects: member-parallel session windows per project id — the
+   *  allocation's walk, preferred over the single-resource fill so the day
+   *  and the project timeline can never disagree. */
+  projectAllocWindows?: Record<
+    string,
+    NonNullable<ProjectAllocation["windows"]>
+  >;
   /** User-logged actuals (social / you-time) for THIS cycle — reality over
    *  allotment for unmet-need detection, so a logged cycle isn't nudged
    *  "under" against the plan (docs/GOALS.md). */
@@ -1627,9 +1639,21 @@ export function expandSchedule(
       };
     });
 
+  // Overrides on placed project blocks (uid `project-…`) are PATCHES, never
+  // materializations: the block is always placed from the timeline's sessions
+  // and the user's explicit hand (position, outcome, legacy minutes) is laid
+  // on top. Legacy `add` rows from older drag-edits ride the same path.
+  const projectPatches = new Map<string, OverridePatch>();
+  for (const o of overrides) {
+    if (o.op === "exclude" || !o.patch || !o.uid.startsWith("project-")) {
+      continue;
+    }
+    projectPatches.set(o.uid, { ...projectPatches.get(o.uid), ...o.patch });
+  }
+
   // One-off added events for the day.
   for (const o of overrides) {
-    if (o.op !== "add" || !o.patch) continue;
+    if (o.op !== "add" || !o.patch || o.uid.startsWith("project-")) continue;
     const startMin = parseClock(o.patch.startLocal ?? "12:00");
     const added = toPlanBlock(
       {
@@ -1703,10 +1727,11 @@ export function expandSchedule(
     blocks.push(...examPractice.blocks);
   }
 
-  // Today's ONE project session (docs/PROJECTS.md): a dated exam outranks it
-  // (exam practice placed above), and pursuits place after it — leisure
-  // yields to deadline work, except on you-time-starved days.
-  const projectPlacement = placeProjectBlock(
+  // Project sessions (docs/PROJECTS.md): the day mirrors the ideal timeline —
+  // every session planned for this date lands as a block, so accepted work
+  // reserves its time. A dated exam outranks them (exam practice placed
+  // above), and pursuits place after — leisure yields to deadline work.
+  const projectPlacement = placeProjectBlocks(
     blocks,
     profile,
     date,
@@ -1715,9 +1740,14 @@ export function expandSchedule(
     opts.projects ?? [],
     opts.projectSteps ?? {},
     excluded,
-    opts.myProjectStep,
+    {
+      refDate: opts.projectsRefDate,
+      mine: opts.myProjectStep,
+      allocWindows: opts.projectAllocWindows,
+      patches: projectPatches,
+    },
   );
-  if (projectPlacement.block) blocks.push(projectPlacement.block);
+  blocks.push(...projectPlacement.blocks);
 
   // A near-finish pursuit gets one suggested session in prime evening time
   // (placed first, so a release suggestion lands in a second gap if any).

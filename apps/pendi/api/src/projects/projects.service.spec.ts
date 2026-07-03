@@ -164,7 +164,6 @@ describe('ProjectsService invites', () => {
       {} as never,
       friendships as never,
       {} as never,
-      {} as never,
       undefined,
       undefined,
     );
