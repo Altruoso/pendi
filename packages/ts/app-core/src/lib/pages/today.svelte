@@ -871,7 +871,7 @@
 			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
 		</div>
 	{:else}
-		<header class="mb-7 space-y-4" style="view-transition-name: day-header">
+		<header class="mb-6 space-y-3" style="view-transition-name: day-header">
 			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
@@ -884,46 +884,63 @@
 					<ChevronLeft class="size-5" />
 				</Button>
 
-				<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
-				<Popover.Root bind:open={calOpen}>
-					<Popover.Trigger
-						class="flex min-w-0 flex-col items-center rounded-lg px-3 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-						aria-label="Jump to a date"
-						title="Jump to a date"
-					>
-						<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
-						<span class="text-xs text-muted-foreground">{fullDate}</span>
-					</Popover.Trigger>
-					<Popover.Content class="w-auto p-0" align="center">
-						<Calendar
-							type="single"
-							value={selectedDate}
-							onValueChange={(v: DateValue | undefined) => {
-								if (v) {
-									calOpen = false;
-									goToDay(v as CalendarDate);
-								}
-							}}
-							captionLayout="dropdown"
-							weekStartsOn={1}
-							fixedWeeks
-						/>
-						<div class="border-t p-2">
-							<Button
-								variant="ghost"
-								size="sm"
-								class="w-full"
-								disabled={isToday}
-								onclick={() => {
-									calOpen = false;
-									goToday();
+				<!-- Date + a compact "Back to today" tucked right beneath it, so
+				     off-today days get the reset without an empty reserved row. -->
+				<div class="flex min-w-0 flex-col items-center gap-1.5">
+					<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
+					<Popover.Root bind:open={calOpen}>
+						<Popover.Trigger
+							class="flex min-w-0 flex-col items-center rounded-lg px-3 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+							aria-label="Jump to a date"
+							title="Jump to a date"
+						>
+							<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
+							<span class="text-xs text-muted-foreground">{fullDate}</span>
+						</Popover.Trigger>
+						<Popover.Content class="w-auto p-0" align="center">
+							<Calendar
+								type="single"
+								value={selectedDate}
+								onValueChange={(v: DateValue | undefined) => {
+									if (v) {
+										calOpen = false;
+										goToDay(v as CalendarDate);
+									}
 								}}
-							>
-								Go to today
-							</Button>
-						</div>
-					</Popover.Content>
-				</Popover.Root>
+								captionLayout="dropdown"
+								weekStartsOn={1}
+								fixedWeeks
+							/>
+							<div class="border-t p-2">
+								<Button
+									variant="ghost"
+									size="sm"
+									class="w-full"
+									disabled={isToday}
+									onclick={() => {
+										calOpen = false;
+										goToday();
+									}}
+								>
+									Go to today
+								</Button>
+							</div>
+						</Popover.Content>
+					</Popover.Root>
+
+					<!-- Only shows off-today, so the today view stays compact; a quiet
+					     pill under the date rather than its own reserved row. -->
+					{#if !isToday}
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={goToday}
+							class="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground"
+						>
+							Back to today
+						</Button>
+					{/if}
+				</div>
 
 				<Button
 					variant="ghost"
@@ -933,21 +950,6 @@
 					title="Next day"
 				>
 					<ChevronRight class="size-5" />
-				</Button>
-			</div>
-
-			<!-- Always reserve this row (the button just hides on today), so flipping
-			     to/from today never shifts the content below it. -->
-			<div class="flex justify-center">
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={goToday}
-					class={isToday ? 'pointer-events-none invisible' : ''}
-					tabindex={isToday ? -1 : 0}
-					aria-hidden={isToday}
-				>
-					Back to today
 				</Button>
 			</div>
 

@@ -22,6 +22,7 @@
 		resetOnboardingStatus
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
+	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
 	import { byok } from '$lib/byok.svelte';
@@ -189,6 +190,6 @@
 {:else}
 	{@render children()}
 	{#if showNav}
-		<NavPill />
+		<NavPill suppressed={overlay.open} />
 	{/if}
 {/if}
