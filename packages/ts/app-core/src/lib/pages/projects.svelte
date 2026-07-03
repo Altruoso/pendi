@@ -31,6 +31,7 @@
 	import { Progress } from '@pendi/ui/progress';
 	import * as Popover from '@pendi/ui/popover';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
@@ -315,6 +316,48 @@
 				.then((url) => (memberAvatars = { ...memberAvatars, [m.user.id]: url }));
 		}
 	});
+
+	// Finish work from ANY view — rides the same log the checkbox uses.
+	async function markStepDone(s: ProjectStep) {
+		await moveStep(s, 'done');
+	}
+
+	// Dragging a bar's start grip writes the SNET date; the engine reflows.
+	async function moveStepStart(s: ProjectStep, date: string) {
+		if (!detail) return;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, { notBefore: date });
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't move that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// The shared finish-date editor: one small modal, reachable from the board
+	// and the timeline alike (same data, many doors).
+	let deadlineStep = $state<ProjectStep | null>(null);
+	let deadlineDraft = $state('');
+	function openDeadline(s: ProjectStep) {
+		deadlineStep = s;
+		deadlineDraft = s.targetDate ?? '';
+	}
+	async function saveDeadline(clear = false) {
+		const s = deadlineStep;
+		if (!s || !detail) return;
+		deadlineStep = null;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, {
+				targetDate: clear || !deadlineDraft ? null : deadlineDraft
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't set the date.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
 
 	// Jump from a timeline bar to that day's Today view.
 	function openDay(d: string) {
@@ -620,6 +663,7 @@
 												onAssign={assignStep}
 												onEditStep={openEditStep}
 												onUnchain={isOwner ? unchainStep : undefined}
+												onSetDeadline={openDeadline}
 											/>
 										{/if}
 									</Tabs.Content>
@@ -638,7 +682,10 @@
 												onAssign={assignStep}
 												onResizeEffort={resizeStepEffort}
 												onOpenDay={openDay}
+												onMoveStart={moveStepStart}
+												onMarkDone={markStepDone}
 												onUnchain={isOwner ? unchainStep : undefined}
+												onSetDeadline={openDeadline}
 											/>
 										{/if}
 									</Tabs.Content>
@@ -886,6 +933,26 @@
 		onSaved={() => refresh()}
 	/>
 {/if}
+
+<!-- The shared finish-date editor: board and timeline both open this. -->
+<ResponsiveModal
+	open={deadlineStep !== null}
+	onOpenChange={(v) => !v && (deadlineStep = null)}
+	title="Finish by"
+	description={deadlineStep ? deadlineStep.title : ''}
+>
+	<div class="space-y-3">
+		<Input type="date" bind:value={deadlineDraft} aria-label="Finish by date" />
+		<div class="flex justify-end gap-2">
+			{#if deadlineStep?.targetDate}
+				<Button variant="ghost" class="text-muted-foreground" onclick={() => saveDeadline(true)}>
+					Clear it
+				</Button>
+			{/if}
+			<Button onclick={() => saveDeadline(false)} disabled={!deadlineDraft}>Save</Button>
+		</div>
+	</div>
+</ResponsiveModal>
 
 <!-- Destructive confirm: a Dialog, never browser confirm(). -->
 <Dialog.Root open={confirmDelete !== null} onOpenChange={(v) => !v && (confirmDelete = null)}>

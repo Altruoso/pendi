@@ -150,6 +150,30 @@ describe("computeProjectAllocation — member-parallel windows", () => {
   });
 });
 
+describe("notBefore (start-no-earlier-than, what dragging a bar writes)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("the fill waits for the date; the day pick skips a deferred step", () => {
+    const steps = [step("a", { estimateMin: 60, notBefore: "2026-06-15" })];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    expect(sched.steps[0].plannedStart! >= "2026-06-15").toBe(true);
+    // Not today's work while deferred; becomes pickable on the date.
+    expect(pickTodayProject([proj], { p1: steps }, "2026-06-10")).toBeNull();
+    expect(pickTodayProject([proj], { p1: steps }, "2026-06-15")?.step.id).toBe(
+      "a",
+    );
+  });
+});
+
 describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
   const proj = (over: Partial<Project> = {}): Project =>
     ({

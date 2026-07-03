@@ -19,7 +19,7 @@
 	import * as Avatar from '@pendi/ui/avatar';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { initialsFromName } from '$lib/avatar.js';
-	import { memberColor, memberColorMuted } from './member-colors.js';
+	import { memberColor, memberHsl } from './member-colors.js';
 
 	let {
 		steps,
@@ -34,7 +34,10 @@
 		onAssign,
 		onResizeEffort,
 		onOpenDay,
-		onUnchain
+		onUnchain,
+		onMoveStart,
+		onMarkDone,
+		onSetDeadline
 	}: {
 		steps: ProjectStep[];
 		schedule: ProjectSchedule;
@@ -56,6 +59,12 @@
 		onOpenDay?: (date: string) => void;
 		/** Owner: clear a blocked step's dependencies — it runs in parallel. */
 		onUnchain?: (step: ProjectStep) => Promise<void>;
+		/** Dragging a bar's START grip writes the step's not-before date. */
+		onMoveStart?: (step: ProjectStep, date: string) => Promise<void>;
+		/** Any view can finish work: rides the same log the board uses. */
+		onMarkDone?: (step: ProjectStep) => Promise<void>;
+		/** Any view can set the step's finish target. */
+		onSetDeadline?: (step: ProjectStep) => void;
 	} = $props();
 
 	// Container-driven orientation: narrow hosts read time top-to-bottom.
@@ -158,14 +167,16 @@
 
 	const fmt = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}`;
 
-	// The date axis: adaptive tick cadence (every day on short spans, weekly
-	// past two weeks, wider on long hauls) so a bar can be read against real
-	// calendar days, with hairline gridlines behind the bars.
+	// The date axis: EVERY day gets a gridline and a label (the horizontal
+	// chart guarantees 14px per day via its min-width; the vertical one 32px),
+	// with the month boundary emphasized so long spans stay legible.
 	const ticks = $derived.by(() => {
-		const step = domain.span <= 16 ? 1 : domain.span <= 70 ? 7 : Math.ceil(domain.span / 70) * 7;
-		const out: string[] = [];
-		for (let i = 0; i <= domain.span; i += step) out.push(addDays(domain.min, i));
-		return { dates: out, daily: step === 1 };
+		const out: { date: string; major: boolean }[] = [];
+		for (let i = 0; i <= domain.span; i++) {
+			const date = addDays(domain.min, i);
+			out.push({ date, major: date.endsWith('-01') || i === 0 });
+		}
+		return out;
 	});
 
 	const bufferEnd = $derived(
@@ -209,14 +220,65 @@
 		return { bars, lanes: Math.max(1, laneEnds.length), done };
 	});
 
+	// Bars are HSL so saturation is a live axis: the base fill sits desaturated
+	// and each SESSION day's cell saturates with how much work lands on it —
+	// heavier days read visibly hotter. Solo projects use the warm base hue.
+	const SOLO_HUE = 25;
+	const hslFor = (hue: string | null, sat: number, light: number, alpha = 1) =>
+		hue ? memberHsl(hue, sat, light, alpha) : `hsl(${SOLO_HUE} ${sat}% ${light}% / ${alpha})`;
+	const daySat = (minutes: number) =>
+		Math.round(25 + 60 * Math.min(1, minutes / Math.max(dayCapacityMin, 1)));
 	const barBg = (hue: string | null, blocked: boolean) =>
-		`background:${hue ? memberColorMuted(hue) : 'var(--color-primary)'}${hue ? '' : '40'}; border-color:${
-			hue ? memberColor(hue) : 'var(--color-primary)'
-		}; ${
+		`background:${hslFor(hue, 18, 62, 0.28)}; border-color:${hslFor(hue, 55, 55)}; ${
 			blocked
 				? 'background-image: repeating-linear-gradient(45deg, transparent, transparent 4px, color-mix(in oklch, var(--color-muted-foreground) 25%, transparent) 4px, color-mix(in oklch, var(--color-muted-foreground) 25%, transparent) 6px);'
 				: ''
 		}`;
+
+	// Drag-to-MOVE (the start grip): shifting a bar writes the step's
+	// start-no-earlier-than date; the engine reflows everything downstream.
+	let move = $state<{
+		stepId: string;
+		startPos: number;
+		pxPerDay: number;
+		baseStart: number;
+		ghostStart: number;
+		axisY: boolean;
+	} | null>(null);
+	function startMove(e: PointerEvent, s: ProjectStep, baseStart: number, axisY: boolean) {
+		if (!canResize(s) || !onMoveStart) return;
+		e.stopPropagation();
+		e.preventDefault();
+		let pxPerDay = PXV;
+		if (!axisY) {
+			const cell = (e.currentTarget as HTMLElement).closest('[data-gantt-row]');
+			if (!cell) return;
+			pxPerDay = (cell as HTMLElement).clientWidth / domain.span;
+		}
+		move = {
+			stepId: s.id,
+			startPos: axisY ? e.clientY : e.clientX,
+			pxPerDay,
+			baseStart,
+			ghostStart: baseStart,
+			axisY
+		};
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+	function moveMove(e: PointerEvent) {
+		if (!move) return;
+		const pos = move.axisY ? e.clientY : e.clientX;
+		const delta = Math.round((pos - move.startPos) / move.pxPerDay);
+		move = { ...move, ghostStart: Math.max(0, Math.min(domain.span - 1, move.baseStart + delta)) };
+	}
+	async function endMove() {
+		if (!move) return;
+		const { stepId, ghostStart, baseStart } = move;
+		move = null;
+		if (ghostStart === baseStart) return;
+		const s = stepById.get(stepId);
+		if (s) await onMoveStart?.(s, addDays(domain.min, ghostStart));
+	}
 </script>
 
 <!-- The bar's menu — identical in both orientations: honesty first, then the
@@ -262,8 +324,22 @@
 				{/if}
 			{/if}
 		{/if}
+		{#if canResize(s) && (onMarkDone || onSetDeadline)}
+			<DropdownMenu.Separator />
+			{#if onMarkDone}
+				<DropdownMenu.Item onclick={() => onMarkDone(s)}>
+					<Check class="mr-1.5 size-3.5 text-muted-foreground" /> Mark it done
+				</DropdownMenu.Item>
+			{/if}
+			{#if onSetDeadline}
+				<DropdownMenu.Item onclick={() => onSetDeadline(s)}>
+					<CalendarDays class="mr-1.5 size-3.5 text-muted-foreground" />
+					{s.targetDate ? `Finish by ${fmt(s.targetDate)}…` : 'Set a finish date…'}
+				</DropdownMenu.Item>
+			{/if}
+		{/if}
 		{#if onAssign && members.length > 1}
-			{#if onOpenDay && plan.sessions.length}
+			{#if (onOpenDay && plan.sessions.length) || (canResize(s) && (onMarkDone || onSetDeadline))}
 				<DropdownMenu.Separator />
 			{/if}
 			<DropdownMenu.Label class="text-xs">Hand this step to</DropdownMenu.Label>
@@ -304,12 +380,14 @@
 		<div class="grid gap-x-2" style="grid-template-columns: 3.25rem 1fr">
 			<!-- Date gutter -->
 			<div class="relative" style="height: {domain.span * PXV}px" aria-hidden="true">
-				{#each ticks.dates as t (t)}
+				{#each ticks as t (t.date)}
 					<span
-						class="absolute right-0 -translate-y-1/2 text-[9px] text-muted-foreground/80 tabular-nums"
-						style="top:{off(t) * PXV}px"
+						class="absolute right-0 -translate-y-1/2 text-[9px] tabular-nums {t.major
+							? 'font-semibold text-muted-foreground'
+							: 'text-muted-foreground/80'}"
+						style="top:{off(t.date) * PXV}px"
 					>
-						{ticks.daily ? t.slice(8, 10) : fmt(t)}
+						{t.major ? fmt(t.date) : t.date.slice(8, 10)}
 					</span>
 				{/each}
 			</div>
@@ -317,10 +395,10 @@
 			<div class="relative" style="height: {domain.span * PXV}px">
 				<!-- Gridlines + markers behind the lanes. -->
 				<div class="pointer-events-none absolute inset-0" aria-hidden="true">
-					{#each ticks.dates as t (t)}
+					{#each ticks as t (t.date)}
 						<div
-							class="absolute inset-x-0 border-t border-border/40"
-							style="top:{off(t) * PXV}px"
+							class="absolute inset-x-0 border-t {t.major ? 'border-border' : 'border-border/40'}"
+							style="top:{off(t.date) * PXV}px"
 						></div>
 					{/each}
 					{#if bufferEnd && schedule.projectedFinish}
@@ -367,9 +445,10 @@
 					{@const owner = memberOf(s.assignee)}
 					{@const hue = owner ? owner.user.id : null}
 					{@const ghost = drag?.stepId === s.id ? drag.ghostDays : null}
+					{@const ghostStart = move?.stepId === s.id ? move.ghostStart : null}
 					{@const barDays = b.days}
 					{@const laneW = 100 / vLayout.lanes}
-					{@const barStyle = `top:${b.startDay * PXV}px; height:${Math.max(
+					{@const barStyle = `top:${(ghostStart ?? b.startDay) * PXV}px; height:${Math.max(
 						(ghost ?? barDays) * PXV - 4,
 						26
 					)}px; left:calc(${b.lane * laneW}% + 1px); width:calc(${laneW}% - 3px); ${barBg(hue, plan.blocked)}`}
@@ -377,15 +456,42 @@
 						plan.blocked ? 'opacity-60' : ''
 					} ${ghost ? 'ring-1 ring-primary/40' : ''} overflow-hidden text-left`}
 					{#snippet vBody()}
-						{#if !ghost}
-							<!-- Session notches on the left edge: the exact planned days. -->
+						{#if !ghost && !ghostStart}
+							<!-- Day cells: each planned day saturates with its load. -->
 							{#each plan.sessions as sess (sess.date)}
 								<span
-									class="absolute left-0 h-0.5 w-1.5 -translate-y-1/2 rounded-r-full bg-foreground/40"
-									style="top:{((off(sess.date) - b.startDay) / Math.max(barDays, 1)) * 100}%"
+									class="pointer-events-none absolute inset-x-0"
+									style="top:{((off(sess.date) - b.startDay) / Math.max(barDays, 1)) *
+										100}%; height:{(1 / Math.max(barDays, 1)) * 100}%; background:{hslFor(
+										hue,
+										daySat(sess.minutes),
+										60,
+										0.5
+									)}"
 									title="{formatDuration(sess.minutes)} on {fmt(sess.date)}"
 								></span>
 							{/each}
+						{/if}
+						{#if canResize(s) && onMoveStart}
+							<!-- svelte-ignore a11y_no_static_element_interactions -->
+							<span
+								class="absolute inset-x-0 -top-1 flex h-4 cursor-ns-resize touch-none items-center justify-center"
+								aria-hidden="true"
+								onpointerdown={(e) => startMove(e, s, b.startDay, true)}
+								onpointermove={moveMove}
+								onpointerup={endMove}
+								onpointercancel={() => (move = null)}
+								onclick={(e) => e.stopPropagation()}
+							>
+								<span class="h-1 w-3 rounded-full bg-foreground/30"></span>
+							</span>
+						{/if}
+						{#if ghostStart != null && ghostStart !== b.startDay}
+							<span
+								class="absolute -top-4 left-0 rounded bg-popover px-1 text-[10px] whitespace-nowrap text-popover-foreground shadow-sm"
+							>
+								starts {fmt(addDays(domain.min, ghostStart))}
+							</span>
 						{/if}
 						<span class="flex items-start gap-1 p-1 pl-2">
 							{#if owner}
@@ -484,8 +590,11 @@
 			<div class="relative" style="min-width: max(100%, {domain.span * 14}px)">
 				<!-- Full-height markers behind the rows. -->
 				<div class="pointer-events-none absolute inset-0" aria-hidden="true">
-					{#each ticks.dates as t (t)}
-						<div class="absolute inset-y-0 border-l border-border/40" style="left:{pct(t)}%"></div>
+					{#each ticks as t (t.date)}
+						<div
+							class="absolute inset-y-0 border-l {t.major ? 'border-border' : 'border-border/40'}"
+							style="left:{pct(t.date)}%"
+						></div>
 					{/each}
 					{#if bufferEnd && schedule.projectedFinish}
 						<div
@@ -535,9 +644,12 @@
 
 				<!-- The date axis: which calendar day is where. -->
 				<div class="relative h-4 text-[9px] text-muted-foreground/80" aria-hidden="true">
-					{#each ticks.dates as t (t)}
-						<span class="absolute -translate-x-1/2 tabular-nums" style="left:{pct(t)}%">
-							{ticks.daily ? t.slice(8, 10) : fmt(t)}
+					{#each ticks as t (t.date)}
+						<span
+							class="absolute -translate-x-1/2 tabular-nums {t.major ? 'font-semibold' : ''}"
+							style="left:{pct(t.date)}%"
+						>
+							{t.major ? fmt(t.date) : t.date.slice(8, 10)}
 						</span>
 					{/each}
 				</div>
@@ -572,32 +684,53 @@
 							{:else if plan?.plannedStart && plan?.plannedFinish}
 								{@const barDays = daysBetween(plan.plannedStart, plan.plannedFinish) + 1}
 								{@const ghost = drag?.stepId === s.id ? drag.ghostDays : null}
+								{@const ghostStart = move?.stepId === s.id ? move.ghostStart : null}
+								{@const startDay = off(plan.plannedStart)}
 								{@const barWidth = ghost
 									? (ghost / domain.span) * 100
 									: widthPct(plan.plannedStart, plan.plannedFinish)}
-								{@const barStyle = `left:${pct(plan.plannedStart)}%; width:${barWidth}%; ${barBg(hue, plan.blocked)}`}
+								{@const barStyle = `left:${((ghostStart ?? startDay) / domain.span) * 100}%; width:${barWidth}%; ${barBg(hue, plan.blocked)}`}
 								{@const barClass = `absolute inset-y-1 rounded-md ${
 									plan.critical ? 'border-l-2' : 'border'
 								} ${plan.blocked ? 'opacity-50' : ''} ${ghost ? 'ring-1 ring-primary/40' : ''}`}
 								{#snippet barBody()}
-									{#if !ghost}
-										<!-- Session notches: the exact days the engine plans this step's
-										     work, so the allotment reads against the axis. -->
+									{#if !ghost && ghostStart == null}
+										<!-- Day cells: each planned day saturates with its load. -->
+										{@const barDaysH = daysBetween(plan.plannedStart!, plan.plannedFinish!) + 1}
 										{#each plan.sessions as sess (sess.date)}
 											<span
-												class="absolute bottom-0 h-1.5 w-0.5 -translate-x-1/2 rounded-t-full bg-foreground/40"
-												style="left:{plan.plannedStart
-													? Math.min(
-															99,
-															Math.max(
-																1,
-																((pct(sess.date) - pct(plan.plannedStart)) / barWidth) * 100
-															)
-														)
-													: 0}%"
+												class="pointer-events-none absolute inset-y-0"
+												style="left:{((off(sess.date) - startDay) / Math.max(barDaysH, 1)) *
+													100}%; width:{(1 / Math.max(barDaysH, 1)) * 100}%; background:{hslFor(
+													hue,
+													daySat(sess.minutes),
+													60,
+													0.5
+												)}"
 												title="{formatDuration(sess.minutes)} on {fmt(sess.date)}"
 											></span>
 										{/each}
+									{/if}
+									{#if canResize(s) && onMoveStart}
+										<!-- svelte-ignore a11y_no_static_element_interactions -->
+										<span
+											class="absolute inset-y-0 -left-1.5 flex w-4 cursor-ew-resize touch-none items-center justify-center"
+											aria-hidden="true"
+											onpointerdown={(e) => startMove(e, s, startDay, false)}
+											onpointermove={moveMove}
+											onpointerup={endMove}
+											onpointercancel={() => (move = null)}
+											onclick={(e) => e.stopPropagation()}
+										>
+											<span class="h-3 w-1 rounded-full bg-foreground/30"></span>
+										</span>
+									{/if}
+									{#if ghostStart != null && ghostStart !== startDay}
+										<span
+											class="absolute -top-4 left-0 rounded bg-popover px-1 text-[10px] whitespace-nowrap text-popover-foreground shadow-sm"
+										>
+											starts {fmt(addDays(domain.min, ghostStart))}
+										</span>
 									{/if}
 									{#if owner}
 										{@render stepAvatar(

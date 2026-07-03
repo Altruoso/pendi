@@ -43,6 +43,7 @@
 			optimisticMin: step?.optimisticMin,
 			pessimisticMin: step?.pessimisticMin,
 			targetDate: step?.targetDate,
+			notBefore: step?.notBefore,
 			appeal: step?.appeal,
 			requiredSkill: step?.requiredSkill,
 			order: step?.order
@@ -66,6 +67,7 @@
 						optimisticMin: f.data.optimisticMin ?? null,
 						pessimisticMin: f.data.pessimisticMin ?? null,
 						targetDate: f.data.targetDate ?? null,
+						notBefore: f.data.notBefore ?? null,
 						appeal: f.data.appeal ?? null
 					});
 				} else {
@@ -159,6 +161,21 @@
 						<Input {...props} type="date" bind:value={$formData.targetDate} />
 					{/snippet}
 				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+
+			<Form.Field {form} name="notBefore">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							Not before <span class="text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Input {...props} type="date" bind:value={$formData.notBefore} />
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
+					Holds the start until this date — dragging the bar on the timeline sets it too.
+				</Form.Description>
 				<Form.FieldErrors />
 			</Form.Field>
 		</div>

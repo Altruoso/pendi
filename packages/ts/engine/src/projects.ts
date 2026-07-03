@@ -412,6 +412,9 @@ function capacityFill(
         if (s.dependsOn.some((d) => byId.has(d) && !doneInFill.has(d))) {
           continue; // waiting on an unfinished dependency
         }
+        if (s.notBefore && date < s.notBefore) {
+          continue; // start-no-earlier-than: the user pushed this later
+        }
         const alloc = Math.min(
           f.remainingMin,
           budgetLeft,
@@ -842,16 +845,23 @@ function rankTodayProjects(
     // (or unassigned ones when I'm the scheduler — the caller's predicate
     // decides). Blocking still reads the FULL chain, so a step waiting on a
     // teammate's unfinished work never jumps the queue.
+    const deferred = (s: ProjectStep) =>
+      s.notBefore != null && date < s.notBefore;
     const open = steps.filter(
       (s) =>
-        s.status !== "done" && !stepBlocked(s, byId) && (mine?.(s) ?? true),
+        s.status !== "done" &&
+        !stepBlocked(s, byId) &&
+        !deferred(s) &&
+        (mine?.(s) ?? true),
     );
     // Nothing of mine is startable: fall back to my next WAITING step, so
     // the day still shows where the engagement sits (the ideal shape),
     // honestly marked as blocked rather than surrendered to free time.
     const waitingPool = open.length
       ? []
-      : steps.filter((s) => s.status !== "done" && (mine?.(s) ?? true));
+      : steps.filter(
+          (s) => s.status !== "done" && !deferred(s) && (mine?.(s) ?? true),
+        );
     if (!open.length && !waitingPool.length) continue;
 
     const ctx: ProjectCapacityCtx = { refDate: date };
@@ -1295,9 +1305,10 @@ export function computeProjectAllocation(
     const s = eligible[0];
     pending.splice(pending.indexOf(s), 1);
 
-    const release = s.dependsOn.reduce(
-      (m, d) => Math.max(m, doneAt.get(d) ?? 0),
-      0,
+    const release = Math.max(
+      s.dependsOn.reduce((m, d) => Math.max(m, doneAt.get(d) ?? 0), 0),
+      // Start-no-earlier-than: a dragged bar waits for its date.
+      s.notBefore ? Math.max(0, daysBetweenISO(refDate, s.notBefore)) : 0,
     );
     const qualified = s.requiredSkill
       ? members.filter((m) => hasSkill(m, s.requiredSkill!))

@@ -488,6 +488,10 @@ export class ProjectsService {
         'estimateMin',
         'optimisticMin',
         'pessimisticMin',
+        // Their timeline is theirs to steer: the finish target and the
+        // start-no-earlier-than a dragged bar writes.
+        'targetDate',
+        'notBefore',
       ]);
       const keys = Object.keys(patch);
       const mineOnly =

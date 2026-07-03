@@ -1816,6 +1816,10 @@ export const ProjectStep = z
     dependsOn: z.array(z.string()).default([]),
     /** The user's desired finish for this step — scheduling honesty, not a whip. */
     targetDate: z.iso.date().optional(),
+    /** Start no earlier than this date (the classic SNET constraint) — what
+     *  dragging a bar on the timeline writes. The fill and the group
+     *  allocation both wait for it; dependencies still apply on top. */
+    notBefore: z.iso.date().optional(),
     /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
      *  the synthesized risk leg (pooling into the buffer, never the dates);
      *  `love` marks it hyperfocus-prone for the sticky dial. */
@@ -1911,6 +1915,7 @@ export const CreateProjectStepRequest = z
     /** Ids of EXISTING steps this one waits on. */
     dependsOn: z.array(z.string()).max(20).default([]),
     targetDate: z.iso.date().optional(),
+    notBefore: z.iso.date().optional(),
     appeal: TaskAppeal.optional(),
     requiredSkill: z.string().max(40).optional(),
     order: z.number().int().min(0).optional(),
@@ -1925,6 +1930,7 @@ export const UpdateProjectStepRequest = z
     dependsOn: z.array(z.string()).max(20),
     targetDate: z.iso.date().nullable(),
     appeal: TaskAppeal.nullable(),
+    notBefore: z.iso.date().nullable(),
     requiredSkill: z.string().max(40).nullable(),
     status: ProjectStepStatus,
     order: z.number().int().min(0),

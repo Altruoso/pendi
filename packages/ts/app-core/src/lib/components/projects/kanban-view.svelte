@@ -21,7 +21,8 @@
 		onMove,
 		onAssign,
 		onEditStep,
-		onUnchain
+		onUnchain,
+		onSetDeadline
 	}: {
 		detail: ProjectDetail;
 		members?: ProjectMember[];
@@ -32,6 +33,8 @@
 		onEditStep: (step: ProjectStep) => void;
 		/** Owner: clear this step's dependencies — it can run in parallel. */
 		onUnchain?: (step: ProjectStep) => Promise<void>;
+		/** Any view can set the step's finish target (shared data, many doors). */
+		onSetDeadline?: (step: ProjectStep) => void;
 	} = $props();
 
 	const COLUMNS: { v: ProjectStepStatus; l: string }[] = [
@@ -139,6 +142,13 @@
 												</DropdownMenu.Item>
 											{/if}
 										{/each}
+										{#if onSetDeadline}
+											<DropdownMenu.Item onclick={() => onSetDeadline(s)}>
+												{s.targetDate
+													? `Finish by ${s.targetDate.slice(5)}…`
+													: 'Set a finish date…'}
+											</DropdownMenu.Item>
+										{/if}
 									{/if}
 									{#if members.length > 1}
 										<DropdownMenu.Separator />
