@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
+import { saveProfileAndRebuild } from "./life-profile";
 
 /**
  * Mirrors the appeal chips ("Not my thing" / "Love it") on commitments,
@@ -83,7 +85,10 @@ export const setTaskAppealTool: LlmTool = {
           summary: "Couldn't find that commitment",
         };
       }
-      await ctx.profiles.save(ctx.userId, {
+      // Appeal is stamped onto blocks at base-schedule build time, so the
+      // save must rebuild — a bare profiles.save leaves standing blocks
+      // wearing yesterday's mark.
+      await saveProfileAndRebuild(ctx, {
         ...profile,
         commitments: profile.commitments.map((c) =>
           c === hit ? { ...c, appeal: value } : c,
@@ -92,6 +97,7 @@ export const setTaskAppealTool: LlmTool = {
       return {
         result: { ok: true, label: hit.label },
         summary: `Marked "${hit.label}" ${said}`,
+        mutatedDate: todayInTz(),
       };
     }
 
@@ -108,7 +114,7 @@ export const setTaskAppealTool: LlmTool = {
         summary: "Couldn't find that practice",
       };
     }
-    await ctx.profiles.save(ctx.userId, {
+    await saveProfileAndRebuild(ctx, {
       ...profile,
       goals: profile.goals.map((g) =>
         g === goal ? { ...g, appeal: value } : g,
@@ -117,6 +123,7 @@ export const setTaskAppealTool: LlmTool = {
     return {
       result: { ok: true, label: goal.label },
       summary: `Marked "${goal.label}" ${said}`,
+      mutatedDate: todayInTz(),
     };
   },
 };

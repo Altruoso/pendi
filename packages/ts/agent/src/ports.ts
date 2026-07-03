@@ -32,6 +32,8 @@ import type {
   FinishPushRequest,
   FinishPushResponse,
   CreateExamPlanRequest,
+  UpdateExamPlanRequest,
+  ConfirmExamPlanRequest,
   ExamPlan,
   ClassifyGameResponse,
   GeoLocation,
@@ -169,6 +171,17 @@ export interface PursuitsPort {
 
 export interface ExamsPort {
   create(userId: string, req: CreateExamPlanRequest): Promise<ExamPlan>;
+  list(userId: string): Promise<ExamPlan[]>;
+  update(
+    userId: string,
+    planId: string,
+    req: UpdateExamPlanRequest,
+  ): Promise<ExamPlan>;
+  confirm(
+    userId: string,
+    planId: string,
+    req: ConfirmExamPlanRequest,
+  ): Promise<ExamPlan>;
 }
 
 /** The "pick it back up" tracker. Mirrors RhythmRepository so both runtimes

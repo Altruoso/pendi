@@ -22,6 +22,7 @@ const Input = z.object({
   tags: z.array(z.string()).optional(),
   amenityLabel: z.string().optional(),
   notes: z.string().max(500).optional(),
+  archived: z.boolean().optional(),
 });
 
 /**
@@ -71,6 +72,11 @@ export const trackRhythmTool: LlmTool = {
           description: "Links to a profile amenity by label, when relevant",
         },
         notes: { type: "string" },
+        archived: {
+          type: "boolean",
+          description:
+            "true tucks it away (no more suggestions), false brings it back — only on the user's explicit word.",
+        },
       },
       required: ["label"],
     },
@@ -93,6 +99,7 @@ export const trackRhythmTool: LlmTool = {
         ...(req.tags != null ? { tags: req.tags } : {}),
         ...(req.amenityLabel != null ? { amenityLabel: req.amenityLabel } : {}),
         ...(req.notes != null ? { notes: req.notes } : {}),
+        ...(req.archived != null ? { archived: req.archived } : {}),
         updatedAt: nowIso,
       };
       await ctx.rhythms.patch(ctx.userId, existing.id, patch);

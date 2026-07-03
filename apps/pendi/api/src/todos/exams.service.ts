@@ -106,6 +106,11 @@ export class ExamsService {
     return this.mapErrors(this.planner.create(userId, req));
   }
 
+  /** The plans as the Life page lists them (also the chat tools' id source). */
+  list(userId: string): Promise<ExamPlan[]> {
+    return this.examPlans.listByUser(userId);
+  }
+
   update(
     userId: string,
     planId: string,

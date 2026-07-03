@@ -347,7 +347,20 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getProfile: () => repos.profiles.get(LOCAL_USER),
 		// `save` returns the persisted profile with a fresh dob-derived age — hand
 		// that back (not the raw input) so callers/schedule builds use the current age.
-		saveProfile: (profile: OnboardingProfile) => repos.profiles.save(LOCAL_USER, profile),
+		// Mirrors the hosted POST /profile: a fresh base ScheduleVersion follows
+		// every save, so Life edits (commitments/practices) reach the standing
+		// timeline immediately — on-device previously waited for a manual
+		// "recreate schedule", a silent hosted/local divergence.
+		saveProfile: async (profile: OnboardingProfile) => {
+			const saved = (await repos.profiles.save(LOCAL_USER, profile)) ?? profile;
+			await core.updateSchedule({
+				blocks: engine.buildBaseSchedule(saved),
+				validFrom: core.todayStr(),
+				priority: 0,
+				source: 'profile'
+			});
+			return saved;
+		},
 
 		// ── Avatar (on-device: inline base64, no S3) ───────────────────────────
 		uploadAvatar: async (file: Blob) => {

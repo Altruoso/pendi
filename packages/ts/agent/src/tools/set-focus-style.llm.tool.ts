@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { FocusStyle } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
+import { saveProfileAndRebuild } from "./life-profile";
 
 /**
  * Mirrors the Settings › How you focus form 1:1 (docs/ATTENTION_STYLE.md).
@@ -103,7 +104,9 @@ export const setFocusStyleTool: LlmTool = {
     const cleaned = Object.values(next).some((v) => v !== undefined)
       ? next
       : undefined;
-    await ctx.profiles.save(ctx.userId, { ...profile, focusStyle: cleaned });
+    // focusWindow (and the other dials) shape the BASE schedule, so the save
+    // rebuilds it — mirroring the manual POST /profile.
+    await saveProfileAndRebuild(ctx, { ...profile, focusStyle: cleaned });
     const touched = Object.entries(req)
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) =>

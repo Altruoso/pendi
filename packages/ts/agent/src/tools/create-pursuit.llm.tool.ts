@@ -28,7 +28,7 @@ export const createPursuitTool: LlmTool = {
   declaration: {
     name: "create_pursuit",
     description:
-      "Create a pursuit — something the user wants to see through. Most are finite (a story game, a book, a milestone); kind 'eternal' is a lifelong practice with no finish line. `nature` tags are COMBINABLE: a funeral is ['social','obligation']; a work meetup ['social','obligation','leisure']; anime with friends ['personal','social','leisure']; the CAT exam ['obligation']. 'leisure' marks restorative-play CHARACTER, the others pick the time budget (obligation wins, then social). NEVER assume an activity's character — leetcode is work for most and leisure for some; when ambiguous ASK the user. Credit pre-existing progress via `current` — never start a started thing at zero. For tracked shows/games prefer promoting from the Goals tab lists.",
+      "Create a pursuit — something the user wants to see through. Most are finite (a story game, a book, a milestone); kind 'eternal' is a lifelong practice with no finish line. `nature` tags are COMBINABLE: a funeral is ['social','obligation']; a work meetup ['social','obligation','leisure']; anime with friends ['personal','social','leisure']; the CAT exam ['obligation']. 'leisure' marks restorative-play CHARACTER, the others pick the time budget (obligation wins, then social). NEVER assume an activity's character — leetcode is work for most and leisure for some; when ambiguous ASK the user. Credit pre-existing progress via `current` — never start a started thing at zero. For tracked shows/games prefer promoting from the Life page's media lists.",
     input_schema: {
       type: "object",
       properties: {

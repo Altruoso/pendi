@@ -1,0 +1,75 @@
+import { z } from "zod";
+import type { Amenity } from "@pendi/types";
+import type { LlmTool } from "./types";
+import { freshProfile, sameLabel } from "./life-profile";
+
+/**
+ * Mirrors the Life page's amenity quick-add (My world → Amenities). Amenities
+ * are read at plan-expansion time, so a bare profile save is enough — no
+ * schedule rebuild needed.
+ */
+const Input = z.object({
+  label: z.string().min(1).max(80),
+  newLabel: z.string().min(1).max(80).optional(),
+  category: z
+    .enum(["home", "fitness", "outdoor", "tech", "game", "other"])
+    .optional(),
+  tags: z.array(z.string().max(40)).max(12).optional(),
+  openEnded: z.boolean().optional(),
+});
+
+export const upsertAmenityTool: LlmTool = {
+  declaration: {
+    name: "upsert_amenity",
+    description:
+      "Add or edit an AMENITY (Life page → My world): a resource the user's days can draw on — home gym, piano, sim rig, the park nearby, a game they replay forever. Matches by label (case-insensitive); pass only the fields that change (newLabel renames). For a game, call classify_game_amenity first and set openEnded from its verdict (open-ended games are repeatable setups, never given completion semantics). Use when the user mentions something they own or have access to that could serve their practices.",
+    input_schema: {
+      type: "object",
+      properties: {
+        label: { type: "string" },
+        newLabel: { type: "string" },
+        category: {
+          type: "string",
+          enum: ["home", "fitness", "outdoor", "tech", "game", "other"],
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Lowercase descriptors ('indoor', 'gaming', 'cardio').",
+        },
+        openEnded: {
+          type: "boolean",
+          description: "Games only: a repeatable setup with no ending.",
+        },
+      },
+      required: ["label"],
+    },
+  },
+  async run(ctx, input) {
+    const req = Input.parse(input);
+    const profile = await freshProfile(ctx);
+    const amenities = [...(profile.amenities ?? [])];
+    const idx = amenities.findIndex((a) => sameLabel(a.label, req.label));
+    const base: Amenity =
+      idx === -1
+        ? { label: req.label, category: req.category ?? "other", tags: [] }
+        : amenities[idx];
+    const next: Amenity = {
+      ...base,
+      ...(req.newLabel ? { label: req.newLabel } : {}),
+      ...(req.category ? { category: req.category } : {}),
+      ...(req.tags ? { tags: req.tags } : {}),
+      ...(req.openEnded != null ? { openEnded: req.openEnded } : {}),
+    };
+    if (idx === -1) amenities.push(next);
+    else amenities[idx] = next;
+    await ctx.profiles.save(ctx.userId, { ...profile, amenities });
+    return {
+      result: { ok: true, label: next.label },
+      summary:
+        idx === -1
+          ? `Added amenity "${next.label}"`
+          : `Updated amenity "${next.label}"`,
+    };
+  },
+};

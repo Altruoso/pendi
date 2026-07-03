@@ -140,9 +140,12 @@ export function makeLocalToolCtx(
 			}
 		},
 		exams: {
-			// On-device exam planning — the chat tool delegates to the same
+			// On-device exam planning — the chat tools delegate to the same
 			// deterministic planner the manual form uses, so both doors stay in sync.
-			create: (_userId, req) => exams.createExamPlan(req)
+			create: (_userId, req) => exams.createExamPlan(req),
+			list: () => exams.getExamPlans(),
+			update: (_userId, id, req) => exams.updateExamPlan(id, req),
+			confirm: (_userId, id, req) => exams.confirmExamPlan(id, req)
 		}
 	};
 }

@@ -1,0 +1,148 @@
+import { z } from "zod";
+import { todayInTz } from "@pendi/engine";
+import type { Goal } from "@pendi/types";
+import type { LlmTool } from "./types";
+import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
+
+/**
+ * Mirrors the Life page's practices editor 1:1 (Cultivate → Recurring
+ * practices; `profile.goals` in the data model). The base schedule rebuilds
+ * so cadence/window changes land on the timeline immediately.
+ */
+const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+const Input = z.object({
+  label: z.string().min(1).max(80),
+  newLabel: z.string().min(1).max(80).optional(),
+  category: z
+    .enum([
+      "exercise",
+      "practice",
+      "create",
+      "play",
+      "read",
+      "social",
+      "relax",
+      "chores",
+      "other",
+    ])
+    .optional(),
+  cadencePerWeek: z.number().int().min(1).max(7).optional(),
+  byDays: z.array(z.enum(WEEKDAYS)).max(7).nullable().optional(),
+  durationMin: z.number().int().min(5).max(480).optional(),
+  preferredWindow: z
+    .enum(["morning", "midday", "afternoon", "evening", "anytime"])
+    .optional(),
+  commuteMin: z.number().int().min(0).max(240).optional(),
+  natures: z
+    .array(z.enum(["personal", "social", "obligation", "leisure"]))
+    .optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
+});
+
+export const upsertPracticeTool: LlmTool = {
+  declaration: {
+    name: "upsert_practice",
+    description:
+      "Create or edit a RECURRING PRACTICE (Life page → Cultivate): piano, cardio, reading, art — something they return to weekly, that the engine places into real days. Matches by label (case-insensitive); pass only what changes (newLabel renames). Cadence: EITHER cadencePerWeek (Pendi spreads the days) OR byDays (exact weekdays — cadence follows their count; null clears the pins back to a spread). natures only when the user's reading differs from the category default (leetcode is work for most, leisure for some — ASK when ambiguous). appeal only in their own words; 'neutral' clears. The timeline rebuilds immediately. Distinct from a pursuit (finite, see create_pursuit) and a rhythm (loose 'pick it back up' tracker, see track_rhythm).",
+    input_schema: {
+      type: "object",
+      properties: {
+        label: { type: "string" },
+        newLabel: { type: "string" },
+        category: {
+          type: "string",
+          enum: [
+            "exercise",
+            "practice",
+            "create",
+            "play",
+            "read",
+            "social",
+            "relax",
+            "chores",
+            "other",
+          ],
+        },
+        cadencePerWeek: { type: "integer", minimum: 1, maximum: 7 },
+        byDays: {
+          type: ["array", "null"],
+          items: { type: "string", enum: [...WEEKDAYS] },
+          description:
+            "Exact weekdays (cadence follows their count); null returns to a flexible spread.",
+        },
+        durationMin: { type: "integer", minimum: 5, maximum: 480 },
+        preferredWindow: {
+          type: "string",
+          enum: ["morning", "midday", "afternoon", "evening", "anytime"],
+        },
+        commuteMin: { type: "integer", minimum: 0, maximum: 240 },
+        natures: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["personal", "social", "obligation", "leisure"],
+          },
+        },
+        appeal: { type: "string", enum: ["dread", "neutral", "love"] },
+      },
+      required: ["label"],
+    },
+  },
+  async run(ctx, input) {
+    const req = Input.parse(input);
+    const profile = await freshProfile(ctx);
+    const goals = [...(profile.goals ?? [])];
+    const idx = goals.findIndex((g) => sameLabel(g.label, req.label));
+    const base: Goal =
+      idx === -1
+        ? {
+            label: req.label,
+            category: req.category ?? "other",
+            cadencePerWeek: req.cadencePerWeek ?? 3,
+            durationMin: req.durationMin ?? 45,
+            preferredWindow: req.preferredWindow ?? "anytime",
+            commuteMin: 0,
+          }
+        : goals[idx];
+    const next: Goal = {
+      ...base,
+      ...(req.newLabel ? { label: req.newLabel } : {}),
+      ...(req.category ? { category: req.category } : {}),
+      ...(req.durationMin != null ? { durationMin: req.durationMin } : {}),
+      ...(req.preferredWindow ? { preferredWindow: req.preferredWindow } : {}),
+      ...(req.commuteMin != null ? { commuteMin: req.commuteMin } : {}),
+      ...(req.natures ? { natures: req.natures } : {}),
+      ...(req.appeal
+        ? { appeal: req.appeal === "neutral" ? undefined : req.appeal }
+        : {}),
+    };
+    // The form's coupling: picked days pin the cadence to their count;
+    // clearing the pins keeps the cadence for Pendi to spread.
+    if (req.byDays !== undefined) {
+      if (req.byDays === null || req.byDays.length === 0) {
+        next.byDays = undefined;
+        if (req.cadencePerWeek != null)
+          next.cadencePerWeek = req.cadencePerWeek;
+      } else {
+        next.byDays = req.byDays;
+        next.cadencePerWeek = req.byDays.length;
+      }
+    } else if (req.cadencePerWeek != null) {
+      next.cadencePerWeek = req.cadencePerWeek;
+      if (base.byDays && base.byDays.length !== req.cadencePerWeek) {
+        next.byDays = undefined; // a new spread outranks stale day pins
+      }
+    }
+    if (idx === -1) goals.push(next);
+    else goals[idx] = next;
+    await saveProfileAndRebuild(ctx, { ...profile, goals });
+    return {
+      result: { ok: true, label: next.label },
+      summary:
+        idx === -1
+          ? `Added practice "${next.label}"`
+          : `Updated practice "${next.label}"`,
+      mutatedDate: todayInTz(),
+    };
+  },
+};

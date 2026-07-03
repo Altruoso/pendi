@@ -42,6 +42,15 @@ import { logProjectStepTool } from "./log-project-step.llm.tool";
 import { updateProjectTool } from "./update-project.llm.tool";
 import { setTaskAppealTool } from "./set-task-appeal.llm.tool";
 import { updateProjectStepTool } from "./update-project-step.llm.tool";
+import { upsertCommitmentTool } from "./upsert-commitment.llm.tool";
+import { removeCommitmentTool } from "./remove-commitment.llm.tool";
+import { upsertAmenityTool } from "./upsert-amenity.llm.tool";
+import { removeAmenityTool } from "./remove-amenity.llm.tool";
+import { upsertPracticeTool } from "./upsert-practice.llm.tool";
+import { removePracticeTool } from "./remove-practice.llm.tool";
+import { updateTodoTool } from "./update-todo.llm.tool";
+import { updatePursuitTool } from "./update-pursuit.llm.tool";
+import { updateExamPlanTool } from "./update-exam-plan.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -82,6 +91,15 @@ export const LLM_TOOLS: LlmTool[] = [
   updateProjectTool,
   setTaskAppealTool,
   updateProjectStepTool,
+  upsertCommitmentTool,
+  removeCommitmentTool,
+  upsertAmenityTool,
+  removeAmenityTool,
+  upsertPracticeTool,
+  removePracticeTool,
+  updateTodoTool,
+  updatePursuitTool,
+  updateExamPlanTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);
