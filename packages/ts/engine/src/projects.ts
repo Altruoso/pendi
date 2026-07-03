@@ -1118,7 +1118,11 @@ export function placeProjectBlocks(
           expectedEnergyDelta: defaultDelta(patch?.activityType ?? "focus"),
           value: 0.8,
           natures: patch?.natures ?? p.nature ?? ["obligation"],
-          ...(patch?.appeal ? { appeal: patch.appeal } : {}),
+          ...(patch?.appeal
+            ? { appeal: patch.appeal }
+            : s.appeal
+              ? { appeal: s.appeal }
+              : {}),
           ...(patch?.outcome ? { outcome: patch.outcome } : {}),
         });
       }
@@ -1272,7 +1276,14 @@ export function placeProjectBlocks(
       expectedEnergyDelta: defaultDelta(patch?.activityType ?? "focus"),
       value: 0.8,
       natures: patch?.natures ?? natures,
-      ...(patch?.appeal ? { appeal: patch.appeal } : {}),
+      // The step's own appeal rides the block (a dread step gets its
+      // activation scaffold, a loved one its landing room —
+      // docs/ATTENTION_STYLE.md); a day-level relabel patch outranks it.
+      ...(patch?.appeal
+        ? { appeal: patch.appeal }
+        : pl.step.appeal
+          ? { appeal: pl.step.appeal }
+          : {}),
       ...(patch?.outcome ? { outcome: patch.outcome } : {}),
       ...(blockedBy ? { blockedBy } : {}),
     });

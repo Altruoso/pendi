@@ -1230,6 +1230,22 @@ describe("placeProjectBlocks", () => {
     expect(pinned[0].end).toBe(`${DATE}T21:30:00Z`); // minutes: the pin (90)
   });
 
+  it("the step's appeal rides its placed block (the dials gate, the task decides)", () => {
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { appeal: "dread" })],
+    });
+    expect(placed[0].appeal).toBe("dread");
+    // A day-level relabel patch outranks the step's standing mark.
+    const { blocks: relabeled } = place(
+      [],
+      [project()],
+      { P: [step("a", { appeal: "dread" })] },
+      undefined,
+      { patches: new Map([[projectUid("P", "a"), { appeal: "love" }]]) },
+    );
+    expect(relabeled[0].appeal).toBe("love");
+  });
+
   it("only MY steps land on my day (group predicate)", () => {
     const steps = [
       step("a", { order: 0, assignee: "me" }),
