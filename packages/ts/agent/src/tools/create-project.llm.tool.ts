@@ -1,5 +1,5 @@
-import { z } from "zod";
 import { CreateProjectRequest } from "@pendi/types";
+import { todayInTz } from "@pendi/engine";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -35,7 +35,7 @@ export const createProjectTool: LlmTool = {
             enum: ["personal", "social", "obligation", "leisure"],
           },
           description:
-            "Whose time sessions draw from; default obligation (deadline work under the ceiling).",
+            "Whose time sessions draw from; default obligation (deadline work, honestly counted against the obligated ceiling).",
         },
         dailyBudgetMin: {
           type: "number",
@@ -66,6 +66,11 @@ export const createProjectTool: LlmTool = {
               optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
               pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
               targetDate: { type: "string", description: "YYYY-MM-DD" },
+              requiredSkill: {
+                type: "string",
+                description:
+                  "Group projects: skill tag this step wants ('design', 'code'…).",
+              },
               appeal: {
                 type: "string",
                 enum: ["dread", "love"],
@@ -105,6 +110,8 @@ export const createProjectTool: LlmTool = {
           ? ` with ${req.steps.length} step${req.steps.length === 1 ? "" : "s"}`
           : ""
       }${finish ? `, landing around ${finish}` : ""}`,
+      // The day mirrors the timeline: a new project can claim today.
+      mutatedDate: todayInTz(),
     };
   },
 };

@@ -6,7 +6,7 @@ import type { LlmTool } from "./types";
  * recurring practices, and pursuits — the per-task half of the attention
  * model (docs/ATTENTION_STYLE.md: the dials gate, the task decides). One-off
  * events and project steps set appeal through their own tools (add_event,
- * add_project_steps/update tools).
+ * add_project_steps for new steps, update_project_step for existing ones).
  */
 const Input = z.object({
   target: z.enum(["commitment", "practice", "pursuit"]),

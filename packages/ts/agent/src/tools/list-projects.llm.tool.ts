@@ -29,6 +29,7 @@ export const listProjectsTool: LlmTool = {
     const req = Input.parse(input);
     if (req.projectId) {
       const d = await ctx.projects.detail(ctx.userId, req.projectId);
+      const planFor = new Map(d.schedule.steps.map((p) => [p.stepId, p]));
       return {
         result: {
           project: {
@@ -47,6 +48,18 @@ export const listProjectsTool: LlmTool = {
             dependsOn: s.dependsOn,
             targetDate: s.targetDate,
             appeal: s.appeal,
+            // The user's scheduling hand — read these BEFORE writing pins or
+            // breaks via update_project_step (breaks REPLACE; pins merge).
+            ...(s.notBefore ? { notBefore: s.notBefore } : {}),
+            ...(s.dayBudgets && Object.keys(s.dayBudgets).length
+              ? { dayBudgets: s.dayBudgets }
+              : {}),
+            ...(s.breaks?.length ? { breaks: s.breaks } : {}),
+            // The computed word: waiting on unfinished dependencies today,
+            // and where the ideal timeline lands this step.
+            blocked: planFor.get(s.id)?.blocked ?? false,
+            plannedStart: planFor.get(s.id)?.plannedStart,
+            plannedFinish: planFor.get(s.id)?.plannedFinish,
           })),
           schedule: {
             projectedFinish: d.schedule.projectedFinish,

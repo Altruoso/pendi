@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
 
 /**
@@ -63,6 +64,8 @@ export const logProjectStepTool: LlmTool = {
       summary: req.done
         ? `Marked "${step?.title ?? "the step"}" done`
         : `Logged ${req.deltaMin} min on "${step?.title ?? "the step"}"`,
+      // The day mirrors the timeline: logged work reflows today's sessions.
+      mutatedDate: todayInTz(),
     };
   },
 };

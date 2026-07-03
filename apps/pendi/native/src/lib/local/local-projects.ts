@@ -228,6 +228,7 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 				optimisticMin: req.optimisticMin,
 				pessimisticMin: req.pessimisticMin,
 				targetDate: req.targetDate,
+				notBefore: req.notBefore,
 				appeal: req.appeal,
 				requiredSkill: req.requiredSkill,
 				status: 'todo',

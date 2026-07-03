@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UpdateProjectRequest } from "@pendi/types";
+import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
 
 /**
@@ -17,7 +18,7 @@ export const updateProjectTool: LlmTool = {
   declaration: {
     name: "update_project",
     description:
-      "Update a project's frame (ids from list_projects): title, description, targetDate (null clears it), dailyBudgetMin (the 'x minutes a day' pace), workingDays, nature tags, or status ('shelved' to let it rest, 'active' to pick it back up, 'done' to close it). When a project reads behind, offer the user the three levers plainly (more time per day, a later date, lighter scope) and apply the one they choose; never silently change a deadline.",
+      "Update a project's frame (ids from list_projects): title, description, targetDate (null clears it), dailyBudgetMin (the 'x minutes a day' pace), workingDays, nature tags, or status ('shelved' to let it rest, 'active' to pick it back up, 'done' to close it). When a project reads behind, offer the honest levers plainly — more time per day, a later date, lighter scope, or per-day pins/breaks on a step (update_project_step) — and apply the one they choose; never silently change a deadline.",
     input_schema: {
       type: "object",
       properties: {
@@ -68,6 +69,8 @@ export const updateProjectTool: LlmTool = {
     return {
       result: { ok: true, id: updated.id, status: updated.status },
       summary: `Updated "${updated.title}" (${bits.join(", ")})`,
+      // The day mirrors the timeline: pace/date/status changes reflow today.
+      mutatedDate: todayInTz(),
     };
   },
 };

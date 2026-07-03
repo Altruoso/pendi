@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { LlmTool } from "./types";
+import { todayInTz } from "@pendi/engine";
+import { DATE, type LlmTool } from "./types";
 
 /**
  * Mirrors the step editor 1:1 (docs/PROJECTS.md): batch-add steps to an
@@ -12,7 +13,9 @@ const Step = z.object({
   estimateMin: z.number().int().min(5).max(4800).optional(),
   optimisticMin: z.number().int().min(5).max(4800).optional(),
   pessimisticMin: z.number().int().min(5).max(9600).optional(),
-  targetDate: z.string().optional(),
+  targetDate: z.string().regex(DATE).optional(),
+  notBefore: z.string().regex(DATE).optional(),
+  requiredSkill: z.string().max(40).optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
   dependsOn: z.array(z.string()).max(20).default([]),
   dependsOnIndex: z.array(z.number().int().min(0)).max(20).default([]),
@@ -44,6 +47,16 @@ export const addProjectStepsTool: LlmTool = {
               optimisticMin: { type: "number", minimum: 5, maximum: 4800 },
               pessimisticMin: { type: "number", minimum: 5, maximum: 9600 },
               targetDate: { type: "string", description: "YYYY-MM-DD" },
+              notBefore: {
+                type: "string",
+                description:
+                  "YYYY-MM-DD start-no-earlier-than, only when the user named one.",
+              },
+              requiredSkill: {
+                type: "string",
+                description:
+                  "Group projects: skill tag this step wants ('design', 'code'…).",
+              },
               appeal: {
                 type: "string",
                 enum: ["dread", "love"],
@@ -82,6 +95,8 @@ export const addProjectStepsTool: LlmTool = {
         optimisticMin: s.optimisticMin,
         pessimisticMin: s.pessimisticMin,
         targetDate: s.targetDate,
+        notBefore: s.notBefore,
+        requiredSkill: s.requiredSkill,
         appeal: s.appeal === "neutral" ? undefined : s.appeal,
         dependsOn: [...new Set([...s.dependsOn, ...batchDeps])],
       });
@@ -90,6 +105,7 @@ export const addProjectStepsTool: LlmTool = {
     return {
       result: { ok: true, steps: created },
       summary: `Added ${created.length} step${created.length === 1 ? "" : "s"} to the project`,
+      mutatedDate: todayInTz(),
     };
   },
 };

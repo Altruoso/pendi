@@ -146,6 +146,10 @@ export async function buildContextBlock(
             end: b.end.slice(11, 16),
             kind: b.kind,
             recurring: b.recurring,
+            // A reserved-but-waiting project session says what it waits on;
+            // outcome shows done/skipped marks already recorded.
+            ...(b.blockedBy ? { blockedBy: b.blockedBy } : {}),
+            ...(b.outcome ? { outcome: b.outcome } : {}),
           })),
         }
       : null,
@@ -158,10 +162,17 @@ export async function buildContextBlock(
       perEpisodeMin: b.perEpisodeMin,
       totalMin: b.totalMin,
     })),
+    // Ids ride along so break_down_task / reminders can reference a real
+    // todo without a same-conversation create.
     openTodos: todos
       .filter((t) => t.status === "open")
       .slice(0, 10)
-      .map((t) => ({ title: t.title, deadline: t.deadline })),
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        deadline: t.deadline,
+        ...(t.priority != null ? { priority: t.priority } : {}),
+      })),
     // Finite quests with goal distance + pace; list_pursuits has full ids.
     // Game pursuits carry their HLTB pace map (main/extras/100% hours) so
     // story positions can be converted into hours against the finish line.
