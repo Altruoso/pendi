@@ -359,6 +359,44 @@
 		}
 	}
 
+	// Undo a mistaken "done": the step reopens where it left off (same log
+	// the checkbox and the board ride, so nothing is lost).
+	async function reopenStep(s: ProjectStep) {
+		await moveStep(s, 'todo');
+	}
+
+	// The per-day minute pin editor: tap a day cell on a bar, declare the
+	// minutes that date gets (0 = rest day for the step), the engine
+	// auto-fills the remaining effort around the pins.
+	let budgetCell = $state<{ step: ProjectStep; date: string } | null>(null);
+	let budgetDraft = $state('');
+	function openDayBudget(s: ProjectStep, date: string, minutes: number) {
+		budgetCell = { step: s, date };
+		budgetDraft = s.dayBudgets?.[date] != null ? String(s.dayBudgets[date]) : String(minutes || '');
+	}
+	async function saveDayBudget(clear = false) {
+		const cell = budgetCell;
+		if (!cell || !detail) return;
+		budgetCell = null;
+		const next: Record<string, number> = { ...(cell.step.dayBudgets ?? {}) };
+		if (clear) delete next[cell.date];
+		else {
+			const n = Math.max(0, Math.min(1440, Math.round(Number(budgetDraft))));
+			if (Number.isNaN(n)) return;
+			next[cell.date] = n;
+		}
+		try {
+			await api.updateProjectStep(detail.project.id, cell.step.id, {
+				dayBudgets: Object.keys(next).length ? next : null
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't pin that day.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
 	// Jump from a timeline bar to that day's Today view.
 	function openDay(d: string) {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
@@ -684,6 +722,8 @@
 												onOpenDay={openDay}
 												onMoveStart={moveStepStart}
 												onMarkDone={markStepDone}
+												onEditDayBudget={openDayBudget}
+												onReopen={reopenStep}
 												onUnchain={isOwner ? unchainStep : undefined}
 												onSetDeadline={openDeadline}
 											/>
@@ -950,6 +990,38 @@
 				</Button>
 			{/if}
 			<Button onclick={() => saveDeadline(false)} disabled={!deadlineDraft}>Save</Button>
+		</div>
+	</div>
+</ResponsiveModal>
+
+<!-- The per-day minute pin editor: a tapped day cell on the timeline. -->
+<ResponsiveModal
+	open={budgetCell !== null}
+	onOpenChange={(v) => !v && (budgetCell = null)}
+	title={budgetCell ? `Minutes on ${budgetCell.date.slice(5)}` : ''}
+	description={budgetCell ? budgetCell.step.title : ''}
+>
+	<div class="space-y-3">
+		<Input
+			type="number"
+			min="0"
+			max="1440"
+			step="5"
+			bind:value={budgetDraft}
+			aria-label="Minutes for this day"
+			placeholder="minutes (0 = rest day)"
+		/>
+		<p class="text-xs text-muted-foreground">
+			This date gets exactly these minutes; the rest of the step flows around it. Zero keeps the day
+			clear of this step.
+		</p>
+		<div class="flex justify-end gap-2">
+			{#if budgetCell && budgetCell.step.dayBudgets?.[budgetCell.date] != null}
+				<Button variant="ghost" class="text-muted-foreground" onclick={() => saveDayBudget(true)}>
+					Unpin it
+				</Button>
+			{/if}
+			<Button onclick={() => saveDayBudget(false)} disabled={budgetDraft === ''}>Pin it</Button>
 		</div>
 	</div>
 </ResponsiveModal>

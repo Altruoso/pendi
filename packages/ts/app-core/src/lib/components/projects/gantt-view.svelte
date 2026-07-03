@@ -37,7 +37,9 @@
 		onUnchain,
 		onMoveStart,
 		onMarkDone,
-		onSetDeadline
+		onSetDeadline,
+		onEditDayBudget,
+		onReopen
 	}: {
 		steps: ProjectStep[];
 		schedule: ProjectSchedule;
@@ -65,6 +67,10 @@
 		onMarkDone?: (step: ProjectStep) => Promise<void>;
 		/** Any view can set the step's finish target. */
 		onSetDeadline?: (step: ProjectStep) => void;
+		/** Tap a day cell inside a bar to pin that day's minutes for the step. */
+		onEditDayBudget?: (step: ProjectStep, date: string, minutes: number) => void;
+		/** Undo a mistaken "done" — the step reopens where it left off. */
+		onReopen?: (step: ProjectStep) => Promise<void>;
 	} = $props();
 
 	// Container-driven orientation: narrow hosts read time top-to-bottom.
@@ -228,6 +234,11 @@
 		hue ? memberHsl(hue, sat, light, alpha) : `hsl(${SOLO_HUE} ${sat}% ${light}% / ${alpha})`;
 	const daySat = (minutes: number) =>
 		Math.round(25 + 60 * Math.min(1, minutes / Math.max(dayCapacityMin, 1)));
+	const sessionMinutesOn = (plan: ProjectStepPlan, date: string): number =>
+		plan.sessions.find((x) => x.date === date)?.minutes ?? 0;
+	const dayCellDates = (startDay: number, days: number): string[] =>
+		Array.from({ length: Math.max(days, 1) }, (_, i) => addDays(domain.min, startDay + i));
+
 	const barBg = (hue: string | null, blocked: boolean) =>
 		`background:${hslFor(hue, 18, 62, 0.28)}; border-color:${hslFor(hue, 55, 55)}; ${
 			blocked
@@ -672,6 +683,15 @@
 									class="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
 									>waits</span
 								>
+							{/if}
+							{#if done && onReopen && canResize(s)}
+								<button
+									type="button"
+									class="ml-1 text-[10px] text-primary underline-offset-2 hover:underline"
+									onclick={() => onReopen(s)}
+								>
+									reopen
+								</button>
 							{/if}
 						</span>
 						<div class="relative h-7" data-gantt-row>

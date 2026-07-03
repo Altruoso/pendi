@@ -174,6 +174,67 @@ describe("notBefore (start-no-earlier-than, what dragging a bar writes)", () => 
   });
 });
 
+describe("dayBudgets (per-day minute pins from the timeline)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("a pinned day gets exactly its minutes; zero is a rest day; the rest auto-fills around", () => {
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        dayBudgets: { "2026-06-10": 15, "2026-06-11": 0, "2026-06-12": 45 },
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const sess = new Map(
+      sched.steps[0].sessions.map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.get("2026-06-10")).toBe(15);
+    expect(sess.has("2026-06-11")).toBe(false); // explicit rest day
+    expect(sess.get("2026-06-12")).toBe(45);
+    // The rest of the PERT effort auto-fills after the pinned window,
+    // never eating the pins; the sessions sum to the full expected effort.
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0]));
+  });
+
+  it("group walk honors pins for the assigned member", () => {
+    const members = [
+      {
+        user: { id: "m1", name: "M", email: "m@x" },
+        role: "owner",
+        dailyCapacityMin: 60,
+        timeOff: [],
+        skills: [],
+      },
+    ] as never;
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", {
+          estimateMin: 90,
+          assignee: "m1",
+          dayBudgets: { "2026-06-10": 20 },
+        }),
+      ],
+      members,
+      "2026-06-10",
+    );
+    const sess = new Map(
+      (alloc.windows?.a?.sessions ?? []).map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.get("2026-06-10")).toBe(20);
+  });
+});
+
 describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
   const proj = (over: Partial<Project> = {}): Project =>
     ({

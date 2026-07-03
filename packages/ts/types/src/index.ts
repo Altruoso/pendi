@@ -1820,6 +1820,13 @@ export const ProjectStep = z
      *  dragging a bar on the timeline writes. The fill and the group
      *  allocation both wait for it; dependencies still apply on top. */
     notBefore: z.iso.date().optional(),
+    /** Per-day minute pins — "on THIS date, exactly N minutes on this step"
+     *  (0 = a rest day for it). Tapping a day cell on the timeline writes
+     *  these; the fill and the group walk honor them, auto-filling the rest
+     *  of the effort around them. */
+    dayBudgets: z
+      .record(z.iso.date(), z.number().int().min(0).max(1440))
+      .optional(),
     /** How this step sits with them — see {@link TaskAppeal}. `dread` widens
      *  the synthesized risk leg (pooling into the buffer, never the dates);
      *  `love` marks it hyperfocus-prone for the sticky dial. */
@@ -1931,6 +1938,9 @@ export const UpdateProjectStepRequest = z
     targetDate: z.iso.date().nullable(),
     appeal: TaskAppeal.nullable(),
     notBefore: z.iso.date().nullable(),
+    dayBudgets: z
+      .record(z.iso.date(), z.number().int().min(0).max(1440))
+      .nullable(),
     requiredSkill: z.string().max(40).nullable(),
     status: ProjectStepStatus,
     order: z.number().int().min(0),

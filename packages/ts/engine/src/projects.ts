@@ -401,6 +401,17 @@ function capacityFill(
   let date = ctx.refDate;
   let worked = 0;
   let projectedFinish: string | undefined;
+  // Per-day pins ("exactly N minutes on this date") reserve their minutes so
+  // the auto-fill can't eat the effort a future pinned day is owed.
+  const pinnedAhead = new Map<string, number>();
+  for (const s of ordered) {
+    if (!s.dayBudgets) continue;
+    let sum = 0;
+    for (const [d, m] of Object.entries(s.dayBudgets)) {
+      if (d >= ctx.refDate) sum += m;
+    }
+    if (sum > 0) pinnedAhead.set(s.id, sum);
+  }
   while (total > 0 && worked < FILL_MAX_WORKING_DAYS) {
     if (isWorkingDay(date, days)) {
       worked++;
@@ -409,18 +420,30 @@ function capacityFill(
         if (budgetLeft <= 0) break;
         const f = fill.get(s.id)!;
         if (doneInFill.has(s.id) || f.remainingMin <= 0) continue;
-        if (s.dependsOn.some((d) => byId.has(d) && !doneInFill.has(d))) {
-          continue; // waiting on an unfinished dependency
+        const pin = s.dayBudgets?.[date];
+        if (pin === 0) continue; // an explicit rest day for this step
+        if (pin == null) {
+          // Auto-fill days respect the chain and the SNET date; a pinned day
+          // is the user's explicit call and skips both gates.
+          if (s.dependsOn.some((d) => byId.has(d) && !doneInFill.has(d))) {
+            continue; // waiting on an unfinished dependency
+          }
+          if (s.notBefore && date < s.notBefore) {
+            continue; // start-no-earlier-than: the user pushed this later
+          }
         }
-        if (s.notBefore && date < s.notBefore) {
-          continue; // start-no-earlier-than: the user pushed this later
+        if (pin != null && pinnedAhead.has(s.id)) {
+          pinnedAhead.set(s.id, Math.max(0, pinnedAhead.get(s.id)! - pin));
         }
-        const alloc = Math.min(
-          f.remainingMin,
-          budgetLeft,
-          PROJECT_TUNING.sessionMaxMin,
-        );
-        if (alloc < sessionFloor && alloc < f.remainingMin) continue; // sliver
+        // Effort a future pinned day is owed stays untouchable today.
+        const reserved = pin == null ? (pinnedAhead.get(s.id) ?? 0) : 0;
+        const spendable = Math.max(0, f.remainingMin - reserved);
+        const alloc =
+          pin != null
+            ? Math.min(pin, f.remainingMin, budgetLeft)
+            : Math.min(spendable, budgetLeft, PROJECT_TUNING.sessionMaxMin);
+        if (alloc <= 0) continue;
+        if (pin == null && alloc < sessionFloor && alloc < spendable) continue; // sliver
         f.sessions.push({ date, minutes: alloc });
         f.remainingMin -= alloc;
         budgetLeft -= alloc;
@@ -1253,12 +1276,20 @@ export function computeProjectAllocation(
     start: MemberPoint,
     minutes: number,
     record?: (day: number, take: number) => void,
+    pins?: Record<string, number>,
   ): MemberPoint | null => {
     let point = advance(m, start);
     let left = minutes;
     while (point && left > 0) {
-      const take = Math.min(m.dailyCapacityMin - point.used, left);
-      record?.(point.day, take);
+      const pin = pins?.[addDaysISO(refDate, point.day)];
+      if (pin === 0) {
+        // An explicit rest day for this step: hop to the next day.
+        point = advance(m, { day: point.day + 1, used: 0 });
+        continue;
+      }
+      const cap = m.dailyCapacityMin - point.used;
+      const take = Math.min(pin != null ? Math.min(pin, cap) : cap, left);
+      if (take > 0) record?.(point.day, take);
       point = { day: point.day, used: point.used + take };
       left -= take;
       if (left > 0) point = advance(m, { day: point.day + 1, used: 0 });
@@ -1362,6 +1393,7 @@ export function computeProjectAllocation(
       startPoint(chosen, release),
       duration,
       (day, take) => takes.push({ day, minutes: take }),
+      s.dayBudgets,
     );
     if (!end) continue;
     if (takes.length) {

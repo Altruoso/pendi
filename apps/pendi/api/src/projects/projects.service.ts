@@ -492,6 +492,7 @@ export class ProjectsService {
         // start-no-earlier-than a dragged bar writes.
         'targetDate',
         'notBefore',
+        'dayBudgets',
       ]);
       const keys = Object.keys(patch);
       const mineOnly =
