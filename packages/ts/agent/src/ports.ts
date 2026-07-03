@@ -25,16 +25,29 @@ import type {
   Reminder,
   Pursuit,
   CreatePursuitRequest,
+  UpdatePursuitRequest,
   Rhythm,
   LogPursuitProgressRequest,
   PursuitLogEntry,
   FinishPushRequest,
   FinishPushResponse,
   CreateExamPlanRequest,
+  UpdateExamPlanRequest,
+  ConfirmExamPlanRequest,
   ExamPlan,
   ClassifyGameResponse,
   GeoLocation,
   WeatherSummary,
+  Project,
+  ProjectDetail,
+  ProjectListItem,
+  ProjectStep,
+  ProjectLogEntry,
+  CreateProjectRequest,
+  UpdateProjectRequest,
+  CreateProjectStepRequest,
+  UpdateProjectStepRequest,
+  LogProjectStepRequest,
 } from "@pendi/types";
 
 export interface PlansPort {
@@ -85,10 +98,44 @@ export interface TrackedMediaPort {
 export interface TodosPort {
   createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo>;
   listByUser(userId: string): Promise<Todo[]>;
+  patch(
+    userId: string,
+    id: string,
+    patch: Partial<Omit<Todo, "id">>,
+  ): Promise<Todo | null>;
 }
 
 export interface RemindersPort {
   createFor(userId: string, reminder: Omit<Reminder, "id">): Promise<Reminder>;
+}
+
+export interface ProjectsPort {
+  list(userId: string): Promise<ProjectListItem[]>;
+  detail(userId: string, id: string): Promise<ProjectDetail>;
+  create(userId: string, req: CreateProjectRequest): Promise<ProjectDetail>;
+  update(
+    userId: string,
+    id: string,
+    req: UpdateProjectRequest,
+  ): Promise<Project>;
+  addStep(
+    userId: string,
+    projectId: string,
+    req: CreateProjectStepRequest,
+  ): Promise<ProjectStep>;
+  updateStep(
+    userId: string,
+    projectId: string,
+    stepId: string,
+    req: UpdateProjectStepRequest,
+  ): Promise<ProjectStep>;
+  logStep(
+    userId: string,
+    projectId: string,
+    stepId: string,
+    req: LogProjectStepRequest,
+    source?: ProjectLogEntry["source"],
+  ): Promise<ProjectDetail>;
 }
 
 export interface ProfilesPort {
@@ -102,6 +149,11 @@ export interface ProfilesPort {
 export interface PursuitsPort {
   list(userId: string): Promise<Pursuit[]>;
   create(userId: string, req: CreatePursuitRequest): Promise<Pursuit>;
+  update(
+    userId: string,
+    id: string,
+    req: UpdatePursuitRequest,
+  ): Promise<Pursuit>;
   logProgress(
     userId: string,
     id: string,
@@ -119,6 +171,17 @@ export interface PursuitsPort {
 
 export interface ExamsPort {
   create(userId: string, req: CreateExamPlanRequest): Promise<ExamPlan>;
+  list(userId: string): Promise<ExamPlan[]>;
+  update(
+    userId: string,
+    planId: string,
+    req: UpdateExamPlanRequest,
+  ): Promise<ExamPlan>;
+  confirm(
+    userId: string,
+    planId: string,
+    req: ConfirmExamPlanRequest,
+  ): Promise<ExamPlan>;
 }
 
 /** The "pick it back up" tracker. Mirrors RhythmRepository so both runtimes
@@ -164,6 +227,7 @@ export interface ToolCtx {
   rhythms: RhythmsPort;
   exams: ExamsPort;
   gameClassifier: GameClassifierPort;
+  projects: ProjectsPort;
   weather: WeatherPort;
 }
 

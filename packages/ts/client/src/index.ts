@@ -16,7 +16,7 @@ import {
   type ClipFeedMode,
   type ClipKind,
   type ClipTrackRequest,
-  type SendAttachment,
+  SendMessageRequest,
   type PresignUploadRequest,
   EmojiCatalog,
   LibraryItem,
@@ -37,6 +37,21 @@ import {
   FinishPushResponse,
   Pursuit,
   PursuitSuggestionsResponse,
+  Project,
+  ProjectDetail,
+  ProjectListItem,
+  ProjectMembersDetail,
+  ProjectStep,
+  type AddProjectMembersRequest,
+  type AssignProjectStepRequest,
+  type CreateProjectRequest,
+  type CreateProjectStepRequest,
+  type LogProjectStepRequest,
+  type ReorderProjectStepsRequest,
+  type ReorderProjectsRequest,
+  type UpdateProjectMemberRequest,
+  type UpdateProjectRequest,
+  type UpdateProjectStepRequest,
   Rhythm,
   RhythmSuggestionsResponse,
   type CreateRhythmRequest,
@@ -120,15 +135,15 @@ import {
   type UpdatePursuitRequest,
   type UpdateTodoRequest,
   type UpdateTrackedRequest,
+  SuggestProjectPlanRequest,
+  SuggestProjectPlanResponse,
+  ProjectInvite,
+  ProjectHandoff,
 } from "@pendi/types";
 
-/** Body for sending a DM or circle message (text and/or attachments + replies). */
-export interface SendMessageBody {
-  text?: string;
-  attachments?: SendAttachment[];
-  replyToIds?: string[];
-  clientMsgId?: string;
-}
+/** Body for sending a DM or circle message (text and/or attachments + replies).
+ *  The input shape of the shared wire schema, so client and server can't drift. */
+export type SendMessageBody = z.input<typeof SendMessageRequest>;
 
 /** Drop empty fields so the wire body stays minimal. */
 function sendPayload(b: SendMessageBody): Record<string, unknown> {
@@ -283,6 +298,80 @@ export class PendiClient {
     });
   }
 
+  private patch(path: string, body: unknown): Promise<unknown> {
+    return this.json(path, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** PATCH for endpoints that answer 204 No Content — never parses a body. */
+  private async patchVoid(path: string, body: unknown): Promise<void> {
+    const res = await this.request(path, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+    }
+  }
+
+  /** DELETE that only needs a 2xx. `allow404` treats a missing target as success
+   *  (idempotent deletes). Never parses a body. */
+  private async del(
+    path: string,
+    opts?: { allow404?: boolean },
+  ): Promise<void> {
+    const res = await this.request(path, { method: "DELETE" });
+    if (!res.ok && !(opts?.allow404 && res.status === 404)) {
+      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+    }
+  }
+
+  /**
+   * Parse a Server-Sent-Events response body into validated events. Splits on
+   * blank-line frame boundaries, reads `event:`/`data:`, wraps each as
+   * `{ type, ...payload }` and validates against `schema` (dropping anything
+   * that fails). Heartbeat comments (no `data:`) are skipped. Shared by
+   * `chatStream` and `subscribeUpdates`; the caller guarantees `res.body`.
+   */
+  private async *sseFrames<T>(
+    res: Response,
+    schema: z.ZodType<T>,
+  ): AsyncGenerator<T> {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let event = "message";
+          let data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event: ")) event = line.slice(7).trim();
+            else if (line.startsWith("data: ")) data += line.slice(6);
+          }
+          if (!data) continue;
+          const parsed = schema.safeParse({
+            type: event,
+            ...(JSON.parse(data) as object),
+          });
+          if (parsed.success) yield parsed.data;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
@@ -429,12 +518,7 @@ export class PendiClient {
 
   /** Remove the account avatar. */
   async deleteAvatar(): Promise<void> {
-    const res = await this.request(`/profile/avatar`, { method: "DELETE" });
-    if (!res.ok && res.status !== 404) {
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for /profile/avatar`,
-      );
-    }
+    await this.del(`/profile/avatar`, { allow404: true });
   }
 
   // ── Stories (ephemeral 24h, per-story audience ACL) ───────────────────────
@@ -484,12 +568,7 @@ export class PendiClient {
 
   /** Delete one of your own stories. */
   async deleteStory(id: string): Promise<void> {
-    const res = await this.request(`/stories/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok && res.status !== 404) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for stories`);
-    }
+    await this.del(`/stories/${encodeURIComponent(id)}`, { allow404: true });
   }
 
   // ── Push notifications (multi-device: FCM / APNs / Web Push) ──────────────
@@ -591,10 +670,7 @@ export class PendiClient {
 
   /** Stop syncing — removes the server copy of the snapshot. */
   async deleteHealthSnapshot(): Promise<void> {
-    const res = await this.request(`/health/snapshot`, { method: "DELETE" });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for delete health snapshot`);
-    }
+    await this.del(`/health/snapshot`);
   }
 
   /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.) */
@@ -611,15 +687,7 @@ export class PendiClient {
 
   /** Remove a per-day override (undo a one-time add / revert a this-day change). */
   async deleteOverride(date: string, uid: string): Promise<void> {
-    const res = await this.request(
-      `/plans/override/${date}/${encodeURIComponent(uid)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for delete override`,
-      );
-    }
+    await this.del(`/plans/override/${date}/${encodeURIComponent(uid)}`);
   }
 
   /** The effective recurring schedule for a date (for editing the series). */
@@ -696,11 +764,7 @@ export class PendiClient {
     input: UpdateTrackedRequest,
   ): Promise<TrackedMedia> {
     return TrackedMedia.parse(
-      await this.json(`/media/track/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(input),
-      }),
+      await this.patch(`/media/track/${encodeURIComponent(id)}`, input),
     );
   }
 
@@ -715,12 +779,7 @@ export class PendiClient {
   }
 
   async untrackMedia(id: string): Promise<void> {
-    const res = await this.request(`/media/track/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for untrack`);
-    }
+    await this.del(`/media/track/${encodeURIComponent(id)}`);
   }
 
   async getTrackedMedia(): Promise<TrackedMedia[]> {
@@ -754,11 +813,7 @@ export class PendiClient {
   }
 
   async unsubscribeFeed(feedId: string): Promise<void> {
-    const res = await this.request(
-      `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for unsubscribe`);
+    await this.del(`/feeds/subscriptions/${encodeURIComponent(feedId)}`);
   }
 
   /** Move a subscription between folders / set its order. */
@@ -766,15 +821,10 @@ export class PendiClient {
     feedId: string,
     patch: { folderId?: string | null; order?: number },
   ): Promise<void> {
-    const res = await this.request(
+    await this.patchVoid(
       `/feeds/subscriptions/${encodeURIComponent(feedId)}`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      },
+      patch,
     );
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for subscription`);
   }
 
   /** Drag-and-drop: the complete ordered membership of one group. */
@@ -790,19 +840,11 @@ export class PendiClient {
   }
 
   async renameFolder(id: string, name: string): Promise<void> {
-    const res = await this.request(`/feeds/folders/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
+    await this.patchVoid(`/feeds/folders/${encodeURIComponent(id)}`, { name });
   }
 
   async deleteFolder(id: string): Promise<void> {
-    const res = await this.request(`/feeds/folders/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for folder`);
+    await this.del(`/feeds/folders/${encodeURIComponent(id)}`);
   }
 
   async reorderFolders(ids: string[]): Promise<void> {
@@ -860,21 +902,12 @@ export class PendiClient {
 
   async updateTodo(id: string, patch: UpdateTodoRequest): Promise<Todo> {
     return Todo.parse(
-      await this.json(`/todos/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      }),
+      await this.patch(`/todos/${encodeURIComponent(id)}`, patch),
     );
   }
 
   async deleteTodo(id: string): Promise<void> {
-    const res = await this.request(`/todos/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for delete todo`);
-    }
+    await this.del(`/todos/${encodeURIComponent(id)}`);
   }
 
   /** Reminders for the bell (pending + delivered; dismissed are hidden). */
@@ -917,11 +950,7 @@ export class PendiClient {
     patch: UpdateExamPlanRequest,
   ): Promise<ExamPlan> {
     return ExamPlan.parse(
-      await this.json(`/exams/plans/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      }),
+      await this.patch(`/exams/plans/${encodeURIComponent(id)}`, patch),
     );
   }
 
@@ -937,12 +966,7 @@ export class PendiClient {
 
   /** Remove an exam plan + everything it created (pursuit, blocks, reminders). */
   async deleteExamPlan(id: string): Promise<void> {
-    const res = await this.request(`/exams/plans/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for delete exam plan`);
-    }
+    await this.del(`/exams/plans/${encodeURIComponent(id)}`);
   }
 
   /** AI prefill for the exam form (empty / aiAvailable:false when no key). */
@@ -965,21 +989,12 @@ export class PendiClient {
     patch: UpdatePursuitRequest,
   ): Promise<Pursuit> {
     return Pursuit.parse(
-      await this.json(`/pursuits/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      }),
+      await this.patch(`/pursuits/${encodeURIComponent(id)}`, patch),
     );
   }
 
   async deletePursuit(id: string): Promise<void> {
-    const res = await this.request(`/pursuits/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for delete pursuit`);
-    }
+    await this.del(`/pursuits/${encodeURIComponent(id)}`);
   }
 
   /** Log what actually happened in a cycle (social / you-time hours) —
@@ -1013,20 +1028,13 @@ export class PendiClient {
     date: string,
     patch: UpdateJournalRequest,
   ): Promise<JournalEntry> {
-    const res = await this.request(`/journal/${encodeURIComponent(date)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for journal update`);
-    return JournalEntry.parse(await res.json());
+    return JournalEntry.parse(
+      await this.patch(`/journal/${encodeURIComponent(date)}`, patch),
+    );
   }
 
   async deleteJournal(date: string): Promise<void> {
-    const res = await this.request(`/journal/${encodeURIComponent(date)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for journal delete`);
+    await this.del(`/journal/${encodeURIComponent(date)}`);
   }
 
   /** Persist a drag-to-reorder: the shelf's ids in their new order. */
@@ -1069,19 +1077,205 @@ export class PendiClient {
   }
 
   async cancelFinishPush(id: string): Promise<void> {
-    const res = await this.request(
-      `/pursuits/${encodeURIComponent(id)}/finish-push`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for cancel finish push`);
-    }
+    await this.del(`/pursuits/${encodeURIComponent(id)}/finish-push`);
   }
 
   /** Open-ended setup (amenity) or finishable story (pursuit)? */
   async classifyGame(title: string): Promise<ClassifyGameResponse> {
     return ClassifyGameResponse.parse(
       await this.post(`/pursuits/classify`, { title }),
+    );
+  }
+
+  // ── Projects (multi-step, deadline-driven — docs/PROJECTS.md) ─────────────
+
+  /** All projects with computed vitals (health, remaining, next session). */
+  async getProjects(): Promise<ProjectListItem[]> {
+    return z.array(ProjectListItem).parse(await this.json(`/projects`));
+  }
+
+  /** Create a project, optionally with its inline step decomposition. */
+  async createProject(input: CreateProjectRequest): Promise<ProjectDetail> {
+    return ProjectDetail.parse(await this.post(`/projects`, input));
+  }
+
+  /** One project: entity + steps + the recomputed schedule (never stale). */
+  async getProject(id: string): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.json(`/projects/${encodeURIComponent(id)}`),
+    );
+  }
+
+  async updateProject(
+    id: string,
+    patch: UpdateProjectRequest,
+  ): Promise<Project> {
+    return Project.parse(
+      await this.patch(`/projects/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  async deleteProject(id: string): Promise<void> {
+    await this.del(`/projects/${encodeURIComponent(id)}`);
+  }
+
+  /** Persist a drag-to-reorder: the shelf's project ids in their new order. */
+  async reorderProjects(input: ReorderProjectsRequest): Promise<void> {
+    await this.postVoid(`/projects/reorder`, input);
+  }
+
+  async addProjectStep(
+    id: string,
+    input: CreateProjectStepRequest,
+  ): Promise<ProjectStep> {
+    return ProjectStep.parse(
+      await this.post(`/projects/${encodeURIComponent(id)}/steps`, input),
+    );
+  }
+
+  async updateProjectStep(
+    id: string,
+    sid: string,
+    patch: UpdateProjectStepRequest,
+  ): Promise<ProjectStep> {
+    return ProjectStep.parse(
+      await this.patch(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}`,
+        patch,
+      ),
+    );
+  }
+
+  async deleteProjectStep(id: string, sid: string): Promise<void> {
+    await this.del(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}`,
+    );
+  }
+
+  /** Persist a drag-to-reorder of one project's steps (topology still wins). */
+  async reorderProjectSteps(
+    id: string,
+    input: ReorderProjectStepsRequest,
+  ): Promise<void> {
+    await this.postVoid(
+      `/projects/${encodeURIComponent(id)}/steps/reorder`,
+      input,
+    );
+  }
+
+  /** Log minutes on a step and/or mark it done — returns the fresh detail
+   *  (schedule and health recompute on every read). */
+  async logProjectStep(
+    id: string,
+    sid: string,
+    input: LogProjectStepRequest,
+  ): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.post(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/log`,
+        input,
+      ),
+    );
+  }
+
+  // ── Group projects (hosted): roster + the deterministic division ──────────
+
+  /** Roster (owner first) + the engine's division proposal when it applies. */
+  /** Steps handed to me awaiting my yes — consent before workload. */
+  async getProjectHandoffs(): Promise<ProjectHandoff[]> {
+    return z.array(ProjectHandoff).parse(await this.json(`/projects/handoffs`));
+  }
+
+  async acceptProjectHandoff(id: string, sid: string): Promise<void> {
+    await this.json(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/handoff/accept`,
+      { method: "POST" },
+    );
+  }
+
+  async declineProjectHandoff(id: string, sid: string): Promise<void> {
+    await this.json(
+      `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/handoff/decline`,
+      { method: "POST" },
+    );
+  }
+
+  /** Pending project invites for me — accept or decline below. */
+  async getProjectInvites(): Promise<ProjectInvite[]> {
+    return z.array(ProjectInvite).parse(await this.json(`/projects/invites`));
+  }
+
+  async acceptProjectInvite(id: string): Promise<void> {
+    await this.json(`/projects/${encodeURIComponent(id)}/invite/accept`, {
+      method: "POST",
+    });
+  }
+
+  async declineProjectInvite(id: string): Promise<void> {
+    await this.json(`/projects/${encodeURIComponent(id)}/invite/decline`, {
+      method: "POST",
+    });
+  }
+
+  async getProjectMembers(id: string): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.json(`/projects/${encodeURIComponent(id)}/members`),
+    );
+  }
+
+  /** Add accepted friends as members (owner only) — the refreshed roster. */
+  async addProjectMembers(
+    id: string,
+    input: AddProjectMembersRequest,
+  ): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.post(`/projects/${encodeURIComponent(id)}/members`, input),
+    );
+  }
+
+  /** Tune a member's capacity/working days/time off/skills (self or owner). */
+  async updateProjectMember(
+    id: string,
+    userId: string,
+    patch: UpdateProjectMemberRequest,
+  ): Promise<ProjectMembersDetail> {
+    return ProjectMembersDetail.parse(
+      await this.patch(
+        `/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+        patch,
+      ),
+    );
+  }
+
+  /** Remove a member (owner), or yourself (leave). */
+  async removeProjectMember(id: string, userId: string): Promise<void> {
+    await this.del(
+      `/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+    );
+  }
+
+  /** Assign or clear a step (owner or member) — the manual pick always wins;
+   *  returns the recomputed detail. */
+  async assignProjectStep(
+    id: string,
+    sid: string,
+    input: AssignProjectStepRequest,
+  ): Promise<ProjectDetail> {
+    return ProjectDetail.parse(
+      await this.post(
+        `/projects/${encodeURIComponent(id)}/steps/${encodeURIComponent(sid)}/assign`,
+        input,
+      ),
+    );
+  }
+
+  /** "✨ Draft steps" for the project form — the reply only ever PREFILLS the
+   *  editable step list; no key configured means `aiAvailable: false`. */
+  async suggestProjectPlan(
+    input: SuggestProjectPlanRequest,
+  ): Promise<SuggestProjectPlanResponse> {
+    return SuggestProjectPlanResponse.parse(
+      await this.post("/projects/suggest-plan", input),
     );
   }
 
@@ -1097,21 +1291,12 @@ export class PendiClient {
 
   async updateRhythm(id: string, patch: UpdateRhythmRequest): Promise<Rhythm> {
     return Rhythm.parse(
-      await this.json(`/rhythms/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
-      }),
+      await this.patch(`/rhythms/${encodeURIComponent(id)}`, patch),
     );
   }
 
   async deleteRhythm(id: string): Promise<void> {
-    const res = await this.request(`/rhythms/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for delete rhythm`);
-    }
+    await this.del(`/rhythms/${encodeURIComponent(id)}`);
   }
 
   /** "Pick it up?" suggestions — deterministic staleness ranking + seeded
@@ -1126,13 +1311,7 @@ export class PendiClient {
 
   /** Save per-cycle time quotas (focused PATCH — no schedule churn). */
   async saveQuotas(quotas: ProfileQuotas): Promise<OnboardingProfile> {
-    return OnboardingProfile.parse(
-      await this.json(`/profile/quotas`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(quotas),
-      }),
-    );
+    return OnboardingProfile.parse(await this.patch(`/profile/quotas`, quotas));
   }
 
   /** Per-cycle balance + quota adherence over a date range (≤31 days). */
@@ -1174,21 +1353,13 @@ export class PendiClient {
 
   /** Decline a pending request or unfriend. */
   async removeFriend(userId: string): Promise<void> {
-    const res = await this.request(
-      `/social/friends/${encodeURIComponent(userId)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} for remove friend`);
-    }
+    await this.del(`/social/friends/${encodeURIComponent(userId)}`);
   }
 
   /** Pause/resume sharing your free/busy with this friend. */
   async setFriendSharing(userId: string, share: boolean): Promise<void> {
-    await this.json(`/social/friends/${encodeURIComponent(userId)}/sharing`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ share }),
+    await this.patch(`/social/friends/${encodeURIComponent(userId)}/sharing`, {
+      share,
     });
   }
 
@@ -1205,11 +1376,7 @@ export class PendiClient {
   }
 
   async unblockUser(userId: string): Promise<void> {
-    const res = await this.request(
-      `/moderation/blocks/${encodeURIComponent(userId)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for unblock`);
+    await this.del(`/moderation/blocks/${encodeURIComponent(userId)}`);
   }
 
   /** Report a message, user, or circle for staff review. */
@@ -1264,10 +1431,7 @@ export class PendiClient {
   }
 
   async deleteCircle(id: string): Promise<void> {
-    const res = await this.request(`/circles/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for delete circle`);
+    await this.del(`/circles/${encodeURIComponent(id)}`);
   }
 
   /** Set/replace a circle's photo (owner only): presign → direct PUT → finalize.
@@ -1313,20 +1477,14 @@ export class PendiClient {
   }
 
   async removeCircleMember(circleId: string, userId: string): Promise<void> {
-    const res = await this.request(
+    await this.del(
       `/circles/${encodeURIComponent(circleId)}/members/${encodeURIComponent(userId)}`,
-      { method: "DELETE" },
     );
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for remove member`);
   }
 
   /** Share/unshare my open-hours availability with this circle. */
   async setCircleSharing(id: string, share: boolean): Promise<void> {
-    await this.json(`/circles/${encodeURIComponent(id)}/sharing`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ share }),
-    });
+    await this.patch(`/circles/${encodeURIComponent(id)}/sharing`, { share });
   }
 
   /** Windows where every sharing circle member is free together. */
@@ -1394,10 +1552,7 @@ export class PendiClient {
   }
 
   async deleteHangout(id: string): Promise<void> {
-    const res = await this.request(`/hangouts/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for delete hangout`);
+    await this.del(`/hangouts/${encodeURIComponent(id)}`);
   }
 
   async getAvailabilityWindows(): Promise<AvailabilityWindow[]> {
@@ -1474,8 +1629,7 @@ export class PendiClient {
   }
 
   async clearChat(): Promise<void> {
-    const res = await this.request(`/chat`, { method: "DELETE" });
-    if (!res.ok) throw new Error(`Pendi API ${res.status} for clear chat`);
+    await this.del(`/chat`);
   }
 
   // ── Messaging (friend DMs + circle threads) ──────────────────────────────
@@ -1536,23 +1690,15 @@ export class PendiClient {
   /** Edit your own message's text. */
   async editMessage(messageId: string, text: string): Promise<Message> {
     return Message.parse(
-      await this.json(`/messages/item/${encodeURIComponent(messageId)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+      await this.patch(`/messages/item/${encodeURIComponent(messageId)}`, {
+        text,
       }),
     );
   }
 
   /** Soft-delete your own message (tombstone). */
   async deleteMessage(messageId: string): Promise<void> {
-    const res = await this.request(
-      `/messages/item/${encodeURIComponent(messageId)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for delete`);
-    }
+    await this.del(`/messages/item/${encodeURIComponent(messageId)}`);
   }
 
   /** Remove link previews from your own message. */
@@ -1623,14 +1769,7 @@ export class PendiClient {
   /** Remove an item from the user's Klipy recents. */
   async removeClipRecent(kind: ClipKind, slug: string): Promise<void> {
     const params = new URLSearchParams({ kind, slug });
-    const res = await this.request(`/clips/recent?${params}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for clips recent`,
-      );
-    }
+    await this.del(`/clips/recent?${params}`);
   }
 
   async markConversationRead(conversationId: string): Promise<void> {
@@ -1784,11 +1923,7 @@ export class PendiClient {
     state: Record<string, unknown>,
   ): Promise<LibraryItem> {
     return LibraryItem.parse(
-      await this.json(`/library/items/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ state }),
-      }),
+      await this.patch(`/library/items/${encodeURIComponent(id)}`, { state }),
     );
   }
 
@@ -1814,14 +1949,7 @@ export class PendiClient {
 
   /** Delete a library item you own (or a global one if you're an admin). */
   async deleteLibraryItem(id: string): Promise<void> {
-    const res = await this.request(`/library/items/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for delete library item`,
-      );
-    }
+    await this.del(`/library/items/${encodeURIComponent(id)}`);
   }
 
   /**
@@ -1859,35 +1987,7 @@ export class PendiClient {
     if (!res.ok || !res.body) {
       throw new Error(`Pendi API ${res.status} ${res.statusText} for /chat`);
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
-          let event = "message";
-          let data = "";
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event: ")) event = line.slice(7).trim();
-            else if (line.startsWith("data: ")) data += line.slice(6);
-          }
-          if (!data) continue;
-          const parsed = ChatStreamEvent.safeParse({
-            type: event,
-            ...(JSON.parse(data) as object),
-          });
-          if (parsed.success) yield parsed.data;
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    yield* this.sseFrames(res, ChatStreamEvent);
   }
 
   /**
@@ -1915,35 +2015,6 @@ export class PendiClient {
         `Pendi API ${res.status} ${res.statusText} for /realtime/stream`,
       );
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
-          let event = "message";
-          let data = "";
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event: ")) event = line.slice(7).trim();
-            else if (line.startsWith("data: ")) data += line.slice(6);
-          }
-          // Heartbeat comments (": ping") carry no data — skip them.
-          if (!data) continue;
-          const parsed = RealtimeEvent.safeParse({
-            type: event,
-            ...(JSON.parse(data) as object),
-          });
-          if (parsed.success) yield parsed.data;
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    yield* this.sseFrames(res, RealtimeEvent);
   }
 }

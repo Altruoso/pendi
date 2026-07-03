@@ -17,6 +17,8 @@ import {
   type ExamSuggestion,
   type GenerateMotivationResponse,
   type SuggestResponse,
+  SuggestProjectPlanRequest,
+  SuggestProjectPlanResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { ProfileRepository } from '../profile/profile.repository';
@@ -75,6 +77,15 @@ export class SuggestController {
   }
 
   /** Tag a free-text amenity with capabilities (heuristics + AI when keyed). */
+  @Post('projects/suggest-plan')
+  async suggestProjectPlan(
+    @Body() body: unknown,
+  ): Promise<SuggestProjectPlanResponse> {
+    const parsed = SuggestProjectPlanRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.suggest.suggestProjectPlan(parsed.data);
+  }
+
   @Post('amenities/enrich')
   async enrich(@Body() body: unknown): Promise<EnrichAmenityResponse> {
     const parsed = EnrichRequest.safeParse(body);

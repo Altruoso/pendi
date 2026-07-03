@@ -18,15 +18,22 @@ import type {
   CycleActuals,
   HealthSnapshot,
   MediaRelease,
+  OverridePatch,
+  Project,
+  ProjectAllocation,
+  ProjectStep,
   Pursuit,
   ExamSlot,
   Weekday,
   Goal,
+  GoalCategory,
   NatureTag,
   TimeWindow,
 } from "@pendi/types";
 import {
+  awakeWindow,
   parseClock,
+  applyFocusWindow,
   baselineEnergy,
   applyActivityEffects,
   applyWorkoutBoosts,
@@ -41,6 +48,18 @@ import {
   SAMPLE_STEP,
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
+import { FOCUS_TUNING } from "./catalog.js";
+import { deadlineUrgency, dayReferenceMs, todoDeadlineMs } from "./urgency.js";
+import {
+  activationCostOf,
+  dialsOf,
+  firstStepFor,
+  hyperfocusProne,
+  ifThenFor,
+  warmUpMinutesFor,
+  wrapUpMinutesFor,
+  wrapUpStepFor,
+} from "./focus-style.js";
 import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
 import { GOAL_CONFIG } from "./goal-config.js";
@@ -48,8 +67,12 @@ import { resolveDayConflicts } from "./resolve-day.js";
 import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
   bandFor,
+  busyIntervalsOf,
   clock,
   daysBetweenISO,
+  durationMin,
+  firstFreeSlot,
+  blockSlug as slug,
   isFree,
   isoAt,
   minutesOfISO,
@@ -58,6 +81,7 @@ import {
   weekdayOf,
   WEEKDAY_ORDER,
   type Interval,
+  daysOfRrule,
 } from "./time.js";
 import {
   kindForNatures,
@@ -68,6 +92,7 @@ import {
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
+import { placeProjectBlocks } from "./projects.js";
 import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
@@ -88,20 +113,19 @@ export function spreadDays(cadence: number): Weekday[] {
   return [...out];
 }
 
-const slug = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-
 const cap = (s: string): string =>
   s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 
-/** A goal's recurring block at a chosen start, on the days it could be placed. */
+/** A goal's recurring block at a chosen start, on the days it could be placed.
+ *  `sitting` numbers additional day-group placements of the SAME goal (a
+ *  weekday-evening piano and a weekend-morning piano are sittings 1 and 2);
+ *  `sessDur` overrides the length for a shorter-varied burst. */
 function goalBlock(
   goal: Goal,
   startMin: number,
   days: Weekday[],
+  sitting = 1,
+  sessDur?: number,
 ): RecurringBlock {
   const cfg = GOAL_CONFIG[goal.category];
   // The user's nature tags are canonical (never auto-labelled); unset falls
@@ -112,7 +136,10 @@ function goalBlock(
     ? [...new Set(goal.natures)]
     : natureDefaultsForCategory(goal.category);
   return {
-    uid: `goal-${slug(goal.label)}`,
+    uid:
+      sitting > 1
+        ? `goal-${slug(goal.label)}-${sitting}`
+        : `goal-${slug(goal.label)}`,
     title: cap(goal.label),
     kind: kindForNatures(natures, cfg.kind),
     activityType: natures.includes("leisure")
@@ -122,13 +149,14 @@ function goalBlock(
         : cfg.activityType,
     rrule: rruleFor(days),
     startLocal: clock(startMin),
-    durationMin: goal.durationMin,
+    durationMin: sessDur ?? goal.durationMin,
     goal: goal.label,
     category: goal.category,
     energyRequirement: cfg.energyReq,
     value: 0.6,
     recommendation: cfg.copy(goal.label),
     natures,
+    ...(goal.appeal ? { appeal: goal.appeal } : {}),
   };
 }
 
@@ -146,15 +174,24 @@ function goalBlock(
 export function buildBaseSchedule(
   profile: OnboardingProfile,
 ): RecurringBlock[] {
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const dayEnd = Math.min(sleep, 1439);
   const L = sleep - wake;
   const blocks: RecurringBlock[] = [];
 
   // Per-weekday occupancy so goals never land on an anchor or each other.
   const busy: Record<Weekday, Interval[]> = {
+    MO: [],
+    TU: [],
+    WE: [],
+    TH: [],
+    FR: [],
+    SA: [],
+    SU: [],
+  };
+  // Ends of dreaded blocks per weekday: relief moments, not momentum anchors
+  // (the anchor must be reinforcing — Mace 1988; Zuluaga & Normand 2008).
+  const dreadEnds: Record<Weekday, number[]> = {
     MO: [],
     TU: [],
     WE: [],
@@ -313,12 +350,23 @@ export function buildBaseSchedule(
           ? `${cap(c.label)} — at ${c.location}.`
           : `${cap(c.label)}.`,
         natures: cNatures,
+        ...(c.appeal ? { appeal: c.appeal } : {}),
       });
     });
     // Reserve the commute buffer around the commitment so nothing is scheduled
-    // into the time it takes to get there and back.
+    // into the time it takes to get there and back. A DREADED commitment is
+    // hard to enter (extra lead-in — the wall is at the door) but fast to
+    // leave (escape, no reset period), so only its START pads further; its
+    // end is also a poor momentum anchor (tracked below).
     const commute = c.commuteMin ?? 0;
-    markBusy(c.days, cs - commute, ce + commute);
+    const leadIn =
+      profile.focusStyle?.activation === "hard" && c.appeal === "dread"
+        ? FOCUS_TUNING.dreadLeadInMin
+        : 0;
+    markBusy(c.days, cs - commute - leadIn, ce + commute);
+    if (c.appeal === "dread") {
+      for (const d of c.days) dreadEnds[d].push(ce + commute);
+    }
   });
 
   // Wind down (daily) — a consistent pre-sleep routine is one of the
@@ -339,8 +387,26 @@ export function buildBaseSchedule(
   });
   markBusy(ORDER, wdS, sleep);
 
-  // Representative energy curve (circadian shape is date-independent).
-  const curve = baselineEnergy(profile, "2026-06-15");
+  // Representative energy curve (circadian shape is date-independent). A
+  // declared peak-focus window boosts it the same way it boosts the live
+  // curve, so demanding work is routed INTO the window (ATTENTION_STYLE §6).
+  const curve = applyFocusWindow(
+    baselineEnergy(profile, "2026-06-15"),
+    profile.focusStyle?.focusWindow,
+  );
+
+  // Attention-style dials (docs/ATTENTION_STYLE.md; unset = today's exact
+  // behavior). `optimistic` doubles the transition gap (§5 — variance beats
+  // bias); the loadShape and activation terms join the scorer below.
+  const dials = dialsOf(profile);
+  const gap =
+    dials.timeSense === "optimistic" ? FOCUS_TUNING.optimisticGapMin : GAP;
+  // Padded spans of already-placed goals per weekday, remembered with their
+  // category so the loadShape term can interleave or consolidate (§4).
+  const placedGoals: Record<
+    Weekday,
+    { s: number; e: number; category: GoalCategory }[]
+  > = { MO: [], TU: [], WE: [], TH: [], FR: [], SA: [], SU: [] };
 
   // The window a goal should land in: the user's pick, else the category's
   // research-backed default (ENERGY_MODEL §6).
@@ -391,88 +457,197 @@ export function buildBaseSchedule(
       : spreadDays(goal.cadencePerWeek);
     const dur = goal.durationMin;
     const commute = goal.commuteMin ?? 0;
-    const pad = commute + GAP;
+    const pad = commute + gap;
+    // Hard-to-start goals (derived activation cost) only matter when the
+    // activation dial says starting is the expensive part (§1).
+    const highActivation =
+      dials.activation === "hard" &&
+      activationCostOf({
+        category: goal.category,
+        natures: goal.natures,
+        appeal: goal.appeal,
+      }) >= FOCUS_TUNING.activationCostHigh;
     const latest = sleep - cfg.avoidBeforeSleepMin;
     const win = effectiveWindow(goal);
     const [wb0, wb1] = windowBand(win);
     const leisureish =
       cfg.activityType === "leisure" || cfg.activityType === "rest";
-    let best: { s: number; days: Weekday[]; score: number } | null = null;
-    // The slot must leave room for commute + a transition gap on both sides.
-    for (
-      let s = wake + commute;
-      s + dur + commute <= Math.min(dayEnd, latest);
-      s += 15
-    ) {
-      const e = s + dur;
-      const freeDays = wantDays.filter((d) =>
-        isFree(busy[d], s - pad, e + pad),
-      );
-      if (!freeDays.length) continue;
-      const mid = s + dur / 2;
-      const en = energyAt(curve, mid % 1440);
-      // Demand-matching: high-demand goals want high-energy slots, restful ones
-      // want the valleys, flexible ones sit near the middle, and creative work
-      // wants the OFF-peak — low-ish but still awake — where insight flows best
-      // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
-      const energyScore =
-        cfg.energyBias === "high"
-          ? en
-          : cfg.energyBias === "low"
-            ? 1 - en
-            : cfg.energyBias === "creative"
-              ? 1 - Math.abs(en - 0.35)
-              : 1 - Math.abs(en - 0.5);
-      const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
-      // Within a chosen window, prefer its center (replaces the old
-      // earliest-wins tiebreak that crammed goals into the early morning).
-      const centerCloseness =
-        win === "anytime" || wb1 <= wb0
-          ? 0
-          : 0.5 *
-            Math.max(
-              0,
-              1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2),
-            );
-      // Prefer slots that abut existing blocks — fewer awkward slivers of time.
-      const dayBusy = busy[freeDays[0]];
-      const adjacency = dayBusy.some(
-        ([a, b]) => Math.abs(s - pad - b) <= 5 || Math.abs(a - (e + pad)) <= 5,
-      )
-        ? 0.25
-        : 0;
-      // On long-obligation days, optional leisure belongs after the workday —
-      // don't spend the scarce pre-work morning on it.
-      const eveningBonus =
-        leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
-      // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
-      const dipPenalty =
-        cfg.energyBias === "high" &&
-        mid >= lunchMin + 30 &&
-        mid <= lunchMin + 150
-          ? 0.35
-          : 0;
-      const score =
-        inWindow * 3 +
-        energyScore +
-        centerCloseness +
-        adjacency +
-        eveningBonus -
-        dipPenalty;
-      if (
-        !best ||
-        freeDays.length > best.days.length ||
-        (freeDays.length === best.days.length && score > best.score)
+    // Find the best slot covering as many of `days` as possible at ONE clock
+    // time (coverage first, comfort second). The 5-minute step matters: a
+    // 15-minute grid walks straight past the only span wide pads leave open.
+    const findSlot = (
+      days: Weekday[],
+      dur: number,
+    ): { s: number; days: Weekday[]; score: number } | null => {
+      let best: { s: number; days: Weekday[]; score: number } | null = null;
+      // The slot must leave room for commute + a transition gap on both sides.
+      for (
+        let s = wake + commute;
+        s + dur + commute <= Math.min(dayEnd, latest);
+        s += 5
       ) {
-        best = { s, days: freeDays, score };
+        const e = s + dur;
+        const freeDays = days.filter((d) => isFree(busy[d], s - pad, e + pad));
+        if (freeDays.length === 0) continue; // never "place" onto zero days
+        if (!freeDays.length) continue;
+        const mid = s + dur / 2;
+        const en = energyAt(curve, mid % 1440);
+        // Demand-matching: high-demand goals want high-energy slots, restful ones
+        // want the valleys, flexible ones sit near the middle, and creative work
+        // wants the OFF-peak — low-ish but still awake — where insight flows best
+        // (the synchrony effect, Wieth & Zacks 2011), not the deep rest valley.
+        const energyScore =
+          cfg.energyBias === "high"
+            ? en
+            : cfg.energyBias === "low"
+              ? 1 - en
+              : cfg.energyBias === "creative"
+                ? 1 - Math.abs(en - 0.35)
+                : 1 - Math.abs(en - 0.5);
+        const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
+        // Within a chosen window, prefer its center (replaces the old
+        // earliest-wins tiebreak that crammed goals into the early morning).
+        const centerCloseness =
+          win === "anytime" || wb1 <= wb0
+            ? 0
+            : 0.5 *
+              Math.max(
+                0,
+                1 - Math.abs(mid - (wb0 + wb1) / 2) / ((wb1 - wb0) / 2),
+              );
+        // Prefer slots that abut existing blocks — fewer awkward slivers of time.
+        const dayBusy = busy[freeDays[0]];
+        const adjacency = dayBusy.some(
+          ([a, b]) =>
+            Math.abs(s - pad - b) <= 5 || Math.abs(a - (e + pad)) <= 5,
+        )
+          ? 0.25
+          : 0;
+        // Behavioral momentum (§1, Mace 1988): hard-to-start work earns a bonus
+        // for starting directly AFTER an already-placed block — direction only,
+        // never before. 0 unless the activation dial is "hard".
+        const momentum =
+          highActivation &&
+          dayBusy.some(
+            ([, b]) =>
+              Math.abs(s - pad - b) <= 5 &&
+              !dreadEnds[freeDays[0]].some((d) => Math.abs(d - b) <= 1),
+          )
+            ? FOCUS_TUNING.anchorAfterBonus
+            : 0;
+        // Load shape (§4): shorter-varied interleaves (same-category adjacency
+        // penalized), fewer-longer consolidates (rewarded). 0 when unset.
+        const sameCategoryNear =
+          dials.loadShape != null &&
+          placedGoals[freeDays[0]].some(
+            (g) =>
+              g.category === goal.category &&
+              (Math.abs(s - pad - g.e) <= 5 || Math.abs(g.s - (e + pad)) <= 5),
+          );
+        const shapeTerm = !sameCategoryNear
+          ? 0
+          : dials.loadShape === "shorter-varied"
+            ? -FOCUS_TUNING.sameCategoryAdjacency
+            : FOCUS_TUNING.sameCategoryAdjacency;
+        // On long-obligation days, optional leisure belongs after the workday —
+        // don't spend the scarce pre-work morning on it.
+        const eveningBonus =
+          leisureish && longDayEnd > 0 && s >= longDayEnd ? 0.5 : 0;
+        // Post-lunch dip (Monk 2005): keep high-demand goals out of the trough.
+        // With activation "hard" the trough is avoided for ALL hard-to-start
+        // goals regardless of energy bias (§1).
+        const dipPenalty =
+          (cfg.energyBias === "high" || highActivation) &&
+          mid >= lunchMin + 30 &&
+          mid <= lunchMin + 150
+            ? 0.35
+            : 0;
+        const score =
+          inWindow * 3 +
+          energyScore +
+          centerCloseness +
+          adjacency +
+          momentum +
+          shapeTerm +
+          eveningBonus -
+          dipPenalty;
+        if (
+          !best ||
+          freeDays.length > best.days.length ||
+          (freeDays.length === best.days.length && score > best.score)
+        ) {
+          best = { s, days: freeDays, score };
+        }
       }
+      return best;
+    };
+
+    // Cover the DECLARED cadence, not just one clock time: the user's cadence
+    // is canonical, so when no single time fits every wanted day (a 9-5 plus
+    // an evening practice leaves weekends on a different rhythm), the same
+    // practice lands at different times on the remaining days — up to a few
+    // sittings, consistency over sameness (Lally 2010: automaticity grows
+    // with repetition frequency — skipped days are lost repetitions; Cepeda
+    // 2006: distributed practice beats massed for retention/skill).
+    // With loadShape "shorter-varied" a day that can't fit the full length
+    // gets a shorter burst instead of a silent skip (never below
+    // minBlockShortMin, and only on the dial — session length is user-set).
+    let remaining = wantDays;
+    let sitting = 0;
+    while (remaining.length && sitting < 4) {
+      let hit = findSlot(remaining, dur);
+      let sessDur = dur;
+      if (!hit && dials.loadShape === "shorter-varied") {
+        const burst = Math.max(
+          FOCUS_TUNING.minBlockShortMin,
+          Math.ceil(dur / 2 / 5) * 5,
+        );
+        if (burst < dur) {
+          hit = findSlot(remaining, burst);
+          if (hit) sessDur = burst;
+        }
+      }
+      if (!hit) break; // the rest genuinely doesn't fit — `goalCoverage` says so
+      sitting += 1;
+      blocks.push(goalBlock(goal, hit.s, hit.days, sitting, sessDur));
+      markBusy(hit.days, hit.s - pad, hit.s + sessDur + pad);
+      if (goal.appeal === "dread") {
+        for (const d of hit.days) dreadEnds[d].push(hit.s + sessDur + pad);
+      }
+      for (const d of hit.days) {
+        placedGoals[d].push({
+          s: hit.s - pad,
+          e: hit.s + sessDur + pad,
+          category: goal.category,
+        });
+      }
+      remaining = remaining.filter((d) => !hit.days.includes(d));
     }
-    if (!best) continue; // unplaced — surfaced by the client via `unplacedGoals`
-    blocks.push(goalBlock(goal, best.s, best.days));
-    markBusy(best.days, best.s - pad, best.s + dur + pad);
   }
 
   return blocks;
+}
+
+/**
+ * Honest per-goal coverage: how many of the declared weekly days the base
+ * schedule actually holds (union across sittings). The cadence is the user's
+ * call, so a shortfall is surfaced, never silently absorbed.
+ */
+export function goalCoverage(
+  profile: OnboardingProfile,
+): { label: string; want: number; got: number }[] {
+  const blocks = buildBaseSchedule(profile);
+  return profile.goals.map((g) => {
+    const want = g.byDays?.length
+      ? new Set(g.byDays).size
+      : Math.max(1, Math.min(7, Math.round(g.cadencePerWeek)));
+    const got = new Set(
+      blocks
+        .filter((b) => b.goal === g.label)
+        .flatMap((b) => daysOfRrule(b.rrule)),
+    ).size;
+    return { label: g.label, want, got };
+  });
 }
 
 /** Goal labels the engine couldn't fit anywhere in the week ("didn't fit" advisory). */
@@ -528,6 +703,7 @@ function toPlanBlock(
     expectedEnergyDelta: defaultDelta(rb.activityType),
     value: rb.value,
     ...(rb.natures?.length ? { natures: rb.natures } : {}),
+    ...(rb.appeal ? { appeal: rb.appeal } : {}),
   };
 }
 
@@ -547,6 +723,24 @@ export interface ExpandOptions {
   /** Active pursuits (docs/GOALS.md) — a near-finish one may get a suggested
    *  evening session; the day's quota report reads the user's quotas. */
   pursuits?: Pursuit[];
+  /** Active projects (docs/PROJECTS.md) — the day mirrors the ideal timeline:
+   *  every session the fill plans for this date lands as a block. */
+  projects?: Project[];
+  /** Steps per project id — the dependency DAG the capacity fill reads. */
+  projectSteps?: Record<string, ProjectStep[]>;
+  /** Group projects: which steps belong on THIS user's day (assignee-aware).
+   *  Absent = every step (single-user behavior, unchanged). */
+  myProjectStep?: (s: ProjectStep) => boolean;
+  /** The real "today" anchoring the project fill (defaults to `date`), so a
+   *  future day's plan shows THAT day's planned sessions, never a restart. */
+  projectsRefDate?: string;
+  /** Group projects: member-parallel session windows per project id — the
+   *  allocation's walk, preferred over the single-resource fill so the day
+   *  and the project timeline can never disagree. */
+  projectAllocWindows?: Record<
+    string,
+    NonNullable<ProjectAllocation["windows"]>
+  >;
   /** User-logged actuals (social / you-time) for THIS cycle — reality over
    *  allotment for unmet-need detection, so a logged cycle isn't nudged
    *  "under" against the plan (docs/GOALS.md). */
@@ -569,15 +763,9 @@ function computeBalance(
   profile: OnboardingProfile,
   blocks: PlanBlock[],
 ): DayBalance {
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const waking = sleep - wake;
-  const durOf = (b: PlanBlock) => {
-    const s = minutesOfISO(b.start);
-    const e = minutesOfISO(b.end);
-    return e >= s ? e - s : e + 1440 - s;
-  };
+  const durOf = (b: PlanBlock) => durationMin(b.start, b.end);
   const obligatedMin = blocks
     .filter((b) => b.kind === "work")
     .reduce((n, b) => n + durOf(b), 0);
@@ -621,6 +809,14 @@ function computeBalance(
     label,
     minutes,
   }));
+  // Project sessions: an "of which" slice inside the obligated share, broken
+  // out so the day's time views show project time as its own block (emitted
+  // only when present — a projectless day's balance is byte-identical).
+  // Work-kind only, so the donut can subtract it from Obligations exactly; a
+  // leisure-retagged passion project already lives in the personal share.
+  const projectMin = blocks
+    .filter((b) => b.uid.startsWith("project-") && b.kind === "work")
+    .reduce((n, b) => n + durOf(b), 0);
   return {
     sleepMin: Math.max(0, 1440 - waking),
     obligatedMin,
@@ -630,6 +826,7 @@ function computeBalance(
     leisureMin,
     movementMin,
     focusMin,
+    ...(projectMin > 0 ? { projectMin } : {}),
     ...(practice.length ? { practice } : {}),
   };
 }
@@ -644,34 +841,12 @@ function placeReleaseBlock(
   releases?: MediaRelease[],
 ): PlanBlock | null {
   if (!releases?.length) return null;
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // leave wind-down rim
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 45) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 45) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 45) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
+  if (!slot) return null;
 
   const dur = Math.min(60, slot[1] - slot[0]);
   const first = releases[0];
@@ -747,34 +922,12 @@ function placePracticeReviewBlock(
   if (!best) return null;
   const p = best.p;
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55); // evening, after the day's load
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
-  const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 30) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 30) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 30) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 30);
+  if (!slot) return null;
 
   const dur = Math.min(45, slot[1] - slot[0]);
   const pct = Math.round(best.r * 100);
@@ -826,13 +979,7 @@ function placeNapBlock(
   if (until - from < 20) return null;
 
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
+  const busy = busyIntervalsOf(blocks, unfold);
 
   let best: number | null = null;
   let bestEnergy = Infinity;
@@ -919,9 +1066,7 @@ function applyDetectedWorkouts(
   if (!workouts.length) return { blocks, notes: [] };
 
   const notes: string[] = [];
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
   const spanOf = (b: PlanBlock): Interval => {
     const s = unfold(minutesOfISO(b.start));
@@ -1131,9 +1276,7 @@ function placeExamPractice(
   // Absolute day index → rotation offset among free windows (variety/plasticity).
   const dayNum = daysBetweenISO("1970-01-01", date);
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const windDown = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
 
@@ -1298,6 +1441,7 @@ function placeExamPractice(
       expectedEnergyDelta: defaultDelta("focus"),
       value: 0.75,
       natures: ["obligation"],
+      ...(p.appeal ? { appeal: p.appeal } : {}),
     });
     if (clash) {
       notes.push(
@@ -1309,6 +1453,130 @@ function placeExamPractice(
   }
 
   return { blocks: placed, notes };
+}
+
+/** The soft surfacing cue's stem — appended once, never repeated. */
+const PAUSE_CUE = "A good place to pause when you are ready";
+
+/**
+ * Attention-style finishing pass over a day's final blocks
+ * (docs/ATTENTION_STYLE.md). Two dial-gated touches, both no-ops when the
+ * dials are unset:
+ *
+ *  - activation "hard" (§1): every hard-to-start block (derived
+ *    `activationCost` ≥ the high bar) gets its cost stamped and a
+ *    deterministic scaffold — a tiny first step plus an if-then plan cued on
+ *    the block ending nearest before it ("When Lunch ends, I will …"), the
+ *    reminder as the fallback cue. A user-set scaffold always wins; meals,
+ *    rest, wind-down and the gentle start are never scaffolded.
+ *  - disengagement "sticky" (§2): hyperfocus-prone blocks get a soft
+ *    surfacing cue naming the next thing — an invitation, never a countdown.
+ */
+function applyFocusStyleTouches(
+  blocks: PlanBlock[],
+  profile: OnboardingProfile,
+  urgencyOf?: (b: PlanBlock) => number,
+): PlanBlock[] {
+  const dials = dialsOf(profile);
+  const hard = dials.activation === "hard";
+  const sticky = dials.disengagement === "sticky";
+  if (!hard && !sticky) return blocks;
+
+  const { unfold } = awakeWindow(profile);
+  const startOf = (b: PlanBlock) => unfold(minutesOfISO(b.start));
+  const endOf = (b: PlanBlock) =>
+    Math.max(startOf(b) + 5, unfold(minutesOfISO(b.end)));
+
+  // Anchors that never need a scaffold — easing in/out isn't hard to start.
+  const neverScaffold = (b: PlanBlock): boolean =>
+    b.uid === "gentle-start" ||
+    b.uid === "wind-down" ||
+    b.kind === "meal" ||
+    b.activityType === "meal" ||
+    b.activityType === "rest";
+
+  return blocks.map((b) => {
+    let out = b;
+    if (hard && !neverScaffold(out)) {
+      // Urgency eases the wall: a due-now block activates on its own (delay
+      // aversion), so it gets no "start small" nudge it doesn't need.
+      const cost = activationCostOf(out, urgencyOf?.(out) ?? 0);
+      if (cost >= FOCUS_TUNING.activationCostHigh) {
+        if (out.activationCost == null) out = { ...out, activationCost: cost };
+        // §7: the scaffold's time-shape — an ease-in at the block's start
+        // (goal reconstruction is real work: Altmann & Trafton 2002).
+        const d = endOf(out) - startOf(out);
+        if (
+          d >= FOCUS_TUNING.phaseMinBlockMin &&
+          out.phases?.warmUpMin == null
+        ) {
+          out = {
+            ...out,
+            phases: { ...out.phases, warmUpMin: warmUpMinutesFor(d) },
+          };
+        }
+        if (!out.activation) {
+          // The concrete, perceptible cue: the block ending nearest before
+          // this one starts (latest end wins; ties break on the later start).
+          let prev: PlanBlock | null = null;
+          for (const c of blocks) {
+            if (c === b || endOf(c) > startOf(b)) continue;
+            if (
+              !prev ||
+              endOf(c) > endOf(prev) ||
+              (endOf(c) === endOf(prev) && startOf(c) > startOf(prev))
+            ) {
+              prev = c;
+            }
+          }
+          const firstStep = firstStepFor(out.category, out.activityType);
+          out = {
+            ...out,
+            activation: {
+              firstStep,
+              ifThen: ifThenFor(prev?.title, firstStep),
+            },
+          };
+        }
+      }
+    }
+    if (sticky && hyperfocusProne(out) && !neverScaffold(out)) {
+      // §7: the landing — the last minutes close the task out (a ready-to-
+      // resume note releases it: Leroy 2009; Leroy & Glomb 2018). Lives in
+      // phases.wrapUp, never recommendation (saved copy overwrites that).
+      const d = endOf(out) - startOf(out);
+      if (d >= FOCUS_TUNING.phaseMinBlockMin && out.phases?.wrapUpMin == null) {
+        out = {
+          ...out,
+          phases: {
+            ...out.phases,
+            wrapUpMin: wrapUpMinutesFor(d),
+            wrapUp: wrapUpStepFor(),
+          },
+        };
+      }
+    }
+    if (
+      sticky &&
+      hyperfocusProne(out) &&
+      !out.recommendation.includes(PAUSE_CUE)
+    ) {
+      // Name the next thing — a response-shaped landmark, never an alarm.
+      let next: PlanBlock | null = null;
+      for (const c of blocks) {
+        if (c === b || startOf(c) < endOf(b)) continue;
+        if (!next || startOf(c) < startOf(next)) next = c;
+      }
+      const cue = next ? `${PAUSE_CUE}, then ${next.title}.` : `${PAUSE_CUE}.`;
+      out = {
+        ...out,
+        recommendation: out.recommendation
+          ? `${out.recommendation} ${cue}`
+          : cue,
+      };
+    }
+    return out;
+  });
 }
 
 /**
@@ -1358,6 +1626,7 @@ export function expandSchedule(
             goal: mod.goal ?? rb.goal,
             category: mod.category ?? rb.category,
             natures: mod.natures ?? rb.natures,
+            appeal: mod.appeal === null ? undefined : (mod.appeal ?? rb.appeal),
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -1370,9 +1639,21 @@ export function expandSchedule(
       };
     });
 
+  // Overrides on placed project blocks (uid `project-…`) are PATCHES, never
+  // materializations: the block is always placed from the timeline's sessions
+  // and the user's explicit hand (position, outcome, legacy minutes) is laid
+  // on top. Legacy `add` rows from older drag-edits ride the same path.
+  const projectPatches = new Map<string, OverridePatch>();
+  for (const o of overrides) {
+    if (o.op === "exclude" || !o.patch || !o.uid.startsWith("project-")) {
+      continue;
+    }
+    projectPatches.set(o.uid, { ...projectPatches.get(o.uid), ...o.patch });
+  }
+
   // One-off added events for the day.
   for (const o of overrides) {
-    if (o.op !== "add" || !o.patch) continue;
+    if (o.op !== "add" || !o.patch || o.uid.startsWith("project-")) continue;
     const startMin = parseClock(o.patch.startLocal ?? "12:00");
     const added = toPlanBlock(
       {
@@ -1386,6 +1667,7 @@ export function expandSchedule(
         goal: o.patch.goal,
         category: o.patch.category,
         natures: o.patch.natures,
+        appeal: o.patch.appeal ?? undefined,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: o.patch.recommendation ?? "",
@@ -1410,12 +1692,18 @@ export function expandSchedule(
 
   // Per-day conflict resolution: anchors and goals yield to the day's fixed
   // obligations (the 21:00–23:00 class pushes wind-down to 23:00, etc.).
+  // The disengagement dial rides along: sticky adds honest transition
+  // buffers after high-interest blocks (docs/ATTENTION_STYLE.md §2).
   const resolution = resolveDayConflicts(
     blocks,
     profile,
     date,
     baseline,
     pinned,
+    {
+      sticky: profile.focusStyle?.disengagement === "sticky",
+      hard: profile.focusStyle?.activation === "hard",
+    },
   );
   blocks = resolution.blocks;
 
@@ -1438,6 +1726,28 @@ export function expandSchedule(
     blocks = blocks.filter((b) => !examUids.has(b.uid));
     blocks.push(...examPractice.blocks);
   }
+
+  // Project sessions (docs/PROJECTS.md): the day mirrors the ideal timeline —
+  // every session planned for this date lands as a block, so accepted work
+  // reserves its time. A dated exam outranks them (exam practice placed
+  // above), and pursuits place after — leisure yields to deadline work.
+  const projectPlacement = placeProjectBlocks(
+    blocks,
+    profile,
+    date,
+    baseline,
+    resolution.effectiveSleepMin,
+    opts.projects ?? [],
+    opts.projectSteps ?? {},
+    excluded,
+    {
+      refDate: opts.projectsRefDate,
+      mine: opts.myProjectStep,
+      allocWindows: opts.projectAllocWindows,
+      patches: projectPatches,
+    },
+  );
+  blocks.push(...projectPlacement.blocks);
 
   // A near-finish pursuit gets one suggested session in prime evening time
   // (placed first, so a release suggestion lands in a second gap if any).
@@ -1507,6 +1817,28 @@ export function expandSchedule(
   blocks = applyAmenitySubstitutions(blocks, weather, profile.amenities);
 
   blocks = blocks.sort((a, b) => (a.start < b.start ? -1 : 1));
+
+  // Attention-style finishing touches (docs/ATTENTION_STYLE.md): activation
+  // scaffolds on hard-to-start blocks (§1) and soft surfacing cues on
+  // hyperfocus-prone ones (§2). Unset dials leave every block untouched.
+  // Deadline urgency (projects, dated obligation pursuits) eases the wall:
+  // a due-now task is its own activator, so scaffolds concentrate on
+  // unengaging work whose deadline is far or absent.
+  const refMs = dayReferenceMs(date);
+  const urgencyOf = (b: PlanBlock): number => {
+    for (const p of opts.projects ?? []) {
+      if (p.targetDate && b.uid.startsWith(`project-${p.id}-`)) {
+        return deadlineUrgency(todoDeadlineMs(p.targetDate), refMs);
+      }
+    }
+    for (const p of opts.pursuits ?? []) {
+      if (p.targetDate && b.uid === pursuitStudyUid(p.id)) {
+        return deadlineUrgency(todoDeadlineMs(p.targetDate), refMs);
+      }
+    }
+    return 0;
+  };
+  blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.
@@ -1544,6 +1876,7 @@ export function expandSchedule(
     conflictNotes: [
       ...resolution.conflictNotes,
       ...examPractice.notes,
+      ...projectPlacement.notes,
       ...detected.notes,
       ...quotaNotes(profile, quota),
     ],

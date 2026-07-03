@@ -26,6 +26,7 @@ import { ReleaseSyncService } from '../media/release-sync.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
+import { ProjectsService } from '../projects/projects.service';
 import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
@@ -67,6 +68,7 @@ export class ChatService {
     private readonly gameClassifier: GameClassifierService,
     private readonly exams: ExamsService,
     private readonly rhythms: RhythmRepository,
+    private readonly projectsSvc: ProjectsService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -112,6 +114,7 @@ export class ChatService {
       rhythms: this.rhythms,
       gameClassifier: this.gameClassifier,
       exams: this.exams,
+      projects: this.projectsSvc,
     };
   }
 

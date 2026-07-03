@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import type { Pursuit, TrackedMedia } from '@pendi/types';
+	import { formatCalendarDate, formatDuration, type Pursuit, type TrackedMedia } from '@pendi/types';
 	import {
 		goalDistanceOf,
 		isComfortGame,
@@ -10,7 +10,6 @@
 		recentPaceMinPerWeek,
 		PURSUIT_TUNING
 	} from '@pendi/engine';
-	import { DateFormatter, parseDate } from '@internationalized/date';
 	import * as Popover from '@pendi/ui/popover';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import PursuitPace from '@pendi/ui/pursuit-pace';
@@ -211,15 +210,8 @@
 		return Math.max(0, linkedMedia.watchedEpisodes.length - pursuit.progress.current);
 	});
 
-	const dayFmt = new DateFormatter(
-		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
-		{ month: 'short', day: 'numeric' }
-	);
-	const dayLabel = (iso: string): string => dayFmt.format(parseDate(iso).toDate('UTC'));
-	const hoursish = (min: number): string => {
-		const h = Math.round(min / 30) / 2;
-		return h >= 1 ? `${h} h` : `${min} min`;
-	};
+	const dayLabel = (iso: string): string => formatCalendarDate(iso);
+	const hoursish = (min: number): string => formatDuration(min, { roundHalfHour: true });
 
 	const UNIT_STEP: Record<Pursuit['progress']['unit'], { delta: number; label: string }> = {
 		hours: { delta: 0.5, label: '+30 min' },

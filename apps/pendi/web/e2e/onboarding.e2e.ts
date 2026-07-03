@@ -11,6 +11,11 @@ test.describe('onboarding — email + password', () => {
 			password: MOCK_PASSWORD
 		});
 
+		// Act 1 also carries the optional attention-style group — visible, fully
+		// skippable, and exercised here with a single chip so it persists.
+		await expect(page.getByText('How do you tend to work?')).toBeVisible();
+		await page.getByRole('button', { name: 'Getting started is the hard part' }).click();
+
 		await ob.aboutYouStep(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
 
 		// Act 2 "What you do" — commitments (the dialog editor that regresses most

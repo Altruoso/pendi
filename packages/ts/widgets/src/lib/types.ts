@@ -13,8 +13,11 @@ import type {
 	MediaRelease,
 	OnboardingProfile,
 	PlanBlock,
+	Project,
+	ProjectStep,
 	Reminder,
 	Rhythm,
+	TaskAppeal,
 	TimeKind,
 	Todo,
 	TreeSpec,
@@ -169,7 +172,8 @@ export interface WidgetContext {
 		items: Todo[];
 		focusCount: number;
 		/** Add a to-do; `opts` carries the same deadline / reminder time / priority
-		 *  the to-dos page sets (a reminder is created server-side when `remindAt`). */
+		 *  the to-dos page sets (a reminder is created server-side when `remindAt`),
+		 *  plus the activation scaffold (first step / if-then / subtasks). */
 		add: (
 			title: string,
 			opts?: {
@@ -178,9 +182,14 @@ export interface WidgetContext {
 				priority?: number;
 				notBefore?: string;
 				emailReminder?: boolean;
+				firstStep?: string;
+				ifThen?: string;
+				subtasks?: { id?: string; title: string; done: boolean }[];
+				appeal?: TaskAppeal;
 			}
 		) => void;
-		/** Patch an existing to-do (deadline / reminder time / priority / notBefore / title). */
+		/** Patch an existing to-do (deadline / reminder time / priority / notBefore /
+		 *  title / first step / if-then / subtasks). */
 		update: (
 			todo: Todo,
 			patch: {
@@ -189,11 +198,22 @@ export interface WidgetContext {
 				priority?: number;
 				notBefore?: string;
 				title?: string;
+				firstStep?: string;
+				ifThen?: string;
+				subtasks?: { id?: string; title: string; done: boolean }[];
+				appeal?: TaskAppeal;
 			}
 		) => void;
 		toggle: (todo: Todo, done: boolean) => void;
 		remove: (todo: Todo) => void;
 		startFocus: (todo: Todo | null) => void;
+	};
+	/** Active projects + their steps, threaded in by the app so the keyless
+	 *  fulfillment recommender can surface an at-risk project's session
+	 *  (docs/PROJECTS.md). Optional: modes without projects omit it. */
+	projects?: {
+		list: Project[];
+		steps: Record<string, ProjectStep[]>;
 	};
 	/** Per-placement opaque config (the board threads each placement's `config`
 	 *  slice in here; widget types read their own keys). */

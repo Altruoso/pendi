@@ -8,6 +8,7 @@ const Input = z.object({
   startLocal: z.string().regex(CLOCK).optional(),
   durationMin: z.number().int().min(5).max(720).optional(),
   days: z.array(z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"])).optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
 });
 
 export const updateRecurringBlockTool: LlmTool = {
@@ -28,6 +29,12 @@ export const updateRecurringBlockTool: LlmTool = {
             type: "string",
             enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
           },
+        },
+        appeal: {
+          type: "string",
+          enum: ["dread", "neutral", "love"],
+          description:
+            "How this task sits with the user, ONLY when they said so ('I dread these standups' -> dread). 'neutral' clears a previous mark.",
         },
       },
       required: ["uid"],
@@ -51,6 +58,8 @@ export const updateRecurringBlockTool: LlmTool = {
                 ? "FREQ=DAILY"
                 : `FREQ=WEEKLY;BYDAY=${req.days.join(",")}`
               : b.rrule,
+            appeal:
+              req.appeal === "neutral" ? undefined : (req.appeal ?? b.appeal),
           }
         : b,
     );

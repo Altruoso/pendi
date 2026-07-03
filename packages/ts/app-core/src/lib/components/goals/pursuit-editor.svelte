@@ -6,7 +6,8 @@
 		type NatureTag,
 		type Pursuit,
 		type PursuitKind,
-		type PursuitUnit
+		type PursuitUnit,
+		type TaskAppeal
 	} from '@pendi/types';
 	import { natureDefaultsForKind } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
@@ -77,7 +78,8 @@
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
 		imageUrl: pursuit?.imageUrl ?? prefill?.imageUrl,
 		targetDate: pursuit?.targetDate ?? prefill?.targetDate,
-		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel
+		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel,
+		appeal: pursuit?.appeal
 	});
 
 	const form = superForm(defaults(seed(), zod4(CreatePursuitRequest)), {
@@ -220,6 +222,36 @@
 					Tags combine: a watch party is "for me + with people + leisure". Your call entirely:
 					leetcode is work for most and leisure for some.
 				{/if}
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="appeal">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>
+						How is it for you? <span class="text-muted-foreground">(optional)</span>
+					</Form.Label>
+					<div class="flex flex-wrap gap-1.5" {...props}>
+						{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+							{@const on = $formData.appeal === a.v}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								aria-pressed={on}
+								onclick={() => ($formData.appeal = on ? undefined : (a.v as TaskAppeal))}
+							>
+								{a.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				A pursuit you're forcing through gets a first step and never counts as something you'd lose
+				hours to; one you love earns landing room when your stopping dial is on.
 			</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>

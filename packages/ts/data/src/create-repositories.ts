@@ -37,6 +37,11 @@ import {
 } from "./repositories/messages.repository";
 import { HealthSnapshotRepository } from "./repositories/health.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
+import {
+  ProjectMemberRepository,
+  ProjectRepository,
+  ProjectStepRepository,
+} from "./repositories/projects.repository";
 import { RhythmRepository } from "./repositories/rhythms.repository";
 import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { JournalRepository } from "./repositories/journal.repository";
@@ -81,6 +86,9 @@ export interface PendiRepositories {
   focusSessions: FocusSessionRepository;
   examPlans: ExamPlanRepository;
   pursuits: PursuitRepository;
+  projects: ProjectRepository;
+  projectSteps: ProjectStepRepository;
+  projectMembers: ProjectMemberRepository;
   rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
   journals: JournalRepository;
@@ -131,6 +139,9 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     focusSessions: new FocusSessionRepository(handle),
     examPlans: new ExamPlanRepository(handle),
     pursuits: new PursuitRepository(handle),
+    projects: new ProjectRepository(handle),
+    projectSteps: new ProjectStepRepository(handle),
+    projectMembers: new ProjectMemberRepository(handle),
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
     journals: new JournalRepository(handle),

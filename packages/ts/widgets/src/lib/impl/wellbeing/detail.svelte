@@ -54,6 +54,8 @@
 				profile: ctx.profile,
 				date: ctx.date,
 				rhythms: ctx.rhythmNudge ? rhythms : [],
+				projects: ctx.projects?.list,
+				projectSteps: ctx.projects?.steps,
 				weather: ctx.plan.weather
 			});
 		} catch {
@@ -98,6 +100,10 @@
 				several needs at once. The dashed inner ring is the shape your targets describe — the
 				suggestions below help close the gap.
 			</p>
+		{:else if ctx.planLoading}
+			<div class="flex min-h-[30vh] items-center justify-center">
+				<div class="size-28 animate-pulse rounded-full bg-muted/60"></div>
+			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">
 				Your cycle picture appears once the day is planned.

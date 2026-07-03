@@ -7,7 +7,8 @@ import type {
 	TimeKind,
 	ActivityType,
 	GoalCategory,
-	NatureTag
+	NatureTag,
+	TaskAppeal
 } from '@pendi/types';
 import { WAKE_OVERRIDE_UID } from '@pendi/engine';
 import { api } from './api.js';
@@ -25,6 +26,7 @@ export interface EventFields {
 	/** Nature tags — the balance lenses read these (a funeral is
 	 *  social+obligation; a watch party adds leisure). */
 	natures?: NatureTag[];
+	appeal?: TaskAppeal;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -53,7 +55,8 @@ export function fieldsOf(block: PlanBlock): EventFields {
 		durationMin: startMinute(block.end) - s,
 		goal: block.interest,
 		category: block.category,
-		natures: block.natures
+		natures: block.natures,
+		appeal: block.appeal
 	};
 }
 
@@ -65,7 +68,8 @@ const patchOf = (f: EventFields) => ({
 	durationMin: f.durationMin,
 	goal: f.goal,
 	category: f.category,
-	natures: f.natures
+	natures: f.natures,
+	appeal: f.appeal ?? null
 });
 
 // ── Add ──────────────────────────────────────────────────────────────────────
@@ -85,6 +89,7 @@ export async function addRecurring(date: string, f: EventFields, days: Weekday[]
 		kind: f.kind,
 		activityType: f.activityType,
 		natures: f.natures,
+		appeal: f.appeal,
 		rrule: rruleFor(days),
 		startLocal: f.start,
 		durationMin: f.durationMin,
@@ -129,6 +134,7 @@ export async function editAll(
 					kind: f.kind,
 					activityType: f.activityType,
 					natures: f.natures,
+					appeal: f.appeal,
 					startLocal: f.start,
 					durationMin: f.durationMin,
 					goal: f.goal,

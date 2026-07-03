@@ -23,6 +23,7 @@ import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { JournalModule } from './journal/journal.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
+import { ProjectsModule } from './projects/projects.module';
 import { RhythmsModule } from './rhythms/rhythms.module';
 import { SocialModule } from './social/social.module';
 import { CirclesModule } from './circles/circles.module';
@@ -63,6 +64,7 @@ import { AppConfigModule } from './config/config.module';
     TodosModule,
     JournalModule,
     PursuitsModule,
+    ProjectsModule,
     RhythmsModule,
     SocialModule,
     CirclesModule,

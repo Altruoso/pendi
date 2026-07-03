@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
@@ -8,6 +9,7 @@
 		User,
 		HeartPulse,
 		CalendarDays,
+		Focus,
 		Info,
 		KeyRound,
 		Palette,
@@ -55,6 +57,12 @@
 		},
 		// Commitments, Amenities and Hobbies now live in the Goals view ("My world"
 		// + Pursuits → Recurring practices) — they're app-specific, not profile.
+		{
+			href: '/settings/focus',
+			icon: Focus,
+			title: 'How you focus',
+			desc: 'Starting, stopping, recharging, and the shape of your day.'
+		},
 		{
 			href: '/settings/appearance',
 			icon: Palette,
@@ -138,9 +146,10 @@
 
 <div class="space-y-3">
 	{#each visibleSections as s (s.href)}
+		<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 		<button
 			type="button"
-			onclick={() => goto(resolve(s.href))}
+			onclick={() => goto(resolvePath(s.href))}
 			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
 		>
 			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -152,6 +161,7 @@
 			</div>
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
+		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	{/each}
 
 	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a

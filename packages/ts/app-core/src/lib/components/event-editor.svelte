@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { z } from 'zod';
-	import { TimeKind, ActivityType, ClockTime, type NatureTag, type PlanBlock } from '@pendi/types';
+	import {
+		TimeKind,
+		ActivityType,
+		ClockTime,
+		type NatureTag,
+		type PlanBlock,
+		type TaskAppeal
+	} from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -19,6 +26,7 @@
 		removeThisDay,
 		fieldsOf,
 		hhmm,
+		type EventFields,
 		type Weekday
 	} from '$lib/events.js';
 
@@ -28,7 +36,8 @@
 		block = null,
 		defaultStartMin = 540,
 		prefill = null,
-		onsaved
+		onsaved,
+		onEdited
 	}: {
 		open?: boolean;
 		date: string;
@@ -37,6 +46,9 @@
 		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		onsaved: () => void;
+		/** After a this-day edit of an existing block, before the refresh —
+		 *  the page mirrors project-block minutes back onto the step's pin. */
+		onEdited?: (block: PlanBlock, fields: EventFields) => Promise<void> | void;
 	} = $props();
 
 	const EventForm = z.object({
@@ -76,6 +88,16 @@
 	function toggleNature(tag: NatureTag) {
 		natures = natures.includes(tag) ? natures.filter((t) => t !== tag) : [...natures, tag];
 	}
+	// How THIS task sits with them — per-task, their call, never assumed from
+	// the category (docs/ATTENTION_STYLE.md). Tap again to clear.
+	const APPEALS: { v: TaskAppeal; l: string; d: string }[] = [
+		{ v: 'dread', l: 'Not my thing', d: 'gets a tiny first step and honest padding' },
+		{ v: 'love', l: 'Love it', d: 'gets landing room after it, never a start-small nudge' }
+	];
+	let appeal = $state<TaskAppeal | undefined>(undefined);
+	function toggleAppeal(v: TaskAppeal) {
+		appeal = appeal === v ? undefined : v;
+	}
 	const WEEKDAYS: { v: Weekday; l: string }[] = [
 		{ v: 'MO', l: 'Mon' },
 		{ v: 'TU', l: 'Tue' },
@@ -106,7 +128,8 @@
 				start: f.data.start,
 				durationMin: Number(f.data.durationMin),
 				goal: f.data.goal || undefined,
-				natures: natures.length ? natures : undefined
+				natures: natures.length ? natures : undefined,
+				appeal
 			};
 			busy = true;
 			try {
@@ -117,6 +140,7 @@
 					await editAll(date, block, fields, days);
 				} else {
 					await editThisDay(date, block, fields);
+					await onEdited?.(block, fields);
 				}
 				open = false;
 				onsaved();
@@ -150,6 +174,7 @@
 		$formData.durationMin = f.durationMin;
 		$formData.goal = f.goal ?? '';
 		natures = f.natures ?? [];
+		appeal = f.appeal;
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -278,6 +303,43 @@
 				A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
 				read these.
 			</p>
+		</div>
+
+		<div class="space-y-1">
+			<Label>
+				How is this one for you? <span class="font-normal text-muted-foreground">(optional)</span>
+			</Label>
+			<div class="flex flex-wrap gap-1.5">
+				{#each APPEALS as a (a.v)}
+					{@const on = appeal === a.v}
+					<button
+						type="button"
+						title={a.d}
+						aria-pressed={on}
+						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+							? 'border-primary/50 bg-primary/10 font-medium'
+							: 'text-muted-foreground hover:bg-muted'}"
+						onclick={() => toggleAppeal(a.v)}
+					>
+						{a.l}
+					</button>
+				{/each}
+			</div>
+			{#if appeal === 'dread'}
+				<p class="text-xs text-muted-foreground">
+					It gets a tiny first step and, when a deadline nears, no nudge at all: urgency does its
+					own starting. Never treated as something you'd get lost in.
+				</p>
+			{:else if appeal === 'love'}
+				<p class="text-xs text-muted-foreground">
+					When your stopping dial is on, Pendi leaves landing room after it and guards the meals and
+					wind-down behind it.
+				</p>
+			{:else}
+				<p class="text-xs text-muted-foreground">
+					Unset means Pendi reads the task's own signals (interest, tags) instead of assuming.
+				</p>
+			{/if}
 		</div>
 
 		<div class="space-y-1">

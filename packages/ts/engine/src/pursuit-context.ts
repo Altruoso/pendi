@@ -1,4 +1,4 @@
-import type { Pursuit } from "@pendi/types";
+import type { Pursuit, TaskAppeal } from "@pendi/types";
 import {
   goalDistanceOf,
   isComfortGame,
@@ -33,7 +33,8 @@ export interface PursuitContextEntry {
   paceNeededMinPerWeek?: number;
   /** Played well past the estimate without finishing — likely a comfort
    *  game now; speak to it warmly, never push it. */
-  comfort?: boolean;
+  comfort?: boolean /** How it sits with them, when they've said (docs/ATTENTION_STYLE.md). */;
+  appeal?: TaskAppeal;
 }
 
 export function pursuitContextFor(
@@ -50,6 +51,7 @@ export function pursuitContextFor(
       return {
         id: p.id,
         title: p.title,
+        ...(p.appeal ? { appeal: p.appeal } : {}),
         kind: p.kind,
         nature: p.nature,
         unit: p.progress.unit,

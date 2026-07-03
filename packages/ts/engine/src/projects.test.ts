@@ -1,0 +1,1585 @@
+import { describe, it, expect } from "vitest";
+import type {
+  Commitment,
+  DayOverride,
+  OnboardingProfile,
+  Project,
+  ProjectMember,
+  ProjectStep,
+  Pursuit,
+} from "@pendi/types";
+import { GeneratedDayPlan, PlanBlock } from "@pendi/types";
+import {
+  applyStepLog,
+  baselineEnergy,
+  buildBaseSchedule,
+  composeFulfillment,
+  computeProjectAllocation,
+  computeProjectListItem,
+  computeProjectSchedule,
+  expandSchedule,
+  pickTodayProject,
+  placeProjectBlocks,
+  projectContextFor,
+  projectHealthFor,
+  projectRemainingMin,
+  projectUid,
+  pursuitStudyUid,
+  sortSteps,
+  stepBlocked,
+  stepEffortMin,
+  stepSafetyMin,
+  wouldCreateCycle,
+  PROJECT_TUNING,
+  pastDue,
+  effectiveShelf,
+} from "./index.js";
+import { FULFILLMENT_TUNING } from "./catalog.js";
+
+// ── Fixtures ────────────────────────────────────────────────────────────────
+
+const workCommitment: Commitment = {
+  id: "c-work",
+  type: "work",
+  label: "Work",
+  days: ["MO", "TU", "WE", "TH", "FR"],
+  start: "09:00",
+  end: "17:00",
+  commuteMin: 0,
+};
+
+const profile: OnboardingProfile = {
+  name: "Sam",
+  age: 30,
+  sex: "female",
+  wake: "07:00",
+  sleep: "23:00",
+  amenities: [],
+  commitments: [],
+  goals: [],
+  location: { label: "Berlin" },
+  essentials: {},
+};
+
+// A Monday.
+const DATE = "2026-06-08";
+
+const step = (id: string, over: Partial<ProjectStep> = {}): ProjectStep => ({
+  id,
+  projectId: "P",
+  title: `Step ${id}`,
+  order: 0,
+  dependsOn: [],
+  status: "todo",
+  loggedMin: 0,
+  createdAt: "2026-06-01T10:00:00Z",
+  ...over,
+});
+
+const project = (over: Partial<Project> = {}): Project => ({
+  id: "P",
+  title: "Portfolio site",
+  status: "active",
+  nature: ["obligation"],
+  log: [],
+  createdAt: "2026-06-01T10:00:00Z",
+  ...over,
+});
+
+/** Four independent default steps (te 64 each) in a stable drag order. */
+const fourSteps = (): ProjectStep[] => [
+  step("a", { order: 0 }),
+  step("b", { order: 1 }),
+  step("c", { order: 2 }),
+  step("d", { order: 3 }),
+];
+
+const block = (uid: string, title: string, start = "19:00", end = "19:45") =>
+  PlanBlock.parse({
+    id: uid,
+    uid,
+    title,
+    start: `${DATE}T${start}:00Z`,
+    end: `${DATE}T${end}:00Z`,
+  });
+
+const NO_EM_DASH = (s: string) => expect(s).not.toMatch(/—/);
+
+// ── Effort synthesis (PERT + upward-skewed single-estimate defaults) ────────
+
+describe("computeProjectAllocation — member-parallel windows", () => {
+  const member = (id: string): ProjectMember =>
+    ({
+      user: { id, name: id, email: `${id}@x.test` },
+      role: id === "owner-1" ? "owner" : "member",
+      dailyCapacityMin: 60,
+      timeOff: [],
+      skills: [],
+    }) as unknown as ProjectMember;
+  const proj = {
+    id: "g1",
+    title: "Group",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("two INDEPENDENT steps with different people overlap in time", () => {
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1" }),
+      ],
+      [member("owner-1"), member("member-1")],
+      "2026-06-10",
+    );
+    expect(alloc.windows?.a?.plannedStart).toBe("2026-06-10");
+    expect(alloc.windows?.b?.plannedStart).toBe("2026-06-10"); // PARALLEL
+    const chained = computeProjectAllocation(
+      proj,
+      [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1", dependsOn: ["a"] }),
+      ],
+      [member("owner-1"), member("member-1")],
+      "2026-06-10",
+    );
+    expect(chained.windows?.b?.plannedStart! > "2026-06-10").toBe(true);
+  });
+});
+
+describe("notBefore (start-no-earlier-than, what dragging a bar writes)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("the fill waits for the date; the day pick skips a deferred step", () => {
+    const steps = [step("a", { estimateMin: 60, notBefore: "2026-06-15" })];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    expect(sched.steps[0].plannedStart! >= "2026-06-15").toBe(true);
+    // Not today's work while deferred; becomes pickable on the date.
+    expect(pickTodayProject([proj], { p1: steps }, "2026-06-10")).toBeNull();
+    expect(pickTodayProject([proj], { p1: steps }, "2026-06-15")?.step.id).toBe(
+      "a",
+    );
+  });
+});
+
+describe("dayBudgets (per-day minute pins from the timeline)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("a pinned day gets exactly its minutes; zero is a rest day; the rest auto-fills around", () => {
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        dayBudgets: { "2026-06-10": 15, "2026-06-11": 0, "2026-06-12": 45 },
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const sess = new Map(
+      sched.steps[0].sessions.map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.get("2026-06-10")).toBe(15);
+    expect(sess.has("2026-06-11")).toBe(false); // explicit rest day
+    expect(sess.get("2026-06-12")).toBe(45);
+    // The rest of the PERT effort auto-fills after the pinned window,
+    // never eating the pins; the sessions sum to the full expected effort.
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0]));
+  });
+
+  it("group walk honors pins for the assigned member", () => {
+    const members = [
+      {
+        user: { id: "m1", name: "M", email: "m@x" },
+        role: "owner",
+        dailyCapacityMin: 60,
+        timeOff: [],
+        skills: [],
+      },
+    ] as never;
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", {
+          estimateMin: 90,
+          assignee: "m1",
+          dayBudgets: { "2026-06-10": 20 },
+        }),
+      ],
+      members,
+      "2026-06-10",
+    );
+    const sess = new Map(
+      (alloc.windows?.a?.sessions ?? []).map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.get("2026-06-10")).toBe(20);
+  });
+});
+
+describe("breaks (declared pause periods — literally zero minutes)", () => {
+  const proj = {
+    id: "p1",
+    title: "Solo",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("the fill assigns nothing inside a break and resumes right after", () => {
+    // 2026-06-10 (Wed) .. 2026-06-12 (Fri) paused; work resumes Saturday.
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        breaks: [{ from: "2026-06-11", to: "2026-06-12" }],
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const dates = sched.steps[0].sessions.map((x) => x.date);
+    expect(dates).toContain("2026-06-10");
+    expect(dates).not.toContain("2026-06-11");
+    expect(dates).not.toContain("2026-06-12");
+    expect(dates).toContain("2026-06-13"); // picks right back up
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0])); // nothing lost, only moved
+  });
+
+  it("a pin inside a break neither lands nor starves the auto-fill", () => {
+    const steps = [
+      step("a", {
+        estimateMin: 120,
+        dayBudgets: { "2026-06-11": 90 },
+        breaks: [{ from: "2026-06-11", to: "2026-06-11" }],
+      }),
+    ];
+    const sched = computeProjectSchedule(proj, steps, {
+      refDate: "2026-06-10",
+    });
+    const sess = new Map(
+      sched.steps[0].sessions.map((x) => [x.date, x.minutes]),
+    );
+    expect(sess.has("2026-06-11")).toBe(false); // the break is absolute
+    const total = sched.steps[0].sessions.reduce((n, x) => n + x.minutes, 0);
+    expect(total).toBe(stepEffortMin(steps[0])); // dead pin reserved nothing
+  });
+
+  it("the group walk skips a member's break days for that step", () => {
+    const members = [
+      {
+        user: { id: "m1", name: "M", email: "m@x" },
+        role: "owner",
+        dailyCapacityMin: 60,
+        timeOff: [],
+        skills: [],
+      },
+    ] as never;
+    const alloc = computeProjectAllocation(
+      proj,
+      [
+        step("a", {
+          estimateMin: 90,
+          assignee: "m1",
+          breaks: [{ from: "2026-06-10", to: "2026-06-10" }],
+        }),
+      ],
+      members,
+      "2026-06-10",
+    );
+    const dates = (alloc.windows?.a?.sessions ?? []).map((x) => x.date);
+    expect(dates).not.toContain("2026-06-10");
+    expect(dates).toContain("2026-06-11");
+  });
+
+  it("no day block lands on a break day", () => {
+    const brokenToday = step("a", {
+      breaks: [{ from: DATE, to: DATE }],
+    });
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      DATE,
+      baselineEnergy(profile, DATE),
+      23 * 60,
+      [project()],
+      { P: [brokenToday] },
+    );
+    expect(placed).toEqual([]);
+  });
+});
+
+describe("pastDue / effectiveShelf (auto-archive on deadline, derived)", () => {
+  const proj = (over: Partial<Project> = {}): Project =>
+    ({
+      id: "p1",
+      title: "Thesis",
+      status: "active",
+      nature: ["obligation"],
+      log: [],
+      createdAt: "2026-01-01T00:00:00Z",
+      ...over,
+    }) as Project;
+
+  it("due TODAY is still active; the shelf begins the day after", () => {
+    expect(pastDue(proj({ targetDate: "2026-06-10" }), "2026-06-10")).toBe(
+      false,
+    );
+    expect(pastDue(proj({ targetDate: "2026-06-10" }), "2026-06-11")).toBe(
+      true,
+    );
+    expect(pastDue(proj({}), "2026-06-11")).toBe(false); // undated never
+  });
+
+  it("effectiveShelf: stored status wins; past-due only for active", () => {
+    expect(
+      effectiveShelf(proj({ targetDate: "2026-06-01" }), "2026-06-10"),
+    ).toBe("past-due");
+    expect(
+      effectiveShelf(
+        proj({ status: "shelved", targetDate: "2026-06-01" }),
+        "2026-06-10",
+      ),
+    ).toBe("resting");
+    expect(
+      effectiveShelf(
+        proj({ status: "done", targetDate: "2026-06-01" }),
+        "2026-06-10",
+      ),
+    ).toBe("done");
+    expect(effectiveShelf(proj({}), "2026-06-10")).toBe("active");
+  });
+
+  it("the engine stops placing sessions for past-due projects", () => {
+    const overdue = proj({ id: "over", targetDate: "2026-06-01" });
+    const future = proj({ id: "fut", targetDate: "2026-08-01" });
+    const steps = {
+      over: [step("a", { estimateMin: 60 })],
+      fut: [step("b", { estimateMin: 60 })],
+    };
+    const pick = pickTodayProject([overdue, future], steps, "2026-06-10");
+    expect(pick?.project.id).toBe("fut");
+    // Everything past due: nothing gets a session.
+    expect(pickTodayProject([overdue], steps, "2026-06-10")).toBeNull();
+  });
+});
+
+describe("pickTodayProject with a workstream predicate (group projects)", () => {
+  const proj = {
+    id: "g1",
+    title: "Group",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-01-01T00:00:00Z",
+  } as Project;
+
+  it("a member's day picks THEIR assigned step; unassigned steps stay with the scheduler", () => {
+    const steps = {
+      g1: [
+        step("a", { estimateMin: 60, assignee: "owner-1" }),
+        step("b", { estimateMin: 60, assignee: "member-1" }),
+        step("c", { estimateMin: 60 }), // unassigned
+      ],
+    };
+    const mineFor = (uid: string, owner: boolean) => (s: ProjectStep) =>
+      s.assignee == null ? owner : s.assignee === uid;
+    const memberPick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("member-1", false),
+    );
+    expect(memberPick?.step.id).toBe("b");
+    const ownerPick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("owner-1", true),
+    );
+    expect(ownerPick?.step.id).toBe("a");
+    // Nothing of mine open -> no session for my day.
+    const stranger = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      mineFor("nobody", false),
+    );
+    expect(stranger).toBeNull();
+  });
+
+  it("blocking reads the FULL chain: a waiting step holds its place, marked, never startable", () => {
+    const steps = {
+      g1: [
+        step("theirs", { estimateMin: 60, assignee: "owner-1" }),
+        step("mine", {
+          estimateMin: 60,
+          assignee: "member-1",
+          dependsOn: ["theirs"],
+        }),
+      ],
+    };
+    const pick = pickTodayProject(
+      [proj],
+      steps,
+      "2026-06-10",
+      (s) => s.assignee === "member-1",
+    );
+    // The day still shows WHERE the engagement sits (ideal shape), honestly
+    // flagged as waiting on the teammate's unfinished step.
+    expect(pick?.step.id).toBe("mine");
+    expect(pick?.waiting).toBe(true);
+    expect(pick?.blockers).toEqual(["Step theirs"]);
+    // Startable work elsewhere always outranks a waiting placeholder.
+    const other = { ...proj, id: "g2" } as typeof proj;
+    const both = pickTodayProject(
+      [proj, other],
+      {
+        ...steps,
+        g2: [step("free", { estimateMin: 30, assignee: "member-1" })],
+      },
+      "2026-06-10",
+      (s) => s.assignee === "member-1",
+    );
+    expect(both?.project.id).toBe("g2");
+    expect(both?.waiting).toBe(false);
+  });
+});
+
+describe("stepEffortMin / stepSafetyMin", () => {
+  it("synthesizes O = 0.85·M and P = 1.5·M around a bare estimate", () => {
+    // M = 60 (the default) → te = (51 + 240 + 90) / 6 = 63.5 → 64; SM = 30.
+    expect(stepEffortMin(step("a"))).toBe(64);
+    expect(stepSafetyMin(step("a"))).toBe(30);
+    // M = 100 → te = (85 + 400 + 150) / 6 = 105.83 → 106; SM = 50.
+    expect(stepEffortMin(step("a", { estimateMin: 100 }))).toBe(106);
+    expect(stepSafetyMin(step("a", { estimateMin: 100 }))).toBe(50);
+  });
+
+  it("a dreaded step widens only its SYNTHESIZED risk leg (pooling into the buffer)", () => {
+    const base = step("a", { estimateMin: 60 });
+    const dread = step("b", { estimateMin: 60, appeal: "dread" });
+    expect(stepSafetyMin(dread)).toBeGreaterThan(stepSafetyMin(base));
+    // The user's own explicit pessimistic figure is never second-guessed.
+    const explicit = step("c", { estimateMin: 60, pessimisticMin: 90 });
+    const explicitDread = step("d", {
+      estimateMin: 60,
+      pessimisticMin: 90,
+      appeal: "dread",
+    });
+    expect(stepSafetyMin(explicitDread)).toBe(stepSafetyMin(explicit));
+  });
+
+  it("widens the synthesized P to 1.75·M for an optimistic time sense", () => {
+    // te = (51 + 240 + 105) / 6 = 66; SM = 45.
+    expect(stepEffortMin(step("a"), true)).toBe(66);
+    expect(stepSafetyMin(step("a"), true)).toBe(45);
+  });
+
+  it("honors an explicit three-point triple exactly", () => {
+    const s = step("a", {
+      estimateMin: 60,
+      optimisticMin: 30,
+      pessimisticMin: 120,
+    });
+    expect(stepEffortMin(s)).toBe(65); // (30 + 240 + 120) / 6
+    expect(stepSafetyMin(s)).toBe(60);
+    // Explicit legs also apply under the optimistic flag (no re-synthesis).
+    expect(stepEffortMin(s, true)).toBe(65);
+  });
+
+  it("normalizes crossed legs so O ≤ M ≤ P (SM never negative)", () => {
+    const s = step("a", { estimateMin: 60, pessimisticMin: 40 });
+    expect(stepSafetyMin(s)).toBe(0);
+    expect(stepEffortMin(s)).toBe(59); // (51 + 240 + 60) / 6 = 58.5 → 59
+  });
+});
+
+// ── Dependency hygiene ──────────────────────────────────────────────────────
+
+describe("wouldCreateCycle / sortSteps / stepBlocked", () => {
+  it("detects a loop before it is written", () => {
+    const steps = [step("a"), step("b", { dependsOn: ["a"] })];
+    expect(wouldCreateCycle(steps, "a", ["b"])).toBe(true);
+    expect(wouldCreateCycle(steps, "a", ["a"])).toBe(true);
+    expect(wouldCreateCycle(steps, "a", ["ghost"])).toBe(false);
+    expect(wouldCreateCycle(steps, "b", ["a"])).toBe(false);
+  });
+
+  it("topo-sorts deterministically: deps first, then order/createdAt/id", () => {
+    const steps = [
+      step("d", { order: 2, dependsOn: ["b", "c"] }),
+      step("b", { order: 1, dependsOn: ["a"] }),
+      step("a", { order: 3 }),
+      step("c", { order: 0, dependsOn: ["a"] }),
+    ];
+    expect(sortSteps(steps).map((s) => s.id)).toEqual(["a", "c", "b", "d"]);
+    // Stable under input shuffling.
+    expect(sortSteps([...steps].reverse()).map((s) => s.id)).toEqual([
+      "a",
+      "c",
+      "b",
+      "d",
+    ]);
+  });
+
+  it("tolerates a cycle by breaking at the lowest-order step (no hang)", () => {
+    const steps = [
+      step("x", { order: 0, dependsOn: ["y"] }),
+      step("y", { order: 1, dependsOn: ["x"] }),
+    ];
+    expect(sortSteps(steps).map((s) => s.id)).toEqual(["x", "y"]);
+  });
+
+  it("derives blocked from unfinished dependencies only", () => {
+    const a = step("a");
+    const b = step("b", { dependsOn: ["a"] });
+    const byId = new Map([
+      ["a", a],
+      ["b", b],
+    ]);
+    expect(stepBlocked(b, byId)).toBe(true);
+    byId.set("a", { ...a, status: "done" });
+    expect(stepBlocked({ ...b }, byId)).toBe(false);
+    // A dep id that no longer exists never blocks.
+    expect(stepBlocked(step("z", { dependsOn: ["gone"] }), byId)).toBe(false);
+  });
+});
+
+// ── Progress logging (pure step transform) ──────────────────────────────────
+
+describe("applyStepLog", () => {
+  const AT = "2026-06-08T20:00:00Z";
+
+  it("accumulates minutes and marks a todo step in-progress", () => {
+    const s = applyStepLog(step("a"), { deltaMin: 30 }, AT);
+    expect(s.loggedMin).toBe(30);
+    expect(s.status).toBe("in-progress");
+  });
+
+  it("clamps logged minutes at zero on negative corrections", () => {
+    const s = applyStepLog(step("a", { loggedMin: 10 }), { deltaMin: -45 }, AT);
+    expect(s.loggedMin).toBe(0);
+  });
+
+  it("done: true completes the step at the given instant", () => {
+    const s = applyStepLog(step("a", { loggedMin: 40 }), { done: true }, AT);
+    expect(s.status).toBe("done");
+    expect(s.completedAt).toBe(AT);
+  });
+
+  it("done: false reopens — in-progress with minutes, todo without", () => {
+    const done = applyStepLog(step("a", { loggedMin: 40 }), { done: true }, AT);
+    const reopened = applyStepLog(done, { done: false }, AT);
+    expect(reopened.status).toBe("in-progress");
+    expect(reopened.completedAt).toBeUndefined();
+    const fresh = applyStepLog(
+      step("a", { status: "done", completedAt: AT }),
+      { done: false },
+      AT,
+    );
+    expect(fresh.status).toBe("todo");
+  });
+
+  it("logging minutes on a done step keeps it done", () => {
+    const done = step("a", { status: "done", completedAt: AT, loggedMin: 60 });
+    const s = applyStepLog(done, { deltaMin: 15 }, AT);
+    expect(s.status).toBe("done");
+    expect(s.completedAt).toBe(AT);
+    expect(s.loggedMin).toBe(75);
+  });
+});
+
+// ── Capacity fill ───────────────────────────────────────────────────────────
+
+describe("computeProjectSchedule — capacity fill", () => {
+  it("fills serially: budget respected, a finished step hands the day's leftover on", () => {
+    const sched = computeProjectSchedule(
+      project(),
+      [step("a", { order: 0 }), step("b", { order: 1, dependsOn: ["a"] })],
+      { refDate: DATE },
+    );
+    const [a, b] = sched.steps;
+    expect(a.sessions).toEqual([
+      { date: "2026-06-08", minutes: 60 },
+      { date: "2026-06-09", minutes: 4 },
+    ]);
+    expect(b.sessions).toEqual([
+      { date: "2026-06-09", minutes: 56 },
+      { date: "2026-06-10", minutes: 8 },
+    ]);
+    expect(sched.projectedFinish).toBe("2026-06-10");
+    expect(sched.totalRemainingMin).toBe(128);
+    expect(b.blocked).toBe(true); // a not done yet — derived, not stored
+  });
+
+  it("only the project's working days receive sessions", () => {
+    const sched = computeProjectSchedule(
+      project({ workingDays: ["MO", "WE"] }),
+      [step("a", { order: 0 }), step("b", { order: 1 })],
+      { refDate: DATE },
+    );
+    const dates = sched.steps.flatMap((s) => s.sessions.map((x) => x.date));
+    expect(new Set(dates)).toEqual(
+      new Set(["2026-06-08", "2026-06-10", "2026-06-15"]),
+    );
+    expect(sched.projectedFinish).toBe("2026-06-15");
+  });
+
+  it("skips a sliver under sessionMinMin unless it finishes the step", () => {
+    const sched = computeProjectSchedule(
+      project({ dailyBudgetMin: 80 }),
+      [step("a", { order: 0 }), step("b", { order: 1 })],
+      { refDate: DATE },
+    );
+    const [a, b] = sched.steps;
+    // Day 0: a takes 64; the 16-min sliver left is under 25 → b waits.
+    expect(a.sessions).toEqual([{ date: "2026-06-08", minutes: 64 }]);
+    expect(b.sessions).toEqual([{ date: "2026-06-09", minutes: 64 }]);
+  });
+
+  it("caps a step at sessionMaxMin per day; a second step may share the day", () => {
+    const sched = computeProjectSchedule(
+      project({ dailyBudgetMin: 240 }),
+      [
+        step("a", { order: 0, estimateMin: 240 }),
+        step("b", { order: 1, estimateMin: 240 }),
+      ],
+      { refDate: DATE },
+    );
+    const [a, b] = sched.steps;
+    expect(a.sessions[0]).toEqual({ date: "2026-06-08", minutes: 90 });
+    expect(b.sessions[0]).toEqual({ date: "2026-06-08", minutes: 90 });
+    for (const s of sched.steps) {
+      for (const sess of s.sessions) {
+        expect(sess.minutes).toBeLessThanOrEqual(PROJECT_TUNING.sessionMaxMin);
+      }
+    }
+  });
+
+  it("counts an in-progress step's remaining as te − loggedMin", () => {
+    const sched = computeProjectSchedule(
+      project(),
+      [step("a", { status: "in-progress", loggedMin: 30 })],
+      { refDate: DATE },
+    );
+    expect(sched.steps[0].remainingMin).toBe(34);
+    expect(sched.steps[0].sessions).toEqual([
+      { date: "2026-06-08", minutes: 34 },
+    ]);
+    expect(projectRemainingMin([step("a", { loggedMin: 30 })])).toBe(34);
+  });
+});
+
+// ── CPM float ───────────────────────────────────────────────────────────────
+
+describe("computeProjectSchedule — CPM float & criticality", () => {
+  it("a too-tight deadline yields negative float, critical steps, and an honest note", () => {
+    const sched = computeProjectSchedule(
+      project({ targetDate: "2026-06-09" }),
+      [step("a", { order: 0 }), step("b", { order: 1, dependsOn: ["a"] })],
+      { refDate: DATE },
+    );
+    for (const s of sched.steps) {
+      expect(s.slackDays!).toBeLessThan(0);
+      expect(s.critical).toBe(true);
+    }
+    expect(sched.health).toBe("behind");
+    expect(sched.notes.join(" ")).toMatch(/less scope/);
+    for (const n of sched.notes) NO_EM_DASH(n);
+  });
+
+  it("a roomy deadline yields positive float; a shorter parallel branch floats more", () => {
+    const sched = computeProjectSchedule(
+      project({ targetDate: "2026-07-08" }),
+      [
+        step("a", { order: 0 }),
+        step("b", { order: 1, dependsOn: ["a"] }),
+        step("z", { order: 2, estimateMin: 30 }),
+      ],
+      { refDate: DATE },
+    );
+    const slack = new Map(sched.steps.map((s) => [s.stepId, s.slackDays!]));
+    expect(slack.get("a")!).toBeGreaterThan(0);
+    expect(slack.get("z")!).toBeGreaterThan(slack.get("a")!);
+    expect(sched.steps.every((s) => !s.critical)).toBe(true);
+  });
+
+  it("a step's own targetDate caps its late finish", () => {
+    const sched = computeProjectSchedule(
+      project({ targetDate: "2026-07-08" }),
+      [
+        step("a", { order: 0 }),
+        step("z", { order: 1, estimateMin: 30, targetDate: "2026-06-09" }),
+      ],
+      { refDate: DATE },
+    );
+    const slack = new Map(sched.steps.map((s) => [s.stepId, s.slackDays!]));
+    expect(slack.get("z")!).toBeLessThan(slack.get("a")!);
+    expect(slack.get("z")!).toBeCloseTo(2 - 32 / 60, 1);
+  });
+});
+
+// ── Pooled buffer ───────────────────────────────────────────────────────────
+
+describe("computeProjectSchedule — buffer clamps", () => {
+  it("caps at 0.5·CC on a single-step chain (RSEM oversizes short chains)", () => {
+    const sched = computeProjectSchedule(project(), [step("a")], {
+      refDate: DATE,
+    });
+    // √(30²) + 0.15·64 = 39.6 → capped at 32 min → 32/60 days.
+    expect(sched.bufferDays).toBe(0.53);
+  });
+
+  it("floors at 0.25·CC on a long chain (RSEM undersizes long ones)", () => {
+    const steps = Array.from({ length: 25 }, (_, i) =>
+      step(`s${String(i).padStart(2, "0")}`, { order: i }),
+    );
+    const sched = computeProjectSchedule(project(), steps, { refDate: DATE });
+    // √(25·30²) + 0.15·1600 = 390 < 400 → floored at 400 min → 400/60 days.
+    expect(sched.bufferDays).toBe(6.67);
+  });
+});
+
+// ── Fever health ────────────────────────────────────────────────────────────
+
+describe("computeProjectSchedule — fever health", () => {
+  // Four default steps at 30 min/day: finish 2026-06-17, PB ≈ 3.28 days.
+  const p = (targetDate?: string) =>
+    computeProjectSchedule(
+      project({ dailyBudgetMin: 30, ...(targetDate ? { targetDate } : {}) }),
+      fourSteps(),
+      { refDate: DATE },
+    );
+
+  it("walks every zone boundary of the fever chart", () => {
+    expect(p("2026-06-21").health).toBe("ahead"); // slack 4 ≥ 3.28
+    expect(p("2026-06-20").health).toBe("on-track"); // BC ≈ 0.09
+    expect(p("2026-06-19").health).toBe("at-risk"); // BC ≈ 0.39
+    expect(p("2026-06-18").health).toBe("behind"); // BC ≈ 0.70
+    expect(p("2026-06-17").health).toBe("behind"); // buffer fully consumed
+  });
+
+  it("a projected finish past the target is behind regardless of zones", () => {
+    expect(p("2026-06-09").health).toBe("behind");
+  });
+
+  it("no target date means nothing to miss: on-track by design, no pressure notes", () => {
+    const sched = p(undefined);
+    expect(sched.health).toBe("on-track");
+    expect(sched.bufferConsumedPct).toBe(0);
+    expect(sched.notes).toEqual([]);
+  });
+
+  it("all steps done reads done, with the chain fully complete", () => {
+    const sched = computeProjectSchedule(
+      project({ targetDate: "2026-06-09" }),
+      fourSteps().map((s) => ({ ...s, status: "done" as const })),
+      { refDate: DATE },
+    );
+    expect(sched.health).toBe("done");
+    expect(sched.chainCompletePct).toBe(1);
+    expect(sched.totalRemainingMin).toBe(0);
+    expect(sched.projectedFinish).toBeUndefined();
+    expect(sched.finishP50).toBeUndefined();
+  });
+
+  it("zones are PC-relative: late progress earns leniency a fresh chain lacks", () => {
+    // Same remaining work + zero slack; only chain-complete differs.
+    const done3 = fourSteps().map((s, i) =>
+      i < 3 ? { ...s, status: "done" as const } : s,
+    );
+    const late = computeProjectSchedule(
+      project({ dailyBudgetMin: 30, targetDate: "2026-06-10" }),
+      done3,
+      { refDate: DATE },
+    );
+    expect(late.chainCompletePct).toBe(0.75);
+    expect(late.health).toBe("at-risk"); // BC = 1 ≤ PC + 1/3
+    const fresh = computeProjectSchedule(
+      project({ dailyBudgetMin: 30, targetDate: "2026-06-10" }),
+      [step("d", { order: 3 })],
+      { refDate: DATE },
+    );
+    expect(fresh.health).toBe("behind"); // BC = 1 > 2/3, no PC to lean on
+  });
+
+  it("at-risk speaks gently, and never with an em dash", () => {
+    const sched = p("2026-06-19");
+    expect(sched.notes.length).toBeGreaterThan(0);
+    for (const n of sched.notes) NO_EM_DASH(n);
+  });
+});
+
+// ── Monte Carlo (seeded, deterministic) ─────────────────────────────────────
+
+describe("computeProjectSchedule — Monte Carlo finish range", () => {
+  const steps2 = () => [step("a", { order: 0 }), step("b", { order: 1 })];
+
+  it("is deterministic: identical inputs give identical percentiles", () => {
+    const s1 = computeProjectSchedule(project(), steps2(), { refDate: DATE });
+    const s2 = computeProjectSchedule(project(), steps2(), { refDate: DATE });
+    expect(s1.finishP50).toBe(s2.finishP50);
+    expect(s1.finishP85).toBe(s2.finishP85);
+    expect(s1.finishP50!).toBeDefined();
+  });
+
+  it("P85 never lands before P50 (a safe promise is later than likely)", () => {
+    const s = computeProjectSchedule(project(), steps2(), { refDate: DATE });
+    expect(s.finishP85! >= s.finishP50!).toBe(true);
+  });
+
+  it("adding a step changes the seed (and the range)", () => {
+    const s2 = computeProjectSchedule(project(), steps2(), { refDate: DATE });
+    const s3 = computeProjectSchedule(
+      project(),
+      [...steps2(), step("c", { order: 2 })],
+      { refDate: DATE },
+    );
+    expect([s3.finishP50, s3.finishP85]).not.toEqual([
+      s2.finishP50,
+      s2.finishP85,
+    ]);
+  });
+});
+
+// ── List item ───────────────────────────────────────────────────────────────
+
+describe("computeProjectListItem", () => {
+  it("summarizes vitals including the next session", () => {
+    const item = computeProjectListItem(project(), [step("a")], {
+      refDate: DATE,
+    });
+    expect(item.stepsTotal).toBe(1);
+    expect(item.stepsDone).toBe(0);
+    expect(item.remainingMin).toBe(64);
+    expect(item.health).toBe("on-track");
+    expect(item.projectedFinish).toBe("2026-06-09");
+    expect(item.nextSession).toEqual({ date: DATE, minutes: 60 });
+  });
+});
+
+// ── Today's project (WSJF + EDD + anti-starvation) ──────────────────────────
+
+describe("pickTodayProject", () => {
+  const mk = (id: string, over: Partial<Project> = {}): Project =>
+    project({ id, title: id, ...over });
+
+  it("WSJF: the nearer deadline wins at equal size", () => {
+    const A = mk("A", { targetDate: "2026-06-11" });
+    const B = mk("B", { targetDate: "2026-07-08" });
+    const steps = { A: [step("a1")], B: [step("b1")] };
+    expect(pickTodayProject([B, A], steps, DATE)?.project.id).toBe("A");
+  });
+
+  it("WSJF: at the same deadline, the shorter remaining chain wins", () => {
+    const A = mk("A", { targetDate: "2026-06-13" });
+    const B = mk("B", { targetDate: "2026-06-13" });
+    const steps = { A: [step("a1")], B: fourSteps() };
+    expect(pickTodayProject([B, A], steps, DATE)?.project.id).toBe("A");
+  });
+
+  it("EDD override: a project projected past its date jumps the WSJF queue", () => {
+    const C = mk("C", { targetDate: "2026-06-09" }); // 4 steps → finish 06-12
+    const D = mk("D", { targetDate: "2026-06-10" }); // 1 step → finish 06-09
+    const steps = { C: fourSteps(), D: [step("d1")] };
+    expect(pickTodayProject([D, C], steps, DATE)?.project.id).toBe("C");
+  });
+
+  it("anti-starvation: the longest-untouched project breaks ties", () => {
+    const log = (at: string) => [{ at, deltaMin: 30, source: "user" as const }];
+    const E = mk("E", { log: log("2026-06-07T10:00:00Z") });
+    const F = mk("F", { log: log("2026-05-29T10:00:00Z") });
+    const G = mk("G"); // never touched → most starved
+    const steps = { E: [step("e1")], F: [step("f1")], G: [step("g1")] };
+    expect(pickTodayProject([E, F], steps, DATE)?.project.id).toBe("F");
+    expect(pickTodayProject([E, F, G], steps, DATE)?.project.id).toBe("G");
+  });
+
+  it("returns the first unblocked step, least slack first", () => {
+    const P = mk("P", { targetDate: "2026-07-08" });
+    // z's own near date makes it the tighter chain despite its later order.
+    const steps = {
+      P: [
+        step("a", { order: 0 }),
+        step("z", { order: 1, estimateMin: 30, targetDate: "2026-06-09" }),
+      ],
+    };
+    expect(pickTodayProject([P], steps, DATE)?.step.id).toBe("z");
+  });
+
+  it("skips done/blocked-only and inactive projects", () => {
+    const doneP = mk("X");
+    const shelved = mk("Y", { status: "shelved" });
+    const steps = {
+      X: [step("x1", { status: "done" })],
+      Y: [step("y1")],
+    };
+    expect(pickTodayProject([doneP, shelved], steps, DATE)).toBeNull();
+    // A blocked head step is skipped in favor of its unblocked dep.
+    const chain = mk("Z");
+    const zsteps = {
+      Z: [
+        step("z2", { order: 0, dependsOn: ["z1"] }),
+        step("z1", { order: 1 }),
+      ],
+    };
+    expect(pickTodayProject([chain], zsteps, DATE)?.step.id).toBe("z1");
+  });
+});
+
+// ── Placing the day's sessions (the ideal timeline mirrored onto the day) ───
+
+describe("placeProjectBlocks", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  const place = (
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+    excluded?: Set<string>,
+    opts?: Parameters<typeof placeProjectBlocks>[8],
+  ) =>
+    placeProjectBlocks(
+      blocks,
+      profile,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      projects,
+      steps,
+      excluded,
+      opts,
+    );
+
+  it("places the day's planned session as a daytime focus block", () => {
+    const { blocks: placed, notes } = place([], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toHaveLength(1);
+    const b = placed[0];
+    expect(b.uid).toBe(projectUid("P", "a"));
+    expect(b.start).toBe(`${DATE}T10:12:00Z`); // wake + 0.2·L
+    expect(b.end).toBe(`${DATE}T11:12:00Z`); // the fill's 60-min day-one session
+    expect(b.kind).toBe("work");
+    expect(b.activityType).toBe("focus");
+    expect(b.natures).toEqual(["obligation"]);
+    expect(b.energyRequirement).toBe(0.7);
+    expect(b.value).toBe(0.8);
+    expect(b.title).toBe("Step a");
+    expect(b.recommendation).toContain("Portfolio site");
+    NO_EM_DASH(b.recommendation);
+    expect(notes).toEqual([]);
+  });
+
+  it("sweeps past busy time (a 9 to 5 pushes the session after work)", () => {
+    const work = block("commit-work-0", "Work", "09:00", "17:00");
+    const { blocks: placed } = place([{ ...work, kind: "work" }], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T17:00:00Z`);
+  });
+
+  it("skips a non-working day", () => {
+    const { blocks: placed } = place(
+      [],
+      [project({ workingDays: ["TU"] })], // DATE is a Monday
+      { P: [step("a")] },
+    );
+    expect(placed).toEqual([]);
+  });
+
+  it("reserves time for a BLOCKED step on the day its session lands", () => {
+    const steps = [
+      step("a", { order: 0 }),
+      step("b", { order: 1, dependsOn: ["a"] }),
+    ];
+    const sched = computeProjectSchedule(project(), steps, { refDate: DATE });
+    const bPlan = sched.steps.find((p) => p.stepId === "b")!;
+    expect(bPlan.blocked).toBe(true); // waiting in reality today…
+    const day = bPlan.sessions[0].date; // …but the ideal timeline holds its day
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      day,
+      baselineEnergy(profile, day),
+      SLEEP_MIN,
+      [project()],
+      { P: steps },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed.some((x) => x.uid === projectUid("P", "b"))).toBe(true);
+  });
+
+  it("a past date holds history, never reserved work", () => {
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      "2026-06-05",
+      baselineEnergy(profile, "2026-06-05"),
+      SLEEP_MIN,
+      [project()],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toEqual([]);
+  });
+
+  it("respects an excluded uid (the dismissal override)", () => {
+    const { blocks: placed } = place(
+      [],
+      [project()],
+      { P: [step("a")] },
+      new Set([projectUid("P", "a")]),
+    );
+    expect(placed).toEqual([]);
+  });
+
+  it("the obligated ceiling is an honest note now, never a gate", () => {
+    const capped: OnboardingProfile = {
+      ...profile,
+      quotas: { obligatedMaxMin: 480, weekAnchor: "MO" },
+    };
+    const work = {
+      ...block("commit-work-0", "Work", "09:00", "17:00"),
+      kind: "work" as const,
+    };
+    const { blocks: placed, notes } = placeProjectBlocks(
+      [work],
+      capped,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [project()],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1); // the reservation stands
+    expect(notes.some((n) => n.includes("obligated work"))).toBe(true);
+    notes.forEach(NO_EM_DASH);
+  });
+
+  it("never doubles a uid the day already carries", () => {
+    const existing = block(projectUid("P", "a"), "Step a", "10:00", "11:00");
+    const { blocks: placed } = place([existing], [project()], {
+      P: [step("a")],
+    });
+    expect(placed).toEqual([]);
+  });
+
+  it("every project's planned session shares the day, clear of each other", () => {
+    const projects = [
+      project({ id: "P", title: "One" }),
+      project({ id: "Q", title: "Two" }),
+    ];
+    const steps = {
+      P: [step("a")],
+      Q: [step("b", { projectId: "Q" })],
+    };
+    const { blocks: placed } = place([], projects, steps);
+    expect(placed.map((b) => b.uid).sort()).toEqual([
+      projectUid("P", "a"),
+      projectUid("Q", "b"),
+    ]);
+    const min = (iso: string) => {
+      const m = /T(\d{2}):(\d{2})/.exec(iso)!;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const [x, y] = [...placed].sort((a, b) => min(a.start) - min(b.start));
+    expect(min(x.end)).toBeLessThanOrEqual(min(y.start));
+  });
+
+  it("a pin drives the block's minutes, past the shared daily budget", () => {
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { estimateMin: 240, dayBudgets: { [DATE]: 120 } })],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T10:12:00Z`);
+    expect(placed[0].end).toBe(`${DATE}T12:12:00Z`); // 120 pinned minutes
+  });
+
+  it("a pin is verbatim even past the step's remaining effort", () => {
+    // te for a 30-min estimate is ~32 min; the user's declared 120 stands.
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { estimateMin: 30, dayBudgets: { [DATE]: 120 } })],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].end).toBe(`${DATE}T12:12:00Z`); // 10:12 + 120 min
+  });
+
+  it("user-positioned blocks land first, so auto sessions never stack on them", () => {
+    // A (dated) sorts before B (undated) — but B was dragged to the exact
+    // start of the free window, so A's auto sweep must skip past it.
+    const projects = [
+      project({ id: "A", title: "Dated", targetDate: "2026-08-01" }),
+      project({ id: "B", title: "Undated" }),
+    ];
+    const steps = {
+      A: [step("a", { projectId: "A" })],
+      B: [step("b", { projectId: "B" })],
+    };
+    const patches = new Map([[projectUid("B", "b"), { startLocal: "10:12" }]]);
+    const { blocks: placed } = place([], projects, steps, undefined, {
+      patches,
+    });
+    const byUid = new Map(placed.map((b) => [b.uid, b]));
+    expect(byUid.get(projectUid("B", "b"))!.start).toBe(`${DATE}T10:12:00Z`);
+    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:12:00Z`);
+  });
+
+  it("a past day re-renders the user's recorded hand, never fresh reservations", () => {
+    const past = "2026-06-05";
+    const uid = projectUid("P", "a");
+    const patches = new Map([
+      [uid, { startLocal: "09:00", outcome: "success" as const }],
+    ]);
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      profile,
+      past,
+      baselineEnergy(profile, past),
+      SLEEP_MIN,
+      [project()],
+      { P: [step("a"), step("x")] },
+      undefined,
+      { refDate: DATE, patches },
+    );
+    expect(placed.map((b) => b.uid)).toEqual([uid]); // only the touched step
+    expect(placed[0].start).toBe(`${past}T09:00:00Z`);
+    expect(placed[0].outcome).toBe("success");
+  });
+
+  it("a step the group allocation omitted falls back to the fill's dates", () => {
+    // Allocation windows cover only step a (e.g. b's skill has no owner);
+    // b must still reserve its fill session instead of vanishing.
+    const steps = [step("a", { order: 0 }), step("b", { order: 1 })];
+    const { blocks: placed } = place(
+      [],
+      [project({ dailyBudgetMin: 480 })],
+      { P: steps },
+      undefined,
+      {
+        allocWindows: {
+          P: { a: { plannedStart: DATE, plannedFinish: DATE, sessions: [] } },
+        },
+      },
+    );
+    expect(placed.some((b) => b.uid === projectUid("P", "b"))).toBe(true);
+  });
+
+  it("a still-blocked step placed TODAY wears the waits-on chip, unpinned too", () => {
+    // A generous budget lands a and its dependent b on the same real today;
+    // b is blocked in reality (a isn't done), so honesty rides the block.
+    const steps = [
+      step("a", { order: 0 }),
+      step("b", { order: 1, dependsOn: ["a"] }),
+    ];
+    const { blocks: placed } = place([], [project({ dailyBudgetMin: 480 })], {
+      P: steps,
+    });
+    const b = placed.find((x) => x.uid === projectUid("P", "b"));
+    expect(b).toBeDefined();
+    expect(b!.blockedBy).toContain("Step a");
+  });
+
+  it("override patches: position is exact, legacy minutes apply, a pin outranks them", () => {
+    const patches = new Map([
+      [projectUid("P", "a"), { startLocal: "20:00", durationMin: 45 }],
+    ]);
+    const { blocks: legacy } = place(
+      [],
+      [project()],
+      { P: [step("a")] },
+      undefined,
+      {
+        patches,
+      },
+    );
+    expect(legacy[0].start).toBe(`${DATE}T20:00:00Z`);
+    expect(legacy[0].end).toBe(`${DATE}T20:45:00Z`);
+
+    const { blocks: pinned } = place(
+      [],
+      [project()],
+      { P: [step("a", { estimateMin: 240, dayBudgets: { [DATE]: 90 } })] },
+      undefined,
+      { patches },
+    );
+    expect(pinned[0].start).toBe(`${DATE}T20:00:00Z`); // position: the patch
+    expect(pinned[0].end).toBe(`${DATE}T21:30:00Z`); // minutes: the pin (90)
+  });
+
+  it("the step's appeal rides its placed block (the dials gate, the task decides)", () => {
+    const { blocks: placed } = place([], [project()], {
+      P: [step("a", { appeal: "dread" })],
+    });
+    expect(placed[0].appeal).toBe("dread");
+    // A day-level relabel patch outranks the step's standing mark.
+    const { blocks: relabeled } = place(
+      [],
+      [project()],
+      { P: [step("a", { appeal: "dread" })] },
+      undefined,
+      { patches: new Map([[projectUid("P", "a"), { appeal: "love" }]]) },
+    );
+    expect(relabeled[0].appeal).toBe("love");
+  });
+
+  it("only MY steps land on my day (group predicate)", () => {
+    const steps = [
+      step("a", { order: 0, assignee: "me" }),
+      step("b", { order: 1, assignee: "them" }),
+    ];
+    const { blocks: placed } = place([], [project()], { P: steps }, undefined, {
+      mine: (s) => s.assignee === "me",
+    });
+    expect(placed.map((b) => b.uid)).toEqual([projectUid("P", "a")]);
+  });
+
+  it("warns gently past the in-flight soft cap, never forbids", () => {
+    const projects = ["P1", "P2", "P3", "P4"].map((id) =>
+      project({ id, title: id }),
+    );
+    const steps = Object.fromEntries(
+      projects.map((p) => [p.id, [step(`${p.id}-s`, { projectId: p.id })]]),
+    );
+    const { blocks: placed, notes } = place([], projects, steps);
+    expect(placed.length).toBe(4); // every project's session still lands
+    const capNote = notes.find((n) => n.includes("4 projects"));
+    expect(capNote).toBeDefined();
+    NO_EM_DASH(capNote!);
+  });
+});
+
+// ── expandSchedule integration ──────────────────────────────────────────────
+
+describe("expandSchedule — project session in the day plan", () => {
+  const examPursuit: Pursuit = {
+    id: "exam1",
+    title: "CAT",
+    kind: "milestone",
+    nature: ["obligation"],
+    progress: { unit: "sessions", current: 0, total: 40 },
+    status: "active",
+    log: [],
+    createdAt: "2026-06-01T10:00:00Z",
+    targetDate: "2026-11-29",
+    exam: {
+      windows: [{ label: "Morning", start: "09:00", end: "12:00" }],
+      cadencePerWeek: 7,
+      durationMin: 60,
+    },
+  };
+
+  it("plans a valid day carrying both exam practice and the project session", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      {
+        pursuits: [examPursuit],
+        projects: [project()],
+        projectSteps: { P: [step("a")] },
+      },
+    );
+    expect(() => GeneratedDayPlan.parse(plan)).not.toThrow();
+    const exam = plan.blocks.find((b) => b.uid === pursuitStudyUid("exam1"));
+    const proj = plan.blocks.find((b) => b.uid === projectUid("P", "a"));
+    expect(exam).toBeDefined();
+    expect(proj).toBeDefined();
+    // A dated exam keeps strict precedence — the project session lands clear of it.
+    const min = (iso: string) => {
+      const m = /T(\d{2}):(\d{2})/.exec(iso)!;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const overlap =
+      min(proj!.start) < min(exam!.end) && min(exam!.start) < min(proj!.end);
+    expect(overlap).toBe(false);
+  });
+
+  it("works with a 9 to 5 too, and honors the exclude override", () => {
+    const busyProfile = { ...profile, commitments: [workCommitment] };
+    const opts = { projects: [project()], projectSteps: { P: [step("a")] } };
+    const plan = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [],
+      opts,
+    );
+    expect(plan.blocks.some((b) => b.uid === projectUid("P", "a"))).toBe(true);
+
+    const excluded = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [
+        {
+          id: "o1",
+          date: DATE,
+          uid: projectUid("P", "a"),
+          op: "exclude",
+          source: "user",
+          createdAt: "2026-06-08T08:00:00Z",
+        } satisfies DayOverride,
+      ],
+      opts,
+    );
+    expect(excluded.blocks.some((b) => b.uid.startsWith("project-"))).toBe(
+      false,
+    );
+  });
+});
+
+// ── Fulfillment rows ────────────────────────────────────────────────────────
+
+describe("composeFulfillment — project keep & reach rows", () => {
+  const planWith = (blocks: PlanBlock[]): GeneratedDayPlan =>
+    ({ blocks }) as unknown as GeneratedDayPlan;
+  const NO_PROFILE = {} as OnboardingProfile;
+
+  it("keeps a placed project session at keepProject priority", () => {
+    const rows = composeFulfillment({
+      plan: planWith([block(projectUid("P", "a"), "Draft outline")]),
+      profile: NO_PROFILE,
+      date: DATE,
+    });
+    const row = rows.find((r) => r.signal === "project");
+    expect(row?.kind).toBe("keep");
+    expect(row?.blockUid).toBe(projectUid("P", "a"));
+    expect(row?.score).toBe(FULFILLMENT_TUNING.keepProject);
+    NO_EM_DASH(row!.reason);
+  });
+
+  it("reaches for an at-risk/behind project with a work/focus prefill", () => {
+    const behind = project({ targetDate: "2026-06-09" });
+    const rows = composeFulfillment({
+      plan: planWith([]),
+      profile: NO_PROFILE,
+      date: DATE,
+      projects: [behind],
+      projectSteps: { P: fourSteps() },
+    });
+    const row = rows.find((r) => r.id === "reach-project-P");
+    expect(row?.kind).toBe("reach");
+    expect(row?.prefill).toEqual({
+      title: "A session on Portfolio site",
+      kind: "work",
+      activityType: "focus",
+    });
+    expect(row!.score).toBeGreaterThan(FULFILLMENT_TUNING.reachProjectBase);
+    NO_EM_DASH(row!.reason);
+  });
+
+  it("stays quiet for a comfortable project, and when its session is already kept", () => {
+    const ahead = project({ targetDate: "2026-09-30" });
+    expect(
+      composeFulfillment({
+        plan: planWith([]),
+        profile: NO_PROFILE,
+        date: DATE,
+        projects: [ahead],
+        projectSteps: { P: [step("a")] },
+      }).some((r) => r.signal === "project"),
+    ).toBe(false);
+
+    const behind = project({ targetDate: "2026-06-09" });
+    const rows = composeFulfillment({
+      plan: planWith([block(projectUid("P", "a"), "Step a")]),
+      profile: NO_PROFILE,
+      date: DATE,
+      projects: [behind],
+      projectSteps: { P: fourSteps() },
+    });
+    expect(rows.some((r) => r.id === "reach-project-P")).toBe(false);
+    expect(rows.some((r) => r.kind === "keep" && r.signal === "project")).toBe(
+      true,
+    );
+  });
+});
+
+// ── Group allocation (deterministic MSPSP) ──────────────────────────────────
+
+describe("computeProjectAllocation", () => {
+  const member = (
+    id: string,
+    over: Partial<Omit<ProjectMember, "user">> = {},
+  ): ProjectMember => ({
+    user: { id, name: id, email: `${id}@example.com` },
+    role: "member",
+    dailyCapacityMin: 60,
+    timeOff: [],
+    skills: [],
+    status: "member",
+    ...over,
+  });
+
+  it("reports a skill nobody covers as a gap, never silently scheduling it", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1", { requiredSkill: "design" })],
+      [member("A")],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({});
+    expect(alloc.notes.join(" ")).toContain("design");
+    for (const n of alloc.notes) NO_EM_DASH(n);
+    expect(alloc.perMember).toEqual([{ userId: "A", assignedMin: 0 }]);
+  });
+
+  it("assigns to whoever finishes earliest (min-completion-time)", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1")],
+      [
+        member("B", { dailyCapacityMin: 30 }),
+        member("A", { dailyCapacityMin: 120 }),
+      ],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({ s1: "A" });
+    const a = alloc.perMember.find((m) => m.userId === "A")!;
+    expect(a.assignedMin).toBe(64);
+    expect(a.projectedFinish).toBe(DATE);
+    expect(alloc.projectedFinish).toBe(DATE);
+  });
+
+  it("a manual assignment always wins and is never re-proposed", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1", { assignee: "B" })],
+      [
+        member("A", { dailyCapacityMin: 120 }),
+        member("B", { dailyCapacityMin: 30 }),
+      ],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({});
+    expect(alloc.perMember.find((m) => m.userId === "B")!.assignedMin).toBe(64);
+    expect(alloc.perMember.find((m) => m.userId === "A")!.assignedMin).toBe(0);
+    expect(alloc.projectedFinish).toBe("2026-06-10"); // 30 min/day × 3 days
+  });
+
+  it("time off shifts the assignment to whoever is actually around", () => {
+    const away = ["2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11"];
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1")],
+      [member("A", { dailyCapacityMin: 120, timeOff: away }), member("B")],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({ s1: "B" });
+  });
+
+  it("proficiency speeds the work: the specialist finishes first and gets it", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1", { requiredSkill: "code" })],
+      [
+        member("B", { skills: [{ skill: "code", level: 3 }] }),
+        member("A", { skills: [{ skill: "code", level: 5 }] }),
+      ],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({ s1: "A" });
+    // Level 5 → speed 1.25 → round(64 / 1.25) = 51 assigned minutes.
+    expect(alloc.perMember.find((m) => m.userId === "A")!.assignedMin).toBe(51);
+  });
+
+  it("near ties prefer the narrowest skill set (save the generalists)", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1", { requiredSkill: "design" })],
+      [
+        member("B", {
+          skills: [
+            { skill: "design", level: 3 },
+            { skill: "code", level: 3 },
+          ],
+        }),
+        member("A", { skills: [{ skill: "design", level: 3 }] }),
+      ],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({ s1: "A" });
+  });
+
+  it("independent steps spread across the team in parallel", () => {
+    const alloc = computeProjectAllocation(
+      project(),
+      [step("s1", { order: 0 }), step("s2", { order: 1 })],
+      [member("A"), member("B")],
+      DATE,
+    );
+    expect(alloc.assignments).toEqual({ s1: "A", s2: "B" });
+    expect(alloc.projectedFinish).toBe("2026-06-09");
+  });
+});
+
+// ── Prompt context ──────────────────────────────────────────────────────────
+
+describe("projectContextFor", () => {
+  it("compact entries, nearest deadline first, capped at 8", () => {
+    const near = project({ id: "N", title: "Near", targetDate: "2026-06-12" });
+    const far = project({ id: "F", title: "Far", targetDate: "2026-08-01" });
+    const dateless = project({ id: "D", title: "Dateless" });
+    const steps = {
+      N: [
+        step("n1", { projectId: "N" }),
+        step("n2", { projectId: "N", status: "done" }),
+      ],
+      F: [step("f1", { projectId: "F" })],
+      D: [step("d1", { projectId: "D" })],
+    };
+    const ctx = projectContextFor([dateless, far, near], steps, DATE);
+    expect(ctx.map((e) => e.id)).toEqual(["N", "F", "D"]);
+    expect(ctx[0]).toEqual({
+      id: "N",
+      title: "Near",
+      targetDate: "2026-06-12",
+      health: projectHealthFor(near, steps.N, { refDate: DATE }),
+      remainingMin: 64,
+      nextStepTitle: "Step n1",
+      stepsDone: 1,
+      stepsTotal: 2,
+    });
+
+    const many = Array.from({ length: 10 }, (_, i) =>
+      project({ id: `M${i}`, title: `M${i}` }),
+    );
+    const manySteps = Object.fromEntries(
+      many.map((p) => [p.id, [step(`${p.id}-s`, { projectId: p.id })]]),
+    );
+    expect(projectContextFor(many, manySteps, DATE).length).toBe(8);
+  });
+
+  it("shelved and done projects never reach the prompt", () => {
+    const shelved = project({ id: "S", status: "shelved" });
+    expect(projectContextFor([shelved], { S: [step("s1")] }, DATE)).toEqual([]);
+  });
+});

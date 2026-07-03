@@ -3,7 +3,7 @@
 	import type { Component } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import { Goal, House, MessageCircle } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
@@ -191,7 +191,8 @@
 			return;
 		}
 		const t = tabs.find((x) => x.id === id);
-		if (t) void goto(resolve(t.href));
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
+		if (t) void goto(resolvePath(t.href));
 	}
 
 	/** Open the account menu (AccountMenu's ResponsiveModal handles presentation). */
@@ -356,8 +357,9 @@
 	     `page.url.pathname` isn't yet exactly "/" leaves no tab lit. -->
 	{@const active = navSelectedId === t.id}
 	{@const Icon = t.icon}
+	<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 	<a
-		href={resolve(t.href)}
+		href={resolvePath(t.href)}
 		aria-label={t.label}
 		title={t.label}
 		aria-current={active ? 'page' : undefined}
@@ -383,6 +385,7 @@
 		     that hides on very narrow phones); aria-label/title keep the name. -->
 		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
 	</a>
+	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 {/snippet}
 
 {#if showPill}

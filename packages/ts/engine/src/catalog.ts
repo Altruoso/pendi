@@ -216,6 +216,68 @@ export const PURSUIT_TUNING = {
 /** Priority for the temporary ranged finish-push schedule version. */
 export const FINISH_PUSH_PRIORITY = 10;
 
+// ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
+
+export const PROJECT_TUNING = {
+  /** Most-likely effort assumed for a step with no estimate (minutes). */
+  defaultStepEstimateMin: 60,
+  /**
+   * Step-granularity nudges (WBS 8/80 scaled to one person, NASA/SP-2010-3404;
+   * GAO-16-89G BP3/4): under 15 min → "fold into a checklist?", over 240 min
+   * → "worth splitting?". Guidance in the editor, never validation.
+   */
+  stepNudgeMinMin: 15,
+  stepNudgeMaxMin: 240,
+  /**
+   * Single-estimate synthesis, upward-skewed (MacCrimmon & Ryavec 1962:
+   * pessimistic bounds err upward; Buehler 1994: field overruns 1.24–1.84×):
+   * O = 0.85·M, P = 1.5·M — widening to 1.75·M for `timeSense: "optimistic"`
+   * (the padding pools in the buffer, never on the step). Calibrated defaults.
+   */
+  synthO: 0.85,
+  synthP: 1.5,
+  synthPOptimistic: 1.75,
+  /** A dreaded step's synthesized pessimistic leg widens by this factor —
+   *  avoidance + re-approach are real risk; it pools into the buffer. */
+  dreadSpreadFactor: 1.25,
+  /**
+   * Pooled project buffer (RSEM, Newbold 1998; constants via Geekie & Steyn
+   * 2008; Leach's floor; Goldratt's cap):
+   * PB = clamp(√(Σ SM²) + 0.15·CC, 0.25·CC, 0.50·CC), CC = Σ te remaining.
+   */
+  bufferBiasRatio: 0.15,
+  bufferFloorRatio: 0.25,
+  bufferCapRatio: 0.5,
+  /** Seeded Monte Carlo iterations for the P50/P85 finish range (within the
+   *  2.5k–10k industry band; Hulett 1996 shows 2.5k suffices). */
+  mcIterations: 5000,
+  /** Per-cycle minutes a project gets when neither it nor the caller says. */
+  defaultDailyBudgetMin: 60,
+  /** Session clamp (minutes) — the 90 ceiling doubles as the hyperfocus
+   *  overrun cap (docs/ATTENTION_STYLE.md; Albulescu 2022 on real breaks). */
+  sessionMinMin: 25,
+  sessionMaxMin: 90,
+  /** Buffer charged between two DIFFERENT projects sharing a day (Mark 2005:
+   *  25 min 26 s to resume a dropped thread). */
+  contextSwitchGapMin: 25,
+  /** Soft cap on projects in flight (Little's Law copy — warns, never
+   *  forbids: with ~1 session/day and 3 projects, each moves every ~3 days). */
+  projectsInFlightSoftCap: 3,
+  /** Near-critical band: TF ≤ max(1 day, this × remaining duration)
+   *  (synthesized from GAO-16-89G's horizon-tailoring examples). */
+  nearCriticalFrac: 0.05,
+  /** Server-side cap on a project's stored log tail. */
+  logCap: 100,
+  /**
+   * Proficiency → duration scale for group division: duration = te / speed
+   * (varDur tradition, Vermeire & Vanhoucke 2025; calibrated defaults).
+   */
+  skillSpeed: { 1: 0.8, 2: 0.9, 3: 1.0, 4: 1.12, 5: 1.25 } as Record<
+    number,
+    number
+  >,
+} as const;
+
 // ── Per-cycle time quotas (docs/GOALS.md) ────────────────────────────────────
 
 export const QUOTA_TUNING = {
@@ -301,8 +363,10 @@ export const QUOTA_TUNING = {
  * is intentionally out of this pure layer.
  */
 export const FULFILLMENT_TUNING = {
-  /** KEEP: a booked finish-push > a fresh release > a recovery nap. */
+  /** KEEP: a booked finish-push > a project session > a fresh release > a
+   *  recovery nap. */
   keepPursuitPush: 100,
+  keepProject: 98,
   keepRelease: 95,
   keepNap: 90,
   /** REACH base priority by signal (a need beats a quiet rhythm). */
@@ -318,6 +382,132 @@ export const FULFILLMENT_TUNING = {
    *  even the quota deficits while a far-off P3 still sits just above rhythms. */
   reachTodoBase: 42,
   reachTodoWeight: 14,
+  /** REACH projects: an at-risk/behind project sits above the quota deficits'
+   *  bases (deadline work is what the day should make room for), scaled by
+   *  the same urgency score as to-dos so a near date climbs, a far one waits. */
+  reachProjectBase: 45,
+  reachProjectWeight: 14,
+} as const;
+
+// ── Attention style (docs/ATTENTION_STYLE.md) ────────────────────────────────
+
+/**
+ * The focus-dial constants — `profile.focusStyle` engine modifiers. Every
+ * value traces to docs/ATTENTION_STYLE.md (per-number extractions in
+ * docs/research/EXTRACTED_PARAMETERS.md "Attention style"). Absent dials
+ * never read these: an unset `focusStyle` reproduces today's behavior
+ * byte-for-byte (pinned by the guard test in focus-style.test.ts).
+ */
+export const FOCUS_TUNING = {
+  /**
+   * loadShape §4 — how a day is cut. `shorter-varied` caps the cost of a
+   * single attention lapse with more, shorter, interleaved blocks (RT-
+   * variability tau g = 0.99, Kofler 2013; variety as stimulation, Söderlund
+   * 2016); `fewer-longer` consolidates (adults show ~60% of the child
+   * magnitude). Minute floors are calibrated defaults, user-tunable.
+   */
+  minutesPerEventShort: 105,
+  maxEventsShort: 11,
+  minBlockShortMin: 20,
+  minutesPerEventLong: 200,
+  maxEventsLong: 7,
+  minBlockLongMin: 45,
+  /** §4 — placement-scorer term: penalize same-category adjacency for
+   *  `shorter-varied` (interleave), reward it for `fewer-longer`. Sized so
+   *  that with the plain adjacency bonus (0.25) it outweighs the window-
+   *  center pull (max 0.5): consolidation must actually consolidate. */
+  sameCategoryAdjacency: 0.3,
+  /**
+   * recharge §3 — when `engaged`, mastery/control minutes (practice, create)
+   * count toward the leisure/you-time restoration lens at this discounted
+   * weight — deliberately below movement (≈1.0) and green time (≈0.8);
+   * Sonnentag & Fritz 2007 mastery/control recovery, labeled a heuristic.
+   */
+  masteryRestorativeWeight: 0.45,
+  /**
+   * activation §1 — placement bonus for hard-to-start work starting directly
+   * AFTER an already-placed block (behavioral momentum, Mace 1988;
+   * temptation bundling, Milkman 2014; within the [0, +0.25] band the
+   * reward-pathway findings justify, Volkow 2011).
+   */
+  anchorAfterBonus: 0.25,
+  /**
+   * §1 — task-specific engagement, the floor under the person's own `appeal`
+   * (which always wins outright: love → 1, dread → 0). Signals: a featured
+   * interest / tracked release, the leisure vs obligation character the USER
+   * gave the entity (want-to vs have-to, Milyavskaya 2015), novelty for
+   * one-off adds (ICNU's N), and mild category priors explicit signals
+   * override. Calibrated defaults, labeled in docs/ATTENTION_STYLE.md.
+   */
+  engagementBase: 0.4,
+  engagementInterest: 0.35,
+  engagementLeisure: 0.3,
+  engagementObligation: 0.3,
+  engagementNovelty: 0.1,
+  engagementCategoryPrior: 0.15,
+  /** §2 — a block is hyperfocus-prone above this engagement (interest-
+   *  triggered, never difficulty-triggered — Ashinoff & Abu-Akel 2021). */
+  hyperfocusEngagement: 0.65,
+  /** §1 — the activation wall: cost = base − slope·engagement, then eased by
+   *  urgency (a due-now task activates on its own — delay aversion). A block
+   *  scaffolds at cost ≥ activationCostHigh. */
+  activationBase: 0.85,
+  activationSlope: 0.7,
+  urgencyRelief: 0.6,
+  activationCostHigh: 0.7,
+  activationCostDefault: 0.3,
+  /**
+   * disengagement §2 — transition buffer after high-interest blocks, sized
+   * past one "just one more" re-engagement cycle (mean minimum hyperfocus
+   * episode 8–18 min, Groen 2020); the pre-sleep variant is wider because
+   * the AHQ's own cost priority puts sleep first (Hupfeld 2024).
+   */
+  stickyBufferMin: 15,
+  stickyBufferPreSleepMin: 25,
+  /** §1/§2 asymmetry — a DREADED block is hard to enter (extra runway before
+   *  its start when the activation dial is on) and fast to leave (no reset
+   *  period after; its end is a relief moment, not a momentum anchor). */
+  dreadLeadInMin: 10,
+  /**
+   * Intra-block phases §7 — the time-shape of the §1 scaffold (ease-in) and
+   * a §2 landing (wrap-up). EXISTENCE is the evidenced part: task starts pay
+   * a goal-reconstruction cost (memory-for-goals, Altmann & Trafton 2002;
+   * real-interruption resumption lag averages 25 min 26 s, Mark 2005), and a
+   * ~1-minute end-of-session ready-to-resume note (where I stopped + the
+   * next step) removes most attention residue (Leroy 2009; Leroy & Glomb
+   * 2018). The minute SHARES below are calibrated defaults, labeled as such
+   * in docs/ATTENTION_STYLE.md — the studies justify the phases, never these
+   * exact fractions.
+   */
+  phaseMinBlockMin: 30,
+  phaseWarmUpFrac: 0.15,
+  phaseWarmUpMinMin: 5,
+  phaseWarmUpMaxMin: 15,
+  phaseWrapUpFrac: 0.08,
+  phaseWrapUpMinMin: 3,
+  phaseWrapUpMaxMin: 8,
+  /** timeSense §5 — transition breathing room between placed goal blocks
+   *  doubles (GAP 10 → 20): variance is the bigger problem than bias
+   *  (precision g = 0.66 > accuracy g = 0.40, Zheng 2022). */
+  optimisticGapMin: 20,
+  /**
+   * focusWindow §6 — trapezoid-with-tail kernel on the energy curve. Shape
+   * from pharmacokinetics read purely as curve geometry (Volkow 2005; Kimko
+   * 1999; Lin 2022); amplitude is a design choice calibrated to the workout
+   * (+0.05…0.12) and nap (+0.12) kernel family, labeled as such.
+   * ramp R = clamp(fwRampFrac·d, fwRampMinMin, fwRampMaxMin); hold fwAmp;
+   * tail τ = clamp(fwTaperFrac·d, fwTaperMinMin, fwTaperMaxMin)/2;
+   * guard d > fwGuardStartMin ⇒ A × max(fwGuardFloor, 1 − (d − 240)/600).
+   */
+  fwAmp: 0.1,
+  fwRampFrac: 0.25,
+  fwRampMinMin: 20,
+  fwRampMaxMin: 45,
+  fwTaperFrac: 0.3,
+  fwTaperMinMin: 45,
+  fwTaperMaxMin: 90,
+  fwGuardStartMin: 240,
+  fwGuardFloor: 0.6,
 } as const;
 
 // ── Spaced practice / retention (retention.ts) ───────────────────────────────

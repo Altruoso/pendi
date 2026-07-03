@@ -7,7 +7,8 @@
 		GoalCategory,
 		NatureTag,
 		TimeWindow,
-		Weekday
+		Weekday,
+		TaskAppeal
 	} from '@pendi/types';
 	import { natureDefaultsForCategory, unplacedGoals } from '@pendi/engine';
 	import { filterGoalPresets, inferRegion, type GoalPreset } from '@pendi/presets';
@@ -111,6 +112,15 @@
 		const next = eff.includes(tag) ? eff.filter((t) => t !== tag) : [...eff, tag];
 		$formData.goals = $formData.goals.map((x) =>
 			x.label === g.label ? { ...x, natures: next } : x
+		);
+	}
+
+	// Per-practice appeal — the person's own call on THIS practice; tap again
+	// to clear (docs/ATTENTION_STYLE.md: never assumed from the category).
+	function toggleAppeal(g: Goal, v: TaskAppeal) {
+		const next = g.appeal === v ? undefined : v;
+		$formData.goals = $formData.goals.map((x) =>
+			x.label === g.label ? { ...x, appeal: next } : x
 		);
 	}
 
@@ -450,6 +460,27 @@
 									onclick={() => toggleNature(g, n.v)}
 								>
 									{n.l}
+								</button>
+							{/each}
+						</div>
+					</div>
+					<div class="space-y-1">
+						<Label class="text-xs">
+							How it sits with you
+							<span class="text-muted-foreground font-normal">(optional)</span>
+						</Label>
+						<div class="flex flex-wrap gap-1.5">
+							{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+								{@const on = g.appeal === a.v}
+								<button
+									type="button"
+									aria-pressed={on}
+									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+										? 'border-primary/50 bg-primary/10 font-medium'
+										: 'text-muted-foreground hover:bg-muted'}"
+									onclick={() => toggleAppeal(g, a.v as TaskAppeal)}
+								>
+									{a.l}
 								</button>
 							{/each}
 						</div>

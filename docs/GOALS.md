@@ -70,7 +70,8 @@ PLUS social-tagged blocks in other budgets (the funeral still carries
 connection), and `leisureMin` sums leisure-character minutes everywhere.
 
 **The leisure lens** (`QuotaReport.leisure`, band 1–5 h/cycle): a lens,
-never a quota. Leisure is simultaneously a *need* (recovery — Sonnentag
+never a quota. (With `focusStyle.recharge = "engaged"` set, mastery/create
+minutes count toward it at a discounted weight — [`ATTENTION_STYLE.md`](ATTENTION_STYLE.md) §3.) Leisure is simultaneously a *need* (recovery — Sonnentag
 2007; well-being rises with discretionary time to ~2 h — Sharif 2021), a
 *luxury* not every day can afford (time poverty — Giurge, Whillans &
 West 2020: thin leisure on a loaded day is circumstance, never a

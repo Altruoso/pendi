@@ -2,7 +2,7 @@
 	import { LayerCake, Svg } from 'layercake';
 	import { scaleBand } from 'd3-scale';
 	import { max } from 'd3-array';
-	import { DateFormatter, parseDate } from '@internationalized/date';
+	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
 
 	/**
@@ -74,11 +74,7 @@
 	};
 	const fmt = (m: number): string => (unit === 'h' ? `${Math.round(m / 30) / 2}h` : `${m}m`);
 
-	const dayFmt = new DateFormatter(
-		typeof navigator !== 'undefined' ? navigator.language : 'en-US',
-		{ month: 'short', day: 'numeric' }
-	);
-	const dayLabel = (iso: string): string => dayFmt.format(parseDate(iso).toDate('UTC'));
+	const dayLabel = (iso: string): string => formatCalendarDate(iso);
 </script>
 
 <div class={cn('h-28 w-full', className)}>

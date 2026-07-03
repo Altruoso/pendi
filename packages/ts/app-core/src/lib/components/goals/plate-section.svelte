@@ -192,14 +192,22 @@
 		<Checkbox checked={false} onCheckedChange={(v) => setDone(t, Boolean(v))} aria-label="Done" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-sm">{t.title}</span>
-			{#if t.remindAt || t.deadline || t.goalLabel}
+			{#if t.remindAt || t.deadline || t.goalLabel || t.subtasks?.length}
 				<span class="block text-xs text-muted-foreground">
 					{[
 						t.remindAt ? `remind ${dueLabel(t.remindAt)}` : t.deadline ? `due ${t.deadline}` : null,
-						t.goalLabel ? `for ${t.goalLabel}` : null
+						t.goalLabel ? `for ${t.goalLabel}` : null,
+						t.subtasks?.length
+							? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps`
+							: null
 					]
 						.filter(Boolean)
 						.join(' · ')}
+				</span>
+			{/if}
+			{#if t.firstStep}
+				<span class="block truncate text-xs text-muted-foreground italic">
+					Start small: {t.firstStep}
 				</span>
 			{/if}
 		</span>

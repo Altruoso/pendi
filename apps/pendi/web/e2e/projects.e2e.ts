@@ -1,0 +1,208 @@
+import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
+
+// The Projects surface end to end against the real stack (docs/PROJECTS.md):
+// create a project through the manual form, decompose it into steps with a
+// dependency, log reality, and watch the deterministic schedule react — all
+// with zero AI keys, which is exactly the floor the feature guarantees. The
+// selectors are roles/labels on purpose; the suite doubles as an a11y check.
+
+async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
+	const { token, email } = await mintSession(request, { name: 'Project User' });
+	await seedProfile(request, token);
+	await formLogin(page, email, MOCK_PASSWORD);
+	await expectDayView(page);
+}
+
+test.describe('projects: the deterministic floor, through the manual forms', () => {
+	test('renders ready for a signed-in user, never the guest wall', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await expect(page).toHaveURL(/\/projects$/);
+		await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Log in' })).toHaveCount(0);
+		// A fresh account sees the warm invitation, not a bare shell.
+		await expect(page.getByText("Something you're building")).toBeVisible();
+	});
+
+	test('create → decompose → depend → log: the schedule reacts', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+
+		// Create the project through the form (the same fields create_project takes).
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Ship the zine');
+		await page.getByRole('button', { name: 'Create project' }).click();
+
+		// The new project opens expanded, with the empty-schedule invitation.
+		await expect(page.getByText('Ship the zine')).toBeVisible();
+		await expect(page.getByText('Add a step or two and the schedule appears.')).toBeVisible();
+
+		// First step: 2h of writing.
+		await page.getByRole('button', { name: 'Add step' }).click();
+		await page.getByLabel('The step').fill('Write the eight pages');
+		await page.getByLabel('Likely effort (minutes)').fill('120');
+		await page.getByRole('button', { name: 'Add step', exact: true }).last().click();
+		await expect(page.getByText('Write the eight pages')).toBeVisible();
+		await expect(page.getByText('up next')).toBeVisible();
+
+		// Second step waits on the first — the dependency chip names it.
+		await page.getByRole('button', { name: 'Add step' }).first().click();
+		await page.getByLabel('The step').fill('Print and bind');
+		await page.getByLabel('Likely effort (minutes)').fill('60');
+		await page.getByRole('button', { name: 'Write the eight pages', exact: true }).click();
+		await page.getByRole('button', { name: 'Add step', exact: true }).last().click();
+		await expect(page.getByText('Print and bind')).toBeVisible();
+		await expect(page.getByText('waits on Write the eight pages')).toBeVisible();
+
+		// The schedule appeared: a projected finish and a health chip, calmly.
+		await expect(page.getByText(/Finishes ≈/)).toBeVisible();
+		await expect(page.getByText('On track')).toBeVisible();
+
+		// Reality: finish the writing; the second step unblocks and leads.
+		await page.getByLabel('Mark Write the eight pages done').click();
+		await expect(page.getByText('waits on Write the eight pages')).toHaveCount(0);
+
+		// Log time on the survivor through the popover (one-tap reality).
+		await page.getByLabel('Log time on Print and bind').click();
+		await page.getByRole('button', { name: '+30m' }).click();
+		await expect(page.getByText('1 of 2 steps')).toBeVisible();
+	});
+
+	test('delete confirms through a dialog, never silently', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('A passing thought');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page.getByText('A passing thought')).toBeVisible();
+
+		await page.getByRole('button', { name: 'Delete' }).click();
+		await expect(page.getByText('Delete "A passing thought"?')).toBeVisible();
+		await page.getByRole('button', { name: 'Keep it' }).click();
+		// The dialog animates out; wait for it to be gone so the page's Delete
+		// button is the only one left (CI machines lose this race).
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByText('A passing thought')).toBeVisible();
+
+		await page.getByRole('button', { name: 'Delete' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+		await expect(page.getByText('A passing thought')).toHaveCount(0);
+	});
+	test('create never fails silently: a cleared step estimate surfaces an error', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Quiet failure hunt');
+		// Manual step row (zero AI keys), then invalidate its minutes.
+		await page.getByRole('button', { name: 'Add a step' }).click();
+		await page.getByLabel('Step 1', { exact: true }).fill('Only step');
+		await page.getByLabel('Step 1 minutes').fill('3'); // below min(5)
+		await page.getByRole('button', { name: 'Create project' }).click();
+		// The button is no longer a dead end: an error line appears.
+		await expect(page.getByRole('alert')).toBeVisible();
+		// Fix it and create for real.
+		await page.getByLabel('Step 1 minutes').fill('30');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page.getByText('Quiet failure hunt')).toBeVisible();
+		await expect(page.getByText('Only step')).toBeVisible();
+	});
+
+	test('board and timeline views: menu-move persists, bars carry labels', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Board trip');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page.getByText('Add a step or two and the schedule appears.')).toBeVisible();
+		await page.getByRole('button', { name: 'Add step' }).click();
+		await page.getByLabel('The step').fill('Sand the frame');
+		await page.getByLabel('Likely effort (minutes)').fill('60');
+		await page.getByRole('button', { name: 'Add step', exact: true }).last().click();
+		await expect(page.getByText('Sand the frame')).toBeVisible();
+
+		// Board: the card starts in To do; the menu moves it (drag is a
+		// desktop-only enhancement HTML5 events cannot exercise here).
+		await page.getByRole('tab', { name: 'Board' }).click();
+		await expect(page.getByRole('group', { name: 'To do column' })).toBeVisible();
+		await page.getByRole('button', { name: 'Step actions for Sand the frame' }).click();
+		await page.getByRole('menuitem', { name: 'Move to In progress' }).click();
+		// The card lands in its new column before we trust persistence.
+		await expect(
+			page.getByRole('group', { name: 'In progress column' }).getByText('Sand the frame')
+		).toBeVisible();
+		// Persisted: reload, reopen, still in progress.
+		await page.reload();
+		await page.getByRole('button', { name: /Board trip/ }).click();
+		await page.getByRole('tab', { name: 'Board' }).click();
+		await page.getByRole('button', { name: 'Step actions for Sand the frame' }).click();
+		await expect(page.getByRole('menuitem', { name: 'Move to To do' })).toBeVisible();
+		await page.keyboard.press('Escape');
+
+		// Timeline: the bar announces itself with dates.
+		await page.getByRole('tab', { name: 'Timeline' }).click();
+		await expect(page.getByLabel(/Sand the frame, \d\d\/\d\d to \d\d\/\d\d/)).toBeVisible();
+		await expect(page.getByText('today', { exact: true })).toBeVisible();
+	});
+
+	test('a project past its date moves to the calm shelf and comes back with a new date', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await page.getByRole('button', { name: 'New project' }).click();
+		await page.getByLabel('What are you building?').fill('Yesterday thing');
+		await page.getByLabel('Finish by (optional)').fill('2026-01-01');
+		await page.getByRole('button', { name: 'Create project' }).click();
+
+		// Straight onto the derived shelf: collapsed section with the count.
+		const shelf = page.getByRole('button', { name: /Past their date/ });
+		await expect(shelf).toBeVisible();
+		await shelf.click();
+		// The freshly created project is already expanded inside the shelf.
+		await expect(page.getByText('Yesterday thing')).toBeVisible();
+		await expect(page.getByText('Pendi paused its sessions', { exact: false })).toBeVisible();
+
+		// Give it a new date → it returns to the active list.
+		await page.getByRole('button', { name: 'Give it a new date' }).click();
+		await page.getByLabel('Finish by (optional)').fill('2027-01-01');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByRole('button', { name: /Past their date/ })).toHaveCount(0);
+		await expect(page.getByText('Yesterday thing')).toBeVisible();
+	});
+});
+
+test.describe('the focus settings page persists dials', () => {
+	test('a dial picked in How you focus survives a reload', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/settings/focus');
+		await expect(page.getByRole('heading', { name: 'How you focus', exact: true })).toBeVisible();
+
+		// Pick a side; the quiet autosave persists it.
+		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
+		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+
+		// Tap again to clear — unset must mean exactly the usual planning.
+		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
+		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+	});
+});

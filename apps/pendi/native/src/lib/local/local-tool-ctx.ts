@@ -11,6 +11,7 @@ import {
 import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
 import { makeLocalExams } from './local-exams';
+import { makeLocalProjects } from './local-projects';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -50,6 +51,9 @@ export function makeLocalToolCtx(
 	// The same deterministic exam planner the manual form uses on-device — the
 	// chat tool and the form share one door, so AI is never a gate the form isn't.
 	const exams = makeLocalExams(repos, engine, core);
+	// The same on-device projects service the manual Projects page uses — one
+	// door for the form and the chat tool (docs/PROJECTS.md).
+	const projects = makeLocalProjects(repos, engine, core);
 	return {
 		userId: LOCAL_USER,
 		profile,
@@ -68,9 +72,27 @@ export function makeLocalToolCtx(
 		pursuits: {
 			list: (_userId) => repos.pursuits.listByUser(LOCAL_USER),
 			create: (_userId, req) => core.createPursuit(req),
+			update: async (_userId, id, req) => {
+				// Mirrors the server's PursuitsService.update closely enough for the
+				// appeal/status patches the chat tools send (completedAt stamping on
+				// done transitions lives in the manual path; set_task_appeal never
+				// touches status).
+				const updated = await repos.pursuits.patch(LOCAL_USER, id, req as never);
+				if (!updated) throw new Error('No such pursuit');
+				return updated;
+			},
 			logProgress: (_userId, id, req, source) => core.logPursuitProgress(id, req, source),
 			planFinishPush: (_userId, id, req, source) => core.planFinishPush(id, req, source),
 			cancelFinishPush: (_userId, id) => core.cancelFinishPush(id)
+		},
+		projects: {
+			list: (_userId) => projects.getProjects(),
+			detail: (_userId, id) => projects.getProject(id),
+			create: (_userId, req) => projects.createProject(req),
+			update: (_userId, id, req) => projects.updateProject(id, req),
+			addStep: (_userId, id, req) => projects.addProjectStep(id, req),
+			updateStep: (_userId, id, sid, req) => projects.updateProjectStep(id, sid, req),
+			logStep: (_userId, id, sid, req, source) => projects.logProjectStep(id, sid, req, source)
 		},
 
 		// ── Single-repo ports → @pendi/data classes verbatim ─────────────────
@@ -118,9 +140,12 @@ export function makeLocalToolCtx(
 			}
 		},
 		exams: {
-			// On-device exam planning — the chat tool delegates to the same
+			// On-device exam planning — the chat tools delegate to the same
 			// deterministic planner the manual form uses, so both doors stay in sync.
-			create: (_userId, req) => exams.createExamPlan(req)
+			create: (_userId, req) => exams.createExamPlan(req),
+			list: () => exams.getExamPlans(),
+			update: (_userId, id, req) => exams.updateExamPlan(id, req),
+			confirm: (_userId, id, req) => exams.confirmExamPlan(id, req)
 		}
 	};
 }

@@ -5,19 +5,31 @@ const Input = z.object({
   message: z.string().min(1).max(300),
   dueAt: z.iso.datetime(),
   email: z.boolean().default(false),
+  priority: z.number().int().min(0).max(3).optional(),
+  notBefore: z.iso.datetime().optional(),
 });
 
 export const createReminderTool: LlmTool = {
   declaration: {
     name: "create_reminder",
     description:
-      'Schedule a one-off nudge at a specific datetime ("remind me Friday 6pm to confirm the venue"). For tasks with substance prefer create_todo.',
+      'Schedule a one-off nudge at a specific datetime ("remind me Friday 6pm to confirm the venue"). For tasks with substance prefer create_todo. priority P0-P3 (0 = most important) only when the user\'s words carry weight ("this one really matters"); notBefore hides it until that instant (a registration that opens later).',
     input_schema: {
       type: "object",
       properties: {
         message: { type: "string" },
         dueAt: { type: "string", description: "ISO datetime" },
         email: { type: "boolean" },
+        priority: {
+          type: "integer",
+          minimum: 0,
+          maximum: 3,
+          description: "P0-P3, 0 = most important. Only when the user says so.",
+        },
+        notBefore: {
+          type: "string",
+          description: "ISO datetime: not surfaced before this instant.",
+        },
       },
       required: ["message", "dueAt"],
     },
@@ -28,6 +40,8 @@ export const createReminderTool: LlmTool = {
       message: req.message,
       dueAt: req.dueAt,
       email: req.email,
+      priority: req.priority,
+      notBefore: req.notBefore,
       status: "pending",
       createdAt: new Date().toISOString(),
     });

@@ -30,6 +30,11 @@ export const getDayPlanTool: LlmTool = {
           end: b.end.slice(11, 16),
           kind: b.kind,
           recurring: b.recurring,
+          // Honesty riders: a reserved-but-waiting project session names what
+          // it waits on (never tell the user to start it); outcome shows
+          // done/skipped marks so nothing gets re-marked or double-booked.
+          ...(b.blockedBy ? { blockedBy: b.blockedBy } : {}),
+          ...(b.outcome ? { outcome: b.outcome } : {}),
         })),
       },
       summary: `Read the plan for ${date}`,

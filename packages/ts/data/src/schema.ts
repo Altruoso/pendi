@@ -35,6 +35,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS reader_folder SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS item_read SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS pursuit SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS project SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS project_step SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS project_member SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS rhythm SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS cycle_log SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS journal SCHEMALESS;
@@ -85,6 +88,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS item_read_user ON item_read FIELDS user;
     DEFINE INDEX IF NOT EXISTS pursuit_user ON pursuit FIELDS user;
     DEFINE INDEX IF NOT EXISTS pursuit_user_media ON pursuit FIELDS user, mediaId;
+    DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
+    DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
+    DEFINE INDEX IF NOT EXISTS project_step_user ON project_step FIELDS user;
+    DEFINE INDEX IF NOT EXISTS project_member_project ON project_member FIELDS project;
+    DEFINE INDEX IF NOT EXISTS project_member_user ON project_member FIELDS user;
     DEFINE INDEX IF NOT EXISTS cycle_log_user_date ON cycle_log FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS journal_user_date ON journal FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS user_block_blocker ON user_block FIELDS blocker;

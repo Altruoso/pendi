@@ -34,6 +34,7 @@ import type {
   UpdatePursuitRequest,
 } from "@pendi/types";
 import { pursuitCoachingUid, pursuitStudyUid } from "./pursuits.js";
+import { rruleFor } from "./time.js";
 
 /** The slice of a goal/exam preset the planner reads — structural so callers
  *  can pass @pendi/presets' `GoalPreset[]` without the engine depending on it. */
@@ -152,10 +153,7 @@ function coachingBlock(
     title: `${label} coaching`,
     kind: "work",
     activityType: "focus",
-    rrule:
-      coaching.days.length >= 7
-        ? "FREQ=DAILY"
-        : `FREQ=WEEKLY;BYDAY=${[...coaching.days].join(",")}`,
+    rrule: rruleFor([...coaching.days]),
     startLocal: coaching.start,
     durationMin: classDurationMin(coaching.start, coaching.end),
     goal: label,

@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
-  AvatarRepository,
   CircleMembershipRepository,
   FriendshipRepository,
   StoryRepository,
@@ -36,6 +35,7 @@ import {
 import { RealtimeService } from '../realtime/realtime.service';
 import { StorageService } from '../storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { UserResolver } from '../db/user-resolver.service';
 
 /** Story media presigned-GET lifetime — short; the viewer re-mints on demand. */
 const STORY_GET_TTL = 5 * 60; // 5 min
@@ -65,7 +65,7 @@ export class StoriesService {
     private readonly members: CircleMembershipRepository,
     private readonly blocks: UserBlockRepository,
     private readonly users: UserRepository,
-    private readonly avatars: AvatarRepository,
+    private readonly userResolver: UserResolver,
     private readonly storage: StorageService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -421,19 +421,7 @@ export class StoriesService {
     return slide;
   }
 
-  private async resolvePublicUsers(
-    ids: string[],
-  ): Promise<Map<string, PublicUser>> {
-    const uniq = [...new Set(ids)];
-    const map = new Map<string, PublicUser>();
-    for (const id of uniq) {
-      const u = await this.users.publicById(id);
-      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
-    }
-    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
-    for (const [id, u] of map) {
-      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
-    }
-    return map;
+  private resolvePublicUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    return this.userResolver.resolve(ids);
   }
 }

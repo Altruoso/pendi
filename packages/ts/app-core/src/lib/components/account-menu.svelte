@@ -17,6 +17,7 @@
 		ChevronRight,
 		HeartPulse,
 		ListChecks,
+		FolderKanban,
 		Moon,
 		Settings,
 		Sparkles,
@@ -142,7 +143,8 @@
 				sfSymbol: 'checklist',
 				badge: reminderCount ? String(reminderCount) : undefined
 			},
-			{ id: 'reader', label: 'Reader', sfSymbol: 'newspaper' }
+			{ id: 'reader', label: 'Reader', sfSymbol: 'newspaper' },
+			{ id: 'projects', label: 'Projects', sfSymbol: 'folder' }
 		];
 		if (health.visible) {
 			if (health.status === 'available')
@@ -188,6 +190,9 @@
 				break;
 			case 'reader':
 				void goto(resolve('/reader'));
+				break;
+			case 'projects':
+				void goto(resolve('/projects'));
 				break;
 			case 'settings':
 				void goto(resolve('/settings'));
@@ -266,6 +271,10 @@
 		open = false;
 		void goto(resolve('/reader'));
 	}
+	function openProjects() {
+		open = false;
+		void goto(resolve('/projects'));
+	}
 	function openRecreate() {
 		open = false;
 		confirmOpen = true;
@@ -342,6 +351,14 @@
 	>
 		<Newspaper class="size-4 shrink-0 text-muted-foreground" />
 		<span class="flex-1">Reader</span>
+	</button>
+	<button
+		type="button"
+		onclick={openProjects}
+		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+	>
+		<FolderKanban class="size-4 shrink-0 text-muted-foreground" />
+		<span class="flex-1">Projects</span>
 	</button>
 
 	<div class="my-1 border-t"></div>

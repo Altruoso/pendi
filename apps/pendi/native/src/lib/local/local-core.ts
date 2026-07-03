@@ -7,6 +7,8 @@ import type {
 	HealthSnapshot,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
+	Project,
+	ProjectStep,
 	Pursuit,
 	PursuitLogEntry,
 	SaveOverrideRequest,
@@ -30,7 +32,10 @@ type Engine = typeof import('@pendi/engine');
  * chat tool), defaulting to 'user'.
  */
 export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
-	const todayStr = () => new Date().toISOString().slice(0, 10);
+	// The DEVICE's wall-clock date, never UTC: on-device the user's clock is
+	// the system clock, and the UI requests plans for local dates — a UTC
+	// anchor would disagree with it for hours every day off-meridian.
+	const todayStr = () => engine.todayInTz();
 	const nowIso = () => new Date().toISOString();
 
 	async function currentVersion(date: string): Promise<ScheduleVersion | null> {
@@ -65,10 +70,28 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		// Pursuits work fully offline: suggestion blocks + quota reports come
 		// from the same engine code the server runs.
 		const pursuits = await repos.pursuits.listByUser(LOCAL_USER).catch(() => []);
+		// Active projects + their steps: the day mirrors the ideal timeline's
+		// planned sessions, ahead of pursuit leisure (docs/PROJECTS.md) —
+		// mirrors PlansService exactly.
+		const projects = (
+			await repos.projects.listByUser(LOCAL_USER).catch(() => [] as Project[])
+		).filter((p) => p.status === 'active');
+		const projectSteps: Record<string, ProjectStep[]> = {};
+		if (projects.length) {
+			for (const p of projects) projectSteps[p.id] = [];
+			const steps = await repos.projectSteps
+				.listByUser(LOCAL_USER)
+				.catch(() => [] as ProjectStep[]);
+			for (const s of steps) projectSteps[s.projectId]?.push(s);
+		}
 		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
 			health,
 			nextWakeOverride,
-			pursuits
+			pursuits,
+			projects,
+			projectSteps,
+			// The ideal timeline anchors at the real today, like the server.
+			projectsRefDate: todayStr()
 		});
 	}
 

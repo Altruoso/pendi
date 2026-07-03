@@ -15,6 +15,7 @@ const Input = z.object({
   natures: z
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
     .optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
 });
 
 /** Mirrors the event editor form 1:1 — same fields, same semantics. */
@@ -39,6 +40,12 @@ export const addEventTool: LlmTool = {
           enum: ["movement", "focus", "leisure", "rest", "meal", "other"],
           description:
             "The time's character: 'focus' = the mind at work, 'movement' = the body, 'leisure' = restorative play.",
+        },
+        appeal: {
+          type: "string",
+          enum: ["dread", "neutral", "love"],
+          description:
+            "How THIS task sits with the user, ONLY when they said so ('I hate doing taxes' -> dread; 'I could paint all night' -> love). Their words, never your guess: dread gets a first step and honest padding, love gets landing room. Omit otherwise.",
         },
         natures: {
           type: "array",
@@ -67,6 +74,7 @@ export const addEventTool: LlmTool = {
           kind: req.kind,
           activityType: req.activityType,
           ...(req.natures?.length ? { natures: req.natures } : {}),
+          ...(req.appeal ? { appeal: req.appeal } : {}),
         },
       },
       "llm",

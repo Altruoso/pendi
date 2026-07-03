@@ -161,6 +161,101 @@
 					url: 'https://www.seriousleisure.net/concepts.html'
 				}
 			]
+		},
+		{
+			group: 'Projects & honest estimates',
+			items: [
+				{
+					cite: 'Kelley & Walker (1959): critical-path planning and scheduling',
+					grounds: 'which steps can slip and which cannot (float and the critical path)',
+					url: 'https://mosaicprojects.com.au/PDF/PM-History_Critical_Path_Planning_&_Scheduling_Kelley_and_Walker_1959.pdf'
+				},
+				{
+					cite: 'MacCrimmon & Ryavec (1962): an analytical study of the PERT assumptions',
+					grounds: 'three-point effort estimates, and why computed finish dates lean optimistic',
+					url: 'https://www.rand.org/pubs/research_memoranda/RM3408.html'
+				},
+				{
+					cite: 'Geekie & Steyn (2008): buffer sizing for critical chain project management',
+					grounds: 'one pooled, visible buffer instead of padding every step',
+					url: 'https://sajie.journals.ac.za/pub/article/view/107'
+				},
+				{
+					cite: 'Buehler, Griffin & Ross (1994): exploring the planning fallacy',
+					grounds: 'why your estimate is treated as the hopeful case, kindly',
+					url: 'https://doi.org/10.1037/0022-3514.67.3.366'
+				},
+				{
+					cite: 'Smith (1956): various optimizers for single-stage production',
+					grounds: "which project gets today's session (weighted shortest job first)",
+					url: 'https://doi.org/10.1002/nav.3800030106'
+				},
+				{
+					cite: 'Mark, Gonzalez & Harris (2005): no task left behind?',
+					grounds: 'the 25-minute cost of switching projects mid-day',
+					url: 'https://doi.org/10.1145/1054972.1055017'
+				},
+				{
+					cite: 'GAO (2015): schedule assessment guide',
+					grounds: 'merge bias, and promising the safe date rather than the perfect one',
+					url: 'https://www.gao.gov/products/gao-16-89g'
+				}
+			]
+		},
+		{
+			group: 'How you focus',
+			items: [
+				{
+					cite: 'Gawrilow, Gollwitzer & Oettingen (2011): if-then plans and delay of gratification in ADHD',
+					grounds: 'the when-then scaffold on hard-to-start blocks',
+					url: 'https://doi.org/10.1007/s10608-010-9309-z'
+				},
+				{
+					cite: 'Volkow et al. (2011): motivation and the dopamine reward pathway in ADHD',
+					grounds: 'pairing dull work with something engaging, right after it',
+					url: 'https://doi.org/10.1038/mp.2010.97'
+				},
+				{
+					cite: 'Milkman, Minson & Volpp (2014): temptation bundling',
+					grounds: 'why the engaging anchor sits directly before the hard block',
+					url: 'https://doi.org/10.1287/mnsc.2013.1784'
+				},
+				{
+					cite: 'Ashinoff & Abu-Akel (2021): hyperfocus, the forgotten frontier of attention',
+					grounds: 'landing room after absorbing blocks, and cues that actually land',
+					url: 'https://doi.org/10.1007/s00426-019-01245-8'
+				},
+				{
+					cite: 'Groen et al. (2020): hyperfocus experiences in adults',
+					grounds: 'buffer sizes from real episode lengths (most adults know the feeling)',
+					url: 'https://doi.org/10.1016/j.ridd.2020.103789'
+				},
+				{
+					cite: 'Kofler et al. (2013): reaction-time variability in ADHD, a 319-study meta-analysis',
+					grounds: 'shorter varied blocks that cap the cost of a wandering minute',
+					url: 'https://doi.org/10.1016/j.cpr.2013.06.001'
+				},
+				{
+					cite: 'Söderlund, Sikström & Smart (2007): noise improves cognition in ADHD',
+					grounds: 'why "engaged" recharge is a dial, not a default',
+					url: 'https://doi.org/10.1111/j.1469-7610.2007.01749.x'
+				},
+				{
+					cite: 'Zheng, Wang, Chiu & Shum (2022): time perception deficits, a meta-analysis',
+					grounds: 'the optimistic time-sense dial widening buffers over shifting estimates',
+					url: 'https://doi.org/10.1177/1087054720978557'
+				},
+				{
+					cite: 'Safren et al. (2010): CBT for adult ADHD, a randomized controlled trial',
+					grounds: 'breaking work into steps sized to your own attention span',
+					url: 'https://doi.org/10.1001/jama.2010.1192'
+				},
+				{
+					cite: 'Albulescu et al. (2022): micro-breaks, a meta-analysis',
+					grounds: 'breaks that restore energy honestly (and what they cannot do)',
+					url: 'https://doi.org/10.1371/journal.pone.0272460'
+				}
+			]
 		}
 	];
 

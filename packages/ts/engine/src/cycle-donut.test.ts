@@ -28,7 +28,7 @@ const quota = (
   }) as QuotaReport;
 
 describe("cycleDonutModel — segments", () => {
-  it("returns five segments and an ideal ring of five, plus three lenses", () => {
+  it("returns the six segments and matching ideal ring, plus three lenses", () => {
     const m = cycleDonutModel({
       balance: balance(),
       quota: quota(),
@@ -37,13 +37,29 @@ describe("cycleDonutModel — segments", () => {
     expect(m.segments.map((s) => s.label)).toEqual([
       "Sleep",
       "Obligations",
+      "Projects",
       "You time",
       "Social",
       "Meals & easing",
     ]);
-    expect(m.ideal).toHaveLength(5);
+    // No project time -> a zero slice the renderer filters out entirely.
+    expect(m.segments.find((s) => s.label === "Projects")!.minutes).toBe(0);
+    expect(m.ideal).toHaveLength(6);
     expect(m.lenses).toHaveLength(3);
     // The 24h split sums to exactly a day.
+    expect(m.segments.reduce((n, s) => n + s.minutes, 0)).toBe(1440);
+  });
+
+  it("project minutes carve their own slice OUT of the obligated share", () => {
+    const m = cycleDonutModel({
+      balance: { ...balance(), projectMin: 60 },
+      quota: quota(),
+      profile: profile(),
+    });
+    const projects = m.segments.find((s) => s.label === "Projects")!;
+    const obligations = m.segments.find((s) => s.label === "Obligations")!;
+    expect(projects.minutes).toBe(60);
+    expect(obligations.minutes + projects.minutes).toBe(balance().obligatedMin);
     expect(m.segments.reduce((n, s) => n + s.minutes, 0)).toBe(1440);
   });
 

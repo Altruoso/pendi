@@ -12,6 +12,7 @@
 		cycleDonutModel,
 		groggyWindows,
 		projectedSleepCycle,
+		projectRefOfUid,
 		sleepGuidance
 	} from '@pendi/engine';
 	import { onMount, tick } from 'svelte';
@@ -55,6 +56,7 @@
 	import { treeState } from '$lib/tree-state.svelte.js';
 	import { consumePendingTree, openTreeStudio } from '$lib/tree-studio.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
+	import { projectsData } from '$lib/projects-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		moveBlock,
@@ -218,7 +220,11 @@
 	// preference, measured health, the to-do plate + its actions) here.
 	const widgetCtx = $derived.by(
 		(): WidgetContext => ({
-			plan,
+			// Never hand widgets a plan for a DIFFERENT day: while a day switch is
+			// in flight the held plan is the PREVIOUS date's, and stale content
+			// rendered as the new day reads as "same schedule" (wrong). Null +
+			// planLoading makes every plan-consuming widget show its own loader.
+			plan: plan && plan.date === dateStr ? plan : null,
 			profile,
 			date: dateStr,
 			isToday,
@@ -237,6 +243,14 @@
 				startFocus: (t) => {
 					pomoTodo = t;
 					pomoOpen = true;
+				}
+			},
+			projects: {
+				get list() {
+					return projectsData.active;
+				},
+				get steps() {
+					return projectsData.steps;
 				}
 			},
 			// `config` is replaced per-placement by the board; this is just the
@@ -300,62 +314,69 @@
 			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
 			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,
 			// and hands them over as a ready view-model the widget just renders.
-			dayView: {
-				model: dayModel,
-				relLabel,
-				isToday,
-				date: dateStr,
-				blocks: plan?.blocks ?? [],
-				energyCurve: plan?.energyCurve ?? [],
-				wake: plan?.wakeOverride ?? profile?.wake,
-				sleep: profile?.sleep,
-				sunrise: plan?.weather?.sunrise,
-				sunset: plan?.weather?.sunset,
-				weatherEvents: plan?.weather?.events ?? [],
-				melatonin,
-				groggy,
-				recBedtime,
-				recWake,
-				recWakeHint,
-				hour12: prefs.current.clock === '12h',
-				upNext: upNextBlock
-					? {
-							uid: upNextBlock.uid,
-							title: upNextBlock.title,
-							startLabel: clockOf(upNextBlock.start)
+			// Same date guard as ctx.plan above: while a day switch is in flight
+			// the held plan is the PREVIOUS date's, and the your-day detail must
+			// see empty blocks + planLoading, never yesterday rendered as today.
+			dayView: (() => {
+				const dayPlan = plan && plan.date === dateStr ? plan : null;
+				return {
+					model: dayModel,
+					relLabel,
+					isToday,
+					date: dateStr,
+					blocks: dayPlan?.blocks ?? [],
+					energyCurve: dayPlan?.energyCurve ?? [],
+					wake: dayPlan?.wakeOverride ?? profile?.wake,
+					sleep: profile?.sleep,
+					sunrise: dayPlan?.weather?.sunrise,
+					sunset: dayPlan?.weather?.sunset,
+					weatherEvents: dayPlan?.weather?.events ?? [],
+					melatonin: dayPlan ? melatonin : undefined,
+					groggy: dayPlan ? groggy : [],
+					recBedtime: dayPlan ? recBedtime : undefined,
+					recWake: dayPlan ? recWake : undefined,
+					recWakeHint: dayPlan ? recWakeHint : undefined,
+					hour12: prefs.current.clock === '12h',
+					upNext:
+						dayPlan && upNextBlock
+							? {
+									uid: upNextBlock.uid,
+									title: upNextBlock.title,
+									startLabel: clockOf(upNextBlock.start)
+								}
+							: null,
+					planDraftHref,
+					wakeOverride: dayPlan?.wakeOverride,
+					standingWake: profile?.wake,
+					focusRequest: timelineFocus ?? undefined,
+					offerFreeTime: () => (offerOpen = true),
+					addEvent: (startMin) => openAdd(startMin),
+					editBlock: (block) => openDetails(block),
+					moveBlock: commitMove,
+					resizeBlock: commitResize,
+					removeBlock: commitRemove,
+					setWake: async (value) => {
+						try {
+							await setWakeForDay(dateStr, value);
+							await refreshQuiet(false);
+							toast.success(`Wake set to ${value} for this day.`);
+						} catch (e) {
+							toast.error("Couldn't set the wake time.");
+							throw e;
 						}
-					: null,
-				planDraftHref,
-				wakeOverride: plan?.wakeOverride,
-				standingWake: profile?.wake,
-				focusRequest: timelineFocus ?? undefined,
-				offerFreeTime: () => (offerOpen = true),
-				addEvent: (startMin) => openAdd(startMin),
-				editBlock: (block) => openDetails(block),
-				moveBlock: commitMove,
-				resizeBlock: commitResize,
-				removeBlock: commitRemove,
-				setWake: async (value) => {
-					try {
-						await setWakeForDay(dateStr, value);
-						await refreshQuiet(false);
-						toast.success(`Wake set to ${value} for this day.`);
-					} catch (e) {
-						toast.error("Couldn't set the wake time.");
-						throw e;
+					},
+					clearWake: async () => {
+						try {
+							await clearWakeForDay(dateStr);
+							await refreshQuiet(false);
+							toast.success('Back to your usual wake.');
+						} catch (e) {
+							toast.error("Couldn't clear it.");
+							throw e;
+						}
 					}
-				},
-				clearWake: async () => {
-					try {
-						await clearWakeForDay(dateStr);
-						await refreshQuiet(false);
-						toast.success('Back to your usual wake.');
-					} catch (e) {
-						toast.error("Couldn't clear it.");
-						throw e;
-					}
-				}
-			}
+				};
+			})()
 		})
 	);
 
@@ -526,6 +547,33 @@
 		});
 		void goto(resolve('/'), { replaceState: true, keepFocus: true, noScroll: true });
 	});
+	// A project timeline's "See it on your day" deep-links here as
+	// /?d=<date>&w=your-day&focus=<uid>: the ?w= renders the Your-day detail
+	// straight away, and once the day's plan is built this pulses + scrolls
+	// its timeline to the block, then strips the one-shot params (keeping ?w=
+	// so the surface stays open and back-button friendly).
+	let focusConsumed = false;
+	$effect(() => {
+		if (view !== 'ready' || !plan || focusConsumed) return;
+		const f = page.url.searchParams.get('focus');
+		if (!f) return;
+		focusConsumed = true;
+		if (plan.blocks.some((b) => b.uid === f)) {
+			timelineFocus = { uid: f, n: (timelineFocus?.n ?? 0) + 1 };
+		} else {
+			// The linked session isn't on this day's plan (a too-full day
+			// trims; things reflow) — say so instead of landing nowhere.
+			toast.info("That session isn't on this day right now.", {
+				description: 'The plan reflows as things change; the timeline has the current picture.'
+			});
+		}
+		const u = new URL(page.url);
+		u.searchParams.delete('focus');
+		u.searchParams.delete('d');
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same-page query-string nav, no route to resolve()
+		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
+	});
+
 	// Tap = read first: the details dialog shows the full text the timeline
 	// clips; Edit is its explicit second step.
 	let detailsOpen = $state(false);
@@ -558,9 +606,67 @@
 		}
 	}
 
+	// ── Project session blocks are the ideal timeline's hand on the day, so
+	// editing one talks BACK to the project (docs/PROJECTS.md): a resize writes
+	// the step's per-day minute pin (the gantt shows it), a move writes a
+	// position-only override the placer honors, a removal pins the day to 0
+	// (a rest day for the step). Duration truth lives in the pin alone —
+	// never duplicated into an override — so the two surfaces can't drift.
+	const isProjectUid = (uid: string) => uid.startsWith('project-');
+	function projectRefOf(uid: string) {
+		return projectRefOfUid(
+			uid,
+			projectsData.items.map((li) => li.project.id)
+		);
+	}
+	/** Resolve a project block's step, loading the projects list on demand —
+	 *  a block can be edited before the fire-and-forget onMount load lands. */
+	async function projectRefFor(uid: string) {
+		let ref = projectRefOf(uid);
+		if (!ref && isProjectUid(uid)) {
+			await projectsData.load().catch(() => undefined);
+			ref = projectRefOf(uid);
+		}
+		return ref;
+	}
+	/** Write (or clear, with null) a step's per-day minute pin, reading the
+	 *  current pins fresh so concurrent edits on other days survive. Returns
+	 *  the previous value for undo. */
+	async function pinProjectDay(
+		ref: { projectId: string; stepId: string },
+		date: string,
+		minutes: number | null
+	): Promise<{ prev: number | null }> {
+		const detail = await api.getProject(ref.projectId);
+		const step = detail.steps.find((s) => s.id === ref.stepId);
+		if (!step) throw new Error('No such step');
+		const next: Record<string, number> = { ...(step.dayBudgets ?? {}) };
+		const prev = next[date] ?? null;
+		if (minutes == null) delete next[date];
+		else next[date] = Math.max(0, Math.min(1440, Math.round(minutes)));
+		await api.updateProjectStep(ref.projectId, ref.stepId, {
+			dayBudgets: Object.keys(next).length ? next : null
+		});
+		void projectsData.load();
+		return { prev };
+	}
+
 	async function commitMove(block: PlanBlock, start: number) {
 		try {
-			await moveBlock(dateStr, block, start);
+			if (isProjectUid(block.uid)) {
+				// Position AND the on-screen minutes travel together (WYSIWYG):
+				// the rendered duration may have been slot-trimmed, and a bare
+				// move must not let it spring back to the fill's figure. A pin,
+				// when one exists, still outranks the patched minutes.
+				await api.saveOverride({
+					date: dateStr,
+					uid: block.uid,
+					op: 'modify',
+					patch: { startLocal: hhmm(start), durationMin: fieldsOf(block).durationMin }
+				});
+			} else {
+				await moveBlock(dateStr, block, start);
+			}
 			await afterEdit(`Moved "${block.title}" to ${hhmmOf(start)}`);
 		} catch {
 			toast.error("Couldn't move that event.");
@@ -568,7 +674,37 @@
 	}
 	async function commitResize(block: PlanBlock, start: number, durationMin: number) {
 		try {
-			await resizeBlock(dateStr, block, start, durationMin);
+			if (isProjectUid(block.uid)) {
+				const ref = await projectRefFor(block.uid);
+				if (ref) {
+					// The new duration becomes the step's pin for this date, so
+					// the project timeline shows exactly what the day holds; if
+					// the position write then fails, the pin rolls back too.
+					const { prev } = await pinProjectDay(ref, dateStr, durationMin);
+					try {
+						await api.saveOverride({
+							date: dateStr,
+							uid: block.uid,
+							op: 'modify',
+							patch: { startLocal: hhmm(start) }
+						});
+					} catch (e) {
+						await pinProjectDay(ref, dateStr, prev).catch(() => undefined);
+						throw e;
+					}
+				} else {
+					// The step couldn't be resolved (projects list unavailable):
+					// the override alone still renders exactly what was dragged.
+					await api.saveOverride({
+						date: dateStr,
+						uid: block.uid,
+						op: 'modify',
+						patch: { startLocal: hhmm(start), durationMin }
+					});
+				}
+			} else {
+				await resizeBlock(dateStr, block, start, durationMin);
+			}
 			await afterEdit(`Resized "${block.title}" to ${durationMin} min at ${hhmmOf(start)}`);
 		} catch {
 			toast.error("Couldn't resize that event.");
@@ -581,6 +717,52 @@
 	async function commitRemove(block: PlanBlock) {
 		const date = dateStr;
 		const fields = fieldsOf(block);
+		// A project session: "not this day" is a message to the timeline too —
+		// the exclude hides the block (written FIRST, so a failed pin never
+		// strands a hidden rest day), then the date pins to 0 so the gantt
+		// shows the day going quiet and the effort reflows. Undo restores the
+		// pin AND the exact position the user saw (the exclude row replaced
+		// any prior position patch, so it is re-written from the rendered
+		// block, not guessed).
+		if (isProjectUid(block.uid)) {
+			const projectRef = await projectRefFor(block.uid);
+			try {
+				await api.saveOverride({ date, uid: block.uid, op: 'exclude' });
+				let prevPin: number | null = null;
+				if (projectRef) {
+					prevPin = await pinProjectDay(projectRef, date, 0)
+						.then((r) => r.prev)
+						.catch(() => null); // the exclude already hides the day
+				}
+				await refreshQuiet(false);
+				assessInBackground(`Removed "${block.title}" from the day`);
+				toast.success(`Removed "${block.title}" from this day`, {
+					action: {
+						label: 'Undo',
+						onClick: () => {
+							void (async () => {
+								try {
+									await api.deleteOverride(date, block.uid);
+									await api.saveOverride({
+										date,
+										uid: block.uid,
+										op: 'modify',
+										patch: { startLocal: fields.start, durationMin: fields.durationMin }
+									});
+									if (projectRef) await pinProjectDay(projectRef, date, prevPin);
+									await refreshQuiet(false);
+								} catch {
+									toast.error("Couldn't restore that event.");
+								}
+							})();
+						}
+					}
+				});
+			} catch {
+				toast.error("Couldn't remove that event.");
+			}
+			return;
+		}
 		// Engine suggestions (nap/release) are dismissed via an exclude
 		// override, so undo = delete that override — same as recurring.
 		const wasRecurring = block.recurring || ENGINE_SUGGESTED.test(block.uid);
@@ -637,7 +819,18 @@
 	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
+		// Deep link onto a specific day (`?d=YYYY-MM-DD`) — how other surfaces
+		// (the project timeline's "see that day") land here already focused.
+		const d = page.url.searchParams.get('d');
+		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+			try {
+				selectedDate = parseDate(d);
+			} catch {
+				/* malformed date param: stay on today */
+			}
+		}
 		void todosData.load();
+		void projectsData.load();
 		await auth.restore();
 		// Logged out → the login screen IS the root; the app never shows a
 		// logged-out landing. On-device (local) mode has no account but is still
@@ -975,6 +1168,15 @@
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
 				onsaved={buildDay}
+				onEdited={async (block, fields) => {
+					// A project block's edited MINUTES flow back to the step's
+					// per-day pin, so the gantt tells the same story. A title or
+					// time-of-day edit alone never freezes the date's minutes.
+					if (!isProjectUid(block.uid)) return;
+					if (fields.durationMin === fieldsOf(block).durationMin) return;
+					const ref = await projectRefFor(block.uid);
+					if (ref) await pinProjectDay(ref, dateStr, fields.durationMin);
+				}}
 			/>
 			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />
 			<Pomodoro

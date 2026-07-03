@@ -55,6 +55,7 @@ import {
   type HangoutRow,
   type HangoutRsvpRow,
   type InviteRow,
+  type PublicUserRow,
   type StoredAvailabilityWindow,
 } from '@pendi/data';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
@@ -69,6 +70,7 @@ import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../storage/storage.service';
+import { UserResolver } from '../db/user-resolver.service';
 
 const HORIZON_DAYS = 56;
 /** Circle photos are shown widely to members; give their presigned GET a long
@@ -122,6 +124,7 @@ export class CirclesService {
     private readonly plans: PlansService,
     private readonly config: ConfigService,
     private readonly storage: StorageService,
+    private readonly userResolver: UserResolver,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -471,38 +474,7 @@ export class CirclesService {
       // friend request, never an email. (Emails are only for people who aren't
       // on Pendi yet — handled by the invite-row path below.)
       if (!circle && target) {
-        const f = await this.friendships.between(userId, target.id);
-        if (f?.status === 'accepted') {
-          results.push({ email, status: 'already-friend' });
-          continue;
-        }
-        if (f?.status === 'pending') {
-          // They already asked us first → mutual intent, so accept it.
-          if (f.requester === target.id) {
-            await this.friendships.save({ ...f, status: 'accepted' });
-            this.realtime?.emitToUsers([userId, target.id], {
-              type: 'friends.changed',
-            });
-            void this.pushFriendRequest(target.id, userId, 'friendAccepted');
-            results.push({ email, status: 'requested' });
-          } else {
-            results.push({ email, status: 'already-pending' });
-          }
-          continue;
-        }
-        await this.friendships.save({
-          requester: userId,
-          addressee: target.id,
-          status: 'pending',
-          shareByRequester: true, // sender opts in by asking
-          shareByAddressee: true, // recipient default-on; can pause anytime
-          createdAt: nowIso(),
-        });
-        this.realtime?.emitToUsers([userId, target.id], {
-          type: 'friends.changed',
-        });
-        void this.pushFriendRequest(target.id, userId, 'friendRequest');
-        results.push({ email, status: 'requested' });
+        results.push(await this.inviteFriend(userId, target, email));
         continue;
       }
 
@@ -556,6 +528,47 @@ export class CirclesService {
       });
     }
     return results;
+  }
+
+  /**
+   * A friend-only invite (no circle) to a registered user IS an in-app friend
+   * request — the small state machine over the existing friendship: a mutual
+   * request (they asked us first) is accepted; a request we already sent is a
+   * no-op; anything else opens a new pending request. Emits + pushes as a side
+   * effect and returns the row's `InviteResult` status.
+   */
+  private async inviteFriend(
+    userId: string,
+    target: PublicUserRow,
+    email: string,
+  ): Promise<InviteResult> {
+    const f = await this.friendships.between(userId, target.id);
+    if (f?.status === 'accepted') return { email, status: 'already-friend' };
+    if (f?.status === 'pending') {
+      // They already asked us first → mutual intent, so accept it.
+      if (f.requester === target.id) {
+        await this.friendships.save({ ...f, status: 'accepted' });
+        this.realtime?.emitToUsers([userId, target.id], {
+          type: 'friends.changed',
+        });
+        void this.pushFriendRequest(target.id, userId, 'friendAccepted');
+        return { email, status: 'requested' };
+      }
+      return { email, status: 'already-pending' };
+    }
+    await this.friendships.save({
+      requester: userId,
+      addressee: target.id,
+      status: 'pending',
+      shareByRequester: true, // sender opts in by asking
+      shareByAddressee: true, // recipient default-on; can pause anytime
+      createdAt: nowIso(),
+    });
+    this.realtime?.emitToUsers([userId, target.id], {
+      type: 'friends.changed',
+    });
+    void this.pushFriendRequest(target.id, userId, 'friendRequest');
+    return { email, status: 'requested' };
   }
 
   /** Push an invite to existing users (best-effort). Circle invites use the
@@ -1155,18 +1168,8 @@ export class CirclesService {
     }
   }
 
-  private async resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
-    const uniq = [...new Set(ids)];
-    const map = new Map<string, PublicUser>();
-    for (const id of uniq) {
-      const u = await this.users.publicById(id);
-      if (u) map.set(id, { id: u.id, name: u.name, email: u.email });
-    }
-    const withAvatar = await this.avatars.hasAvatarFor([...map.keys()]);
-    for (const [id, u] of map) {
-      map.set(id, { ...u, hasAvatar: withAvatar.has(id) });
-    }
-    return map;
+  private resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
+    return this.userResolver.resolve(ids);
   }
 
   private async toCircleWire(

@@ -4,6 +4,7 @@ import { WeatherModule } from '../weather/weather.module';
 import { MediaModule } from '../media/media.module';
 import { PursuitsModule } from '../pursuits/pursuits.module';
 import { TodosModule } from '../todos/todos.module';
+import { ProjectsModule } from '../projects/projects.module';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
 
@@ -14,6 +15,7 @@ import { ChatService } from './chat.service';
     MediaModule,
     PursuitsModule,
     TodosModule,
+    ProjectsModule,
   ],
   controllers: [ChatController],
   providers: [ChatService],

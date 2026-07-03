@@ -16,8 +16,10 @@ import {
   EnrichAmenityResponse,
   FeedSuggestion,
   GoalSuggestion,
+  ProjectPlanSuggestion,
   type OnboardingProfile,
   type SuggestKind,
+  type SuggestProjectPlanRequest,
   type SuggestResponse,
 } from "@pendi/types";
 import { z } from "zod";
@@ -230,4 +232,60 @@ export function mergeEnrich(
     category: parsed.category === "other" ? floor.category : parsed.category,
     tags: [...new Set([...floor.tags, ...parsed.tags])],
   };
+}
+
+/* ── Project decomposition (the project form's "✨ Draft steps") ─────────────
+ * Drafts a WBS-style step list that PREFILLS the editable step editor
+ * (docs/PROJECTS.md): concrete deliverables, honest three-point effort with
+ * the pessimistic leg wider, dependencies only for real blockers. The reply
+ * is a starting point the user rewrites; with no key the form starts empty. */
+
+export const PROJECT_PLAN_SYSTEM =
+  "You draft a step list for a project form in a warm day-planning app. " +
+  "Rules, all load-bearing: steps are CONCRETE deliverables in doing order, " +
+  "each sized between 15 minutes and 4 hours of focused effort (split anything bigger); " +
+  "estimateMin is the LIKELY effort in minutes; when unsure include optimisticMin and " +
+  "pessimisticMin with the pessimistic leg WIDER than the optimistic one (overruns skew up); " +
+  "dependsOnIndex lists indices of EARLIER steps only, and ONLY when doing this step before the other would be physically impossible or produce rework - PARALLEL IS THE DEFAULT: most steps in a real project run side by side, so most steps should have NO dependencies (setting up a repo never waits on defining scope; design never waits on tooling); a fully sequential chain is almost always wrong; " +
+  "6 to 12 steps suits most personal projects (fewer is fine, never pad); NEVER invent dates. " +
+  "Everything you return prefills an editable form; the person's edit wins. " +
+  'Return ONLY JSON: {"steps":[{"title":string ≤160,"note":string (optional),' +
+  '"estimateMin":number,"optimisticMin":number (optional),"pessimisticMin":number (optional),' +
+  '"dependsOnIndex":number[] (optional)}],"note":string ≤240 (optional, one honest caveat)}.';
+
+/** The single user turn for the project decomposition. */
+export function projectPlanUserContent(
+  req: SuggestProjectPlanRequest,
+  todayIso: string,
+): string {
+  return [
+    `Project: ${req.title}`,
+    req.description ? `About it: ${req.description}` : null,
+    req.targetDate ? `Deadline: ${req.targetDate}` : null,
+    `Today: ${todayIso}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Coerce a model reply into a `ProjectPlanSuggestion` (first JSON object in
+ * the text, Zod-parsed, steps capped by the schema). Null when nothing valid
+ * is found — the caller keeps its deterministic floor: an empty, fully
+ * manual step list.
+ */
+export function parseProjectPlan(raw: unknown): ProjectPlanSuggestion | null {
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start === -1 || end === -1 || end < start) return null;
+    try {
+      value = JSON.parse(raw.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+  const parsed = ProjectPlanSuggestion.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }

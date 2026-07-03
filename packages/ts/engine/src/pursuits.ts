@@ -30,20 +30,23 @@ import type {
 } from "@pendi/types";
 import {
   FINISH_PUSH_PRIORITY,
+  FOCUS_TUNING,
   PURSUIT_TUNING,
   QUOTA_TUNING,
 } from "./catalog.js";
 import { energyAt } from "./energy-model.js";
-import { parseClock } from "./energy-model.js";
+import { awakeWindow, parseClock } from "./energy-model.js";
 import { defaultDelta } from "./activities.js";
 import { sleepNeedMin } from "./health.js";
 import {
   addDaysISO,
   bandFor,
+  busyIntervalsOf,
   clock,
   daysBetweenISO,
+  durationMin,
+  firstFreeSlot,
   isoAt,
-  minutesOfISO,
   occursOn,
   rruleFor,
   weekdayOf,
@@ -373,20 +376,14 @@ export function obligatedCeilingFor(profile: OnboardingProfile): number {
   if (profile.quotas?.obligatedMaxMin != null) {
     return profile.quotas.obligatedMaxMin;
   }
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const waking = sleep - wake;
   const ceiling =
     waking - youTimeTargetFor(profile) - QUOTA_TUNING.maintenanceMin;
   return Math.min(780, Math.max(300, ceiling));
 }
 
-const durOf = (b: PlanBlock): number => {
-  const s = minutesOfISO(b.start);
-  const e = minutesOfISO(b.end);
-  return e >= s ? e - s : e + 1440 - s;
-};
+const durOf = (b: PlanBlock): number => durationMin(b.start, b.end);
 
 /**
  * The planned day against the per-cycle quotas. "You time" is SOLO
@@ -421,6 +418,36 @@ export function quotaReportFor(
       0,
       balance.freeMin + balance.personalMin - mealMin - plannedSocial,
     );
+
+  // Recharge dial (docs/ATTENTION_STYLE.md §3): when `engaged`, minutes of
+  // mastery/control activity (practice/create blocks not already counted as
+  // leisure-character) satisfy the leisure LENS at a discounted weight —
+  // what counts as restorative changes, never the targets, and a quiet-rest
+  // day is never wrong. Unset = the lens reads exactly today's minutes.
+  const baseLeisureMin = balance.leisureMin ?? 0;
+  const leisureLensMin =
+    profile.focusStyle?.recharge === "engaged"
+      ? baseLeisureMin +
+        Math.round(
+          FOCUS_TUNING.masteryRestorativeWeight *
+            blocks
+              .filter(
+                (b) =>
+                  (b.category === "practice" || b.category === "create") &&
+                  !(
+                    b.natures?.includes("leisure") ||
+                    b.activityType === "leisure"
+                  ) &&
+                  // Mastery restores only when it's want-to for THIS person:
+                  // a dreaded or purely have-to practice is effort, not
+                  // recovery (Sonnentag's mastery needs engagement; appeal
+                  // and the entity's own nature tags are the per-task call).
+                  b.appeal !== "dread" &&
+                  !(b.natures?.includes("obligation") && b.appeal !== "love"),
+              )
+              .reduce((n, b) => n + durOf(b), 0),
+        )
+      : baseLeisureMin;
 
   // Bands stretch to embrace a user-set target (canonical by definition).
   const youFloor = Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget);
@@ -462,7 +489,7 @@ export function quotaReportFor(
             : "ok",
     },
     leisure: lensOf(
-      balance.leisureMin ?? 0,
+      leisureLensMin,
       QUOTA_TUNING.leisureFloorMin,
       QUOTA_TUNING.leisureCeilMin,
     ),
@@ -686,36 +713,15 @@ export function placePursuitBlock(
   const { p, d } = chosen;
   const obligation = hasTag(p, "obligation");
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const L = sleep - wake;
   // Leisure sessions live in the evening; obligation sessions take the
   // daytime (focus work at waking-day energy, leisure left intact).
   const from = wake + Math.round(L * (obligation ? 0.2 : 0.55));
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
-  const busy: Interval[] = blocks
-    .map((b) => {
-      const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
-    })
-    .sort((a, b) => a[0] - b[0]);
-
-  let slot: Interval | null = null;
-  let cursor = from;
-  for (const [s, e] of busy) {
-    if (e <= cursor) continue;
-    if (s - cursor >= 45) {
-      slot = [cursor, Math.min(s, until)];
-      break;
-    }
-    cursor = Math.max(cursor, e);
-    if (cursor >= until) break;
-  }
-  if (!slot && until - cursor >= 45) slot = [cursor, until];
-  if (!slot || slot[1] - slot[0] < 45) return null;
+  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
+  if (!slot) return null;
 
   const remaining = pursuitRemainingMin(p);
   const dur = Math.max(
@@ -766,6 +772,7 @@ export function placePursuitBlock(
     ),
     value: obligation ? 0.7 : 0.6,
     natures: p.nature,
+    ...(p.appeal ? { appeal: p.appeal } : {}),
   };
 }
 
@@ -825,9 +832,7 @@ export function composeFinishPush(
     Math.max(PURSUIT_TUNING.pushDailyMinMin, wanted),
   );
 
-  const wake = parseClock(profile.wake);
-  let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440;
+  const { wake, sleep } = awakeWindow(profile);
   const L = sleep - wake;
   const from = wake + Math.round(L * 0.55);
   const until = sleep - 75; // wind-down anchors at sleep−60; leave its rim
@@ -917,6 +922,7 @@ export function composeFinishPush(
           ? 0.6
           : 0.35,
       value: 0.65,
+      ...(pursuit.appeal ? { appeal: pursuit.appeal } : {}),
       recommendation: `This slot is spoken for — it's how the ending of ${pursuit.title} happens. Everything else comes back after ${range.to}.`,
       natures: pursuit.nature,
     }),

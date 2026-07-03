@@ -20,6 +20,7 @@ const Input = z.object({
   total: z.number().positive().optional(),
   current: z.number().min(0).default(0),
   targetDate: z.string().regex(DATE).optional(),
+  appeal: z.enum(["dread", "neutral", "love"]).optional(),
 });
 
 /** Mirrors the pursuit editor form 1:1. */
@@ -27,7 +28,7 @@ export const createPursuitTool: LlmTool = {
   declaration: {
     name: "create_pursuit",
     description:
-      "Create a pursuit — something the user wants to see through. Most are finite (a story game, a book, a milestone); kind 'eternal' is a lifelong practice with no finish line. `nature` tags are COMBINABLE: a funeral is ['social','obligation']; a work meetup ['social','obligation','leisure']; anime with friends ['personal','social','leisure']; the CAT exam ['obligation']. 'leisure' marks restorative-play CHARACTER, the others pick the time budget (obligation wins, then social). NEVER assume an activity's character — leetcode is work for most and leisure for some; when ambiguous ASK the user. Credit pre-existing progress via `current` — never start a started thing at zero. For tracked shows/games prefer promoting from the Goals tab lists.",
+      "Create a pursuit — something the user wants to see through. Most are finite (a story game, a book, a milestone); kind 'eternal' is a lifelong practice with no finish line. `nature` tags are COMBINABLE: a funeral is ['social','obligation']; a work meetup ['social','obligation','leisure']; anime with friends ['personal','social','leisure']; the CAT exam ['obligation']. 'leisure' marks restorative-play CHARACTER, the others pick the time budget (obligation wins, then social). NEVER assume an activity's character — leetcode is work for most and leisure for some; when ambiguous ASK the user. Credit pre-existing progress via `current` — never start a started thing at zero. For tracked shows/games prefer promoting from the Life page's media lists.",
     input_schema: {
       type: "object",
       properties: {
@@ -70,6 +71,12 @@ export const createPursuitTool: LlmTool = {
           description: "Progress already made, in units",
         },
         targetDate: { type: "string", description: "YYYY-MM-DD, optional" },
+        appeal: {
+          type: "string",
+          enum: ["dread", "love"],
+          description:
+            "Only when the user said how it sits with them ('forcing myself through this book' -> dread; 'my comfort game' -> love). Never guessed.",
+        },
       },
       required: ["title", "kind"],
     },
@@ -87,6 +94,7 @@ export const createPursuitTool: LlmTool = {
         minPerUnit: req.unit === "hours" ? 60 : undefined,
       },
       targetDate: req.targetDate,
+      appeal: req.appeal === "neutral" ? undefined : req.appeal,
     });
     const endowed =
       req.current > 0 && req.total

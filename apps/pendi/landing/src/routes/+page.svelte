@@ -39,13 +39,25 @@
 			title: 'Gentle by design',
 			body: 'No streaks. No guilt. Skipped cardio becomes a quiet note. High-contrast theme, OpenDyslexic, bionic reading: a good day should be readable by everyone.',
 			cite: [4]
+		},
+		{
+			icon: '🧗',
+			title: 'Projects that actually land',
+			body: 'Break a thesis, an app, or the garden into steps with honest sizes. Pendi schedules the work day by day, pools the safety into one visible buffer, and tells you early when a deadline needs more room, never at the deadline.',
+			cite: [16, 17, 18]
+		},
+		{
+			icon: '🌿',
+			title: 'Made for how you focus',
+			body: 'Hard to start? Blocks arrive with a tiny first step and a when-then plan. Hard to stop? Absorbing time gets landing room, and meals and sleep stay guarded. Six opt-in dials describe how you work; no labels, ever.',
+			cite: [19, 20, 21]
 		}
 	];
 
 	// The rest of the app, compact — everything ships today.
 	const more = [
 		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges. Set them yourself or let a flow set them for you.' },
-		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.', cite: [5, 6] },
+		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.', cite: [5, 6, 15] },
 		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [7] },
 		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times, or mark the ones you skip. The whole day re-shapes around it.' },
 		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics, so Pendi plays nice with every other calendar.' },
@@ -63,7 +75,7 @@
 		{ t: 'The motivational pull of video games (self-determination theory)', w: 'Ryan, Rigby & Przybylski 2006, Motivation & Emotion', u: 'https://doi.org/10.1007/s11031-006-9051-8' },
 		{ t: 'Mental recovery after a fatiguing task', w: 'Frontiers (PMC7785754)', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7785754/' },
 		{ t: 'The cost of interrupted work (~23 min to refocus)', w: 'Mark, Gudith & Klocke 2008, CHI', u: 'https://dl.acm.org/doi/10.1145/1357054.1357072' },
-		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://www.nature.com/srep/' },
+		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://doi.org/10.1038/s41598-022-09749-x' },
 		{ t: 'Sleep inertia', w: 'Tassi & Muzet 2000, Sleep Med Rev', u: 'https://doi.org/10.1053/smrv.2000.0098' },
 		{ t: 'Meal timing & frequency (AHA statement)', w: 'St-Onge et al. 2017, Circulation', u: 'https://doi.org/10.1161/CIR.0000000000000476' },
 		{ t: 'Late dinners & metabolism', w: 'Gu et al. 2020, JCEM', u: 'https://doi.org/10.1210/clinem/dgaa354' },
@@ -71,7 +83,13 @@
 		{ t: 'Walking boosts creative ideation', w: 'Oppezzo & Schwartz 2014, JEP:LMC', u: 'https://doi.org/10.1037/a0036577' },
 		{ t: 'Sleep hygiene: the evidence', w: 'Irish et al. 2015, Sleep Med Rev', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/' },
 		{ t: 'Evening exercise & sleep (meta-analysis)', w: 'Stutz et al. 2019, Sports Medicine', u: 'https://doi.org/10.1007/s40279-018-1015-0' },
-		{ t: 'Deliberate practice & its daily limits', w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review', u: 'https://doi.org/10.1037/0033-295X.100.3.363' }
+		{ t: 'Deliberate practice & its daily limits', w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review', u: 'https://doi.org/10.1037/0033-295X.100.3.363' },
+		{ t: 'Critical-path planning and scheduling', w: 'Kelley & Walker 1959, Eastern Joint Computer Conf.', u: 'https://mosaicprojects.com.au/PDF/PM-History_Critical_Path_Planning_&_Scheduling_Kelley_and_Walker_1959.pdf' },
+		{ t: 'Buffer sizing for critical chain project management', w: 'Geekie & Steyn 2008, SAJIE', u: 'https://sajie.journals.ac.za/pub/article/view/107' },
+		{ t: 'Exploring the planning fallacy', w: 'Buehler, Griffin & Ross 1994, JPSP', u: 'https://doi.org/10.1037/0022-3514.67.3.366' },
+		{ t: 'If-then plans help start and stick with hard tasks (ADHD samples)', w: 'Gawrilow, Gollwitzer & Oettingen 2011, Cog Ther Res', u: 'https://doi.org/10.1007/s10608-010-9309-z' },
+		{ t: 'Hyperfocus: the forgotten frontier of attention', w: 'Ashinoff & Abu-Akel 2021, Psychological Research', u: 'https://doi.org/10.1007/s00426-019-01245-8' },
+		{ t: 'Reaction-time variability in ADHD (319-study meta-analysis)', w: 'Kofler et al. 2013, Clin Psych Review', u: 'https://doi.org/10.1016/j.cpr.2013.06.001' }
 	];
 
 	const steps = [
@@ -96,7 +114,8 @@
 		'My class runs till 11 tonight…',
 		'It’s pouring — what about my run?',
 		'I’ll watch the episode while eating dinner',
-		'Cover my whole Dr. STONE backlog today'
+		'Cover my whole Dr. STONE backlog today',
+		'Break my thesis into steps I can actually start'
 	];
 </script>
 
@@ -258,7 +277,9 @@
 					Add friends by email. Sharing is opt-in per friend, free/busy only, for whatever window
 					you choose: an evening, a month, forever. Pendi spots when <em>all</em> of you are
 					free, two people or the whole squad, and proposes a plan that lands on calendars only
-					when everyone says yes. Friends never see what you're doing, or why.
+					when everyone says yes. Group projects go further: split the steps across friends by
+					each person's time and skills, and watch the shared finish date stay honest. Friends
+					never see what you're doing, or why.
 				</p>
 			</div>
 			<span
@@ -365,6 +386,12 @@
 				wind-down survives a late class<a href="#ref-13" class="text-primary no-underline" aria-label="Reference 13"><sup>[13]</sup></a>,
 				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-14" class="text-primary no-underline" aria-label="Reference 14"><sup>[14]</sup></a>,
 				demanding work avoids the afternoon trough<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>.
+				Projects run on the same honesty: critical-path math<a href="#ref-16" class="text-primary no-underline" aria-label="Reference 16"><sup>[16]</sup></a>
+				with one pooled buffer<a href="#ref-17" class="text-primary no-underline" aria-label="Reference 17"><sup>[17]</sup></a>
+				because everyone underestimates<a href="#ref-18" class="text-primary no-underline" aria-label="Reference 18"><sup>[18]</sup></a>;
+				hard-to-start blocks carry if-then plans<a href="#ref-19" class="text-primary no-underline" aria-label="Reference 19"><sup>[19]</sup></a>,
+				absorbing ones get landing room<a href="#ref-20" class="text-primary no-underline" aria-label="Reference 20"><sup>[20]</sup></a>,
+				and short varied blocks cap the cost of a wandering minute<a href="#ref-21" class="text-primary no-underline" aria-label="Reference 21"><sup>[21]</sup></a>.
 				And every recommendation or substitution draws only on what you've chosen to share with
 				Pendi: your goals, your gear, your shows. Nothing else.
 			</p>

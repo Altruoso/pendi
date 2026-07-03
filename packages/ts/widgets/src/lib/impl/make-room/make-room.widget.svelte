@@ -115,6 +115,8 @@
 				rhythms: ctx.rhythmNudge ? rhythms : [],
 				todos: ctx.todos.items,
 				reminders,
+				projects: ctx.projects?.list,
+				projectSteps: ctx.projects?.steps,
 				suppressed: Object.keys(snoozed),
 				weather: ctx.plan.weather,
 				maxReach: reachCap
@@ -188,6 +190,8 @@
 				<span class="w-full truncate text-[11px] text-muted-foreground"
 					>{rows.length === 1 ? 'idea' : 'ideas'}</span
 				>
+			{:else if ctx.planLoading}
+				<div class="h-3 w-12 animate-pulse rounded bg-muted/60"></div>
 			{:else}
 				<span class="w-full truncate text-[11px] text-muted-foreground">Rounded out</span>
 			{/if}
@@ -215,6 +219,8 @@
 				{#if firstReach}
 					<CalendarPlus class="size-4 shrink-0 text-primary" />
 				{/if}
+			{:else if ctx.planLoading}
+				<span class="h-4 w-2/3 animate-pulse rounded bg-muted/60"></span>
 			{:else}
 				<span class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
 					>Your day looks well rounded out.</span
@@ -301,6 +307,11 @@
 						</li>
 					{/each}
 				</ul>
+			{:else if ctx.planLoading}
+				<div class="space-y-2 pt-1">
+					<div class="h-4 w-2/3 animate-pulse rounded bg-muted/60"></div>
+					<div class="h-4 w-1/2 animate-pulse rounded bg-muted/60"></div>
+				</div>
 			{:else}
 				<div
 					class="flex h-full flex-col items-center justify-center gap-1.5 text-center text-muted-foreground"

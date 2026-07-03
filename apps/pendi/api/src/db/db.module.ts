@@ -27,6 +27,9 @@ import {
   MessageRepository,
   OverrideRepository,
   ProfileRepository,
+  ProjectMemberRepository,
+  ProjectRepository,
+  ProjectStepRepository,
   PursuitRepository,
   RhythmRepository,
   ReminderRepository,
@@ -48,6 +51,7 @@ import {
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
+import { UserResolver } from './user-resolver.service';
 
 /** Every repository whose constructor is just (handle: DbHandle). */
 const simpleRepos = [
@@ -65,6 +69,9 @@ const simpleRepos = [
   FocusSessionRepository,
   ExamPlanRepository,
   PursuitRepository,
+  ProjectRepository,
+  ProjectStepRepository,
+  ProjectMemberRepository,
   RhythmRepository,
   FriendshipRepository,
   HealthSnapshotRepository,
@@ -119,7 +126,13 @@ const repositoryProviders: Provider[] = [
 /** The syren db pattern: one connection service + thin per-table repositories. */
 @Global()
 @Module({
-  providers: [DbService, PurgeService, ...repositoryProviders],
-  exports: [DbService, PurgeService, ...simpleRepos, MediaReleaseRepository],
+  providers: [DbService, PurgeService, UserResolver, ...repositoryProviders],
+  exports: [
+    DbService,
+    PurgeService,
+    UserResolver,
+    ...simpleRepos,
+    MediaReleaseRepository,
+  ],
 })
 export class DbModule {}

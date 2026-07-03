@@ -39,24 +39,33 @@ export async function buildContextBlock(
   // local DATE also keys "today" — at 00:30 IST the UTC date is yesterday.
   const date = clock?.localTime.slice(0, 10) ?? today();
   const nowIso = new Date().toISOString();
-  const [plan, releases, todos, tracked, pastReleases, pursuits, rhythms] =
-    await Promise.all([
-      ctx.plans
-        .generateForDate(userId, date, { profile, health })
-        .catch(() => null),
-      ctx.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
-      ctx.todos.listByUser(userId).catch((): Todo[] => []),
-      ctx.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
-      ctx.releases
-        .forUser(
-          userId,
-          new Date(Date.now() - 30 * 86400000).toISOString(),
-          nowIso,
-        )
-        .catch((): MediaRelease[] => []),
-      ctx.pursuits.list(userId).catch(() => []),
-      ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
-    ]);
+  const [
+    plan,
+    releases,
+    todos,
+    tracked,
+    pastReleases,
+    pursuits,
+    rhythms,
+    projects,
+  ] = await Promise.all([
+    ctx.plans
+      .generateForDate(userId, date, { profile, health })
+      .catch(() => null),
+    ctx.releases.forUser(userId, date, addDays(date, 7)).catch(() => []),
+    ctx.todos.listByUser(userId).catch((): Todo[] => []),
+    ctx.trackedMedia.listByUser(userId).catch((): TrackedMedia[] => []),
+    ctx.releases
+      .forUser(
+        userId,
+        new Date(Date.now() - 30 * 86400000).toISOString(),
+        nowIso,
+      )
+      .catch((): MediaRelease[] => []),
+    ctx.pursuits.list(userId).catch(() => []),
+    ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
+    ctx.projects.list(userId).catch(() => []),
+  ]);
   const backlog = computeBacklog(
     tracked,
     [...pastReleases, ...releases],
@@ -86,10 +95,18 @@ export async function buildContextBlock(
         label: a.label,
         tags: a.tags,
       })),
-      goals: profile.goals.map((g) => `${g.label} (${g.category})`),
-      commitments: profile.commitments.map(
-        (c) => `${c.label} ${c.days.join(",")} ${c.start}-${c.end}`,
+      goals: profile.goals.map(
+        (g) =>
+          `${g.label} (${g.category}${g.appeal ? `, ${g.appeal === "love" ? "loves it" : "not their thing"}` : ""})`,
       ),
+      commitments: profile.commitments.map(
+        (c) =>
+          `${c.label} ${c.days.join(",")} ${c.start}-${c.end}${c.appeal ? ` (${c.appeal === "love" ? "loves it" : "not their thing"})` : ""}`,
+      ),
+      // Attention style (docs/ATTENTION_STYLE.md): the dials gate machinery;
+      // per-task appeal decides which blocks it touches. Set via
+      // set_focus_style / set_task_appeal — only ever from their own words.
+      focusStyle: profile.focusStyle ?? undefined,
     },
     // Real device data (sleep, naps, workouts, recovery) — the energy
     // curve behind todayPlan already accounts for it. `bedtime` is the
@@ -129,6 +146,10 @@ export async function buildContextBlock(
             end: b.end.slice(11, 16),
             kind: b.kind,
             recurring: b.recurring,
+            // A reserved-but-waiting project session says what it waits on;
+            // outcome shows done/skipped marks already recorded.
+            ...(b.blockedBy ? { blockedBy: b.blockedBy } : {}),
+            ...(b.outcome ? { outcome: b.outcome } : {}),
           })),
         }
       : null,
@@ -141,10 +162,17 @@ export async function buildContextBlock(
       perEpisodeMin: b.perEpisodeMin,
       totalMin: b.totalMin,
     })),
+    // Ids ride along so break_down_task / reminders can reference a real
+    // todo without a same-conversation create.
     openTodos: todos
       .filter((t) => t.status === "open")
       .slice(0, 10)
-      .map((t) => ({ title: t.title, deadline: t.deadline })),
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        deadline: t.deadline,
+        ...(t.priority != null ? { priority: t.priority } : {}),
+      })),
     // Finite quests with goal distance + pace; list_pursuits has full ids.
     // Game pursuits carry their HLTB pace map (main/extras/100% hours) so
     // story positions can be converted into hours against the finish line.
@@ -165,6 +193,23 @@ export async function buildContextBlock(
           : undefined;
       return hltb ? { ...entry, hltb } : entry;
     }),
+    // Multi-step, deadline-driven work (docs/PROJECTS.md); list_projects has
+    // full step-level ids. Health is the CCPM fever verdict, never a guilt cue.
+    projects: projects.filter((li) => li.project.status === "active").length
+      ? projects
+          .filter((li) => li.project.status === "active")
+          .slice(0, 8)
+          .map((li) => ({
+            id: li.project.id,
+            title: li.project.title,
+            targetDate: li.project.targetDate,
+            health: li.health,
+            stepsDone: li.stepsDone,
+            stepsTotal: li.stepsTotal,
+            remainingMin: li.remainingMin,
+            projectedFinish: li.projectedFinish,
+          }))
+      : undefined,
     // Things they like coming back to that have gone quiet (overdue = days past
     // their cadence). Surfaced so chat can gently mention one if it fits —
     // never as a chore list. track_rhythm records/refreshes these.

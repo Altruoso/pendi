@@ -29,6 +29,10 @@ class TodosData {
 			priority?: number;
 			notBefore?: string;
 			emailReminder?: boolean;
+			firstStep?: string;
+			ifThen?: string;
+			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		}
 	) => {
 		const t = title.trim();
@@ -40,7 +44,11 @@ class TodosData {
 				remindAt: opts?.remindAt,
 				priority: opts?.priority,
 				notBefore: opts?.notBefore,
-				emailReminder: opts?.emailReminder ?? false
+				emailReminder: opts?.emailReminder ?? false,
+				firstStep: opts?.firstStep,
+				ifThen: opts?.ifThen,
+				subtasks: opts?.subtasks,
+				appeal: opts?.appeal
 			});
 			this.items = [created, ...this.items];
 		} catch {
@@ -48,8 +56,9 @@ class TodosData {
 		}
 	};
 
-	/** Patch an existing to-do (deadline / reminder / priority / notBefore / title), so
-	 *  the dashboard widget can set the same fields the to-dos page does. Optimistic. */
+	/** Patch an existing to-do (deadline / reminder / priority / notBefore / title,
+	 *  plus the activation scaffold: first step / if-then / subtasks), so the
+	 *  dashboard widget can set the same fields the to-dos page does. Optimistic. */
 	update = async (
 		todo: Todo,
 		patch: {
@@ -58,11 +67,21 @@ class TodosData {
 			priority?: number;
 			notBefore?: string;
 			title?: string;
+			firstStep?: string;
+			ifThen?: string;
+			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		}
 	) => {
-		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...patch } : x));
+		// Subtask rows need stable ids (the entity requires them); mint any the
+		// editor didn't so the optimistic merge stays schema-shaped.
+		const normalized = {
+			...patch,
+			subtasks: patch.subtasks?.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
+		};
+		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...normalized } : x));
 		try {
-			await api.updateTodo(todo.id, patch);
+			await api.updateTodo(todo.id, normalized);
 		} catch {
 			toast.error("Couldn't update that.");
 			await this.load();

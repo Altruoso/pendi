@@ -417,7 +417,10 @@ the rule-based template lands at 5–7 (§4.1).
 
 ### 5.2 Per-person event budget
 
-`packages/ts/engine/src/day-structure.ts` turns a profile into an **event budget**:
+`packages/ts/engine/src/day-structure.ts` turns a profile into an **event budget**
+(style-aware since the attention dials landed: `profile.focusStyle.loadShape`
+reshapes count and minimum block length — magnitudes and sources in
+[`ATTENTION_STYLE.md`](ATTENTION_STYLE.md) §4; absent = exactly the numbers below):
 
 - **`target`** — ideal number of events ≈ `wakingMinutes / 140`, i.e. roughly one event per ultradian
   cycle-plus-transition, **clamped to [5, 9]**. A 16 h day → ~7; a short 11 h day → 5; a long 19 h

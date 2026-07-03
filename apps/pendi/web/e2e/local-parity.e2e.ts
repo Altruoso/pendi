@@ -1,5 +1,5 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helpers';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
 
 // Guard suite for the on-device parity work. Bringing the single-user pages to
 // local mode meant swapping their `!auth.isLoggedIn` gate for a shared
@@ -19,10 +19,7 @@ import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile } from './helper
 async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
 	const { token, email } = await mintSession(request, { name: 'Parity User' });
 	await seedProfile(request, token);
-	await page.goto('/login');
-	await page.getByLabel('Email').fill(email);
-	await page.getByLabel('Password').fill(MOCK_PASSWORD);
-	await page.getByRole('button', { name: 'Log in' }).click();
+	await formLogin(page, email, MOCK_PASSWORD);
 	await expectDayView(page);
 }
 
@@ -69,6 +66,14 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
+	test('projects (/projects) renders ready, not the guest wall', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/projects');
+		await expect(page).toHaveURL(/\/projects$/);
+		await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+		await expectNoLoginWall(page);
+	});
+
 	test('the reader (/reader) renders ready, not the guest wall', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		await page.goto('/reader');
@@ -90,6 +95,7 @@ test.describe('signed-in web users reach every settings subpage', () => {
 	const SUBPAGES: { path: string; heading: string }[] = [
 		{ path: '/settings/profile', heading: 'Personal details' },
 		{ path: '/settings/essentials', heading: 'Essentials' },
+		{ path: '/settings/focus', heading: 'How you focus' },
 		{ path: '/settings/appearance', heading: 'Appearance & accessibility' },
 		{ path: '/settings/notifications', heading: 'Notifications' },
 		{ path: '/settings/library', heading: 'Library' },

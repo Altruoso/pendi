@@ -6,6 +6,8 @@ import type {
   GeneratedDayPlan,
   HealthSnapshot,
   OnboardingProfile,
+  Project,
+  ProjectStep,
   Pursuit,
   LogCycleActualsRequest,
   SaveOverrideRequest,
@@ -14,17 +16,25 @@ import type {
   DayOverride,
 } from '@pendi/types';
 import {
+  blockSlug,
   buildBaseSchedule,
+  computeProjectAllocation,
   resolveSchedule,
   expandSchedule,
+  effectiveAssignee,
+  sortSteps,
   wakeOverrideOf,
 } from '@pendi/engine';
+import type { ProjectAllocation, ProjectMember } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { ProfileRepository } from '../profile/profile.repository';
 import {
   CycleLogRepository,
   DayCopyRepository,
   HealthSnapshotRepository,
+  ProjectRepository,
+  ProjectStepRepository,
+  ProjectMemberRepository,
   PursuitRepository,
   type DayCopy,
 } from '@pendi/data';
@@ -37,6 +47,7 @@ import {
   healthContextFor,
   pursuitContextFor,
   today,
+  todayInTz,
   addDays,
 } from '@pendi/engine';
 
@@ -44,13 +55,6 @@ import {
 // tools also need); re-exported here so the API's existing import sites
 // (controller, pursuits, social) keep resolving them from plans.service.
 export { today, addDays };
-
-/** Mirrors @pendi/engine's block-uid slug (commit-<slug>-<i>, goal-<slug>). */
-const slugify = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
 
 /**
  * The one place day plans are generated and schedules/overrides are mutated.
@@ -78,6 +82,9 @@ export class PlansService {
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly dayCopies: DayCopyRepository,
     private readonly pursuits: PursuitRepository,
+    private readonly projects: ProjectRepository,
+    private readonly projectSteps: ProjectStepRepository,
+    private readonly projectMembers: ProjectMemberRepository,
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
@@ -202,6 +209,89 @@ export class PlansService {
     // Active pursuits: a near-finish one may earn a suggested evening session;
     // the quota report reads the profile's quotas (docs/GOALS.md).
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
+    // Active projects + their steps: a deadline-driven project may claim the
+    // day's one focus session, ahead of pursuit leisure (docs/PROJECTS.md).
+    const owned = (
+      await this.projects.listByUser(userId).catch(() => [] as Project[])
+    ).filter((p) => p.status === 'active');
+    const ownedIds = new Set(owned.map((p) => p.id));
+    const projects: Project[] = [...owned];
+    const projectSteps: Record<string, ProjectStep[]> = {};
+    for (const p of owned) projectSteps[p.id] = [];
+    if (owned.length) {
+      const steps = await this.projectSteps
+        .listByUser(userId)
+        .catch(() => [] as ProjectStep[]);
+      for (const s of steps) projectSteps[s.projectId]?.push(s);
+    }
+    // Group projects shared WITH me (accepted only): my day carries MY
+    // workstream — steps assigned to me — resolved through the owner's scope.
+    // The full chain rides along so blocking stays honest.
+    try {
+      const rows = (await this.projectMembers.listByUser(userId)).filter(
+        (r) => r.status !== 'invited' && !ownedIds.has(r.project),
+      );
+      for (const row of rows) {
+        const roster = await this.projectMembers.listByProject(row.project);
+        const ownerId = roster.find((r) => r.role === 'owner')?.user;
+        if (!ownerId || ownerId === userId) continue;
+        const project = await this.projects.get(ownerId, row.project);
+        if (!project || project.status !== 'active') continue;
+        projects.push(project);
+        projectSteps[project.id] = await this.projectSteps.listByProject(
+          ownerId,
+          project.id,
+        );
+      }
+    } catch {
+      /* shared projects are best-effort — the owned day never breaks */
+    }
+    // Whose step lands on MY day: an ACCEPTED assignment to me always; a
+    // proposed hand-off is nobody's until consented; unassigned stays on the
+    // owner's day (docs/PROJECTS.md).
+    const myProjectStep = (s: ProjectStep) => {
+      const a = effectiveAssignee(s);
+      return a == null ? ownedIds.has(s.projectId) : a === userId;
+    };
+    // The ideal timeline anchors at the USER's local today (their profile's
+    // resolved timezone; UTC fallback) — the plan's `date` arrives client-
+    // local, and comparing it against a UTC anchor would blank the real
+    // today every evening west of UTC.
+    const projectsRefDate = todayInTz(profile.location?.timezone);
+    // Group projects run member-PARALLEL: the day places sessions from the
+    // allocation's per-member walk (the same windows the project timeline
+    // shows), so the two surfaces can never disagree. The allocation math
+    // only needs the roster rows, never resolved users. Best-effort.
+    const projectAllocWindows: Record<
+      string,
+      NonNullable<ProjectAllocation['windows']>
+    > = {};
+    for (const p of projects) {
+      try {
+        const rows = (await this.projectMembers.listByProject(p.id)).filter(
+          (r) => r.status !== 'invited',
+        );
+        if (rows.length < 2) continue;
+        const roster: ProjectMember[] = rows.map((r) => ({
+          user: { id: r.user, name: '', email: '' },
+          role: r.role,
+          dailyCapacityMin: r.dailyCapacityMin ?? 60,
+          workingDays: r.workingDays,
+          timeOff: r.timeOff ?? [],
+          skills: r.skills ?? [],
+          status: r.status ?? 'member',
+        }));
+        const windows = computeProjectAllocation(
+          p,
+          sortSteps(projectSteps[p.id] ?? []),
+          roster,
+          projectsRefDate,
+        ).windows;
+        if (windows) projectAllocWindows[p.id] = windows;
+      } catch {
+        /* member-parallel windows are best-effort; the fill always stands */
+      }
+    }
     // User-logged actuals for this cycle: reality over allotment for unmet-need
     // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
     const actuals = (
@@ -212,15 +302,52 @@ export class PlansService {
       health,
       nextWakeOverride,
       pursuits,
+      projects,
+      projectSteps,
+      myProjectStep,
+      // The ideal timeline anchors at the user's real today: a future day's
+      // plan shows THAT day's planned sessions, a past day's history only.
+      projectsRefDate,
+      projectAllocWindows,
       actuals,
     });
 
-    // The durable per-(user, date) copy — written when Claude refines a day,
-    // read back on EVERY later request for it: quiet `refine: false`
-    // refreshes keep the warm words instead of regressing to deterministic
-    // copy, and the web shows the same intro the phone's health-aware
-    // generation produced even when this request has no snapshot.
-    const saved = opts.refresh
+    // The deterministic plan is done; resolving the words on top of it (durable
+    // warm copy + the cached Claude rewrite) is its own concern.
+    return this.resolveCopy({
+      userId,
+      date,
+      plan,
+      profile,
+      health,
+      pursuits,
+      refine: opts.refine,
+      refresh: opts.refresh,
+    });
+  }
+
+  /**
+   * Resolve the words on top of a computed plan. The durable per-(user, date)
+   * copy is written when Claude refines a day and read back on EVERY later
+   * request for it, so quiet `refine: false` refreshes keep the warm words
+   * instead of regressing to deterministic copy, and the web shows the same
+   * intro the phone's health-aware generation produced even when this request
+   * has no snapshot. The Claude rewrite is the only part that costs credits, so
+   * it's cached by an input hash and persisted.
+   */
+  private async resolveCopy(args: {
+    userId: string;
+    date: string;
+    plan: GeneratedDayPlan;
+    profile: OnboardingProfile;
+    health: HealthSnapshot | undefined;
+    pursuits: Pursuit[];
+    refine?: boolean;
+    refresh?: boolean;
+  }): Promise<GeneratedDayPlan> {
+    const { userId, date, plan, profile, health, pursuits, refine, refresh } =
+      args;
+    const saved = refresh
       ? null
       : await this.dayCopies.get(userId, date).catch(() => null);
     const applyCopy = (copy: {
@@ -235,7 +362,7 @@ export class PlansService {
       })),
     });
 
-    if (!opts.refine) return saved ? applyCopy(saved) : plan;
+    if (!refine) return saved ? applyCopy(saved) : plan;
     const extras = { pursuits: pursuitContextFor(pursuits, date) };
     if (this.generator.kind !== 'claude') {
       return saved
@@ -244,7 +371,7 @@ export class PlansService {
     }
 
     const key = this.copyKey(userId, date, plan, profile, health, pursuits);
-    if (!opts.refresh) {
+    if (!refresh) {
       const cached = await this.cache.getJson<RefinedCopy>(key);
       if (cached) return applyCopy(cached);
     }
@@ -484,7 +611,7 @@ export class PlansService {
         // uid = commit-<slug>-<index>; match by slug (index may have shifted).
         const stem = uid.slice('commit-'.length).replace(/-\d+$/, '');
         const next = profile.commitments.filter(
-          (c) => slugify(c.label || c.type) !== stem,
+          (c) => blockSlug(c.label || c.type) !== stem,
         );
         if (next.length !== profile.commitments.length) {
           profile.commitments = next;
@@ -492,7 +619,7 @@ export class PlansService {
         }
       } else if (uid.startsWith('goal-')) {
         const stem = uid.slice('goal-'.length);
-        const next = profile.goals.filter((g) => slugify(g.label) !== stem);
+        const next = profile.goals.filter((g) => blockSlug(g.label) !== stem);
         if (next.length !== profile.goals.length) {
           profile.goals = next;
           changed = true;

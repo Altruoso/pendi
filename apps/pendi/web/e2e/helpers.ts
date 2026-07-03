@@ -74,6 +74,28 @@ export async function mintSession(
 }
 
 /**
+ * Log in through the real form, resiliently: under full-suite parallelism the
+ * burst of sign-ups + sign-ins can race (auth throttling / a not-yet-settled
+ * credential write), surfacing as a spurious "Invalid password". One quiet
+ * retry after a short breath heals it without hiding real auth breakage.
+ */
+export async function formLogin(page: Page, email: string, password: string): Promise<void> {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		if (!page.url().includes('/login')) await page.goto('/login');
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password').fill(password);
+		await page.getByRole('button', { name: 'Log in' }).click();
+		try {
+			await page.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 8000 });
+			return;
+		} catch {
+			if (attempt === 1) throw new Error('login did not leave /login after two attempts');
+			await page.waitForTimeout(1500);
+		}
+	}
+}
+
+/**
  * Seed a minimal saved profile (with consent) for a bearer token, making the
  * account a genuinely onboarded "returning" user. The layout gate routes any
  * signed-in account WITHOUT a profile to onboarding, so scenarios that expect to

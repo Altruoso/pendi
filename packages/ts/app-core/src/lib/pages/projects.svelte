@@ -1,0 +1,1254 @@
+<script lang="ts">
+	/**
+	 * Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md).
+	 * A calm vertical list; the selected project expands in place with its
+	 * steps, the computed schedule (projected finish, honest range, buffer),
+	 * and one-tap effort logging. Everything here is the deterministic floor:
+	 * it works identically hosted, self-hosted, BYOK, and on-device with zero
+	 * AI keys.
+	 */
+	import {
+		formatDuration,
+		type Project,
+		type ProjectDetail,
+		type ProjectStep,
+		type ProjectStepPlan,
+		type ProjectMembersDetail,
+		type ProjectInvite,
+		type ProjectHandoff
+	} from '@pendi/types';
+	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { getLocalTimeZone, parseDate, today, DateFormatter } from '@internationalized/date';
+	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '@pendi/ui/button';
+	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Input } from '@pendi/ui/input';
+	import { Progress } from '@pendi/ui/progress';
+	import * as Popover from '@pendi/ui/popover';
+	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
+	import { onLive } from '$lib/live.js';
+	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
+	import { projectsData } from '$lib/projects-data.svelte.js';
+	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
+	import StepEditor from '$lib/components/projects/step-editor.svelte';
+	import HealthChip from '$lib/components/projects/health-chip.svelte';
+	import MembersSection from '$lib/components/projects/members-section.svelte';
+	import KanbanView from '$lib/components/projects/kanban-view.svelte';
+	import GanttView from '$lib/components/projects/gantt-view.svelte';
+	import * as Tabs from '@pendi/ui/tabs';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import { ChevronDown } from '@lucide/svelte';
+	import { effectiveShelf, projectUid } from '@pendi/engine';
+
+	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
+	// members surface and live refresh exist only against a server.
+	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
+
+	let ready = $state(false);
+	let selected = $state<string | null>(null);
+	let detail = $state<ProjectDetail | null>(null);
+	let membersDetail = $state<ProjectMembersDetail | null>(null);
+	let detailLoading = $state(false);
+	// The expanded card's view. One preference shared across cards.
+	let viewTab = $state<'steps' | 'board' | 'timeline'>('steps');
+	// Invites are the security boundary: nobody lands on a project roster
+	// without saying yes here first (hosted only; on-device has no groups).
+	let invites = $state<ProjectInvite[]>([]);
+	let handoffs = $state<ProjectHandoff[]>([]);
+	async function loadInvites() {
+		if (!serverBacked()) return;
+		invites = await api.getProjectInvites().catch(() => []);
+		handoffs = await api.getProjectHandoffs().catch(() => []);
+	}
+	async function answerHandoff(h: ProjectHandoff, accept: boolean) {
+		try {
+			if (accept) await api.acceptProjectHandoff(h.projectId, h.stepId);
+			else await api.declineProjectHandoff(h.projectId, h.stepId);
+			handoffs = handoffs.filter((x) => !(x.projectId === h.projectId && x.stepId === h.stepId));
+			await refresh();
+		} catch {
+			toast.error("Couldn't answer that.");
+		}
+	}
+	async function answerInvite(inv: ProjectInvite, accept: boolean) {
+		try {
+			if (accept) await api.acceptProjectInvite(inv.projectId);
+			else await api.declineProjectInvite(inv.projectId);
+			invites = invites.filter((i) => i.projectId !== inv.projectId);
+			if (accept) await projectsData.load();
+		} catch {
+			toast.error("Couldn't answer the invite.");
+		}
+	}
+	let pastDueOpen = $state(false);
+	// The page's top-level lens: what's in motion, what rests, who's asking.
+	// Resting and Invites only render when they hold something (no dead chrome);
+	// answering the last invite bounces back to Active.
+	let listTab = $state<'active' | 'resting' | 'invites'>('active');
+	const pendingCount = $derived(invites.length + handoffs.length);
+	$effect(() => {
+		if (listTab === 'invites' && !pendingCount) listTab = 'active';
+		if (listTab === 'resting' && !resting.length) listTab = 'active';
+	});
+
+	let editorOpen = $state(false);
+	let editorProject = $state<Project | null>(null);
+	let stepEditorOpen = $state(false);
+	let editorStep = $state<ProjectStep | null>(null);
+	let confirmDelete = $state<Project | null>(null);
+
+	onMount(() => {
+		void (async () => {
+			await auth.restore().catch(() => undefined);
+			await projectsData.load();
+			await loadInvites();
+			ready = true;
+			// Deep link from a day's project block: ?p=<projectId>&tab=timeline
+			// expands that project straight onto the requested view.
+			const p = page.url.searchParams.get('p');
+			const tab = page.url.searchParams.get('tab');
+			if (tab === 'steps' || tab === 'board' || tab === 'timeline') viewTab = tab;
+			// Someone with only pending invites came for the invites — land there.
+			if ((invites.length || handoffs.length) && !projectsData.items.length) {
+				listTab = 'invites';
+			}
+			const target = p ? projectsData.items.find((li) => li.project.id === p) : undefined;
+			if (target) {
+				pastDueOpen = true; // in case it lives on the collapsed shelf
+				// A resting/done project lives on the Resting tab — land there.
+				if (['resting', 'done'].includes(effectiveShelf(target.project, todayISO))) {
+					listTab = 'resting';
+				}
+				await select(target.project.id);
+			} else if (p && invites.some((i) => i.projectId === p)) {
+				// A deep link to a project the user was only INVITED to: the
+				// invite strip is its one surface until they say yes.
+				listTab = 'invites';
+			}
+		})();
+		if (!serverBacked()) return;
+		// Coarse live refresh: a co-member's change refetches the slice.
+		const reload = (projectId: string) => {
+			void projectsData.load();
+			void loadInvites();
+			if (selected === projectId) {
+				void api
+					.getProject(projectId)
+					.then((d) => (detail = d))
+					.catch(() => undefined);
+				void api
+					.getProjectMembers(projectId)
+					.then((m) => (membersDetail = m))
+					.catch(() => undefined);
+			}
+		};
+		const offA = onLive('project.changed', (ev) => reload(ev.projectId));
+		const offB = onLive('project.step.changed', (ev) => reload(ev.projectId));
+		return () => {
+			offA();
+			offB();
+		};
+	});
+
+	async function select(id: string) {
+		if (selected === id) {
+			selected = null;
+			detail = null;
+			return;
+		}
+		selected = id;
+		detailLoading = true;
+		try {
+			// The roster + division proposal feed every view (board bars, gantt
+			// hues, the People section), so it loads once alongside the detail.
+			const [d, m] = await Promise.all([
+				api.getProject(id),
+				serverBacked() ? api.getProjectMembers(id).catch(() => null) : Promise.resolve(null)
+			]);
+			detail = d;
+			membersDetail = m;
+		} catch {
+			toast.error("Couldn't load that project.");
+			selected = null;
+		} finally {
+			detailLoading = false;
+		}
+	}
+
+	async function refresh(keepDetail = true) {
+		await projectsData.load();
+		if (keepDetail && selected) {
+			try {
+				const [d, m] = await Promise.all([
+					api.getProject(selected),
+					serverBacked() ? api.getProjectMembers(selected).catch(() => null) : Promise.resolve(null)
+				]);
+				detail = d;
+				membersDetail = m;
+			} catch {
+				/* list stays */
+			}
+		}
+	}
+
+	function openCreate() {
+		editorProject = null;
+		editorOpen = true;
+	}
+	function openEdit(p: Project) {
+		editorProject = p;
+		editorOpen = true;
+	}
+	async function onProjectSaved(created: ProjectDetail | null) {
+		await projectsData.load();
+		if (created) {
+			selected = created.project.id;
+			detail = created;
+		} else if (selected) {
+			detail = await api.getProject(selected).catch(() => detail);
+		}
+	}
+
+	function openAddStep() {
+		editorStep = null;
+		stepEditorOpen = true;
+	}
+	function openEditStep(s: ProjectStep) {
+		editorStep = s;
+		stepEditorOpen = true;
+	}
+	async function removeStep(s: ProjectStep) {
+		if (!detail) return;
+		try {
+			await api.deleteProjectStep(detail.project.id, s.id);
+			await refresh();
+		} catch {
+			toast.error("Couldn't remove that step.");
+		}
+	}
+
+	// One-tap reality: log minutes and/or flip done; the server returns the
+	// recomputed detail so health and the forecast stay honest.
+	let logNote = $state('');
+	let logCustom = $state('');
+	let logOpenFor = $state<string | null>(null);
+	async function logStep(
+		s: ProjectStep,
+		req: { deltaMin?: number; note?: string; done?: boolean }
+	) {
+		if (!detail) return;
+		try {
+			detail = await api.logProjectStep(detail.project.id, s.id, req);
+			logOpenFor = null;
+			logNote = '';
+			logCustom = '';
+			void projectsData.load();
+		} catch {
+			toast.error("Couldn't log that.");
+		}
+	}
+
+	async function setStatus(p: Project, status: 'active' | 'shelved') {
+		try {
+			await api.updateProject(p.id, { status });
+			await refresh();
+		} catch {
+			toast.error("Couldn't update the project.");
+		}
+	}
+	async function removeProject() {
+		const p = confirmDelete;
+		if (!p) return;
+		confirmDelete = null;
+		try {
+			await api.deleteProject(p.id);
+			if (selected === p.id) {
+				selected = null;
+				detail = null;
+			}
+			await projectsData.load();
+		} catch {
+			toast.error("Couldn't delete the project.");
+		}
+	}
+
+	// ── formatting ─────────────────────────────────────────────────────────
+	const tz = getLocalTimeZone();
+	const dfmt = new DateFormatter('en', { month: 'short', day: 'numeric' });
+	const fmtDate = (iso?: string) => (iso ? dfmt.format(parseDate(iso).toDate(tz)) : null);
+	const fmtMin = (min: number) => formatDuration(min);
+
+	const planFor = $derived.by(() => {
+		const map = new SvelteMap<string, ProjectStepPlan>();
+		for (const p of detail?.schedule.steps ?? []) map.set(p.stepId, p);
+		return map;
+	});
+	// The first unblocked, not-done step — "up next".
+	const nextStepId = $derived(
+		detail?.steps.find((s) => s.status !== 'done' && !planFor.get(s.id)?.blocked)?.id ?? null
+	);
+	const donePct = $derived.by(() => {
+		if (!detail) return 0;
+		const total = detail.steps.length || 1;
+		return Math.round((detail.steps.filter((s) => s.status === 'done').length / total) * 100);
+	});
+
+	// Shelves are DERIVED (docs/PROJECTS.md): a project past its date presents
+	// on its own shelf and the engine pauses its sessions; a new date brings
+	// it right back. Nothing is stored, nothing is guilt-tripped.
+	const todayISO = $derived(today(tz).toString());
+	const active = $derived(
+		projectsData.items.filter((li) => effectiveShelf(li.project, todayISO) === 'active')
+	);
+	const pastDueItems = $derived(
+		projectsData.items.filter((li) => effectiveShelf(li.project, todayISO) === 'past-due')
+	);
+	const resting = $derived(
+		projectsData.items.filter((li) =>
+			['resting', 'done'].includes(effectiveShelf(li.project, todayISO))
+		)
+	);
+
+	// Only ACCEPTED members appear on the board/timeline: work is never divided
+	// onto someone who hasn't said yes.
+	const acceptedMembers = $derived(
+		(membersDetail?.members ?? []).filter((m) => m.status !== 'invited')
+	);
+
+	// Assignee faces for the timeline bars — fetched once per roster (presigned
+	// URLs), initials fall back when someone has no photo.
+	let memberAvatars = $state<Record<string, string | null>>({});
+	$effect(() => {
+		const withPhoto = acceptedMembers.filter(
+			(m) => m.user.hasAvatar && memberAvatars[m.user.id] === undefined
+		);
+		if (!withPhoto.length) return;
+		for (const m of withPhoto) {
+			void api
+				.getAvatarUrl(m.user.id)
+				.catch(() => null)
+				.then((url) => (memberAvatars = { ...memberAvatars, [m.user.id]: url }));
+		}
+	});
+
+	// Finish work from ANY view — rides the same log the checkbox uses.
+	async function markStepDone(s: ProjectStep) {
+		await moveStep(s, 'done');
+	}
+
+	// Dragging a bar's start grip. LATER is a floor (the SNET date). EARLIER
+	// is a statement of intent — "work on THIS one first" — so the step also
+	// jumps the queue (owner reorder; topology still wins), and when the
+	// engine still can't land it there the reason is said out loud instead of
+	// the bar silently snapping back.
+	const fmtDay = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
+	async function moveStepStart(s: ProjectStep, date: string) {
+		if (!detail) return;
+		const projectId = detail.project.id;
+		const before = detail.schedule.steps.find((p) => p.stepId === s.id)?.plannedStart;
+		const target = date < todayISO ? todayISO : date; // the past holds no plans
+		const movingEarlier = before != null && target < before;
+		try {
+			await api.updateProjectStep(projectId, s.id, { notBefore: target });
+			if (movingEarlier && isOwner && detail.steps.length > 1) {
+				await api.reorderProjectSteps(projectId, {
+					ids: [s.id, ...detail.steps.filter((x) => x.id !== s.id).map((x) => x.id)]
+				});
+			}
+			await refresh();
+			const after = detail?.schedule.steps.find((p) => p.stepId === s.id)?.plannedStart;
+			if (movingEarlier && after && after > target) {
+				const fresh = detail?.steps.find((x) => x.id === s.id);
+				const waits = (fresh?.dependsOn ?? [])
+					.map((d) => detail?.steps.find((x) => x.id === d))
+					.filter((d) => d != null && d.status !== 'done')
+					.map((d) => d!.title);
+				toast.info(`It starts ${fmtDay(after)} at the earliest.`, {
+					description: waits.length
+						? `It waits on ${waits.join(', ')} first.`
+						: 'The earlier days are already spoken for. Pin minutes on a day to claim room there.'
+				});
+			}
+		} catch (e) {
+			toast.error("Couldn't move that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// The shared finish-date editor: one small modal, reachable from the board
+	// and the timeline alike (same data, many doors).
+	let deadlineStep = $state<ProjectStep | null>(null);
+	let deadlineDraft = $state('');
+	function openDeadline(s: ProjectStep) {
+		deadlineStep = s;
+		deadlineDraft = s.targetDate ?? '';
+	}
+	async function saveDeadline(clear = false) {
+		const s = deadlineStep;
+		if (!s || !detail) return;
+		deadlineStep = null;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, {
+				targetDate: clear || !deadlineDraft ? null : deadlineDraft
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't set the date.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// Undo a mistaken "done": the step reopens where it left off (same log
+	// the checkbox and the board ride, so nothing is lost).
+	async function reopenStep(s: ProjectStep) {
+		await moveStep(s, 'todo');
+	}
+
+	// The per-day minute pin editor: tap a day cell on a bar, declare the
+	// minutes that date gets (0 = rest day for the step), the engine
+	// auto-fills the remaining effort around the pins.
+	let budgetCell = $state<{ step: ProjectStep; date: string } | null>(null);
+	let budgetDraft = $state('');
+	function openDayBudget(s: ProjectStep, date: string, minutes: number) {
+		budgetCell = { step: s, date };
+		budgetDraft = s.dayBudgets?.[date] != null ? String(s.dayBudgets[date]) : String(minutes || '');
+	}
+	async function saveDayBudget(clear = false) {
+		const cell = budgetCell;
+		if (!cell || !detail) return;
+		budgetCell = null;
+		const next: Record<string, number> = { ...(cell.step.dayBudgets ?? {}) };
+		if (clear) delete next[cell.date];
+		else {
+			const n = Math.max(0, Math.min(1440, Math.round(Number(budgetDraft))));
+			if (Number.isNaN(n)) return;
+			next[cell.date] = n;
+		}
+		try {
+			await api.updateProjectStep(detail.project.id, cell.step.id, {
+				dayBudgets: Object.keys(next).length ? next : null
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't pin that day.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// Break periods: stepping away from a step for a stretch is first-class —
+	// zero minutes land inside a break, the plan flows around it and resumes
+	// after. One step (from a bar's menu) or a whole SELECTION (from the
+	// timeline's select mode) share the modal; steps re-resolve from the
+	// refreshed detail so the list is never stale.
+	let breakStepIds = $state<string[]>([]);
+	let breakFrom = $state('');
+	let breakTo = $state('');
+	const breakSteps = $derived(
+		detail ? detail.steps.filter((s) => breakStepIds.includes(s.id)) : []
+	);
+	const breakStep = $derived(breakSteps.length === 1 ? breakSteps[0] : null);
+	function openBreaks(s: ProjectStep) {
+		openBreaksMany([s]);
+	}
+	function openBreaksMany(stepsToPause: ProjectStep[]) {
+		breakStepIds = stepsToPause.map((s) => s.id);
+		breakFrom = todayISO;
+		breakTo = todayISO;
+	}
+	async function addBreak() {
+		if (!detail || !breakSteps.length || !breakFrom || !breakTo) return;
+		const pid = detail.project.id;
+		const from = breakFrom <= breakTo ? breakFrom : breakTo;
+		const to = breakFrom <= breakTo ? breakTo : breakFrom;
+		const results = await Promise.allSettled(
+			breakSteps.map((s) =>
+				api.updateProjectStep(pid, s.id, { breaks: [...(s.breaks ?? []), { from, to }] })
+			)
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${results.length} steps couldn't take the break.`);
+		else if (breakSteps.length > 1) breakStepIds = [];
+	}
+	async function endBreak(i: number) {
+		if (!breakStep || !detail) return;
+		const next = (breakStep.breaks ?? []).filter((_, idx) => idx !== i);
+		try {
+			await api.updateProjectStep(detail.project.id, breakStep.id, {
+				breaks: next.length ? next : null
+			});
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't update the breaks.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// Batch moves over a timeline selection — one refresh, honest tallies.
+	async function assignMany(stepsToAssign: ProjectStep[], userId: string | null) {
+		if (!detail) return;
+		const pid = detail.project.id;
+		const results = await Promise.allSettled(
+			stepsToAssign.map((s) => api.assignProjectStep(pid, s.id, { assignee: userId }))
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${results.length} couldn't be handed over.`);
+		else toast.success(userId ? 'Handed over. They get the final say.' : 'Nobody has them now.');
+	}
+	async function markDoneMany(stepsToFinish: ProjectStep[]) {
+		if (!detail) return;
+		const pid = detail.project.id;
+		const open = stepsToFinish.filter((s) => s.status !== 'done');
+		const results = await Promise.allSettled(
+			open.map((s) => api.logProjectStep(pid, s.id, { done: true }))
+		);
+		await refresh();
+		const failed = results.filter((r) => r.status === 'rejected').length;
+		if (failed) toast.error(`${failed} of ${open.length} couldn't be marked done.`);
+		else if (open.length) toast.success(`${open.length} marked done.`);
+	}
+
+	// Jump from a timeline bar to that day's Today view — with the Your-day
+	// timeline OPEN (?w=your-day) and scrolled to the step's block (?focus=),
+	// so "see it on your day" lands on the block, not just the date.
+	function openDay(d: string, step: ProjectStep) {
+		if (!detail) return;
+		const focus = encodeURIComponent(projectUid(detail.project.id, step.id));
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
+		void goto(`${resolve('/')}?d=${d}&w=your-day&focus=${focus}`);
+	}
+
+	// Un-chain: parallel is the default in real projects — the owner clears a
+	// step's dependencies in one tap and it stops waiting on anything.
+	async function unchainStep(s: ProjectStep) {
+		if (!detail) return;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, { dependsOn: [] });
+			await refresh();
+			toast.success('It runs in parallel now.');
+		} catch {
+			toast.error("Couldn't update the step.");
+		}
+	}
+
+	// Drag-to-resize on the timeline declares new EFFORT for a step; the
+	// engine recomputes the honest dates from it (owner-only, structure).
+	async function resizeStepEffort(s: ProjectStep, estimateMin: number) {
+		if (!detail) return;
+		try {
+			await api.updateProjectStep(detail.project.id, s.id, { estimateMin });
+			await refresh();
+		} catch (e) {
+			toast.error("Couldn't resize that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+
+	// Local/single-user mode is always the owner; hosted resolves from the roster.
+	const meId = $derived(auth.user?.id ?? null);
+	const isOwner = $derived(
+		!serverBacked() ||
+			membersDetail == null ||
+			membersDetail.members.length === 0 ||
+			membersDetail.members.find((m) => m.role === 'owner')?.user.id === meId
+	);
+
+	// Board moves: done-transitions ride the log (member-allowed, keeps the
+	// record honest); todo/in-progress ride the structure patch (owner, or the
+	// step's assignee via the server carve-out).
+	async function moveStep(s: ProjectStep, to: ProjectStep['status']) {
+		if (!detail) return;
+		try {
+			if (to === 'done') {
+				detail = await api.logProjectStep(detail.project.id, s.id, { done: true });
+				void projectsData.load();
+			} else if (s.status === 'done') {
+				await api.logProjectStep(detail.project.id, s.id, { done: false });
+				const now = (await api.getProject(detail.project.id)).steps.find((x) => x.id === s.id);
+				if (now && now.status !== to)
+					await api.updateProjectStep(detail.project.id, s.id, { status: to });
+				await refresh();
+			} else {
+				await api.updateProjectStep(detail.project.id, s.id, { status: to });
+				await refresh();
+			}
+		} catch (e) {
+			toast.error("Couldn't move that step.", {
+				description: e instanceof Error ? e.message : undefined
+			});
+		}
+	}
+	async function assignStep(s: ProjectStep, userId: string | null) {
+		if (!detail) return;
+		try {
+			detail = await api.assignProjectStep(detail.project.id, s.id, { assignee: userId });
+			void refresh();
+		} catch {
+			toast.error("Couldn't assign that step.");
+		}
+	}
+</script>
+
+<!-- Contained on phones; full-bleed on tablet/desktop where the board and
+     timeline views earn the room. -->
+<div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-28 sm:px-6 md:max-w-none md:px-8 xl:px-12">
+	{#if !ready}
+		<div class="space-y-3" aria-hidden="true">
+			<div class="h-8 w-40 animate-pulse rounded-lg bg-muted"></div>
+			{#each [0, 1, 2] as i (i)}
+				<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
+			{/each}
+		</div>
+	{:else if !isLoggedInOrLocal()}
+		<div class="mx-auto max-w-sm pt-16 text-center">
+			<h1 class="font-display text-2xl font-semibold tracking-tight">Projects</h1>
+			<p class="mt-2 text-sm text-muted-foreground">Log in to plan the big things in steps.</p>
+			<Button href={resolve('/login')} class="mt-4">Log in</Button>
+		</div>
+	{:else}
+		<header class="mb-6 flex items-start justify-between gap-3">
+			<div class="space-y-1">
+				<h1 class="font-display text-3xl font-semibold tracking-tight">Projects</h1>
+				<p class="text-sm text-muted-foreground">
+					Big things, broken into steps Pendi can find time for.
+				</p>
+			</div>
+			<Button size="sm" onclick={openCreate} aria-label="New project">
+				<Plus class="size-4" /> New project
+			</Button>
+		</header>
+
+		{#if !projectsData.items.length && !invites.length && !handoffs.length}
+			<div class="rounded-xl border border-dashed p-8 text-center">
+				<FolderKanban class="mx-auto size-8 text-muted-foreground" />
+				<p class="mt-3 font-medium">Something you're building, studying for, or making?</p>
+				<p class="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+					Break it into steps with rough sizes and Pendi schedules the work, keeps an honest finish
+					date, and tells you early when a deadline needs more room.
+				</p>
+				<Button class="mt-4" onclick={openCreate}>Start a project</Button>
+			</div>
+		{:else}
+			{#snippet projectCard(li: (typeof projectsData.items)[number])}
+				{@const p = li.project}
+				{@const isOpen = selected === p.id}
+				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
+					<button
+						type="button"
+						class="flex w-full items-center gap-3 p-4 text-left"
+						aria-expanded={isOpen}
+						onclick={() => select(p.id)}
+					>
+						<div class="min-w-0 flex-1">
+							<div class="flex items-center gap-2">
+								<span
+									class="truncate font-medium {p.status !== 'active'
+										? 'text-muted-foreground'
+										: ''}"
+								>
+									{p.title}
+								</span>
+								<HealthChip health={li.health} />
+								{#if p.status === 'shelved'}
+									<span
+										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+									>
+										resting
+									</span>
+								{:else if effectiveShelf(p, todayISO) === 'past-due'}
+									<span
+										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+									>
+										past its date
+									</span>
+								{/if}
+							</div>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								{li.stepsDone} of {li.stepsTotal} steps
+								{#if li.remainingMin > 0}&nbsp;· about {fmtMin(li.remainingMin)} left{/if}
+								{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
+								{#if li.projectedFinish && p.status === 'active'}
+									&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
+								{/if}
+							</p>
+						</div>
+					</button>
+
+					{#if isOpen}
+						<div class="border-t px-4 pt-3 pb-4">
+							{#if detailLoading}
+								<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
+							{:else if detail}
+								<!-- The schedule, honestly: finish, range, buffer. -->
+								<div class="space-y-2">
+									<div class="flex items-center gap-3">
+										<Progress value={donePct} class="h-1.5 flex-1" />
+										<span class="text-xs tabular-nums text-muted-foreground">{donePct}%</span>
+									</div>
+									<p class="text-xs text-muted-foreground">
+										{#if detail.schedule.projectedFinish}
+											Finishes ≈ <span class="font-medium text-foreground"
+												>{fmtDate(detail.schedule.projectedFinish)}</span
+											>
+											{#if detail.schedule.finishP50 && detail.schedule.finishP85}
+												&nbsp;· likely by {fmtDate(detail.schedule.finishP50)}, safely by {fmtDate(
+													detail.schedule.finishP85
+												)}
+											{/if}
+											{#if detail.project.targetDate && detail.schedule.bufferDays > 0}
+												&nbsp;· buffer {Math.max(
+													0,
+													Math.round(100 - detail.schedule.bufferConsumedPct * 100)
+												)}% intact
+											{/if}
+										{:else if detail.steps.every((s) => s.status === 'done') && detail.steps.length}
+											All steps done. Lovely.
+										{:else}
+											Add a step or two and the schedule appears.
+										{/if}
+									</p>
+									{#each detail.schedule.notes as note (note)}
+										<p class="text-xs text-muted-foreground italic">{note}</p>
+									{/each}
+								</div>
+
+								{#if effectiveShelf(detail.project, todayISO) === 'past-due'}
+									<div class="mt-3 space-y-2 rounded-lg border border-dashed p-3">
+										<p class="text-xs text-muted-foreground">
+											This one is past its date, so Pendi paused its sessions. A new date brings it
+											right back.
+										</p>
+										<div class="flex flex-wrap gap-2">
+											<Button
+												variant="outline"
+												size="sm"
+												class="h-7 text-xs"
+												onclick={() => openEdit(detail!.project)}
+											>
+												Give it a new date
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												class="h-7 text-xs text-muted-foreground"
+												onclick={async () => {
+													try {
+														await api.updateProject(detail!.project.id, { status: 'done' });
+														await refresh();
+													} catch {
+														toast.error("Couldn't update the project.");
+													}
+												}}
+											>
+												Mark it done
+											</Button>
+										</div>
+									</div>
+								{/if}
+
+								<Tabs.Root bind:value={viewTab} class="mt-4">
+									<Tabs.List class="h-8">
+										<Tabs.Trigger value="steps" class="text-xs">Steps</Tabs.Trigger>
+										<Tabs.Trigger value="board" class="text-xs">Board</Tabs.Trigger>
+										<Tabs.Trigger value="timeline" class="text-xs">Timeline</Tabs.Trigger>
+									</Tabs.List>
+
+									<Tabs.Content value="board" class="mt-3">
+										{#if viewTab === 'board'}
+											<KanbanView
+												{detail}
+												members={acceptedMembers}
+												{isOwner}
+												{meId}
+												onMove={moveStep}
+												onAssign={assignStep}
+												onEditStep={openEditStep}
+												onUnchain={isOwner ? unchainStep : undefined}
+												onSetDeadline={openDeadline}
+											/>
+										{/if}
+									</Tabs.Content>
+									<Tabs.Content value="timeline" class="mt-3">
+										{#if viewTab === 'timeline'}
+											<GanttView
+												steps={detail.steps}
+												schedule={detail.schedule}
+												members={acceptedMembers}
+												targetDate={detail.project.targetDate ?? null}
+												refDate={todayISO}
+												{isOwner}
+												{meId}
+												avatarUrls={memberAvatars}
+												dayCapacityMin={detail.project.dailyBudgetMin ?? 60}
+												onAssign={assignStep}
+												onResizeEffort={resizeStepEffort}
+												onOpenDay={openDay}
+												onMoveStart={moveStepStart}
+												onMarkDone={markStepDone}
+												onEditDayBudget={openDayBudget}
+												onEditBreaks={openBreaks}
+												onBreakMany={openBreaksMany}
+												onAssignMany={serverBacked() ? assignMany : undefined}
+												onMarkDoneMany={markDoneMany}
+												onReopen={reopenStep}
+												onUnchain={isOwner ? unchainStep : undefined}
+												onSetDeadline={openDeadline}
+											/>
+										{/if}
+									</Tabs.Content>
+									<Tabs.Content value="steps">
+										<!-- Steps, in working order. -->
+										<ul class="mt-4 space-y-1.5">
+											{#each detail.steps as s (s.id)}
+												{@const plan = planFor.get(s.id)}
+												{@const done = s.status === 'done'}
+												<li
+													class="group flex min-h-9 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40"
+												>
+													<Checkbox
+														checked={done}
+														onCheckedChange={(v) => logStep(s, { done: v === true })}
+														aria-label="Mark {s.title} {done ? 'open' : 'done'}"
+													/>
+													<span class="min-w-0 flex-1">
+														<span
+															class="block truncate text-sm {done
+																? 'text-muted-foreground line-through'
+																: ''}"
+														>
+															{s.title}
+														</span>
+														{#if !done && plan?.blocked}
+															<span class="block text-[11px] text-muted-foreground">
+																waits on {detail.steps
+																	.filter((x) => s.dependsOn.includes(x.id) && x.status !== 'done')
+																	.map((x) => x.title)
+																	.join(', ')}
+																{#if isOwner}
+																	·
+																	<button
+																		type="button"
+																		class="text-primary underline-offset-2 hover:underline"
+																		onclick={() => unchainStep(s)}
+																	>
+																		it doesn't need to wait
+																	</button>
+																{/if}
+															</span>
+														{/if}
+													</span>
+													{#if s.id === nextStepId}
+														<span
+															class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+														>
+															up next
+														</span>
+													{/if}
+													{#if !done && plan}
+														<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+															{fmtMin(Math.max(0, plan.effortMin - s.loggedMin))}
+														</span>
+													{/if}
+													{#if !done}
+														<Popover.Root
+															open={logOpenFor === s.id}
+															onOpenChange={(v) => (logOpenFor = v ? s.id : null)}
+														>
+															<Popover.Trigger
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-primary focus-visible:opacity-100"
+																aria-label="Log time on {s.title}"
+																title="Log time"
+															>
+																<Plus class="size-3.5" />
+															</Popover.Trigger>
+															<Popover.Content align="end" class="w-60 space-y-2 p-3">
+																<p class="text-xs font-medium">Log time on it</p>
+																<div class="flex gap-1.5">
+																	{#each [15, 30, 60] as m (m)}
+																		<Button
+																			variant="outline"
+																			size="sm"
+																			class="h-7 flex-1 text-xs"
+																			onclick={() =>
+																				logStep(s, {
+																					deltaMin: m,
+																					note: logNote.trim() || undefined
+																				})}
+																		>
+																			+{fmtMin(m)}
+																		</Button>
+																	{/each}
+																</div>
+																<div class="flex gap-1.5">
+																	<Input
+																		bind:value={logCustom}
+																		type="number"
+																		min="1"
+																		placeholder="minutes"
+																		class="h-7 flex-1 text-xs"
+																		aria-label="Custom minutes"
+																	/>
+																	<Button
+																		variant="outline"
+																		size="sm"
+																		class="h-7 text-xs"
+																		disabled={!Number(logCustom)}
+																		onclick={() =>
+																			logStep(s, {
+																				deltaMin: Number(logCustom),
+																				note: logNote.trim() || undefined
+																			})}
+																	>
+																		Log
+																	</Button>
+																</div>
+																<Input
+																	bind:value={logNote}
+																	placeholder="note (optional)"
+																	class="h-7 text-xs"
+																	aria-label="Log note"
+																/>
+															</Popover.Content>
+														</Popover.Root>
+													{/if}
+													<button
+														type="button"
+														class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+														aria-label="Edit {s.title}"
+														title="Edit step"
+														onclick={() => openEditStep(s)}
+													>
+														<Pencil class="size-3.5" />
+													</button>
+													<button
+														type="button"
+														class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
+														aria-label="Remove {s.title}"
+														title="Remove step"
+														onclick={() => removeStep(s)}
+													>
+														<X class="size-3.5" />
+													</button>
+												</li>
+											{/each}
+										</ul>
+									</Tabs.Content>
+								</Tabs.Root>
+
+								<div class="mt-3 flex flex-wrap items-center gap-2">
+									<Button variant="outline" size="sm" onclick={openAddStep} aria-label="Add step">
+										<Plus class="size-3.5" /> Add step
+									</Button>
+									<span class="flex-1"></span>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-muted-foreground"
+										onclick={() => openEdit(detail!.project)}
+									>
+										Edit
+									</Button>
+									{#if detail.project.status === 'active'}
+										<Button
+											variant="ghost"
+											size="sm"
+											class="text-muted-foreground"
+											onclick={() => setStatus(detail!.project, 'shelved')}
+										>
+											Let it rest
+										</Button>
+									{:else}
+										<Button
+											variant="ghost"
+											size="sm"
+											class="text-muted-foreground"
+											onclick={() => setStatus(detail!.project, 'active')}
+										>
+											Pick it back up
+										</Button>
+									{/if}
+									<Button
+										variant="ghost"
+										size="sm"
+										class="text-muted-foreground hover:text-destructive"
+										onclick={() => (confirmDelete = detail!.project)}
+									>
+										Delete
+									</Button>
+								</div>
+
+								{#if serverBacked()}
+									<MembersSection
+										projectId={detail.project.id}
+										steps={detail.steps}
+										detail={membersDetail}
+										onChanged={() => refresh()}
+									/>
+								{/if}
+							{/if}
+						</div>
+					{/if}
+				</section>
+			{/snippet}
+
+			<Tabs.Root bind:value={listTab}>
+				<Tabs.List class="mb-4 h-8">
+					<Tabs.Trigger value="active" class="text-xs">Active</Tabs.Trigger>
+					{#if resting.length}
+						<Tabs.Trigger value="resting" class="text-xs">Resting</Tabs.Trigger>
+					{/if}
+					{#if pendingCount}
+						<Tabs.Trigger value="invites" class="text-xs">
+							Invites
+							<span
+								class="ml-1 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary tabular-nums"
+							>
+								{pendingCount}
+							</span>
+						</Tabs.Trigger>
+					{/if}
+				</Tabs.List>
+
+				<Tabs.Content value="active">
+					<div class="space-y-3">
+						{#each active as li (li.project.id)}
+							{@render projectCard(li)}
+						{/each}
+
+						{#if pastDueItems.length}
+							<Collapsible.Root bind:open={pastDueOpen}>
+								<Collapsible.Trigger
+									class="flex w-full items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-left text-sm transition-colors hover:bg-muted/40"
+								>
+									<span class="font-medium">Past their date</span>
+									<span class="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+										{pastDueItems.length}
+									</span>
+									<span class="flex-1 truncate text-xs text-muted-foreground">
+										The date came and went, and that's okay.
+									</span>
+									<ChevronDown
+										class="size-4 shrink-0 text-muted-foreground transition-transform {pastDueOpen
+											? 'rotate-180'
+											: ''}"
+									/>
+								</Collapsible.Trigger>
+								<Collapsible.Content class="mt-3 space-y-3">
+									{#each pastDueItems as li (li.project.id)}
+										{@render projectCard(li)}
+									{/each}
+								</Collapsible.Content>
+							</Collapsible.Root>
+						{/if}
+
+						{#if !active.length && !pastDueItems.length}
+							<div class="rounded-xl border border-dashed p-6 text-center">
+								<p class="text-sm text-muted-foreground">Nothing in motion right now.</p>
+								<Button size="sm" class="mt-3" onclick={openCreate}>Start a project</Button>
+							</div>
+						{/if}
+					</div>
+				</Tabs.Content>
+
+				{#if resting.length}
+					<Tabs.Content value="resting">
+						<div class="space-y-3">
+							{#each resting as li (li.project.id)}
+								{@render projectCard(li)}
+							{/each}
+						</div>
+					</Tabs.Content>
+				{/if}
+
+				{#if pendingCount}
+					<Tabs.Content value="invites">
+						<div class="space-y-2">
+							{#each handoffs as h (h.projectId + h.stepId)}
+								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+									<p class="min-w-0 flex-1 text-sm">
+										<span class="font-medium">{h.stepTitle}</span>
+										in
+										<span class="font-medium">{h.projectTitle}</span>
+										was handed to you.
+									</p>
+									<Button size="sm" class="h-7 text-xs" onclick={() => answerHandoff(h, true)}>
+										Pick it up
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="h-7 text-xs text-muted-foreground"
+										onclick={() => answerHandoff(h, false)}
+									>
+										Pass
+									</Button>
+								</div>
+							{/each}
+							{#each invites as inv (inv.projectId)}
+								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
+									<p class="min-w-0 flex-1 text-sm">
+										<span class="font-medium">{inv.owner.name}</span>
+										invited you to
+										<span class="font-medium">{inv.title}</span>
+									</p>
+									<Button size="sm" class="h-7 text-xs" onclick={() => answerInvite(inv, true)}>
+										Accept
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										class="h-7 text-xs text-muted-foreground"
+										onclick={() => answerInvite(inv, false)}
+									>
+										Decline
+									</Button>
+								</div>
+							{/each}
+						</div>
+					</Tabs.Content>
+				{/if}
+			</Tabs.Root>
+		{/if}
+	{/if}
+</div>
+
+<ProjectEditor bind:open={editorOpen} project={editorProject} onSaved={onProjectSaved} />
+{#if detail}
+	<StepEditor
+		bind:open={stepEditorOpen}
+		projectId={detail.project.id}
+		step={editorStep}
+		siblings={detail.steps}
+		onSaved={() => refresh()}
+	/>
+{/if}
+
+<!-- The shared finish-date editor: board and timeline both open this. -->
+<ResponsiveModal
+	open={deadlineStep !== null}
+	onOpenChange={(v) => !v && (deadlineStep = null)}
+	title="Finish by"
+	description={deadlineStep ? deadlineStep.title : ''}
+>
+	<div class="space-y-3">
+		<Input type="date" bind:value={deadlineDraft} aria-label="Finish by date" />
+		<div class="flex justify-end gap-2">
+			{#if deadlineStep?.targetDate}
+				<Button variant="ghost" class="text-muted-foreground" onclick={() => saveDeadline(true)}>
+					Clear it
+				</Button>
+			{/if}
+			<Button onclick={() => saveDeadline(false)} disabled={!deadlineDraft}>Save</Button>
+		</div>
+	</div>
+</ResponsiveModal>
+
+<!-- The per-day minute pin editor: a tapped day cell on the timeline. -->
+<ResponsiveModal
+	open={budgetCell !== null}
+	onOpenChange={(v) => !v && (budgetCell = null)}
+	title={budgetCell ? `Minutes on ${budgetCell.date.slice(5)}` : ''}
+	description={budgetCell ? budgetCell.step.title : ''}
+>
+	<div class="space-y-3">
+		<Input
+			type="number"
+			min="0"
+			max="1440"
+			step="5"
+			bind:value={budgetDraft}
+			aria-label="Minutes for this day"
+			placeholder="minutes (0 = rest day)"
+		/>
+		<p class="text-xs text-muted-foreground">
+			This date gets exactly these minutes; the rest of the step flows around it. Zero keeps the day
+			clear of this step.
+		</p>
+		<div class="flex justify-end gap-2">
+			{#if budgetCell && budgetCell.step.dayBudgets?.[budgetCell.date] != null}
+				<Button variant="ghost" class="text-muted-foreground" onclick={() => saveDayBudget(true)}>
+					Unpin it
+				</Button>
+			{/if}
+			<Button onclick={() => saveDayBudget(false)} disabled={budgetDraft === ''}>Pin it</Button>
+		</div>
+	</div>
+</ResponsiveModal>
+
+<!-- Break periods: a declared pause — zero minutes land inside it, the plan
+     flows around it and picks back up after. -->
+<ResponsiveModal
+	open={breakSteps.length > 0}
+	onOpenChange={(v) => !v && (breakStepIds = [])}
+	title="Take a break"
+	description={breakStep ? breakStep.title : `${breakSteps.length} steps pause together`}
+>
+	<div class="space-y-4">
+		{#if breakStep?.breaks?.length}
+			<ul class="space-y-2">
+				{#each breakStep.breaks as b, i (i)}
+					<li class="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm">
+						<span class="flex-1 tabular-nums">
+							{b.from.slice(5).replace('-', '/')} – {b.to.slice(5).replace('-', '/')}
+						</span>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="h-7 text-xs text-muted-foreground"
+							onclick={() => endBreak(i)}
+						>
+							Back on it
+						</Button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<div class="grid grid-cols-2 gap-2">
+			<div class="space-y-1">
+				<span class="text-xs text-muted-foreground">From</span>
+				<Input type="date" bind:value={breakFrom} aria-label="Break starts" />
+			</div>
+			<div class="space-y-1">
+				<span class="text-xs text-muted-foreground">Until</span>
+				<Input type="date" bind:value={breakTo} aria-label="Break ends" />
+			</div>
+		</div>
+		<p class="text-xs text-muted-foreground">
+			Zero minutes land on these days. The plan flows around the break and picks the step back up
+			after, no guilt attached.
+		</p>
+		<div class="flex justify-end">
+			<Button onclick={addBreak} disabled={!breakFrom || !breakTo}>Take the break</Button>
+		</div>
+	</div>
+</ResponsiveModal>
+
+<!-- Destructive confirm: a Dialog, never browser confirm(). -->
+<Dialog.Root open={confirmDelete !== null} onOpenChange={(v) => !v && (confirmDelete = null)}>
+	<Dialog.Content class="sm:max-w-sm">
+		<Dialog.Header>
+			<Dialog.Title>Delete "{confirmDelete?.title}"?</Dialog.Title>
+			<Dialog.Description>
+				The project, its steps, and its log go with it. This can't be undone.
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="flex justify-end gap-2">
+			<Button variant="ghost" onclick={() => (confirmDelete = null)}>Keep it</Button>
+			<Button variant="destructive" onclick={removeProject}>Delete</Button>
+		</div>
+	</Dialog.Content>
+</Dialog.Root>

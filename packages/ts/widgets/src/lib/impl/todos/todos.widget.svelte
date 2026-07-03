@@ -75,6 +75,10 @@
 			priority: number;
 			notBefore?: string;
 			emailReminder: boolean;
+			firstStep?: string;
+			ifThen?: string;
+			subtasks?: { id?: string; title: string; done: boolean }[];
+			appeal?: import('@pendi/types').TaskAppeal;
 		},
 		existing: Todo | null
 	) {
@@ -84,7 +88,11 @@
 				deadline: data.deadline,
 				remindAt: data.remindAt,
 				priority: data.priority,
-				notBefore: data.notBefore
+				notBefore: data.notBefore,
+				firstStep: data.firstStep,
+				ifThen: data.ifThen,
+				subtasks: data.subtasks,
+				appeal: data.appeal
 			});
 		} else {
 			ctx.todos.add(data.title, {
@@ -92,7 +100,11 @@
 				remindAt: data.remindAt,
 				priority: data.priority,
 				notBefore: data.notBefore,
-				emailReminder: data.emailReminder
+				emailReminder: data.emailReminder,
+				firstStep: data.firstStep,
+				ifThen: data.ifThen,
+				subtasks: data.subtasks,
+				appeal: data.appeal
 			});
 		}
 	}
@@ -158,6 +170,11 @@
 		>
 			{t.title}
 		</span>
+		{#if t.status === 'open' && t.subtasks?.length}
+			<span class="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+				{t.subtasks.filter((s) => s.done).length}/{t.subtasks.length}
+			</span>
+		{/if}
 		{#if t.status === 'open' && t.priority !== undefined && t.priority !== 2 && PRIO_BADGE[t.priority]}
 			<span
 				class={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${PRIO_BADGE[t.priority].cls}`}

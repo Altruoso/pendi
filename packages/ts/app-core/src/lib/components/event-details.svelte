@@ -5,12 +5,95 @@
 	import { toast } from 'svelte-sonner';
 	import type { PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
-	import { Clock, Flag, Pencil, Trash2, Sparkles, CircleCheck, CircleX } from '@lucide/svelte';
+	import {
+		CalendarClock,
+		Clock,
+		Flag,
+		FolderKanban,
+		Guitar,
+		Library,
+		Pencil,
+		Trash2,
+		Sparkles,
+		CircleCheck,
+		CircleX,
+		UtensilsCrossed
+	} from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
+
+	// A project-placed block's uid is `project-<projectId>-<stepId>`.
+	const projectRef = (b: PlanBlock): string | null =>
+		/^project-([^-]+)-[^-]+$/.exec(b.uid)?.[1] ?? null;
+
+	// Route a source href through resolve() (base-path aware). The path part
+	// before '?' is always one of the app's own routes.
+	const sourceHref = (href: string): string => {
+		const [path, query] = href.split('?');
+		return `${resolve(path as '/')}${query ? `?${query}` : ''}`;
+	};
+
+	// Every placed block that has a SOURCE OF TRUTH links back to it — the
+	// same close-the-loop affordance project blocks pioneered. The engine's
+	// uid prefixes are the routing table.
+	// Icons mirror each source's own surface: FolderKanban is the projects
+	// nav, CalendarClock the commitments section, Guitar the practices, Flag
+	// the pursuits, Library the media lists, UtensilsCrossed the Essentials
+	// settings entry.
+	type SourceLink = { label: string; href: string; icon: typeof FolderKanban; sfSymbol: string };
+	const sourceLink = (b: PlanBlock): SourceLink | null => {
+		const uid = b.uid;
+		const ref = projectRef(b);
+		if (ref)
+			return {
+				label: 'See the project timeline',
+				href: `/projects?p=${ref}&tab=timeline`,
+				icon: FolderKanban,
+				sfSymbol: 'chart.bar.doc.horizontal'
+			};
+		if (uid.startsWith('commit-'))
+			return {
+				label: 'See the commitment',
+				href: '/goals?tab=mylife',
+				icon: CalendarClock,
+				sfSymbol: 'calendar.badge.clock'
+			};
+		if (uid.startsWith('goal-'))
+			return {
+				label: 'See the practice',
+				href: '/goals?tab=tending',
+				icon: Guitar,
+				sfSymbol: 'music.note'
+			};
+		if (uid.startsWith('pursuit-'))
+			return { label: 'See the pursuit', href: '/goals?tab=tending', icon: Flag, sfSymbol: 'flag' };
+		if (uid.startsWith('release-'))
+			return {
+				label: 'See your watchlist',
+				href: '/goals?tab=mylife',
+				icon: Library,
+				sfSymbol: 'play.tv'
+			};
+		if (
+			uid === 'breakfast' ||
+			uid === 'lunch' ||
+			uid === 'dinner' ||
+			uid === 'gentle-start' ||
+			uid === 'wind-down'
+		)
+			return {
+				label: 'Tune your essentials',
+				href: '/settings/essentials',
+				icon: UtensilsCrossed,
+				sfSymbol: 'fork.knife'
+			};
+		return null;
+	};
 
 	let {
 		open = $bindable(false),
@@ -116,6 +199,24 @@
 			{ id: 'header', header: true, label: block.title, detail: metaDetail, sfSymbol: 'calendar' }
 		];
 		if (block.recommendation) rows.push({ id: 'rec', kind: 'text', label: block.recommendation });
+		if (block.blockedBy)
+			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
+		{
+			const src = sourceLink(block);
+			if (src) rows.push({ id: 'source', label: src.label, sfSymbol: src.sfSymbol });
+		}
+		if (block.phases?.warmUpMin)
+			rows.push({
+				id: 'phase-warm',
+				kind: 'text',
+				label: `Ease in, first ${block.phases.warmUpMin} min. A slow start still counts.`
+			});
+		if (block.phases?.wrapUpMin)
+			rows.push({
+				id: 'phase-wrap',
+				kind: 'text',
+				label: `Wrap up, last ${block.phases.wrapUpMin} min. ${block.phases.wrapUp ?? ''}`.trim()
+			});
 		if (block.interest)
 			rows.push({ id: 'interest', kind: 'text', label: `Featuring ${block.interest}` });
 		if (block.notes) rows.push({ id: 'notes', kind: 'text', label: block.notes });
@@ -165,6 +266,15 @@
 				open = false;
 				onRemove?.(b);
 				break;
+			case 'source': {
+				const src = sourceLink(b);
+				if (src) {
+					open = false;
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim
+					void goto(sourceHref(src.href));
+				}
+				break;
+			}
 		}
 	}
 </script>
@@ -211,6 +321,64 @@
 
 		{#if block.recommendation}
 			<p class="text-sm leading-relaxed">{block.recommendation}</p>
+		{/if}
+		{#if block.activation?.firstStep || block.activation?.ifThen}
+			<!-- Activation scaffold (docs/ATTENTION_STYLE.md): the tiny first step
+			     and the if-then plan, rendered gently; never a demand. -->
+			<div class="space-y-1 rounded-lg border border-dashed p-2.5 text-sm">
+				{#if block.activation.firstStep}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Start small:</span>
+						{block.activation.firstStep}
+					</p>
+				{/if}
+				{#if block.activation.ifThen}
+					<p class="text-muted-foreground text-xs leading-snug italic">
+						{block.activation.ifThen}
+					</p>
+				{/if}
+			</div>
+		{/if}
+		{#if block.blockedBy}
+			<p class="rounded-lg border border-dashed p-2.5 text-sm text-muted-foreground">
+				Waits on <span class="font-medium text-foreground">{block.blockedBy}</span>. It holds this
+				slot so the day's shape stays honest; it starts the moment that lands.
+			</p>
+		{/if}
+		{#if sourceLink(block)}
+			{@const src = sourceLink(block)!}
+			<!-- Close the loop: the block links back to the thing that placed it. -->
+			<Button
+				variant="outline"
+				size="sm"
+				class="w-full gap-1.5"
+				onclick={() => {
+					open = false;
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim below
+					void goto(sourceHref(src.href));
+				}}
+			>
+				<src.icon class="size-3.5" />
+				{src.label}
+			</Button>
+		{/if}
+		{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
+			<!-- Intra-block phases (docs/ATTENTION_STYLE.md §7): the block's gentle
+			     time-shape. Informational, never a timer. -->
+			<div class="space-y-1.5 text-sm">
+				{#if block.phases.warmUpMin}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Ease in · first {block.phases.warmUpMin} min:</span>
+						arriving is part of the block. A slow start still counts.
+					</p>
+				{/if}
+				{#if block.phases.wrapUpMin}
+					<p class="leading-snug">
+						<span class="text-muted-foreground">Wrap up · last {block.phases.wrapUpMin} min:</span>
+						{block.phases.wrapUp ?? 'a soft landing before the next thing.'}
+					</p>
+				{/if}
+			</div>
 		{/if}
 		{#if block.interest}
 			<p class="text-muted-foreground flex items-center gap-1.5 text-xs">
