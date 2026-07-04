@@ -1,9 +1,10 @@
 <script lang="ts">
-	// The adaptive web shell. Defaults to the current chrome (centered pages +
+	// The adaptive shell. Defaults to the current chrome (centered pages +
 	// bottom NavPill) — a no-op unless the active dashboard is a wide type
 	// (tablet/desktop) AND the viewport is wide enough, in which case it switches
-	// to a sidebar nav + full-bleed content. Native never imports this (it keeps
-	// its UITabBar), so the desktop shell is web-only by construction.
+	// to a sidebar nav + full-bleed content. Mounted by the web shell AND the
+	// native DESKTOP shell; phones/tablets keep their platform nav (the iOS
+	// glass bar / bottom pill), so the sidebar never reaches mobile.
 	import { type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { dashboards, KNOWN_TYPES } from '@pendi/widgets';
@@ -25,16 +26,19 @@
 	const sidebar = $derived(showNav && wide.current && (type === 'desktop' || type === 'tablet'));
 </script>
 
-{#if sidebar}
-	<div class="flex min-h-svh">
+<!-- The page renders in exactly ONE place; the chrome flips around it via
+     classes (`contents` wrappers are layout-neutral in pill mode). Rendering
+     children in per-chrome branches would DESTROY and remount the whole page
+     on every mobile↔desktop board switch — losing scroll, re-fetching the
+     plan — so keep the render site stable and swap only sidebar/pill. -->
+<div class={sidebar ? 'flex min-h-svh' : 'contents'}>
+	{#if sidebar}
 		<AppSidebar />
-		<div class="min-w-0 flex-1">
-			{@render children()}
-		</div>
-	</div>
-{:else}
-	{@render children()}
-	{#if showNav}
-		<NavPill suppressed={overlay.open} />
 	{/if}
+	<div class={sidebar ? 'min-w-0 flex-1' : 'contents'}>
+		{@render children()}
+	</div>
+</div>
+{#if !sidebar && showNav}
+	<NavPill suppressed={overlay.open} />
 {/if}

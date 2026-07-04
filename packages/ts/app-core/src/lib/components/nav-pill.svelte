@@ -109,6 +109,7 @@
 	});
 
 	let avatarData = $state<string | null>(null);
+	let destroyed = false; // read only by onMount's async continuation
 	let navUnsub: (() => void) | undefined;
 	let profileUnsub: (() => void) | undefined;
 	let insetCleanup: (() => void) | undefined;
@@ -230,6 +231,16 @@
 				tint: accentHex()
 			});
 			profileUnsub = await nativeNav.onProfileTap(() => openAccount());
+			// The shell can unmount the pill mid-configure (flipping to the desktop
+			// sidebar); onDestroy already ran with nativeReady=false, so tear the
+			// just-created bar down here instead of leaving an orphan over the webview.
+			if (destroyed) {
+				navUnsub?.();
+				profileUnsub?.();
+				void nativeNav.removeProfileButton();
+				void nativeNav.remove();
+				return;
+			}
 			nativeReady = true;
 			console.warn('[pendi-nav] native bar configured OK → native Swift IS the bar you see');
 			void applyInsets();
@@ -249,6 +260,7 @@
 	});
 
 	onDestroy(() => {
+		destroyed = true;
 		navUnsub?.();
 		profileUnsub?.();
 		insetCleanup?.();

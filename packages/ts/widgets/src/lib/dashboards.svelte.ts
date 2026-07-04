@@ -26,23 +26,40 @@ const ACTIVE_KEY = 'pendi_dashboards_active';
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
 
-type ActivePins = Partial<Record<DashboardType, string>>;
+/** An explicit board pick at one form factor: which board, and WHEN. The
+ *  timestamp arbitrates on breakpoint crossings — a pick made just now at one
+ *  width must not lose to a pin left at another width weeks ago. */
+type ActivePin = { id: string; at: number };
+type ActivePins = Partial<Record<DashboardType, ActivePin>>;
 function readActivePins(dashboards: Dashboard[]): ActivePins {
 	try {
 		const raw = localStorage.getItem(ACTIVE_KEY);
 		if (!raw) return {};
-		if (raw.startsWith('{')) return JSON.parse(raw) as ActivePins;
-		// Legacy single-id pin: file it under its board's own type, so the old
-		// choice survives at its home width without gluing the other widths.
+		if (raw.startsWith('{')) {
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			const pins: ActivePins = {};
+			for (const k of Object.keys(parsed) as DashboardType[]) {
+				const v = parsed[k];
+				// An un-timestamped entry (the earlier {factor: id} shape) reads as
+				// infinitely old, so any explicit new pick outranks it.
+				if (typeof v === 'string') pins[k] = { id: v, at: 0 };
+				else if (v && typeof v === 'object' && typeof (v as ActivePin).id === 'string')
+					pins[k] = { id: (v as ActivePin).id, at: Number((v as ActivePin).at) || 0 };
+			}
+			return pins;
+		}
+		// Legacy single-id pin (it used to win at EVERY width): file it under THIS
+		// device's current factor, so the first load after the upgrade keeps showing
+		// exactly what the user was looking at; other widths resolve by type.
 		const board = dashboards.find((d) => d.id === raw);
-		return board ? { [board.type]: raw } : {};
+		return board ? { [deviceFactor()]: { id: raw, at: 0 } } : {};
 	} catch {
 		return {};
 	}
 }
 function writeActivePin(factor: DashboardType, id: string, dashboards: Dashboard[]) {
 	try {
-		const pins = { ...readActivePins(dashboards), [factor]: id };
+		const pins = { ...readActivePins(dashboards), [factor]: { id, at: Date.now() } };
 		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
 	} catch {
 		/* session-only is fine */
@@ -53,7 +70,7 @@ function scrubPins(id: string, dashboards: Dashboard[]) {
 	try {
 		const pins = readActivePins(dashboards);
 		for (const k of Object.keys(pins) as DashboardType[]) {
-			if (pins[k] === id) delete pins[k];
+			if (pins[k]?.id === id) delete pins[k];
 		}
 		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
 	} catch {
@@ -70,18 +87,28 @@ function deviceFactor(): DashboardType {
 	return 'mobile';
 }
 
+/** Fallback order when no board matches the factor exactly: degrade to the
+ *  NEAREST form factor, never straight to mobile — a 900px window with only a
+ *  mobile and a desktop board should show the desktop one (the shell already
+ *  renders wide types with the sidebar from 768px up), not the phone board. */
+const NEAREST: Record<DashboardType, DashboardType[]> = {
+	desktop: ['desktop', 'tablet', 'mobile'],
+	tablet: ['tablet', 'desktop', 'mobile'],
+	mobile: ['mobile', 'tablet', 'desktop']
+};
+
 /** Which board THIS device shows AT THIS WIDTH: the pin you made at this form
- *  factor if the board still exists, else the board matching the factor, else
- *  a mobile board, else the first. Never inherited via server sync. */
+ *  factor if the board still exists, else the nearest width-matching board,
+ *  else the first. Never inherited via server sync. */
 function resolveActiveId(dashboards: Dashboard[], pins: ActivePins): string {
 	const factor = deviceFactor();
 	const pinned = pins[factor];
-	if (pinned && dashboards.some((d) => d.id === pinned)) return pinned;
-	return (
-		dashboards.find((d) => d.type === factor)?.id ??
-		dashboards.find((d) => d.type === 'mobile')?.id ??
-		dashboards[0].id
-	);
+	if (pinned && dashboards.some((d) => d.id === pinned.id)) return pinned.id;
+	for (const t of NEAREST[factor]) {
+		const hit = dashboards.find((d) => d.type === t);
+		if (hit) return hit.id;
+	}
+	return dashboards[0].id;
 }
 
 // The default layout is tuned PER TYPE so it fills its grid (a 2×1 looks full on
@@ -153,7 +180,18 @@ class DashboardStore {
 	 *  fresh device (empty localStorage → default board) would save that default
 	 *  and clobber another device's real board before its load lands. */
 	private serverReconciled = false;
+	/** Boards created BEFORE the reconcile landed — the load's wholesale replace
+	 *  unions these in (and pushes) instead of silently deleting a just-made view. */
+	private pendingLocalIds = new Set<string>();
+	/** True once the user explicitly picked/created a board this session — the
+	 *  server load then keeps that choice instead of re-resolving it away. */
+	private userPicked = false;
+	/** True once THIS session actually changed something. Untouched sessions never
+	 *  push: a stale tab flushing its boot snapshot on hide/close would erase
+	 *  boards saved from another device in the meantime. */
+	private dirty = false;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
+	private mqls: MediaQueryList[] = [];
 	private resolveReady!: () => void;
 	/** Resolves once the server board has loaded (or failed to). Callers that mutate
 	 *  the board right after mount (e.g. planting a freshly grown tree) await this so
@@ -171,12 +209,37 @@ class DashboardStore {
 		if (typeof window !== 'undefined' && window.matchMedia) {
 			const reresolve = () => {
 				if (!this.state.dashboards.length) return;
-				const next = resolveActiveId(this.state.dashboards, readActivePins(this.state.dashboards));
-				if (next !== this.state.activeId) this.state.activeId = next;
+				const factor = deviceFactor();
+				const pins = readActivePins(this.state.dashboards);
+				const next = resolveActiveId(this.state.dashboards, pins);
+				if (next === this.state.activeId) return;
+				// Recency arbitration (wide bands only): crossing a breakpoint must not
+				// undo a FRESHER explicit pick made at another width — switch boards at
+				// 900px, maximize, watch it snap back to a stale old pin = the bug. When
+				// the current board was explicitly picked more recently than anything
+				// pinned at the destination width, the fresh choice travels: it becomes
+				// this width's pin instead of being reverted. The phone band (<768) is
+				// exempt so narrow windows always land on width-appropriate content.
+				const current = this.state.activeId;
+				if (factor !== 'mobile' && this.state.dashboards.some((d) => d.id === current)) {
+					const currentAt = Math.max(
+						0,
+						...Object.values(pins)
+							.filter((p): p is ActivePin => !!p && p.id === current)
+							.map((p) => p.at)
+					);
+					const destAt = pins[factor]?.at ?? -1;
+					if (currentAt > 0 && currentAt > destAt) {
+						writeActivePin(factor, current, this.state.dashboards);
+						return;
+					}
+				}
+				this.state.activeId = next;
 			};
-			for (const q of ['(min-width: 1024px)', '(min-width: 768px)']) {
-				window.matchMedia(q).addEventListener('change', reresolve);
-			}
+			// Keep references to the MediaQueryLists for the listeners' lifetime —
+			// some engines have GC'd unreferenced lists, silently dropping the events.
+			this.mqls = ['(min-width: 1024px)', '(min-width: 768px)'].map((q) => window.matchMedia(q));
+			for (const m of this.mqls) m.addEventListener('change', reresolve);
 		}
 		try {
 			const raw = localStorage.getItem(KEY);
@@ -198,9 +261,20 @@ class DashboardStore {
 		} catch {
 			/* a broken record just means the default dashboard */
 		}
+		// One-time upgrade of a legacy single-id pin to the per-factor shape —
+		// persisted NOW, filed under this width, so a later read at another width
+		// can't re-file it there and re-glue one board to every width.
+		try {
+			const rawPin = localStorage.getItem(ACTIVE_KEY);
+			if (rawPin && !rawPin.startsWith('{'))
+				localStorage.setItem(ACTIVE_KEY, JSON.stringify(readActivePins(this.state.dashboards)));
+		} catch {
+			/* session-only is fine */
+		}
 	}
 
 	private persist() {
+		this.dirty = true;
 		try {
 			localStorage.setItem(KEY, JSON.stringify(this.state));
 		} catch {
@@ -232,31 +306,51 @@ class DashboardStore {
 		void port
 			.load()
 			.then((remote) => {
-				const dashboards = (remote?.dashboards ?? [])
+				const server = (remote?.dashboards ?? [])
 					.filter((d) => d && Array.isArray(d.widgets))
 					.map((d) => ({
 						...d,
 						widgets: d.widgets.filter((w) => w && this.knownTypes.has(w.type))
 					}));
-				if (dashboards.length) {
+				if (server.length) {
+					// Boards created HERE while the load was in flight aren't in the
+					// server copy — union them in (and push below) instead of silently
+					// deleting the view the user just made.
+					const pendingLocal = this.state.dashboards.filter(
+						(d) => this.pendingLocalIds.has(d.id) && !server.some((s) => s.id === d.id)
+					);
+					const dashboards = [...server, ...pendingLocal];
 					// The active board is per-device — resolve from THIS device's pin +
 					// viewport, never from the synced remote.activeId (that's another
 					// device's choice and would e.g. force the desktop board onto a phone).
+					// One exception: a board the user explicitly picked while the request
+					// was in flight stays put — the load must not undo a switch it raced.
+					const keep = this.userPicked && dashboards.some((d) => d.id === this.state.activeId);
 					this.state = {
 						version: 1,
 						dashboards,
-						activeId: resolveActiveId(dashboards, readActivePins(dashboards))
+						activeId: keep
+							? this.state.activeId
+							: resolveActiveId(dashboards, readActivePins(dashboards))
 					};
 					try {
 						localStorage.setItem(KEY, JSON.stringify(this.state));
 					} catch {
 						/* cache best-effort */
 					}
+					this.serverReconciled = true;
+					if (pendingLocal.length) {
+						this.dirty = true;
+						this.queueSave();
+					}
+				} else {
+					// Reconciled with an empty server — seed it from this device (and
+					// flush any change made meanwhile).
+					this.serverReconciled = true;
+					this.dirty = true;
+					this.queueSave();
 				}
-				// Reconciled with the server — server pushes are now safe. If it had no
-				// board, seed it from this device (and flush any change made meanwhile).
-				this.serverReconciled = true;
-				if (!dashboards.length) this.queueSave();
+				this.pendingLocalIds.clear();
 			})
 			.catch(() => {
 				// Offline / load failed: stay on the local board and keep `serverReconciled`
@@ -267,9 +361,11 @@ class DashboardStore {
 
 	/** Debounced push of the whole board to the server (when sync is configured).
 	 *  No-op until we've reconciled with the server, so a fresh device's default
-	 *  board can't overwrite the real one during the initial load window. */
+	 *  board can't overwrite the real one during the initial load window — and
+	 *  no-op while this session hasn't changed anything, so it can't clobber
+	 *  newer boards saved from another device with a stale snapshot. */
 	private queueSave() {
-		if (!this.port || !this.serverReconciled) return;
+		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
 			void this.port?.save(this.state).catch(() => {});
@@ -279,7 +375,7 @@ class DashboardStore {
 	/** Save the board right now, cancelling any pending debounce — used when the app
 	 *  backgrounds/closes so the latest change reaches the server. */
 	private flushSave() {
-		if (!this.port || !this.serverReconciled) return;
+		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = undefined;
 		void this.port.save(this.state).catch(() => {});
@@ -300,6 +396,7 @@ class DashboardStore {
 	setActive(id: string) {
 		if (this.state.dashboards.some((d) => d.id === id)) {
 			this.state.activeId = id;
+			this.userPicked = true;
 			// The choice sticks for THIS width only; other widths keep theirs.
 			writeActivePin(deviceFactor(), id, this.state.dashboards);
 			this.persist();
@@ -315,6 +412,10 @@ class DashboardStore {
 			{ id, name, type, widgets: defaultWidgets(type) }
 		];
 		this.state.activeId = id;
+		this.userPicked = true;
+		// Created before the server reconcile landed → the load must union it in
+		// rather than replace it away.
+		if (!this.serverReconciled) this.pendingLocalIds.add(id);
 		// Adding a board switches to it at this width on this device.
 		writeActivePin(deviceFactor(), id, this.state.dashboards);
 		this.persist();
@@ -327,12 +428,14 @@ class DashboardStore {
 		this.state.dashboards = this.state.dashboards.map((d) =>
 			d.id === id ? { ...d, name: trimmed } : d
 		);
+		this.dirty = true;
 		this.queueSave();
 	}
 
 	removeDashboard(id: string) {
 		if (this.state.dashboards.length <= 1) return; // always keep one
 		this.state.dashboards = this.state.dashboards.filter((d) => d.id !== id);
+		this.pendingLocalIds.delete(id);
 		scrubPins(id, this.state.dashboards);
 		if (this.state.activeId === id) {
 			this.state.activeId = resolveActiveId(
