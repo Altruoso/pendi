@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OnboardingProfile } from "@pendi/types";
+import { ChatCard } from "@pendi/types";
+import type { OnboardingProfile, Rhythm } from "@pendi/types";
 import type { ToolCtx } from "./types";
 import { upsertCommitmentTool } from "./upsert-commitment.llm.tool";
 import { removeCommitmentTool } from "./remove-commitment.llm.tool";
 import { upsertPracticeTool } from "./upsert-practice.llm.tool";
+import { upsertAmenityTool } from "./upsert-amenity.llm.tool";
+import { createPursuitTool } from "./create-pursuit.llm.tool";
+import { trackRhythmTool } from "./track-rhythm.llm.tool";
 import { updateTodoTool } from "./update-todo.llm.tool";
 import { updatePursuitTool } from "./update-pursuit.llm.tool";
 import { updateExamPlanTool } from "./update-exam-plan.llm.tool";
@@ -21,7 +25,20 @@ const PROFILE: OnboardingProfile = {
   essentials: {},
 };
 
-function fakeCtx(profileOver: Partial<OnboardingProfile> = {}) {
+const RHYTHM: Rhythm = {
+  id: "rh1",
+  label: "Nintendo Switch",
+  category: "play",
+  lastDoneAt: "2026-06-01",
+  tags: [],
+  archived: false,
+  createdAt: "2026-06-01T00:00:00.000Z",
+};
+
+function fakeCtx(
+  profileOver: Partial<OnboardingProfile> = {},
+  rhythmSeed: Rhythm[] = [],
+) {
   const profile = { ...PROFILE, ...profileOver };
   const save = vi.fn(async (_u: string, p: OnboardingProfile) => p);
   const appendVersion = vi.fn(
@@ -37,9 +54,53 @@ function fakeCtx(profileOver: Partial<OnboardingProfile> = {}) {
   const pursuitsUpdate = vi.fn(async (_u: string, id: string, p: object) => ({
     id,
     title: "Silksong",
+    kind: "finish-game",
+    progress: { unit: "hours", current: 0 },
     status: "shelved",
+    nature: ["personal"],
+    log: [],
+    createdAt: "2026-06-01T00:00:00.000Z",
     ...p,
   }));
+  const pursuitsCreate = vi.fn(
+    async (
+      _u: string,
+      req: {
+        title: string;
+        kind: string;
+        progress: { unit: string; current: number; total?: number };
+        nature?: string[];
+        targetDate?: string;
+        appeal?: string;
+        linkedGoalLabel?: string;
+        imageUrl?: string;
+        mediaId?: string;
+      },
+    ) => ({
+      id: "p-new",
+      title: req.title,
+      kind: req.kind,
+      progress: req.progress,
+      nature: req.nature ?? ["personal"],
+      targetDate: req.targetDate,
+      appeal: req.appeal,
+      linkedGoalLabel: req.linkedGoalLabel,
+      imageUrl: req.imageUrl,
+      mediaId: req.mediaId,
+      status: "active",
+      log: [],
+      createdAt: "2026-07-04T00:00:00.000Z",
+    }),
+  );
+  const rhythms = [...rhythmSeed];
+  const rhythmsList = vi.fn(async () => rhythms);
+  const rhythmsCreate = vi.fn(
+    async (_u: string, r: Omit<Rhythm, "id">) => ({ id: "rh-new", ...r }),
+  );
+  const rhythmsPatch = vi.fn(async (_u: string, id: string, p: object) => {
+    const found = rhythms.find((r) => r.id === id);
+    return { ...(found ?? { id, label: "?" }), ...p };
+  });
   const examsList = vi.fn(async () => [{ id: "e1", label: "CAT" }]);
   const examsUpdate = vi.fn(async () => ({ id: "e1", label: "CAT" }));
   const examsConfirm = vi.fn(async () => ({ id: "e1", label: "CAT" }));
@@ -49,7 +110,12 @@ function fakeCtx(profileOver: Partial<OnboardingProfile> = {}) {
     profiles: { get: vi.fn(async () => profile), save },
     plans: { appendVersion },
     todos: { patch: todosPatch },
-    pursuits: { update: pursuitsUpdate },
+    pursuits: { update: pursuitsUpdate, create: pursuitsCreate },
+    rhythms: {
+      listByUser: rhythmsList,
+      createFor: rhythmsCreate,
+      patch: rhythmsPatch,
+    },
     exams: { list: examsList, update: examsUpdate, confirm: examsConfirm },
   } as unknown as ToolCtx;
   return {
@@ -58,16 +124,52 @@ function fakeCtx(profileOver: Partial<OnboardingProfile> = {}) {
     appendVersion,
     todosPatch,
     pursuitsUpdate,
+    pursuitsCreate,
+    rhythmsList,
+    rhythmsCreate,
+    rhythmsPatch,
     examsUpdate,
     examsConfirm,
   };
 }
 
 describe("upsert_commitment", () => {
-  it("creating needs days/start/end; a full create rebuilds the base schedule", async () => {
+  it("label-only NEW refuses with needs_fields; a full create files an anchor card", async () => {
     const { ctx, save, appendVersion } = fakeCtx();
+
     const refused = await upsertCommitmentTool.run(ctx, { label: "Work" });
-    expect(refused.result).toMatchObject({ ok: false });
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    // days/start/end are life facts — the missing set is exactly these three.
+    const refusedMissing = (
+      refused.result as { missing: { required: string[]; optional: string[] } }
+    ).missing;
+    expect(refusedMissing.required).toEqual(["days", "start", "end"]);
+    expect(refusedMissing.optional).toEqual([
+      "type",
+      "location",
+      "commuteMin",
+      "natures",
+      "appeal",
+    ]);
+    expect(refused.card).toBeUndefined();
+    expect(save).not.toHaveBeenCalled();
+
+    // useDefaults never bypasses the days/start/end ask.
+    const stillRefused = await upsertCommitmentTool.run(ctx, {
+      label: "Work",
+      useDefaults: true,
+    });
+    expect(stillRefused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    expect(
+      (stillRefused.result as { missing: { required: string[] } }).missing
+        .required,
+    ).toEqual(["days", "start", "end"]);
     expect(save).not.toHaveBeenCalled();
 
     const out = await upsertCommitmentTool.run(ctx, {
@@ -79,6 +181,11 @@ describe("upsert_commitment", () => {
       commuteMin: 20,
     });
     expect(out.result).toMatchObject({ ok: true });
+    // The optionals left unset are echoed back for the confirmation line.
+    expect(
+      (out.result as { unfilledOptional: string[] }).unfilledOptional,
+    ).toEqual(["location", "natures", "appeal"]);
+
     const savedProfile = save.mock.calls[0][1];
     expect(savedProfile.commitments).toHaveLength(1);
     expect(savedProfile.commitments[0]).toMatchObject({
@@ -93,6 +200,20 @@ describe("upsert_commitment", () => {
     expect(
       version.blocks.some((b: { uid: string }) => b.uid.startsWith("commit-")),
     ).toBe(true);
+
+    // A well-formed anchor card that reads like the filled-out editor.
+    const card = ChatCard.parse(out.card);
+    expect(card).toMatchObject({
+      kind: "anchor",
+      anchor: "commitment",
+      verb: "created",
+      title: "Work",
+    });
+    const labels = (card as { fields: { label: string }[] }).fields.map(
+      (f) => f.label,
+    );
+    expect(labels).toContain("Days");
+    expect(labels).toContain("Time");
   });
 
   it("editing merges only the passed fields, matched case-insensitively", async () => {
@@ -110,7 +231,10 @@ describe("upsert_commitment", () => {
         },
       ],
     });
-    await upsertCommitmentTool.run(ctx, { label: "coaching", start: "19:00" });
+    const out = await upsertCommitmentTool.run(ctx, {
+      label: "coaching",
+      start: "19:00",
+    });
     const saved = save.mock.calls[0][1].commitments[0];
     expect(saved).toMatchObject({
       id: "c1",
@@ -119,11 +243,18 @@ describe("upsert_commitment", () => {
       commuteMin: 15,
       appeal: "dread",
     });
+    // Editing is one-shot — no needs_fields, and the card verb reads "updated".
+    expect(out.result).toMatchObject({ ok: true });
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      kind: "anchor",
+      anchor: "commitment",
+      verb: "updated",
+    });
   });
 });
 
 describe("remove_commitment", () => {
-  it("removes by label and rebuilds; a miss changes nothing", async () => {
+  it("a bare label previews without deleting; confirm removes and cards it", async () => {
     const { ctx, save, appendVersion } = fakeCtx({
       commitments: [
         {
@@ -137,23 +268,81 @@ describe("remove_commitment", () => {
         },
       ],
     });
+
+    // An honest miss changes nothing.
     const miss = await removeCommitmentTool.run(ctx, { label: "Gym" });
-    expect(miss.result).toMatchObject({ ok: false });
+    expect(miss.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(save).not.toHaveBeenCalled();
 
-    await removeCommitmentTool.run(ctx, { label: "work" });
+    // A bare {label} on a real match asks first — nothing is deleted yet.
+    const preview = await removeCommitmentTool.run(ctx, { label: "work" });
+    expect(preview.result).toMatchObject({
+      ok: false,
+      status: "needs_confirmation",
+      target: { label: "Work" },
+    });
+    expect(preview.card).toBeUndefined();
+    expect(save).not.toHaveBeenCalled();
+
+    // Only confirm:true deletes + rebuilds, carrying a removed card.
+    const done = await removeCommitmentTool.run(ctx, {
+      label: "work",
+      confirm: true,
+    });
+    expect(done.result).toMatchObject({ ok: true });
     expect(save.mock.calls[0][1].commitments).toHaveLength(0);
     expect(appendVersion).toHaveBeenCalled();
+    const card = ChatCard.parse(done.card);
+    expect(card).toMatchObject({
+      kind: "removed",
+      anchor: "commitment",
+      title: "Work",
+    });
   });
 });
 
 describe("upsert_practice", () => {
-  it("byDays pins the cadence to their count; clearing returns to a spread", async () => {
+  it("a NEW practice with no cadence/duration refuses; useDefaults fills them", async () => {
+    const { ctx, save } = fakeCtx();
+
+    // The old silent 3×/45min default is gone — a bare label asks first.
+    const refused = await upsertPracticeTool.run(ctx, { label: "Piano" });
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    expect(
+      (refused.result as { missing: { required: string[] } }).missing.required,
+    ).toEqual(["category", "cadencePerWeek or byDays", "durationMin"]);
+    expect(save).not.toHaveBeenCalled();
+
+    // Explicit delegation unlocks the category/cadence/duration defaults.
+    const out = await upsertPracticeTool.run(ctx, {
+      label: "Piano",
+      useDefaults: true,
+    });
+    expect(out.result).toMatchObject({ ok: true });
+    expect(save.mock.calls[0][1].goals[0]).toMatchObject({
+      label: "Piano",
+      category: "other",
+      cadencePerWeek: 3,
+      durationMin: 45,
+    });
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      kind: "anchor",
+      anchor: "practice",
+      verb: "created",
+      title: "Piano",
+    });
+  });
+
+  it("byDays pins the cadence to their count on create", async () => {
     const { ctx, save } = fakeCtx();
     await upsertPracticeTool.run(ctx, {
       label: "Piano",
       category: "practice",
       byDays: ["MO", "WE", "FR"],
+      durationMin: 45,
     });
     expect(save.mock.calls[0][1].goals[0]).toMatchObject({
       label: "Piano",
@@ -162,7 +351,7 @@ describe("upsert_practice", () => {
     });
   });
 
-  it("a new cadence outranks stale day pins", async () => {
+  it("an existing label edits one-shot: a new cadence outranks stale day pins", async () => {
     const { ctx, save } = fakeCtx({
       goals: [
         {
@@ -176,10 +365,130 @@ describe("upsert_practice", () => {
         },
       ],
     });
-    await upsertPracticeTool.run(ctx, { label: "Piano", cadencePerWeek: 5 });
+    // No category/duration passed, yet the edit does NOT refuse (one-shot).
+    const out = await upsertPracticeTool.run(ctx, {
+      label: "Piano",
+      cadencePerWeek: 5,
+    });
+    expect(out.result).toMatchObject({ ok: true });
     const saved = save.mock.calls[0][1].goals[0];
     expect(saved.cadencePerWeek).toBe(5);
     expect(saved.byDays).toBeUndefined();
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      anchor: "practice",
+      verb: "updated",
+    });
+  });
+});
+
+describe("upsert_amenity", () => {
+  it("a NEW amenity without a category refuses; with one it creates + cards", async () => {
+    const { ctx, save } = fakeCtx();
+
+    const refused = await upsertAmenityTool.run(ctx, { label: "Home gym" });
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    expect(
+      (refused.result as { missing: { required: string[] } }).missing.required,
+    ).toEqual(["category"]);
+    expect(save).not.toHaveBeenCalled();
+
+    const out = await upsertAmenityTool.run(ctx, {
+      label: "Home gym",
+      category: "fitness",
+    });
+    expect(out.result).toMatchObject({ ok: true, label: "Home gym" });
+    expect(save.mock.calls[0][1].amenities).toHaveLength(1);
+    expect(save.mock.calls[0][1].amenities[0]).toMatchObject({
+      label: "Home gym",
+      category: "fitness",
+    });
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      kind: "anchor",
+      anchor: "amenity",
+      verb: "created",
+      title: "Home gym",
+    });
+  });
+});
+
+describe("track_rhythm", () => {
+  it("a NEW rhythm without a category refuses instead of defaulting", async () => {
+    const { ctx, rhythmsCreate } = fakeCtx();
+    const refused = await trackRhythmTool.run(ctx, { label: "Clean my desk" });
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    expect(
+      (refused.result as { missing: { required: string[] } }).missing.required,
+    ).toEqual(["category"]);
+    expect(rhythmsCreate).not.toHaveBeenCalled();
+  });
+
+  it("an existing label refreshes lastDoneAt one-shot, never re-asking", async () => {
+    const { ctx, rhythmsCreate, rhythmsPatch } = fakeCtx({}, [RHYTHM]);
+    const out = await trackRhythmTool.run(ctx, {
+      label: "nintendo switch",
+      lastDoneAt: "2026-07-04",
+    });
+    // Update path: patched by id, category never touched, never needs_fields.
+    expect(out.result).toMatchObject({ ok: true, id: "rh1", updated: true });
+    expect(rhythmsCreate).not.toHaveBeenCalled();
+    expect(rhythmsPatch).toHaveBeenCalledWith(
+      "u1",
+      "rh1",
+      expect.objectContaining({ lastDoneAt: "2026-07-04" }),
+    );
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      kind: "anchor",
+      anchor: "rhythm",
+      verb: "updated",
+      title: "Nintendo Switch",
+    });
+  });
+});
+
+describe("create_pursuit", () => {
+  it("a finish-kind without total/unit refuses; nothing is created", async () => {
+    const { ctx, pursuitsCreate } = fakeCtx();
+    const refused = await createPursuitTool.run(ctx, {
+      title: "Dune",
+      kind: "finish-book",
+    });
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: "needs_fields",
+    });
+    expect(
+      (refused.result as { missing: { required: string[] } }).missing.required,
+    ).toEqual(["unit", "total"]);
+    expect(pursuitsCreate).not.toHaveBeenCalled();
+  });
+
+  it("an eternal pursuit needs no total; it creates + cards", async () => {
+    const { ctx, pursuitsCreate } = fakeCtx();
+    const out = await createPursuitTool.run(ctx, {
+      title: "Learn guitar",
+      kind: "eternal",
+    });
+    expect(out.result).toMatchObject({ ok: true, id: "p-new" });
+    expect(pursuitsCreate).toHaveBeenCalled();
+    // An eternal practice carries no finish line.
+    const createReq = pursuitsCreate.mock.calls[0][1] as {
+      progress: { total?: number };
+      targetDate?: string;
+    };
+    expect(createReq.progress.total).toBeUndefined();
+    expect(createReq.targetDate).toBeUndefined();
+    expect(ChatCard.parse(out.card)).toMatchObject({
+      kind: "anchor",
+      anchor: "pursuit",
+      verb: "created",
+      title: "Learn guitar",
+    });
   });
 });
 

@@ -1,0 +1,74 @@
+import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
+import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
+
+// Guards the Chat→Social rename and the AI chat's move into the Life tab. The
+// Pendi companion is no longer a pinned conversation in the messaging tab; it
+// is the Life page's default sub-tab, and the old /chat/pendi route redirects
+// there. The messaging tab is now people-only, labelled "Social".
+//
+// Note: the e2e stack has no server LLM key, so the embedded chat renders its
+// "unavailable" state (no composer). These tests therefore assert the routing
+// and tab structure — the composer prefill itself is covered by manual/BYOK
+// verification, where a key makes the textarea render.
+
+async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
+	const { token, email } = await mintSession(request, { name: 'Social User' });
+	await seedProfile(request, token);
+	await formLogin(page, email, MOCK_PASSWORD);
+	await expectDayView(page);
+}
+
+test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
+	test('the messaging tab is named Social, with no Chat label anywhere', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		// The primary nav names it "Social"; the old "Chat" label is gone.
+		await expect(page.getByRole('link', { name: 'Social' }).first()).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Chat', exact: true })).toHaveCount(0);
+	});
+
+	test('the Social list shows the people header and no pinned Pendi row', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/chat');
+		await expect(page).toHaveURL(/\/chat$/);
+		await expect(page.getByRole('heading', { name: 'Social' })).toBeVisible();
+		// The AI companion is no longer a conversation in this list.
+		await expect(page.getByRole('link', { name: /Pendi/ })).toHaveCount(0);
+	});
+
+	test('Life opens on the Pendi chat, with the manual tabs alongside it', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/goals');
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
+		// The manual surfaces are still there as sibling tabs.
+		await expect(page.getByRole('tab', { name: 'My life' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Cultivate' })).toBeVisible();
+	});
+
+	test('a ?tab= deep link opens the manual surface, not the chat', async ({ page, request }) => {
+		await loginOnboarded(page, request);
+		await page.goto('/goals?tab=mylife');
+		await expect(page.getByRole('tab', { name: 'My life' })).toHaveAttribute('data-state', 'active');
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'inactive');
+	});
+
+	test('the legacy /chat/pendi link redirects into Life and consumes its draft', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		await page.goto('/chat/pendi?draft=hello%20world');
+		// Redirect → Life; the reactive draft effect consumes the param (so it is
+		// pre-filled, not auto-sent) and rewrites the URL clean.
+		await expect(page).toHaveURL(/\/goals$/);
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
+	});
+});

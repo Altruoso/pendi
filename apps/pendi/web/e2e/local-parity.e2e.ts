@@ -38,12 +38,20 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
-	test('the Life hub (/goals) renders ready, not the guest wall', async ({ page, request }) => {
+	test('the Life hub (/goals) renders ready, defaulting to the Pendi chat sub-tab', async ({
+		page,
+		request
+	}) => {
 		await loginOnboarded(page, request);
 		await page.goto('/goals');
 		await expect(page).toHaveURL(/\/goals$/);
 		await expect(page.getByRole('heading', { name: 'Life', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Your life' })).toHaveCount(0);
+		// The AI chat is the default surface now — its tab is selected on load.
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute(
+			'data-state',
+			'active'
+		);
 		await expectNoLoginWall(page);
 	});
 
@@ -56,13 +64,18 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
-	test('chat with Pendi (/chat/pendi) is not gated out', async ({ page, request }) => {
+	test('the old /chat/pendi route redirects into the Life tab, not the guest wall', async ({
+		page,
+		request
+	}) => {
 		await loginOnboarded(page, request);
 		await page.goto('/chat/pendi');
-		await expect(page).toHaveURL(/\/chat\/pendi$/);
-		// Ready OR "unavailable" (no server LLM key in the test stack) are both
-		// non-guest — the only thing that must never show is the login wall.
-		await expect(page.getByRole('heading', { name: 'Pendi' }).first()).toBeVisible();
+		// The AI chat moved into Life; the legacy route is an instant redirect.
+		await expect(page).toHaveURL(/\/goals$/);
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute(
+			'data-state',
+			'active'
+		);
 		await expectNoLoginWall(page);
 	});
 
