@@ -83,7 +83,10 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 			'data-state',
 			'active'
 		);
-		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'inactive');
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute(
+			'data-state',
+			'inactive'
+		);
 	});
 
 	test('the legacy /chat/pendi link redirects into Life and consumes its draft', async ({

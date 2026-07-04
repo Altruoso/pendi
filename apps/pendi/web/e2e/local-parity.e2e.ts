@@ -48,10 +48,7 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expect(page.getByRole('heading', { name: 'Life', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Your life' })).toHaveCount(0);
 		// The AI chat is the default surface now — its tab is selected on load.
-		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute(
-			'data-state',
-			'active'
-		);
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
 		await expectNoLoginWall(page);
 	});
 
@@ -72,10 +69,7 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await page.goto('/chat/pendi');
 		// The AI chat moved into Life; the legacy route is an instant redirect.
 		await expect(page).toHaveURL(/\/goals$/);
-		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute(
-			'data-state',
-			'active'
-		);
+		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
 		await expectNoLoginWall(page);
 	});
 

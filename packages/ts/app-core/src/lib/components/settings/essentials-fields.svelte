@@ -64,9 +64,7 @@
 					checked={skipped}
 					onCheckedChange={(v) => ($formData.essentials[meal.skipKey] = v)}
 				/>
-				<Label for="skip-{meal.key}" class="text-xs text-muted-foreground">
-					I skip this meal
-				</Label>
+				<Label for="skip-{meal.key}" class="text-xs text-muted-foreground">I skip this meal</Label>
 			</div>
 		</div>
 	{/each}

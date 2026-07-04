@@ -316,8 +316,7 @@
 
 		{#if !serverBacked()}
 			<p class="mt-6 rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground">
-				Friends &amp; circles live on a Pendi server — on-device, Pendi is with you in the Life
-				tab.
+				Friends &amp; circles live on a Pendi server — on-device, Pendi is with you in the Life tab.
 			</p>
 		{:else}
 			<!-- Requests inbox -->

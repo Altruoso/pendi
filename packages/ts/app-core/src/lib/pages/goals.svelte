@@ -308,9 +308,7 @@
 			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
-						<p
-							class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"
-						>
+						<p class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
 							Your world
 						</p>
 						<WorldSection {form} />

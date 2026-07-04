@@ -48,7 +48,8 @@
 	<Form.Field {form} name="personality" class="sm:col-span-2">
 		<Form.Control>
 			{#snippet children({ props })}
-				<Form.Label>Social battery <span class="text-muted-foreground">(optional)</span></Form.Label>
+				<Form.Label>Social battery <span class="text-muted-foreground">(optional)</span></Form.Label
+				>
 				<Select.Root
 					type="single"
 					value={personalityValue}
@@ -76,7 +77,8 @@
 		<Form.Control>
 			{#snippet children({ props })}
 				<Form.Label
-					>About your life right now <span class="text-muted-foreground">(optional)</span></Form.Label
+					>About your life right now <span class="text-muted-foreground">(optional)</span
+					></Form.Label
 				>
 				<Textarea
 					{...props}
