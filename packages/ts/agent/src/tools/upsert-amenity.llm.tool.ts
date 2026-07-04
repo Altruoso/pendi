@@ -10,7 +10,7 @@ import {
 import type { LlmTool } from "./types";
 
 /**
- * Mirrors the Life page's amenity quick-add (My world → Amenities). Amenities
+ * Mirrors the Life page's amenity quick-add (My life → Amenities). Amenities
  * are read at plan-expansion time, so a bare profile save is enough — no
  * schedule rebuild needed.
  */
@@ -30,7 +30,7 @@ export const upsertAmenityTool: LlmTool = {
   declaration: {
     name: "upsert_amenity",
     description:
-      "Add or edit an AMENITY (Life page → My world): a resource the user's days can draw on — home gym, piano, sim rig, the park nearby, a game they replay forever. Matches by label (case-insensitive). Creating a NEW amenity requires category; without it the call returns needs_fields — relay that as one warm question and call again with the answer (edits to an existing amenity stay one-shot; pass only the fields that change, newLabel renames). For a game, call classify_game_amenity first and set openEnded from its verdict (open-ended games are repeatable setups, never given completion semantics). Use when the user mentions something they own or have access to that could serve their practices.",
+      "Add or edit an AMENITY (Life page → My life): a resource the user's days can draw on — home gym, piano, sim rig, the park nearby, a game they replay forever. Matches by label (case-insensitive). Creating a NEW amenity requires category; without it the call returns needs_fields — relay that as one warm question and call again with the answer (edits to an existing amenity stay one-shot; pass only the fields that change, newLabel renames). For a game, call classify_game_amenity first and set openEnded from its verdict (open-ended games are repeatable setups, never given completion semantics). Use when the user mentions something they own or have access to that could serve their practices.",
     input_schema: {
       type: "object",
       properties: {
