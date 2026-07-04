@@ -94,7 +94,12 @@ describe("remove_pursuit", () => {
     expect(out.result).toMatchObject({
       ok: false,
       status: "needs_confirmation",
-      target: { id: "p1", title: "Silksong", kind: "finish-game", progress: "2/10 hours" },
+      target: {
+        id: "p1",
+        title: "Silksong",
+        kind: "finish-game",
+        progress: "2/10 hours",
+      },
     });
     expect(out.card).toBeUndefined();
     expect(pursuitsRemove).not.toHaveBeenCalled();
@@ -150,7 +155,13 @@ describe("remove_pursuit", () => {
 
   it("an exam-linked pursuit refuses and points at remove_exam_plan", async () => {
     const { ctx, pursuitsRemove } = fakeCtx({
-      pursuits: [pursuit({ id: "p9", title: "CAT prep", exam: { obligation: true } as never })],
+      pursuits: [
+        pursuit({
+          id: "p9",
+          title: "CAT prep",
+          exam: { obligation: true } as never,
+        }),
+      ],
       exams: [{ id: "e9", label: "CAT", pursuitId: "p9" }],
     });
     const out = await removePursuitTool.run(ctx, {
@@ -186,7 +197,10 @@ describe("remove_exam_plan", () => {
 
   it("confirm:true removes the resolved id and emits a removed/exam card", async () => {
     const { ctx, examsRemove } = fakeCtx({ exams });
-    const out = await removeExamPlanTool.run(ctx, { label: "cat", confirm: true });
+    const out = await removeExamPlanTool.run(ctx, {
+      label: "cat",
+      confirm: true,
+    });
     expect(examsRemove).toHaveBeenCalledWith("u1", "e1");
     expect(out.card).toEqual({ kind: "removed", anchor: "exam", title: "CAT" });
     expect(out.mutatedDate).toMatch(DATE);
@@ -194,7 +208,10 @@ describe("remove_exam_plan", () => {
 
   it("an unknown label misses honestly and deletes nothing", async () => {
     const { ctx, examsRemove } = fakeCtx({ exams });
-    const out = await removeExamPlanTool.run(ctx, { label: "GRE", confirm: true });
+    const out = await removeExamPlanTool.run(ctx, {
+      label: "GRE",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(examsRemove).not.toHaveBeenCalled();
   });
@@ -206,7 +223,10 @@ describe("remove_exam_plan", () => {
         { id: "e2", label: "CAT", examDate: "2027-01-01" },
       ],
     });
-    const out = await removeExamPlanTool.run(ctx, { label: "CAT", confirm: true });
+    const out = await removeExamPlanTool.run(ctx, {
+      label: "CAT",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({
       ok: false,
       status: "ambiguous",
@@ -251,7 +271,10 @@ describe("untrack_media", () => {
 
   it("an unknown title misses honestly and untracks nothing", async () => {
     const { ctx, untrack } = fakeCtx({ trackedMedia: tracked });
-    const out = await untrackMediaTool.run(ctx, { title: "Naruto", confirm: true });
+    const out = await untrackMediaTool.run(ctx, {
+      title: "Naruto",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(untrack).not.toHaveBeenCalled();
   });
@@ -316,7 +339,10 @@ describe("remove_rhythm", () => {
 
   it("confirm:true removes the resolved id and emits a removed/rhythm card", async () => {
     const { ctx, rhythmsRemove } = fakeCtx({ rhythms });
-    const out = await removeRhythmTool.run(ctx, { label: "switch", confirm: true });
+    const out = await removeRhythmTool.run(ctx, {
+      label: "switch",
+      confirm: true,
+    });
     expect(rhythmsRemove).toHaveBeenCalledWith("u1", "r1");
     expect(out.card).toEqual({
       kind: "removed",
@@ -327,7 +353,10 @@ describe("remove_rhythm", () => {
 
   it("an unknown label misses honestly and deletes nothing", async () => {
     const { ctx, rhythmsRemove } = fakeCtx({ rhythms });
-    const out = await removeRhythmTool.run(ctx, { label: "PS5", confirm: true });
+    const out = await removeRhythmTool.run(ctx, {
+      label: "PS5",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(rhythmsRemove).not.toHaveBeenCalled();
   });
@@ -356,12 +385,19 @@ describe("remove_todo", () => {
       confirm: true,
     });
     expect(todosRemove).toHaveBeenCalledWith("u1", "t1");
-    expect(out.card).toEqual({ kind: "removed", anchor: "todo", title: "Pay the bill" });
+    expect(out.card).toEqual({
+      kind: "removed",
+      anchor: "todo",
+      title: "Pay the bill",
+    });
   });
 
   it("an unknown title misses honestly and deletes nothing", async () => {
     const { ctx, todosRemove } = fakeCtx({ todos });
-    const out = await removeTodoTool.run(ctx, { title: "Wash car", confirm: true });
+    const out = await removeTodoTool.run(ctx, {
+      title: "Wash car",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(todosRemove).not.toHaveBeenCalled();
   });
@@ -373,7 +409,10 @@ describe("remove_todo", () => {
         { id: "t2", title: "Call mom", deadline: "2026-07-11" },
       ],
     });
-    const out = await removeTodoTool.run(ctx, { title: "Call mom", confirm: true });
+    const out = await removeTodoTool.run(ctx, {
+      title: "Call mom",
+      confirm: true,
+    });
     expect(out.result).toMatchObject({
       ok: false,
       status: "ambiguous",

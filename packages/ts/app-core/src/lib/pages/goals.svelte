@@ -127,7 +127,9 @@
 		seenSignal = v;
 		const kinds = lifeSignal.kinds;
 		if (kinds.some((k) => k === 'pursuit' || k === 'exam')) void refreshPursuits();
-		if (kinds.some((k) => k === 'commitment' || k === 'amenity' || k === 'practice' || k === 'quotas'))
+		if (
+			kinds.some((k) => k === 'commitment' || k === 'amenity' || k === 'practice' || k === 'quotas')
+		)
 			void reseedProfile();
 	});
 

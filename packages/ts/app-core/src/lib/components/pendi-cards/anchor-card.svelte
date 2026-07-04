@@ -47,8 +47,7 @@
 				variant="ghost"
 				size="sm"
 				class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-				onclick={() =>
-					onEdit({ anchor: card.anchor, entityId: card.entityId, label: card.title })}
+				onclick={() => onEdit({ anchor: card.anchor, entityId: card.entityId, label: card.title })}
 			>
 				<Pencil class="size-3" /> Edit in form
 			</Button>

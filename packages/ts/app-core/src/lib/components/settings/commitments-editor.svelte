@@ -125,7 +125,13 @@
 
 <div class="space-y-3">
 	{#if title}
-		<LifeSection {icon} {title} {subtitle} count={$formData.commitments.length} bind:open={sectionOpen}>
+		<LifeSection
+			{icon}
+			{title}
+			{subtitle}
+			count={$formData.commitments.length}
+			bind:open={sectionOpen}
+		>
 			{#snippet actions()}
 				{@render addBtn()}
 			{/snippet}

@@ -345,7 +345,13 @@
 
 <Form.Field {form} name="amenities">
 	{#if title}
-		<LifeSection {icon} {title} {subtitle} count={$formData.amenities.length} bind:open={sectionOpen}>
+		<LifeSection
+			{icon}
+			{title}
+			{subtitle}
+			count={$formData.amenities.length}
+			bind:open={sectionOpen}
+		>
 			{#snippet actions()}
 				<Button
 					type="button"

@@ -121,7 +121,10 @@
 					patch((b) => ({
 						...b,
 						pendingTool: null,
-						tools: [...b.tools, { name: ev.name, summary: ev.summary, ...(ev.card ? { card: ev.card } : {}) }]
+						tools: [
+							...b.tools,
+							{ name: ev.name, summary: ev.summary, ...(ev.card ? { card: ev.card } : {}) }
+						]
 					}));
 					const kind = ev.card
 						? ev.card.kind === 'media'

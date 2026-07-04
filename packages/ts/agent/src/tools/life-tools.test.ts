@@ -94,9 +94,10 @@ function fakeCtx(
   );
   const rhythms = [...rhythmSeed];
   const rhythmsList = vi.fn(async () => rhythms);
-  const rhythmsCreate = vi.fn(
-    async (_u: string, r: Omit<Rhythm, "id">) => ({ id: "rh-new", ...r }),
-  );
+  const rhythmsCreate = vi.fn(async (_u: string, r: Omit<Rhythm, "id">) => ({
+    id: "rh-new",
+    ...r,
+  }));
   const rhythmsPatch = vi.fn(async (_u: string, id: string, p: object) => {
     const found = rhythms.find((r) => r.id === id);
     return { ...(found ?? { id, label: "?" }), ...p };

@@ -59,11 +59,7 @@ function textMsg(text: string): ScriptedMessage {
   };
 }
 
-function toolMsg(
-  name: string,
-  input: unknown,
-  id = "tu_1",
-): ScriptedMessage {
+function toolMsg(name: string, input: unknown, id = "tu_1"): ScriptedMessage {
   return {
     content: [{ type: "tool_use", id, name, input }],
     usage: { input_tokens: 0, output_tokens: 0 },
@@ -176,9 +172,7 @@ describe("runChatTurn — card emission", () => {
       (m) =>
         m.role === "user" &&
         Array.isArray(m.content) &&
-        (m.content as { type: string }[]).some(
-          (b) => b.type === "tool_result",
-        ),
+        (m.content as { type: string }[]).some((b) => b.type === "tool_result"),
     );
     expect(userToolMsg).toBeDefined();
     const resultBlock = (
