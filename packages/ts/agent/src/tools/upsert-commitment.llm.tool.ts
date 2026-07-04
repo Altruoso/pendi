@@ -2,7 +2,13 @@ import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { Commitment } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
-import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
+import { anchorCard, fmtDays, fmtList, fmtWindow, row } from "./cards";
+import {
+  freshProfile,
+  needsFields,
+  sameLabel,
+  saveProfileAndRebuild,
+} from "./life-profile";
 
 /**
  * Mirrors the Life page's commitment editor 1:1 (My world → Commitments):
@@ -22,13 +28,14 @@ const Input = z.object({
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
     .optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
+  useDefaults: z.boolean().optional(),
 });
 
 export const upsertCommitmentTool: LlmTool = {
   declaration: {
     name: "upsert_commitment",
     description:
-      "Create or edit a fixed COMMITMENT (Life page → My world): work, school, college, coaching, a standing family duty — the anchors the day plans around, with a commute buffer either side. Matches by label (case-insensitive): existing = only the fields you pass change (newLabel renames); new = days, start and end are required. natures beyond the default obligation only when true (the weekly team dinner is also social). appeal only in the user's own words ('I dread that coaching class'); 'neutral' clears. The timeline rebuilds immediately. For a ONE-OFF event use add_event; for deleting use remove_commitment.",
+      "Create or edit a fixed COMMITMENT (Life page → My world): work, school, college, coaching, a standing family duty — the anchors the day plans around, with a commute buffer either side. Matches by label (case-insensitive). Editing an existing commitment is one-shot: only the fields you pass change (newLabel renames). A NEW commitment requires days, start and end — they are facts about the user's life, never guess them; when any are missing the tool returns needs_fields, which you relay as ONE warm question covering the missing required fields plus the optional ones (type, location, commuteMin, natures, appeal), then call again with the answers. natures beyond the default obligation only when true (the weekly team dinner is also social). appeal only in the user's own words ('I dread that coaching class'); 'neutral' clears. The timeline rebuilds immediately. For a ONE-OFF event use add_event; for deleting use remove_commitment.",
     input_schema: {
       type: "object",
       properties: {
@@ -65,6 +72,11 @@ export const upsertCommitmentTool: LlmTool = {
           },
         },
         appeal: { type: "string", enum: ["dread", "neutral", "love"] },
+        useDefaults: {
+          type: "boolean",
+          description:
+            "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative. Even with useDefaults, days, start and end must come from the user.",
+        },
       },
       required: ["label"],
     },
@@ -74,11 +86,23 @@ export const upsertCommitmentTool: LlmTool = {
     const profile = await freshProfile(ctx);
     const commitments = [...(profile.commitments ?? [])];
     const idx = commitments.findIndex((c) => sameLabel(c.label, req.label));
-    if (idx === -1 && (!req.days?.length || !req.start || !req.end)) {
-      return {
-        result: { ok: false, reason: "not-found" },
-        summary: `No commitment named "${req.label}" — creating one needs days, start and end`,
-      };
+    if (idx === -1) {
+      // days/start/end are facts about the user's life — useDefaults never
+      // bypasses this ask.
+      const missing = [
+        ...(!req.days?.length ? ["days"] : []),
+        ...(!req.start ? ["start"] : []),
+        ...(!req.end ? ["end"] : []),
+      ];
+      if (missing.length) {
+        return needsFields("commitment", req.label, missing, [
+          "type",
+          "location",
+          "commuteMin",
+          "natures",
+          "appeal",
+        ]);
+      }
     }
     const base: Commitment =
       idx === -1
@@ -111,13 +135,42 @@ export const upsertCommitmentTool: LlmTool = {
     if (idx === -1) commitments.push(next);
     else commitments[idx] = next;
     await saveProfileAndRebuild(ctx, { ...profile, commitments });
+    const unfilledOptional = [
+      ...(req.type === undefined ? ["type"] : []),
+      ...(req.location === undefined ? ["location"] : []),
+      ...(req.commuteMin == null ? ["commuteMin"] : []),
+      ...(req.natures === undefined ? ["natures"] : []),
+      ...(req.appeal === undefined ? ["appeal"] : []),
+    ];
     return {
-      result: { ok: true, label: next.label },
+      result: {
+        ok: true,
+        label: next.label,
+        ...(idx === -1 && unfilledOptional.length ? { unfilledOptional } : {}),
+      },
       summary:
         idx === -1
           ? `Added commitment "${next.label}"`
           : `Updated commitment "${next.label}"`,
       mutatedDate: todayInTz(),
+      card: anchorCard(
+        "commitment",
+        idx === -1 ? "created" : "updated",
+        next.label,
+        [
+          ...row("Type", next.type),
+          ...row("Days", fmtDays(next.days)),
+          ...row("Time", fmtWindow(next.start, next.end)),
+          ...row("Location", next.location),
+          ...row(
+            "Commute",
+            next.commuteMin ? `${next.commuteMin} min` : undefined,
+          ),
+          ...row("Natures", fmtList(next.natures)),
+          ...row("Appeal", next.appeal),
+        ],
+        next.id,
+      ),
     };
   },
 };

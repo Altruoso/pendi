@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import { DATE, type LlmTool } from "./types";
+import { anchorCard, row } from "./cards";
 
 /**
  * Mirrors the pursuit editor's frame fields (Life page → Cultivate). Progress
@@ -25,7 +26,7 @@ export const updatePursuitTool: LlmTool = {
   declaration: {
     name: "update_pursuit",
     description:
-      "Update an existing pursuit's frame (ids from list_pursuits): title, targetDate, status ('shelved' rests it warmly, 'active' picks it back up, 'done' closes it), nature tags, appeal ('neutral' clears), linkedGoalLabel (which practice it advances; null unlinks). Progress numbers go through log_pursuit_progress instead. Use for 'shelve the racing game', 'my book club deadline moved to the 20th', 'this playthrough advances my gaming practice'.",
+      "Update an existing pursuit's frame (ids from list_pursuits): title, targetDate, status ('shelved' rests it warmly, 'active' picks it back up, 'done' closes it), nature tags, appeal ('neutral' clears), linkedGoalLabel (which practice it advances; null unlinks). Patch only the fields the user named; the rest keep their values. Progress numbers go through log_pursuit_progress instead. Use for 'shelve the racing game', 'my book club deadline moved to the 20th', 'this playthrough advances my gaming practice'.",
     input_schema: {
       type: "object",
       properties: {
@@ -66,6 +67,25 @@ export const updatePursuitTool: LlmTool = {
     return {
       result: { ok: true, id: updated.id, status: updated.status },
       summary: `Updated pursuit "${updated.title}" (${Object.keys(req.patch).join(", ")})`,
+      card: anchorCard(
+        "pursuit",
+        "updated",
+        updated.title,
+        [
+          ...row("Kind", updated.kind),
+          ...row(
+            "Progress",
+            updated.progress.total
+              ? `${updated.progress.current}/${updated.progress.total} ${updated.progress.unit}`
+              : undefined,
+          ),
+          ...row("Target date", updated.targetDate),
+          ...row("Status", updated.status),
+          ...row("Appeal", updated.appeal),
+          ...row("Linked practice", updated.linkedGoalLabel),
+        ],
+        updated.id,
+      ),
       // Suggested sessions follow the pursuit's frame; today may reflow.
       mutatedDate: todayInTz(),
     };

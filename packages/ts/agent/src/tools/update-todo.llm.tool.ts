@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { anchorCard, row } from "./cards";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -75,6 +76,31 @@ export const updateTodoTool: LlmTool = {
         req.patch.status === "done"
           ? `Checked off "${updated.title}"`
           : `Updated to-do "${updated.title}" (${Object.keys(req.patch).join(", ")})`,
+      card: anchorCard(
+        "todo",
+        "updated",
+        updated.title,
+        [
+          ...row("Due", updated.deadline),
+          ...row(
+            "Priority",
+            updated.priority != null ? `P${updated.priority}` : undefined,
+          ),
+          ...row("Remind at", updated.remindAt?.slice(0, 16).replace("T", " ")),
+          ...row(
+            "Not before",
+            updated.notBefore?.slice(0, 16).replace("T", " "),
+          ),
+          ...row(
+            "Estimated",
+            updated.estimatedMin != null
+              ? `${updated.estimatedMin} min`
+              : undefined,
+          ),
+          ...row("Notes", updated.notes),
+        ],
+        updated.id,
+      ),
     };
   },
 };

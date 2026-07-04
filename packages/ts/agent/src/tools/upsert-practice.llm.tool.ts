@@ -2,7 +2,13 @@ import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { Goal } from "@pendi/types";
 import type { LlmTool } from "./types";
-import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
+import { anchorCard, fmtDays, fmtList, row } from "./cards";
+import {
+  freshProfile,
+  needsFields,
+  sameLabel,
+  saveProfileAndRebuild,
+} from "./life-profile";
 
 /**
  * Mirrors the Life page's practices editor 1:1 (Cultivate → Recurring
@@ -37,13 +43,14 @@ const Input = z.object({
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
     .optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
+  useDefaults: z.boolean().optional(),
 });
 
 export const upsertPracticeTool: LlmTool = {
   declaration: {
     name: "upsert_practice",
     description:
-      "Create or edit a RECURRING PRACTICE (Life page → Cultivate): piano, cardio, reading, art — something they return to weekly, that the engine places into real days. Matches by label (case-insensitive); pass only what changes (newLabel renames). Cadence: EITHER cadencePerWeek (Pendi spreads the days) OR byDays (exact weekdays — cadence follows their count; null clears the pins back to a spread). natures only when the user's reading differs from the category default (leetcode is work for most, leisure for some — ASK when ambiguous). appeal only in their own words; 'neutral' clears. The timeline rebuilds immediately. Distinct from a pursuit (finite, see create_pursuit) and a rhythm (loose 'pick it back up' tracker, see track_rhythm).",
+      "Create or edit a RECURRING PRACTICE (Life page → Cultivate): piano, cardio, reading, art — something they return to weekly, that the engine places into real days. Matches by label (case-insensitive). CREATING a new practice requires category, a cadence (cadencePerWeek OR byDays), and durationMin — when any are missing the tool returns needs_fields instead of guessing; relay it as ONE warm question (offer the optional fields as a light tail). Edits to an existing label stay one-shot: pass only what changes (newLabel renames). Cadence: EITHER cadencePerWeek (Pendi spreads the days) OR byDays (exact weekdays — cadence follows their count; null clears the pins back to a spread). natures only when the user's reading differs from the category default (leetcode is work for most, leisure for some — ASK when ambiguous). appeal only in their own words; 'neutral' clears. The timeline rebuilds immediately. Distinct from a pursuit (finite, see create_pursuit) and a rhythm (loose 'pick it back up' tracker, see track_rhythm).",
     input_schema: {
       type: "object",
       properties: {
@@ -84,6 +91,11 @@ export const upsertPracticeTool: LlmTool = {
           },
         },
         appeal: { type: "string", enum: ["dread", "neutral", "love"] },
+        useDefaults: {
+          type: "boolean",
+          description:
+            "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative.",
+        },
       },
       required: ["label"],
     },
@@ -93,17 +105,33 @@ export const upsertPracticeTool: LlmTool = {
     const profile = await freshProfile(ctx);
     const goals = [...(profile.goals ?? [])];
     const idx = goals.findIndex((g) => sameLabel(g.label, req.label));
-    const base: Goal =
-      idx === -1
-        ? {
-            label: req.label,
-            category: req.category ?? "other",
-            cadencePerWeek: req.cadencePerWeek ?? 3,
-            durationMin: req.durationMin ?? 45,
-            preferredWindow: req.preferredWindow ?? "anytime",
-            commuteMin: 0,
-          }
-        : goals[idx];
+    const creating = idx === -1;
+    if (creating && !req.useDefaults) {
+      const missing = [
+        ...(req.category ? [] : ["category"]),
+        ...(req.cadencePerWeek == null && !req.byDays?.length
+          ? ["cadencePerWeek or byDays"]
+          : []),
+        ...(req.durationMin == null ? ["durationMin"] : []),
+      ];
+      if (missing.length)
+        return needsFields("practice", req.label, missing, [
+          "preferredWindow",
+          "commuteMin",
+          "natures",
+          "appeal",
+        ]);
+    }
+    const base: Goal = creating
+      ? {
+          label: req.label,
+          category: req.category ?? "other",
+          cadencePerWeek: req.cadencePerWeek ?? 3,
+          durationMin: req.durationMin ?? 45,
+          preferredWindow: req.preferredWindow ?? "anytime",
+          commuteMin: 0,
+        }
+      : goals[idx];
     const next: Goal = {
       ...base,
       ...(req.newLabel ? { label: req.newLabel } : {}),
@@ -133,16 +161,47 @@ export const upsertPracticeTool: LlmTool = {
         next.byDays = undefined; // a new spread outranks stale day pins
       }
     }
-    if (idx === -1) goals.push(next);
+    if (creating) goals.push(next);
     else goals[idx] = next;
     await saveProfileAndRebuild(ctx, { ...profile, goals });
+    const unfilledOptional = [
+      ...(req.preferredWindow ? [] : ["preferredWindow"]),
+      ...(req.commuteMin == null ? ["commuteMin"] : []),
+      ...(req.natures ? [] : ["natures"]),
+      ...(req.appeal ? [] : ["appeal"]),
+    ];
     return {
-      result: { ok: true, label: next.label },
-      summary:
-        idx === -1
-          ? `Added practice "${next.label}"`
-          : `Updated practice "${next.label}"`,
+      result: {
+        ok: true,
+        label: next.label,
+        ...(creating && unfilledOptional.length ? { unfilledOptional } : {}),
+      },
+      summary: creating
+        ? `Added practice "${next.label}"`
+        : `Updated practice "${next.label}"`,
       mutatedDate: todayInTz(),
+      card: anchorCard(
+        "practice",
+        creating ? "created" : "updated",
+        next.label,
+        [
+          ...row("Category", next.category),
+          ...row(
+            "Cadence",
+            next.byDays?.length
+              ? fmtDays(next.byDays)
+              : `${next.cadencePerWeek}×/week`,
+          ),
+          ...row("Duration", `${next.durationMin} min`),
+          ...row("Preferred window", next.preferredWindow),
+          ...row(
+            "Commute",
+            next.commuteMin ? `${next.commuteMin} min` : undefined,
+          ),
+          ...row("Natures", fmtList(next.natures)),
+          ...row("Appeal", next.appeal),
+        ],
+      ),
     };
   },
 };

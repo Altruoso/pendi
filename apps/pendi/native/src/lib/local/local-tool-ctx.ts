@@ -3,9 +3,12 @@ import type { ClassifyGameResponse, HealthSnapshot, OnboardingProfile } from '@p
 import type { PendiRepositories } from '@pendi/data';
 import {
 	AnilistClient,
+	HltbClient,
 	IgdbClient,
+	OpenLibraryClient,
 	TmdbClient,
 	fetchReleases,
+	searchMedia,
 	type MediaProviders
 } from '@pendi/media-providers';
 import { byok } from '../byok.svelte';
@@ -35,18 +38,21 @@ export function makeLocalToolCtx(
 	health?: HealthSnapshot,
 	fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): ToolCtx {
-	// Release providers for get_watch_backlog's sync (AniList keyless, TMDB via
-	// the BYOK key, IGDB via the BYOK Twitch creds) over the Tauri host fetch —
-	// the shared fan-out the server's ReleaseSyncService also runs. Built per
-	// chat turn, so a key added in Settings takes effect on the next turn.
-	const releaseProviders: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'> = {
+	// Media providers for search_media + get_watch_backlog's sync (AniList and
+	// Open Library keyless, TMDB via the BYOK key, IGDB via the BYOK Twitch
+	// creds) over the Tauri host fetch — the shared fan-out the server's
+	// MediaService/ReleaseSyncService also runs. Built per chat turn, so a key
+	// added in Settings takes effect on the next turn.
+	const mediaProviders: MediaProviders = {
 		anilist: new AnilistClient({ fetch: fetchImpl }),
 		tmdb: new TmdbClient({ fetch: fetchImpl, apiKey: byok.tmdb }),
 		igdb: new IgdbClient({
 			fetch: fetchImpl,
 			clientId: byok.igdbClientId,
 			clientSecret: byok.igdbClientSecret
-		})
+		}),
+		openLibrary: new OpenLibraryClient({ fetch: fetchImpl }),
+		hltb: new HltbClient({ fetchImpl })
 	};
 	// The same deterministic exam planner the manual form uses on-device — the
 	// chat tool and the form share one door, so AI is never a gate the form isn't.
@@ -83,7 +89,8 @@ export function makeLocalToolCtx(
 			},
 			logProgress: (_userId, id, req, source) => core.logPursuitProgress(id, req, source),
 			planFinishPush: (_userId, id, req, source) => core.planFinishPush(id, req, source),
-			cancelFinishPush: (_userId, id) => core.cancelFinishPush(id)
+			cancelFinishPush: (_userId, id) => core.cancelFinishPush(id),
+			remove: (_userId, id) => repos.pursuits.remove(LOCAL_USER, id)
 		},
 		projects: {
 			list: (_userId) => projects.getProjects(),
@@ -111,11 +118,21 @@ export function makeLocalToolCtx(
 			// runs. Best-effort: a provider hiccup must not fail the tool.
 			syncFor: async (items) => {
 				try {
-					const releases = await fetchReleases(releaseProviders, items);
+					const releases = await fetchReleases(mediaProviders, items);
 					if (releases.length) await repos.mediaReleases.upsertMany(releases);
 				} catch {
 					// Best-effort — leave whatever's already stored.
 				}
+			}
+		},
+		mediaSearch: {
+			// The same cross-provider search the manual watchlist modal runs
+			// on-device (local-media.ts) — search_media resolves the ids
+			// track_media needs, degrading to whichever providers have keys.
+			search: async (query, kind) => {
+				const q = query.trim();
+				if (q.length < 2) return { results: [], providers: [] };
+				return searchMedia(mediaProviders, q, kind);
 			}
 		},
 		weather: {
@@ -145,7 +162,8 @@ export function makeLocalToolCtx(
 			create: (_userId, req) => exams.createExamPlan(req),
 			list: () => exams.getExamPlans(),
 			update: (_userId, id, req) => exams.updateExamPlan(id, req),
-			confirm: (_userId, id, req) => exams.confirmExamPlan(id, req)
+			confirm: (_userId, id, req) => exams.confirmExamPlan(id, req),
+			remove: (_userId, id) => exams.deleteExamPlan(id)
 		}
 	};
 }

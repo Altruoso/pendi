@@ -2089,10 +2089,69 @@ export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
 
 // ── Chat with Pendi (schedule-adjusting assistant) ───────────────────────────
 
+/** The Life anchor a chat card (and its live-refresh signal) belongs to. */
+export const ChatCardAnchor = z.enum([
+  "commitment",
+  "amenity",
+  "practice",
+  "rhythm",
+  "media",
+  "pursuit",
+  "exam",
+  "todo",
+  "reminder",
+  "quotas",
+]);
+export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
+
+/** One labeled row of a "filled-out form" card — always preformatted strings. */
+export const ChatCardField = z.object({
+  label: z.string().max(40),
+  value: z.string().max(200),
+});
+export type ChatCardField = z.infer<typeof ChatCardField>;
+
+/**
+ * A structured card attached to a tool result, rendered by the chat UI as a
+ * rich confirmation (poster art, filled-out form rows). UI-only: the model
+ * never sees cards — its view stays ToolOutcome.result.
+ */
+export const ChatCard = z.discriminatedUnion("kind", [
+  // Poster card: a tracked library/media item.
+  z.object({
+    kind: z.literal("media"),
+    title: z.string().max(200),
+    mediaKind: MediaKind,
+    /** Provider CDN art (https only); absent → the UI shows a kind icon. */
+    imageUrl: z.url().optional(),
+    subtitle: z.string().max(120).optional(),
+    /** tracked_media id, for the "Edit" affordance. */
+    entityId: z.string().optional(),
+  }),
+  // "Filled-out form" card: an anchor was created or updated.
+  z.object({
+    kind: z.literal("anchor"),
+    anchor: ChatCardAnchor,
+    verb: z.enum(["created", "updated"]),
+    title: z.string().max(200),
+    fields: z.array(ChatCardField).max(12).default([]),
+    entityId: z.string().optional(),
+  }),
+  // Slim confirmation card for removals.
+  z.object({
+    kind: z.literal("removed"),
+    anchor: ChatCardAnchor,
+    title: z.string().max(200),
+  }),
+]);
+export type ChatCard = z.infer<typeof ChatCard>;
+
 export const ChatToolUse = z.object({
   name: z.string(),
   /** One human line for the activity chip ("Moved Reading to 21:00"). */
   summary: z.string(),
+  /** Rich card for the chat UI; absent → the plain chip renders. */
+  card: ChatCard.optional(),
 });
 export type ChatToolUse = z.infer<typeof ChatToolUse>;
 
@@ -2120,6 +2179,7 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
     type: z.literal("tool_result"),
     name: z.string(),
     summary: z.string(),
+    card: ChatCard.optional(),
   }),
   z.object({
     type: z.literal("plan_updated"),

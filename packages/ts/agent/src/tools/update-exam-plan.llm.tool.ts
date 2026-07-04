@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
+import type { ExamSlot } from "@pendi/types";
 import type { LlmTool } from "./types";
 import { sameLabel } from "./life-profile";
+import { anchorCard, fmtDays, fmtList, fmtWindow, row } from "./cards";
 
 /**
  * Mirrors the exam plan dialog's edit + confirm-slot actions 1:1 (Life page →
@@ -41,11 +43,15 @@ const Input = z
     message: "Pass a patch, a confirm, or both.",
   });
 
+/** "Morning shift 09:00–12:00" — a sitting window with its label. */
+const slotText = (s: ExamSlot) =>
+  [s.label, fmtWindow(s.start, s.end)].filter(Boolean).join(" ");
+
 export const updateExamPlanTool: LlmTool = {
   declaration: {
     name: "update_exam_plan",
     description:
-      "Revise an existing exam/deadline prep plan (find it by its label, or examPlanId if known): a moved examDate, new sitting windows, a different study cadencePerWeek or explicit days (null returns to a spread), session durationMin, or a rename. `confirm` locks the FINAL slot once it's announced ({examDate, slotLabel matching one of the plan's windows}) — practice stops rotating and trains for the real sitting. Use for 'the CAT moved to Dec 1', 'my slot is the morning shift'. Creating is plan_exam_prep's job.",
+      "Revise an existing exam/deadline prep plan (find it by its label, or examPlanId if known): a moved examDate, new sitting windows, a different study cadencePerWeek or explicit days (null returns to a spread), session durationMin, or a rename. Patch only the fields the user named; the rest keep their values. `confirm` locks the FINAL slot once it's announced ({examDate, slotLabel matching one of the plan's windows}) — practice stops rotating and trains for the real sitting. Use for 'the CAT moved to Dec 1', 'my slot is the morning shift'. Creating is plan_exam_prep's job.",
     input_schema: {
       type: "object",
       properties: {
@@ -126,6 +132,38 @@ export const updateExamPlanTool: LlmTool = {
       summary: req.confirm
         ? `Confirmed the slot — practice now trains for ${req.confirm.slotLabel} on ${req.confirm.examDate}`
         : `Updated the exam plan (${Object.keys(req.patch ?? {}).join(", ")})`,
+      ...(plan
+        ? {
+            card: anchorCard(
+              "exam",
+              "updated",
+              plan.label,
+              [
+                ...row("Exam date", plan.examDate),
+                ...row(
+                  "Practice slot",
+                  plan.slot
+                    ? slotText(plan.slot)
+                    : fmtList(plan.config?.slots.map(slotText)),
+                ),
+                ...row(
+                  "Cadence",
+                  plan.config?.days?.length
+                    ? fmtDays(plan.config.days)
+                    : plan.config
+                      ? `${plan.config.cadencePerWeek}×/week`
+                      : undefined,
+                ),
+                ...row(
+                  "Duration",
+                  plan.config ? `${plan.config.durationMin} min` : undefined,
+                ),
+                ...row("Status", plan.status),
+              ],
+              plan.id,
+            ),
+          }
+        : {}),
       mutatedDate: todayInTz(),
     };
   },

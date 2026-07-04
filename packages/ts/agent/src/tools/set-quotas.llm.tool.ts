@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { today } from "@pendi/engine";
+import { anchorCard, fmtDays, row } from "./cards";
 import type { LlmTool } from "./types";
+
+const hours = (min?: number) =>
+  min != null ? `${Math.round(min / 6) / 10}h` : undefined;
 
 const Input = z.object({
   sleepMin: z.number().int().min(360).max(720).optional(),
@@ -71,6 +75,18 @@ export const setQuotasTool: LlmTool = {
       result: { ok: true, quotas },
       summary: `Quotas set: ${bits.join(", ") || `review day ${quotas.weekAnchor}`} (per cycle)`,
       mutatedDate: today(),
+      card: anchorCard("quotas", "updated", "Cycle quotas", [
+        ...row("Sleep", hours(quotas.sleepMin)),
+        ...row("You time", hours(quotas.youTimeMin)),
+        ...row("Social", hours(quotas.socialMin)),
+        ...row(
+          "Obligated ceiling",
+          quotas.obligatedMaxMin != null
+            ? `≤${hours(quotas.obligatedMaxMin)}`
+            : undefined,
+        ),
+        ...row("Review day", fmtDays([quotas.weekAnchor])),
+      ]),
     };
   },
 };

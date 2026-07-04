@@ -5,10 +5,12 @@
  * shapes are byte-identical to the `ChatStreamEvent` union in `@pendi/types`,
  * so the wire protocol and the chat UI never change.
  */
+import type { ChatCard } from "@pendi/types";
+
 export type ChatEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; name: string }
-  | { type: "tool_result"; name: string; summary: string }
+  | { type: "tool_result"; name: string; summary: string; card?: ChatCard }
   | { type: "plan_updated"; dates: string[] }
   | { type: "error"; message: string }
   | { type: "done" };

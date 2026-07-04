@@ -51,6 +51,12 @@ import { removePracticeTool } from "./remove-practice.llm.tool";
 import { updateTodoTool } from "./update-todo.llm.tool";
 import { updatePursuitTool } from "./update-pursuit.llm.tool";
 import { updateExamPlanTool } from "./update-exam-plan.llm.tool";
+import { searchMediaTool } from "./search-media.llm.tool";
+import { removePursuitTool } from "./remove-pursuit.llm.tool";
+import { removeExamPlanTool } from "./remove-exam-plan.llm.tool";
+import { untrackMediaTool } from "./untrack-media.llm.tool";
+import { removeRhythmTool } from "./remove-rhythm.llm.tool";
+import { removeTodoTool } from "./remove-todo.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -100,6 +106,12 @@ export const LLM_TOOLS: LlmTool[] = [
   updateTodoTool,
   updatePursuitTool,
   updateExamPlanTool,
+  searchMediaTool,
+  removePursuitTool,
+  removeExamPlanTool,
+  untrackMediaTool,
+  removeRhythmTool,
+  removeTodoTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

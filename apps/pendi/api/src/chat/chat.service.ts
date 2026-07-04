@@ -22,6 +22,7 @@ import { OverrideRepository } from '../plans/plans.repository';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
+import { MediaService } from '../media/media.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
@@ -69,6 +70,7 @@ export class ChatService {
     private readonly exams: ExamsService,
     private readonly rhythms: RhythmRepository,
     private readonly projectsSvc: ProjectsService,
+    private readonly media: MediaService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -115,6 +117,7 @@ export class ChatService {
       gameClassifier: this.gameClassifier,
       exams: this.exams,
       projects: this.projectsSvc,
+      mediaSearch: this.media,
     };
   }
 

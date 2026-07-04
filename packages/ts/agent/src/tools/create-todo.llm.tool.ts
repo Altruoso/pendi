@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { anchorCard, row } from "./cards";
 import { DATE, type LlmTool } from "./types";
 
 const Input = z.object({
@@ -14,7 +15,7 @@ export const createTodoTool: LlmTool = {
   declaration: {
     name: "create_todo",
     description:
-      "Add a to-do (optionally with a deadline, a reminder datetime, and a priority). Call when the user mentions something they must not forget that is a task, not a scheduled block. priority P0-P3 (0 = most important) only when their words carry weight ('this really matters'); notBefore hides it until that instant (e.g. a registration that opens later).",
+      "Add a to-do (optionally with a deadline, a reminder datetime, and a priority). Call when the user mentions something they must not forget that is a task, not a scheduled block. priority P0-P3 (0 = most important) only when their words carry weight ('this really matters'); notBefore hides it until that instant (e.g. a registration that opens later). On success, result.unfilledOptional lists the optional fields left blank — offer them in your confirmation instead of asking up front.",
     input_schema: {
       type: "object",
       properties: {
@@ -63,9 +64,36 @@ export const createTodoTool: LlmTool = {
         createdAt: new Date().toISOString(),
       });
     }
+    const unfilledOptional = (
+      ["deadline", "remindAt", "priority", "notBefore", "appeal"] as const
+    ).filter((k) => req[k] === undefined);
     return {
-      result: { ok: true, id: todo.id },
+      result: {
+        ok: true,
+        id: todo.id,
+        ...(unfilledOptional.length ? { unfilledOptional } : {}),
+      },
       summary: `Added to-do "${req.title}"`,
+      card: anchorCard(
+        "todo",
+        "created",
+        todo.title,
+        [
+          ...row("Due", todo.deadline),
+          ...row(
+            "Priority",
+            todo.priority != null ? `P${todo.priority}` : undefined,
+          ),
+          ...row("Remind at", todo.remindAt?.slice(0, 16).replace("T", " ")),
+          ...row("Not before", todo.notBefore?.slice(0, 16).replace("T", " ")),
+          ...row(
+            "Estimated",
+            todo.estimatedMin != null ? `${todo.estimatedMin} min` : undefined,
+          ),
+          ...row("Notes", todo.notes),
+        ],
+        todo.id,
+      ),
     };
   },
 };
