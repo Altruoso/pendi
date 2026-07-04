@@ -65,9 +65,11 @@ professional. Follow them for any UI change. In short:
   hidden; use it only to clear the pill, never the OS bar). A composer that rides above
   the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
   The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
-  conversations `/chat/f|c/*` + `/chat/pendi`) and the app shell suppresses it while a
-  modal is open (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the
-  pill component itself stays dumb.
+  conversations `/chat/f|c/*`) and the app shell suppresses it while a modal is open
+  (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the pill component
+  itself stays dumb. The Pendi AI chat lives as the Life tab's default sub-tab
+  (`/goals`, sub-tab `pendi`); the Social tab (`/chat`) is people-only (DMs + circles),
+  and `/chat/pendi` just redirects into Life.
 - **Theming** is two axes on `<html>`: `data-theme` (dawn | dusk | light | dark) and
   `data-accent` (clementine default, …), applied client-side from `pendi_prefs`.
 - **Calendars / scheduling** are built on `@internationalized/date` + the shadcn

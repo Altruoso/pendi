@@ -14,6 +14,7 @@
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { Flag, PartyPopper, Plus, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
@@ -213,6 +214,19 @@
 		prefill = null;
 		editorOpen = true;
 	}
+
+	// A chat "Edit in form" hand-off for a pursuit: open the same editor the
+	// cards use, prefilled. Reads lifeIntent.current so it re-runs when one
+	// arrives; waits for `loaded` so an intent filed before the fetch lands.
+	$effect(() => {
+		if (!lifeIntent.current || !loaded) return;
+		const req = consumeLifeIntent('pursuit');
+		if (!req) return;
+		const target =
+			pursuits.find((p) => p.id === req.entityId) ??
+			pursuits.find((p) => p.title.trim().toLowerCase() === req.label?.trim().toLowerCase());
+		if (target) openEdit(target);
+	});
 
 	function openPush(p: Pursuit) {
 		pushFor = p;

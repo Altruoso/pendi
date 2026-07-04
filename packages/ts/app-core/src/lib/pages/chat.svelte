@@ -4,28 +4,11 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import {
-		AI_CONVERSATION_ID,
-		type Circle,
-		type ConversationSummary,
-		type FriendEdge,
-		type IncomingInvite,
-		type Meetup
-	} from '@pendi/types';
+	import { type Circle, type FriendEdge, type IncomingInvite, type Meetup } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
-	import {
-		Plus,
-		UserPlus,
-		Users,
-		Check,
-		X,
-		CalendarHeart,
-		Clock,
-		MessageCircle,
-		Share
-	} from '@lucide/svelte';
+	import { Plus, UserPlus, Users, Check, X, CalendarHeart, Clock, Share } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -72,16 +55,9 @@
 
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
-	// The pinned AI conversation — from the server summary, or synthesized so the
-	// row is always present (standalone / before the list loads).
-	const aiFallback: ConversationSummary = {
-		conversationId: AI_CONVERSATION_ID,
-		kind: 'ai',
-		title: 'Pendi',
-		lastPreview: 'Tell Pendi what changed — it adjusts your day with you.',
-		unread: 0
-	};
-	const aiSummary = $derived(conversations.summaries.find((s) => s.kind === 'ai') ?? aiFallback);
+	// Defensive filter: older self-hosted servers may still emit the pinned AI
+	// summary — drop it so the Social tab stays people-only (the AI lives in the
+	// Life tab now).
 	const threads = $derived(conversations.summaries.filter((s) => s.kind !== 'ai'));
 
 	const pendingIn = $derived(friends.filter((f) => f.status === 'pending-in'));
@@ -126,9 +102,9 @@
 	onMount(async () => {
 		webShareAvailable = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 		await auth.restore();
-		// On-device has no account, but the chat list still shows the pinned Pendi
-		// assistant (friend/circle rows are serverBacked()-gated below). Only a
-		// signed-out remote session falls to the guest "Log in" state.
+		// On-device has no account; friend/circle rows are serverBacked()-gated
+		// below, so it just sees the on-device note. Only a signed-out remote
+		// session falls to the guest "Log in" state.
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
@@ -279,16 +255,16 @@
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
-			<MessageCircle class="size-8 text-muted-foreground" />
-			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Chat</h1>
+			<Users class="size-8 text-muted-foreground" />
+			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Social</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				Talk to Pendi, your friends, and your circles — all in one place.
+				Your friends and circles — chat, find time together, and share your day.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else}
 		<header class="mb-4 flex items-center justify-between px-1">
-			<h1 class="font-display text-2xl font-semibold tracking-tight">Chat</h1>
+			<h1 class="font-display text-2xl font-semibold tracking-tight">Social</h1>
 			{#if serverBacked()}
 				<Popover.Root bind:open={composeOpen}>
 					<Popover.Trigger
@@ -338,15 +314,10 @@
 			<StoryRings />
 		{/if}
 
-		<!-- Pinned AI, always first -->
-		<section class="space-y-0.5">
-			<ConversationRow summary={aiSummary} />
-		</section>
-
 		{#if !serverBacked()}
 			<p class="mt-6 rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground">
-				Friends &amp; circles live on a Pendi server — in on-device mode, Pendi the assistant is
-				here with you.
+				Friends &amp; circles live on a Pendi server — on-device, Pendi is with you in the Life
+				tab.
 			</p>
 		{:else}
 			<!-- Requests inbox -->

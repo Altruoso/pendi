@@ -11,6 +11,8 @@
 	import SectionHeader from '@pendi/ui/section-header';
 	import { BadgeCheck, GraduationCap, Pencil, Plus, Sparkles, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
+	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import SuggestionChip from '$lib/components/settings/suggestion-chip.svelte';
 	import ExamPlanDialog from './exam-plan-dialog.svelte';
 	import { formatClock } from '$lib/time-format.js';
@@ -82,14 +84,40 @@
 		return [p.exam.eligibility, months].filter(Boolean).join(' · ');
 	}
 
+	let loaded = $state(false);
 	async function load() {
 		try {
 			plans = await api.getExamPlans();
 		} catch (err) {
 			if (err instanceof ServerRequiredError) unavailable = true;
+		} finally {
+			loaded = true;
 		}
 	}
 	onMount(load);
+
+	// AI created/confirmed an exam plan → refetch (the pursuits shelf refetches
+	// separately, via the page's life-signal watcher).
+	let seenSignal = lifeSignal.version;
+	$effect(() => {
+		const v = lifeSignal.version;
+		if (v === seenSignal) return;
+		seenSignal = v;
+		if (lifeSignal.kinds.includes('exam')) void load();
+	});
+
+	// A chat "Edit in form" hand-off for an exam plan: open its edit dialog
+	// prefilled, matched by id then label. Waits for `loaded` so an intent
+	// filed before the fetch still lands.
+	$effect(() => {
+		if (!lifeIntent.current || !loaded) return;
+		const req = consumeLifeIntent('exam');
+		if (!req) return;
+		const target =
+			plans.find((p) => p.id === req.entityId) ??
+			plans.find((p) => p.label.trim().toLowerCase() === req.label?.trim().toLowerCase());
+		if (target) openEdit(target);
+	});
 
 	// ── The manual form is the door; presets and AI only feed it ─────────────
 	let formOpen = $state(false);
@@ -168,7 +196,7 @@
 						variant="ghost"
 						size="sm"
 						class="text-muted-foreground"
-						href="/chat/pendi?draft={encodeURIComponent(
+						href="/goals?draft={encodeURIComponent(
 							'Set up exam prep for me: ask me what exam, the date if I know it, and when it usually sits.'
 						)}"
 					>

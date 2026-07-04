@@ -104,9 +104,7 @@
 	// there so the floating pill never sits over the composer; it returns on the
 	// chat list and everywhere else.
 	const onChat = $derived(
-		page.url.pathname.startsWith('/chat/f/') ||
-			page.url.pathname.startsWith('/chat/c/') ||
-			page.url.pathname === '/chat/pendi'
+		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
 	);
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {

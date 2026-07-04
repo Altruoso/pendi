@@ -9,12 +9,15 @@
 
 	let { summary }: { summary: ConversationSummary } = $props();
 
-	// Static AI route via resolve(); the dm/circle routes are dynamic and this
-	// route-less package can't type-resolve params, so they're built by hand and
-	// the anchor opts out of svelte/no-navigation-without-resolve below.
+	// The 'ai' kind is defensive rendering for older self-hosted servers that
+	// still emit the pinned AI summary — the AI lives in the Life tab now, so it
+	// deep-links there. Static routes go via resolve(); the dm/circle routes are
+	// dynamic and this route-less package can't type-resolve params, so they're
+	// built by hand and the anchor opts out of
+	// svelte/no-navigation-without-resolve below.
 	const href = $derived(
 		summary.kind === 'ai'
-			? resolve('/chat/pendi')
+			? resolve('/goals')
 			: summary.kind === 'dm'
 				? `/chat/f/${summary.peer?.id ?? ''}`
 				: `/chat/c/${summary.circleId ?? ''}`

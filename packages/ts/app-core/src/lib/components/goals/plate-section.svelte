@@ -173,7 +173,7 @@
 	}
 
 	const slotDraft = (t: Todo): string =>
-		`/chat/pendi?draft=${encodeURIComponent(
+		`/goals?draft=${encodeURIComponent(
 			`Find me a slot${t.deadline ? ` before ${t.deadline}` : ''} for "${t.title}"${t.estimatedMin ? ` (~${t.estimatedMin} min)` : ''}.`
 		)}`;
 

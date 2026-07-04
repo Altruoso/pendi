@@ -6,20 +6,26 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Goal } from '@lucide/svelte';
+	import { Check, Goal, Sparkles } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
+	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import BalanceSection from '$lib/components/goals/balance-section.svelte';
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
+	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 
 	// The Life hub — your world, and what you're tending within it (the inversion
 	// fix: goals live INSIDE your life, not your life inside your goals).
+	//   • Pendi        — the AI chat, the primary control surface over every
+	//                     anchor below (the forms stay the manual door).
 	//   • My life      — the standing shape: commitments + amenities (WorldSection),
 	//                     the rhythms you come back to, and your media library.
 	//   • What I'm tending — the things you work toward: pursuits + recurring practices.
@@ -27,7 +33,7 @@
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
 
-	const tab = useSyncedTab(['mylife', 'tending', 'reflect'] as const, 'mylife');
+	const tab = useSyncedTab(['pendi', 'mylife', 'tending', 'reflect'] as const, 'pendi');
 
 	// One profile form shared by the tabs that edit it (My world: commitments +
 	// amenities; Pursuits: recurring practices). A single source of truth so
@@ -87,6 +93,71 @@
 		return () => clearTimeout(t);
 	});
 
+	// A chat card's "Edit in form" files a life-intent: flip to the owning
+	// sub-tab here; the owning section consumes the intent once it's mounted
+	// and opens its editor prefilled. Todos/reminders have no Life section —
+	// their edit lands on the Todos page.
+	const INTENT_TAB: Partial<Record<string, 'mylife' | 'tending' | 'reflect'>> = {
+		commitment: 'mylife',
+		amenity: 'mylife',
+		rhythm: 'mylife',
+		media: 'mylife',
+		practice: 'tending',
+		pursuit: 'tending',
+		exam: 'tending',
+		quotas: 'reflect'
+	};
+	$effect(() => {
+		const req = lifeIntent.current;
+		if (!req) return;
+		const target = INTENT_TAB[req.anchor];
+		if (target) {
+			if (tab.value !== target) tab.value = target;
+			return;
+		}
+		if (consumeLifeIntent(['todo', 'reminder'])) void goto('/todos');
+	});
+
+	// AI mutations reach the manual surfaces without a reload: the chat bumps
+	// the life-signal once per turn naming the anchors it touched.
+	let seenSignal = lifeSignal.version;
+	$effect(() => {
+		const v = lifeSignal.version;
+		if (v === seenSignal) return;
+		seenSignal = v;
+		const kinds = lifeSignal.kinds;
+		if (kinds.some((k) => k === 'pursuit' || k === 'exam')) void refreshPursuits();
+		if (kinds.some((k) => k === 'commitment' || k === 'amenity' || k === 'practice' || k === 'quotas'))
+			void reseedProfile();
+	});
+
+	async function refreshPursuits() {
+		try {
+			pursuits = await api.getPursuits();
+		} catch {
+			/* the list keeps its last state; the next signal or reload converges */
+		}
+	}
+
+	// Reseed the shared profile form from the server ONLY when it's safe: never
+	// over unsaved manual edits (snapshot ≠ seededSnap) and never mid-autosave.
+	// Re-snapshotting after the reset keeps the autosave $effect from treating
+	// the reseed as a user edit.
+	async function reseedProfile() {
+		try {
+			const fresh = await loadProfile();
+			if (!fresh || inflight) return;
+			const current = JSON.stringify($state.snapshot($formData));
+			if (seededSnap !== null && current !== seededSnap) return;
+			form.reset({ data: fresh });
+			await tick();
+			seededSnap = JSON.stringify($state.snapshot($formData));
+			profile = fresh;
+		} catch {
+			/* stale form until the next signal — never worth a toast */
+		}
+	}
+
 	// Pursuits live here so Lists can show the "pursuit" tag and promote into it.
 	let pursuits = $state<Pursuit[]>([]);
 	let pursuitsLoaded = $state(false);
@@ -141,7 +212,13 @@
 	});
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
+<!-- Chat sub-tab active → fixed-height flex pane (the chat owns its scroll and
+     its composer clears the bottom chrome); form sub-tabs keep the page flow. -->
+<main
+	class={tab.value === 'pendi' && view === 'ready'
+		? 'mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col overflow-hidden px-5 pt-10'
+		: 'mx-auto max-w-2xl px-5 py-10 pb-28'}
+>
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
 			<Goal class="size-8 text-muted-foreground" />
@@ -158,25 +235,38 @@
 			<p class="text-sm text-muted-foreground">Your world, and what you're tending within it.</p>
 		</header>
 
-		<Tabs.Root bind:value={tab.value} class="w-full">
-			<Tabs.List class="grid w-full grid-cols-3">
+		<Tabs.Root bind:value={tab.value} class="flex min-h-0 w-full flex-1 flex-col">
+			<Tabs.List class="grid w-full grid-cols-4">
+				<Tabs.Trigger value="pendi" class="gap-1.5">
+					<Sparkles class="size-3.5" /> Pendi
+				</Tabs.Trigger>
 				<Tabs.Trigger value="mylife">My life</Tabs.Trigger>
 				<Tabs.Trigger value="tending">Cultivate</Tabs.Trigger>
 				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
-			<!-- Quiet autosave feedback — the calm replacement for a Save button. -->
-			<div class="mt-2 flex h-4 items-center justify-end" aria-live="polite">
-				{#if tab.value !== 'reflect' && autoState !== 'idle'}
-					<span class="flex items-center gap-1 text-xs text-muted-foreground">
-						{#if autoState === 'saving'}
-							Saving…
-						{:else}
-							<Check class="size-3" /> Saved
-						{/if}
-					</span>
-				{/if}
-			</div>
+			<!-- Quiet autosave feedback — the calm replacement for a Save button.
+			     The reserved row disappears on the chat tab (that height belongs
+			     to the conversation). -->
+			{#if tab.value !== 'pendi'}
+				<div class="mt-2 flex h-4 items-center justify-end" aria-live="polite">
+					{#if tab.value !== 'reflect' && autoState !== 'idle'}
+						<span class="flex items-center gap-1 text-xs text-muted-foreground">
+							{#if autoState === 'saving'}
+								Saving…
+							{:else}
+								<Check class="size-3" /> Saved
+							{/if}
+						</span>
+					{/if}
+				</div>
+			{/if}
+
+			<!-- Pendi: the conversational control surface over every anchor below.
+			     Never gated on the profile load — the chat has its own states. -->
+			<Tabs.Content value="pendi" class="flex min-h-0 flex-1 flex-col pt-4">
+				<PendiChat active={tab.value === 'pendi'} />
+			</Tabs.Content>
 
 			<!-- My life: the standing shape of your world — the fixed week + what you
 			     have, the rhythms you come back to, and your media library. -->

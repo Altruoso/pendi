@@ -5,7 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
-	import { Goal, House, MessageCircle } from '@lucide/svelte';
+	import { Goal, House, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { auth } from '$lib/auth.svelte.js';
@@ -54,9 +54,9 @@
 		{
 			id: 'chat',
 			href: '/chat',
-			label: 'Chat',
-			icon: MessageCircle,
-			sf: 'bubble.left.fill',
+			label: 'Social',
+			icon: Users,
+			sf: 'person.2.fill',
 			exact: false
 		},
 		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false }
@@ -65,7 +65,7 @@
 	// (an accessory), not a page tab — but the native bar still highlights it by
 	// this id when the user is on Settings (its home), so it reads as selected.
 	const ACCOUNT_ID = '__account__';
-	// Three tabs (Today · Chat · Life) followed by the avatar at the trailing
+	// Three tabs (Today · Social · Life) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
 	// keeping the bar to the three the user reaches for most.
@@ -115,14 +115,14 @@
 	let insetCleanup: (() => void) | undefined;
 
 	// How many conversations have unread messages (not the total message count) —
-	// badged on the Chat tab so it follows the user on every screen, not just the
-	// chat list. The store self-refreshes over the app-wide SSE channel, so the
-	// badge stays live without any polling here. Standalone/on-device has no
+	// badged on the Social tab so it follows the user on every screen, not just
+	// the chat list. The store self-refreshes over the app-wide SSE channel, so
+	// the badge stays live without any polling here. Standalone/on-device has no
 	// server threads, so `summaries` stays empty and the count is 0.
 	const chatUnread = $derived(conversations.summaries.filter((s) => s.unread > 0).length);
 
 	// Wire the conversation store on login (idempotent — the chat list may also
-	// start it) so the Chat-tab badge is populated and kept fresh everywhere.
+	// start it) so the Social-tab badge is populated and kept fresh everywhere.
 	// Only on a server-backed mode; standalone has no conversations to fetch.
 	$effect(() => {
 		if (!auth.isLoggedIn) return;
@@ -289,7 +289,7 @@
 	$effect(() => {
 		if (nativeReady && !suppressed) void nativeNav?.select(navSelectedId);
 	});
-	// Mirror the unread-chat count onto the native bar's Chat tab (iOS renders a
+	// Mirror the unread-chat count onto the native bar's Social tab (iOS renders a
 	// real badge; macOS ignores it). Tracks both the count and nativeReady, so it
 	// paints once the bar comes up and on every later change.
 	$effect(() => {
@@ -384,7 +384,7 @@
 	>
 		<span class="relative flex">
 			<Icon class="size-4" />
-			<!-- Unread-chat badge: rides the Chat tab's icon on every screen. -->
+			<!-- Unread-chat badge: rides the Social tab's icon on every screen. -->
 			{#if t.id === 'chat' && chatUnread}
 				<span
 					class="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"

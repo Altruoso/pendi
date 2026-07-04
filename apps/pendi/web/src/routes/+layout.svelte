@@ -28,7 +28,7 @@
 
 	let { children } = $props();
 
-	// Cross-route View Transitions — a gentle crossfade between Today/Chat/Life
+	// Cross-route View Transitions — a gentle crossfade between Today/Social/Life
 	// (and a shared-element morph where pages opt into a transition name). Guarded
 	// for support + reduced motion, so it degrades to an instant navigation.
 	onNavigate((navigation) => {
@@ -72,9 +72,7 @@
 	// Chat conversation views are immersive — hide the nav there so the floating
 	// pill never sits over the composer; it returns on the chat list + elsewhere.
 	const onChat = $derived(
-		page.url.pathname.startsWith('/chat/f/') ||
-			page.url.pathname.startsWith('/chat/c/') ||
-			page.url.pathname === '/chat/pendi'
+		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
 	);
 	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat);
 

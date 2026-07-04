@@ -24,6 +24,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 
 	// Distinct URL param so this nested tab never collides with an outer
 	// useSyncedTab when hosted under the Life view's tabs.
@@ -60,9 +61,18 @@
 	// Add surface (Life tab): the header's `+ Add` opens it; the quick-add field
 	// autofocuses so the keyboard path is one tap, one type, Enter.
 	let addOpen = $state(false);
+	let sectionOpen = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
 	$effect(() => {
 		if (addOpen) void tick().then(() => inputEl?.focus());
+	});
+
+	// A chat "Edit in form" hand-off for a recurring practice: practices edit
+	// inline in the list, so expand the section to surface the item the card
+	// named. Safe to consume directly — no intent exists in onboarding.
+	$effect(() => {
+		if (!lifeIntent.current) return;
+		if (consumeLifeIntent('practice')) sectionOpen = true;
 	});
 
 	function pushGoal(g: Goal) {
@@ -541,7 +551,7 @@
 
 <div class="space-y-4">
 	{#if title}
-		<LifeSection {icon} {title} {subtitle} count={$formData.goals.length}>
+		<LifeSection {icon} {title} {subtitle} count={$formData.goals.length} bind:open={sectionOpen}>
 			{#snippet actions()}
 				<Button
 					type="button"
