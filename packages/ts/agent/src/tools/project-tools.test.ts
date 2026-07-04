@@ -53,6 +53,7 @@ describe("update_project_step", () => {
       projectId: PID,
       stepId: SID,
       patch: { dayBudgets: { "2026-07-10": 60, "2026-07-08": null } },
+      confirm: true,
     });
     expect(updateStep).toHaveBeenCalledWith("u1", PID, SID, {
       dayBudgets: { "2026-07-09": 45, "2026-07-10": 60 },
@@ -65,6 +66,7 @@ describe("update_project_step", () => {
       projectId: PID,
       stepId: SID,
       patch: { dayBudgets: null, appeal: "neutral" },
+      confirm: true,
     });
     expect(updateStep).toHaveBeenCalledWith("u1", PID, SID, {
       dayBudgets: null,
@@ -81,6 +83,7 @@ describe("update_project_step", () => {
         breaks: [{ from: "2026-07-10", to: "2026-07-14" }],
         notBefore: "2026-07-08",
       },
+      confirm: true,
     });
     expect(updateStep).toHaveBeenCalledWith("u1", PID, SID, {
       breaks: [{ from: "2026-07-10", to: "2026-07-14" }],
@@ -97,6 +100,7 @@ describe("move_block on a project session", () => {
       uid: UID,
       startLocal: "14:00",
       durationMin: 90,
+      confirm: true,
     });
     expect(updateStep).toHaveBeenCalledWith("u1", PID, SID, {
       dayBudgets: { "2026-07-08": 90 },
@@ -120,6 +124,7 @@ describe("move_block on a project session", () => {
       uid: "evt-abc12345",
       startLocal: "09:00",
       durationMin: 45,
+      confirm: true,
     });
     expect(updateStep).not.toHaveBeenCalled();
     expect(applyOverride).toHaveBeenCalledWith(
@@ -140,7 +145,11 @@ describe("remove_block_for_day on a project session", () => {
     const { ctx, updateStep, applyOverride, removeOverride, byDate } =
       fakeCtx();
     byDate.mockResolvedValue([{ uid: UID, op: "add" }]);
-    await removeBlockForDayTool.run(ctx, { date: "2026-07-08", uid: UID });
+    await removeBlockForDayTool.run(ctx, {
+      date: "2026-07-08",
+      uid: UID,
+      confirm: true,
+    });
     expect(removeOverride).not.toHaveBeenCalled();
     expect(applyOverride).toHaveBeenCalledWith(
       "u1",
@@ -158,6 +167,7 @@ describe("remove_block_for_day on a project session", () => {
     await removeBlockForDayTool.run(ctx, {
       date: "2026-07-08",
       uid: "evt-abc12345",
+      confirm: true,
     });
     expect(removeOverride).toHaveBeenCalledWith(
       "u1",

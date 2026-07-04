@@ -501,6 +501,39 @@ export const Consent = z.object({
 });
 export type Consent = z.infer<typeof Consent>;
 
+/** Where an understanding note sits — the dimensions of a person Pendi watches. */
+export const UnderstandingCategory = z.enum([
+  "rhythm", // sleep/wake, when they run hot or flat
+  "energy", // what drains, what restores
+  "focus", // how they concentrate / disengage
+  "social", // people-time vs alone-time leanings
+  "preferences", // tastes, likes / dislikes
+  "context", // life situation, work, relationships, constraints
+]);
+export type UnderstandingCategory = z.infer<typeof UnderstandingCategory>;
+
+/** One discrete observation Pendi has authored about the user, in Pendi's own
+ *  words. Never a clinical label — the behaviour, not a diagnosis. */
+export const UnderstandingNote = z.object({
+  id: z.string(), // short, for targeted edit / removal
+  text: z.string().min(1).max(200),
+  category: UnderstandingCategory.optional(),
+  at: z.iso.datetime(), // when Pendi recorded it
+});
+export type UnderstandingNote = z.infer<typeof UnderstandingNote>;
+
+/** Pendi's OWN evolving read of the user — the mirror of the user's `bio`, but
+ *  authored by the assistant from conversation (via update_understanding) rather
+ *  than by the user. Always visible and fully editable/deletable in the app; the
+ *  one mutation exempt from the chat confirm gate (it changes no plan and no
+ *  canonical field). Optional → round-trips with no migration. */
+export const Understanding = z.object({
+  summary: z.string().max(1200).optional(), // a few sentences of synthesis
+  notes: z.array(UnderstandingNote).max(40).default([]),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type Understanding = z.infer<typeof Understanding>;
+
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
   /** Date of birth (`YYYY-MM-DD`) — the source of truth for the user's age.
@@ -566,6 +599,16 @@ export const OnboardingProfile = z.object({
   /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
    *  Optional so pre-existing profiles validate; new signups always set it. */
   consent: Consent.optional(),
+  /** How the Pendi chat should treat the user's requests. `autoConfirm` flips
+   *  the default from "preview every change and wait for a yes" to "act
+   *  directly"; absent/false = always confirm. Destructive removals still
+   *  confirm regardless. Surfaced to the model via the chat context block. */
+  assist: z.object({ autoConfirm: z.boolean().optional() }).optional(),
+  /** Pendi's OWN evolving read of the user (narrative + notes it authors from
+   *  conversation) — NOT the user's `bio`. AI-written, user-editable, never a
+   *  diagnosis. Surfaced to the model each turn so it doesn't re-ask what it
+   *  already knows. See {@link Understanding}. */
+  understanding: Understanding.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -2089,10 +2132,91 @@ export type FeedRecommendation = z.infer<typeof FeedRecommendation>;
 
 // ── Chat with Pendi (schedule-adjusting assistant) ───────────────────────────
 
+/** The Life anchor a chat card (and its live-refresh signal) belongs to. */
+export const ChatCardAnchor = z.enum([
+  "commitment",
+  "amenity",
+  "practice",
+  "rhythm",
+  "media",
+  "pursuit",
+  "exam",
+  "todo",
+  "reminder",
+  "quotas",
+  // Day-plan timeline block, a project + its steps, and settings-type anchors
+  // (focus style, one-off wake time) — added for the pre-commit preview card,
+  // which spans every mutating tool, not just the profile-embedded anchors.
+  "block",
+  "project",
+  "settings",
+  // The user's own surface (Life → Me): About-you fields (wake/sleep/social
+  // battery/bio), essentials, and Pendi's read-on-you (understanding).
+  "profile",
+]);
+export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
+
+/** One labeled row of a "filled-out form" card — always preformatted strings. */
+export const ChatCardField = z.object({
+  label: z.string().max(40),
+  value: z.string().max(200),
+});
+export type ChatCardField = z.infer<typeof ChatCardField>;
+
+/**
+ * A structured card attached to a tool result, rendered by the chat UI as a
+ * rich confirmation (poster art, filled-out form rows). UI-only: the model
+ * never sees cards — its view stays ToolOutcome.result.
+ */
+export const ChatCard = z.discriminatedUnion("kind", [
+  // Poster card: a tracked library/media item.
+  z.object({
+    kind: z.literal("media"),
+    title: z.string().max(200),
+    mediaKind: MediaKind,
+    /** Provider CDN art (https only); absent → the UI shows a kind icon. */
+    imageUrl: z.url().optional(),
+    subtitle: z.string().max(120).optional(),
+    /** tracked_media id, for the "Edit" affordance. */
+    entityId: z.string().optional(),
+  }),
+  // "Filled-out form" card: an anchor was created or updated.
+  z.object({
+    kind: z.literal("anchor"),
+    anchor: ChatCardAnchor,
+    verb: z.enum(["created", "updated"]),
+    title: z.string().max(200),
+    fields: z.array(ChatCardField).max(12).default([]),
+    entityId: z.string().optional(),
+  }),
+  // Slim confirmation card for removals.
+  z.object({
+    kind: z.literal("removed"),
+    anchor: ChatCardAnchor,
+    title: z.string().max(200),
+  }),
+  // Pre-commit PREVIEW: the filled-out form the tool WILL write, shown pending
+  // with Confirm / Edit / Cancel. Nothing is saved until the user confirms and
+  // the tool is re-called with confirm:true. `action` drives the confirm
+  // label + tone (remove = destructive).
+  z.object({
+    kind: z.literal("preview"),
+    anchor: ChatCardAnchor,
+    action: z.enum(["create", "update", "remove"]),
+    title: z.string().max(200),
+    fields: z.array(ChatCardField).max(12).default([]),
+    /** Provider CDN art (https only) for media previews; absent → kind icon. */
+    imageUrl: z.url().optional(),
+  }),
+]);
+export type ChatCard = z.infer<typeof ChatCard>;
+
 export const ChatToolUse = z.object({
   name: z.string(),
   /** One human line for the activity chip ("Moved Reading to 21:00"). */
   summary: z.string(),
+  /** Rich card for the chat UI; absent → the plain chip renders. */
+  card: ChatCard.optional(),
 });
 export type ChatToolUse = z.infer<typeof ChatToolUse>;
 
@@ -2120,6 +2244,7 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
     type: z.literal("tool_result"),
     name: z.string(),
     summary: z.string(),
+    card: ChatCard.optional(),
   }),
   z.object({
     type: z.literal("plan_updated"),

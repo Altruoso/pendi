@@ -178,14 +178,22 @@ export async function runChatTurn(
       );
       if (!toolUses.length) {
         const claimsAction = CLAIM_RE.test(assistantText);
-        if (toolsThisTurn === 0 && !nudged && (isAffirmative || claimsAction)) {
+        // A reply that ENDS on a question is a legitimate zero-tool turn: the
+        // Life-anchor contract requires asking for missing form fields before
+        // creating anything. Prose that CLAIMS a change still always nudges.
+        const asksQuestion = /\?\s*$/.test(assistantText.trim());
+        if (
+          toolsThisTurn === 0 &&
+          !nudged &&
+          (claimsAction || (isAffirmative && !asksQuestion))
+        ) {
           nudged = true;
           forceToolsNext = true;
           messages.push({ role: "assistant", content: msg.content });
           messages.push({
             role: "user",
             content:
-              "[server note: the user's last message required action, but your reply changed nothing — no tool ran. Execute the change now with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit.]",
+              "[server note: the user's last message required action, but your reply changed nothing — no tool ran. If they just confirmed a change you previewed, re-call that same tool now with confirm:true to commit it. Otherwise make the change with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit. If you cannot act because required Life-anchor fields are missing, ask for them plainly instead — never claim a create you haven't made.]",
           });
           continue;
         }
@@ -200,12 +208,17 @@ export async function runChatTurn(
         sink.emit({ type: "tool_start", name: tu.name });
         try {
           const outcome = await runLlmTool(tu.name, ctx, tu.input);
-          toolLog.push({ name: tu.name, summary: outcome.summary });
+          toolLog.push({
+            name: tu.name,
+            summary: outcome.summary,
+            ...(outcome.card ? { card: outcome.card } : {}),
+          });
           if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);
           sink.emit({
             type: "tool_result",
             name: tu.name,
             summary: outcome.summary,
+            ...(outcome.card ? { card: outcome.card } : {}),
           });
           results.push({
             type: "tool_result",

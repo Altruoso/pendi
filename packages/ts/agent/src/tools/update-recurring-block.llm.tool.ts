@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { anchorCard, fmtDays, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { CLOCK, type LlmTool } from "./types";
 import { today } from "@pendi/engine";
 
@@ -9,6 +11,7 @@ const Input = z.object({
   durationMin: z.number().int().min(5).max(720).optional(),
   days: z.array(z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"])).optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const updateRecurringBlockTool: LlmTool = {
@@ -36,6 +39,11 @@ export const updateRecurringBlockTool: LlmTool = {
           description:
             "How this task sits with the user, ONLY when they said so ('I dread these standups' -> dread). 'neutral' clears a previous mark.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["uid"],
     },
@@ -44,8 +52,23 @@ export const updateRecurringBlockTool: LlmTool = {
     const req = Input.parse(input);
     const version = await ctx.plans.getSchedule(ctx.userId, today());
     if (!version) throw new Error("No standing schedule yet");
-    const exists = version.blocks.some((b) => b.uid === req.uid);
-    if (!exists) throw new Error(`No recurring block with uid ${req.uid}`);
+    const target = version.blocks.find((b) => b.uid === req.uid);
+    if (!target) throw new Error(`No recurring block with uid ${req.uid}`);
+    // The resolved standing block, patched with whatever the user is changing —
+    // the card mirrors what will stand on every upcoming day.
+    const nextTitle = req.title ?? target.title;
+    const fields = [
+      ...row("When", req.startLocal ?? target.startLocal),
+      ...row("Length", `${req.durationMin ?? target.durationMin} min`),
+      ...row("Days", fmtDays(req.days)),
+      ...row("Appeal", req.appeal === "neutral" ? undefined : req.appeal),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("block", "update", nextTitle, fields),
+        `Update "${nextTitle}" on every upcoming day?`,
+      );
+    }
     const blocks = version.blocks.map((b) =>
       b.uid === req.uid
         ? {
@@ -98,6 +121,7 @@ export const updateRecurringBlockTool: LlmTool = {
       result: { ok: true },
       summary: `Updated the standing schedule for ${req.uid}`,
       mutatedDate: today(),
+      card: anchorCard("block", "updated", nextTitle, fields, req.uid),
     };
   },
 };

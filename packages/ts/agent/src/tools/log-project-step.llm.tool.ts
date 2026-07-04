@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 /**
@@ -14,6 +16,7 @@ const Input = z
     deltaMin: z.number().optional(),
     note: z.string().max(200).optional(),
     done: z.boolean().optional(),
+    confirm: z.boolean().optional(),
   })
   .refine((r) => r.deltaMin != null || r.done != null, {
     message: "Log minutes, mark it done, or both.",
@@ -38,12 +41,35 @@ export const logProjectStepTool: LlmTool = {
           type: "boolean",
           description: "true completes; false reopens.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["projectId", "stepId"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const before = await ctx.projects.detail(ctx.userId, req.projectId);
+    const stepTitle =
+      before.steps.find((s) => s.id === req.stepId)?.title ?? "the step";
+    if (!req.confirm) {
+      const fields = [
+        ...row(
+          "Logged",
+          req.deltaMin != null ? `${req.deltaMin} min` : undefined,
+        ),
+        ...row("Done", req.done ? "Yes" : undefined),
+      ];
+      return needsConfirmation(
+        previewCard("project", "update", stepTitle, fields),
+        req.done
+          ? `Mark "${stepTitle}" done?`
+          : `Log ${req.deltaMin} min on "${stepTitle}"?`,
+      );
+    }
     const detail = await ctx.projects.logStep(
       ctx.userId,
       req.projectId,
@@ -66,6 +92,20 @@ export const logProjectStepTool: LlmTool = {
         : `Logged ${req.deltaMin} min on "${step?.title ?? "the step"}"`,
       // The day mirrors the timeline: logged work reflows today's sessions.
       mutatedDate: todayInTz(),
+      card: anchorCard(
+        "project",
+        "updated",
+        step?.title ?? stepTitle,
+        [
+          ...row(
+            "Logged",
+            req.deltaMin != null ? `${req.deltaMin} min` : undefined,
+          ),
+          ...row("Status", step?.status),
+          ...row("Lands around", detail.schedule.projectedFinish),
+        ],
+        req.projectId,
+      ),
     };
   },
 };

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
-import { saveProfileAndRebuild } from "./life-profile";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation, saveProfileAndRebuild } from "./life-profile";
 
 /**
  * Mirrors the appeal chips ("Not my thing" / "Love it") on commitments,
@@ -16,6 +17,7 @@ const Input = z.object({
    *  (from list_pursuits / the context block). */
   ref: z.string().min(1),
   appeal: z.enum(["dread", "neutral", "love"]),
+  confirm: z.boolean().optional(),
 });
 
 export const setTaskAppealTool: LlmTool = {
@@ -36,6 +38,11 @@ export const setTaskAppealTool: LlmTool = {
             "Commitment/practice label (user's naming) or pursuit id.",
         },
         appeal: { type: "string", enum: ["dread", "neutral", "love"] },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["target", "ref", "appeal"],
     },
@@ -49,6 +56,11 @@ export const setTaskAppealTool: LlmTool = {
         : req.appeal === "love"
           ? "as one they love"
           : "as not their thing";
+    // The one row every branch shows — built once, shared by the preview and
+    // the committed card. `neutral` reads as a clear.
+    const fields = [
+      ...row("Appeal", req.appeal === "neutral" ? "cleared" : req.appeal),
+    ];
 
     if (req.target === "pursuit") {
       const pursuit = (await ctx.pursuits.list(ctx.userId)).find(
@@ -60,10 +72,23 @@ export const setTaskAppealTool: LlmTool = {
           summary: "Couldn't find that pursuit",
         };
       }
+      if (!req.confirm) {
+        return needsConfirmation(
+          previewCard("pursuit", "update", pursuit.title, fields),
+          `Mark "${pursuit.title}" ${said}?`,
+        );
+      }
       await ctx.pursuits.update(ctx.userId, pursuit.id, { appeal: value });
       return {
         result: { ok: true, id: pursuit.id },
         summary: `Marked "${pursuit.title}" ${said}`,
+        card: anchorCard(
+          "pursuit",
+          "updated",
+          pursuit.title,
+          fields,
+          pursuit.id,
+        ),
       };
     }
 
@@ -85,6 +110,12 @@ export const setTaskAppealTool: LlmTool = {
           summary: "Couldn't find that commitment",
         };
       }
+      if (!req.confirm) {
+        return needsConfirmation(
+          previewCard("commitment", "update", hit.label, fields),
+          `Mark "${hit.label}" ${said}?`,
+        );
+      }
       // Appeal is stamped onto blocks at base-schedule build time, so the
       // save must rebuild — a bare profiles.save leaves standing blocks
       // wearing yesterday's mark.
@@ -98,6 +129,7 @@ export const setTaskAppealTool: LlmTool = {
         result: { ok: true, label: hit.label },
         summary: `Marked "${hit.label}" ${said}`,
         mutatedDate: todayInTz(),
+        card: anchorCard("commitment", "updated", hit.label, fields, hit.id),
       };
     }
 
@@ -114,6 +146,12 @@ export const setTaskAppealTool: LlmTool = {
         summary: "Couldn't find that practice",
       };
     }
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("practice", "update", goal.label, fields),
+        `Mark "${goal.label}" ${said}?`,
+      );
+    }
     await saveProfileAndRebuild(ctx, {
       ...profile,
       goals: profile.goals.map((g) =>
@@ -124,6 +162,7 @@ export const setTaskAppealTool: LlmTool = {
       result: { ok: true, label: goal.label },
       summary: `Marked "${goal.label}" ${said}`,
       mutatedDate: todayInTz(),
+      card: anchorCard("practice", "updated", goal.label, fields),
     };
   },
 };

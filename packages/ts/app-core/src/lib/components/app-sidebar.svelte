@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The desktop/tablet sidebar nav — shown by AppShell when the active dashboard
 	// is a wide type (web only). Same three destinations as the bottom NavPill
-	// (Today · Chat · Life). The footer is a nav-user button (avatar + name +
+	// (Today · Life · Social). The footer is a nav-user button (avatar + name +
 	// email) that opens the SAME AccountMenu the bottom NavPill uses on mobile, so
 	// Settings / To-dos / Reader / Log out stay at permanent parity across chromes
 	// instead of the desktop sidebar carrying a lone Settings link.
@@ -10,7 +10,7 @@
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
-	import { ChevronsUpDown, Goal, House, MessageCircle } from '@lucide/svelte';
+	import { ChevronsUpDown, Goal, House, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { auth } from '$lib/auth.svelte.js';
@@ -21,8 +21,8 @@
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
-		{ href: '/chat', label: 'Chat', icon: MessageCircle, exact: false },
-		{ href: '/goals', label: 'Life', icon: Goal, exact: false }
+		{ href: '/goals', label: 'Life', icon: Goal, exact: false },
+		{ href: '/chat', label: 'Social', icon: Users, exact: false }
 	];
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
@@ -38,7 +38,7 @@
 	// menu is open OR the user is on a settings route, mirroring the pill avatar.
 	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
 
-	// Unread-chat badge on the Chat row — the same count the bottom NavPill shows
+	// Unread-chat badge on the Social row — the same count the bottom NavPill shows
 	// (conversations with unread messages). NavPill doesn't mount in this layout,
 	// so the sidebar owns starting the conversation store on login here too; it's
 	// idempotent and self-refreshes over the app-wide SSE channel (no polling).

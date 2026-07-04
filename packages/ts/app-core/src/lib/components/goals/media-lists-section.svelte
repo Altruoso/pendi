@@ -26,6 +26,8 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { consumeLifeIntent, lifeIntent, type LifeEditRequest } from '$lib/life-intent.svelte.js';
+	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import MediaDetailDialog from './media-detail-dialog.svelte';
@@ -255,6 +257,38 @@
 			window.removeEventListener('focus', refreshIfNewDay);
 			document.removeEventListener('visibilitychange', refreshIfNewDay);
 		};
+	});
+
+	// The chat's "Edit in form" hand-off: open the detail dialog for the item
+	// the card pointed at. A deep-link can arrive before load() finishes, so
+	// wait for it; a stale id/label consumes the intent and opens nothing.
+	async function openFromIntent(req: LifeEditRequest) {
+		if (!media.loaded) await media.load();
+		const label = req.label?.toLowerCase().trim();
+		const t =
+			media.tracked.find((x) => x.id === req.entityId) ??
+			(label ? media.tracked.find((x) => x.title.toLowerCase().trim() === label) : undefined);
+		if (!t) return;
+		sectionOpen = true;
+		detailItem = t;
+	}
+
+	$effect(() => {
+		if (!lifeIntent.current) return;
+		const req = consumeLifeIntent('media');
+		if (!req) return;
+		void openFromIntent(req);
+	});
+
+	// AI edits to the watchlist land mid-conversation; refetch so the lists
+	// show them without a reload. Mount-time version is the baseline (onMount
+	// already loads).
+	let seenSignal = lifeSignal.version;
+	$effect(() => {
+		const v = lifeSignal.version;
+		if (v === seenSignal) return;
+		seenSignal = v;
+		if (lifeSignal.kinds.includes('media')) void media.load(true);
 	});
 </script>
 

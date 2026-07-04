@@ -15,6 +15,8 @@
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { Check, Clock, Flag, Pencil, Plus, Sparkles, Trash2, X } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
+	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import RhythmEditor from '$lib/components/rhythm-editor.svelte';
 	import PursuitEditor from './pursuit-editor.svelte';
 
@@ -60,7 +62,7 @@
 		return `${Math.round(d / 30)} months ago`;
 	}
 
-	onMount(async () => {
+	async function load() {
 		try {
 			rhythms = await api.getRhythms();
 		} catch {
@@ -68,6 +70,31 @@
 		} finally {
 			loaded = true;
 		}
+	}
+
+	onMount(load);
+
+	// AI mutations land without a reload: the chat bumps the life-signal once
+	// per turn naming the anchors it touched.
+	let seenSignal = lifeSignal.version;
+	$effect(() => {
+		const v = lifeSignal.version;
+		if (v === seenSignal) return;
+		seenSignal = v;
+		if (lifeSignal.kinds.includes('rhythm')) void load();
+	});
+
+	// A chat card's "Edit in form" files a life-intent; consume it once the
+	// list is in (not before — consuming is one-shot) and open the same editor
+	// the row's pencil does. A stale id/label just swallows the intent.
+	$effect(() => {
+		if (!lifeIntent.current || !loaded) return;
+		const req = consumeLifeIntent('rhythm');
+		if (!req) return;
+		const target =
+			rhythms.find((r) => r.id === req.entityId) ??
+			rhythms.find((r) => r.label.toLowerCase() === req.label?.toLowerCase());
+		if (target) openEdit(target);
 	});
 
 	function openCreate() {

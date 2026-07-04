@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -20,6 +22,7 @@ const Input = z.object({
       estimatedMin: z.number().int().min(5).max(480).nullable(),
     })
     .partial(),
+  confirm: z.boolean().optional(),
 });
 
 export const updateTodoTool: LlmTool = {
@@ -51,12 +54,52 @@ export const updateTodoTool: LlmTool = {
             },
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["todoId", "patch"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const existing = (await ctx.todos.listByUser(ctx.userId)).find(
+      (t) => t.id === req.todoId,
+    );
+    if (!existing) {
+      return {
+        result: { ok: false, reason: "not-found" },
+        summary: "No such to-do",
+      };
+    }
+    // The projected to-do after the patch — the preview and the committed card
+    // read the same rows, so "what I'll do" and "what I did" never drift.
+    const next = { ...existing, ...req.patch };
+    const title = req.patch.title ?? existing.title;
+    const fields = [
+      ...row("Due", next.deadline),
+      ...row(
+        "Priority",
+        next.priority != null ? `P${next.priority}` : undefined,
+      ),
+      ...row("Remind at", next.remindAt?.slice(0, 16).replace("T", " ")),
+      ...row("Not before", next.notBefore?.slice(0, 16).replace("T", " ")),
+      ...row(
+        "Estimated",
+        next.estimatedMin != null ? `${next.estimatedMin} min` : undefined,
+      ),
+      ...row("Notes", next.notes),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("todo", "update", title, fields),
+        req.patch.status === "done"
+          ? `Check off "${title}"?`
+          : `Update to-do "${title}"?`,
+      );
+    }
     const updated = await ctx.todos.patch(
       ctx.userId,
       req.todoId,
@@ -75,6 +118,7 @@ export const updateTodoTool: LlmTool = {
         req.patch.status === "done"
           ? `Checked off "${updated.title}"`
           : `Updated to-do "${updated.title}" (${Object.keys(req.patch).join(", ")})`,
+      card: anchorCard("todo", "updated", updated.title, fields, updated.id),
     };
   },
 };

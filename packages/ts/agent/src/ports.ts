@@ -1,5 +1,5 @@
 /**
- * The runtime-agnostic `ToolCtx` port. The 25 tools call exactly these methods
+ * The runtime-agnostic `ToolCtx` port. The tools call exactly these methods
  * — never anything NestJS-specific — so both runtimes satisfy this interface:
  *  - the SERVER wires its NestJS services in (they match these signatures
  *    structurally, so no service edits are needed);
@@ -48,6 +48,9 @@ import type {
   CreateProjectStepRequest,
   UpdateProjectStepRequest,
   LogProjectStepRequest,
+  MediaKind,
+  MediaSearchResponse,
+  ChatCard,
 } from "@pendi/types";
 
 export interface PlansPort {
@@ -93,6 +96,7 @@ export interface ReleaseSyncPort {
 export interface TrackedMediaPort {
   track(userId: string, req: TrackMediaRequest): Promise<TrackedMedia>;
   listByUser(userId: string): Promise<TrackedMedia[]>;
+  untrack(userId: string, id: string): Promise<void>;
 }
 
 export interface TodosPort {
@@ -103,6 +107,7 @@ export interface TodosPort {
     id: string,
     patch: Partial<Omit<Todo, "id">>,
   ): Promise<Todo | null>;
+  remove(userId: string, id: string): Promise<void>;
 }
 
 export interface RemindersPort {
@@ -167,6 +172,7 @@ export interface PursuitsPort {
     source?: "user" | "llm",
   ): Promise<FinishPushResponse>;
   cancelFinishPush(userId: string, id: string): Promise<void>;
+  remove(userId: string, id: string): Promise<void>;
 }
 
 export interface ExamsPort {
@@ -182,6 +188,7 @@ export interface ExamsPort {
     planId: string,
     req: ConfirmExamPlanRequest,
   ): Promise<ExamPlan>;
+  remove(userId: string, planId: string): Promise<void>;
 }
 
 /** The "pick it back up" tracker. Mirrors RhythmRepository so both runtimes
@@ -194,6 +201,13 @@ export interface RhythmsPort {
     id: string,
     data: Partial<Omit<Rhythm, "id">>,
   ): Promise<Rhythm | null>;
+  remove(userId: string, id: string): Promise<void>;
+}
+
+/** Cross-provider title search, so "add Dune to my watchlist" can resolve the
+ *  provider ids `track_media` requires (the chat twin of the search modal). */
+export interface MediaSearchPort {
+  search(query: string, kind?: MediaKind): Promise<MediaSearchResponse>;
 }
 
 export interface GameClassifierPort {
@@ -229,6 +243,7 @@ export interface ToolCtx {
   gameClassifier: GameClassifierPort;
   projects: ProjectsPort;
   weather: WeatherPort;
+  mediaSearch: MediaSearchPort;
 }
 
 /** What a tool run hands back to the loop + the UI chips. */
@@ -239,6 +254,8 @@ export interface ToolOutcome {
   summary: string;
   /** Date whose plan changed (drives the `plan_updated` event). */
   mutatedDate?: string;
+  /** Rich card for the chat UI only — the model never sees it. */
+  card?: ChatCard;
 }
 
 export interface LlmTool {

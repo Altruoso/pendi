@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { TodoSubtask } from "@pendi/types";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 /**
@@ -15,6 +17,7 @@ const Input = z.object({
   subtasks: z.array(z.string().min(1).max(200)).max(20).optional(),
   firstStep: z.string().max(200).optional(),
   ifThen: z.string().max(240).optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const breakDownTaskTool: LlmTool = {
@@ -41,6 +44,11 @@ export const breakDownTaskTool: LlmTool = {
           description:
             "'When <concrete cue>, I will <tiny action>.' The cue must be noticeable in the moment.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["todoId"],
     },
@@ -55,6 +63,21 @@ export const breakDownTaskTool: LlmTool = {
         result: { ok: false, error: "No such to-do" },
         summary: "Couldn't find that to-do",
       };
+    }
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row(
+        "Steps",
+        req.subtasks?.length ? String(req.subtasks.length) : undefined,
+      ),
+      ...row("First step", req.firstStep),
+      ...row("If-then", req.ifThen),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("todo", "update", existing.title, fields),
+        `Break down "${existing.title}"?`,
+      );
     }
     const patch: {
       subtasks?: TodoSubtask[];
@@ -86,6 +109,7 @@ export const breakDownTaskTool: LlmTool = {
     return {
       result: { ok: true, id: existing.id },
       summary: `Broke down "${existing.title}" (${bits.join(", ")})`,
+      card: anchorCard("todo", "updated", existing.title, fields, existing.id),
     };
   },
 };

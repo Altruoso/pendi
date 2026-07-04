@@ -166,14 +166,14 @@
 	/** Flow nudges can carry an action — an exam nudge jumps to exam prep. */
 	function act(r: Reminder) {
 		if (r.entityRef?.kind === 'exam') {
-			// Exam prep lives under Goals → Pursuits. Query-only deep link.
+			// Exam prep lives under Life > You (Cultivate group). Query-only deep link.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
-			void goto(`${resolve('/goals')}?tab=tending`);
+			void goto(`${resolve('/goals')}?tab=you`);
 		}
 	}
 
 	const slotDraft = (t: Todo): string =>
-		`/chat/pendi?draft=${encodeURIComponent(
+		`/goals?draft=${encodeURIComponent(
 			`Find me a slot${t.deadline ? ` before ${t.deadline}` : ''} for "${t.title}"${t.estimatedMin ? ` (~${t.estimatedMin} min)` : ''}.`
 		)}`;
 

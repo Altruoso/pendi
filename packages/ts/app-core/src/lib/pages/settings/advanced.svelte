@@ -6,7 +6,7 @@
 	// Session & device management will live here too.
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
-	import { ShieldCheck, Fingerprint, Mic } from '@lucide/svelte';
+	import { ShieldCheck, Fingerprint, Mic, Sparkles } from '@lucide/svelte';
 	import { toast } from '@pendi/ui/sonner';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
@@ -15,12 +15,40 @@
 	import { prefs, VOICE_BITRATE_OPTIONS } from '$lib/prefs.svelte.js';
 	import { loadUploadLimit, getMaxUploadBytes, formatBytes } from '$lib/message-attachments.js';
 	import { runtime } from '$lib/runtime.js';
+	import { getSettingsCtx } from '$lib/components/settings/context.js';
 
 	let { children }: { children?: Snippet } = $props();
 	let lockBusy = $state(false);
 	let uploadCap = $state(getMaxUploadBytes());
 
 	const onDevice = runtime.mode() === 'on-device';
+
+	// Pendi chat behavior: by default the chat previews every change and waits
+	// for the user's yes; this flips the standing default to "act without
+	// asking". Persisted on the profile (assist.autoConfirm), read by the chat
+	// context block. Removals still confirm regardless.
+	const settings = getSettingsCtx();
+	let autoConfirm = $state(settings.profile.assist?.autoConfirm ?? false);
+	let autoConfirmBusy = $state(false);
+	async function toggleAutoConfirm(on: boolean) {
+		autoConfirmBusy = true;
+		try {
+			await settings.save({
+				...settings.profile,
+				assist: { ...settings.profile.assist, autoConfirm: on }
+			});
+			autoConfirm = on;
+			toast.success(
+				on
+					? 'Pendi will act without asking first.'
+					: 'Pendi will check with you before each change.'
+			);
+		} catch {
+			toast.error("Couldn't save just now.");
+		} finally {
+			autoConfirmBusy = false;
+		}
+	}
 
 	const bitrateLabel = $derived(
 		VOICE_BITRATE_OPTIONS.find((o) => o.value === prefs.current.voiceBitrate)?.label ?? 'Standard'
@@ -64,6 +92,39 @@
 </header>
 
 <div class="space-y-6">
+	<!-- Pendi chat — how much the assistant confirms before changing things. -->
+	<section class="space-y-4 rounded-xl border p-4">
+		<div class="flex items-center gap-3">
+			<Sparkles class="size-5 shrink-0 text-muted-foreground" />
+			<div class="min-w-0">
+				<p class="font-medium">Pendi chat</p>
+				<p class="text-sm text-muted-foreground">
+					By default Pendi shows you a preview and waits for your yes before making any change.
+				</p>
+			</div>
+		</div>
+
+		<div
+			class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div class="space-y-0.5">
+				<Label for="auto-confirm" class="text-sm font-medium"
+					>Act without asking me to confirm</Label
+				>
+				<p class="text-xs text-muted-foreground">
+					Pendi makes the change straight away instead of previewing it first. You can still say
+					"ask me first" any time, and removals always ask.
+				</p>
+			</div>
+			<Switch
+				id="auto-confirm"
+				checked={autoConfirm}
+				disabled={autoConfirmBusy}
+				onCheckedChange={toggleAutoConfirm}
+			/>
+		</div>
+	</section>
+
 	<!-- App lock — opt-in biometric gate, off by default. -->
 	<section class="space-y-4 rounded-xl border p-4">
 		<div class="flex items-center gap-3">

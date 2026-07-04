@@ -65,9 +65,11 @@ professional. Follow them for any UI change. In short:
   hidden; use it only to clear the pill, never the OS bar). A composer that rides above
   the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
   The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
-  conversations `/chat/f|c/*` + `/chat/pendi`) and the app shell suppresses it while a
-  modal is open (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the
-  pill component itself stays dumb.
+  conversations `/chat/f|c/*`) and the app shell suppresses it while a modal is open
+  (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the pill component
+  itself stays dumb. The Pendi AI chat lives as the Life tab's default sub-tab
+  (`/goals`, sub-tab `pendi`); the Social tab (`/chat`) is people-only (DMs + circles),
+  and `/chat/pendi` just redirects into Life.
 - **Theming** is two axes on `<html>`: `data-theme` (dawn | dusk | light | dark) and
   `data-accent` (clementine default, …), applied client-side from `pendi_prefs`.
 - **Calendars / scheduling** are built on `@internationalized/date` + the shadcn
@@ -97,6 +99,16 @@ concretely:
 - LLM tools live one-per-file as `*.llm.tool.ts`, accepting structured input
   that maps 1:1 to the manual form's fields, so the two paths can never
   drift apart.
+- **One sanctioned exception — Pendi's `understanding` (its "system bio").**
+  Pendi's own self-authored notes about the user (Life › You → "Pendi's read on
+  you") are AI-only by nature: no key, no chat, nothing to author. This is NOT a
+  gated capability — the user loses no feature, because it is Pendi personalizing
+  itself, not a user task. Every note stays visible and user-editable/deletable,
+  and the structured fields the AI offers to fill from it (`set_about_you` /
+  `set_essentials` / `set_focus_style`) all keep their manual forms. It is also the
+  single mutating tool (`update_understanding`) exempt from the pre-commit confirm
+  gate — it changes no plan and no canonical record. "No user capability behind the
+  LLM" holds; only Pendi's private read of the user is AI-authored.
 
 ## Commits & AI Attribution (required)
 

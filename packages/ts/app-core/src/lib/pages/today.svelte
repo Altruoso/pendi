@@ -208,9 +208,10 @@
 	let pomoTodo = $state<Todo | null>(null);
 
 	// The "Ask Pendi to plan" route the your-day detail links to — the AI is the
-	// optional fast path beside the manual "Add event" door.
+	// optional fast path beside the manual "Add event" door. It lands on the
+	// Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
 	const planDraftHref = $derived(
-		`/chat/pendi?draft=${encodeURIComponent(
+		`/goals?draft=${encodeURIComponent(
 			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
 		)}`
 	);

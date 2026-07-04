@@ -8,6 +8,7 @@
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import PersonalFields from './settings/personal-fields.svelte';
+	import AboutYouFields from './settings/about-you-fields.svelte';
 	import FocusStyleQuick from './settings/focus-style-quick.svelte';
 	import CommitmentsEditor from './settings/commitments-editor.svelte';
 	import AmenitiesEditor from './settings/amenities-editor.svelte';
@@ -155,6 +156,7 @@
 <form method="POST" use:enhance bind:this={formEl} class="space-y-8">
 	{#if act === 1}
 		<PersonalFields {form} />
+		<AboutYouFields {form} />
 		<FocusStyleQuick {form} />
 		{#if needsInlineConsent}
 			<div class="space-y-3 rounded-xl border p-4">

@@ -9,7 +9,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import {
-  AI_CONVERSATION_ID,
   circleConversationId,
   dmConversationId,
   mediaPreviewLabel,
@@ -33,7 +32,6 @@ import {
   type SendAttachment,
 } from '@pendi/types';
 import {
-  ChatMessageRepository,
   CircleMembershipRepository,
   CircleRepository,
   ConversationReadRepository,
@@ -100,10 +98,10 @@ const REPLY_PREVIEW_LEN = 200;
 /**
  * Human↔human (friend DM) and circle group messaging. Conversations are derived
  * ids (`dm:<lo>:<hi>` / `circle:<id>`), never a stored table. The AI assistant
- * is synthesized as the pinned `ai:pendi` summary from `chat_message` and is
- * NOT a message thread here. Server-only. Supports multi-reply, edit, soft
- * delete, user-uploaded attachments (private S3 + presigned GET on read), and
- * async link embeds.
+ * is NOT a message thread here — it lives in the Life tab off `chat_message`,
+ * and `ai:` conversation ids are rejected. Server-only. Supports multi-reply,
+ * edit, soft delete, user-uploaded attachments (private S3 + presigned GET on
+ * read), and async link embeds.
  */
 @Injectable()
 export class MessagesService {
@@ -117,7 +115,6 @@ export class MessagesService {
     private readonly circles: CircleRepository,
     private readonly users: UserRepository,
     private readonly userResolver: UserResolver,
-    private readonly chatMessages: ChatMessageRepository,
     private readonly blocks: UserBlockRepository,
     private readonly reactions: MessageReactionRepository,
     private readonly library: LibraryRepository,
@@ -189,19 +186,6 @@ export class MessagesService {
     summaries.sort((a, b) =>
       (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''),
     );
-
-    // The AI is always pinned at the very top — synthesized from chat history.
-    const aiLast = (await this.chatMessages.history(userId, 1))[0];
-    summaries.unshift({
-      conversationId: AI_CONVERSATION_ID,
-      kind: 'ai',
-      title: 'Pendi',
-      lastPreview:
-        aiLast?.text.slice(0, PREVIEW_LEN) ??
-        'Tell Pendi what changed — it adjusts your day with you.',
-      ...(aiLast?.createdAt ? { lastActivityAt: aiLast.createdAt } : {}),
-      unread: 0,
-    });
 
     return summaries;
   }

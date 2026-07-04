@@ -22,6 +22,7 @@
 		resetOnboardingStatus
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
+	import AppShell from '@pendi/app-core/components/app-shell';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -103,9 +104,7 @@
 	// there so the floating pill never sits over the composer; it returns on the
 	// chat list and everywhere else.
 	const onChat = $derived(
-		page.url.pathname.startsWith('/chat/f/') ||
-			page.url.pathname.startsWith('/chat/c/') ||
-			page.url.pathname === '/chat/pendi'
+		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
 	);
 	$effect(() => {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
@@ -187,9 +186,17 @@
 			<Button type="button" onclick={unlock}>Unlock</Button>
 		</div>
 	</div>
-{:else}
+{:else if IS_MOBILE}
+	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill. -->
 	{@render children()}
 	{#if showNav}
 		<NavPill suppressed={overlay.open} />
 	{/if}
+{:else}
+	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +
+	     full-bleed content when the active dashboard is a wide type, the
+	     bottom pill otherwise — switching boards swaps the chrome live. -->
+	<AppShell {showNav}>
+		{@render children()}
+	</AppShell>
 {/if}

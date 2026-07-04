@@ -14,6 +14,7 @@
 	import { Button } from '@pendi/ui/button';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { Plus, Pencil, Trash2, MapPin, type Icon as LucideIcon } from '@lucide/svelte';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
 	import CommuteField from './commute-field.svelte';
@@ -36,6 +37,7 @@
 	const { form: formData } = form;
 
 	let open = $state(false);
+	let sectionOpen = $state(false);
 	let editingId = $state<string | null>(null);
 	let draft = $state<Commitment>(blank());
 
@@ -62,6 +64,21 @@
 		editingId = c.id;
 		open = true;
 	}
+
+	// A chat "Edit in form" hand-off: open this editor's modal prefilled for the
+	// commitment the card named (matched by label), expanding the section behind
+	// it. Consuming directly here is safe — no intent exists before the chat, so
+	// onboarding never triggers it.
+	$effect(() => {
+		if (!lifeIntent.current) return;
+		const req = consumeLifeIntent('commitment');
+		if (!req) return;
+		sectionOpen = true;
+		const match = $formData.commitments.find(
+			(c) => c.label.trim().toLowerCase() === req.label?.trim().toLowerCase()
+		);
+		if (match) openEdit(match);
+	});
 	function toggleDay(d: Weekday) {
 		draft.days = draft.days.includes(d) ? draft.days.filter((x) => x !== d) : [...draft.days, d];
 	}
@@ -108,7 +125,13 @@
 
 <div class="space-y-3">
 	{#if title}
-		<LifeSection {icon} {title} {subtitle} count={$formData.commitments.length}>
+		<LifeSection
+			{icon}
+			{title}
+			{subtitle}
+			count={$formData.commitments.length}
+			bind:open={sectionOpen}
+		>
 			{#snippet actions()}
 				{@render addBtn()}
 			{/snippet}

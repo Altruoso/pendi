@@ -213,7 +213,7 @@ function deepLinkForPush(data?: Record<string, string>): string | null {
 		if (data.circleId) return `/chat/c/${data.circleId}`;
 		const convo = data.conversationId ?? '';
 		if (convo.startsWith('dm:')) return data.actorId ? `/chat/f/${data.actorId}` : '/chat';
-		if (convo.startsWith('ai:')) return '/chat/pendi';
+		if (convo.startsWith('ai:')) return '/goals';
 		return '/chat';
 	}
 	switch (data.kind) {

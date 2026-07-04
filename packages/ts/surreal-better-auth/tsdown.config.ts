@@ -10,7 +10,10 @@ export default defineConfig({
   // and overflow (TS7056). tsc keeps those peer types as external references
   // (like tsup did), yielding a tiny, consumable .d.ts.
   dts: { resolver: "tsc" },
-  clean: true,
+  // Never delete dist under the running dev servers: vite serves these files
+  // live and wedges on the missing-file window (see scripts/replace-dist.mjs).
+  // Each build overwrites outputs in place instead.
+  clean: false,
   sourcemap: true,
   // Keep tsup's output names (CJS → .js/.d.ts, ESM → .mjs/.d.mts) so the
   // package `exports` stay unchanged across the tsup→tsdown swap.

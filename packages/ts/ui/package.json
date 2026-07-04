@@ -8,7 +8,7 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"prepack": "npm run build:in-place && publint",
-		"build:in-place": "svelte-kit sync && svelte-package -o .dist-staging && node -e \"const fs=require('fs');for(const f of fs.existsSync('dist')?fs.readdirSync('dist'):[])fs.rmSync('dist/'+f,{recursive:true,force:true});fs.cpSync('.dist-staging','dist',{recursive:true});fs.rmSync('.dist-staging',{recursive:true,force:true})\"",
+		"build:in-place": "svelte-kit sync && svelte-package -o .dist-staging && node ../../../scripts/replace-dist.mjs",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",

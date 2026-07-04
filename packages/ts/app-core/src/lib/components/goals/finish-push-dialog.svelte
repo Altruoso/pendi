@@ -4,6 +4,7 @@
 	import { composeFinishPush, PURSUIT_TUNING, type FinishPushComposition } from '@pendi/engine';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 
@@ -127,16 +128,22 @@
 		{:else}
 			<p class="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
 				That stretch is too full for a push
-				{PURSUIT_TUNING.pushDailyMinMin}+ min a day; try fewer days, or ask Pendi in chat to make
-				room.
+				{PURSUIT_TUNING.pushDailyMinMin}+ min a day; try fewer days, or ask Pendi to make room.
 			</p>
 		{/if}
 
 		<div class="flex items-center justify-between gap-2">
+			<!-- Same-route hop to the Pendi sub-tab: close the sheet first, or the
+			     modal overlay lingers over the chat it just navigated to. -->
 			<Button
 				variant="ghost"
 				size="sm"
-				href={`/chat/pendi?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`}
+				onclick={() => {
+					open = false;
+					void goto(
+						`/goals?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
+					);
+				}}
 			>
 				Or ask Pendi to plan it
 			</Button>
