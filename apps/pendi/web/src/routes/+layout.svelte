@@ -28,7 +28,7 @@
 
 	let { children } = $props();
 
-	// Cross-route View Transitions — a gentle crossfade between Today/Social/Life
+	// Cross-route View Transitions — a gentle crossfade between Today/Life/Social
 	// (and a shared-element morph where pages opt into a transition name). Guarded
 	// for support + reduced motion, so it degrades to an instant navigation.
 	onNavigate((navigation) => {

@@ -51,6 +51,7 @@
 		exact: boolean;
 	}[] = [
 		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
+		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false },
 		{
 			id: 'chat',
 			href: '/chat',
@@ -58,14 +59,13 @@
 			icon: Users,
 			sf: 'person.2.fill',
 			exact: false
-		},
-		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false }
+		}
 	];
 	// The account avatar's stable id. It's a SEPARATE element beside the tabs
 	// (an accessory), not a page tab — but the native bar still highlights it by
 	// this id when the user is on Settings (its home), so it reads as selected.
 	const ACCOUNT_ID = '__account__';
-	// Three tabs (Today · Social · Life) followed by the avatar at the trailing
+	// Three tabs (Today · Life · Social) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
 	// keeping the bar to the three the user reaches for most.

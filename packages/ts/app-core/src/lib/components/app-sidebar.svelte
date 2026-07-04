@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The desktop/tablet sidebar nav — shown by AppShell when the active dashboard
 	// is a wide type (web only). Same three destinations as the bottom NavPill
-	// (Today · Social · Life). The footer is a nav-user button (avatar + name +
+	// (Today · Life · Social). The footer is a nav-user button (avatar + name +
 	// email) that opens the SAME AccountMenu the bottom NavPill uses on mobile, so
 	// Settings / To-dos / Reader / Log out stay at permanent parity across chromes
 	// instead of the desktop sidebar carrying a lone Settings link.
@@ -21,8 +21,8 @@
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
-		{ href: '/chat', label: 'Social', icon: Users, exact: false },
-		{ href: '/goals', label: 'Life', icon: Goal, exact: false }
+		{ href: '/goals', label: 'Life', icon: Goal, exact: false },
+		{ href: '/chat', label: 'Social', icon: Users, exact: false }
 	];
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);

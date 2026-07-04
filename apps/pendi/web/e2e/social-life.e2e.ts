@@ -29,6 +29,27 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		await expect(page.getByRole('link', { name: 'Chat', exact: true })).toHaveCount(0);
 	});
 
+	test('the primary nav orders the tabs Today, then Life, then Social', async ({
+		page,
+		request
+	}) => {
+		await loginOnboarded(page, request);
+		// Force the bottom pill: under the 768 viewport floor AppShell always shows
+		// the pill (its own nav[aria-label="Primary"]) rather than the desktop
+		// sidebar. This locks the source-of-truth `tabs` array in nav-pill.svelte,
+		// which also drives the native iOS liquid-glass tab bar.
+		await page.setViewportSize({ width: 500, height: 800 });
+		const pill = page.locator('nav[aria-label="Primary"]');
+		await expect(pill).toBeVisible();
+		// The tab links carry aria-label={label} in DOM order; the trailing account
+		// avatar is filtered out. Life sits second (next to Home), Social third.
+		const labels = await pill
+			.getByRole('link')
+			.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+		const tabs = labels.filter((l) => l === 'Today' || l === 'Life' || l === 'Social');
+		expect(tabs).toEqual(['Today', 'Life', 'Social']);
+	});
+
 	test('the Social list shows the people header and no pinned Pendi row', async ({
 		page,
 		request
