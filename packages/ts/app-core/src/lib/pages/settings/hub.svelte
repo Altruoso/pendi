@@ -37,7 +37,7 @@
 			title: 'Personal details',
 			desc: 'Name, date of birth, sex, location, cycle tuning.'
 		},
-		// The day-shaping "you" now lives in Life > Me: About you (wake/sleep/
+		// The day-shaping "you" now lives in Life > You: About you (wake/sleep/
 		// social battery/bio), How you focus, Essentials, and Pendi's read on you.
 		// Commitments, Amenities and Hobbies live there too. Settings keeps only
 		// the identity the user alone defines (above).

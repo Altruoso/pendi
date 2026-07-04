@@ -353,7 +353,7 @@
 							Already on your lists
 						</p>
 						<p class="text-xs text-muted-foreground">
-							From <a href={resolve('/goals?tab=me')} class="underline-offset-2 hover:underline"
+							From <a href={resolve('/goals?tab=you')} class="underline-offset-2 hover:underline"
 								>your library</a
 							>. Tap one to give it a finish line.
 						</p>

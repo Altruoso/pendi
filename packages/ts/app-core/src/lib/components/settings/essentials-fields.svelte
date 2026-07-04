@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The meal-anchor field group, extracted from the old settings/essentials
-	// page so it can live in Life > Me and autosave through the shared form.
+	// page so it can live in Life > You and autosave through the shared form.
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';

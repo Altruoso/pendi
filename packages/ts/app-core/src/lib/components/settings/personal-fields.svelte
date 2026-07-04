@@ -35,7 +35,7 @@
 		other: 'Other',
 		prefer_not_to_say: 'Prefer not to say'
 	};
-	// Wake/sleep, social battery and bio moved to Life > Me (about-you-fields);
+	// Wake/sleep, social battery and bio moved to Life > You (about-you-fields);
 	// only identity the user alone defines lives here.
 </script>
 

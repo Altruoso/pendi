@@ -10,7 +10,7 @@ import {
 import type { LlmTool } from "./types";
 
 /**
- * Mirrors the Life page's amenity quick-add (My life → Amenities). Amenities
+ * Mirrors the Life page's amenity quick-add (You → Your world → Amenities). Amenities
  * are read at plan-expansion time, so a bare profile save is enough — no
  * schedule rebuild needed.
  */
@@ -30,7 +30,7 @@ export const upsertAmenityTool: LlmTool = {
   declaration: {
     name: "upsert_amenity",
     description:
-      "Add or edit an AMENITY (Life page → My life): a resource the user's days can draw on — home gym, piano, sim rig, the park nearby, a game they replay forever. Matches by label (case-insensitive). Creating a NEW amenity requires category; without it the call returns needs_fields — relay that as one warm question and call again with the answer (edits to an existing amenity stay one-shot; pass only the fields that change, newLabel renames). For a game, call classify_game_amenity FIRST: only file it here (openEnded, never given completion semantics) when it's a resource that serves a recurring role for THIS user (cardio, a creative sandbox, wind-down) — if the verdict is 'either' or you're unsure, ASK whether it improves their quality of life before filing it, and if they're playing it to FINISH, it's tracked media + a pursuit, not an amenity. Use when the user mentions something they own or have access to that could serve their practices.",
+      "Add or edit an AMENITY (Life page → You → Your world): a resource the user's days can draw on — home gym, piano, sim rig, the park nearby, a game they replay forever. Matches by label (case-insensitive). Creating a NEW amenity requires category; without it the call returns needs_fields — relay that as one warm question and call again with the answer (edits to an existing amenity stay one-shot; pass only the fields that change, newLabel renames). For a game, call classify_game_amenity FIRST: only file it here (openEnded, never given completion semantics) when it's a resource that serves a recurring role for THIS user (cardio, a creative sandbox, wind-down) — if the verdict is 'either' or you're unsure, ASK whether it improves their quality of life before filing it, and if they're playing it to FINISH, it's tracked media + a pursuit, not an amenity. Use when the user mentions something they own or have access to that could serve their practices.",
     input_schema: {
       type: "object",
       properties: {

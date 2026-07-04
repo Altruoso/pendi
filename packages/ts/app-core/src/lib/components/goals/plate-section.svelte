@@ -166,9 +166,9 @@
 	/** Flow nudges can carry an action — an exam nudge jumps to exam prep. */
 	function act(r: Reminder) {
 		if (r.entityRef?.kind === 'exam') {
-			// Exam prep lives under Life > Me (Cultivate group). Query-only deep link.
+			// Exam prep lives under Life > You (Cultivate group). Query-only deep link.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
-			void goto(`${resolve('/goals')}?tab=me`);
+			void goto(`${resolve('/goals')}?tab=you`);
 		}
 	}
 

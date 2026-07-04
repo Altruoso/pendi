@@ -51,12 +51,12 @@ const Input = z
   });
 
 /** Mirrors the exam form 1:1 — same fields, same endpoint. The user can
- *  edit everything later from the Life page's Cultivate tab. */
+ *  edit everything later from the Life page's You tab (Cultivate section). */
 export const planExamPrepTool: LlmTool = {
   declaration: {
     name: "plan_exam_prep",
     description:
-      "Set up exam/deadline prep: creates an OBLIGATION pursuit whose self-study practice the engine places automatically (kind work — under the ceiling, never out of leisure). ASK the user for the exam name, the date, and when it sits — never guess; catalog knowledge goes stale, the user's answer wins. Creating a NEW plan without a preset structurally requires examDate AND a sitting window (windows or slotStart/slotEnd): missing either returns needs_fields — relay it as ONE warm question (the missing facts first, durationMin/cadencePerWeek/days as a light optional tail) and create only once answered. useDefaults can stand in for durationMin/cadencePerWeek/days, and lets examDate stay empty for a TENTATIVE plan when the user explicitly says they don't know the date yet — NEVER for the sitting window. If the exam offers SEVERAL sitting windows/shifts that aren't fixed until close to the date, pass them all in `windows` — practice then ROTATES across them so the user is trained for whichever turns out real, until they confirm a slot. ALSO ask whether they're taking coaching/tuition classes: if so, capture the class days and time window (`coaching`) — fixed obligation anchors that self-study flows around. Use durationMin for session length and EITHER cadencePerWeek (how many days/week, Pendi spreads them) OR explicit `days` (the exact weekdays to study) — the user picks the days, never assume them. On success, `unfilledOptional` lists the optional fields left to defaults — offer them in your confirmation. Everything stays editable later from the Life page's Cultivate tab (or via update_exam_plan).",
+      "Set up exam/deadline prep: creates an OBLIGATION pursuit whose self-study practice the engine places automatically (kind work — under the ceiling, never out of leisure). ASK the user for the exam name, the date, and when it sits — never guess; catalog knowledge goes stale, the user's answer wins. Creating a NEW plan without a preset structurally requires examDate AND a sitting window (windows or slotStart/slotEnd): missing either returns needs_fields — relay it as ONE warm question (the missing facts first, durationMin/cadencePerWeek/days as a light optional tail) and create only once answered. useDefaults can stand in for durationMin/cadencePerWeek/days, and lets examDate stay empty for a TENTATIVE plan when the user explicitly says they don't know the date yet — NEVER for the sitting window. If the exam offers SEVERAL sitting windows/shifts that aren't fixed until close to the date, pass them all in `windows` — practice then ROTATES across them so the user is trained for whichever turns out real, until they confirm a slot. ALSO ask whether they're taking coaching/tuition classes: if so, capture the class days and time window (`coaching`) — fixed obligation anchors that self-study flows around. Use durationMin for session length and EITHER cadencePerWeek (how many days/week, Pendi spreads them) OR explicit `days` (the exact weekdays to study) — the user picks the days, never assume them. On success, `unfilledOptional` lists the optional fields left to defaults — offer them in your confirmation. Everything stays editable later from the Life page's You tab (Cultivate section) (or via update_exam_plan).",
     input_schema: {
       type: "object",
       properties: {
@@ -234,7 +234,7 @@ export const planExamPrepTool: LlmTool = {
         pursuitId: plan.pursuitId,
         ...(unfilledOptional.length > 0 ? { unfilledOptional } : {}),
       },
-      summary: `${plan.label} prep is set — practice ${slots.length > 1 ? "rotates across the sitting windows" : `pinned to ${slots[0]?.start ?? "the sitting time"}`}, editable from the Cultivate tab`,
+      summary: `${plan.label} prep is set — practice ${slots.length > 1 ? "rotates across the sitting windows" : `pinned to ${slots[0]?.start ?? "the sitting time"}`}, editable from the You tab (Cultivate section)`,
       card: anchorCard(
         "exam",
         "created",

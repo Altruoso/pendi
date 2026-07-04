@@ -180,11 +180,11 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 	});
 });
 
-test.describe('the How you focus section (Life > Me) persists dials', () => {
+test.describe('the How you focus section (Life > You) persists dials', () => {
 	test('a dial picked in How you focus survives a reload', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		// Focus dials moved out of Settings into the Me tab's collapsed section.
-		await page.goto('/goals?tab=me');
+		// Focus dials moved out of Settings into the You tab's collapsed section.
+		await page.goto('/goals?tab=you');
 		await page.getByRole('button', { name: 'How you focus' }).click();
 		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toBeVisible();
 

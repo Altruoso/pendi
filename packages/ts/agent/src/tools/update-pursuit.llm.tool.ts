@@ -5,7 +5,7 @@ import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 
 /**
- * Mirrors the pursuit editor's frame fields (Life page → Cultivate). Progress
+ * Mirrors the pursuit editor's frame fields (Life page → You → Cultivate). Progress
  * numbers stay with log_pursuit_progress (which can also re-aim the total);
  * this covers everything else the manual editor can change.
  */

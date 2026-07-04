@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The day-shaping personal fields, lifted out of personal-fields.svelte so
-	// they can live in Life > Me (where Pendi can also fill them from chat).
+	// they can live in Life > You (where Pendi can also fill them from chat).
 	// Identity (avatar/name/dob/sex/location/cycle) stays in personal-fields.
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';

@@ -7,7 +7,7 @@ import { setAboutYouTool } from "./set-about-you.llm.tool";
 import { setEssentialsTool } from "./set-essentials.llm.tool";
 
 /**
- * The "Me" surface tools: Pendi's read-on-you (update_understanding, the one
+ * The "You" surface tools: Pendi's read-on-you (update_understanding, the one
  * mutation EXEMPT from the confirm gate) and the day-shaping fills (set_about_you
  * / set_essentials, both confirm-gated, both identity-free). Same fakeCtx style
  * as confirm-gate.test.ts — only the ports each tool touches are populated.

@@ -12,7 +12,7 @@ export const removeAmenityTool: LlmTool = {
   declaration: {
     name: "remove_amenity",
     description:
-      "Remove an amenity from the user's world (Life page → My life) — only when they explicitly say it's gone ('sold the treadmill', 'moved away from that park'). Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true.",
+      "Remove an amenity from the user's world (Life page → You → Your world) — only when they explicitly say it's gone ('sold the treadmill', 'moved away from that park'). Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true.",
     input_schema: {
       type: "object",
       properties: {

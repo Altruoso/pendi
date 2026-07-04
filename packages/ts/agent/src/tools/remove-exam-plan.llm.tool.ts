@@ -18,7 +18,7 @@ export const removeExamPlanTool: LlmTool = {
   declaration: {
     name: "remove_exam_plan",
     description:
-      "Remove an exam/deadline prep plan (Life page → Cultivate → Exams & big deadlines) — its obligation pursuit, standing practice/coaching blocks, and exam reminders all go with it. ONLY when the user explicitly says the exam is off ('I'm not sitting the CAT after all', 'drop my AWS prep'). Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true. Find it by label, or examPlanId if known. A moved date or new cadence is update_exam_plan's job, not a removal.",
+      "Remove an exam/deadline prep plan (Life page → You → Cultivate → Exams & big deadlines) — its obligation pursuit, standing practice/coaching blocks, and exam reminders all go with it. ONLY when the user explicitly says the exam is off ('I'm not sitting the CAT after all', 'drop my AWS prep'). Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true. Find it by label, or examPlanId if known. A moved date or new cadence is update_exam_plan's job, not a removal.",
     input_schema: {
       type: "object",
       properties: {

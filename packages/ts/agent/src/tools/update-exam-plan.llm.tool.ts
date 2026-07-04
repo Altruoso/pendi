@@ -14,7 +14,7 @@ import {
 
 /**
  * Mirrors the exam plan dialog's edit + confirm-slot actions 1:1 (Life page →
- * Cultivate → Exams & big deadlines). plan_exam_prep creates; this revises —
+ * You → Cultivate → Exams & big deadlines). plan_exam_prep creates; this revises —
  * the two most common asks are a moved date and a finally-announced slot.
  */
 const Slot = z.object({

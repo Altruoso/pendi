@@ -19,7 +19,7 @@ import {
 } from "./life-profile";
 
 /**
- * Mirrors the Life page's commitment editor 1:1 (My life → Commitments):
+ * Mirrors the Life page's commitment editor 1:1 (You → Your world → Commitments):
  * create or edit a fixed obligation by label; the base schedule rebuilds so
  * the change is on the timeline immediately.
  */
@@ -44,7 +44,7 @@ export const upsertCommitmentTool: LlmTool = {
   declaration: {
     name: "upsert_commitment",
     description:
-      "Create or edit a fixed COMMITMENT (Life page → My life): work, school, college, coaching, a standing family duty — the anchors the day plans around, with a commute buffer either side. Matches by label (case-insensitive). Editing an existing commitment is one-shot: only the fields you pass change (newLabel renames). A NEW commitment requires days, start and end — they are facts about the user's life, never guess them; when any are missing the tool returns needs_fields, which you relay as ONE warm question covering the missing required fields plus the optional ones (type, location, commuteMin, natures, appeal), then call again with the answers. natures beyond the default obligation only when true (the weekly team dinner is also social). appeal only in the user's own words ('I dread that coaching class'); 'neutral' clears. The timeline rebuilds immediately. For a ONE-OFF event use add_event; for deleting use remove_commitment.",
+      "Create or edit a fixed COMMITMENT (Life page → You → Your world): work, school, college, coaching, a standing family duty — the anchors the day plans around, with a commute buffer either side. Matches by label (case-insensitive). Editing an existing commitment is one-shot: only the fields you pass change (newLabel renames). A NEW commitment requires days, start and end — they are facts about the user's life, never guess them; when any are missing the tool returns needs_fields, which you relay as ONE warm question covering the missing required fields plus the optional ones (type, location, commuteMin, natures, appeal), then call again with the answers. natures beyond the default obligation only when true (the weekly team dinner is also social). appeal only in the user's own words ('I dread that coaching class'); 'neutral' clears. The timeline rebuilds immediately. For a ONE-OFF event use add_event; for deleting use remove_commitment.",
     input_schema: {
       type: "object",
       properties: {

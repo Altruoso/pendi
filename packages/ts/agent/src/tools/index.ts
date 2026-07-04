@@ -115,7 +115,7 @@ export const LLM_TOOLS: LlmTool[] = [
   untrackMediaTool,
   removeRhythmTool,
   removeTodoTool,
-  // Profile / "Me" surface — Pendi's read-on-you plus day-shaping fills.
+  // Profile / "You" surface — Pendi's read-on-you plus day-shaping fills.
   updateUnderstandingTool,
   setAboutYouTool,
   setEssentialsTool,

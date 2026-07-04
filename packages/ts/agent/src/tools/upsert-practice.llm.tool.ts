@@ -12,7 +12,7 @@ import {
 } from "./life-profile";
 
 /**
- * Mirrors the Life page's practices editor 1:1 (Cultivate → Recurring
+ * Mirrors the Life page's practices editor 1:1 (You → Cultivate → Recurring
  * practices; `profile.goals` in the data model). The base schedule rebuilds
  * so cadence/window changes land on the timeline immediately.
  */
@@ -52,7 +52,7 @@ export const upsertPracticeTool: LlmTool = {
   declaration: {
     name: "upsert_practice",
     description:
-      "Create or edit a RECURRING PRACTICE (Life page → Cultivate): piano, cardio, reading, art — something they return to weekly, that the engine places into real days. Matches by label (case-insensitive). CREATING a new practice requires category, a cadence (cadencePerWeek OR byDays), and durationMin — when any are missing the tool returns needs_fields instead of guessing; relay it as ONE warm question (offer the optional fields as a light tail). Edits to an existing label stay one-shot: pass only what changes (newLabel renames). Cadence: EITHER cadencePerWeek (Pendi spreads the days) OR byDays (exact weekdays — cadence follows their count; null clears the pins back to a spread). natures only when the user's reading differs from the category default (leetcode is work for most, leisure for some — ASK when ambiguous). appeal only in their own words; 'neutral' clears. The timeline rebuilds immediately. Distinct from a pursuit (finite, see create_pursuit) and a rhythm (loose 'pick it back up' tracker, see track_rhythm).",
+      "Create or edit a RECURRING PRACTICE (Life page → You → Cultivate): piano, cardio, reading, art — something they return to weekly, that the engine places into real days. Matches by label (case-insensitive). CREATING a new practice requires category, a cadence (cadencePerWeek OR byDays), and durationMin — when any are missing the tool returns needs_fields instead of guessing; relay it as ONE warm question (offer the optional fields as a light tail). Edits to an existing label stay one-shot: pass only what changes (newLabel renames). Cadence: EITHER cadencePerWeek (Pendi spreads the days) OR byDays (exact weekdays — cadence follows their count; null clears the pins back to a spread). natures only when the user's reading differs from the category default (leetcode is work for most, leisure for some — ASK when ambiguous). appeal only in their own words; 'neutral' clears. The timeline rebuilds immediately. Distinct from a pursuit (finite, see create_pursuit) and a rhythm (loose 'pick it back up' tracker, see track_rhythm).",
     input_schema: {
       type: "object",
       properties: {

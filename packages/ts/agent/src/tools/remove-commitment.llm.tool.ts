@@ -13,7 +13,7 @@ export const removeCommitmentTool: LlmTool = {
   declaration: {
     name: "remove_commitment",
     description:
-      "Remove a fixed commitment from the user's world (Life page → My life) — ONLY when they explicitly say it's gone ('I quit that class', 'no more Saturday shifts'). The timeline rebuilds without it. For skipping a single day, use remove_block_for_day on that day's block instead. Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true.",
+      "Remove a fixed commitment from the user's world (Life page → You → Your world) — ONLY when they explicitly say it's gone ('I quit that class', 'no more Saturday shifts'). The timeline rebuilds without it. For skipping a single day, use remove_block_for_day on that day's block instead. Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true.",
     input_schema: {
       type: "object",
       properties: {

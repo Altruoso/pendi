@@ -107,7 +107,7 @@ test.describe('signed-in web users still reach every single-user page', () => {
 test.describe('signed-in web users reach every settings subpage', () => {
 	const SUBPAGES: { path: string; heading: string }[] = [
 		{ path: '/settings/profile', heading: 'Personal details' },
-		// Essentials + How you focus moved out of Settings into Life > Me.
+		// Essentials + How you focus moved out of Settings into Life > You.
 		{ path: '/settings/appearance', heading: 'Appearance & accessibility' },
 		{ path: '/settings/notifications', heading: 'Notifications' },
 		{ path: '/settings/library', heading: 'Library' },

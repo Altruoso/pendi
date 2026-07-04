@@ -60,7 +60,7 @@ export const TOOL_ANCHOR_FALLBACK: Record<string, ChatCardAnchor> = {
 	// Profile / "Me" surface — Pendi's read-on-you + day-shaping fields. One
 	// 'profile' kind reseeds the whole profile (wake/sleep/meals/focus/bio/
 	// understanding at once). set_focus_style emits a 'settings' card, so it's
-	// listed here to still reseed the Me tab.
+	// listed here to still reseed the You tab.
 	update_understanding: 'profile',
 	set_about_you: 'profile',
 	set_essentials: 'profile',

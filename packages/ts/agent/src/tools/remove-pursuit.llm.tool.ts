@@ -18,7 +18,7 @@ export const removePursuitTool: LlmTool = {
   declaration: {
     name: "remove_pursuit",
     description:
-      "Remove a pursuit for good (Life page → Cultivate) — ONLY when the user explicitly drops it ('delete that game', 'I'm giving up on the 10k'). To rest one warmly instead, update_pursuit with status 'shelved'. Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true. Find it by pursuitId (from list_pursuits) or its exact title. Exam-prep pursuits are refused here — remove_exam_plan owns those (it also clears the standing practice blocks and reminders).",
+      "Remove a pursuit for good (Life page → You → Cultivate) — ONLY when the user explicitly drops it ('delete that game', 'I'm giving up on the 10k'). To rest one warmly instead, update_pursuit with status 'shelved'. Destructive. First call WITHOUT confirm to resolve and preview the target, restate it to the user, and only after their explicit yes IN THIS CONVERSATION call again with confirm:true. Find it by pursuitId (from list_pursuits) or its exact title. Exam-prep pursuits are refused here — remove_exam_plan owns those (it also clears the standing practice blocks and reminders).",
     input_schema: {
       type: "object",
       properties: {

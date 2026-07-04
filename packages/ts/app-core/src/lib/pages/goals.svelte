@@ -28,12 +28,13 @@
 	import SystemBioSection from '$lib/components/goals/system-bio-section.svelte';
 	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 
-	// The Life hub — three tabs, kept few so a portrait phone never crowds:
+	// The Life hub — three tabs, kept few so a portrait phone never crowds. Second
+	// person throughout ("You", "Your …"), matching the widgets (Your day, Your plate):
 	//   • Pendi   — the AI chat, the primary control surface over every anchor
 	//               below (the forms stay the manual door).
-	//   • Me      — everything about the user in one grouped accordion: your world
+	//   • You     — everything about the user in one grouped accordion: your world
 	//               (commitments/amenities/rhythms/library), what you're cultivating
-	//               (pursuits/hobbies), and who you are (about-you, focus, essentials,
+	//               (pursuits/hobbies), and your profile (about-you, focus, essentials,
 	//               and Pendi's read on you). My life + Cultivate + You merged here.
 	//   • Reflect — how the cycles landed (quotas + balance), the sole metrics lens.
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
@@ -42,18 +43,19 @@
 	// manual forms render for everyone. Fetched once on mount (no capability store).
 	let aiAvailable = $state(false);
 
-	const tab = useSyncedTab(['pendi', 'me', 'reflect'] as const, 'pendi');
+	const tab = useSyncedTab(['pendi', 'you', 'reflect'] as const, 'pendi');
 
-	// Back-compat: the old 'mylife'/'tending' sub-tabs merged into 'me', so an
-	// external deep link to either lands on Me (then rewrites the query itself).
+	// Back-compat: the old 'mylife'/'tending' sub-tabs (and the interim 'me') merged
+	// into 'you', so an external deep link to any lands on You (then rewrites the query).
 	$effect(() => {
 		const raw = page.url.searchParams.get('tab');
-		if (raw === 'mylife' || raw === 'tending') tab.value = 'me';
+		if (raw === 'mylife' || raw === 'tending' || raw === 'me') tab.value = 'you';
 	});
 
-	// One profile form shared by the tabs that edit it (My life: commitments +
-	// amenities; Pursuits: recurring practices). A single source of truth so
-	// saving from either tab persists the whole profile without clobbering the
+	// One profile form shared by the You-tab sections that edit it (Your world:
+	// commitments + amenities; Cultivate: recurring practices; Your profile:
+	// about-you + essentials). A single source of truth so saving from any
+	// section persists the whole profile without clobbering the
 	// other's edits. Seeded once the profile loads.
 	const form = superForm(defaults(zod4(OnboardingProfile)), {
 		SPA: true,
@@ -113,15 +115,15 @@
 	// sub-tab here; the owning section consumes the intent once it's mounted
 	// and opens its editor prefilled. Todos/reminders have no Life section —
 	// their edit lands on the Todos page.
-	const INTENT_TAB: Partial<Record<string, 'me' | 'reflect'>> = {
-		commitment: 'me',
-		amenity: 'me',
-		rhythm: 'me',
-		media: 'me',
-		practice: 'me',
-		pursuit: 'me',
-		exam: 'me',
-		profile: 'me',
+	const INTENT_TAB: Partial<Record<string, 'you' | 'reflect'>> = {
+		commitment: 'you',
+		amenity: 'you',
+		rhythm: 'you',
+		media: 'you',
+		practice: 'you',
+		pursuit: 'you',
+		exam: 'you',
+		profile: 'you',
 		quotas: 'reflect'
 	};
 	$effect(() => {
@@ -197,7 +199,7 @@
 			pursuits = pursuits.some((x) => x.id === p.id)
 				? pursuits.map((x) => (x.id === p.id ? p : x))
 				: [...pursuits, p];
-			tab.value = 'me';
+			tab.value = 'you';
 			const pct =
 				p.progress.total != null ? Math.round((p.progress.current / p.progress.total) * 100) : null;
 			toast.success(
@@ -230,8 +232,8 @@
 		try {
 			const loaded = await loadProfile();
 			profile = loaded;
-			// Seed the shared edit form with the real profile (the My life +
-			// recurring-practices editors are gated on `profile` so they never
+			// Seed the shared edit form with the real profile (the You-tab
+			// editors are gated on `profile` so they never
 			// render the empty schema defaults). Snapshot the seeded shape after the
 			// reset settles so autosave treats it as the baseline, not a change.
 			if (loaded) {
@@ -273,7 +275,7 @@
 				<Tabs.Trigger value="pendi" class="gap-1.5">
 					<Sparkles class="size-3.5" /> Pendi
 				</Tabs.Trigger>
-				<Tabs.Trigger value="me">Me</Tabs.Trigger>
+				<Tabs.Trigger value="you">You</Tabs.Trigger>
 				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
@@ -300,10 +302,10 @@
 				<PendiChat active={tab.value === 'pendi'} />
 			</Tabs.Content>
 
-			<!-- Me: everything about the user in one grouped accordion — your world,
-			     what you're cultivating, and who you are (plus Pendi's read on you).
+			<!-- You: everything about the user in one grouped accordion — your world,
+			     what you're cultivating, and your profile (plus Pendi's read on you).
 			     Light group labels chunk the sections; each stays collapsed. -->
-			<Tabs.Content value="me" class="pt-4">
+			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
 						<p
@@ -326,7 +328,7 @@
 						<p
 							class="mt-6 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"
 						>
-							You
+							Your profile
 						</p>
 						<LifeSection
 							icon={User}

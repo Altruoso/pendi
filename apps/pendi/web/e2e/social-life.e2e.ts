@@ -48,17 +48,17 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		await loginOnboarded(page, request);
 		await page.goto('/goals');
 		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
-		// The manual surfaces are still there as sibling tabs (Me merges the old
+		// The manual surfaces are still there as sibling tabs (You merges the old
 		// My life + Cultivate; Reflect stays the metrics lens).
-		await expect(page.getByRole('tab', { name: 'Me', exact: true })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'You', exact: true })).toBeVisible();
 		await expect(page.getByRole('tab', { name: 'Reflect', exact: true })).toBeVisible();
 	});
 
 	test('a ?tab= deep link opens the manual surface, not the chat', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		// Legacy ?tab=mylife normalizes onto the merged Me tab.
+		// Legacy ?tab=mylife normalizes onto the merged You tab.
 		await page.goto('/goals?tab=mylife');
-		await expect(page.getByRole('tab', { name: 'Me', exact: true })).toHaveAttribute(
+		await expect(page.getByRole('tab', { name: 'You', exact: true })).toHaveAttribute(
 			'data-state',
 			'active'
 		);
