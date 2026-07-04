@@ -227,7 +227,7 @@ describe("completion cooldown", () => {
   });
 });
 
-describe("classifyGameHeuristic", () => {
+describe("classifyGameHeuristic — the amenity/pursuit/either trichotomy", () => {
   it("flags open-ended setups as amenities, defers on stories", () => {
     expect(classifyGameHeuristic("Gran Turismo 7").disposition).toBe("amenity");
     expect(classifyGameHeuristic("Beat Saber").tags).toContain("cardio");
@@ -236,6 +236,32 @@ describe("classifyGameHeuristic", () => {
     expect(classifyGameHeuristic("Hollow Knight: Silksong").disposition).toBe(
       "either",
     );
+  });
+
+  // An amenity is a RESOURCE the day draws on — it serves a recurring role.
+  // The tags name that role, so the AI can link it to the right practice.
+  it("Beat Saber is an amenity that serves cardio", () => {
+    const r = classifyGameHeuristic("Beat Saber");
+    expect(r.disposition).toBe("amenity");
+    expect(r.tags).toContain("cardio");
+  });
+
+  it("Minecraft is an amenity that serves a creative sandbox", () => {
+    const r = classifyGameHeuristic("Minecraft");
+    expect(r.disposition).toBe("amenity");
+    expect(r.tags).toContain("sandbox");
+  });
+
+  // The heuristic NEVER declares a game a pursuit on its own: anything without
+  // a role hint is `either` — a genuine question mark the user must resolve
+  // (Elden Ring is a pursuit for one player, a comfort-loop for another; a
+  // finite platformer like Astro Bot could still be a replay/speedrun amenity).
+  it("Elden Ring is `either` — personal, the user decides", () => {
+    expect(classifyGameHeuristic("Elden Ring").disposition).toBe("either");
+  });
+
+  it("Astro Bot is `either`, never auto-filed as an amenity", () => {
+    expect(classifyGameHeuristic("Astro Bot").disposition).toBe("either");
   });
 });
 
