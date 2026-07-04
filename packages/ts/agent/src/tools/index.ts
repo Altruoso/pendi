@@ -57,6 +57,9 @@ import { removeExamPlanTool } from "./remove-exam-plan.llm.tool";
 import { untrackMediaTool } from "./untrack-media.llm.tool";
 import { removeRhythmTool } from "./remove-rhythm.llm.tool";
 import { removeTodoTool } from "./remove-todo.llm.tool";
+import { updateUnderstandingTool } from "./update-understanding.llm.tool";
+import { setAboutYouTool } from "./set-about-you.llm.tool";
+import { setEssentialsTool } from "./set-essentials.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -112,6 +115,10 @@ export const LLM_TOOLS: LlmTool[] = [
   untrackMediaTool,
   removeRhythmTool,
   removeTodoTool,
+  // Profile / "Me" surface — Pendi's read-on-you plus day-shaping fills.
+  updateUnderstandingTool,
+  setAboutYouTool,
+  setEssentialsTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

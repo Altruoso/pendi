@@ -44,7 +44,7 @@
 	// Icons mirror each source's own surface: FolderKanban is the projects
 	// nav, CalendarClock the commitments section, Guitar the practices, Flag
 	// the pursuits, Library the media lists, UtensilsCrossed the Essentials
-	// settings entry.
+	// in Life > Me.
 	type SourceLink = { label: string; href: string; icon: typeof FolderKanban; sfSymbol: string };
 	const sourceLink = (b: PlanBlock): SourceLink | null => {
 		const uid = b.uid;
@@ -59,23 +59,23 @@
 		if (uid.startsWith('commit-'))
 			return {
 				label: 'See the commitment',
-				href: '/goals?tab=mylife',
+				href: '/goals?tab=me',
 				icon: CalendarClock,
 				sfSymbol: 'calendar.badge.clock'
 			};
 		if (uid.startsWith('goal-'))
 			return {
 				label: 'See the practice',
-				href: '/goals?tab=tending',
+				href: '/goals?tab=me',
 				icon: Guitar,
 				sfSymbol: 'music.note'
 			};
 		if (uid.startsWith('pursuit-'))
-			return { label: 'See the pursuit', href: '/goals?tab=tending', icon: Flag, sfSymbol: 'flag' };
+			return { label: 'See the pursuit', href: '/goals?tab=me', icon: Flag, sfSymbol: 'flag' };
 		if (uid.startsWith('release-'))
 			return {
 				label: 'See your watchlist',
-				href: '/goals?tab=mylife',
+				href: '/goals?tab=me',
 				icon: Library,
 				sfSymbol: 'play.tv'
 			};
@@ -88,7 +88,7 @@
 		)
 			return {
 				label: 'Tune your essentials',
-				href: '/settings/essentials',
+				href: '/goals?tab=me',
 				icon: UtensilsCrossed,
 				sfSymbol: 'fork.knife'
 			};

@@ -14,6 +14,7 @@ import {
 	ListChecks,
 	Repeat,
 	Settings2,
+	User,
 	Waves,
 	type Icon as IconType
 } from '@lucide/svelte';
@@ -31,5 +32,6 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
 	quotas: { icon: Gauge, noun: 'quotas' },
 	block: { icon: Clock, noun: 'time block' },
 	project: { icon: FolderKanban, noun: 'project' },
-	settings: { icon: Settings2, noun: 'settings' }
+	settings: { icon: Settings2, noun: 'settings' },
+	profile: { icon: User, noun: 'about you' }
 };

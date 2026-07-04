@@ -6,8 +6,9 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Goal, Sparkles } from '@lucide/svelte';
+	import { Check, Goal, Sparkles, User, Focus, UtensilsCrossed } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
@@ -20,22 +21,37 @@
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
+	import LifeSection from '$lib/components/life-section.svelte';
+	import AboutYouFields from '$lib/components/settings/about-you-fields.svelte';
+	import FocusStyleFields from '$lib/components/settings/focus-style-fields.svelte';
+	import EssentialsFields from '$lib/components/settings/essentials-fields.svelte';
+	import SystemBioSection from '$lib/components/goals/system-bio-section.svelte';
 	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 
-	// The Life hub — your world, and what you're tending within it (the inversion
-	// fix: goals live INSIDE your life, not your life inside your goals).
-	//   • Pendi        — the AI chat, the primary control surface over every
-	//                     anchor below (the forms stay the manual door).
-	//   • My life      — the standing shape: commitments + amenities (WorldSection),
-	//                     the rhythms you come back to, and your media library.
-	//   • What I'm tending — the things you work toward: pursuits + recurring practices.
-	//   • Reflect      — how the cycles landed (quotas + balance), an observation lens.
+	// The Life hub — three tabs, kept few so a portrait phone never crowds:
+	//   • Pendi   — the AI chat, the primary control surface over every anchor
+	//               below (the forms stay the manual door).
+	//   • Me      — everything about the user in one grouped accordion: your world
+	//               (commitments/amenities/rhythms/library), what you're cultivating
+	//               (pursuits/hobbies), and who you are (about-you, focus, essentials,
+	//               and Pendi's read on you). My life + Cultivate + You merged here.
+	//   • Reflect — how the cycles landed (quotas + balance), the sole metrics lens.
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
+	// AI availability gates only the system-bio auto-generation affordance; the
+	// manual forms render for everyone. Fetched once on mount (no capability store).
+	let aiAvailable = $state(false);
 
-	const tab = useSyncedTab(['pendi', 'mylife', 'tending', 'reflect'] as const, 'pendi');
+	const tab = useSyncedTab(['pendi', 'me', 'reflect'] as const, 'pendi');
 
-	// One profile form shared by the tabs that edit it (My world: commitments +
+	// Back-compat: the old 'mylife'/'tending' sub-tabs merged into 'me', so an
+	// external deep link to either lands on Me (then rewrites the query itself).
+	$effect(() => {
+		const raw = page.url.searchParams.get('tab');
+		if (raw === 'mylife' || raw === 'tending') tab.value = 'me';
+	});
+
+	// One profile form shared by the tabs that edit it (My life: commitments +
 	// amenities; Pursuits: recurring practices). A single source of truth so
 	// saving from either tab persists the whole profile without clobbering the
 	// other's edits. Seeded once the profile loads.
@@ -97,14 +113,15 @@
 	// sub-tab here; the owning section consumes the intent once it's mounted
 	// and opens its editor prefilled. Todos/reminders have no Life section —
 	// their edit lands on the Todos page.
-	const INTENT_TAB: Partial<Record<string, 'mylife' | 'tending' | 'reflect'>> = {
-		commitment: 'mylife',
-		amenity: 'mylife',
-		rhythm: 'mylife',
-		media: 'mylife',
-		practice: 'tending',
-		pursuit: 'tending',
-		exam: 'tending',
+	const INTENT_TAB: Partial<Record<string, 'me' | 'reflect'>> = {
+		commitment: 'me',
+		amenity: 'me',
+		rhythm: 'me',
+		media: 'me',
+		practice: 'me',
+		pursuit: 'me',
+		exam: 'me',
+		profile: 'me',
 		quotas: 'reflect'
 	};
 	$effect(() => {
@@ -128,7 +145,14 @@
 		const kinds = lifeSignal.kinds;
 		if (kinds.some((k) => k === 'pursuit' || k === 'exam')) void refreshPursuits();
 		if (
-			kinds.some((k) => k === 'commitment' || k === 'amenity' || k === 'practice' || k === 'quotas')
+			kinds.some(
+				(k) =>
+					k === 'commitment' ||
+					k === 'amenity' ||
+					k === 'practice' ||
+					k === 'quotas' ||
+					k === 'profile'
+			)
 		)
 			void reseedProfile();
 	});
@@ -173,7 +197,7 @@
 			pursuits = pursuits.some((x) => x.id === p.id)
 				? pursuits.map((x) => (x.id === p.id ? p : x))
 				: [...pursuits, p];
-			tab.value = 'tending';
+			tab.value = 'me';
 			const pct =
 				p.progress.total != null ? Math.round((p.progress.current / p.progress.total) * 100) : null;
 			toast.success(
@@ -196,10 +220,17 @@
 			return;
 		}
 		view = 'ready';
+		// System-bio auto-generation is AI-only; degrade to the explainer on any
+		// failure, never trap the tab.
+		try {
+			aiAvailable = (await api.getChatCapabilities()).available;
+		} catch {
+			aiAvailable = false;
+		}
 		try {
 			const loaded = await loadProfile();
 			profile = loaded;
-			// Seed the shared edit form with the real profile (the My world +
+			// Seed the shared edit form with the real profile (the My life +
 			// recurring-practices editors are gated on `profile` so they never
 			// render the empty schema defaults). Snapshot the seeded shape after the
 			// reset settles so autosave treats it as the baseline, not a change.
@@ -238,12 +269,11 @@
 		</header>
 
 		<Tabs.Root bind:value={tab.value} class="flex min-h-0 w-full flex-1 flex-col">
-			<Tabs.List class="grid w-full grid-cols-4">
+			<Tabs.List class="grid w-full grid-cols-3">
 				<Tabs.Trigger value="pendi" class="gap-1.5">
 					<Sparkles class="size-3.5" /> Pendi
 				</Tabs.Trigger>
-				<Tabs.Trigger value="mylife">My life</Tabs.Trigger>
-				<Tabs.Trigger value="tending">Cultivate</Tabs.Trigger>
+				<Tabs.Trigger value="me">Me</Tabs.Trigger>
 				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
 			</Tabs.List>
 
@@ -270,26 +300,56 @@
 				<PendiChat active={tab.value === 'pendi'} />
 			</Tabs.Content>
 
-			<!-- My life: the standing shape of your world — the fixed week + what you
-			     have, the rhythms you come back to, and your media library. -->
-			<Tabs.Content value="mylife" class="pt-4">
+			<!-- Me: everything about the user in one grouped accordion — your world,
+			     what you're cultivating, and who you are (plus Pendi's read on you).
+			     Light group labels chunk the sections; each stays collapsed. -->
+			<Tabs.Content value="me" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
+						<p
+							class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"
+						>
+							Your world
+						</p>
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
-					</div>
-				{:else}
-					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
-				{/if}
-			</Tabs.Content>
 
-			<!-- What I'm tending: the things you work toward, nested inside your life. -->
-			<Tabs.Content value="tending" class="pt-4">
-				{#if profile}
-					<div class="space-y-2">
+						<p
+							class="mt-6 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"
+						>
+							Cultivate
+						</p>
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
 						<HobbiesSection {form} />
+
+						<p
+							class="mt-6 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"
+						>
+							You
+						</p>
+						<LifeSection
+							icon={User}
+							title="About you"
+							subtitle="The basics Pendi shapes your days around."
+						>
+							<AboutYouFields {form} />
+						</LifeSection>
+						<LifeSection
+							icon={Focus}
+							title="How you focus"
+							subtitle="Starting, stopping, recharging, and the shape of a day."
+						>
+							<FocusStyleFields {form} />
+						</LifeSection>
+						<LifeSection
+							icon={UtensilsCrossed}
+							title="Essentials"
+							subtitle="Meal times Pendi plans around; leave one blank to auto-place it."
+						>
+							<EssentialsFields {form} />
+						</LifeSection>
+						<SystemBioSection {form} {aiAvailable} onOpenChat={() => (tab.value = 'pendi')} />
 					</div>
 				{:else}
 					<div class="h-40 animate-pulse rounded-xl bg-muted"></div>

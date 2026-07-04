@@ -99,6 +99,16 @@ concretely:
 - LLM tools live one-per-file as `*.llm.tool.ts`, accepting structured input
   that maps 1:1 to the manual form's fields, so the two paths can never
   drift apart.
+- **One sanctioned exception — Pendi's `understanding` (its "system bio").**
+  Pendi's own self-authored notes about the user (Life › Me → "Pendi's read on
+  you") are AI-only by nature: no key, no chat, nothing to author. This is NOT a
+  gated capability — the user loses no feature, because it is Pendi personalizing
+  itself, not a user task. Every note stays visible and user-editable/deletable,
+  and the structured fields the AI offers to fill from it (`set_about_you` /
+  `set_essentials` / `set_focus_style`) all keep their manual forms. It is also the
+  single mutating tool (`update_understanding`) exempt from the pre-commit confirm
+  gate — it changes no plan and no canonical record. "No user capability behind the
+  LLM" holds; only Pendi's private read of the user is AI-authored.
 
 ## Commits & AI Attribution (required)
 

@@ -91,10 +91,34 @@ export async function buildContextBlock(
       age: profile.age,
       // Their own words about life right now — context, never judgment.
       bio: profile.bio ?? undefined,
+      // Pendi's OWN evolving read of the user (see persona) — so you don't
+      // re-ask what you already know. Distinct from bio (their words). Written
+      // via update_understanding; shown here as the synthesis + tagged notes.
+      understanding: profile.understanding
+        ? {
+            summary: profile.understanding.summary ?? undefined,
+            notes: profile.understanding.notes?.map((n) =>
+              n.category ? `${n.text} [${n.category}]` : n.text,
+            ),
+          }
+        : undefined,
       // Social battery: which hours cost energy (see persona rules).
       personality: profile.personality ?? undefined,
       wake: profile.wake,
       sleep: profile.sleep,
+      // Meal anchors — so you don't re-ask meal times before offering
+      // set_essentials. "auto" = engine places it from their rhythm.
+      essentials: {
+        breakfast: profile.essentials.skipBreakfast
+          ? "skipped"
+          : (profile.essentials.breakfast ?? "auto"),
+        lunch: profile.essentials.skipLunch
+          ? "skipped"
+          : (profile.essentials.lunch ?? "auto"),
+        dinner: profile.essentials.skipDinner
+          ? "skipped"
+          : (profile.essentials.dinner ?? "auto"),
+      },
       location: profile.location.label,
       amenities: profile.amenities.map((a) => ({
         label: a.label,

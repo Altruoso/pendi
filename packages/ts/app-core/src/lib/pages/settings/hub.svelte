@@ -9,13 +9,11 @@
 		User,
 		HeartPulse,
 		CalendarDays,
-		Focus,
 		Info,
 		KeyRound,
 		Palette,
 		Bell,
 		ShieldAlert,
-		UtensilsCrossed,
 		Library,
 		ChevronRight
 	} from '@lucide/svelte';
@@ -37,32 +35,12 @@
 			href: '/settings/profile',
 			icon: User,
 			title: 'Personal details',
-			desc: 'Name, age, sleep & wake, cycle tuning.'
+			desc: 'Name, date of birth, sex, location, cycle tuning.'
 		},
-		{
-			href: '/settings/essentials',
-			icon: UtensilsCrossed,
-			title: 'Essentials',
-			desc: () => {
-				const e = ctx.profile.essentials ?? {};
-				const bits = [
-					e.skipBreakfast ? 'no breakfast' : e.breakfast && `breakfast ${e.breakfast}`,
-					e.skipLunch ? 'no lunch' : e.lunch && `lunch ${e.lunch}`,
-					e.skipDinner ? 'no dinner' : e.dinner && `dinner ${e.dinner}`
-				].filter(Boolean);
-				return bits.length
-					? `${bits.join(' · ')}.`
-					: 'Breakfast, lunch & dinner times Pendi plans around.';
-			}
-		},
-		// Commitments, Amenities and Hobbies now live in the Goals view ("My world"
-		// + Pursuits → Recurring practices) — they're app-specific, not profile.
-		{
-			href: '/settings/focus',
-			icon: Focus,
-			title: 'How you focus',
-			desc: 'Starting, stopping, recharging, and the shape of your day.'
-		},
+		// The day-shaping "you" now lives in Life > Me: About you (wake/sleep/
+		// social battery/bio), How you focus, Essentials, and Pendi's read on you.
+		// Commitments, Amenities and Hobbies live there too. Settings keeps only
+		// the identity the user alone defines (above).
 		{
 			href: '/settings/appearance',
 			icon: Palette,

@@ -501,6 +501,39 @@ export const Consent = z.object({
 });
 export type Consent = z.infer<typeof Consent>;
 
+/** Where an understanding note sits — the dimensions of a person Pendi watches. */
+export const UnderstandingCategory = z.enum([
+  "rhythm", // sleep/wake, when they run hot or flat
+  "energy", // what drains, what restores
+  "focus", // how they concentrate / disengage
+  "social", // people-time vs alone-time leanings
+  "preferences", // tastes, likes / dislikes
+  "context", // life situation, work, relationships, constraints
+]);
+export type UnderstandingCategory = z.infer<typeof UnderstandingCategory>;
+
+/** One discrete observation Pendi has authored about the user, in Pendi's own
+ *  words. Never a clinical label — the behaviour, not a diagnosis. */
+export const UnderstandingNote = z.object({
+  id: z.string(), // short, for targeted edit / removal
+  text: z.string().min(1).max(200),
+  category: UnderstandingCategory.optional(),
+  at: z.iso.datetime(), // when Pendi recorded it
+});
+export type UnderstandingNote = z.infer<typeof UnderstandingNote>;
+
+/** Pendi's OWN evolving read of the user — the mirror of the user's `bio`, but
+ *  authored by the assistant from conversation (via update_understanding) rather
+ *  than by the user. Always visible and fully editable/deletable in the app; the
+ *  one mutation exempt from the chat confirm gate (it changes no plan and no
+ *  canonical field). Optional → round-trips with no migration. */
+export const Understanding = z.object({
+  summary: z.string().max(1200).optional(), // a few sentences of synthesis
+  notes: z.array(UnderstandingNote).max(40).default([]),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type Understanding = z.infer<typeof Understanding>;
+
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
   /** Date of birth (`YYYY-MM-DD`) — the source of truth for the user's age.
@@ -571,6 +604,11 @@ export const OnboardingProfile = z.object({
    *  directly"; absent/false = always confirm. Destructive removals still
    *  confirm regardless. Surfaced to the model via the chat context block. */
   assist: z.object({ autoConfirm: z.boolean().optional() }).optional(),
+  /** Pendi's OWN evolving read of the user (narrative + notes it authors from
+   *  conversation) — NOT the user's `bio`. AI-written, user-editable, never a
+   *  diagnosis. Surfaced to the model each turn so it doesn't re-ask what it
+   *  already knows. See {@link Understanding}. */
+  understanding: Understanding.optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -2112,6 +2150,9 @@ export const ChatCardAnchor = z.enum([
   "block",
   "project",
   "settings",
+  // The user's own surface (Life → Me): About-you fields (wake/sleep/social
+  // battery/bio), essentials, and Pendi's read-on-you (understanding).
+  "profile",
 ]);
 export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
 

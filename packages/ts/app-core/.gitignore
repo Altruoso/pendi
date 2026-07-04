@@ -8,6 +8,8 @@ node_modules
 /.svelte-kit
 /build
 /dist
+# build:in-place staging dir (svelte-package output before it swaps into /dist)
+/.dist-staging
 
 # OS
 .DS_Store
