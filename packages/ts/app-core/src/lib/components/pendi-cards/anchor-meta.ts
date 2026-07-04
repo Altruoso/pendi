@@ -5,12 +5,15 @@ import {
 	Bell,
 	CalendarClock,
 	Clapperboard,
+	Clock,
+	FolderKanban,
 	Gauge,
 	Goal,
 	GraduationCap,
 	Home,
 	ListChecks,
 	Repeat,
+	Settings2,
 	Waves,
 	type Icon as IconType
 } from '@lucide/svelte';
@@ -25,5 +28,8 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
 	exam: { icon: GraduationCap, noun: 'exam plan' },
 	todo: { icon: ListChecks, noun: 'to-do' },
 	reminder: { icon: Bell, noun: 'reminder' },
-	quotas: { icon: Gauge, noun: 'quotas' }
+	quotas: { icon: Gauge, noun: 'quotas' },
+	block: { icon: Clock, noun: 'time block' },
+	project: { icon: FolderKanban, noun: 'project' },
+	settings: { icon: Settings2, noun: 'settings' }
 };

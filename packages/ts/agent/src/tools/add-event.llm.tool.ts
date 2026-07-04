@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { anchorCard, fmtList, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { CLOCK, DATE, type LlmTool } from "./types";
 
 const Input = z.object({
@@ -16,6 +18,7 @@ const Input = z.object({
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
     .optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
+  confirm: z.boolean().optional(),
 });
 
 /** Mirrors the event editor form 1:1 — same fields, same semantics. */
@@ -54,12 +57,31 @@ export const addEventTool: LlmTool = {
             enum: ["personal", "social", "obligation", "leisure"],
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["date", "title", "startLocal", "durationMin"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("When", `${req.date} · ${req.startLocal}`),
+      ...row("Length", `${req.durationMin} min`),
+      ...row("Type", req.activityType),
+      ...row("Nature", fmtList(req.natures)),
+      ...row("Appeal", req.appeal),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("block", "create", req.title, fields),
+        `Add "${req.title}" at ${req.startLocal} on ${req.date}?`,
+      );
+    }
     const uid = `evt-llm-${Math.random().toString(36).slice(2, 8)}`;
     await ctx.plans.applyOverride(
       ctx.userId,
@@ -83,6 +105,7 @@ export const addEventTool: LlmTool = {
       result: { ok: true, uid },
       summary: `Added "${req.title}" at ${req.startLocal} on ${req.date}`,
       mutatedDate: req.date,
+      card: anchorCard("block", "created", req.title, fields, uid),
     };
   },
 };

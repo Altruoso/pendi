@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { anchorCard, row } from "./cards";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 const Input = z.object({
@@ -8,6 +9,7 @@ const Input = z.object({
   email: z.boolean().default(false),
   priority: z.number().int().min(0).max(3).optional(),
   notBefore: z.iso.datetime().optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const createReminderTool: LlmTool = {
@@ -31,12 +33,30 @@ export const createReminderTool: LlmTool = {
           type: "string",
           description: "ISO datetime: not surfaced before this instant.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["message", "dueAt"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Due at", req.dueAt.slice(0, 16).replace("T", " ")),
+      ...row("Priority", req.priority != null ? `P${req.priority}` : undefined),
+      ...row("Not before", req.notBefore?.slice(0, 16).replace("T", " ")),
+      ...row("Email", req.email ? "Yes" : undefined),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("reminder", "create", req.message, fields),
+        `Set a reminder for ${req.dueAt.slice(0, 16).replace("T", " ")}?`,
+      );
+    }
     const r = await ctx.reminders.createFor(ctx.userId, {
       message: req.message,
       dueAt: req.dueAt,
@@ -56,18 +76,7 @@ export const createReminderTool: LlmTool = {
         ...(unfilledOptional.length ? { unfilledOptional } : {}),
       },
       summary: `Reminder set for ${req.dueAt.slice(0, 16).replace("T", " ")}`,
-      card: anchorCard(
-        "reminder",
-        "created",
-        r.message,
-        [
-          ...row("Due at", r.dueAt.slice(0, 16).replace("T", " ")),
-          ...row("Priority", r.priority != null ? `P${r.priority}` : undefined),
-          ...row("Not before", r.notBefore?.slice(0, 16).replace("T", " ")),
-          ...row("Email", r.email ? "Yes" : undefined),
-        ],
-        r.id,
-      ),
+      card: anchorCard("reminder", "created", r.message, fields, r.id),
     };
   },
 };

@@ -45,6 +45,14 @@
 	let view = $state<'auth' | 'guest' | 'unavailable' | 'ready'>('auth');
 	let bubbles = $state<Bubble[]>([]);
 	let draft = $state('');
+
+	// A preview card is interactive only while it's the latest, unanswered one:
+	// once the user replies (a user bubble lands after it) the preview is settled,
+	// so a reloaded/older preview renders read-only and can't double-commit.
+	const lastUserIndex = $derived.by(() => {
+		for (let k = bubbles.length - 1; k >= 0; k--) if (bubbles[k].role === 'user') return k;
+		return -1;
+	});
 	let streaming = $state(false);
 	let abort: AbortController | null = null;
 	let scroller = $state<HTMLElement | null>(null);
@@ -314,7 +322,14 @@
 								</div>
 							{/if}
 							{#each b.tools as t, ti (ti)}
-								<ToolCard tool={t} onEdit={requestLifeEdit} />
+								<ToolCard
+									tool={t}
+									onEdit={requestLifeEdit}
+									onConfirm={() => send('Yes, go ahead.')}
+									onCancel={() => send('Actually, cancel that.')}
+									onEditPreview={() => (draft = 'Actually, ')}
+									live={i > lastUserIndex}
+								/>
 							{/each}
 							{#if b.pendingTool}
 								<div

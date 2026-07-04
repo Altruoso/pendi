@@ -1,5 +1,8 @@
 import { CreateProjectRequest } from "@pendi/types";
 import { todayInTz } from "@pendi/engine";
+import { z } from "zod";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -9,7 +12,9 @@ import { DATE, type LlmTool } from "./types";
  * alone. Inline steps reference each other by position (dependsOnIndex),
  * mapped to real ids at the door.
  */
-const Input = CreateProjectRequest;
+const Input = CreateProjectRequest.and(
+  z.object({ confirm: z.boolean().optional() }),
+);
 
 export const createProjectTool: LlmTool = {
   declaration: {
@@ -86,6 +91,11 @@ export const createProjectTool: LlmTool = {
             required: ["title"],
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["title"],
     },
@@ -94,6 +104,23 @@ export const createProjectTool: LlmTool = {
     const req = Input.parse(input);
     if (req.targetDate && !DATE.test(req.targetDate)) {
       throw new Error("targetDate must be YYYY-MM-DD");
+    }
+    if (!req.confirm) {
+      const fields = [
+        ...row(
+          "Steps",
+          req.steps.length ? String(req.steps.length) : undefined,
+        ),
+        ...row("Target date", req.targetDate),
+      ];
+      return needsConfirmation(
+        previewCard("project", "create", req.title, fields),
+        `Start project "${req.title}"${
+          req.steps.length
+            ? ` with ${req.steps.length} step${req.steps.length === 1 ? "" : "s"}`
+            : ""
+        }?`,
+      );
     }
     const detail = await ctx.projects.create(ctx.userId, req);
     const finish = detail.schedule.projectedFinish;
@@ -112,6 +139,20 @@ export const createProjectTool: LlmTool = {
       }${finish ? `, landing around ${finish}` : ""}`,
       // The day mirrors the timeline: a new project can claim today.
       mutatedDate: todayInTz(),
+      card: anchorCard(
+        "project",
+        "created",
+        detail.project.title,
+        [
+          ...row(
+            "Steps",
+            detail.steps.length ? String(detail.steps.length) : undefined,
+          ),
+          ...row("Target date", detail.project.targetDate),
+          ...row("Lands around", finish),
+        ],
+        detail.project.id,
+      ),
     };
   },
 };

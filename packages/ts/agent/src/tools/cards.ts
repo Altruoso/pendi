@@ -69,6 +69,31 @@ export function removedCard(anchor: ChatCardAnchor, title: string): ChatCard {
   return { kind: "removed", anchor, title: title.slice(0, 200) };
 }
 
+/**
+ * Pre-commit PREVIEW card — the filled-out form the tool WILL write, rendered
+ * pending with Confirm / Edit / Cancel. Built from the same `fields` the
+ * committed card uses (build them once, pass to both) so "what I'll do" and
+ * "what I did" never drift. `action` drives the confirm label + tone
+ * (remove = destructive). imageUrl is https-guarded like the poster card.
+ */
+export function previewCard(
+  anchor: ChatCardAnchor,
+  action: "create" | "update" | "remove",
+  title: string,
+  fields: ChatCardField[],
+  imageUrl?: string,
+): ChatCard {
+  const safeUrl = imageUrl?.startsWith("https://") ? imageUrl : undefined;
+  return {
+    kind: "preview",
+    anchor,
+    action,
+    title: title.slice(0, 200),
+    fields: fields.slice(0, 12),
+    ...(safeUrl ? { imageUrl: safeUrl } : {}),
+  };
+}
+
 /** Poster card for a tracked library item. The only `<img src>` sink in the
  *  chat, so only https provider art passes; anything else drops to the icon. */
 export function mediaCard(t: TrackedMedia, subtitle?: string): ChatCard {

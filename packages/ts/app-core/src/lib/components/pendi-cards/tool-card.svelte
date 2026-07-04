@@ -8,13 +8,24 @@
 	import MediaCard from './media-card.svelte';
 	import AnchorCard from './anchor-card.svelte';
 	import RemovedCard from './removed-card.svelte';
+	import PreviewCard from './preview-card.svelte';
 
 	let {
 		tool,
-		onEdit
+		onEdit,
+		onConfirm,
+		onCancel,
+		onEditPreview,
+		live = true
 	}: {
 		tool: ChatToolUse;
 		onEdit?: (req: LifeEditRequest) => void;
+		/** Preview-card actions — commit / dismiss / conversational tweak. */
+		onConfirm?: () => void;
+		onCancel?: () => void;
+		onEditPreview?: () => void;
+		/** Only the latest unanswered preview is interactive. */
+		live?: boolean;
 	} = $props();
 </script>
 
@@ -24,6 +35,8 @@
 	<AnchorCard card={tool.card} {onEdit} />
 {:else if tool.card?.kind === 'removed'}
 	<RemovedCard card={tool.card} />
+{:else if tool.card?.kind === 'preview'}
+	<PreviewCard card={tool.card} {onConfirm} {onCancel} onEdit={onEditPreview} {live} />
 {:else}
 	<div
 		class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"

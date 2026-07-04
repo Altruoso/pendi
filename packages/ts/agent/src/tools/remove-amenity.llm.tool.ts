@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { LlmTool } from "./types";
-import { fmtList, removedCard } from "./cards";
+import { fmtList, previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel } from "./life-profile";
 
 const Input = z.object({
@@ -49,6 +49,10 @@ export const removeAmenityTool: LlmTool = {
           },
         },
         summary: `Awaiting confirmation to remove "${found.label}"`,
+        card: previewCard("amenity", "remove", found.label, [
+          ...row("Category", found.category),
+          ...row("Tags", fmtList(found.tags)),
+        ]),
       };
     }
     const next = amenities.filter((a) => !sameLabel(a.label, req.label));

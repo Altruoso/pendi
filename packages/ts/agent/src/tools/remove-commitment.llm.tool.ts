@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
-import { fmtDays, fmtWindow, removedCard } from "./cards";
+import { fmtDays, fmtWindow, previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
 
 const Input = z.object({
@@ -51,6 +51,11 @@ export const removeCommitmentTool: LlmTool = {
           },
         },
         summary: `Awaiting confirmation to remove "${found.label}"`,
+        card: previewCard("commitment", "remove", found.label, [
+          ...row("Type", found.type),
+          ...row("Days", fmtDays(found.days)),
+          ...row("Time", fmtWindow(found.start, found.end)),
+        ]),
       };
     }
     const next = commitments.filter((c) => !sameLabel(c.label, req.label));

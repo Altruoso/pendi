@@ -566,6 +566,11 @@ export const OnboardingProfile = z.object({
   /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
    *  Optional so pre-existing profiles validate; new signups always set it. */
   consent: Consent.optional(),
+  /** How the Pendi chat should treat the user's requests. `autoConfirm` flips
+   *  the default from "preview every change and wait for a yes" to "act
+   *  directly"; absent/false = always confirm. Destructive removals still
+   *  confirm regardless. Surfaced to the model via the chat context block. */
+  assist: z.object({ autoConfirm: z.boolean().optional() }).optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
@@ -2101,6 +2106,12 @@ export const ChatCardAnchor = z.enum([
   "todo",
   "reminder",
   "quotas",
+  // Day-plan timeline block, a project + its steps, and settings-type anchors
+  // (focus style, one-off wake time) — added for the pre-commit preview card,
+  // which spans every mutating tool, not just the profile-embedded anchors.
+  "block",
+  "project",
+  "settings",
 ]);
 export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
 
@@ -2142,6 +2153,19 @@ export const ChatCard = z.discriminatedUnion("kind", [
     kind: z.literal("removed"),
     anchor: ChatCardAnchor,
     title: z.string().max(200),
+  }),
+  // Pre-commit PREVIEW: the filled-out form the tool WILL write, shown pending
+  // with Confirm / Edit / Cancel. Nothing is saved until the user confirms and
+  // the tool is re-called with confirm:true. `action` drives the confirm
+  // label + tone (remove = destructive).
+  z.object({
+    kind: z.literal("preview"),
+    anchor: ChatCardAnchor,
+    action: z.enum(["create", "update", "remove"]),
+    title: z.string().max(200),
+    fields: z.array(ChatCardField).max(12).default([]),
+    /** Provider CDN art (https only) for media previews; absent → kind icon. */
+    imageUrl: z.url().optional(),
   }),
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;

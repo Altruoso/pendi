@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
 
 const Input = z.object({
@@ -50,6 +50,17 @@ export const removePracticeTool: LlmTool = {
           },
         },
         summary: `Awaiting confirmation to remove "${found.label}"`,
+        card: previewCard("practice", "remove", found.label, [
+          ...row("Category", found.category),
+          ...row(
+            "Cadence",
+            found.cadencePerWeek ? `${found.cadencePerWeek}×/week` : undefined,
+          ),
+          ...row(
+            "Duration",
+            found.durationMin ? `${found.durationMin} min` : undefined,
+          ),
+        ]),
       };
     }
     const next = goals.filter((g) => !sameLabel(g.label, req.label));

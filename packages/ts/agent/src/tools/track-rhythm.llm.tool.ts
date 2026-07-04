@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { anchorCard, fmtList, row } from "./cards";
-import { needsFields } from "./life-profile";
+import { anchorCard, fmtList, previewCard, row } from "./cards";
+import { needsConfirmation, needsFields } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 /** Mirrors the rhythm tracker form 1:1 — no defaults, so an unset field means
@@ -27,6 +27,7 @@ const Input = z.object({
   notes: z.string().max(500).optional(),
   archived: z.boolean().optional(),
   useDefaults: z.boolean().optional(),
+  confirm: z.boolean().optional(),
 });
 
 const OPTIONAL_FIELDS = [
@@ -96,6 +97,11 @@ export const trackRhythmTool: LlmTool = {
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["label"],
     },
@@ -122,14 +128,17 @@ export const trackRhythmTool: LlmTool = {
         ...(req.archived != null ? { archived: req.archived } : {}),
         updatedAt: nowIso,
       };
-      const saved = (await ctx.rhythms.patch(
-        ctx.userId,
-        existing.id,
-        patch,
-      )) ?? {
-        ...existing,
-        ...patch,
-      };
+      // The would-be-saved shape mirrors the patch fallback; both the preview
+      // and the committed card read it through the same rhythmFields builder.
+      const would = { ...existing, ...patch };
+      if (!req.confirm) {
+        return needsConfirmation(
+          previewCard("rhythm", "update", existing.label, rhythmFields(would)),
+          `Update rhythm "${existing.label}"?`,
+        );
+      }
+      const saved =
+        (await ctx.rhythms.patch(ctx.userId, existing.id, patch)) ?? would;
       const when = req.lastDoneAt ? ` — last done ${req.lastDoneAt}` : "";
       return {
         result: { ok: true, id: existing.id, updated: true },
@@ -149,7 +158,9 @@ export const trackRhythmTool: LlmTool = {
       );
     }
 
-    const created = await ctx.rhythms.createFor(ctx.userId, {
+    // The would-be-created rhythm — previewed through the same rhythmFields
+    // builder the committed card uses, so preview and result never drift.
+    const pending = {
       label: req.label,
       category: req.category ?? "other",
       lastDoneAt: req.lastDoneAt,
@@ -159,7 +170,14 @@ export const trackRhythmTool: LlmTool = {
       notes: req.notes,
       archived: false,
       createdAt: nowIso,
-    });
+    };
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("rhythm", "create", req.label, rhythmFields(pending)),
+        `Track rhythm "${req.label}"?`,
+      );
+    }
+    const created = await ctx.rhythms.createFor(ctx.userId, pending);
     const unfilledOptional = OPTIONAL_FIELDS.filter((f) => req[f] == null);
     return {
       result: { ok: true, id: created.id, unfilledOptional },
@@ -169,36 +187,35 @@ export const trackRhythmTool: LlmTool = {
   },
 };
 
+type RhythmView = {
+  id?: string;
+  label: string;
+  category?: string;
+  lastDoneAt?: string;
+  cadenceDays?: number;
+  tags?: string[];
+  amenityLabel?: string;
+  notes?: string;
+};
+
+/** The tracker form's rows, built ONCE and shared by the preview and the
+ *  committed card. Empty optionals produce no row. */
+function rhythmFields(saved: RhythmView) {
+  return [
+    ...row("Category", saved.category),
+    ...row("Last done", saved.lastDoneAt),
+    ...row(
+      "Cadence",
+      saved.cadenceDays ? `every ${saved.cadenceDays} days` : undefined,
+    ),
+    ...row("Tags", fmtList(saved.tags)),
+    ...row("Linked amenity", saved.amenityLabel),
+    ...row("Notes", saved.notes),
+  ];
+}
+
 /** Card mirrors the tracker form, built from the SAVED rhythm — what
- *  persisted, never the raw request. Empty optionals produce no row. */
-function rhythmCard(
-  verb: "created" | "updated",
-  saved: {
-    id: string;
-    label: string;
-    category?: string;
-    lastDoneAt?: string;
-    cadenceDays?: number;
-    tags?: string[];
-    amenityLabel?: string;
-    notes?: string;
-  },
-) {
-  return anchorCard(
-    "rhythm",
-    verb,
-    saved.label,
-    [
-      ...row("Category", saved.category),
-      ...row("Last done", saved.lastDoneAt),
-      ...row(
-        "Cadence",
-        saved.cadenceDays ? `every ${saved.cadenceDays} days` : undefined,
-      ),
-      ...row("Tags", fmtList(saved.tags)),
-      ...row("Linked amenity", saved.amenityLabel),
-      ...row("Notes", saved.notes),
-    ],
-    saved.id,
-  );
+ *  persisted, never the raw request. */
+function rhythmCard(verb: "created" | "updated", saved: RhythmView) {
+  return anchorCard("rhythm", verb, saved.label, rhythmFields(saved), saved.id);
 }

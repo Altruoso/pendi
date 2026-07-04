@@ -1,7 +1,7 @@
 import type { PursuitKind, PursuitUnit } from "@pendi/types";
 import { z } from "zod";
-import { anchorCard, row } from "./cards";
-import { needsFields } from "./life-profile";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation, needsFields } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 const Input = z.object({
@@ -28,6 +28,7 @@ const Input = z.object({
   imageUrl: z.string().optional(),
   mediaId: z.string().optional(),
   useDefaults: z.boolean().optional(),
+  confirm: z.boolean().optional(),
 });
 
 /** What a finish-kind measures when the user delegated the choice. */
@@ -123,6 +124,11 @@ export const createPursuitTool: LlmTool = {
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative. Falls back to a kind-appropriate unit and, for finish-game, the HowLongToBeat main-story estimate; an unknown total stays unset.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["title", "kind"],
     },
@@ -160,18 +166,43 @@ export const createPursuitTool: LlmTool = {
       }
     }
 
+    const current = req.current ?? 0;
+    const targetDate = req.kind === "eternal" ? undefined : req.targetDate;
+    const appeal = req.appeal === "neutral" ? undefined : req.appeal;
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Kind", req.kind),
+      ...row(
+        "Progress",
+        total != null
+          ? `${current}/${total} ${unit}`
+          : current > 0
+            ? `${current} ${unit}`
+            : undefined,
+      ),
+      ...row("Target date", targetDate),
+      ...row("Appeal", appeal),
+      ...row("Linked practice", req.linkedGoalLabel),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("pursuit", "create", req.title, fields),
+        `Create pursuit "${req.title}"?`,
+      );
+    }
+
     const p = await ctx.pursuits.create(ctx.userId, {
       title: req.title,
       kind: req.kind,
       nature: req.nature,
       progress: {
         unit,
-        current: req.current ?? 0,
+        current,
         total,
         minPerUnit: unit === "hours" ? 60 : undefined,
       },
-      targetDate: req.kind === "eternal" ? undefined : req.targetDate,
-      appeal: req.appeal === "neutral" ? undefined : req.appeal,
+      targetDate,
+      appeal,
       linkedGoalLabel: req.linkedGoalLabel,
       imageUrl: req.imageUrl,
       mediaId: req.mediaId,
@@ -200,26 +231,7 @@ export const createPursuitTool: LlmTool = {
       summary: `Created pursuit "${p.title}"${endowed}${
         totalSource ? ` (~${total}h, HowLongToBeat estimate)` : ""
       }`,
-      card: anchorCard(
-        "pursuit",
-        "created",
-        p.title,
-        [
-          ...row("Kind", p.kind),
-          ...row(
-            "Progress",
-            p.progress.total != null
-              ? `${p.progress.current}/${p.progress.total} ${p.progress.unit}`
-              : p.progress.current > 0
-                ? `${p.progress.current} ${p.progress.unit}`
-                : undefined,
-          ),
-          ...row("Target date", p.targetDate),
-          ...row("Appeal", p.appeal),
-          ...row("Linked practice", p.linkedGoalLabel),
-        ],
-        p.id,
-      ),
+      card: anchorCard("pursuit", "created", p.title, fields, p.id),
     };
   },
 };

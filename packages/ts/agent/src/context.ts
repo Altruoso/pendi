@@ -81,6 +81,11 @@ export async function buildContextBlock(
         }
       : { date, note: "local time unknown — server date only" },
     today: date,
+    // The user's standing confirmation preference (persona OVERRIDE bullet).
+    // A per-message "just do it" / "ask me first" still wins over this default.
+    confirmation: profile.assist?.autoConfirm
+      ? "AUTO: the user prefers you act without asking — pass confirm:true on the first call for creates/updates. Removals and ambiguous targets still confirm."
+      : "ASK: preview every change and wait for the user's yes before committing (confirm:true), unless they hand you an override this turn.",
     profile: {
       name: profile.name,
       age: profile.age,

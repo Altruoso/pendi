@@ -1,7 +1,12 @@
 import { z } from "zod";
 import type { Amenity } from "@pendi/types";
-import { anchorCard, fmtList, row } from "./cards";
-import { freshProfile, needsFields, sameLabel } from "./life-profile";
+import { anchorCard, fmtList, previewCard, row } from "./cards";
+import {
+  freshProfile,
+  needsConfirmation,
+  needsFields,
+  sameLabel,
+} from "./life-profile";
 import type { LlmTool } from "./types";
 
 /**
@@ -18,6 +23,7 @@ const Input = z.object({
   tags: z.array(z.string().max(40)).max(12).optional(),
   openEnded: z.boolean().optional(),
   useDefaults: z.boolean().optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const upsertAmenityTool: LlmTool = {
@@ -48,6 +54,11 @@ export const upsertAmenityTool: LlmTool = {
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative. With it, category defaults to 'other'.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["label"],
     },
@@ -76,6 +87,25 @@ export const upsertAmenityTool: LlmTool = {
       ...(req.tags ? { tags: req.tags } : {}),
       ...(req.openEnded != null ? { openEnded: req.openEnded } : {}),
     };
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Category", next.category),
+      ...row("Tags", fmtList(next.tags)),
+      ...row("Open-ended", next.openEnded ? "yes" : undefined),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard(
+          "amenity",
+          idx === -1 ? "create" : "update",
+          next.label,
+          fields,
+        ),
+        idx === -1
+          ? `Add amenity "${next.label}"?`
+          : `Update amenity "${next.label}"?`,
+      );
+    }
     if (idx === -1) amenities.push(next);
     else amenities[idx] = next;
     await ctx.profiles.save(ctx.userId, { ...profile, amenities });
@@ -103,11 +133,7 @@ export const upsertAmenityTool: LlmTool = {
         "amenity",
         idx === -1 ? "created" : "updated",
         next.label,
-        [
-          ...row("Category", next.category),
-          ...row("Tags", fmtList(next.tags)),
-          ...row("Open-ended", next.openEnded ? "yes" : undefined),
-        ],
+        fields,
       ),
     };
   },

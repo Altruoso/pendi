@@ -1,5 +1,7 @@
 import { TrackMediaRequest } from "@pendi/types";
-import { mediaCard } from "./cards";
+import { z } from "zod";
+import { mediaCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 const PROVIDER_NAMES: Record<string, string> = {
@@ -8,6 +10,8 @@ const PROVIDER_NAMES: Record<string, string> = {
   igdb: "IGDB",
   openlibrary: "Open Library",
 };
+
+const Input = TrackMediaRequest.extend({ confirm: z.boolean().optional() });
 
 export const trackMediaTool: LlmTool = {
   declaration: {
@@ -41,19 +45,31 @@ export const trackMediaTool: LlmTool = {
           type: "string",
           description: "The chosen search result's provider page url",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["provider", "externalId", "kind", "title"],
     },
   },
   async run(ctx, input) {
-    const req = TrackMediaRequest.parse(input);
+    const req = Input.parse(input);
+    const kindName =
+      req.kind === "tv"
+        ? "TV"
+        : req.kind.charAt(0).toUpperCase() + req.kind.slice(1);
+    const providerName = PROVIDER_NAMES[req.provider] ?? req.provider;
+    const fields = [...row("Kind", kindName), ...row("Provider", providerName)];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("media", "create", req.title, fields, req.imageUrl),
+        `Track "${req.title}" for release alerts?`,
+      );
+    }
     const tracked = await ctx.trackedMedia.track(ctx.userId, req);
     void ctx.releaseSync.syncFor([tracked]);
-    const kindName =
-      tracked.kind === "tv"
-        ? "TV"
-        : tracked.kind.charAt(0).toUpperCase() + tracked.kind.slice(1);
-    const providerName = PROVIDER_NAMES[tracked.provider] ?? tracked.provider;
     return {
       result: { ok: true, id: tracked.id },
       summary: `Now tracking "${req.title}"`,

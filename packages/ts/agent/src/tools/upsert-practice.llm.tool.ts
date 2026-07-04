@@ -2,9 +2,10 @@ import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { Goal } from "@pendi/types";
 import type { LlmTool } from "./types";
-import { anchorCard, fmtDays, fmtList, row } from "./cards";
+import { anchorCard, fmtDays, fmtList, previewCard, row } from "./cards";
 import {
   freshProfile,
+  needsConfirmation,
   needsFields,
   sameLabel,
   saveProfileAndRebuild,
@@ -44,6 +45,7 @@ const Input = z.object({
     .optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
   useDefaults: z.boolean().optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const upsertPracticeTool: LlmTool = {
@@ -95,6 +97,11 @@ export const upsertPracticeTool: LlmTool = {
           type: "boolean",
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative.",
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
         },
       },
       required: ["label"],
@@ -161,6 +168,34 @@ export const upsertPracticeTool: LlmTool = {
         next.byDays = undefined; // a new spread outranks stale day pins
       }
     }
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Category", next.category),
+      ...row(
+        "Cadence",
+        next.byDays?.length
+          ? fmtDays(next.byDays)
+          : `${next.cadencePerWeek}×/week`,
+      ),
+      ...row("Duration", `${next.durationMin} min`),
+      ...row("Preferred window", next.preferredWindow),
+      ...row("Commute", next.commuteMin ? `${next.commuteMin} min` : undefined),
+      ...row("Natures", fmtList(next.natures)),
+      ...row("Appeal", next.appeal),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard(
+          "practice",
+          creating ? "create" : "update",
+          next.label,
+          fields,
+        ),
+        creating
+          ? `Add practice "${next.label}"?`
+          : `Update practice "${next.label}"?`,
+      );
+    }
     if (creating) goals.push(next);
     else goals[idx] = next;
     await saveProfileAndRebuild(ctx, { ...profile, goals });
@@ -184,23 +219,7 @@ export const upsertPracticeTool: LlmTool = {
         "practice",
         creating ? "created" : "updated",
         next.label,
-        [
-          ...row("Category", next.category),
-          ...row(
-            "Cadence",
-            next.byDays?.length
-              ? fmtDays(next.byDays)
-              : `${next.cadencePerWeek}×/week`,
-          ),
-          ...row("Duration", `${next.durationMin} min`),
-          ...row("Preferred window", next.preferredWindow),
-          ...row(
-            "Commute",
-            next.commuteMin ? `${next.commuteMin} min` : undefined,
-          ),
-          ...row("Natures", fmtList(next.natures)),
-          ...row("Appeal", next.appeal),
-        ],
+        fields,
       ),
     };
   },

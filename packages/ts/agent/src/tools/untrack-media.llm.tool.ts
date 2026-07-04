@@ -1,6 +1,6 @@
 import { MediaKind } from "@pendi/types";
 import { z } from "zod";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
 import type { LlmTool } from "./types";
 
@@ -88,6 +88,9 @@ export const untrackMediaTool: LlmTool = {
           target: { id: found.id, title: found.title, kind: found.kind },
         },
         summary: `Awaiting confirmation to stop tracking "${found.title}"`,
+        card: previewCard("media", "remove", found.title, [
+          ...row("Kind", found.kind),
+        ]),
       };
     }
     await ctx.trackedMedia.untrack(ctx.userId, found.id);

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import { DATE, type LlmTool } from "./types";
-import { anchorCard, row } from "./cards";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 
 /**
  * Mirrors the pursuit editor's frame fields (Life page → Cultivate). Progress
@@ -20,6 +21,7 @@ const Input = z.object({
       linkedGoalLabel: z.string().max(80).nullable(),
     })
     .partial(),
+  confirm: z.boolean().optional(),
 });
 
 export const updatePursuitTool: LlmTool = {
@@ -48,13 +50,60 @@ export const updatePursuitTool: LlmTool = {
             linkedGoalLabel: { type: ["string", "null"] },
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["pursuitId", "patch"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const current = (await ctx.pursuits.list(ctx.userId)).find(
+      (p) => p.id === req.pursuitId,
+    );
+    if (!current) {
+      return {
+        result: { ok: false, reason: "not-found" },
+        summary: `No pursuit with id ${req.pursuitId}`,
+      };
+    }
     const { appeal, linkedGoalLabel, ...rest } = req.patch;
+    // The frame after the patch lands (progress isn't touched here) — built
+    // once, shown in both the preview and the committed card. The merge
+    // mirrors what pursuits.update writes, so the two never drift.
+    const nextAppeal =
+      appeal !== undefined
+        ? appeal === "neutral"
+          ? undefined
+          : appeal
+        : current.appeal;
+    const nextLinked =
+      linkedGoalLabel !== undefined
+        ? (linkedGoalLabel ?? undefined)
+        : current.linkedGoalLabel;
+    const title = rest.title ?? current.title;
+    const fields = [
+      ...row("Kind", current.kind),
+      ...row(
+        "Progress",
+        current.progress.total
+          ? `${current.progress.current}/${current.progress.total} ${current.progress.unit}`
+          : undefined,
+      ),
+      ...row("Target date", rest.targetDate ?? current.targetDate),
+      ...row("Status", rest.status ?? current.status),
+      ...row("Appeal", nextAppeal),
+      ...row("Linked practice", nextLinked),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("pursuit", "update", title, fields),
+        `Update pursuit "${title}"?`,
+      );
+    }
     const updated = await ctx.pursuits.update(ctx.userId, req.pursuitId, {
       ...rest,
       ...(appeal !== undefined
@@ -67,25 +116,7 @@ export const updatePursuitTool: LlmTool = {
     return {
       result: { ok: true, id: updated.id, status: updated.status },
       summary: `Updated pursuit "${updated.title}" (${Object.keys(req.patch).join(", ")})`,
-      card: anchorCard(
-        "pursuit",
-        "updated",
-        updated.title,
-        [
-          ...row("Kind", updated.kind),
-          ...row(
-            "Progress",
-            updated.progress.total
-              ? `${updated.progress.current}/${updated.progress.total} ${updated.progress.unit}`
-              : undefined,
-          ),
-          ...row("Target date", updated.targetDate),
-          ...row("Status", updated.status),
-          ...row("Appeal", updated.appeal),
-          ...row("Linked practice", updated.linkedGoalLabel),
-        ],
-        updated.id,
-      ),
+      card: anchorCard("pursuit", "updated", updated.title, fields, updated.id),
       // Suggested sessions follow the pursuit's frame; today may reflow.
       mutatedDate: todayInTz(),
     };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
 import type { LlmTool } from "./types";
 
@@ -72,6 +72,13 @@ export const removeTodoTool: LlmTool = {
           },
         },
         summary: `Awaiting confirmation to delete "${found.title}"`,
+        card: previewCard("todo", "remove", found.title, [
+          ...row("Due", found.deadline),
+          ...row(
+            "Priority",
+            found.priority != null ? `P${found.priority}` : undefined,
+          ),
+        ]),
       };
     }
     await ctx.todos.remove(ctx.userId, found.id);

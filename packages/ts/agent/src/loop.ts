@@ -193,7 +193,7 @@ export async function runChatTurn(
           messages.push({
             role: "user",
             content:
-              "[server note: the user's last message required action, but your reply changed nothing — no tool ran. Execute the change now with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit. If you cannot act because required Life-anchor fields are missing, ask for them plainly instead — never claim a create you haven't made.]",
+              "[server note: the user's last message required action, but your reply changed nothing — no tool ran. If they just confirmed a change you previewed, re-call that same tool now with confirm:true to commit it. Otherwise make the change with the proper tool calls (get_day_plan first if you need fresh uids), then confirm in one short sentence. If genuinely nothing should change, say so plainly instead of claiming an edit. If you cannot act because required Life-anchor fields are missing, ask for them plainly instead — never claim a create you haven't made.]",
           });
           continue;
         }

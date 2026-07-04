@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { UpdateProjectStepRequest } from "@pendi/types";
 import { todayInTz } from "@pendi/engine";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -43,6 +45,7 @@ const Input = z.object({
       status: z.enum(["todo", "in-progress", "done"]),
     })
     .partial(),
+  confirm: z.boolean().optional(),
 });
 
 export const updateProjectStepTool: LlmTool = {
@@ -120,6 +123,11 @@ export const updateProjectStepTool: LlmTool = {
             },
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["projectId", "stepId", "patch"],
     },
@@ -127,6 +135,35 @@ export const updateProjectStepTool: LlmTool = {
   async run(ctx, input) {
     const req = Input.parse(input);
     const { dayBudgets: pinPatch, appeal, ...rest } = req.patch;
+    const detail = await ctx.projects.detail(ctx.userId, req.projectId);
+    const step = detail.steps.find((s) => s.id === req.stepId);
+    const stepTitle = req.patch.title ?? step?.title ?? "the step";
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Status", req.patch.status),
+      ...row("Target date", req.patch.targetDate),
+      ...row("Not before", req.patch.notBefore),
+      ...row(
+        "Estimate",
+        req.patch.estimateMin != null
+          ? `${req.patch.estimateMin} min`
+          : undefined,
+      ),
+      ...row(
+        "Day pins",
+        pinPatch ? String(Object.keys(pinPatch).length) : undefined,
+      ),
+      ...row(
+        "Breaks",
+        req.patch.breaks?.length ? String(req.patch.breaks.length) : undefined,
+      ),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("project", "update", stepTitle, fields),
+        `Update step "${stepTitle}"?`,
+      );
+    }
     // Per-date pin merge — the form's semantics, so the model can never
     // nuke pins it didn't mention.
     let dayBudgets: Record<string, number> | null | undefined;
@@ -134,8 +171,6 @@ export const updateProjectStepTool: LlmTool = {
       if (pinPatch === null) {
         dayBudgets = null;
       } else {
-        const detail = await ctx.projects.detail(ctx.userId, req.projectId);
-        const step = detail.steps.find((s) => s.id === req.stepId);
         const next: Record<string, number> = { ...(step?.dayBudgets ?? {}) };
         for (const [d, m] of Object.entries(pinPatch)) {
           if (m == null) delete next[d];
@@ -163,6 +198,7 @@ export const updateProjectStepTool: LlmTool = {
       summary: `Updated step "${updated.title}" (${bits.join(", ")})`,
       // The mirror recomputes on read; today's plan is the visible one.
       mutatedDate: todayInTz(),
+      card: anchorCard("project", "updated", updated.title, fields, req.stepId),
     };
   },
 };

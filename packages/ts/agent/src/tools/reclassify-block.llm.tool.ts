@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { anchorCard, fmtList, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 const ACTS = ["movement", "focus", "leisure", "rest", "meal", "other"] as const;
@@ -8,8 +10,10 @@ const Input = z
   .object({
     date: z.string().regex(DATE),
     uid: z.string().min(1),
+    title: z.string().max(120).optional(),
     activityType: z.enum(ACTS).optional(),
     natures: z.array(z.enum(NATURES)).optional(),
+    confirm: z.boolean().optional(),
   })
   .refine((v) => v.activityType != null || v.natures != null, {
     message: "set activityType and/or natures",
@@ -31,10 +35,20 @@ export const reclassifyBlockTool: LlmTool = {
       properties: {
         date: { type: "string" },
         uid: { type: "string" },
+        title: {
+          type: "string",
+          description:
+            "The block's human title from get_day_plan, for the confirmation card (the uid stays the reference).",
+        },
         activityType: { type: "string", enum: [...ACTS] },
         natures: {
           type: "array",
           items: { type: "string", enum: [...NATURES] },
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
         },
       },
       required: ["date", "uid"],
@@ -42,6 +56,18 @@ export const reclassifyBlockTool: LlmTool = {
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const label = req.title ?? req.uid;
+    const fields = [
+      ...row("When", req.date),
+      ...row("Type", req.activityType),
+      ...row("Nature", fmtList(req.natures)),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("block", "update", label, fields),
+        `Reclassify "${label}" on ${req.date}?`,
+      );
+    }
     const patch: {
       activityType?: (typeof ACTS)[number];
       natures?: (typeof NATURES)[number][];
@@ -55,8 +81,9 @@ export const reclassifyBlockTool: LlmTool = {
     );
     return {
       result: { ok: true },
-      summary: `Reclassified ${req.uid} on ${req.date}`,
+      summary: `Reclassified ${label} on ${req.date}`,
       mutatedDate: req.date,
+      card: anchorCard("block", "updated", label, fields, req.uid),
     };
   },
 };

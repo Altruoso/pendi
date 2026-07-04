@@ -2,9 +2,17 @@ import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { Commitment } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
-import { anchorCard, fmtDays, fmtList, fmtWindow, row } from "./cards";
+import {
+  anchorCard,
+  fmtDays,
+  fmtList,
+  fmtWindow,
+  previewCard,
+  row,
+} from "./cards";
 import {
   freshProfile,
+  needsConfirmation,
   needsFields,
   sameLabel,
   saveProfileAndRebuild,
@@ -29,6 +37,7 @@ const Input = z.object({
     .optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
   useDefaults: z.boolean().optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const upsertCommitmentTool: LlmTool = {
@@ -76,6 +85,11 @@ export const upsertCommitmentTool: LlmTool = {
           type: "boolean",
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative. Even with useDefaults, days, start and end must come from the user.",
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
         },
       },
       required: ["label"],
@@ -132,6 +146,29 @@ export const upsertCommitmentTool: LlmTool = {
         ? { appeal: req.appeal === "neutral" ? undefined : req.appeal }
         : {}),
     };
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Type", next.type),
+      ...row("Days", fmtDays(next.days)),
+      ...row("Time", fmtWindow(next.start, next.end)),
+      ...row("Location", next.location),
+      ...row("Commute", next.commuteMin ? `${next.commuteMin} min` : undefined),
+      ...row("Natures", fmtList(next.natures)),
+      ...row("Appeal", next.appeal),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard(
+          "commitment",
+          idx === -1 ? "create" : "update",
+          next.label,
+          fields,
+        ),
+        idx === -1
+          ? `Add commitment "${next.label}"?`
+          : `Update commitment "${next.label}"?`,
+      );
+    }
     if (idx === -1) commitments.push(next);
     else commitments[idx] = next;
     await saveProfileAndRebuild(ctx, { ...profile, commitments });
@@ -157,18 +194,7 @@ export const upsertCommitmentTool: LlmTool = {
         "commitment",
         idx === -1 ? "created" : "updated",
         next.label,
-        [
-          ...row("Type", next.type),
-          ...row("Days", fmtDays(next.days)),
-          ...row("Time", fmtWindow(next.start, next.end)),
-          ...row("Location", next.location),
-          ...row(
-            "Commute",
-            next.commuteMin ? `${next.commuteMin} min` : undefined,
-          ),
-          ...row("Natures", fmtList(next.natures)),
-          ...row("Appeal", next.appeal),
-        ],
+        fields,
         next.id,
       ),
     };

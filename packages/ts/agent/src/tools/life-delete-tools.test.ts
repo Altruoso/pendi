@@ -101,7 +101,13 @@ describe("remove_pursuit", () => {
         progress: "2/10 hours",
       },
     });
-    expect(out.card).toBeUndefined();
+    // The no-confirm return now previews the target — still deletes nothing.
+    expect(out.card).toMatchObject({
+      kind: "preview",
+      anchor: "pursuit",
+      action: "remove",
+      title: "Silksong",
+    });
     expect(pursuitsRemove).not.toHaveBeenCalled();
   });
 

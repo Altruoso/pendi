@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
 
 const Input = z
@@ -92,6 +92,10 @@ export const removePursuitTool: LlmTool = {
           },
         },
         summary: `Awaiting confirmation to remove "${pursuit.title}"`,
+        card: previewCard("pursuit", "remove", pursuit.title, [
+          ...row("Kind", pursuit.kind),
+          ...row("Progress", progress),
+        ]),
       };
     }
     await ctx.pursuits.remove(ctx.userId, pursuit.id);

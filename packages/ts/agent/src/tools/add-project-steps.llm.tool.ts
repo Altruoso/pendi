@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -23,6 +25,7 @@ const Step = z.object({
 const Input = z.object({
   projectId: z.string().min(1),
   steps: z.array(Step).min(1).max(30),
+  confirm: z.boolean().optional(),
 });
 
 export const addProjectStepsTool: LlmTool = {
@@ -77,12 +80,30 @@ export const addProjectStepsTool: LlmTool = {
             required: ["title"],
           },
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["projectId", "steps"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const detail = await ctx.projects.detail(ctx.userId, req.projectId);
+    const stepWord = `${req.steps.length} step${req.steps.length === 1 ? "" : "s"}`;
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Adding", stepWord),
+      ...row("First", req.steps[0]?.title),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("project", "update", detail.project.title, fields),
+        `Add ${stepWord} to "${detail.project.title}"?`,
+      );
+    }
     const created: { id: string; title: string }[] = [];
     for (const s of req.steps) {
       const batchDeps = s.dependsOnIndex
@@ -106,6 +127,19 @@ export const addProjectStepsTool: LlmTool = {
       result: { ok: true, steps: created },
       summary: `Added ${created.length} step${created.length === 1 ? "" : "s"} to the project`,
       mutatedDate: todayInTz(),
+      card: anchorCard(
+        "project",
+        "updated",
+        detail.project.title,
+        [
+          ...row(
+            "Added",
+            `${created.length} step${created.length === 1 ? "" : "s"}`,
+          ),
+          ...row("First", created[0]?.title),
+        ],
+        req.projectId,
+      ),
     };
   },
 };

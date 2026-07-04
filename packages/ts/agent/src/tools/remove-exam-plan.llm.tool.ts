@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { LlmTool } from "./types";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
 
 const Input = z
@@ -62,6 +62,8 @@ export const removeExamPlanTool: LlmTool = {
       };
     }
     if (!req.confirm) {
+      const note =
+        "Removing this plan also removes its standing practice blocks and exam reminders — restate that to the user before confirming.";
       return {
         result: {
           ok: false,
@@ -71,9 +73,13 @@ export const removeExamPlanTool: LlmTool = {
             label: plan.label,
             examDate: plan.examDate ?? null,
           },
-          note: "Removing this plan also removes its standing practice blocks and exam reminders — restate that to the user before confirming.",
+          note,
         },
         summary: `Awaiting confirmation to remove the "${plan.label}" prep plan`,
+        card: previewCard("exam", "remove", plan.label, [
+          ...row("Exam date", plan.examDate ?? undefined),
+          ...row("Note", note),
+        ]),
       };
     }
     await ctx.exams.remove(ctx.userId, plan.id);

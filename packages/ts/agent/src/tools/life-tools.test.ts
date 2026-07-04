@@ -105,13 +105,33 @@ function fakeCtx(
   const examsList = vi.fn(async () => [{ id: "e1", label: "CAT" }]);
   const examsUpdate = vi.fn(async () => ({ id: "e1", label: "CAT" }));
   const examsConfirm = vi.fn(async () => ({ id: "e1", label: "CAT" }));
+  // The gated update tools READ the entity first to build their preview: the
+  // list mocks return the same fake rows the assertions expect to patch.
+  const todosList = vi.fn(async () => [
+    { id: "t1", title: "Pay the bill", status: "open" },
+  ]);
+  const pursuitsListRow = {
+    id: "p1",
+    title: "Silksong",
+    kind: "finish-game",
+    progress: { unit: "hours", current: 0 },
+    status: "active",
+    nature: ["personal"],
+    log: [],
+    createdAt: "2026-06-01T00:00:00.000Z",
+  };
+  const pursuitsList = vi.fn(async () => [pursuitsListRow]);
   const ctx = {
     userId: "u1",
     profile,
     profiles: { get: vi.fn(async () => profile), save },
     plans: { appendVersion },
-    todos: { patch: todosPatch },
-    pursuits: { update: pursuitsUpdate, create: pursuitsCreate },
+    todos: { patch: todosPatch, listByUser: todosList },
+    pursuits: {
+      update: pursuitsUpdate,
+      create: pursuitsCreate,
+      list: pursuitsList,
+    },
     rhythms: {
       listByUser: rhythmsList,
       createFor: rhythmsCreate,
@@ -180,6 +200,7 @@ describe("upsert_commitment", () => {
       start: "09:00",
       end: "17:00",
       commuteMin: 20,
+      confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true });
     // The optionals left unset are echoed back for the confirmation line.
@@ -235,6 +256,7 @@ describe("upsert_commitment", () => {
     const out = await upsertCommitmentTool.run(ctx, {
       label: "coaching",
       start: "19:00",
+      confirm: true,
     });
     const saved = save.mock.calls[0][1].commitments[0];
     expect(saved).toMatchObject({
@@ -275,14 +297,20 @@ describe("remove_commitment", () => {
     expect(miss.result).toMatchObject({ ok: false, reason: "not-found" });
     expect(save).not.toHaveBeenCalled();
 
-    // A bare {label} on a real match asks first — nothing is deleted yet.
+    // A bare {label} on a real match asks first — nothing is deleted yet, but
+    // a preview card of the target rides back for the user to confirm.
     const preview = await removeCommitmentTool.run(ctx, { label: "work" });
     expect(preview.result).toMatchObject({
       ok: false,
       status: "needs_confirmation",
       target: { label: "Work" },
     });
-    expect(preview.card).toBeUndefined();
+    expect(preview.card).toMatchObject({
+      kind: "preview",
+      anchor: "commitment",
+      action: "remove",
+      title: "Work",
+    });
     expect(save).not.toHaveBeenCalled();
 
     // Only confirm:true deletes + rebuilds, carrying a removed card.
@@ -321,6 +349,7 @@ describe("upsert_practice", () => {
     const out = await upsertPracticeTool.run(ctx, {
       label: "Piano",
       useDefaults: true,
+      confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true });
     expect(save.mock.calls[0][1].goals[0]).toMatchObject({
@@ -344,6 +373,7 @@ describe("upsert_practice", () => {
       category: "practice",
       byDays: ["MO", "WE", "FR"],
       durationMin: 45,
+      confirm: true,
     });
     expect(save.mock.calls[0][1].goals[0]).toMatchObject({
       label: "Piano",
@@ -370,6 +400,7 @@ describe("upsert_practice", () => {
     const out = await upsertPracticeTool.run(ctx, {
       label: "Piano",
       cadencePerWeek: 5,
+      confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true });
     const saved = save.mock.calls[0][1].goals[0];
@@ -399,6 +430,7 @@ describe("upsert_amenity", () => {
     const out = await upsertAmenityTool.run(ctx, {
       label: "Home gym",
       category: "fitness",
+      confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true, label: "Home gym" });
     expect(save.mock.calls[0][1].amenities).toHaveLength(1);
@@ -434,6 +466,7 @@ describe("track_rhythm", () => {
     const out = await trackRhythmTool.run(ctx, {
       label: "nintendo switch",
       lastDoneAt: "2026-07-04",
+      confirm: true,
     });
     // Update path: patched by id, category never touched, never needs_fields.
     expect(out.result).toMatchObject({ ok: true, id: "rh1", updated: true });
@@ -474,6 +507,7 @@ describe("create_pursuit", () => {
     const out = await createPursuitTool.run(ctx, {
       title: "Learn guitar",
       kind: "eternal",
+      confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true, id: "p-new" });
     expect(pursuitsCreate).toHaveBeenCalled();
@@ -499,6 +533,7 @@ describe("update_todo / update_pursuit", () => {
     const out = await updateTodoTool.run(ctx, {
       todoId: "t1",
       patch: { status: "done", priority: 1 },
+      confirm: true,
     });
     expect(todosPatch).toHaveBeenCalledWith("u1", "t1", {
       status: "done",
@@ -512,6 +547,7 @@ describe("update_todo / update_pursuit", () => {
     await updatePursuitTool.run(ctx, {
       pursuitId: "p1",
       patch: { status: "shelved", appeal: "neutral" },
+      confirm: true,
     });
     expect(pursuitsUpdate).toHaveBeenCalledWith("u1", "p1", {
       status: "shelved",
@@ -526,7 +562,10 @@ describe("update_exam_plan", () => {
     await updateExamPlanTool.run(ctx, {
       label: "cat",
       patch: { examDate: "2026-12-01" },
+      // `confirm` here is the exam's slot-lock OBJECT; `apply:true` is the
+      // separate write gate that actually commits the update.
       confirm: { examDate: "2026-12-01", slotLabel: "Morning" },
+      apply: true,
     });
     expect(examsUpdate).toHaveBeenCalledWith("u1", "e1", {
       examDate: "2026-12-01",

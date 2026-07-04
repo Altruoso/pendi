@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 const Input = z
@@ -8,6 +10,7 @@ const Input = z
     current: z.number().min(0).optional(),
     total: z.number().positive().optional(),
     note: z.string().max(200).optional(),
+    confirm: z.boolean().optional(),
   })
   .refine((v) => v.delta != null || v.current != null, {
     message: "delta or current required",
@@ -25,12 +28,58 @@ export const logPursuitProgressTool: LlmTool = {
         delta: { type: "number", description: "Signed change in units" },
         current: { type: "number", description: "Absolute progress in units" },
         note: { type: "string" },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["pursuitId"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    const target = (await ctx.pursuits.list(ctx.userId)).find(
+      (p) => p.id === req.pursuitId,
+    );
+    if (!target) {
+      return {
+        result: { ok: false, reason: "not-found" },
+        summary: `No pursuit with id ${req.pursuitId}`,
+      };
+    }
+    // Predict where this log lands (mirrors the server's clamp/auto-complete)
+    // so the preview and committed card show the same "new progress" line.
+    const unit = target.progress.unit;
+    const nextTotal = req.total ?? target.progress.total;
+    const rawCurrent =
+      req.current != null
+        ? req.current
+        : target.progress.current + (req.delta ?? 0);
+    const nextCurrent =
+      nextTotal != null
+        ? Math.min(Math.max(rawCurrent, 0), nextTotal)
+        : Math.max(rawCurrent, 0);
+    const logged =
+      req.current != null
+        ? `set to ${req.current} ${unit}`
+        : `${(req.delta ?? 0) >= 0 ? "+" : ""}${req.delta} ${unit}`;
+    const fields = [
+      ...row("Logged", logged),
+      ...row(
+        "New progress",
+        nextTotal != null
+          ? `${nextCurrent}/${nextTotal} ${unit} (${Math.round((nextCurrent / nextTotal) * 100)}%)`
+          : `${nextCurrent} ${unit}`,
+      ),
+      ...row("Note", req.note),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("pursuit", "update", target.title, fields),
+        `Log ${logged} on "${target.title}"?`,
+      );
+    }
     const p = await ctx.pursuits.logProgress(
       ctx.userId,
       req.pursuitId,
@@ -57,6 +106,7 @@ export const logPursuitProgressTool: LlmTool = {
         p.status === "done"
           ? `"${p.title}" is finished — logged and celebrated`
           : `Logged progress on "${p.title}": ${p.progress.current}/${p.progress.total ?? "?"} ${p.progress.unit}${pct}`,
+      card: anchorCard("pursuit", "updated", p.title, fields, p.id),
     };
   },
 };

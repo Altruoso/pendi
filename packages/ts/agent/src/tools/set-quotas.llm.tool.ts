@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { today } from "@pendi/engine";
-import { anchorCard, fmtDays, row } from "./cards";
+import { anchorCard, fmtDays, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
 
 const hours = (min?: number) =>
@@ -12,6 +13,7 @@ const Input = z.object({
   socialMin: z.number().int().min(0).max(480).optional(),
   obligatedMaxMin: z.number().int().min(0).max(960).optional(),
   weekAnchor: z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]).optional(),
+  confirm: z.boolean().optional(),
 });
 
 /** Mirrors the quotas form 1:1. */
@@ -46,6 +48,11 @@ export const setQuotasTool: LlmTool = {
           enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
           description: "Weekly review/reset landmark",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
     },
   },
@@ -60,6 +67,25 @@ export const setQuotasTool: LlmTool = {
         Object.entries(req).filter(([, v]) => v !== undefined),
       ),
     };
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Sleep", hours(quotas.sleepMin)),
+      ...row("You time", hours(quotas.youTimeMin)),
+      ...row("Social", hours(quotas.socialMin)),
+      ...row(
+        "Obligated ceiling",
+        quotas.obligatedMaxMin != null
+          ? `≤${hours(quotas.obligatedMaxMin)}`
+          : undefined,
+      ),
+      ...row("Review day", fmtDays([quotas.weekAnchor])),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("quotas", "update", "Cycle quotas", fields),
+        "Set these cycle quotas?",
+      );
+    }
     await ctx.profiles.save(ctx.userId, { ...fresh, quotas });
     const bits = [
       quotas.sleepMin != null &&
@@ -75,18 +101,7 @@ export const setQuotasTool: LlmTool = {
       result: { ok: true, quotas },
       summary: `Quotas set: ${bits.join(", ") || `review day ${quotas.weekAnchor}`} (per cycle)`,
       mutatedDate: today(),
-      card: anchorCard("quotas", "updated", "Cycle quotas", [
-        ...row("Sleep", hours(quotas.sleepMin)),
-        ...row("You time", hours(quotas.youTimeMin)),
-        ...row("Social", hours(quotas.socialMin)),
-        ...row(
-          "Obligated ceiling",
-          quotas.obligatedMaxMin != null
-            ? `≤${hours(quotas.obligatedMaxMin)}`
-            : undefined,
-        ),
-        ...row("Review day", fmtDays([quotas.weekAnchor])),
-      ]),
+      card: anchorCard("quotas", "updated", "Cycle quotas", fields),
     };
   },
 };

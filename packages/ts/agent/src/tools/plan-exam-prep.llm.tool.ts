@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { anchorCard, fmtDays, fmtWindow, row } from "./cards";
-import { needsFields } from "./life-profile";
+import { anchorCard, fmtDays, fmtWindow, previewCard, row } from "./cards";
+import { needsConfirmation, needsFields } from "./life-profile";
 import { CLOCK, DATE, type LlmTool } from "./types";
 
 const Input = z
@@ -44,6 +44,7 @@ const Input = z
     /** Delegation flag — covers durationMin/cadencePerWeek/days only, never
      *  the exam date or sitting window (facts only the user knows). */
     useDefaults: z.boolean().optional(),
+    confirm: z.boolean().optional(),
   })
   .refine((v) => v.examId != null || v.label != null, {
     message: "pass examId or describe the exam (label)",
@@ -131,6 +132,11 @@ export const planExamPrepTool: LlmTool = {
           description:
             "true ONLY when the user explicitly delegated ('use defaults', 'just fill it in', 'you pick') or explicitly said a field is unknown — never on your own initiative. Covers durationMin/cadencePerWeek/days only; the exam date and sitting window are facts and never default.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["label"],
     },
@@ -156,7 +162,54 @@ export const planExamPrepTool: LlmTool = {
         ]);
       }
     }
-    const { useDefaults, ...createReq } = req;
+    if (!req.confirm) {
+      // Preview from the user's inputs; the committed card below reads the
+      // normalized server plan (labeled slots + computed status).
+      const previewSlots = req.windows?.length
+        ? req.windows
+        : req.slotStart && req.slotEnd
+          ? [{ label: "", start: req.slotStart, end: req.slotEnd }]
+          : [];
+      const previewSlotText = previewSlots.length
+        ? previewSlots
+            .map(
+              (s) =>
+                `${s.label ? `${s.label} ` : ""}${fmtWindow(s.start, s.end)}`,
+            )
+            .join(" · ") + (previewSlots.length > 1 ? " · rotating" : "")
+        : undefined;
+      const label = req.label ?? "the exam";
+      return needsConfirmation(
+        previewCard("exam", "create", label, [
+          ...row(
+            "Exam date",
+            req.examDate ?? (req.useDefaults ? "tentative" : undefined),
+          ),
+          ...row("Practice slot", previewSlotText),
+          ...row(
+            "Cadence",
+            req.days?.length
+              ? undefined
+              : req.cadencePerWeek
+                ? `${req.cadencePerWeek}×/week`
+                : undefined,
+          ),
+          ...row("Days", fmtDays(req.days)),
+          ...row(
+            "Duration",
+            req.durationMin ? `${req.durationMin} min` : undefined,
+          ),
+          ...row(
+            "Coaching",
+            req.coaching
+              ? `${fmtDays(req.coaching.days)} ${fmtWindow(req.coaching.start, req.coaching.end)}`
+              : undefined,
+          ),
+        ]),
+        `Set up exam prep for "${label}"?`,
+      );
+    }
+    const { useDefaults, confirm, ...createReq } = req;
     const plan = await ctx.exams.create(ctx.userId, createReq);
     const unfilledOptional: string[] = [];
     if (!useDefaults) {

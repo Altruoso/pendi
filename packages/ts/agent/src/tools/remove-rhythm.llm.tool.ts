@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { removedCard } from "./cards";
+import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
 import type { LlmTool } from "./types";
 
@@ -45,6 +45,13 @@ export const removeRhythmTool: LlmTool = {
           target: { label: found.label, category: found.category },
         },
         summary: `Awaiting confirmation to remove "${found.label}"`,
+        card: previewCard("rhythm", "remove", found.label, [
+          ...row("Category", found.category),
+          ...row(
+            "Cadence",
+            found.cadenceDays ? `every ${found.cadenceDays} days` : undefined,
+          ),
+        ]),
       };
     }
     await ctx.rhythms.remove(ctx.userId, found.id);

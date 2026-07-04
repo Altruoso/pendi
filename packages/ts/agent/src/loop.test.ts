@@ -143,6 +143,9 @@ describe("runChatTurn — card emission", () => {
           start: "09:00",
           end: "17:00",
           commuteMin: 20,
+          // confirm:true so the tool COMMITS and emits an anchor card (the
+          // no-confirm path would only preview — kind "preview", ok:false).
+          confirm: true,
         }),
         textMsg("Your work commitment is on the calendar."),
       ],

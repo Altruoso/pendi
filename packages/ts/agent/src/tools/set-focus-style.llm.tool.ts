@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { FocusStyle } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
-import { saveProfileAndRebuild } from "./life-profile";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation, saveProfileAndRebuild } from "./life-profile";
 
 /**
  * Mirrors the Settings › How you focus form 1:1 (docs/ATTENTION_STYLE.md).
@@ -24,6 +25,7 @@ const Input = z.object({
       z.literal("unset"),
     ])
     .optional(),
+  confirm: z.boolean().optional(),
 });
 
 /** Merge one dial: omitted keeps, "unset" clears, a value sets. */
@@ -84,6 +86,11 @@ export const setFocusStyleTool: LlmTool = {
             { type: "string", enum: ["unset"] },
           ],
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: [],
     },
@@ -104,11 +111,32 @@ export const setFocusStyleTool: LlmTool = {
     const cleaned = Object.values(next).some((v) => v !== undefined)
       ? next
       : undefined;
+    // Built once from the resulting dials, shown in both the preview and the
+    // committed card — a couple of rows so the user sees what's being set.
+    const fields = [
+      ...row("Getting started", next.activation),
+      ...row("Stopping", next.disengagement),
+      ...row("Recharge", next.recharge),
+      ...row("Day shape", next.loadShape),
+      ...row("Time sense", next.timeSense),
+      ...row(
+        "Focus window",
+        next.focusWindow
+          ? `${next.focusWindow.start} · ${next.focusWindow.durationMin} min`
+          : undefined,
+      ),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("settings", "update", "Focus style", fields),
+        "Tune your focus style like this?",
+      );
+    }
     // focusWindow (and the other dials) shape the BASE schedule, so the save
     // rebuilds it — mirroring the manual POST /profile.
     await saveProfileAndRebuild(ctx, { ...profile, focusStyle: cleaned });
     const touched = Object.entries(req)
-      .filter(([, v]) => v !== undefined)
+      .filter(([k, v]) => k !== "confirm" && v !== undefined)
       .map(([k, v]) =>
         v === "unset" ? `${k} cleared` : `${k}: ${JSON.stringify(v)}`,
       );
@@ -117,6 +145,7 @@ export const setFocusStyleTool: LlmTool = {
       summary: touched.length
         ? `Tuned how days are shaped (${touched.join(", ")})`
         : "Left your focus style as it was",
+      card: anchorCard("settings", "updated", "Focus style", fields),
     };
   },
 };

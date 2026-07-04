@@ -2,8 +2,15 @@ import { z } from "zod";
 import { todayInTz } from "@pendi/engine";
 import type { ExamSlot } from "@pendi/types";
 import type { LlmTool } from "./types";
-import { sameLabel } from "./life-profile";
-import { anchorCard, fmtDays, fmtList, fmtWindow, row } from "./cards";
+import { needsConfirmation, sameLabel } from "./life-profile";
+import {
+  anchorCard,
+  fmtDays,
+  fmtList,
+  fmtWindow,
+  previewCard,
+  row,
+} from "./cards";
 
 /**
  * Mirrors the exam plan dialog's edit + confirm-slot actions 1:1 (Life page →
@@ -35,6 +42,7 @@ const Input = z
     confirm: z
       .object({ examDate: z.iso.date(), slotLabel: z.string().min(1) })
       .optional(),
+    apply: z.boolean().optional(),
   })
   .refine((r) => r.examPlanId || r.label, {
     message: "Pass examPlanId or the plan's label.",
@@ -99,23 +107,72 @@ export const updateExamPlanTool: LlmTool = {
           },
           required: ["examDate", "slotLabel"],
         },
+        apply: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: [],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
-    let id = req.examPlanId;
-    if (!id) {
-      const plans = await ctx.exams.list(ctx.userId);
-      const hit = plans.find((p) => sameLabel(p.label, req.label!));
-      if (!hit) {
-        return {
-          result: { ok: false, reason: "not-found" },
-          summary: `No exam plan named "${req.label}"`,
-        };
-      }
-      id = hit.id;
+    // Resolve the target first (by id or label) so the preview can name it and
+    // a bad reference fails cleanly instead of throwing inside the update.
+    const plans = await ctx.exams.list(ctx.userId);
+    const current = req.examPlanId
+      ? plans.find((p) => p.id === req.examPlanId)
+      : plans.find((p) => sameLabel(p.label, req.label!));
+    if (!current) {
+      return {
+        result: { ok: false, reason: "not-found" },
+        summary: req.examPlanId
+          ? `No exam plan with id ${req.examPlanId}`
+          : `No exam plan named "${req.label}"`,
+      };
+    }
+    const id = current.id;
+    // `apply` gates the write (distinct from `confirm`, which locks the sitting
+    // slot). Unset → PREVIEW the pending patch/confirm; true → COMMIT.
+    if (!req.apply) {
+      const previewFields = [
+        ...row("Exam date", req.patch?.examDate ?? req.confirm?.examDate),
+        ...row(
+          "Sitting windows",
+          req.patch?.windows
+            ? fmtList(
+                req.patch.windows.map((s) =>
+                  [s.label, fmtWindow(s.start, s.end)]
+                    .filter(Boolean)
+                    .join(" "),
+                ),
+              )
+            : undefined,
+        ),
+        ...row("Confirm slot", req.confirm?.slotLabel),
+        ...row(
+          "Cadence",
+          req.patch?.days !== undefined
+            ? req.patch.days
+              ? fmtDays(req.patch.days)
+              : "spread"
+            : req.patch?.cadencePerWeek
+              ? `${req.patch.cadencePerWeek}×/week`
+              : undefined,
+        ),
+        ...row(
+          "Duration",
+          req.patch?.durationMin ? `${req.patch.durationMin} min` : undefined,
+        ),
+        ...row("Rename to", req.patch?.label),
+      ];
+      return needsConfirmation(
+        previewCard("exam", "update", current.label, previewFields),
+        req.confirm
+          ? `Confirm the ${req.confirm.slotLabel} slot on ${req.confirm.examDate} for "${current.label}"?`
+          : `Update the "${current.label}" exam plan?`,
+      );
     }
     let plan = req.patch
       ? await ctx.exams.update(ctx.userId, id, req.patch as never)

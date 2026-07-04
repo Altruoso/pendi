@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { anchorCard, row } from "./cards";
+import { anchorCard, previewCard, row } from "./cards";
+import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
 const Input = z.object({
@@ -9,6 +10,7 @@ const Input = z.object({
   priority: z.number().int().min(0).max(3).optional(),
   notBefore: z.iso.datetime().optional(),
   appeal: z.enum(["dread", "neutral", "love"]).optional(),
+  confirm: z.boolean().optional(),
 });
 
 export const createTodoTool: LlmTool = {
@@ -38,12 +40,30 @@ export const createTodoTool: LlmTool = {
           description:
             "Only when the user said how the task sits with them. Never guessed.",
         },
+        confirm: {
+          type: "boolean",
+          description:
+            "Leave unset to PREVIEW (nothing is saved — the user reviews a card and confirms). Pass true to COMMIT, only after the user said yes or gave an override.",
+        },
       },
       required: ["title"],
     },
   },
   async run(ctx, input) {
     const req = Input.parse(input);
+    // Built once, shown in both the preview and the committed card.
+    const fields = [
+      ...row("Due", req.deadline),
+      ...row("Priority", req.priority != null ? `P${req.priority}` : undefined),
+      ...row("Remind at", req.remindAt?.slice(0, 16).replace("T", " ")),
+      ...row("Not before", req.notBefore?.slice(0, 16).replace("T", " ")),
+    ];
+    if (!req.confirm) {
+      return needsConfirmation(
+        previewCard("todo", "create", req.title, fields),
+        `Add to-do "${req.title}"${req.remindAt ? " with a reminder" : ""}?`,
+      );
+    }
     const todo = await ctx.todos.createFor(ctx.userId, {
       title: req.title,
       deadline: req.deadline,
@@ -74,26 +94,7 @@ export const createTodoTool: LlmTool = {
         ...(unfilledOptional.length ? { unfilledOptional } : {}),
       },
       summary: `Added to-do "${req.title}"`,
-      card: anchorCard(
-        "todo",
-        "created",
-        todo.title,
-        [
-          ...row("Due", todo.deadline),
-          ...row(
-            "Priority",
-            todo.priority != null ? `P${todo.priority}` : undefined,
-          ),
-          ...row("Remind at", todo.remindAt?.slice(0, 16).replace("T", " ")),
-          ...row("Not before", todo.notBefore?.slice(0, 16).replace("T", " ")),
-          ...row(
-            "Estimated",
-            todo.estimatedMin != null ? `${todo.estimatedMin} min` : undefined,
-          ),
-          ...row("Notes", todo.notes),
-        ],
-        todo.id,
-      ),
+      card: anchorCard("todo", "created", todo.title, fields, todo.id),
     };
   },
 };
