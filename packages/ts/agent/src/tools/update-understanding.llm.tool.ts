@@ -121,7 +121,9 @@ export const updateUnderstandingTool: LlmTool = {
       ...added
         .slice(0, 4)
         .flatMap((n) => row(n.category ? cap(n.category) : "Note", n.text)),
-      ...(req.summary && req.summary !== "unset" ? row("Summary", summary) : []),
+      ...(req.summary && req.summary !== "unset"
+        ? row("Summary", summary)
+        : []),
       ...(req.removeNoteIds?.length && !added.length && !req.summary
         ? row("Notes", `${notes.length} kept`)
         : []),

@@ -78,7 +78,9 @@ export const setEssentialsTool: LlmTool = {
     const profile = await freshProfile(ctx);
 
     const fields = [
-      ...(req.breakfast !== undefined ? row("Breakfast", desc(req.breakfast)) : []),
+      ...(req.breakfast !== undefined
+        ? row("Breakfast", desc(req.breakfast))
+        : []),
       ...(req.lunch !== undefined ? row("Lunch", desc(req.lunch)) : []),
       ...(req.dinner !== undefined ? row("Dinner", desc(req.dinner)) : []),
     ];
