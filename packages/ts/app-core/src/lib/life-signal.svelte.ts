@@ -20,11 +20,41 @@ export function signalTouches(kind: LifeSignalKind): boolean {
 	return lifeSignal.kinds.includes(kind);
 }
 
-/** Mutating tools that emit no card still refresh their anchor's lists. */
+/**
+ * Every mutating tool → the anchor whose manual list must refresh. The chat
+ * derives the touched anchor from a tool's card when it has one, but this map
+ * is the source of truth so a live refresh NEVER depends on card emission (an
+ * older API, a card-less tool, a future tool). Keep it exhaustive.
+ */
 export const TOOL_ANCHOR_FALLBACK: Record<string, ChatCardAnchor> = {
+	// Commitments
+	upsert_commitment: 'commitment',
+	remove_commitment: 'commitment',
+	// Amenities
+	upsert_amenity: 'amenity',
+	remove_amenity: 'amenity',
+	classify_game_amenity: 'amenity',
+	// Recurring practices
+	upsert_practice: 'practice',
+	remove_practice: 'practice',
+	// Rhythms
+	track_rhythm: 'rhythm',
+	remove_rhythm: 'rhythm',
+	// Tracked media / library
+	track_media: 'media',
+	untrack_media: 'media',
+	// Pursuits
+	create_pursuit: 'pursuit',
+	update_pursuit: 'pursuit',
+	remove_pursuit: 'pursuit',
 	log_pursuit_progress: 'pursuit',
 	plan_finish_push: 'pursuit',
 	cancel_finish_push: 'pursuit',
 	set_task_appeal: 'pursuit',
-	classify_game_amenity: 'amenity'
+	// Exams
+	plan_exam_prep: 'exam',
+	update_exam_plan: 'exam',
+	remove_exam_plan: 'exam',
+	// Quotas
+	set_quotas: 'quotas'
 };

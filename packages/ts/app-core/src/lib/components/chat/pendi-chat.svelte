@@ -126,12 +126,12 @@
 							{ name: ev.name, summary: ev.summary, ...(ev.card ? { card: ev.card } : {}) }
 						]
 					}));
-					const kind = ev.card
-						? ev.card.kind === 'media'
-							? ('media' as const)
-							: ev.card.anchor
-						: TOOL_ANCHOR_FALLBACK[ev.name];
-					if (kind) touched.add(kind);
+					// Refresh the touched anchor's manual list. Prefer the tool-name
+					// map (exhaustive, authoritative) and also honor a card's anchor,
+					// so a live refresh never hinges on card emission.
+					const byName = TOOL_ANCHOR_FALLBACK[ev.name];
+					if (byName) touched.add(byName);
+					if (ev.card) touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
 				} else if (ev.type === 'plan_updated') {
 					patch((b) => ({ ...b, planUpdated: true }));
