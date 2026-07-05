@@ -2,18 +2,11 @@
 // The pure formatters now live in @pendi/types (so @pendi/ui can reuse them);
 // this module only layers the reactive preference on top. (@pendi/ui components
 // still take an `hour12` prop and call the pure `fmtClock`/`formatClock`.)
-import {
-  fmtClock,
-  formatClock as formatClockPure,
-} from "@pendi/types";
-import { prefs } from "./prefs.svelte.js";
+import { fmtClock, formatClock as formatClockPure } from '@pendi/types';
+import { prefs } from './prefs.svelte.js';
 
 export { fmtClock };
-export {
-  formatDuration,
-  relativeDayLabel,
-  formatCalendarDate,
-} from "@pendi/types";
+export { formatDuration, relativeDayLabel, formatCalendarDate } from '@pendi/types';
 
 /** True when the user (reactively) prefers a 12-hour clock. */
 export function isHour12(): boolean {

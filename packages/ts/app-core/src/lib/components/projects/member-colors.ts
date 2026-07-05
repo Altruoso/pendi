@@ -14,12 +14,8 @@ const hueOf = (userId: string): number => {
 };
 
 /** Full HSL control: saturation/lightness in %, optional alpha 0..1. */
-export const memberHsl = (
-	userId: string,
-	sat: number,
-	light: number,
-	alpha = 1
-): string => `hsl(${hueOf(userId)} ${sat}% ${light}% / ${alpha})`;
+export const memberHsl = (userId: string, sat: number, light: number, alpha = 1): string =>
+	`hsl(${hueOf(userId)} ${sat}% ${light}% / ${alpha})`;
 
 /** Border/ring/dot color for a member. */
 export const memberColor = (userId: string): string => memberHsl(userId, 55, 55);
