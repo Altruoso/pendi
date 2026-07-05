@@ -219,7 +219,12 @@ export class EntitlementService implements OnApplicationBootstrap {
 
       let authoritative = evt;
       const provider = this.providers[evt.provider];
-      if (!paymentRevocation && provider?.getRemoteState) {
+      // Skip reconcile-via-GET for a NEW subscription: getRemoteState pulls the
+      // STORED subId (the OLD sub), so reconciling a re-subscription's event
+      // would retrieve the prior (often expired/cancelled) sub and clobber the
+      // new activation with it. The event is authoritative for the new sub;
+      // once its subId is stored, later same-sub events reconcile normally.
+      if (!paymentRevocation && !newSubscription && provider?.getRemoteState) {
         const remote = await provider.getRemoteState(evt.userId);
         if (remote) {
           authoritative = {

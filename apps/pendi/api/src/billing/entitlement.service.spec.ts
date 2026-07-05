@@ -236,6 +236,37 @@ describe('EntitlementService.applyEvent', () => {
     // A new purchase is not a reversal, so the abuse flag persists.
     expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
   });
+
+  it('does NOT reconcile a re-subscription against the stored (old) subId', async () => {
+    const m = makeMocks();
+    // Prior dodo source is the OLD, now-expired sub.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'expired', subId: 'sub-old' },
+    });
+    const svc = build(m);
+    // getRemoteState pulls the STORED subId (the old sub) and would clobber the
+    // new activation with its expired state — it must be SKIPPED for a new sub.
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(
+        activeEvent({ provider: 'dodo', status: 'expired', subId: 'sub-old' }),
+      );
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState },
+    };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'active',
+        subId: 'sub-new',
+        eventId: 'evt-resub',
+      }),
+    );
+    expect(getRemoteState).not.toHaveBeenCalled();
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.dodo.subId).toBe('sub-new');
+  });
 });
 
 describe('EntitlementService.isAiEntitled', () => {
