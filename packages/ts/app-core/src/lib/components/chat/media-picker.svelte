@@ -305,7 +305,7 @@
 
 			<!-- Results -->
 			<div
-				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto px-2 pb-2"
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
 				onscroll={onScroll}
 			>
 				{#if clips.unavailable}
@@ -427,7 +427,9 @@
 					<Input bind:value={emojiQuery} placeholder="Search your emoji…" class="h-9 pl-9" />
 				</div>
 			</div>
-			<div class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto px-2 pb-2">
+			<div
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
+			>
 				{#if myEmoji.unavailable}
 					{@render teach(
 						'Custom emoji need a Pendi server.',
@@ -472,7 +474,9 @@
 			</div>
 		{:else}
 			<!-- Saved gifs (Klipy-saved urls + self-uploaded, server-side WebP) -->
-			<div class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto p-2">
+			<div
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2"
+			>
 				{#if savedUnavailable}
 					{@render teach(
 						'Saved gifs need a Pendi server.',

@@ -23,7 +23,6 @@
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { renderMessageTokens, isEmojiOnly } from '$lib/message-emoji-render.js';
 	import EmojiChip from './emoji-chip.svelte';
-	import { KLIPY_WATERMARK } from '$lib/klipy-brand.js';
 
 	let {
 		message,
@@ -175,7 +174,7 @@
 					<button
 						type="button"
 						onclick={() => openLightbox(a)}
-						class="relative overflow-hidden rounded-lg bg-muted"
+						class="overflow-hidden rounded-lg bg-muted"
 						aria-label="Open video"
 					>
 						<video
@@ -186,7 +185,6 @@
 							playsinline
 							class="max-h-80 max-w-full object-contain"
 						></video>
-						{#if a.source === 'klipy'}{@render klipyMark()}{/if}
 					</button>
 				{:else}
 					{@const imgClass =
@@ -198,24 +196,15 @@
 					<button
 						type="button"
 						onclick={() => openLightbox(a)}
-						class="relative overflow-hidden rounded-lg bg-muted"
+						class="overflow-hidden rounded-lg bg-muted"
 						aria-label={a.title ?? 'Open image'}
 					>
 						<img src={a.previewUrl ?? a.url} alt={a.title ?? ''} loading="lazy" class={imgClass} />
-						{#if a.source === 'klipy'}{@render klipyMark()}{/if}
 					</button>
 				{/if}
 			{/each}
 		</div>
 	{/if}
-{/snippet}
-
-{#snippet klipyMark()}
-	<!-- KLIPY brand guideline: semi-transparent white watermark, bottom-left, on
-	     sent KLIPY media only (source 'klipy'); user uploads are never marked. -->
-	<span class="pointer-events-none absolute bottom-1 left-1 [&_svg]:h-3.5 [&_svg]:w-auto">
-		{@html KLIPY_WATERMARK}
-	</span>
 {/snippet}
 
 {#snippet embedsView()}
