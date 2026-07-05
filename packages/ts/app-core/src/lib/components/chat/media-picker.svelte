@@ -9,6 +9,7 @@
 	import { clips } from '$lib/clips-store.svelte.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { KLIPY_POWERED_BY } from '$lib/klipy-brand.js';
 	import type { EmojiInsert } from './editor/emoji-node.js';
 
 	// A composer-anchored picker for GIFs / stickers / clips / memes (Klipy). Tap
@@ -282,7 +283,9 @@
 				<Search
 					class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
 				/>
-				<Input bind:value={query} placeholder={`Search ${kindLabel}…`} class="h-9 pl-9" />
+				<!-- KLIPY brand guideline (required): identify the content source in the
+				     search placeholder, with KLIPY fully capitalized. -->
+				<Input bind:value={query} placeholder="Search KLIPY" class="h-9 pl-9" />
 			</div>
 
 			<!-- Category chips (browse) -->
@@ -408,9 +411,12 @@
 				{/if}
 			</div>
 
-			<p class="border-t px-3 py-1.5 text-center text-[10px] text-muted-foreground">
-				Powered by Klipy
-			</p>
+			<!-- KLIPY brand guideline: the official "Powered by KLIPY" lockup, kept
+			     visible while the picker is open. The wordmark rides currentColor so it
+			     reads on any theme; the chicken keeps KLIPY's brand colors. -->
+			<div class="flex items-center justify-center border-t px-3 py-2 text-muted-foreground">
+				<span class="inline-flex [&_svg]:h-4 [&_svg]:w-auto">{@html KLIPY_POWERED_BY}</span>
+			</div>
 		{:else if activeTab === 'emoji'}
 			<!-- Custom emoji / sticker library -->
 			<div class="p-2">
