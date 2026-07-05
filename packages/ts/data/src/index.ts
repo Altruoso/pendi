@@ -135,3 +135,15 @@ export {
   type MessageReactionRow,
   type ReactionSummaryRow,
 } from "./repositories/message-reaction.repository";
+export {
+  SubscriptionRepository,
+  BillingEventRepository,
+  TrialLedgerRepository,
+  BillingTombstoneRepository,
+  AiUsageRepository,
+  AccessCodeRepository,
+  BillingConfigRepository,
+  type EventClaim,
+  type TombstoneRow,
+  type TombstoneStatus,
+} from "./repositories/billing.repository";

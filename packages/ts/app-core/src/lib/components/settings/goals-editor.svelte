@@ -23,6 +23,7 @@
 	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 
@@ -327,7 +328,7 @@
 				</div>
 			{/if}
 
-			{#if !aiHidden}
+			{#if !aiHidden && subscription.aiEntitled}
 				<Button
 					type="button"
 					variant="ghost"

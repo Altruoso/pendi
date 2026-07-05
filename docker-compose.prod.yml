@@ -107,6 +107,21 @@ services:
       # Google Places (New) — the onboarding/weather location picker. Optional;
       # without it location search falls back to Open-Meteo geocoding.
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      # ── Billing / AI paywall ──────────────────────────────────────────────
+      # Dodo (web/desktop). Absent → hosted AI is Free-only (no checkout/portal).
+      # DODO_ENV: test | live. The webhook secret verifies the Dodo webhook HMAC.
+      DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
+      DODO_PAYMENTS_WEBHOOK_SECRET: ${DODO_PAYMENTS_WEBHOOK_SECRET:-}
+      DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
+      DODO_ENV: ${DODO_ENV:-test}
+      # RevenueCat (iOS/Android stores). Absent → mobile IAP validation is inert.
+      REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
+      REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
+      REVENUECAT_ENTITLEMENT_ID: ${REVENUECAT_ENTITLEMENT_ID:-pendi_ai}
+      # Comma-separated userIds allowed to grant entitlement from SANDBOX events
+      # in production (QA only). BILLING_SKIP_BACKFILL=true skips the Free seed.
+      BILLING_SANDBOX_USER_IDS: ${BILLING_SANDBOX_USER_IDS:-}
+      BILLING_SKIP_BACKFILL: ${BILLING_SKIP_BACKFILL:-}
       # Chat messaging tunables (optional; sensible defaults baked in).
       MESSAGE_EMBEDS_ENABLED: ${MESSAGE_EMBEDS_ENABLED:-}
       MESSAGE_ATTACHMENT_MAX_BYTES: ${MESSAGE_ATTACHMENT_MAX_BYTES:-}

@@ -203,6 +203,7 @@ export class ChatService {
             ok,
             latencyMs,
             usage: { inputTokens, outputTokens },
+            userId,
           }),
       });
     } finally {

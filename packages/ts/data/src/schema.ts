@@ -55,6 +55,12 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS library_item SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS message_reaction SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS dashboard SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS subscription SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS billing_event SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS trial_ledger SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS billing_cancel_tombstone SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS ai_usage SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS access_code SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -113,5 +119,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS library_item_user_shortcode ON library_item FIELDS user, shortcode;
     DEFINE INDEX IF NOT EXISTS reaction_message ON message_reaction FIELDS message;
     DEFINE INDEX IF NOT EXISTS reaction_user ON message_reaction FIELDS user;
+    DEFINE INDEX IF NOT EXISTS subscription_tier ON subscription FIELDS tier;
+    DEFINE INDEX IF NOT EXISTS ai_usage_user_day ON ai_usage FIELDS user, day;
+    DEFINE INDEX IF NOT EXISTS access_code_code ON access_code FIELDS code UNIQUE;
   `);
 }

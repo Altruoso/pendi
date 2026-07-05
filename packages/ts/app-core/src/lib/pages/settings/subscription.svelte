@@ -1,0 +1,232 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import type { PublicBillingConfig } from '@pendi/types';
+	import { CreditCard, Mail, TriangleAlert, Sparkles } from '@lucide/svelte';
+	import { Button } from '@pendi/ui/button';
+	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
+	import {
+		subscription,
+		openBillingPortal,
+		formatBillingPrice,
+		billingIntervalShort
+	} from '$lib/subscription.svelte.js';
+	import AiUpsell from '$lib/components/billing/ai-upsell.svelte';
+
+	// The user-facing billing home. Read/manage the same one-record entitlement the
+	// whole app reads. Standalone modes (on-device / BYOK) have nothing to bill, so
+	// this degrades to a plain note. AI is a feature, never a gate: an unentitled
+	// hosted user sees the warm upsell, never a dead end.
+	const local = $derived(runtime.mode() === 'on-device' || runtime.mode() === 'byok');
+
+	let config = $state<PublicBillingConfig | null>(null);
+	let emailing = $state(false);
+	let opening = $state(false);
+
+	onMount(() => {
+		void subscription.hydrate();
+		if (!local)
+			api
+				.getPublicBillingConfig()
+				.then((c) => (config = c))
+				.catch(() => {
+					/* price line just stays hidden */
+				});
+	});
+
+	function fmt(iso?: string): string {
+		if (!iso) return '';
+		const t = Date.parse(iso);
+		if (Number.isNaN(t)) return '';
+		return new Intl.DateTimeFormat(undefined, {
+			month: 'short',
+			day: 'numeric',
+			year: 'numeric'
+		}).format(t);
+	}
+
+	const tierLabel = $derived(
+		subscription.tier === 'trial'
+			? 'Free trial'
+			: subscription.tier === 'comp'
+				? 'Complimentary access'
+				: subscription.tier === 'paid'
+					? 'Pendi AI'
+					: 'Free'
+	);
+
+	const statusLine = $derived.by(() => {
+		const s = subscription;
+		if (s.tier === 'comp') return 'Pendi AI is on, on the house.';
+		if (s.status === 'grace') return 'There is a payment issue. Update your card to keep Pendi AI.';
+		if (s.tier === 'trial')
+			return s.trialEndsAt
+				? `Free trial ends ${fmt(s.trialEndsAt)}.`
+				: 'Your free trial is active.';
+		if (s.cancelAtPeriodEnd)
+			return s.expiresAt
+				? `Set to cancel ${fmt(s.expiresAt)}. You keep Pendi AI until then.`
+				: 'Set to cancel at the end of this period. You keep Pendi AI until then.';
+		return s.expiresAt ? `Renews ${fmt(s.expiresAt)}.` : 'Pendi AI is on.';
+	});
+
+	const priceSuffix = $derived(
+		config?.enabled
+			? `, then ${formatBillingPrice(config.price)}/${billingIntervalShort(config.price)}`
+			: ''
+	);
+
+	const webManaged = $derived(subscription.manageOn === 'web');
+	const storeManaged = $derived(
+		subscription.manageOn === 'ios' || subscription.manageOn === 'android'
+	);
+	const storeText = $derived(
+		subscription.manageOn === 'ios'
+			? 'Manage or cancel in the App Store: open Settings, tap your name, then Subscriptions.'
+			: 'Manage or cancel in Google Play: open the Play Store, tap your profile, then Payments & subscriptions.'
+	);
+
+	const usage = $derived(subscription.usage);
+	const usagePct = $derived.by(() => {
+		const u = usage;
+		if (!u || u.tokenBudget == null || u.tokenBudget <= 0) return 0;
+		return Math.min(100, Math.round((u.tokensUsed / u.tokenBudget) * 100));
+	});
+
+	async function portal() {
+		opening = true;
+		try {
+			await openBillingPortal();
+		} catch (e) {
+			toast.error((e as Error).message || 'Could not open the billing portal.');
+		} finally {
+			opening = false;
+		}
+	}
+
+	async function emailLink() {
+		emailing = true;
+		try {
+			const r = await api.sendManagementLink('update_card');
+			if (r.sent) toast.success('We emailed you a secure link to manage your subscription.');
+			else toast.error('We could not send a management link right now.');
+		} catch {
+			toast.error('We could not send a management link right now.');
+		} finally {
+			emailing = false;
+		}
+	}
+</script>
+
+<header class="mb-8 space-y-1">
+	<h1 class="font-display text-2xl font-semibold tracking-tight">Subscription</h1>
+	<p class="text-sm text-muted-foreground">Your Pendi AI plan, billing, and access codes.</p>
+</header>
+
+{#if local}
+	<div class="flex items-start gap-3 rounded-xl border p-4">
+		<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+			<Sparkles class="size-5" />
+		</span>
+		<div class="min-w-0">
+			<p class="font-medium">Nothing to bill</p>
+			<p class="text-sm text-muted-foreground">
+				Pendi AI runs on your device or your own key here, so there is no subscription. Everything
+				stays yours.
+			</p>
+		</div>
+	</div>
+{:else if !subscription.loaded}
+	<div class="rounded-xl border p-4 text-sm text-muted-foreground">Loading your plan…</div>
+{:else if !subscription.aiEntitled}
+	<div class="rounded-xl border p-6">
+		<AiUpsell />
+	</div>
+{:else}
+	<div class="space-y-4">
+		<!-- Plan card -->
+		<div class="rounded-xl border p-4">
+			<div class="flex items-center justify-between gap-3">
+				<div class="flex items-center gap-3">
+					<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+						<CreditCard class="size-5 text-primary" />
+					</span>
+					<div>
+						<p class="font-medium">{tierLabel}{priceSuffix}</p>
+						<p class="text-sm text-muted-foreground">{statusLine}</p>
+					</div>
+				</div>
+			</div>
+
+			{#if usage && usage.tokenBudget != null}
+				<div class="mt-4">
+					<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+						<div
+							class="h-full rounded-full bg-primary transition-all"
+							style="width: {usagePct}%"
+						></div>
+					</div>
+					<p class="mt-1.5 text-xs text-muted-foreground">
+						{usagePct}% of this period used{usage.resetsAt
+							? ` · resets ${fmt(usage.resetsAt)}`
+							: ''}
+					</p>
+				</div>
+			{/if}
+		</div>
+
+		{#if subscription.billingWarning}
+			<div class="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+				<TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-600" />
+				<p class="text-sm">{subscription.billingWarning}</p>
+			</div>
+		{/if}
+
+		{#if subscription.duplicateBilling}
+			<div class="rounded-xl border p-4 text-sm text-muted-foreground">
+				It looks like you have more than one active subscription. Reach out to support and we will
+				sort out any double billing.
+			</div>
+		{/if}
+
+		<!-- Management, routed by where the subscription lives -->
+		{#if webManaged}
+			<div class="space-y-3 rounded-xl border p-4">
+				<div>
+					<p class="font-medium">Manage your subscription</p>
+					<p class="text-sm text-muted-foreground">
+						Update your card or cancel anytime. Cancelling keeps Pendi AI until the end of your
+						current period.
+					</p>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<Button variant="outline" size="sm" onclick={portal} disabled={opening}>
+						<CreditCard class="size-4" />
+						{opening ? 'Opening…' : 'Open billing portal'}
+					</Button>
+					<Button variant="ghost" size="sm" onclick={emailLink} disabled={emailing}>
+						<Mail class="size-4" />
+						{emailing ? 'Sending…' : 'Email me a management link'}
+					</Button>
+				</div>
+			</div>
+		{:else if storeManaged}
+			<div class="rounded-xl border p-4">
+				<p class="font-medium">Manage your subscription</p>
+				<p class="mt-1 text-sm text-muted-foreground">{storeText}</p>
+			</div>
+		{:else if subscription.tier !== 'comp'}
+			<div class="rounded-xl border p-4">
+				<p class="font-medium">Manage your subscription</p>
+				<p class="mt-1 text-sm text-muted-foreground">
+					We will email you a secure link to manage or cancel your subscription.
+				</p>
+				<Button class="mt-3" variant="outline" size="sm" onclick={emailLink} disabled={emailing}>
+					<Mail class="size-4" />
+					{emailing ? 'Sending…' : 'Email me a management link'}
+				</Button>
+			</div>
+		{/if}
+	</div>
+{/if}

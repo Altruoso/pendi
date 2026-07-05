@@ -112,7 +112,9 @@ export class PurgeService {
          OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
        DELETE circle_member WHERE user = $uid
          OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
-       DELETE circle WHERE owner = $uid;`,
+       DELETE circle WHERE owner = $uid;
+       DELETE type::record('subscription', $uid);
+       DELETE ai_usage WHERE user = $uid;`,
       { uid: userId },
     );
     await this.friendships.purgeFor(userId);

@@ -71,6 +71,15 @@ import { ConfigRepository } from "./repositories/config.repository";
 import { LlmHubRepository } from "./repositories/llm-hub.repository";
 import { LibraryRepository } from "./repositories/library.repository";
 import { MessageReactionRepository } from "./repositories/message-reaction.repository";
+import {
+  AccessCodeRepository,
+  AiUsageRepository,
+  BillingConfigRepository,
+  BillingEventRepository,
+  BillingTombstoneRepository,
+  SubscriptionRepository,
+  TrialLedgerRepository,
+} from "./repositories/billing.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -122,6 +131,13 @@ export interface PendiRepositories {
   llmHub: LlmHubRepository;
   library: LibraryRepository;
   messageReactions: MessageReactionRepository;
+  subscriptions: SubscriptionRepository;
+  billingEvents: BillingEventRepository;
+  trialLedger: TrialLedgerRepository;
+  billingTombstones: BillingTombstoneRepository;
+  aiUsage: AiUsageRepository;
+  accessCodes: AccessCodeRepository;
+  billingConfig: BillingConfigRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -175,5 +191,12 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     llmHub: new LlmHubRepository(handle),
     library: new LibraryRepository(handle),
     messageReactions: new MessageReactionRepository(handle),
+    subscriptions: new SubscriptionRepository(handle),
+    billingEvents: new BillingEventRepository(handle),
+    trialLedger: new TrialLedgerRepository(handle),
+    billingTombstones: new BillingTombstoneRepository(handle),
+    aiUsage: new AiUsageRepository(handle),
+    accessCodes: new AccessCodeRepository(handle),
+    billingConfig: new BillingConfigRepository(handle),
   };
 }

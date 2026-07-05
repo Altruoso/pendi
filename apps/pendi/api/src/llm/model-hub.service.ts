@@ -2,9 +2,11 @@ import {
   Injectable,
   Logger,
   type OnApplicationBootstrap,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
+import { EntitlementService } from '../billing/entitlement.service';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
 import type {
@@ -60,6 +62,9 @@ export class ModelHubService implements OnApplicationBootstrap {
     anthropic: AnthropicProvider,
     sarvam: SarvamProvider,
     private readonly hub: LlmHubRepository,
+    // Optional so the pure-unit spec can construct the hub without the billing
+    // graph; DI supplies it in the app (BillingModule is @Global).
+    @Optional() private readonly entitlement?: EntitlementService,
   ) {
     this.providers = { anthropic, sarvam };
 
@@ -263,6 +268,8 @@ export class ModelHubService implements OnApplicationBootstrap {
       ok: boolean;
       latencyMs: number;
       usage?: LlmUsage;
+      /** When set, the tokens also land in the user's `ai_usage` (paywall budget). */
+      userId?: string;
     },
   ): void {
     const day = new Date().toISOString().slice(0, 10);
@@ -274,6 +281,7 @@ export class ModelHubService implements OnApplicationBootstrap {
       call.latencyMs,
       call.usage,
       day,
+      call.userId,
     );
   }
 
@@ -286,6 +294,7 @@ export class ModelHubService implements OnApplicationBootstrap {
     latencyMs: number,
     usage: LlmResponse['usage'],
     day: string,
+    userId?: string,
   ): void {
     void this.hub
       .record({
@@ -305,5 +314,16 @@ export class ModelHubService implements OnApplicationBootstrap {
           `Could not record model-hub metric: ${(err as Error).message}`,
         ),
       );
+    // Per-user token metering for the paywall's rolling budget — best-effort +
+    // non-blocking, exactly like the global metric above. Only when a userId is
+    // threaded through (chat today; other features as they pass it).
+    if (userId) {
+      void this.entitlement
+        ?.recordTokens(
+          userId,
+          (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0),
+        )
+        .catch(() => undefined);
+    }
   }
 }

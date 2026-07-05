@@ -48,6 +48,7 @@
 		"@tauri-apps/plugin-log": "^2.8.0",
 		"@tauri-apps/plugin-opener": "^2.5.0",
 		"@tauri-apps/plugin-store": "^2.2.0",
+		"@dodopayments/better-auth": "^1.6.3",
 		"better-auth": "^1.6.15",
 		"clsx": "^2.1.1",
 		"surrealdb": "^2.0.3",

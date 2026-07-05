@@ -34,6 +34,7 @@
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
 	import { api } from '$lib/api.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
@@ -309,7 +310,11 @@
 			},
 			openJournal: (date) => openJournal(date),
 			openFeedItem: (item) => (articleItem = item),
-			generateMotivation: (opts) => api.generateMotivation(opts),
+			// Skip the AI call entirely when the hosted user isn't AI-entitled — the
+			// widget already falls back to its warm lines on a null (AI is a feature,
+			// never a gate). Local/BYOK stays entitled, so it still asks.
+			generateMotivation: (opts) =>
+				subscription.aiEntitled ? api.generateMotivation(opts) : Promise.resolve(null),
 			refreshPlan: (opts) => refreshQuiet(false, opts?.force ?? false),
 			// The your-day widget OWNS the full timeline detail; the app keeps the
 			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the

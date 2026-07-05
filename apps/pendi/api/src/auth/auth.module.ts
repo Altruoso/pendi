@@ -5,6 +5,10 @@ import type { Surreal } from 'surrealdb';
 import { connectSurreal } from '@pendi/data';
 import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
+import { BillingDeletionService } from '../billing/billing-deletion.service';
+import { EntitlementService } from '../billing/entitlement.service';
+import { DodoBillingProvider } from '../billing/providers/dodo.provider';
+import { buildDodoAuthPlugin } from '../billing/dodo-auth-plugin';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
 import { AuthGuard } from './auth.guard';
@@ -41,18 +45,40 @@ const AUTH_DB = Symbol('AUTH_DB');
     },
     {
       provide: BETTER_AUTH,
-      inject: [AUTH_DB, MAIL_SENDER, ConfigService, PurgeService, CacheService],
+      inject: [
+        AUTH_DB,
+        MAIL_SENDER,
+        ConfigService,
+        PurgeService,
+        CacheService,
+        BillingDeletionService,
+        DodoBillingProvider,
+        EntitlementService,
+      ],
       useFactory: (
         db: Surreal,
         mail: MailSender,
         config: ConfigService,
         purge: PurgeService,
         cache: CacheService,
-      ): AuthInstance =>
-        createAuth({
+        billingDeletion: BillingDeletionService,
+        dodo: DodoBillingProvider,
+        entitlement: EntitlementService,
+      ): AuthInstance => {
+        const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement);
+        return createAuth({
           db,
           mail,
-          onDeleteUser: (userId) => purge.deleteAllUserData(userId),
+          // The Dodo checkout/portal/webhook plugin (absent → Free-only).
+          extraPlugins: dodoPlugin ? [dodoPlugin] : [],
+          // Money-safety FIRST: tombstone + cancel what we control while the
+          // account and its subscription still exist, THEN erase. Billing never
+          // blocks deletion — `onBeforeDelete` swallows failures and defers them
+          // to the cancel-retry cron (which works off the tombstone's ids).
+          onDeleteUser: async (userId) => {
+            await billingDeletion.onBeforeDelete(userId);
+            await purge.deleteAllUserData(userId);
+          },
           // Only hand Better Auth a session cache when a REAL Valkey/Redis is
           // connected — the in-memory fallback would silently drop sessions
           // across API restarts.
@@ -128,7 +154,8 @@ const AUTH_DB = Symbol('AUTH_DB');
           nativeRedirectScheme:
             config.get<string>('OAUTH_NATIVE_REDIRECT')?.trim() ||
             'pendi://auth/callback',
-        }),
+        });
+      },
     },
     AuthGuard,
   ],

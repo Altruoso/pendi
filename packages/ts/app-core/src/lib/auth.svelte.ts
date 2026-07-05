@@ -3,6 +3,7 @@ import { getAuthClient, getToken, clearToken } from './auth-client.js';
 import { setToken } from './token.js';
 import { runtime } from './runtime.js';
 import { notifications } from './notifications.svelte.js';
+import { subscription } from './subscription.svelte.js';
 
 export interface SignupInput {
 	name: string;
@@ -104,6 +105,9 @@ class AuthStore {
 		// Register this device for push (native FCM/APNs). No-op on web/on-device;
 		// fire-and-forget so a permission prompt never blocks the auth flow.
 		void notifications.registerIfEnabled();
+		// Pull the hosted-AI entitlement so the paywall/upsell surfaces know
+		// whether this user has AI. Fire-and-forget — never blocks the auth flow.
+		void subscription.hydrate();
 	}
 
 	/** Restore the session from a stored bearer token, if any. */
@@ -118,6 +122,8 @@ class AuthStore {
 					name: data.user.name
 				};
 				void notifications.registerIfEnabled();
+				// Hydrate the hosted-AI entitlement for the restored session.
+				void subscription.hydrate();
 			} else {
 				clearToken();
 				this.user = null;
@@ -173,6 +179,8 @@ class AuthStore {
 		} finally {
 			clearToken();
 			this.user = null;
+			// Drop the entitlement so the next account starts fail-closed.
+			subscription.reset();
 		}
 	}
 

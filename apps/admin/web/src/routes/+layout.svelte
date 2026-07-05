@@ -14,6 +14,7 @@
 		ScrollText,
 		Flag,
 		Cpu,
+		CreditCard,
 		Settings,
 		LogOut,
 		ShieldCheck
@@ -50,6 +51,7 @@
 		{ href: '/data', label: 'Data', icon: Database },
 		{ href: '/audit', label: 'Audit log', icon: ScrollText },
 		{ href: '/model-hub', label: 'Model hub', icon: Cpu },
+		{ href: '/billing', label: 'Billing', icon: CreditCard },
 		{ href: '/settings', label: 'Settings', icon: Settings }
 	];
 

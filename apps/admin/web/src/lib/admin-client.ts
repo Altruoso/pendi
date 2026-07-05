@@ -1,6 +1,14 @@
 import { ADMIN_API_URL } from './config';
 import { getToken, clearToken } from './token';
 import type { ListParams, ListResult, Overview, ResourceMeta, Row, UserDetail } from './types';
+import type {
+	AccessCode,
+	BillingConfig,
+	LimitsConfig,
+	SubStatus,
+	SubscriptionRecord,
+	SubTier
+} from '@pendi/types';
 
 /** The community/support Discord config singleton. */
 export interface DiscordConfig {
@@ -62,6 +70,44 @@ export interface LlmOverview {
 	featureProviders: Record<string, string[]>;
 	overrides: Record<string, LlmRouteOverride>;
 	metrics: LlmMetrics;
+}
+
+// ── Billing / paywall (pricing, token limits, access codes, support) ─────────
+
+export type { AccessCode, BillingConfig, LimitsConfig, SubscriptionRecord, SubTier, SubStatus };
+
+/** The per-user support view (subscription + usage rollup — no message content). */
+export interface UserBillingView {
+	user: { id: string; email: string; name: string };
+	subscription: SubscriptionRecord | null;
+	usage: {
+		tier: SubTier;
+		status: SubStatus | null;
+		aiEntitled: boolean;
+		tokenBudget: number | null;
+		periodDays: number;
+		burstPerMinute: number;
+		tokensThisPeriod: number;
+		tokensToday: number;
+		day: string;
+		sinceDay: string;
+	};
+	flags: {
+		trialConsumed: boolean;
+		abuse: boolean;
+		tombstoned: boolean;
+		tombstoneStatus: string | null;
+	};
+}
+
+/** Body for issuing a new access/discount code. */
+export interface CreateCodeInput {
+	code?: string;
+	kind: AccessCode['kind'];
+	value?: number;
+	maxRedemptions?: number;
+	expiresAt?: string;
+	note?: string;
 }
 
 export class AdminApiError extends Error {
@@ -200,5 +246,33 @@ export const adminApi = {
 		request<unknown>('/llm/routes', {
 			method: 'PUT',
 			body: JSON.stringify({ features })
+		}),
+
+	// Billing — pricing, per-tier token limits, access codes, per-user support
+	getPricing: () => request<BillingConfig>('/billing/pricing'),
+	setPricing: (body: BillingConfig) =>
+		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
+	getLimits: () => request<LimitsConfig>('/billing/limits'),
+	setLimits: (body: LimitsConfig) =>
+		request<LimitsConfig>('/billing/limits', { method: 'PUT', body: JSON.stringify(body) }),
+	listCodes: () => request<AccessCode[]>('/billing/codes'),
+	createCode: (body: CreateCodeInput) =>
+		request<AccessCode>('/billing/codes', { method: 'POST', body: JSON.stringify(body) }),
+	revokeCode: (id: string) =>
+		request<AccessCode>(`/billing/codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
+	userBilling: (id: string) => request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}`),
+	grantComp: (id: string, body: { kind?: string; days?: number; note?: string }) =>
+		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	revokeComp: (id: string) =>
+		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp/revoke`, {
+			method: 'POST'
+		}),
+	addBillingNote: (id: string, note: string) =>
+		request<{ ok: true }>(`/billing/users/${encodeURIComponent(id)}/note`, {
+			method: 'POST',
+			body: JSON.stringify({ note })
 		})
 };

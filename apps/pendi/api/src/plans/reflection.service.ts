@@ -6,6 +6,7 @@ import type { BalanceReflectionResponse, QuotaReport } from '@pendi/types';
 import { HealthSnapshotRepository } from '@pendi/data';
 import { ProfileRepository } from '../profile/profile.repository';
 import { CacheService } from '../cache/cache.service';
+import { EntitlementService } from '../billing/entitlement.service';
 import { PlansService } from './plans.service';
 
 /**
@@ -28,6 +29,7 @@ export class ReflectionService {
     private readonly plans: PlansService,
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly cache: CacheService,
+    private readonly ent: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -129,7 +131,10 @@ export class ReflectionService {
     };
 
     const fallback = this.heuristic(day.quota, sleptActual, tense);
-    if (!this.client) return { date, text: fallback, aiAvailable: false };
+    // Hosted-AI reflection is gated; an unentitled user gets the deterministic
+    // heuristic caption (the Free floor), never a hard failure or an upsell.
+    if (!this.client || !(await this.ent.isAiEntitled(userId)))
+      return { date, text: fallback, aiAvailable: false };
 
     const hash = createHash('sha256')
       .update(JSON.stringify(facts))

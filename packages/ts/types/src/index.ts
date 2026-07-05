@@ -2337,6 +2337,13 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
     stepId: z.string(),
     assigneeId: z.string().optional(),
   }),
+  /**
+   * The signed-in user's subscription / entitlement changed (trial started,
+   * charged, cancelled, refunded, grace, comp granted/revoked, …). Coarse and
+   * payload-less on purpose: the client NEVER trusts a value in the event — it
+   * always refetches `GET /subscription` for the authoritative entitlement.
+   */
+  z.object({ type: z.literal("subscription.changed") }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -4147,6 +4154,10 @@ export const NotificationCategory = z.enum([
   "friendRequests",
   "circleInvites",
   "stories",
+  // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
+  // a subscription charge reminder is legally required, so it is never
+  // user-suppressible (the sender treats a missing pref key as "always on").
+  "billing",
 ]);
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
@@ -4171,6 +4182,278 @@ export const SupportConfig = z.object({
 });
 export type SupportConfig = z.infer<typeof SupportConfig>;
 
+// ── Billing & entitlement ────────────────────────────────────────────────────
+// The paywall gates ONLY Pendi-hosted AI. BYOK + on-device (local) are exempt.
+// One `subscription:<userId>` record is the single source of truth; every AI
+// gate reads only it. Providers (Dodo, RevenueCat, comp-codes, future Stripe)
+// normalize their events into this shape — see `NormalizedSubEvent`.
+
+/** Lifecycle status a subscription source can be in. Provider-agnostic. */
+export const SubStatus = z.enum([
+  "trialing",
+  "active",
+  "grace", // dunning / billing-issue window; access RETAINED until graceUntil
+  "paused", // Android SUBSCRIPTION_PAUSED
+  "refunded", // immediate revoke
+  "disputed", // chargeback opened → immediate revoke
+  "canceled", // cancel scheduled; access kept until period end
+  "expired",
+]);
+export type SubStatus = z.infer<typeof SubStatus>;
+
+/** The user-facing tier, derived from the active source(s). */
+export const SubTier = z.enum(["free", "trial", "paid", "comp"]);
+export type SubTier = z.infer<typeof SubTier>;
+
+/** Which billing backend an entitlement source came from. */
+export const BillingProviderKind = z.enum(["dodo", "rc", "comp", "stripe"]);
+export type BillingProviderKind = z.infer<typeof BillingProviderKind>;
+
+/** The platform a user can actively manage their subscription on. */
+export const ManagementPlatform = z.enum(["web", "ios", "android", "none"]);
+export type ManagementPlatform = z.infer<typeof ManagementPlatform>;
+
+/** Fields every provider source normalizes to, so `isSourceActive` is uniform. */
+const SubSourceBase = {
+  status: SubStatus,
+  /** Effective access-until (ISO). Access is retained until this instant. */
+  expiresAt: z.iso.datetime().optional(),
+  /** Dunning/grace window end (ISO); takes precedence over expiresAt in grace. */
+  graceUntil: z.iso.datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
+};
+
+/** Dodo (web/desktop) source on the subscription record. */
+export const DodoSource = z.object({
+  ...SubSourceBase,
+  customerId: z.string().optional(),
+  subId: z.string().optional(),
+  trialEndsAt: z.iso.datetime().optional(),
+  currentPeriodEnd: z.iso.datetime().optional(),
+  cancelAtPeriodEnd: z.boolean().optional(),
+});
+export type DodoSource = z.infer<typeof DodoSource>;
+
+/** RevenueCat (iOS/Android store) source on the subscription record. */
+export const RcSource = z.object({
+  ...SubSourceBase,
+  subId: z.string().optional(),
+  /** RC `store` field: app_store | play_store | mac_app_store | … */
+  store: z.string().optional(),
+});
+export type RcSource = z.infer<typeof RcSource>;
+
+/** Access-/discount-code (comp) source on the subscription record. */
+export const CompSource = z.object({
+  ...SubSourceBase,
+  code: z.string(),
+  kind: z.enum(["free_forever", "free_days", "percent_off"]),
+});
+export type CompSource = z.infer<typeof CompSource>;
+
+/**
+ * The single source of truth, keyed `subscription:<userId>`. `aiEntitled` is a
+ * DERIVED mirror = any source active; never set it by hand — recompute it from
+ * the sources on every write.
+ */
+export const SubscriptionRecord = z.object({
+  id: z.string().optional(), // meta::id(id) === userId
+  tier: SubTier,
+  aiEntitled: z.boolean(),
+  dodo: DodoSource.optional(),
+  rc: RcSource.optional(),
+  comp: CompSource.optional(),
+  /** Which pre-charge reminder buckets already fired this trial. */
+  remindersSent: z.array(z.enum(["d3", "d2", "d1", "d0"])).optional(),
+  /** The platform the user actively subscribed on (management routing). */
+  managementPlatform: ManagementPlatform.optional(),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type SubscriptionRecord = z.infer<typeof SubscriptionRecord>;
+
+/**
+ * The normalized event every provider adapter produces from a webhook or an
+ * IAP validation. `EntitlementService.applyEvent` is the ONLY consumer.
+ */
+export const NormalizedSubEvent = z.object({
+  provider: BillingProviderKind,
+  userId: z.string(),
+  status: SubStatus,
+  currentPeriodEnd: z.iso.datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
+  graceUntil: z.iso.datetime().optional(),
+  trialEndsAt: z.iso.datetime().optional(),
+  cancelAtPeriodEnd: z.boolean().optional(),
+  customerId: z.string().optional(),
+  subId: z.string().optional(),
+  store: z.string().optional(),
+  /** Stable provider event id — backs two-phase idempotency. */
+  eventId: z.string(),
+  /** Production vs sandbox — sandbox never grants prod entitlement. */
+  environment: z.enum(["production", "sandbox"]),
+});
+export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
+
+/** A source's active-ness. Pure + shared by client and server. Refund/dispute
+ *  are an immediate-revoke override regardless of any remaining expiry. */
+export function isSourceActive(
+  s:
+    | { status: SubStatus; expiresAt?: string; graceUntil?: string }
+    | undefined
+    | null,
+  nowMs: number,
+): boolean {
+  if (!s) return false;
+  if (s.status === "refunded" || s.status === "disputed") return false;
+  // `canceled` = cancellation SCHEDULED — access is retained until the paid
+  // period ends (the `now < until` check below gates it). `paused` is NOT here:
+  // an Android pause revokes access until it auto-resumes.
+  if (
+    !(
+      s.status === "active" ||
+      s.status === "trialing" ||
+      s.status === "grace" ||
+      s.status === "canceled"
+    )
+  )
+    return false;
+  const until = s.graceUntil ?? s.expiresAt;
+  if (!until) return true; // active with no known expiry → treat as active
+  return nowMs < Date.parse(until);
+}
+
+/** Rolling token-usage summary surfaced to the client (for the warm
+ *  "limit reached, resets in N" state — never an upgrade paywall). */
+export const UsageSummary = z.object({
+  tokensUsed: z.number(),
+  tokenBudget: z.number().nullable(),
+  resetsAt: z.iso.datetime().optional(),
+  exhausted: z.boolean(),
+});
+export type UsageSummary = z.infer<typeof UsageSummary>;
+
+/** `GET /subscription` — the client's authoritative entitlement view. The
+ *  client refetches this on every `subscription.changed` SSE. */
+export const EntitlementDTO = z.object({
+  aiEntitled: z.boolean(),
+  tier: SubTier,
+  status: SubStatus.optional(),
+  /** The active source, if any. */
+  source: BillingProviderKind.optional(),
+  /** Where the sub lives (global entitlement). */
+  managementPlatform: ManagementPlatform,
+  /** Where THIS client can self-manage; "none" ⇒ show read-only + email link. */
+  manageOn: ManagementPlatform,
+  expiresAt: z.iso.datetime().optional(),
+  trialEndsAt: z.iso.datetime().optional(),
+  cancelAtPeriodEnd: z.boolean().optional(),
+  /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
+  billingWarning: z.string().optional(),
+  /** True when both a Dodo and a store sub are active (double-billing). */
+  duplicateBilling: z.boolean().optional(),
+  usage: UsageSummary.optional(),
+});
+export type EntitlementDTO = z.infer<typeof EntitlementDTO>;
+
+/** A resolved price (minor units, e.g. 1000 = $10.00). */
+export const BillingPrice = z.object({
+  amount: z.number(),
+  currency: z.string(),
+  interval: z.enum(["month", "year"]).default("month"),
+});
+export type BillingPrice = z.infer<typeof BillingPrice>;
+
+/** `config:billing` — admin-managed pricing. Flat $10/mo now; `regions` +
+ *  `providerRefs` make regional pricing a DATA change later, not a code change. */
+export const BillingConfig = z.object({
+  plan: z.string().default("personal"),
+  trialDays: z.number().default(7),
+  default: BillingPrice,
+  /** Region code → price. Resolved by user region, falling back to `default`. */
+  regions: z.record(z.string(), BillingPrice).default({}),
+  providerRefs: z
+    .object({
+      dodo: z
+        .object({
+          productId: z.string().optional(),
+          priceIds: z.record(z.string(), z.string()).optional(),
+        })
+        .optional(),
+      appstore: z.object({ productId: z.string().optional() }).optional(),
+      playstore: z.object({ productId: z.string().optional() }).optional(),
+    })
+    .default({}),
+  enabled: z.boolean().default(true),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type BillingConfig = z.infer<typeof BillingConfig>;
+
+/** `GET /config/billing` — the public slice the checkout UI needs. */
+export const PublicBillingConfig = z.object({
+  trialDays: z.number(),
+  price: BillingPrice,
+  enabled: z.boolean(),
+});
+export type PublicBillingConfig = z.infer<typeof PublicBillingConfig>;
+
+/** Per-tier token limits. Generous / abuse-only; admin-tunable without redeploy. */
+export const TierLimits = z.object({
+  /** Rolling token budget per period; null = unlimited. */
+  tokenBudget: z.number().nullable().default(null),
+  /** Rolling-window length in days. */
+  periodDays: z.number().default(30),
+  /** Cheap per-minute request burst cap. */
+  burstPerMinute: z.number().default(30),
+});
+export type TierLimits = z.infer<typeof TierLimits>;
+
+/** `config:limits` — token budgets keyed by tier. */
+export const LimitsConfig = z.object({
+  free: TierLimits,
+  trial: TierLimits,
+  paid: TierLimits,
+  comp: TierLimits,
+  updatedAt: z.iso.datetime().optional(),
+});
+export type LimitsConfig = z.infer<typeof LimitsConfig>;
+
+/** Access/discount code kinds an admin can issue. */
+export const AccessCodeKind = z.enum([
+  "free_forever",
+  "free_days",
+  "percent_off",
+]);
+export type AccessCodeKind = z.infer<typeof AccessCodeKind>;
+
+/** An admin-issued access/discount code (reviewer & tester bypass). */
+export const AccessCode = z.object({
+  id: z.string().optional(),
+  code: z.string(),
+  kind: AccessCodeKind,
+  /** free_days → number of days; percent_off → 1-100. */
+  value: z.number().optional(),
+  maxRedemptions: z.number().optional(),
+  redemptions: z.number().default(0),
+  expiresAt: z.iso.datetime().optional(),
+  note: z.string().optional(),
+  revoked: z.boolean().default(false),
+  createdAt: z.iso.datetime().optional(),
+  createdBy: z.string().optional(),
+});
+export type AccessCode = z.infer<typeof AccessCode>;
+
+/** `POST /billing/redeem-code`. */
+export const RedeemCodeRequest = z.object({ code: z.string().min(1) });
+export type RedeemCodeRequest = z.infer<typeof RedeemCodeRequest>;
+
+/** `POST /billing/iap/validate` — the client asks the server to reconcile its
+ *  store purchase via RevenueCat (the server never trusts the client receipt). */
+export const IapValidateRequest = z.object({
+  platform: z.enum(["ios", "android", "macos"]),
+  productId: z.string().optional(),
+});
+export type IapValidateRequest = z.infer<typeof IapValidateRequest>;
+
 /** Deep-link payload carried with a push (all values are strings — FCM/APNs/Web
  *  Push only allow string data). Drives tap routing on every client. */
 export const PushNotificationData = z.object({
@@ -4180,6 +4463,7 @@ export const PushNotificationData = z.object({
     "friendAccepted",
     "circleInvite",
     "story",
+    "billing",
   ]),
   conversationId: z.string().optional(),
   circleId: z.string().optional(),

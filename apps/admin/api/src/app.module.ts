@@ -13,6 +13,7 @@ import { UsersModule } from './users/users.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { OverviewModule } from './overview/overview.module';
 import { LlmModule } from './llm/llm.module';
+import { BillingModule } from './billing/billing.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { LlmModule } from './llm/llm.module';
     ModerationModule,
     OverviewModule,
     LlmModule,
+    BillingModule,
   ],
   controllers: [AppController],
   // Default-deny: every route is gated by the admin allowlist unless @Public().

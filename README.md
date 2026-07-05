@@ -77,6 +77,10 @@ its **default** endpoint, but may switch to a self-hosted instance at runtime.
 PUBLIC_API_URL=http://localhost:3000/api
 ```
 
+For **mobile dev** (`tauri android|ios dev`) the phone reaches your local stack over a
+Cloudflare tunnel — auto-started per run, or a stable named one you configure. See
+[docs/DEV_TUNNEL.md](docs/DEV_TUNNEL.md).
+
 ## Testing the web client against the API
 
 The home page shows a small connectivity indicator (`API connected · <url>`).

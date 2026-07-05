@@ -9,6 +9,7 @@
 	import { Button } from '@pendi/ui/button';
 	import AccountForm from '$lib/components/account-form.svelte';
 	import OnboardingWizard from '$lib/components/onboarding-wizard.svelte';
+	import OnboardingPayment from '$lib/components/onboarding-payment.svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { saveProfile } from '$lib/profile.js';
 	import { takePendingConsent } from '$lib/consent.js';
@@ -19,6 +20,9 @@
 	const steps = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'];
 	// True once the account exists (signed up or already signed in) → show the acts.
 	let accountDone = $state(false);
+	// True once the profile is saved → show the (new-signup-only) Payment step:
+	// Pendi AI's free trial. Skippable — the deterministic app works on Free.
+	let showPayment = $state(false);
 
 	const initialData = {
 		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
@@ -50,7 +54,10 @@
 				// profile carries proof of Privacy/Terms acceptance.
 				const consent = takePendingConsent();
 				await saveProfile(consent ? { ...f.data, consent } : f.data);
-				await goto(resolve('/'));
+				// New signups land on the Payment step (Pendi AI's free trial) before
+				// the app. It's skippable and self-skips when billing is off, so a
+				// self-hosted / billing-disabled instance flows straight through.
+				showPayment = true;
 			}
 		}
 	});
@@ -103,7 +110,9 @@
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
-	{#if awaitingVerification}
+	{#if showPayment}
+		<OnboardingPayment onDone={() => goto(resolve('/'))} />
+	{:else if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
 			<p class="text-muted-foreground">

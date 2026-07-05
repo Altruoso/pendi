@@ -1,11 +1,30 @@
 import { Global, Module, type Provider } from '@nestjs/common';
-import { ConfigRepository, LlmHubRepository } from '@pendi/data';
+import {
+  AccessCodeRepository,
+  AiUsageRepository,
+  BillingConfigRepository,
+  BillingTombstoneRepository,
+  ConfigRepository,
+  LlmHubRepository,
+  SubscriptionRepository,
+  TrialLedgerRepository,
+} from '@pendi/data';
 import { DbService } from './db.service';
 
-// The admin app mostly queries the DB directly, but app-config + model-hub
-// writes reuse shared @pendi/data repositories so the main API reads/writes the
-// exact same shape. DbService implements the package's DbHandle (has getDb()).
-const sharedRepos = [ConfigRepository, LlmHubRepository] as const;
+// The admin app mostly queries the DB directly, but app-config + model-hub +
+// billing writes reuse shared @pendi/data repositories so the main API
+// reads/writes the exact same shape. DbService implements the package's
+// DbHandle (has getDb()).
+const sharedRepos = [
+  ConfigRepository,
+  LlmHubRepository,
+  BillingConfigRepository,
+  AccessCodeRepository,
+  SubscriptionRepository,
+  AiUsageRepository,
+  TrialLedgerRepository,
+  BillingTombstoneRepository,
+] as const;
 const repoProviders: Provider[] = sharedRepos.map((Repo) => ({
   provide: Repo,
   useFactory: (db: DbService) => new Repo(db),

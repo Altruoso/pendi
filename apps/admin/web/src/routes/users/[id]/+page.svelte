@@ -7,7 +7,7 @@
 	import { Textarea } from '@pendi/ui/textarea';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { ArrowLeft, MailCheck, LogOut, Trash2, Ban, ShieldCheck } from '@lucide/svelte';
-	import { adminApi } from '$lib/admin-client';
+	import { adminApi, type UserBillingView } from '$lib/admin-client';
 	import { fmtDate, relTime } from '$lib/format';
 	import type { ResourceMeta, UserDetail } from '$lib/types';
 	import ResourceExplorer from '$lib/components/resource-explorer.svelte';
@@ -17,6 +17,7 @@
 	const id = $derived(page.params.id ?? '');
 
 	let detail = $state<UserDetail | null>(null);
+	let billing = $state<UserBillingView | null>(null);
 	let meta = $state<ResourceMeta[]>([]);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
@@ -53,10 +54,22 @@
 		}
 	}
 
+	// A non-invasive billing/AI snapshot (subscription + usage rollup). Failures
+	// here never block the rest of the 360 view.
+	async function loadBilling() {
+		billing = null;
+		try {
+			billing = await adminApi.userBilling(id);
+		} catch {
+			/* billing view is best-effort */
+		}
+	}
+
 	// Refetch when the route id changes.
 	$effect(() => {
 		void id;
 		void reload();
+		void loadBilling();
 	});
 
 	async function verifyEmail() {
@@ -248,6 +261,57 @@
 				{/key}
 			</div>
 		{/if}
+
+		<!-- Billing & AI -->
+		<section class="space-y-2">
+			<div class="flex items-center justify-between">
+				<h2 class="text-sm font-semibold">Billing &amp; AI</h2>
+				<a
+					href={`/billing?user=${encodeURIComponent(id)}`}
+					class="text-xs text-muted-foreground hover:text-foreground"
+				>
+					Open in Billing
+				</a>
+			</div>
+			{#if billing}
+				{@const b = billing}
+				<div class="rounded-xl bg-card p-4 ring-1 ring-border">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<Badge variant="secondary" class="capitalize">{b.usage.tier}</Badge>
+						{#if b.usage.status}<Badge variant="outline">{b.usage.status}</Badge>{/if}
+						<Badge variant="secondary" class={b.usage.aiEntitled ? '' : 'text-muted-foreground'}>
+							{b.usage.aiEntitled ? 'AI entitled' : 'AI off'}
+						</Badge>
+						{#if b.flags.trialConsumed}<Badge variant="secondary">trial consumed</Badge>{/if}
+						{#if b.flags.abuse}
+							<Badge variant="secondary" class="text-destructive">abuse flagged</Badge>
+						{/if}
+						{#if b.flags.tombstoned}
+							<Badge variant="secondary" class="text-destructive">tombstoned</Badge>
+						{/if}
+					</div>
+					<div class="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+						<span>
+							Tokens this period
+							<span class="font-semibold text-foreground tabular-nums">
+								{b.usage.tokensThisPeriod.toLocaleString()}</span
+							>{b.usage.tokenBudget != null ? ` / ${b.usage.tokenBudget.toLocaleString()}` : ' / ∞'}
+						</span>
+						<span>
+							Today
+							<span class="font-semibold text-foreground tabular-nums"
+								>{b.usage.tokensToday.toLocaleString()}</span
+							>
+						</span>
+						<span>Window {b.usage.periodDays}d</span>
+					</div>
+				</div>
+			{:else}
+				<p class="text-sm text-muted-foreground">
+					No billing record yet — this account is on Free.
+				</p>
+			{/if}
+		</section>
 
 		<!-- Profile -->
 		<section class="space-y-2">

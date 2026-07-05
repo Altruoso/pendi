@@ -303,7 +303,29 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}) => prefs,
 		getVapidKey: async () => null,
 		getNotificationInbox: async () => [],
-		markNotificationRead: async () => {}
+		markNotificationRead: async () => {},
+
+		// ── Billing & entitlement (the hosted-AI paywall) ──────────────────────
+		// On-device / BYOK is EXEMPT by construction — there is no server, no card,
+		// nothing to gate. `getEntitlement` returns a fully-entitled comp result so
+		// the shared subscription store never renders a paywall here, and the public
+		// config reports the paywall disabled. Management + IAP validation are
+		// genuinely server-bound (no-op / server-only).
+		getEntitlement: async () => ({
+			aiEntitled: true,
+			tier: 'comp' as const,
+			managementPlatform: 'none' as const,
+			manageOn: 'none' as const
+		}),
+		getPublicBillingConfig: async () => ({
+			trialDays: 7,
+			price: { amount: 0, currency: 'USD', interval: 'month' as const },
+			enabled: false
+		}),
+		redeemCode: () => serverOnly('Billing'),
+		validateIap: () => serverOnly('Billing'),
+		// Nothing to manage locally — a benign no-op rather than an error.
+		sendManagementLink: async () => ({ sent: false })
 	};
 
 	const impl = {

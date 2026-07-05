@@ -9,16 +9,28 @@
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { ChatToolUse } from '@pendi/types';
+	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
-	import { Sparkles, Send, Square, Trash2, Wrench, CalendarCheck, Mic } from '@lucide/svelte';
+	import {
+		Sparkles,
+		Send,
+		Square,
+		Trash2,
+		Wrench,
+		CalendarCheck,
+		Mic,
+		Clock3
+	} from '@lucide/svelte';
 	import { createDictation, type DictationController } from '$lib/voice/dictation.svelte.js';
 	import DictationErrorDialog from '$lib/voice/dictation-error-dialog.svelte';
+	import AiUpsell from '$lib/components/billing/ai-upsell.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import {
 		bumpLifeSignal,
@@ -42,9 +54,12 @@
 		planUpdated?: boolean;
 	};
 
-	let view = $state<'auth' | 'guest' | 'unavailable' | 'ready'>('auth');
+	let view = $state<'auth' | 'guest' | 'unavailable' | 'upsell' | 'ready'>('auth');
 	let bubbles = $state<Bubble[]>([]);
 	let draft = $state('');
+	// A warm "you've reached your Pendi AI limit" notice (429), with the reset
+	// time when known. Distinct from the upsell — an entitled user is never upsold.
+	let quotaNotice = $state<string | null>(null);
 
 	// A preview card is interactive only while it's the latest, unanswered one:
 	// once the user replies (a user bubble lands after it) the preview is settled,
@@ -99,10 +114,31 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
+	/** Warm "limit reached" copy for a 429, with the reset time when known. */
+	function limitMessage(err: PendiAiError): string {
+		const resetsAt = err.usage?.resetsAt;
+		const when = resetsAt ? relativeReset(resetsAt) : '';
+		return when
+			? `You've reached your Pendi AI limit for now. It resets ${when}.`
+			: err.message || "You've reached your Pendi AI limit for now.";
+	}
+
+	/** A gentle relative time ("in about 3 hours", "tomorrow") for a reset. */
+	function relativeReset(iso: string): string {
+		const ms = Date.parse(iso) - Date.now();
+		if (Number.isNaN(ms) || ms <= 0) return 'soon';
+		const hours = Math.round(ms / 3_600_000);
+		if (hours < 1) return 'in under an hour';
+		if (hours < 24) return `in about ${hours} hour${hours === 1 ? '' : 's'}`;
+		const days = Math.round(hours / 24);
+		return days <= 1 ? 'tomorrow' : `in ${days} days`;
+	}
+
 	async function send(text?: string) {
 		const message = (text ?? draft).trim();
 		if (!message || streaming) return;
 		dictation?.stop();
+		quotaNotice = null;
 		draft = '';
 		bubbles = [
 			...bubbles,
@@ -150,7 +186,19 @@
 				}
 			}
 		} catch (err) {
-			if ((err as Error).name !== 'AbortError') {
+			if (err instanceof PendiAiError) {
+				if (err.isEntitlement) {
+					// Entitlement lapsed (e.g. a trial ended mid-session) — swap the
+					// whole surface to the warm upsell rather than an error bubble.
+					void subscription.hydrate();
+					view = 'upsell';
+				} else {
+					// Over the token budget / burst cap — an entitled user is NEVER
+					// upsold; show a warm resets-soon notice inline.
+					quotaNotice = limitMessage(err);
+					patch((b) => ({ ...b, text: b.text || quotaNotice! }));
+				}
+			} else if ((err as Error).name !== 'AbortError') {
 				patch((b) => ({ ...b, text: b.text || "Couldn't reach Pendi just now." }));
 			}
 		} finally {
@@ -222,10 +270,22 @@
 			view = 'guest';
 			return;
 		}
+		// Know the entitlement before deciding WHY the chat might be off, so an
+		// unentitled hosted user gets the warm upsell (not the key-missing copy).
+		await subscription.hydrate();
+		await loadChat();
+	});
+
+	// Resolve capabilities + history into a view. Reused after an access-code
+	// redeem in the upsell so the chat re-enters without a full page reload.
+	async function loadChat() {
 		try {
 			const caps = await api.getChatCapabilities();
 			if (!caps.available) {
-				view = 'unavailable';
+				// A hosted user who simply isn't AI-entitled → warm upsell. A missing
+				// server key (or self-hosted / on-device with no BYOK key) → teach copy.
+				view =
+					!subscription.aiEntitled && runtime.mode() !== 'on-device' ? 'upsell' : 'unavailable';
 				return;
 			}
 			const history = await api.getChatHistory();
@@ -239,7 +299,7 @@
 		} catch {
 			view = 'unavailable';
 		}
-	});
+	}
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
@@ -255,6 +315,10 @@
 				Tell Pendi what changed — it adjusts your day and keeps your life in one place.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
+		</div>
+	{:else if view === 'upsell'}
+		<div class="flex flex-1 flex-col items-center justify-center px-2">
+			<AiUpsell onRedeemed={() => void loadChat()} />
 		</div>
 	{:else if view === 'unavailable'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
@@ -367,6 +431,15 @@
 			{/each}
 		</div>
 
+		{#if quotaNotice}
+			<div
+				class="mb-2 flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+				aria-live="polite"
+			>
+				<Clock3 class="mt-0.5 size-3.5 shrink-0" />
+				<span>{quotaNotice}</span>
+			</div>
+		{/if}
 		{#if dictating}
 			<p class="px-1 pb-1 text-xs text-muted-foreground" aria-live="polite">
 				<span class="font-medium text-primary">Listening…</span>

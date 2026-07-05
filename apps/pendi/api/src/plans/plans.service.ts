@@ -41,6 +41,7 @@ import {
 import { OverrideRepository, ScheduleRepository } from './plans.repository';
 import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
+import { EntitlementService } from '../billing/entitlement.service';
 import { AvailabilityNotifierService } from './availability-notifier.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 import {
@@ -88,6 +89,7 @@ export class PlansService {
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
+    private readonly ent: EntitlementService,
   ) {}
 
   /**
@@ -321,7 +323,11 @@ export class PlansService {
       profile,
       health,
       pursuits,
-      refine: opts.refine,
+      // AI copy-refinement is a hosted-AI accelerator → gate it on entitlement.
+      // The deterministic plan above is untouched (the Free floor), and any
+      // previously-saved warm copy still shows; only a NEW Claude rewrite is
+      // withheld from unentitled users. (`&&` short-circuits when refine=false.)
+      refine: (opts.refine ?? false) && (await this.ent.isAiEntitled(userId)),
       refresh: opts.refresh,
     });
   }

@@ -35,6 +35,7 @@ import { RealtimeModule } from './realtime/realtime.module';
 import { StoriesModule } from './stories/stories.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AppConfigModule } from './config/config.module';
+import { BillingModule } from './billing/billing.module';
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { AppConfigModule } from './config/config.module';
     StoriesModule,
     NotificationsModule,
     AppConfigModule,
+    BillingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

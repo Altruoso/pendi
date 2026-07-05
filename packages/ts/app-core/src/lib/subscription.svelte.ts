@@ -1,0 +1,219 @@
+import type {
+	BillingPrice,
+	EntitlementDTO,
+	ManagementPlatform,
+	SubStatus,
+	SubTier,
+	UsageSummary
+} from '@pendi/types';
+import { api } from './api.js';
+import { runtime } from './runtime.js';
+import { onLive } from './live.js';
+import { auth } from './auth.svelte.js';
+import { getAuthClient } from './auth-client.js';
+
+/**
+ * Reactive entitlement state for the hosted-AI paywall. ONE source of truth the
+ * whole app reads to decide whether Pendi AI is available to this user.
+ *
+ * The paywall gates ONLY Pendi-hosted AI. BYOK / on-device (local) mode is
+ * exempt by construction — `runtime.mode() === 'on-device'` short-circuits every
+ * read to fully-entitled, so a local profile is never sent to a paywall (and the
+ * fetch is skipped entirely). A signed-out hosted user is NOT entitled (fail
+ * closed) so an upsell never flashes as "available".
+ *
+ * Hydrated on `auth.restore()` / login (see auth.svelte.ts) and refetched on the
+ * coarse `subscription.changed` SSE — the client never trusts the event payload,
+ * it always re-reads `GET /subscription`.
+ */
+const LOCAL_ENTITLED: EntitlementDTO = {
+	aiEntitled: true,
+	tier: 'comp',
+	managementPlatform: 'none',
+	manageOn: 'none'
+};
+
+class SubscriptionStore {
+	/** The last authoritative view fetched from the server (hosted mode only). */
+	private dto = $state<EntitlementDTO | null>(null);
+	/** True once a hydrate has settled (or was skipped for local / signed-out). */
+	loaded = $state(false);
+	/** Coalesces concurrent hydrates — awaiting always resolves after the current
+	 *  fetch settles, so a caller that awaits reads the freshest state. */
+	private inflight: Promise<void> | null = null;
+
+	/** Standalone (BYOK / on-device) — never paywalled, no hosted server to ask.
+	 *  The paywall gates ONLY Pendi-hosted AI. */
+	private get local(): boolean {
+		const mode = runtime.mode();
+		return mode === 'on-device' || mode === 'byok';
+	}
+
+	/** The effective entitlement view: a fully-entitled stand-in in local mode,
+	 *  else the last fetched DTO (null until the first hosted hydrate). */
+	get current(): EntitlementDTO | null {
+		return this.local ? LOCAL_ENTITLED : this.dto;
+	}
+
+	/** Whether Pendi AI is available to this user. Local → always true; hosted
+	 *  signed-out / pre-hydrate → false (fail closed). */
+	get aiEntitled(): boolean {
+		return this.local ? true : (this.dto?.aiEntitled ?? false);
+	}
+
+	get tier(): SubTier {
+		return this.current?.tier ?? 'free';
+	}
+	get status(): SubStatus | undefined {
+		return this.current?.status;
+	}
+	get usage(): UsageSummary | undefined {
+		return this.current?.usage;
+	}
+	get managementPlatform(): ManagementPlatform {
+		return this.current?.managementPlatform ?? 'none';
+	}
+	get manageOn(): ManagementPlatform {
+		return this.current?.manageOn ?? 'none';
+	}
+	get billingWarning(): string | undefined {
+		return this.current?.billingWarning;
+	}
+	get trialEndsAt(): string | undefined {
+		return this.current?.trialEndsAt;
+	}
+	get expiresAt(): string | undefined {
+		return this.current?.expiresAt;
+	}
+	get cancelAtPeriodEnd(): boolean {
+		return this.current?.cancelAtPeriodEnd ?? false;
+	}
+	get duplicateBilling(): boolean {
+		return this.current?.duplicateBilling ?? false;
+	}
+
+	/** True while the user has AI, but a card/dunning issue needs attention. */
+	get hasBillingWarning(): boolean {
+		return !!this.billingWarning;
+	}
+
+	/**
+	 * Load the entitlement view. Local mode skips the fetch (entitled by
+	 * construction); a signed-out hosted user clears to not-entitled (fail
+	 * closed). A transient fetch failure keeps the last-known view so a network
+	 * blip never suddenly paywalls an entitled user.
+	 */
+	async hydrate(): Promise<void> {
+		if (this.local) {
+			this.loaded = true;
+			return;
+		}
+		if (!auth.isLoggedIn) {
+			this.dto = null;
+			this.loaded = true;
+			return;
+		}
+		if (this.inflight) return this.inflight;
+		this.inflight = (async () => {
+			try {
+				this.dto = await api.getEntitlement();
+			} catch {
+				// Keep the last-known DTO on a blip; only an explicit signed-out clears.
+			} finally {
+				this.inflight = null;
+				this.loaded = true;
+			}
+		})();
+		return this.inflight;
+	}
+
+	/** Clear on logout so the next account starts from a fresh (fail-closed) read. */
+	reset(): void {
+		this.dto = null;
+		this.loaded = false;
+	}
+}
+
+export const subscription = new SubscriptionStore();
+
+// Refetch on any entitlement change (trial started, charged, cancelled, comp
+// granted/revoked, …). The event is payload-less on purpose — we re-read the
+// authoritative `GET /subscription` rather than trust anything in the event.
+onLive('subscription.changed', () => void subscription.hydrate());
+
+// ── Dodo hosted checkout / portal (better-auth dodopaymentsClient plugin) ──────
+// The published client plugin only infers server endpoints (`$InferServerPlugin`),
+// so the `dodopayments.*` actions aren't in the auth client's static type. We
+// narrow them here in ONE place with a typed cast, and expose clean helpers.
+
+interface DodoAuthActions {
+	checkout: (opts: { slug?: string; productId?: string }) => Promise<{
+		data?: { url?: string; redirect?: boolean } | null;
+		error?: { message?: string } | null;
+	}>;
+	customer: {
+		portal: () => Promise<{
+			data?: { url?: string; redirect?: boolean } | null;
+			error?: { message?: string } | null;
+		}>;
+	};
+}
+
+function dodo(): DodoAuthActions {
+	return (getAuthClient() as unknown as { dodopayments: DodoAuthActions }).dodopayments;
+}
+
+/**
+ * Open Dodo hosted checkout for the plan `slug` (default `pendi`). The endpoint
+ * answers with the hosted-checkout URL; we navigate the tab to it. Throws on a
+ * provider error so the caller can surface it. (Web only — a native shell should
+ * open this in the system browser via a one-time-token handoff instead.)
+ */
+export async function startCheckout(slug = 'pendi'): Promise<void> {
+	const res = await dodo().checkout({ slug });
+	if (res?.error) throw new Error(res.error.message ?? 'Could not start checkout.');
+	const url = res?.data?.url;
+	if (url && typeof window !== 'undefined') {
+		window.location.href = url;
+		return;
+	}
+	// No URL and no error means the plugin already redirected (or isn't wired);
+	// nothing more to do here.
+}
+
+/** Open the Dodo customer portal (self-manage: update card, cancel). */
+export async function openBillingPortal(): Promise<void> {
+	const res = await dodo().customer.portal();
+	if (res?.error) throw new Error(res.error.message ?? 'Could not open the billing portal.');
+	const url = res?.data?.url;
+	if (url && typeof window !== 'undefined') window.location.href = url;
+}
+
+// ── Price formatting (shared by the upsell + onboarding disclosure) ────────────
+
+/** Format a price (minor units, e.g. 1000 → "$10") for display. Drops cents when
+ *  the amount is whole so a flat $10/mo reads clean. */
+export function formatBillingPrice(price: BillingPrice): string {
+	const major = price.amount / 100;
+	try {
+		return new Intl.NumberFormat(undefined, {
+			style: 'currency',
+			currency: price.currency || 'USD',
+			minimumFractionDigits: Number.isInteger(major) ? 0 : 2,
+			maximumFractionDigits: 2
+		}).format(major);
+	} catch {
+		// Unknown currency code → a plain amount + code.
+		return `${major} ${price.currency || 'USD'}`;
+	}
+}
+
+/** "month" | "year" for the billing interval (used after the price: "$10/mo"). */
+export function billingIntervalLabel(price: BillingPrice): 'month' | 'year' {
+	return price.interval === 'year' ? 'year' : 'month';
+}
+
+/** Short interval suffix: "mo" | "yr". */
+export function billingIntervalShort(price: BillingPrice): 'mo' | 'yr' {
+	return price.interval === 'year' ? 'yr' : 'mo';
+}

@@ -21,6 +21,8 @@ import {
   SuggestProjectPlanResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
+import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService } from '../plans/plans.service';
 import { SuggestService } from './suggest.service';
@@ -39,6 +41,7 @@ export class SuggestController {
 
   /** Post-edit judge: should we offer an AI re-tune for this day? Cheap. */
   @Post('plans/assess')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async assess(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
@@ -51,6 +54,7 @@ export class SuggestController {
 
   /** AI "more ideas" for goals / amenities / feeds, personalized to the profile. */
   @Post('suggest')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestMore(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
@@ -65,6 +69,7 @@ export class SuggestController {
   /** Prefill the exam-prep form from an exam name (the "✨ Autofill" button).
    *  Optional accelerator — the manual form & presets work without a key. */
   @Post('exams/suggest')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestExam(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
@@ -78,6 +83,7 @@ export class SuggestController {
 
   /** Tag a free-text amenity with capabilities (heuristics + AI when keyed). */
   @Post('projects/suggest-plan')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestProjectPlan(
     @Body() body: unknown,
   ): Promise<SuggestProjectPlanResponse> {
@@ -87,6 +93,7 @@ export class SuggestController {
   }
 
   @Post('amenities/enrich')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async enrich(@Body() body: unknown): Promise<EnrichAmenityResponse> {
     const parsed = EnrichRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
@@ -96,6 +103,7 @@ export class SuggestController {
   /** One warm line for the Motivator widget, sized to the tile (`maxWords`). An
    *  accelerator only — no key → `text: null` and the widget uses its warm lines. */
   @Post('motivation')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async motivation(@Body() body: unknown): Promise<GenerateMotivationResponse> {
     const parsed = GenerateMotivationRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);

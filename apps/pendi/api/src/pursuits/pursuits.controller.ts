@@ -24,6 +24,8 @@ import {
 } from '@pendi/types';
 import { sortPursuits } from '@pendi/engine';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
+import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { PursuitsService } from './pursuits.service';
 import { GameClassifierService } from './game-classifier.service';
 
@@ -133,6 +135,7 @@ export class PursuitsController {
 
   /** Open-ended setup (amenity) or finishable story (pursuit)? */
   @Post('classify')
+  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async classify(@Body() body: unknown): Promise<ClassifyGameResponse> {
     const parsed = ClassifyGameRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
