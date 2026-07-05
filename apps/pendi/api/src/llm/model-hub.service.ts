@@ -219,6 +219,7 @@ export class ModelHubService implements OnApplicationBootstrap {
   async complete(
     feature: LlmFeature,
     req: Omit<LlmRequest, 'model'>,
+    userId?: string,
   ): Promise<LlmResponse | null> {
     const overrides = await this.currentOverrides();
     const resolved = this.resolve(feature, overrides[feature]);
@@ -238,6 +239,7 @@ export class ModelHubService implements OnApplicationBootstrap {
         Date.now() - t0,
         res.usage,
         day,
+        userId,
       );
       return res;
     } catch (err) {
@@ -249,6 +251,7 @@ export class ModelHubService implements OnApplicationBootstrap {
         Date.now() - t0,
         undefined,
         day,
+        userId,
       );
       throw err;
     }

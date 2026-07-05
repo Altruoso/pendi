@@ -45,16 +45,35 @@ export class RevenueCatBillingProvider implements BillingProvider {
     }
     const body = (await res.json()) as RcSubscriberResponse;
     const ent = body.subscriber?.entitlements?.[this.entitlementId];
-    const env: NormalizedSubEvent['environment'] = 'production';
     if (!ent) {
       return {
         provider: 'rc',
         userId,
         status: 'expired',
         eventId: `rc-reconcile-${userId}-none`,
-        environment: env,
+        environment: 'production',
       };
     }
+    // Environment isolation: a sandbox / TestFlight receipt validated through
+    // the IAP path must NOT grant production entitlement. RC reports sandbox-ness
+    // on the SUBSCRIPTION (or the non-subscription transaction for a one-time
+    // grant), not the entitlement, so resolve it via the entitlement's linked
+    // product across both maps. Only genuinely-absent backing data falls back to
+    // 'production' (so a real prod sub is never dropped). The webhook path
+    // already reads the real environment from the event.
+    const productId = ent.product_identifier;
+    const sub = productId
+      ? body.subscriber?.subscriptions?.[productId]
+      : undefined;
+    const nonSubs = productId
+      ? body.subscriber?.non_subscriptions?.[productId]
+      : undefined;
+    const isSandbox =
+      sub?.is_sandbox === true ||
+      (Array.isArray(nonSubs) && nonSubs.some((t) => t?.is_sandbox === true));
+    const env: NormalizedSubEvent['environment'] = isSandbox
+      ? 'sandbox'
+      : 'production';
     const expiresAt = ent.expires_date ?? undefined;
     const active = !expiresAt || Date.parse(expiresAt) > Date.now();
     return {
@@ -91,7 +110,14 @@ export class RevenueCatBillingProvider implements BillingProvider {
   parseWebhook(payload: unknown): NormalizedSubEvent | null {
     const evt = (payload as { event?: RcWebhookEvent })?.event;
     if (!evt?.app_user_id || !evt.type) return null;
-    const status = RC_STATUS[evt.type];
+    // A store refund surfaces as EXPIRATION with expiration_reason REFUND — map
+    // it to an immediate-revoke `refunded` (not a graceful `expired`) so access
+    // ends now and abuse is flagged. Validate against live RC payloads when the
+    // mobile clients ship (#99/#100).
+    const status =
+      evt.type === 'EXPIRATION' && evt.expiration_reason === 'REFUND'
+        ? 'refunded'
+        : RC_STATUS[evt.type];
     if (!status) return null; // informational events (e.g. TEST) → ignore
     const expiresAt = evt.expiration_at_ms
       ? new Date(evt.expiration_at_ms).toISOString()
@@ -112,6 +138,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
         evt.id ??
         `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ''}`,
       environment: evt.environment === 'SANDBOX' ? 'sandbox' : 'production',
+      // REFUND_REVERSED is the explicit reversal that may lift a sticky
+      // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
+      // does, even though both map to `active`).
+      reversal: evt.type === 'REFUND_REVERSED' || undefined,
     };
   }
 }
@@ -136,8 +166,16 @@ interface RcEntitlement {
   product_identifier?: string;
   store?: string;
 }
+interface RcSubscription {
+  is_sandbox?: boolean;
+}
 interface RcSubscriberResponse {
-  subscriber?: { entitlements?: Record<string, RcEntitlement> };
+  subscriber?: {
+    entitlements?: Record<string, RcEntitlement>;
+    subscriptions?: Record<string, RcSubscription>;
+    /** One-time / non-renewing purchases: product id → transactions. */
+    non_subscriptions?: Record<string, RcSubscription[]>;
+  };
 }
 interface RcWebhookEvent {
   id?: string;
@@ -147,6 +185,7 @@ interface RcWebhookEvent {
   product_id?: string;
   period_type?: string;
   environment?: string;
+  expiration_reason?: string;
   expiration_at_ms?: number;
   grace_period_expiration_at_ms?: number;
   event_timestamp_ms?: number;

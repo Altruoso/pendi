@@ -53,6 +53,12 @@ export interface ChatTurnDeps {
   /** Optional abort signal — aborts the in-flight model request (the
    *  on-device generator wires the caller's signal here). */
   signal?: AbortSignal;
+  /** Optional mid-turn budget guard, checked before each CONTINUATION model call
+   *  (never the first — the request-start gate already vetted budget). Returning
+   *  false stops the loop GRACEFULLY (persists the partial + closes with `done`),
+   *  so the hosted path halts a turn that has burned the user's token budget
+   *  without an abort-throw. Bounds a single turn's overshoot. */
+  beforeModelCall?: () => boolean | Promise<boolean>;
 }
 
 /**
@@ -144,6 +150,18 @@ export async function runChatTurn(
     let nudged = false;
     let finalContent: Anthropic.ContentBlock[] | null = null;
     for (let loop = 0; loop < MAX_LOOPS; loop++) {
+      // Mid-turn budget stop: the first call always runs (start-gate vetted it);
+      // a continuation call that would push past the token budget stops the loop
+      // gracefully so the partial answer is still streamed + persisted below.
+      if (loop > 0 && deps.beforeModelCall && !(await deps.beforeModelCall())) {
+        const note =
+          "\n\n(Pausing here for now. You've reached your Pendi AI limit, which resets soon.)";
+        // Append to assistantText too, so the persisted + replayed message
+        // matches what the user actually saw streamed.
+        assistantText += note;
+        sink.emit({ type: "text", delta: note });
+        break;
+      }
       const forced = forceToolsNext;
       forceToolsNext = false;
       const callStart = Date.now();

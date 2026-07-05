@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
@@ -28,6 +28,7 @@ import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
 import { ProjectsService } from '../projects/projects.service';
+import { EntitlementService } from '../billing/entitlement.service';
 import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
@@ -71,6 +72,9 @@ export class ChatService {
     private readonly rhythms: RhythmRepository,
     private readonly projectsSvc: ProjectsService,
     private readonly media: MediaService,
+    // Optional so unit/local constructions without the billing module still work;
+    // when present it powers the mid-turn token-budget stop in `streamTurn`.
+    @Optional() private readonly entitlement?: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -163,11 +167,18 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth);
-      const [history, context, model] = await Promise.all([
+      const [history, context, model, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock),
         this.resolveModel(),
+        // Start-of-turn budget snapshot; null = open-access / unlimited tier.
+        (
+          this.entitlement?.budgetSnapshot(userId) ?? Promise.resolve(null)
+        ).catch(() => null),
       ]);
+      // Accumulates THIS turn's tokens so the loop can stop before overshooting
+      // the rolling budget (the request-start gate only saw pre-turn usage).
+      let turnTokens = 0;
       await runChatTurn(message, {
         client: this.client,
         model,
@@ -196,7 +207,8 @@ export class ChatService {
         // Meter each model call into the hub so chat shows up in the admin
         // dashboard. The loop runs on Anthropic (the only provider its agent
         // loop supports), so the provider is always 'anthropic'.
-        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) =>
+        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) => {
+          turnTokens += (inputTokens ?? 0) + (outputTokens ?? 0);
           this.hub.recordUsage('chat', {
             provider: 'anthropic',
             model,
@@ -204,7 +216,12 @@ export class ChatService {
             latencyMs,
             usage: { inputTokens, outputTokens },
             userId,
-          }),
+          });
+        },
+        // Stop before a continuation call that would cross the token budget.
+        beforeModelCall: budget
+          ? () => budget.used + turnTokens < budget.budget
+          : undefined,
       });
     } finally {
       this.busy.delete(userId);

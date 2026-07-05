@@ -35,6 +35,12 @@ interface DodoWebhookPayload {
   data?: DodoSubscription;
 }
 
+/** Grace/dunning window bound. Dodo exposes no explicit dunning deadline, so we
+ *  bound grace to a fixed window from each dunning webhook; a definitive
+ *  expired/failed webhook (or this window elapsing, via the expiry cron) closes
+ *  it. Prevents an unbounded `grace` source that would grant access forever. */
+const DODO_GRACE_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
 /**
  * The Dodo (web/desktop) provider — the first real `BillingProvider`. Structured
  * so a future `StripeBillingProvider` is a drop-in: no billing logic lives
@@ -104,6 +110,7 @@ export class DodoBillingProvider implements BillingProvider {
   async buildEvent(
     payload: DodoWebhookPayload,
     statusHint: SubStatus,
+    reversal = false,
   ): Promise<NormalizedSubEvent | null> {
     const sub = payload.data;
     if (!sub) return null;
@@ -113,7 +120,7 @@ export class DodoBillingProvider implements BillingProvider {
       return null;
     }
     const eventId = `dodo:${payload.type ?? statusHint}:${sub.subscription_id ?? 'na'}:${payload.timestamp ?? ''}`;
-    return this.mapSubscription(sub, userId, eventId, statusHint);
+    return this.mapSubscription(sub, userId, eventId, statusHint, reversal);
   }
 
   private async resolveUserId(sub: DodoSubscription): Promise<string | null> {
@@ -128,6 +135,7 @@ export class DodoBillingProvider implements BillingProvider {
     userId: string,
     eventId: string,
     statusHint?: SubStatus,
+    reversal = false,
   ): NormalizedSubEvent {
     const nextBilling = s.next_billing_date ?? undefined;
     const trialDays = s.trial_period_days ?? 0;
@@ -152,12 +160,20 @@ export class DodoBillingProvider implements BillingProvider {
     } else {
       status = statusHint ?? 'active';
     }
+    // Grace must carry a bounded end so `isSourceActive` (graceUntil ?? expiresAt)
+    // can't treat a dunning source with no next_billing_date as active forever,
+    // and so `findExpiredGrace` (keyed on graceUntil) can close it.
+    const graceUntil =
+      status === 'grace'
+        ? new Date(Date.now() + DODO_GRACE_WINDOW_MS).toISOString()
+        : undefined;
     return {
       provider: 'dodo',
       userId,
       status,
       currentPeriodEnd: nextBilling,
       expiresAt: nextBilling,
+      graceUntil,
       trialEndsAt: status === 'trialing' ? nextBilling : undefined,
       cancelAtPeriodEnd: !!s.cancel_at_next_billing_date,
       customerId: s.customer?.customer_id,
@@ -166,6 +182,9 @@ export class DodoBillingProvider implements BillingProvider {
       // Dodo test/live is a server-config split, not a per-event flag; the key
       // itself is scoped to one mode, so treat every event as production.
       environment: 'production',
+      // Only the dispute-won handler passes reversal=true; it alone may lift a
+      // sticky disputed source (a bare reconcile never sets this).
+      reversal: reversal || undefined,
     };
   }
 

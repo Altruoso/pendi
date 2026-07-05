@@ -249,6 +249,17 @@ export class TrialLedgerRepository extends BaseRepository {
     );
     return rows?.[0]?.abuseFlag === true;
   }
+
+  /** Clear the abuse flag — dispute won / refund reversed, so a vindicated
+   *  customer isn't permanently blocked. UPDATE (not UPSERT): a no-op when the
+   *  ledger row doesn't exist (nothing was ever flagged). */
+  async unflagAbuse(identity: string): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('trial_ledger', $k)
+         SET abuseFlag = false, unflaggedAt = $t;`,
+      { k: this.key(identity), t: new Date().toISOString() },
+    );
+  }
 }
 
 export type TombstoneStatus = "pending" | "cancelled" | "rc_deleted" | "failed";

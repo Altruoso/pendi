@@ -180,12 +180,46 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
 
     try {
-      // Reconcile-via-GET: the authoritative remote state wins over a possibly
-      // stale/out-of-order webhook. A transient reconcile failure THROWS →
-      // outer catch releases the claim → 5xx → provider retries.
+      // Reconcile-via-GET: the authoritative remote state normally wins over a
+      // possibly stale/out-of-order webhook. A transient reconcile failure THROWS
+      // → outer catch releases the claim → 5xx → provider retries. TWO carve-outs
+      // protect a revocation from being silently undone:
+      //  1. A refund/dispute is a PAYMENT-level revocation the subscription-state
+      //     GET does NOT reflect (the sub can still read `active`), so the event
+      //     itself is authoritative — never reconcile it back to active.
+      //  2. Once a source is STORED as refunded/disputed it is STICKY: a routine
+      //     webhook or a bare reconcile-GET for the SAME subscription must not
+      //     resurrect it. Only an explicit provider reversal (dispute won / refund
+      //     reversed), a genuinely NEW subscription (different subId), or a fresh
+      //     revocation moves it off that state.
+      const paymentRevocation =
+        evt.status === 'refunded' || evt.status === 'disputed';
+      const priorSource = (await this.subs.get(evt.userId))?.[
+        this.sourceKeyFor(evt)
+      ];
+      const priorStatus = priorSource?.status;
+      const priorSubId = (priorSource as { subId?: string } | undefined)?.subId;
+      const wasRevoked =
+        priorStatus === 'refunded' || priorStatus === 'disputed';
+      const isReversal = evt.reversal === true;
+      const newSubscription =
+        !!evt.subId && !!priorSubId && evt.subId !== priorSubId;
+      const keepRevoked =
+        wasRevoked && !isReversal && !paymentRevocation && !newSubscription;
+
+      if (keepRevoked) {
+        // Ignore the resurrecting signal; leave the revoked source untouched, and
+        // mark the event processed so the provider's retries don't reprocess it.
+        this.log.warn(
+          `Sticky revocation: ignoring ${evt.status} event ${evt.eventId} for ${evt.userId} (source is ${priorStatus}).`,
+        );
+        await this.events.commit(evt.eventId);
+        return;
+      }
+
       let authoritative = evt;
       const provider = this.providers[evt.provider];
-      if (provider?.getRemoteState) {
+      if (!paymentRevocation && provider?.getRemoteState) {
         const remote = await provider.getRemoteState(evt.userId);
         if (remote) {
           authoritative = {
@@ -198,14 +232,19 @@ export class EntitlementService implements OnApplicationBootstrap {
 
       await this.writeFromEvent(evt.userId, authoritative);
 
-      // Refund/dispute → flag abuse in the deletion-surviving, email-keyed
-      // ledger so `delete → re-signup` with the same identity stays blocked.
+      // Refund/dispute → flag abuse in the deletion-surviving, email-keyed ledger
+      // so `delete → re-signup` with the same identity stays blocked. An EXPLICIT
+      // reversal (dispute won / refund reversed) CLEARS it — never a routine
+      // active/renewal, so a serial refunder can't self-clean the flag.
       if (
         authoritative.status === 'refunded' ||
         authoritative.status === 'disputed'
       ) {
         const email = await this.users.emailById(evt.userId);
         if (email) await this.ledger.flagAbuse(email);
+      } else if (isReversal && wasRevoked) {
+        const email = await this.users.emailById(evt.userId);
+        if (email) await this.ledger.unflagAbuse(email);
       }
 
       // DB is committed above; bust cache AFTER (guards the DEL→GET stale race).
@@ -264,6 +303,17 @@ export class EntitlementService implements OnApplicationBootstrap {
     const active = rec ? this.activeSource(rec, now) : null;
     const mgmt: ManagementPlatform = rec ? this.deriveMgmt(rec, now) : 'none';
     const usage = await this.usageSummary(userId, tier);
+    // Trial eligibility (one trial per email ever; also barred for refund/
+    // dispute abusers) only matters while the user could still start one — i.e.
+    // Free — so the client can suppress the trial CTA for repeat/abusive signups.
+    let trialEligible: boolean | undefined;
+    if (tier === 'free') {
+      const email = await this.users.emailById(userId);
+      trialEligible = email
+        ? !(await this.ledger.hasConsumed(email)) &&
+          !(await this.ledger.hasAbuse(email))
+        : true;
+    }
     return {
       aiEntitled: rec ? this.recEntitled(rec, now) : false,
       tier,
@@ -274,6 +324,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       expiresAt: active?.source.expiresAt,
       trialEndsAt: rec?.dodo?.trialEndsAt,
       cancelAtPeriodEnd: rec?.dodo?.cancelAtPeriodEnd,
+      trialEligible,
       billingWarning: this.billingWarning(rec, now),
       duplicateBilling: this.isDuplicate(rec, now),
       usage,
@@ -298,13 +349,28 @@ export class EntitlementService implements OnApplicationBootstrap {
       this.sandboxAllowed(remote) &&
       !(await this.tombstones.isDenied(userId))
     ) {
-      await this.writeFromEvent(userId, remote);
-      if (remote.status === 'refunded' || remote.status === 'disputed') {
-        const email = await this.users.emailById(userId);
-        if (email) await this.ledger.flagAbuse(email);
+      // Sticky revocation (same rule as applyEvent): a bare reconcile-GET can
+      // NEVER lift a stored refunded/disputed source (the sub GET still reads
+      // active) — only an explicit reversal webhook does. A genuinely NEW
+      // subscription (different subId) is still allowed through.
+      const priorSource = (await this.subs.get(userId))?.[
+        this.sourceKeyFor(remote)
+      ];
+      const priorSubId = (priorSource as { subId?: string } | undefined)?.subId;
+      const wasRevoked =
+        priorSource?.status === 'refunded' ||
+        priorSource?.status === 'disputed';
+      const newSubscription =
+        !!remote.subId && !!priorSubId && remote.subId !== priorSubId;
+      if (!wasRevoked || newSubscription) {
+        await this.writeFromEvent(userId, remote);
+        if (remote.status === 'refunded' || remote.status === 'disputed') {
+          const email = await this.users.emailById(userId);
+          if (email) await this.ledger.flagAbuse(email);
+        }
+        await this.cache.del(entitlementCacheKey(userId));
+        this.realtime.emitToUser(userId, { type: 'subscription.changed' });
       }
-      await this.cache.del(entitlementCacheKey(userId));
-      this.realtime.emitToUser(userId, { type: 'subscription.changed' });
     }
     return this.getEntitlement(userId);
   }
@@ -372,6 +438,31 @@ export class EntitlementService implements OnApplicationBootstrap {
 
   // ── Cron helpers (grace / comp expiry reconcile) ────────────────────────────
 
+  /**
+   * Close a LAPSED grace window — but reconcile-via-GET FIRST, so a lost
+   * recovery webhook can't false-revoke a recovered payer: if the remote is
+   * genuinely active again (renewal succeeded, the recovery webhook was dropped),
+   * write that and keep access; otherwise the window truly lapsed → revoke.
+   */
+  async expireGraceSource(userId: string, key: SourceKey): Promise<void> {
+    const provider = this.providers[key];
+    const remote = provider?.getRemoteState
+      ? await provider.getRemoteState(userId).catch(() => null)
+      : null;
+    if (
+      remote &&
+      (remote.status === 'active' ||
+        remote.status === 'trialing' ||
+        remote.status === 'canceled')
+    ) {
+      await this.writeFromEvent(userId, remote);
+      await this.cache.del(entitlementCacheKey(userId));
+      this.realtime.emitToUser(userId, { type: 'subscription.changed' });
+      return;
+    }
+    await this.expireSource(userId, key);
+  }
+
   /** Force a source to `expired` + recompute (grace/comp-expiry crons). */
   async expireSource(userId: string, key: SourceKey): Promise<void> {
     const rec = await this.subs.get(userId);
@@ -409,6 +500,25 @@ export class EntitlementService implements OnApplicationBootstrap {
   }
 
   /**
+   * A start-of-turn snapshot of the user's rolling token budget, for the chat
+   * loop's mid-turn stop. Null = open-access or an unlimited tier (no cap → the
+   * loop never stops early). The request-start gate only sees usage BEFORE the
+   * turn, so a long multi-call turn could overshoot within that one turn; the
+   * loop accumulates this turn's tokens against `used` and halts once it would
+   * cross `budget`.
+   */
+  async budgetSnapshot(
+    userId: string,
+  ): Promise<{ used: number; budget: number } | null> {
+    if (!this.paymentsConfigured) return null;
+    const rec = await this.subs.get(userId);
+    const tier: SubTier = rec ? this.deriveTier(rec, Date.now()) : 'free';
+    const s = await this.usageSummary(userId, tier);
+    if (s.tokenBudget == null) return null;
+    return { used: s.tokensUsed, budget: s.tokenBudget };
+  }
+
+  /**
    * Enforce the per-minute burst cap + the rolling token budget for the user's
    * tier. Throws 429 `AI_QUOTA_EXCEEDED` when over — a warm "limit reached"
    * signal the client shows as a resets-in-N notice, never an upsell paywall.
@@ -425,7 +535,14 @@ export class EntitlementService implements OnApplicationBootstrap {
     const burst = this.tierBurstLimit(tier, limits);
     if (burst > 0) {
       const minute = Math.floor(now / 60_000);
-      const n = await this.cache.incr(`airate:${userId}:${minute}`, 65);
+      // Fail OPEN on a cache outage: the burst cap is a courtesy throttle, never
+      // a correctness gate, so a Valkey blip must not 500 a paid user's request.
+      let n = 0;
+      try {
+        n = await this.cache.incr(`airate:${userId}:${minute}`, 65);
+      } catch {
+        n = 0;
+      }
       if (n > burst) {
         throw new HttpException(
           {
@@ -572,6 +689,22 @@ export class EntitlementService implements OnApplicationBootstrap {
       tier: 'free' as SubTier,
       aiEntitled: false,
     };
+    // Anchor the grace window to grace ENTRY: if the source is ALREADY in grace
+    // with a deadline, keep it so repeated dunning observations can't roll the
+    // 14-day bound forward indefinitely (a genuine grace→active recovery, or a
+    // fresh grace entry from a non-grace status, still gets a new window).
+    const prior = (
+      rec as Partial<
+        Record<SourceKey, { status?: SubStatus; graceUntil?: string }>
+      >
+    )[key];
+    if (
+      source.status === 'grace' &&
+      prior?.status === 'grace' &&
+      prior.graceUntil
+    ) {
+      (source as { graceUntil?: string }).graceUntil = prior.graceUntil;
+    }
     const merged = { ...rec, [key]: source } as SubscriptionRecord;
     await this.persist(userId, { [key]: source }, merged);
 

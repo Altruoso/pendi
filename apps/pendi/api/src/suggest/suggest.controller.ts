@@ -94,10 +94,13 @@ export class SuggestController {
 
   @Post('amenities/enrich')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
-  async enrich(@Body() body: unknown): Promise<EnrichAmenityResponse> {
+  async enrich(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<EnrichAmenityResponse> {
     const parsed = EnrichRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.suggest.enrichAmenity(parsed.data.label);
+    return this.suggest.enrichAmenity(parsed.data.label, userId);
   }
 
   /** One warm line for the Motivator widget, sized to the tile (`maxWords`). An

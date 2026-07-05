@@ -290,7 +290,10 @@ export class SuggestService {
    *  Runs through the model hub — Sarvam by default, Claude as fallback — with
    *  JSON-schema structured output. Results cache by label — "Beat Saber" is
    *  the same answer for everyone. */
-  async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
+  async enrichAmenity(
+    label: string,
+    userId?: string,
+  ): Promise<EnrichAmenityResponse> {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
@@ -300,12 +303,16 @@ export class SuggestService {
     const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);
     if (cached) return cached;
     try {
-      const res = await this.hub.complete('amenity-enrich', {
-        maxTokens: 200,
-        system: ENRICH_SYSTEM,
-        messages: [{ role: 'user', content: enrichUserContent(label) }],
-        json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
-      });
+      const res = await this.hub.complete(
+        'amenity-enrich',
+        {
+          maxTokens: 200,
+          system: ENRICH_SYSTEM,
+          messages: [{ role: 'user', content: enrichUserContent(label) }],
+          json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
+        },
+        userId,
+      );
       const parsed = parseEnrich(res?.json);
       if (!parsed) return heuristic;
       const merged = mergeEnrich(heuristic, parsed);

@@ -38,7 +38,10 @@ export class GameClassifierService {
     return this.hub.isAvailable('game-classify');
   }
 
-  async classify(title: string): Promise<ClassifyGameResponse> {
+  async classify(
+    title: string,
+    userId?: string,
+  ): Promise<ClassifyGameResponse> {
     const h = classifyGameHeuristic(title);
     const aiAvailable = this.hub.isAvailable('game-classify');
     const heuristic: ClassifyGameResponse = {
@@ -55,21 +58,25 @@ export class GameClassifierService {
     const cached = await this.cache.getJson<ClassifyGameResponse>(cacheKey);
     if (cached) return { ...cached, aiAvailable: true };
     try {
-      const res = await this.hub.complete('game-classify', {
-        maxTokens: 250,
-        system:
-          'Classify a video game for a day-planning app using the serious-leisure criterion. ' +
-          '"amenity" = a repeatable need-satisfaction engine with NO terminal state — racing/flight sims, ' +
-          'sandbox builders, live-service/competitive multiplayer, fitness/rhythm games (casual leisure: ' +
-          'sessions forever, nothing to finish). "pursuit" = a narrative or campaign game with a real ending ' +
-          'or 100%-able finish line (project-based leisure: it can be completed). "either" only when it ' +
-          'genuinely supports both (e.g. a story game with a strong endless mode). ' +
-          'Return ONLY JSON: {"disposition":"amenity|pursuit|either","reason":string,"tags":string[]} — ' +
-          'reason is one warm sentence; tags are lowercase capability markers (sim, racing, vr, cardio, ' +
-          'sandbox, multiplayer, live-service, narrative, metroidvania…).',
-        messages: [{ role: 'user', content: `Game: ${title}` }],
-        json: { name: 'game_classification', schema: GAME_CLASSIFY_SCHEMA },
-      });
+      const res = await this.hub.complete(
+        'game-classify',
+        {
+          maxTokens: 250,
+          system:
+            'Classify a video game for a day-planning app using the serious-leisure criterion. ' +
+            '"amenity" = a repeatable need-satisfaction engine with NO terminal state — racing/flight sims, ' +
+            'sandbox builders, live-service/competitive multiplayer, fitness/rhythm games (casual leisure: ' +
+            'sessions forever, nothing to finish). "pursuit" = a narrative or campaign game with a real ending ' +
+            'or 100%-able finish line (project-based leisure: it can be completed). "either" only when it ' +
+            'genuinely supports both (e.g. a story game with a strong endless mode). ' +
+            'Return ONLY JSON: {"disposition":"amenity|pursuit|either","reason":string,"tags":string[]} — ' +
+            'reason is one warm sentence; tags are lowercase capability markers (sim, racing, vr, cardio, ' +
+            'sandbox, multiplayer, live-service, narrative, metroidvania…).',
+          messages: [{ role: 'user', content: `Game: ${title}` }],
+          json: { name: 'game_classification', schema: GAME_CLASSIFY_SCHEMA },
+        },
+        userId,
+      );
       const out = GameClassifyLlmOutput.safeParse(res?.json);
       if (!out.success) return heuristic;
       const merged: ClassifyGameResponse = {

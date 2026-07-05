@@ -31,12 +31,13 @@ export function buildDodoAuthPlugin(
   if (!client || !dodo.webhookKey) return null;
 
   const apply =
-    (statusHint: SubStatus) =>
+    (statusHint: SubStatus, reversal = false) =>
     async (payload: unknown): Promise<void> => {
       try {
         const evt = await dodo.buildEvent(
           payload as Parameters<typeof dodo.buildEvent>[0],
           statusHint,
+          reversal,
         );
         await ent.applyEvents(evt);
       } catch (e) {
@@ -77,7 +78,9 @@ export function buildDodoAuthPlugin(
         onPaymentFailed: apply('grace'),
         onRefundSucceeded: apply('refunded'),
         onDisputeOpened: apply('disputed'),
-        onDisputeWon: apply('active'),
+        // reversal=true → the ONLY signal that lifts a sticky disputed source
+        // and clears the abuse flag (a routine renewal→active must not).
+        onDisputeWon: apply('active', true),
         onDisputeLost: apply('expired'),
         onDisputeAccepted: apply('expired'),
       }),

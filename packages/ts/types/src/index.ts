@@ -4291,6 +4291,11 @@ export const NormalizedSubEvent = z.object({
   eventId: z.string(),
   /** Production vs sandbox — sandbox never grants prod entitlement. */
   environment: z.enum(["production", "sandbox"]),
+  /** True ONLY for an explicit payment-revocation reversal (Dodo dispute won /
+   *  RC refund reversed). It alone lifts a sticky refunded/disputed source and
+   *  clears the abuse flag — a routine active/renewal (or a bare reconcile-GET)
+   *  never does. */
+  reversal: z.boolean().optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
 
@@ -4347,6 +4352,10 @@ export const EntitlementDTO = z.object({
   expiresAt: z.iso.datetime().optional(),
   trialEndsAt: z.iso.datetime().optional(),
   cancelAtPeriodEnd: z.boolean().optional(),
+  /** Whether this identity may still start a free trial (one per email, ever;
+   *  false once trialed or refund/dispute-flagged). Lets the client hide the
+   *  trial CTA for repeat/abusive signups. Only set while the user is Free. */
+  trialEligible: z.boolean().optional(),
   /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
   billingWarning: z.string().optional(),
   /** True when both a Dodo and a store sub are active (double-billing). */

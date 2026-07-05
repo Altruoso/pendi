@@ -40,19 +40,21 @@ export class BillingCronService {
 
     for (const rec of await this.subs.findExpiredGrace(nowIso)) {
       if (!rec.id) continue;
+      // `expireGraceSource` reconciles-via-GET first, so a recovered payer whose
+      // recovery webhook was lost is NOT falsely cut when the window lapses.
       if (
         rec.dodo?.status === 'grace' &&
         rec.dodo.graceUntil &&
         rec.dodo.graceUntil < nowIso
       ) {
-        await this.ent.expireSource(rec.id, 'dodo');
+        await this.ent.expireGraceSource(rec.id, 'dodo');
       }
       if (
         rec.rc?.status === 'grace' &&
         rec.rc.graceUntil &&
         rec.rc.graceUntil < nowIso
       ) {
-        await this.ent.expireSource(rec.id, 'rc');
+        await this.ent.expireGraceSource(rec.id, 'rc');
       }
     }
   }

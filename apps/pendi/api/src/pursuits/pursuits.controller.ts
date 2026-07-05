@@ -136,9 +136,12 @@ export class PursuitsController {
   /** Open-ended setup (amenity) or finishable story (pursuit)? */
   @Post('classify')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
-  async classify(@Body() body: unknown): Promise<ClassifyGameResponse> {
+  async classify(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ClassifyGameResponse> {
     const parsed = ClassifyGameRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.classifier.classify(parsed.data.title);
+    return this.classifier.classify(parsed.data.title, userId);
   }
 }

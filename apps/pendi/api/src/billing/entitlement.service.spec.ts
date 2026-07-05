@@ -23,6 +23,7 @@ function makeMocks() {
     ledger: {
       markConsumed: jest.fn().mockResolvedValue(undefined),
       flagAbuse: jest.fn().mockResolvedValue(undefined),
+      unflagAbuse: jest.fn().mockResolvedValue(undefined),
       hasConsumed: jest.fn().mockResolvedValue(false),
       hasAbuse: jest.fn().mockResolvedValue(false),
     },
@@ -153,6 +154,87 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(false); // refund → immediate revoke
+  });
+
+  it('does NOT let reconcile override a refund (the sub GET still reads active)', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    // The real hazard: a refund is a payment-level event the subscription-state
+    // GET does not reflect, so reconcile would pull back `active` and re-grant.
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(activeEvent({ status: 'active' }));
+    (svc as unknown as { providers: unknown }).providers = {
+      rc: { getRemoteState },
+    };
+    await svc.applyEvent(
+      activeEvent({ status: 'refunded', eventId: 'evt-r2' }),
+    );
+    // Reconcile must be SKIPPED for a payment revocation…
+    expect(getRemoteState).not.toHaveBeenCalled();
+    // …so the refund stands: revoked + abuse flagged.
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(false);
+    expect(patch.rc.status).toBe('refunded');
+    expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
+  });
+
+  it('keeps a disputed source revoked on a routine active webhook (no resurrection)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'disputed', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    // A benign renewal/active webhook for the SAME sub must NOT restore access:
+    // reconcile is skipped and nothing is written.
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(activeEvent({ status: 'active', subId: 'sub-1' }));
+    (svc as unknown as { providers: unknown }).providers = {
+      rc: { getRemoteState },
+    };
+    await svc.applyEvent(
+      activeEvent({ status: 'active', subId: 'sub-1', eventId: 'evt-renew' }),
+    );
+    expect(getRemoteState).not.toHaveBeenCalled();
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
+    expect(m.events.commit).toHaveBeenCalledWith('evt-renew');
+  });
+
+  it('clears the abuse flag ONLY on an explicit reversal (dispute won)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'disputed', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'sub-1',
+        reversal: true,
+        eventId: 'evt-won',
+      }),
+    );
+    expect(m.ledger.unflagAbuse).toHaveBeenCalledWith('user@example.com');
+    expect(m.ledger.flagAbuse).not.toHaveBeenCalled();
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true); // reversal restores access
+  });
+
+  it('grants a genuinely new subscription (new subId) after a prior refund', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'refunded', subId: 'sub-old' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({ status: 'active', subId: 'sub-new', eventId: 'evt-new' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    // A new purchase is not a reversal, so the abuse flag persists.
+    expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
   });
 });
 
