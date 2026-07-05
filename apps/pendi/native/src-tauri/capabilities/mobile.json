@@ -1,7 +1,7 @@
 {
 	"$schema": "../gen/schemas/mobile-schema.json",
 	"identifier": "mobile",
-	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve, health data for the energy model, speech-to-text dictation, and the native share sheet for Invite to Pendi.",
+	"description": "Mobile-only: QR scanning for device link, biometric unlock/approve, health data for the energy model, speech-to-text dictation, the native share sheet for Invite to Pendi, and store in-app subscriptions.",
 	"platforms": ["android", "iOS"],
 	"windows": ["main"],
 	"permissions": [
@@ -11,6 +11,7 @@
 		"barcode-scanner:allow-request-permissions",
 		"biometric:default",
 		"health:default",
+		"purchases:default",
 		"stt:default",
 		"sharehub:default",
 		"safe-area-insets-css:default",

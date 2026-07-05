@@ -146,7 +146,7 @@ describe("computeProjectAllocation — member-parallel windows", () => {
       [member("owner-1"), member("member-1")],
       "2026-06-10",
     );
-    expect(chained.windows?.b?.plannedStart! > "2026-06-10").toBe(true);
+    expect((chained.windows?.b?.plannedStart ?? "") > "2026-06-10").toBe(true);
   });
 });
 

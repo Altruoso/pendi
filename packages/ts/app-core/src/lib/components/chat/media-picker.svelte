@@ -9,6 +9,7 @@
 	import { clips } from '$lib/clips-store.svelte.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { KLIPY_POWERED_BY } from '$lib/klipy-brand.js';
 	import type { EmojiInsert } from './editor/emoji-node.js';
 
 	// A composer-anchored picker for GIFs / stickers / clips / memes (Klipy). Tap
@@ -282,7 +283,9 @@
 				<Search
 					class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
 				/>
-				<Input bind:value={query} placeholder={`Search ${kindLabel}…`} class="h-9 pl-9" />
+				<!-- KLIPY brand guideline (required): identify the content source in the
+				     search placeholder, with KLIPY fully capitalized. -->
+				<Input bind:value={query} placeholder="Search KLIPY" class="h-9 pl-9" />
 			</div>
 
 			<!-- Category chips (browse) -->
@@ -302,7 +305,7 @@
 
 			<!-- Results -->
 			<div
-				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto px-2 pb-2"
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
 				onscroll={onScroll}
 			>
 				{#if clips.unavailable}
@@ -408,9 +411,12 @@
 				{/if}
 			</div>
 
-			<p class="border-t px-3 py-1.5 text-center text-[10px] text-muted-foreground">
-				Powered by Klipy
-			</p>
+			<!-- KLIPY brand guideline: the official "Powered by KLIPY" lockup, kept
+			     visible while the picker is open. The wordmark rides currentColor so it
+			     reads on any theme; the chicken keeps KLIPY's brand colors. -->
+			<div class="flex items-center justify-center border-t px-3 py-2 text-muted-foreground">
+				<span class="inline-flex [&_svg]:h-4 [&_svg]:w-auto">{@html KLIPY_POWERED_BY}</span>
+			</div>
 		{:else if activeTab === 'emoji'}
 			<!-- Custom emoji / sticker library -->
 			<div class="p-2">
@@ -421,7 +427,9 @@
 					<Input bind:value={emojiQuery} placeholder="Search your emoji…" class="h-9 pl-9" />
 				</div>
 			</div>
-			<div class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto px-2 pb-2">
+			<div
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
+			>
 				{#if myEmoji.unavailable}
 					{@render teach(
 						'Custom emoji need a Pendi server.',
@@ -466,7 +474,9 @@
 			</div>
 		{:else}
 			<!-- Saved gifs (Klipy-saved urls + self-uploaded, server-side WebP) -->
-			<div class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto p-2">
+			<div
+				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2"
+			>
 				{#if savedUnavailable}
 					{@render teach(
 						'Saved gifs need a Pendi server.',

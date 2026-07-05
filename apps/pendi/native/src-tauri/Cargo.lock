@@ -174,6 +174,7 @@ dependencies = [
  "tauri-plugin-notifications",
  "tauri-plugin-opener",
  "tauri-plugin-os",
+ "tauri-plugin-purchases",
  "tauri-plugin-safe-area-insets-css",
  "tauri-plugin-sharehub",
  "tauri-plugin-single-instance",
@@ -7072,6 +7073,18 @@ dependencies = [
  "serde_json",
  "serialize-to-javascript",
  "sys-locale",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "tauri-plugin-purchases"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "047a98d26f4645a3fd5156fa696b889c6eb02078e0abaf6946ef86070947adbb"
+dependencies = [
+ "serde",
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.18",

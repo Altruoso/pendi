@@ -35,6 +35,8 @@ pub fn run() {
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_health::init())
+        // In-app subscriptions (StoreKit 2 on iOS; Android stub until #99).
+        .plugin(tauri_plugin_purchases::init())
         .plugin(tauri_plugin_stt::init())
         // Bidirectional share (sharehub): "Invite to Pendi" share-out + share-in
         // (Pendi as a share target -> /share). Replaces sharekit.

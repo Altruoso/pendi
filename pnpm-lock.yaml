@@ -560,6 +560,9 @@ importers:
       "@sosweetham/tauri-plugin-system-components-api":
         specifier: ^0.1.5
         version: 0.1.5
+      "@spicavi/tauri-plugin-purchases":
+        specifier: ^0.1.0
+        version: 0.1.0
       "@tauri-apps/api":
         specifier: ^2.5.0
         version: 2.11.0
@@ -4174,6 +4177,13 @@ packages:
     resolution:
       {
         integrity: sha512-bLqRF9GoGGRXZBjjDg+MGBlhG1kTLCuNm5Y/AAM/ol1mIZF62YSM9pBKFUUAQ2t2AjBDw/un7hjoEtdSC+km4w==,
+      }
+    engines: { node: ">=18" }
+
+  "@spicavi/tauri-plugin-purchases@0.1.0":
+    resolution:
+      {
+        integrity: sha512-eIxSpEmCYRv5dwKwgmckoqYdKBYUQKvIgyLT1h8JhZ5k8zqfy3sWUH/3K5rRXVJtpUMG3leWI+Hgc92Qx1Ac0w==,
       }
     engines: { node: ">=18" }
 
@@ -14032,6 +14042,10 @@ snapshots:
       zod: 3.25.76
 
   "@sosweetham/tauri-plugin-system-components-api@0.1.5":
+    dependencies:
+      "@tauri-apps/api": 2.11.0
+
+  "@spicavi/tauri-plugin-purchases@0.1.0":
     dependencies:
       "@tauri-apps/api": 2.11.0
 
