@@ -1750,6 +1750,23 @@ export class PendiClient {
     );
   }
 
+  /**
+   * Diagnostic beacon for a hosted-checkout RETURN outcome (success/fail/cancel).
+   * Writes one correlatable line to the API log and returns an `eventId` the
+   * return page shows the user, so a FAILED checkout is traceable instead of a
+   * silent redirect. Never changes entitlement (the webhook is the one writer).
+   */
+  async reportCheckoutOutcome(report: {
+    outcome: "succeeded" | "failed" | "cancelled" | "unknown";
+    status?: string;
+    reason?: string;
+    params?: Record<string, string>;
+  }): Promise<{ eventId: string }> {
+    return (await this.post(`/billing/checkout-report`, report)) as {
+      eventId: string;
+    };
+  }
+
   /** Ask the server to reconcile a store purchase (via RevenueCat). The server
    *  never trusts the client receipt — it pulls the authoritative state itself. */
   async validateIap(

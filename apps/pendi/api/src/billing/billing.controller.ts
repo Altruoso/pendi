@@ -3,9 +3,11 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import {
   type EntitlementDTO,
   IapValidateRequest,
@@ -76,5 +78,40 @@ export class BillingController {
   ): Promise<{ sent: boolean }> {
     const action = (body as { action?: ManagementAction } | null)?.action;
     return this.mgmt.sendManagementLink(userId, action);
+  }
+
+  private readonly logger = new Logger('CheckoutReport');
+
+  /**
+   * Diagnostic beacon for a hosted-checkout RETURN outcome (the client posts this
+   * when the user lands back on `/onboarding/return`). Purely observability: it
+   * writes ONE greppable, correlatable line to the API log and hands back an
+   * `eventId` the error page shows the user, so a failed checkout is traceable
+   * (`docker compose logs api | grep <eventId>`) instead of a silent redirect.
+   * It changes NO entitlement — the webhook stays the single writer.
+   */
+  @Post('billing/checkout-report')
+  reportCheckout(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): { eventId: string } {
+    const eventId = `chk_${randomUUID().slice(0, 12)}`;
+    const b = (body ?? {}) as Record<string, unknown>;
+    const outcome = typeof b.outcome === 'string' ? b.outcome : 'unknown';
+    const status = typeof b.status === 'string' && b.status ? b.status : '-';
+    const reason = typeof b.reason === 'string' ? b.reason : '';
+    let params = '{}';
+    try {
+      params = JSON.stringify(b.params ?? {}).slice(0, 2000);
+    } catch {
+      params = '[unserializable]';
+    }
+    const line = `checkout ${outcome} eventId=${eventId} userId=${userId} status=${status} reason=${JSON.stringify(reason)} params=${params}`;
+    if (outcome === 'failed' || outcome === 'cancelled') {
+      this.logger.warn(line);
+    } else {
+      this.logger.log(line);
+    }
+    return { eventId };
   }
 }

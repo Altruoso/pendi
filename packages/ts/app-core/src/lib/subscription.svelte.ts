@@ -147,7 +147,11 @@ onLive('subscription.changed', () => void subscription.hydrate());
 // narrow them here in ONE place with a typed cast, and expose clean helpers.
 
 interface DodoAuthActions {
-	checkout: (opts: { slug?: string; productId?: string }) => Promise<{
+	// The hosted-checkout SESSION endpoint (`/dodopayments/checkout-session`):
+	// derives the customer from the logged-in session and lets Dodo's page collect
+	// billing. NOT `checkout` (`/dodopayments/checkout`), which is the dynamic flow
+	// that requires `billing` + `customer` in the body (400s with just a slug).
+	checkoutSession: (opts: { slug?: string; productId?: string; referenceId?: string }) => Promise<{
 		data?: { url?: string; redirect?: boolean } | null;
 		error?: { message?: string } | null;
 	}>;
@@ -170,7 +174,11 @@ function dodo(): DodoAuthActions {
  * open this in the system browser via a one-time-token handoff instead.)
  */
 export async function startCheckout(slug = 'pendi'): Promise<void> {
-	const res = await dodo().checkout({ slug });
+	// Pass our userId as referenceId so the confirming webhook maps back to THIS
+	// user via `metadata.referenceId` (see dodo.provider resolveUserId) — works even
+	// for accounts created before Dodo existed (no dodoCustomerId yet), instead of
+	// relying on customer-id matching alone.
+	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
 	if (res?.error) throw new Error(res.error.message ?? 'Could not start checkout.');
 	const url = res?.data?.url;
 	if (url && typeof window !== 'undefined') {

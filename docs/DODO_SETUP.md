@@ -18,11 +18,11 @@ warning at boot. Setting the keys below turns the paywall on.
 The `@dodopayments/better-auth` plugin is mounted under the Better Auth base
 (`/api/auth`), so it gets the raw body for HMAC verification for free. Endpoints:
 
-| Purpose  | Method + path                                 | Called by                                             |
-| -------- | --------------------------------------------- | ----------------------------------------------------- |
-| Checkout | `POST /api/auth/dodopayments/checkout`        | `authClient.dodopayments.checkout({ slug: 'pendi' })` |
-| Portal   | `POST /api/auth/dodopayments/customer/portal` | `authClient.dodopayments.customer.portal()`           |
-| Webhook  | `POST /api/auth/dodopayments/webhooks`        | Dodo → your API (server-to-server)                    |
+| Purpose  | Method + path                                  | Called by                                                                                    |
+| -------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Checkout | `POST /api/auth/dodopayments/checkout-session` | `authClient.dodopayments.checkoutSession({ slug: 'pendi' })` (hosted; customer from session) |
+| Portal   | `POST /api/auth/dodopayments/customer/portal`  | `authClient.dodopayments.customer.portal()`                                                  |
+| Webhook  | `POST /api/auth/dodopayments/webhooks`         | Dodo → your API (server-to-server)                                                           |
 
 - The product is registered as `{ productId: DODO_PRODUCT_ID, slug: 'pendi' }`;
   the client always checks out by `slug: 'pendi'`, so **`DODO_PRODUCT_ID` must be
