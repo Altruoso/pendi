@@ -1,6 +1,7 @@
 import type { ConnectivityMode, TreeSpec } from '@pendi/types';
 import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
+import type { IapBridge } from './iap-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
 import type { LockBridge } from './lock-bridge.js';
 import type { SttBridge } from './stt-bridge.js';
@@ -64,6 +65,13 @@ export interface AppRuntime {
 	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
 	 */
 	health?: HealthBridge;
+	/**
+	 * Native in-app-purchase bridge (StoreKit 2; Play Billing later). Provided
+	 * by the mobile shell; web/desktop leave it undefined. Its PRESENCE is the
+	 * provider-selection signal (#97): bridge present → store IAP, absent →
+	 * web checkout. Entitlement still always comes from the server.
+	 */
+	iap?: IapBridge;
 	/**
 	 * Apple-only native bottom nav (Liquid Glass tab bar). Provided by the
 	 * native shell on iOS/macOS; everywhere else it's undefined and the shared
@@ -180,6 +188,9 @@ export const runtime = {
 	/** Erase on-device data (native local mode only), or undefined on web/hosted. */
 	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,
+	/** The native store-IAP bridge, or undefined on web/desktop (its absence
+	 *  routes billing to the web checkout instead — see #97). */
+	iap: (): IapBridge | undefined => current.iap,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
 	lock: (): LockBridge | undefined => current.lock,
 	stt: (): SttBridge | undefined => current.stt,
