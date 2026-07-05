@@ -4,6 +4,7 @@ import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http';
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
 import { nativeHealthBridge } from './health-bridge';
+import { nativeIapBridge } from './iap-bridge';
 import { nativeLockBridge } from './lock-bridge';
 import { nativeSttBridge } from './stt-bridge';
 import { nativeShareBridge } from './share-bridge';
@@ -47,6 +48,7 @@ async function nativeAssetBytes(url: string): Promise<ArrayBuffer> {
 export async function initNativeRuntime(): Promise<void> {
 	const f = await nativeFetch(); // resolve the async plugin import once
 	const healthBridge = await nativeHealthBridge(); // undefined off mobile
+	const iapBridge = await nativeIapBridge(); // undefined off mobile
 	const navBridge = await nativeNavBridge(); // undefined off iOS/macOS
 	const lockBridge = nativeLockBridge(); // undefined off mobile
 	const sttBridge = await nativeSttBridge(); // undefined off mobile
@@ -77,6 +79,7 @@ export async function initNativeRuntime(): Promise<void> {
 		// re-init below (initRuntime merges).
 		openTreeStudioExternal: IS_MOBILE ? treeStudioHandoff : undefined,
 		health: healthBridge,
+		iap: iapBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,
 		stt: sttBridge,
@@ -115,6 +118,7 @@ export async function initNativeRuntime(): Promise<void> {
 			fetchImpl: () => f,
 			assetBytes: nativeAssetBytes,
 			health: healthBridge,
+			iap: iapBridge,
 			lock: lockBridge,
 			stt: sttBridge,
 			share: shareBridge,
