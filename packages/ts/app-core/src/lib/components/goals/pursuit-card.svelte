@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatCalendarDate, formatDuration, type Pursuit, type TrackedMedia } from '@pendi/types';
+	import {
+		formatCalendarDate,
+		formatDuration,
+		type Pursuit,
+		type TrackedMedia
+	} from '@pendi/types';
 	import {
 		goalDistanceOf,
 		isComfortGame,
