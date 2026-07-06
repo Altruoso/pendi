@@ -54,7 +54,8 @@
 			"versionCode": 1003
 		},
 		"iOS": {
-        	"bundleVersion": "2.0.4"
+        	"bundleVersion": "2.0.5",
+        	"minimumSystemVersion": "15.0"
    		}
 	}
 }
