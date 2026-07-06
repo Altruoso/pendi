@@ -29,6 +29,14 @@ StoreKit 2 (iOS 15+; Android rejects until Play Billing, #99)
   `spicavi/tauri-plugin-purchases`, which CI publishes to both registries.
 - Registered in `src-tauri/src/lib.rs` under `#[cfg(mobile)]`, permission
   `purchases:default` in `capabilities/mobile.json`.
+- **iOS deployment target must be >= 15** (`bundle.iOS.minimumSystemVersion:
+"15.0"` — same device floor as iOS 14, so nothing is lost). Plugin Swift is
+  compiled at `IPHONEOS_DEPLOYMENT_TARGET`; below 15, Swift concurrency uses
+  the back-deployment runtime, which **crashes at runtime** through tauri's
+  swift-rs static-lib path (SIGABRT at `Task` creation / EXC_BAD_ACCESS in
+  libswift_Concurrency). The plugin's `Package.swift` declares `.iOS(.v15)`
+  so a sub-15 target fails the build instead. After changing the target, run
+  `cargo clean -p tauri-plugin-purchases` — the env var isn't tracked.
 - **No entitlements-file change**: In-App Purchase needs no
   `.entitlements` key on iOS (`com.apple.developer.in-app-payments` is Apple
   Pay, not IAP). StoreKit does require the app to be **code-signed**.
@@ -72,6 +80,25 @@ StoreKit 2 (iOS 15+; Android rejects until Play Billing, #99)
    server-side App Store Connect API key in RC. (All server wiring is #97.)
 5. **Sandbox testers** (App Store Connect → Users) for device testing; during
    development a StoreKit configuration file in Xcode also works.
+
+## Testing on the simulator (verified 2026-07-06, iPhone 17 Pro / iOS 26.5)
+
+No App Store Connect needed. One-time setup in Xcode (`pnpm tauri ios dev
+--open` — launch Xcode **from the terminal** so the build-phase script finds
+pnpm): add a **StoreKit Configuration File** (`Pendi.storekit`, saved under
+`gen/apple/`, not in any target) with an auto-renewable subscription
+`app.pendi.ai.monthly` + a 1-week free-trial intro offer, select it under
+Edit Scheme → Run → Options → StoreKit Configuration, and run from Xcode ▶
+(the config only injects on Xcode-initiated launches — `tauri ios dev` alone
+won't see products).
+
+The iOS-sim Web Inspector can't evaluate console input, so QA runs in-app:
+in a dev build, set `localStorage.setItem('pendi:iap-test', '1')` (or flip it
+in code) and reload — an on-screen panel (`src/lib/iap-smoke-test.ts`) drives
+every bridge call. Verified end to end: product fetch with intro offer +
+`introEligible`, purchase → payment sheet → JWS + `environment: "xcode"`,
+entitlements/status, the manage sheet, and live `purchaseUpdated` revocation
+events from Xcode's Debug → StoreKit → Manage Transactions → Refund.
 
 ## What remains blocked on #97
 
