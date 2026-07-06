@@ -51,6 +51,13 @@
 			// set and the funnel/pages can surface the error.
 			console.error('native runtime init failed', e);
 		}
+		// On-screen IAP smoke-test panel (#100 QA): the iOS-sim Web Inspector
+		// can't evaluate console input, so testing happens in-app. Dev builds
+		// only, dormant unless opted in — run once in the webview console:
+		//   localStorage.setItem('pendi:iap-test', '1')
+		if (import.meta.env.DEV && IS_MOBILE && localStorage.getItem('pendi:iap-test')) {
+			void import('$lib/iap-smoke-test').then((m) => m.mountIapSmokeTest());
+		}
 		void initDeepLinks(); // catch the Discord OAuth pendi:// return trip
 		// Publish the real system-bar insets as CSS vars (--safe-area-inset-*) so
 		// sheets + the pill clear the Android nav bar (env is 0 there). Auto-inits on
