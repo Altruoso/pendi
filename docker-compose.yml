@@ -137,7 +137,7 @@ services:
       valkey:
         condition: service_started
       rabbitmq:
-        condition: service_healthy
+        condition: service_started
       mailpit:
         condition: service_started
       minio:
@@ -226,7 +226,7 @@ services:
       valkey:
         condition: service_started
       rabbitmq:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
 
   # Admin web — internal SvelteKit SPA console.

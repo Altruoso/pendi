@@ -23,6 +23,7 @@ class AdminLive {
 	#abort: AbortController | null = null;
 	#attempt = 0;
 	#reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	#reconnectResolve: (() => void) | null = null;
 	#pending = new Set<Topic>();
 	#flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -43,6 +44,10 @@ class AdminLive {
 		if (this.#flushTimer) clearTimeout(this.#flushTimer);
 		this.#reconnectTimer = null;
 		this.#flushTimer = null;
+		// Wake a loop parked in the backoff sleep so it observes #running=false and
+		// exits, instead of leaking a suspended frame until the timer would fire.
+		this.#reconnectResolve?.();
+		this.#reconnectResolve = null;
 		this.#pending.clear();
 	}
 
@@ -63,8 +68,10 @@ class AdminLive {
 			const delay = base / 2 + Math.floor((base / 2) * this.#rand());
 			this.#attempt += 1;
 			await new Promise<void>((resolve) => {
+				this.#reconnectResolve = resolve;
 				this.#reconnectTimer = setTimeout(resolve, delay);
 			});
+			this.#reconnectResolve = null;
 		}
 	}
 

@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
   type OnApplicationBootstrap,
+  type OnApplicationShutdown,
   Optional,
 } from "@nestjs/common";
 import type { ClientProxy } from "@nestjs/microservices";
@@ -25,11 +26,18 @@ import {
  *
  * When no broker is configured the client is absent and every method no-ops, so
  * the whole feature degrades cleanly (SSE still connects; clients refresh by
- * navigation). The command tier (`sendCommand`) is scaffolding for the future
- * durable reward/promo flows and shares the same client for now.
+ * navigation).
+ *
+ * NOTE: this publisher is bound to the REALTIME topic exchange only. The durable
+ * command tier (future reward/promo flows) rides a SEPARATE exchange
+ * (`COMMANDS_EXCHANGE`) with acks — it needs its own client and is intentionally
+ * NOT wired here yet; add a dedicated durable publisher when the first command
+ * handler lands, so a command can never leak onto the best-effort realtime path.
  */
 @Injectable()
-export class EventsPublisher implements OnApplicationBootstrap {
+export class EventsPublisher
+  implements OnApplicationBootstrap, OnApplicationShutdown
+{
   constructor(
     @Optional()
     @Inject(EVENTS_CLIENT)
@@ -40,6 +48,12 @@ export class EventsPublisher implements OnApplicationBootstrap {
     // Eagerly open the connection so the first event isn't racing a cold
     // connect. amqp-connection-manager keeps it up and reconnects on drop.
     if (this.client) await this.client.connect().catch(() => undefined);
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    // The client is created via ClientProxyFactory (not ClientsModule), so Nest
+    // won't auto-close it — tear the AMQP connection down cleanly on shutdown.
+    await this.client?.close().catch(() => undefined);
   }
 
   /** Coarse "your entitlement/state changed" cue to one user's SSE sockets. */
@@ -57,15 +71,6 @@ export class EventsPublisher implements OnApplicationBootstrap {
   /** A refresh cue to every open admin dashboard. */
   emitToAdmins(event: AdminEvent): void {
     this.publish(realtimeAdminKey(event.type), event);
-  }
-
-  /**
-   * Send a reliable command on the durable tier (future reward/promo flows).
-   * Placeholder until a dedicated durable client + handlers land; kept so
-   * callers have one seam to reach for.
-   */
-  sendCommand(pattern: string, payload: unknown): void {
-    this.publish(pattern, payload);
   }
 
   private publish(routingKey: string, payload: unknown): void {
