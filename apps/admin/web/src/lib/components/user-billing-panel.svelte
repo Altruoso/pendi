@@ -191,8 +191,11 @@
 		if (!view) return;
 		const id = view.user.id;
 		let amount: number | undefined;
-		if (refundAmount.trim()) {
-			const n = Math.trunc(Number(refundAmount));
+		// A `type="number"` input binds as a number (or null when blank), so coerce
+		// before the emptiness test — `.trim()` on a number would throw.
+		const refundAmountRaw = String(refundAmount ?? '').trim();
+		if (refundAmountRaw) {
+			const n = Math.trunc(Number(refundAmountRaw));
 			if (!Number.isFinite(n) || n <= 0) {
 				toast.error(
 					'Enter a valid amount in minor units (e.g. 500 = $5.00), or leave blank for a full refund.'

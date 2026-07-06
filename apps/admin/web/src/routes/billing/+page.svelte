@@ -209,8 +209,11 @@
 				return null;
 			}
 			let tokenBudget: number | null = null;
-			if (s.tokenBudget.trim() !== '') {
-				const b = Number(s.tokenBudget);
+			// A `type="number"` input binds as a number (or null when blank), so
+			// coerce before the emptiness test — never assume a string.
+			const tokenBudgetRaw = String(s.tokenBudget ?? '').trim();
+			if (tokenBudgetRaw !== '') {
+				const b = Number(tokenBudgetRaw);
 				if (!Number.isFinite(b) || b < 0) {
 					toast.error(`Enter a valid token budget for the ${t} tier.`);
 					return null;

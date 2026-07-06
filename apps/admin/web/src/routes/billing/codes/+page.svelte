@@ -60,8 +60,11 @@
 			}
 			body.value = Math.trunc(v);
 		}
-		if (form.maxRedemptions.trim()) {
-			const m = Number(form.maxRedemptions);
+		// A `type="number"` input binds as a number (or null when empty), so never
+		// assume a string here — coerce before testing for a value.
+		const maxRedemptions = String(form.maxRedemptions ?? '').trim();
+		if (maxRedemptions) {
+			const m = Number(maxRedemptions);
 			if (!Number.isFinite(m) || m < 1) {
 				toast.error('Max redemptions must be at least 1.');
 				return;
