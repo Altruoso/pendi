@@ -44,7 +44,13 @@
 	// `active` = this panel is the visible sub-tab. The host keeps the panel
 	// mounted while hidden (streams survive tab switches), so the scroll pin
 	// re-runs when it becomes visible again.
-	let { active = true }: { active?: boolean } = $props();
+	// `suggestions` / `emptyHint` let a host (e.g. onboarding chat-fill) reframe the
+	// empty state for its context; both default to the day-to-day Life copy.
+	let {
+		active = true,
+		suggestions,
+		emptyHint
+	}: { active?: boolean; suggestions?: string[]; emptyHint?: string } = $props();
 
 	type Bubble = {
 		role: 'user' | 'assistant';
@@ -97,14 +103,18 @@
 	onDestroy(() => dictation?.dispose());
 
 	// The chat is the Life tab's control surface: lead with anchor management,
-	// keep a couple of day-rescue prompts.
-	const SUGGESTIONS = [
+	// keep a couple of day-rescue prompts. A host can override these (onboarding).
+	const DEFAULT_SUGGESTIONS = [
 		'Add a gym commitment Mon and Wed, 7 to 8am',
 		'Track a show I want to watch',
 		'My class runs 9–11 tonight — fix my evening',
 		'Set up prep for an exam I have coming',
 		"It's pouring outside, what about my run?"
 	];
+	const shownSuggestions = $derived(suggestions ?? DEFAULT_SUGGESTIONS);
+	const shownHint = $derived(
+		emptyHint ?? "Your life, one conversation away. Say it like you'd tell a friend."
+	);
 
 	const render = (text: string) =>
 		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
@@ -339,10 +349,10 @@
 				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
 					<Sparkles class="size-7 text-muted-foreground" />
 					<p class="max-w-xs text-sm text-muted-foreground">
-						Your life, one conversation away. Say it like you'd tell a friend.
+						{shownHint}
 					</p>
 					<div class="flex max-w-md flex-wrap justify-center gap-2">
-						{#each SUGGESTIONS as s (s)}
+						{#each shownSuggestions as s (s)}
 							<button
 								type="button"
 								class="rounded-full border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"

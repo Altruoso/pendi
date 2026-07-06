@@ -5,14 +5,17 @@
 	import { resolve } from '$app/paths';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { toast } from 'svelte-sonner';
+	import { Sparkles, Lock } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import { Button } from '@pendi/ui/button';
 	import AccountForm from '$lib/components/account-form.svelte';
 	import OnboardingWizard from '$lib/components/onboarding-wizard.svelte';
 	import OnboardingPayment from '$lib/components/onboarding-payment.svelte';
+	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';
-	import { saveProfile } from '$lib/profile.js';
+	import { saveProfile, loadProfile } from '$lib/profile.js';
 	import { takePendingConsent } from '$lib/consent.js';
 	import {
 		saveOnboardingDraft,
@@ -35,6 +38,13 @@
 	// and re-mounts the wizard at act 2. Skippable — the deterministic app is free.
 	let showTrial = $state(false);
 	let paymentDone = $state(false);
+	// Acts 2-3 offer an AI chat-fill accelerator (trial users only). `fillPhase`
+	// swaps the manual wizard for the embedded Pendi chat; `profileSaved` tracks
+	// the one early save that gives the chat a profile row to write to.
+	let fillPhase = $state<'form' | 'chat'>('form');
+	let profileSaved = $state(false);
+	let enteringChat = $state(false);
+	let finishing = $state(false);
 
 	const initialData = {
 		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
@@ -80,6 +90,24 @@
 		await auth.restore();
 		// Already signed in (e.g. finishing setup) → skip straight to the acts.
 		if (auth.isLoggedIn) accountDone = true;
+		// If a profile row already exists — a reload part-way through AI chat-fill
+		// (which saved the row early), or an account already set up — the server is
+		// the source of truth. Reseed from it and resume past the trial, so a later
+		// manual finish can never overwrite what the chat already saved.
+		if (auth.isLoggedIn) {
+			try {
+				const existing = await loadProfile();
+				if (existing) {
+					form.reset({ data: existing });
+					paymentDone = true;
+					profileSaved = true;
+					void subscription.hydrate();
+					return;
+				}
+			} catch {
+				/* no profile yet, or offline — fall through to the draft path */
+			}
+		}
 		// Returning from the Dodo redirect mid-wizard: restore what they entered in
 		// step 1 and jump past the trial screen (their choice is made either way).
 		// Peeked, not consumed — a browser Back to the return page and forward again
@@ -108,6 +136,67 @@
 	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
 		saveOnboardingDraft($formData);
+	}
+
+	// ── AI chat-fill (acts 2-3) ──────────────────────────────────────────────
+	// Onboarding-flavoured prompts for the embedded chat's empty state.
+	const ONBOARDING_SUGGESTIONS = [
+		'I work Monday to Friday, 9 to 5',
+		'Add my Tuesday and Thursday class, 6 to 8pm',
+		'I want to start running and read more',
+		'I have a gym membership and a desk at home',
+		'Help me make time for the guitar'
+	];
+	const ONBOARDING_HINT =
+		'Tell Pendi about your week and what matters to you. It sets up your commitments, the things you want to make time for, and what you have to do them. You can fine-tune it all here after.';
+
+	// Persist the current form so the AI chat — which needs a saved profile — has
+	// the latest to work from. Runs on EVERY chat entry (saveProfile is an upsert),
+	// so manual edits made between chat sessions are never dropped. Consent is only
+	// needed to CREATE the row, so it's consumed once, on the first save.
+	async function ensureProfileSaved() {
+		const consent = profileSaved ? undefined : takePendingConsent();
+		await saveProfile(consent ? { ...$formData, consent } : $formData);
+		profileSaved = true;
+	}
+
+	// The chat-fill accelerator. A Free user is routed (back) to the trial screen
+	// without losing anything ($formData is untouched); an entitled user gets the
+	// embedded chat once their profile row exists.
+	async function enterChatFill() {
+		if (!subscription.aiEntitled) {
+			showTrial = true;
+			return;
+		}
+		enteringChat = true;
+		try {
+			await ensureProfileSaved();
+			fillPhase = 'chat';
+		} catch {
+			toast.error("Couldn't start chat setup just now. You can fill it in here instead.");
+		} finally {
+			enteringChat = false;
+		}
+	}
+
+	// Back to the manual forms — reseed from the server first so the editors
+	// reflect anything the chat already saved (the chat's work is never lost).
+	async function exitChatFill() {
+		try {
+			const fresh = await loadProfile();
+			if (fresh) form.reset({ data: fresh });
+		} catch {
+			/* keep the current form; re-entering chat will converge it */
+		}
+		fillPhase = 'form';
+	}
+
+	// Everything the chat set up is already saved server-side (the early save plus
+	// its own tool writes), so finishing just drops the user into their first day.
+	async function finishFromChat() {
+		finishing = true;
+		clearOnboardingDraft();
+		await goto(resolve('/'));
 	}
 
 	// When email verification is required (prod), signup creates no session, so
@@ -194,7 +283,7 @@
 			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
-		{#if !showTrial && auth.user?.email}
+		{#if !showTrial && fillPhase === 'form' && auth.user?.email}
 			<!-- OAuth signups often never see the email their provider gave us; show
 			     it up front so they know their account email (it's what support and
 			     receipts key on). The trial screen shows the same email itself. -->
@@ -213,6 +302,46 @@
 				onDone={resumeAfterTrial}
 				onBeforeCheckout={saveDraftBeforeCheckout}
 			/>
+		{:else if fillPhase === 'chat'}
+			<!-- Chat-fill: Pendi interviews the user and fills the same fields the
+			     acts-2-3 forms do. The profile row was saved on the way in, so the
+			     chat has something to write to; "Fill it in myself" reseeds from the
+			     server and returns to the manual forms with nothing lost. -->
+			<div class="flex h-[72dvh] min-h-[460px] flex-col">
+				<header class="mb-4 space-y-1.5">
+					<div class="flex items-start justify-between gap-3">
+						<div class="flex items-center gap-2.5">
+							<span
+								class="flex size-8 items-center justify-center rounded-full bg-primary/10 text-primary"
+							>
+								<Sparkles class="size-4" />
+							</span>
+							<h1 class="font-display text-2xl font-semibold tracking-tight">
+								Set up your days with Pendi
+							</h1>
+						</div>
+						<button
+							type="button"
+							class="mt-1 shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+							onclick={exitChatFill}
+						>
+							Fill it in myself
+						</button>
+					</div>
+					<p class="text-sm text-muted-foreground">
+						Tell Pendi about your week and it sets up the rest. Everything it adds stays yours to
+						edit here after.
+					</p>
+				</header>
+				<div class="min-h-0 flex-1">
+					<PendiChat suggestions={ONBOARDING_SUGGESTIONS} emptyHint={ONBOARDING_HINT} />
+				</div>
+				<div class="mt-4 flex justify-end border-t pt-4">
+					<Button onclick={finishFromChat} disabled={finishing}>
+						{finishing ? 'Saving…' : 'All done, start my days'}
+					</Button>
+				</div>
+			</div>
 		{:else}
 			<!-- `paymentDone` re-keys the wizard so it re-mounts at act 2 after the
 			     trial step (props alone wouldn't reset the internal act state). -->
@@ -229,8 +358,57 @@
 					onPause={onReachTrial}
 					onExit={switchAccount}
 					exitLabel="Log in with a different account"
+					consentSettled={profileSaved}
+					{chatFillBanner}
 				/>
 			{/key}
 		{/if}
 	{/if}
 </main>
+
+{#snippet chatFillBanner()}
+	<!-- Sits atop acts 2-3. Entitled → open the chat; Free → a locked teaser that
+	     routes to the trial (manual progress is never lost). AI is an accelerator
+	     on the same fields, never the only door. Held until entitlement is known,
+	     so a just-paid user never flashes the locked variant. -->
+	{#if subscription.loaded}
+		<div class="rounded-xl border bg-primary/[0.04] p-4">
+			<div class="flex items-start gap-3">
+				<span
+					class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+				>
+					{#if subscription.aiEntitled}
+						<Sparkles class="size-4.5" />
+					{:else}
+						<Lock class="size-4" />
+					{/if}
+				</span>
+				<div class="min-w-0 flex-1">
+					<p class="text-sm font-medium">
+						{subscription.aiEntitled
+							? 'Rather just talk it through?'
+							: 'Let Pendi set this up for you'}
+					</p>
+					<p class="mt-0.5 text-sm text-muted-foreground">
+						{subscription.aiEntitled
+							? 'Tell Pendi about your days in a quick chat and it fills these in for you.'
+							: 'Pendi AI can interview you and fill these in. It comes with the free trial.'}
+					</p>
+					<Button
+						variant={subscription.aiEntitled ? 'secondary' : 'outline'}
+						size="sm"
+						class="mt-3"
+						onclick={enterChatFill}
+						disabled={enteringChat}
+					>
+						{#if subscription.aiEntitled}
+							{enteringChat ? 'Opening…' : 'Set it up with Pendi'}
+						{:else}
+							Start the free trial
+						{/if}
+					</Button>
+				</div>
+			</div>
+		</div>
+	{/if}
+{/snippet}

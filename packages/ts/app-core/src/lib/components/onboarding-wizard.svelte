@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import { cn } from '@pendi/ui';
@@ -37,7 +38,9 @@
 		onPause,
 		saveError = '',
 		onExit,
-		exitLabel = 'Use a different account'
+		exitLabel = 'Use a different account',
+		chatFillBanner,
+		consentSettled = false
 	}: {
 		form: SuperForm<OnboardingProfile>;
 		loggedIn: boolean;
@@ -65,6 +68,13 @@
 		 *  wizard traps you otherwise, since Back is disabled on the first step. */
 		onExit?: () => void;
 		exitLabel?: string;
+		/** Optional accelerator shown atop the "what you do / have" acts: a host
+		 *  (web onboarding) offers "let Pendi set this up" chat-fill here. Native and
+		 *  local leave it unset, so nothing renders and the flow is manual-only. */
+		chatFillBanner?: Snippet;
+		/** Consent is already recorded (e.g. chat-fill saved the profile early) — so
+		 *  don't re-prompt for it when the user steps Back to act 1. */
+		consentSettled?: boolean;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
@@ -104,7 +114,9 @@
 	let over13 = $state(false);
 	let acceptedLegal = $state(false);
 	let consentError = $state('');
-	const needsInlineConsent = $derived(!localMode && loggedIn && !hasPendingConsent());
+	const needsInlineConsent = $derived(
+		!localMode && loggedIn && !consentSettled && !hasPendingConsent()
+	);
 
 	let formEl = $state<HTMLFormElement>();
 
@@ -218,7 +230,9 @@
 			</div>
 		{/if}
 	{:else if act === 2}
-		<!-- Act 2 — what you do: the fixed anchors, then the chosen practices. -->
+		<!-- Act 2 — what you do: the fixed anchors, then the chosen practices. An
+		     optional chat-fill accelerator sits above (web only). -->
+		{@render chatFillBanner?.()}
 		<div class="space-y-3">
 			<h2 class="font-display text-lg font-semibold tracking-tight">The fixed parts</h2>
 			<p class="-mt-1 text-sm text-muted-foreground">
@@ -232,6 +246,7 @@
 		</div>
 	{:else if act === 3}
 		<!-- Act 3 — what you have to do it: seeded from the activities above. -->
+		{@render chatFillBanner?.()}
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	{:else}
 		<!-- Final act — a gentle recap before Pendi builds the first plan. -->
