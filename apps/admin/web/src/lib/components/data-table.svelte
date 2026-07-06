@@ -18,6 +18,7 @@
 	import { goto } from '$app/navigation';
 	import { adminApi } from '$lib/admin-client';
 	import { fmtDate, cellText, truncate } from '$lib/format';
+	import { refHref } from '$lib/refs';
 	import type { ColumnDef, ListParams, ListResult, ResourceCaps, Row } from '$lib/types';
 	import Paginator from './paginator.svelte';
 
@@ -36,7 +37,9 @@
 		onEdit,
 		onDelete,
 		onCreate,
-		reloadKey
+		reloadKey,
+		initialSearch = '',
+		onSearchChange
 	}: {
 		columns: ColumnDef[];
 		load: (params: ListParams) => Promise<ListResult>;
@@ -53,11 +56,18 @@
 		onDelete?: (row: Row) => void;
 		onCreate?: () => void;
 		reloadKey?: unknown;
+		/** Seeds the search box once (URL-driven `?q=`). */
+		initialSearch?: string;
+		/** Fired from the search debounce so pages can mirror `q` into the URL. */
+		onSearchChange?: (q: string) => void;
 	} = $props();
 
 	let page = $state(1);
-	let searchInput = $state('');
-	let q = $state('');
+	// Seeds once by design (URL-driven q on mount):
+	// svelte-ignore state_referenced_locally
+	let searchInput = $state(initialSearch);
+	// svelte-ignore state_referenced_locally
+	let q = $state(initialSearch);
 	// User-chosen sort overrides the resource default once a header is clicked.
 	let userSortField = $state<string | null>(null);
 	let userSortDir = $state<'asc' | 'desc' | null>(null);
@@ -81,6 +91,7 @@
 			if (v !== q) {
 				q = v;
 				page = 1;
+				onSearchChange?.(v);
 			}
 		}, 300);
 		return () => clearTimeout(searchTimer);
@@ -190,18 +201,23 @@
 				<Table.Row class="bg-muted/40">
 					{#each columns as col (col.key)}
 						<Table.Head>
-							<button
-								type="button"
-								class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground"
-								onclick={() => toggleSort(col.key)}
-							>
-								{col.label}
-								{#if sortField === col.key}
-									{#if sortDir === 'asc'}<ArrowUp class="size-3" />{:else}<ArrowDown
-											class="size-3"
-										/>{/if}
-								{/if}
-							</button>
+							{#if col.sortable === false}
+								<span class="-mx-1 px-1">{col.label}</span>
+							{:else}
+								<button
+									type="button"
+									class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+									aria-label={`Sort by ${col.label}`}
+									onclick={() => toggleSort(col.key)}
+								>
+									{col.label}
+									{#if sortField === col.key}
+										{#if sortDir === 'asc'}<ArrowUp class="size-3" />{:else}<ArrowDown
+												class="size-3"
+											/>{/if}
+									{/if}
+								</button>
+							{/if}
 						</Table.Head>
 					{/each}
 					{#if hasActions}<Table.Head class="w-1 text-right">Actions</Table.Head>{/if}
@@ -211,8 +227,14 @@
 				{#if loading && !result}
 					{#each Array(6) as _, i (i)}
 						<Table.Row>
-							{#each columns as col (col.key)}
-								<Table.Cell><div class="h-4 w-20 animate-pulse rounded bg-muted"></div></Table.Cell>
+							{#each columns as col, j (col.key)}
+								<Table.Cell>
+									<!-- Varied widths so the shimmer reads as rows, not stripes. -->
+									<div
+										class="h-4 animate-pulse rounded bg-muted"
+										style="width: {[5, 3, 4, 2.5, 3.5][(i + j) % 5]}rem"
+									></div>
+								</Table.Cell>
 							{/each}
 							{#if hasActions}<Table.Cell></Table.Cell>{/if}
 						</Table.Row>
@@ -220,13 +242,18 @@
 				{:else if error}
 					<Table.Row>
 						<Table.Cell colspan={columns.length + (hasActions ? 1 : 0)}>
-							<p class="py-6 text-center text-sm text-destructive">{error}</p>
+							<div class="space-y-2 py-6 text-center">
+								<p class="text-sm text-destructive">{error}</p>
+								<Button variant="outline" size="sm" onclick={() => reload()}>Try again</Button>
+							</div>
 						</Table.Cell>
 					</Table.Row>
 				{:else if !result || result.rows.length === 0}
 					<Table.Row>
 						<Table.Cell colspan={columns.length + (hasActions ? 1 : 0)}>
-							<p class="py-8 text-center text-sm text-muted-foreground">No records found.</p>
+							<p class="py-10 text-center text-sm text-muted-foreground">
+								{q ? `Nothing matches “${q}”.` : 'Nothing here yet.'}
+							</p>
 						</Table.Cell>
 					</Table.Row>
 				{:else}
@@ -246,6 +273,15 @@
 												onclick={(e) => e.stopPropagation()}>{userLabel(v)}</a
 											>
 										{:else}—{/if}
+									{:else if col.type === 'ref'}
+										{#if refHref(col.ref, v)}
+											<a
+												class="font-mono text-xs text-primary hover:underline"
+												href={refHref(col.ref, v)}
+												onclick={(e) => e.stopPropagation()}
+												>{truncate(typeof v === 'string' ? v : JSON.stringify(v), 18)}</a
+											>
+										{:else}<span class="text-muted-foreground">—</span>{/if}
 									{:else if col.type === 'boolean'}
 										{#if v}<Check class="size-4 text-primary" />{:else}<X
 												class="size-4 text-muted-foreground"
@@ -316,7 +352,7 @@
 		</Table.Root>
 	</div>
 
-	{#if result}
+	{#if result && result.total > 0}
 		<Paginator
 			page={result.page}
 			pageCount={result.pageCount}

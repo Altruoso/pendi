@@ -3,11 +3,13 @@ import {
   AccessCodeRepository,
   AiUsageRepository,
   BillingConfigRepository,
+  BillingEventRepository,
   BillingTombstoneRepository,
   ConfigRepository,
   LlmHubRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
+  UserRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 
@@ -24,6 +26,10 @@ const sharedRepos = [
   AiUsageRepository,
   TrialLedgerRepository,
   BillingTombstoneRepository,
+  // Needed by the shared EntitlementService (@pendi/billing) wired in
+  // BillingModule for the admin subscription actions (disable/cancel/refund/…).
+  BillingEventRepository,
+  UserRepository,
 ] as const;
 const repoProviders: Provider[] = sharedRepos.map((Repo) => ({
   provide: Repo,

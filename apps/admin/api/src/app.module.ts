@@ -13,6 +13,7 @@ import { UsersModule } from './users/users.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { OverviewModule } from './overview/overview.module';
 import { LlmModule } from './llm/llm.module';
+import { BillingCoreModule } from './billing/billing-core.module';
 import { BillingModule } from './billing/billing.module';
 
 @Module({
@@ -25,6 +26,7 @@ import { BillingModule } from './billing/billing.module';
     }),
     DbModule,
     AdminAuthModule,
+    BillingCoreModule,
     AuditModule,
     ResourcesModule,
     SettingsModule,

@@ -39,6 +39,13 @@ export interface RunListArgs {
   where?: string;
   /** Pre-validated ORDER BY body (without the keyword), or empty. */
   orderBy?: string;
+  /**
+   * Pre-validated `LET` statements (each ending in `;`) prepended before the
+   * page and count statements. Bindings persist across statements within one
+   * query() call, so both the page select and the count see them — used for
+   * "id IN precomputed set" filters without per-row correlated subqueries.
+   */
+  preamble?: string;
   vars?: Record<string, unknown>;
   page: number;
   pageSize: number;
@@ -57,7 +64,10 @@ export async function runList<T = Record<string, unknown>>(
   const start = (args.page - 1) * args.pageSize;
   const whereSql = args.where ? `WHERE ${args.where}` : '';
   const orderSql = args.orderBy ? `ORDER BY ${args.orderBy}` : '';
+  const preamble = args.preamble ?? '';
+  const preambleCount = preamble ? (preamble.match(/;/g)?.length ?? 0) : 0;
   const sql =
+    preamble +
     `SELECT ${args.select} FROM ${table} ${whereSql} ${orderSql} LIMIT $limit START $start;` +
     `SELECT count() FROM ${table} ${whereSql} GROUP ALL;`;
   const res = await db.query(sql, {
@@ -65,8 +75,8 @@ export async function runList<T = Record<string, unknown>>(
     limit: args.pageSize,
     start,
   });
-  const rows = (plainify(res[0] ?? []) as T[]) ?? [];
-  const countRows = (res[1] ?? []) as Array<{ count?: number }>;
+  const rows = (plainify(res[preambleCount] ?? []) as T[]) ?? [];
+  const countRows = (res[preambleCount + 1] ?? []) as Array<{ count?: number }>;
   const total = countRows[0]?.count ?? 0;
   return {
     rows,

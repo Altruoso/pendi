@@ -1,32 +1,55 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import * as Dialog from '@pendi/ui/dialog';
+	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
+	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Label } from '@pendi/ui/label';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { adminApi } from '$lib/admin-client';
 	import { fmtDate } from '$lib/format';
-	import type { ColumnDef, ListParams, Row } from '$lib/types';
+	import type { ColumnDef, ListParams, ResourceMeta, Row } from '$lib/types';
 	import DataTable from '$lib/components/data-table.svelte';
+	import FilterChips from '$lib/components/filter-chips.svelte';
+	import ResourceExplorer from '$lib/components/resource-explorer.svelte';
 
 	const STATUSES = ['open', 'reviewing', 'resolved', 'dismissed', 'all'] as const;
 	let activeStatus = $state<(typeof STATUSES)[number]>('open');
 	let reloadNonce = $state(0);
 
+	// Reports | Stories (an ephemeral-media moderation surface), via ?tab=.
+	const urlTab = $derived(page.url.searchParams.get('tab') === 'stories' ? 'stories' : 'reports');
+	function setTab(value: string) {
+		const u = new URL(page.url);
+		if (value === 'reports') u.searchParams.delete('tab');
+		else u.searchParams.set('tab', value);
+		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
+	}
+
+	let storyMeta = $state<ResourceMeta | undefined>(undefined);
+	$effect(() => {
+		void adminApi.meta().then((m) => (storyMeta = m.find((r) => r.table === 'story')));
+	});
+
+	// The reports API is fixed newest-first — no server sort.
 	const columns: ColumnDef[] = [
-		{ key: 'status', label: 'Status', type: 'badge' },
-		{ key: 'kind', label: 'Kind', type: 'badge' },
-		{ key: 'reason', label: 'Reason', type: 'badge' },
-		{ key: 'reporter', label: 'Reporter', type: 'user' },
-		{ key: 'offenderId', label: 'Offender', type: 'user' },
-		{ key: 'messageText', label: 'Message' },
-		{ key: 'createdAt', label: 'Reported', type: 'datetime' }
+		{ key: 'status', label: 'Status', type: 'badge', sortable: false },
+		{ key: 'kind', label: 'Kind', type: 'badge', sortable: false },
+		{ key: 'reason', label: 'Reason', type: 'badge', sortable: false },
+		{ key: 'reporter', label: 'Reporter', type: 'user', sortable: false },
+		{ key: 'offenderId', label: 'Offender', type: 'user', sortable: false },
+		{ key: 'messageText', label: 'Message', sortable: false },
+		{ key: 'createdAt', label: 'Reported', type: 'datetime', sortable: false }
 	];
 
 	const load = (p: ListParams) =>
 		adminApi.reports({
 			status: activeStatus === 'all' ? undefined : activeStatus,
 			page: p.page,
-			pageSize: p.pageSize
+			pageSize: p.pageSize,
+			q: p.q
 		});
 
 	// Action dialog
@@ -86,27 +109,55 @@
 	<div>
 		<h1 class="text-xl font-semibold">Moderation</h1>
 		<p class="text-sm text-muted-foreground">
-			User &amp; content reports. Review one to resolve (optionally deleting the message or
-			suspending the offender) or dismiss it.
+			User &amp; content reports, plus live stories. Review a report to resolve (optionally deleting
+			the message or suspending the offender) or dismiss it.
 		</p>
 	</div>
 
-	<div class="flex flex-wrap gap-1.5">
-		{#each STATUSES as s (s)}
-			<button
-				type="button"
-				onclick={() => (activeStatus = s)}
-				class="rounded-lg px-2.5 py-1.5 text-xs capitalize ring-1 transition-colors {activeStatus ===
-				s
-					? 'bg-primary/10 text-primary ring-primary/30'
-					: 'ring-border hover:bg-muted'}"
-			>
-				{s}
-			</button>
-		{/each}
-	</div>
+	<Tabs.Root value={urlTab} onValueChange={setTab}>
+		<Tabs.List>
+			<Tabs.Trigger value="reports">Reports</Tabs.Trigger>
+			<Tabs.Trigger value="stories">Stories</Tabs.Trigger>
+		</Tabs.List>
 
-	<DataTable {columns} {load} onView={review} reloadKey={`${activeStatus}:${reloadNonce}`} />
+		<Tabs.Content value="reports" class="mt-4 space-y-4">
+			<FilterChips
+				chips={STATUSES.map((s) => ({ value: s, label: s }))}
+				active={activeStatus}
+				label="Filter reports by status"
+				capitalize
+				onSelect={(v) => (activeStatus = v as (typeof STATUSES)[number])}
+			/>
+
+			<DataTable
+				{columns}
+				{load}
+				searchable
+				searchPlaceholder="Search reason, notes, or target id…"
+				onView={review}
+				reloadKey={`${activeStatus}:${reloadNonce}`}
+			/>
+		</Tabs.Content>
+
+		<Tabs.Content value="stories" class="mt-4 space-y-3">
+			<p class="text-sm text-muted-foreground">
+				Every story currently stored (24h-ephemeral). Delete removes the post; media files are
+				reclaimed by the product API's sweeps.
+			</p>
+			{#if storyMeta}
+				<ResourceExplorer
+					table={storyMeta.table}
+					columns={storyMeta.columns}
+					caps={storyMeta.caps}
+					searchable={storyMeta.searchable}
+					searchPlaceholder="Search captions…"
+					defaultSort={storyMeta.defaultSort}
+				/>
+			{:else}
+				<p class="text-sm text-muted-foreground">Loading…</p>
+			{/if}
+		</Tabs.Content>
+	</Tabs.Root>
 </div>
 
 <Dialog.Root bind:open>
@@ -132,20 +183,30 @@
 						<p class="break-words">{selected.note}</p>
 					</div>
 				{/if}
+				{#if selected.offenderId}
+					<p class="text-xs">
+						<a
+							href={`/users/${encodeURIComponent(String(selected.offenderId))}?tab=billing`}
+							class="text-primary hover:underline"
+						>
+							Open offender's account &amp; billing
+						</a>
+					</p>
+				{/if}
 
 				{#if selected.status === 'open' || selected.status === 'reviewing'}
-					<div class="space-y-2 border-t pt-3">
+					<div class="space-y-2.5 border-t pt-3">
 						{#if selected.kind === 'message'}
-							<label class="flex items-center gap-2">
-								<input type="checkbox" bind:checked={doDelete} />
-								Delete the reported message
-							</label>
+							<div class="flex items-center gap-2">
+								<Checkbox id="mod-delete" bind:checked={doDelete} />
+								<Label for="mod-delete" class="font-normal">Delete the reported message</Label>
+							</div>
 						{/if}
 						{#if selected.offenderId}
-							<label class="flex items-center gap-2">
-								<input type="checkbox" bind:checked={doBan} />
-								Suspend the offender's account
-							</label>
+							<div class="flex items-center gap-2">
+								<Checkbox id="mod-ban" bind:checked={doBan} />
+								<Label for="mod-ban" class="font-normal">Suspend the offender's account</Label>
+							</div>
 						{/if}
 						<Textarea bind:value={note} placeholder="Resolution note (optional)" rows={2} />
 					</div>

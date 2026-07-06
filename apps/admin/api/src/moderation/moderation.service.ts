@@ -34,6 +34,7 @@ export class ModerationService {
     status?: string;
     page?: string;
     pageSize?: string;
+    q?: string;
   }): Promise<{
     rows: Record<string, unknown>[];
     total: number;
@@ -49,6 +50,7 @@ export class ModerationService {
       status,
       page,
       pageSize,
+      query.q?.trim() || undefined,
     );
 
     // Offender = the user a moderator would act on: a reported user directly,

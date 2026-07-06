@@ -8,6 +8,21 @@
 	// Fetched once; the resolved list is re-searched per `table` below (the route
 	// param can change without remounting this page).
 	const metaPromise = adminApi.meta();
+
+	// `?open=<json key>` deep-links straight into one record's view dialog
+	// (how ref-column links land on tables without a dedicated route).
+	const openKey = $derived.by(() => {
+		const raw = page.url.searchParams.get('open');
+		if (!raw) return undefined;
+		try {
+			return JSON.parse(raw) as unknown;
+		} catch {
+			return raw;
+		}
+	});
+	// Exact-match column filter deep links (e.g. ?filterField=status&filterValue=pending).
+	const filterField = $derived(page.url.searchParams.get('filterField') ?? undefined);
+	const filterValue = $derived(page.url.searchParams.get('filterValue') ?? undefined);
 </script>
 
 <div class="space-y-4">
@@ -37,6 +52,9 @@
 					searchable={m.searchable}
 					searchPlaceholder="Search {m.label.toLowerCase()}…"
 					defaultSort={m.defaultSort}
+					{filterField}
+					{filterValue}
+					{openKey}
 				/>
 			{/key}
 		{/if}

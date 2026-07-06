@@ -1,25 +1,22 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
-	import { Badge } from '@pendi/ui/badge';
-	import { Textarea } from '@pendi/ui/textarea';
 	import * as Table from '@pendi/ui/table';
-	import { Plus, Trash2, X } from '@lucide/svelte';
+	import * as Select from '@pendi/ui/select';
+	import { Plus, X } from '@lucide/svelte';
 	import {
 		adminApi,
 		AdminApiError,
-		type AccessCode,
 		type BillingConfig,
-		type CreateCodeInput,
-		type LimitsConfig,
-		type UserBillingView
+		type LimitsConfig
 	} from '$lib/admin-client';
-	import { fmtDate, relTime } from '$lib/format';
+	import { relTime } from '$lib/format';
 
 	const errMsg = (e: unknown) =>
 		e instanceof AdminApiError || e instanceof Error ? e.message : 'Something went wrong';
@@ -58,27 +55,6 @@
 		comp: { tokenBudget: '', periodDays: '30', burstPerMinute: '30' }
 	});
 	let limitsUpdatedAt = $state<string | undefined>(undefined);
-
-	// ── Access codes ──────────────────────────────────────────────────────────
-	let codes = $state<AccessCode[]>([]);
-	let issuing = $state(false);
-	let form = $state({
-		kind: 'free_forever',
-		value: '',
-		maxRedemptions: '',
-		expiresAt: '',
-		note: '',
-		custom: ''
-	});
-
-	// ── Per-user support ────────────────────────────────────────────────────────
-	let lookupId = $state('');
-	let looking = $state(false);
-	let userView = $state<UserBillingView | null>(null);
-	let compKind = $state('free_forever');
-	let compDays = $state('30');
-	let noteText = $state('');
-	let acting = $state(false);
 
 	function loadPricing(c: BillingConfig) {
 		p.plan = c.plan;
@@ -119,14 +95,9 @@
 	async function load() {
 		loading = true;
 		try {
-			const [pricing, limits, codeList] = await Promise.all([
-				adminApi.getPricing(),
-				adminApi.getLimits(),
-				adminApi.listCodes()
-			]);
+			const [pricing, limits] = await Promise.all([adminApi.getPricing(), adminApi.getLimits()]);
 			loadPricing(pricing);
 			loadLimits(limits);
-			codes = codeList;
 		} catch (e) {
 			toast.error(errMsg(e));
 		} finally {
@@ -270,157 +241,20 @@
 		}
 	}
 
-	async function issueCode() {
-		const kind = form.kind as AccessCode['kind'];
-		const body: CreateCodeInput = { kind };
-		if (form.custom.trim()) body.code = form.custom.trim();
-		if (kind === 'free_days' || kind === 'percent_off') {
-			const v = Number(form.value);
-			if (!Number.isFinite(v) || v <= 0) {
-				toast.error(kind === 'free_days' ? 'Enter a number of days.' : 'Enter a percent (1-100).');
-				return;
-			}
-			body.value = Math.trunc(v);
-		}
-		if (form.maxRedemptions.trim()) {
-			const m = Number(form.maxRedemptions);
-			if (!Number.isFinite(m) || m < 1) {
-				toast.error('Max redemptions must be at least 1.');
-				return;
-			}
-			body.maxRedemptions = Math.trunc(m);
-		}
-		if (form.expiresAt) body.expiresAt = new Date(form.expiresAt).toISOString();
-		if (form.note.trim()) body.note = form.note.trim();
-
-		issuing = true;
-		try {
-			const created = await adminApi.createCode(body);
-			codes = [created, ...codes];
-			form = {
-				kind: 'free_forever',
-				value: '',
-				maxRedemptions: '',
-				expiresAt: '',
-				note: '',
-				custom: ''
-			};
-			toast.success(`Issued ${created.code}`);
-		} catch (e) {
-			toast.error(errMsg(e));
-		} finally {
-			issuing = false;
-		}
-	}
-
-	async function revokeCode(c: AccessCode) {
-		if (!c.id) return;
-		try {
-			await adminApi.revokeCode(c.id);
-			codes = codes.map((x) => (x.id === c.id ? { ...x, revoked: true } : x));
-			toast.success(`Revoked ${c.code}`);
-		} catch (e) {
-			toast.error(errMsg(e));
-		}
-	}
-
-	function codeStatus(c: AccessCode): string {
-		if (c.revoked) return 'revoked';
-		if (c.expiresAt && Date.parse(c.expiresAt) < Date.now()) return 'expired';
-		if (c.maxRedemptions != null && c.redemptions >= c.maxRedemptions) return 'used up';
-		return 'active';
-	}
-
-	function describeCode(c: AccessCode): string {
-		if (c.kind === 'free_forever') return 'Free forever';
-		if (c.kind === 'free_days') return `Free ${c.value ?? 0} days`;
-		return `${c.value ?? 0}% off`;
-	}
-
-	async function lookup() {
-		const id = lookupId.trim();
-		if (!id) return;
-		looking = true;
-		try {
-			userView = await adminApi.userBilling(id);
-		} catch (e) {
-			userView = null;
-			toast.error(errMsg(e));
-		} finally {
-			looking = false;
-		}
-	}
-
-	async function grantComp() {
-		if (!userView) return;
-		const body: { kind: string; days?: number; note?: string } = { kind: compKind };
-		if (compKind === 'free_days') {
-			const d = Number(compDays);
-			if (!Number.isFinite(d) || d <= 0) {
-				toast.error('Enter a number of days.');
-				return;
-			}
-			body.days = Math.trunc(d);
-		}
-		acting = true;
-		try {
-			await adminApi.grantComp(userView.user.id, body);
-			toast.success('Comp access granted');
-			await lookup();
-		} catch (e) {
-			toast.error(errMsg(e));
-		} finally {
-			acting = false;
-		}
-	}
-
-	async function revokeComp() {
-		if (!userView) return;
-		acting = true;
-		try {
-			await adminApi.revokeComp(userView.user.id);
-			toast.success('Comp access revoked');
-			await lookup();
-		} catch (e) {
-			toast.error(errMsg(e));
-		} finally {
-			acting = false;
-		}
-	}
-
-	async function saveNote() {
-		if (!userView || !noteText.trim()) return;
-		acting = true;
-		try {
-			await adminApi.addBillingNote(userView.user.id, noteText.trim());
-			noteText = '';
-			toast.success('Note logged to the audit trail');
-		} catch (e) {
-			toast.error(errMsg(e));
-		} finally {
-			acting = false;
-		}
-	}
-
 	onMount(async () => {
-		await load();
+		// Legacy bookmarks: /billing?user=<id> used to be the per-user lookup —
+		// that view now lives on the user 360's billing tab.
 		const preset = page.url.searchParams.get('user');
 		if (preset) {
-			lookupId = preset;
-			await lookup();
+			await goto(`/users/${encodeURIComponent(preset)}?tab=billing`, { replaceState: true });
+			return;
 		}
+		await load();
 	});
 </script>
 
 <div class="space-y-6">
-	<div class="flex items-start justify-between gap-3">
-		<div>
-			<h1 class="text-xl font-semibold">Billing</h1>
-			<p class="text-sm text-muted-foreground">
-				Pricing, per-tier token limits, access codes, and per-user support. The paywall gates only
-				Pendi-hosted AI; BYOK and on-device stay free.
-			</p>
-		</div>
+	<div class="flex items-start justify-end">
 		<Button variant="outline" size="sm" disabled={loading} onclick={load}>Refresh</Button>
 	</div>
 
@@ -462,16 +296,14 @@
 						<Input id="currency" bind:value={p.currency} disabled={savingPricing} />
 					</div>
 					<div class="space-y-1.5">
-						<Label for="interval">Interval</Label>
-						<select
-							id="interval"
-							class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-							bind:value={p.interval}
-							disabled={savingPricing}
-						>
-							<option value="month">month</option>
-							<option value="year">year</option>
-						</select>
+						<Label>Interval</Label>
+						<Select.Root type="single" bind:value={p.interval} disabled={savingPricing}>
+							<Select.Trigger class="h-9 w-full">{p.interval}</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="month" label="month" />
+								<Select.Item value="year" label="year" />
+							</Select.Content>
+						</Select.Root>
 					</div>
 				</div>
 			</div>
@@ -495,7 +327,7 @@
 				</div>
 				{#if p.regions.length === 0}
 					<p class="text-xs text-muted-foreground">
-						No regional overrides — everyone pays the default price.
+						No regional overrides; everyone pays the default price.
 					</p>
 				{/if}
 				{#each p.regions as r, i (i)}
@@ -524,14 +356,13 @@
 						</div>
 						<div class="space-y-1">
 							<Label class="text-xs">Interval</Label>
-							<select
-								class="h-9 w-24 rounded-md border border-input bg-background px-2 text-sm"
-								bind:value={r.interval}
-								disabled={savingPricing}
-							>
-								<option value="month">month</option>
-								<option value="year">year</option>
-							</select>
+							<Select.Root type="single" bind:value={r.interval} disabled={savingPricing}>
+								<Select.Trigger class="h-9 w-24">{r.interval}</Select.Trigger>
+								<Select.Content>
+									<Select.Item value="month" label="month" />
+									<Select.Item value="year" label="year" />
+								</Select.Content>
+							</Select.Root>
 						</div>
 						<Button
 							variant="ghost"
@@ -682,278 +513,6 @@
 					<span class="text-xs text-muted-foreground">Updated {relTime(limitsUpdatedAt)}</span>
 				{/if}
 			</div>
-		</section>
-
-		<!-- Access codes -->
-		<section class="space-y-4 rounded-xl border bg-card p-5">
-			<div>
-				<h2 class="font-medium">Access codes</h2>
-				<p class="text-sm text-muted-foreground">
-					Reviewer and tester bypass. A code redeems into a comp entitlement — no card, no provider.
-					Leave the code field blank to auto-generate one.
-				</p>
-			</div>
-
-			<div class="flex flex-wrap items-end gap-2">
-				<div class="space-y-1">
-					<Label class="text-xs">Kind</Label>
-					<select
-						class="h-9 w-40 rounded-md border border-input bg-background px-2 text-sm"
-						bind:value={form.kind}
-						disabled={issuing}
-						aria-label="Code kind"
-					>
-						<option value="free_forever">Free forever</option>
-						<option value="free_days">Free days</option>
-						<option value="percent_off">Percent off</option>
-					</select>
-				</div>
-				{#if form.kind === 'free_days' || form.kind === 'percent_off'}
-					<div class="space-y-1">
-						<Label class="text-xs">{form.kind === 'free_days' ? 'Days' : 'Percent'}</Label>
-						<Input class="h-9 w-24" type="number" bind:value={form.value} disabled={issuing} />
-					</div>
-				{/if}
-				<div class="space-y-1">
-					<Label class="text-xs">Max redemptions</Label>
-					<Input
-						class="h-9 w-32"
-						type="number"
-						placeholder="unlimited"
-						bind:value={form.maxRedemptions}
-						disabled={issuing}
-					/>
-				</div>
-				<div class="space-y-1">
-					<Label class="text-xs">Expires</Label>
-					<Input class="h-9 w-40" type="date" bind:value={form.expiresAt} disabled={issuing} />
-				</div>
-				<div class="flex-1 space-y-1">
-					<Label class="text-xs">Note</Label>
-					<Input
-						class="h-9"
-						placeholder="e.g. App Store reviewer"
-						bind:value={form.note}
-						disabled={issuing}
-					/>
-				</div>
-				<div class="space-y-1">
-					<Label class="text-xs">Custom code (optional)</Label>
-					<Input class="h-9 w-40" placeholder="auto" bind:value={form.custom} disabled={issuing} />
-				</div>
-				<Button onclick={issueCode} disabled={issuing}>
-					<Plus />
-					{issuing ? 'Issuing…' : 'Issue code'}
-				</Button>
-			</div>
-
-			<div class="overflow-x-auto rounded-lg ring-1 ring-border">
-				<Table.Root>
-					<Table.Header>
-						<Table.Row class="bg-muted/40">
-							<Table.Head>Code</Table.Head>
-							<Table.Head>Kind</Table.Head>
-							<Table.Head class="text-right">Redemptions</Table.Head>
-							<Table.Head>Expires</Table.Head>
-							<Table.Head>Status</Table.Head>
-							<Table.Head>Note</Table.Head>
-							<Table.Head></Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each codes as c (c.id ?? c.code)}
-							{@const status = codeStatus(c)}
-							<Table.Row>
-								<Table.Cell class="font-mono text-sm">{c.code}</Table.Cell>
-								<Table.Cell>{describeCode(c)}</Table.Cell>
-								<Table.Cell class="text-right tabular-nums">
-									{c.redemptions}{c.maxRedemptions != null ? ` / ${c.maxRedemptions}` : ''}
-								</Table.Cell>
-								<Table.Cell class="text-xs text-muted-foreground">
-									{c.expiresAt ? fmtDate(c.expiresAt) : 'never'}
-								</Table.Cell>
-								<Table.Cell>
-									<Badge
-										variant="secondary"
-										class={status === 'active' ? '' : 'text-muted-foreground'}
-									>
-										{status}
-									</Badge>
-								</Table.Cell>
-								<Table.Cell class="max-w-40 truncate text-xs text-muted-foreground">
-									{c.note ?? ''}
-								</Table.Cell>
-								<Table.Cell class="text-right">
-									{#if !c.revoked}
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											aria-label="Revoke code"
-											onclick={() => revokeCode(c)}
-										>
-											<Trash2 />
-										</Button>
-									{/if}
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-						{#if codes.length === 0}
-							<Table.Row>
-								<Table.Cell colspan={7} class="py-6 text-center text-sm text-muted-foreground">
-									No access codes issued yet.
-								</Table.Cell>
-							</Table.Row>
-						{/if}
-					</Table.Body>
-				</Table.Root>
-			</div>
-		</section>
-
-		<!-- Per-user support -->
-		<section class="space-y-4 rounded-xl border bg-card p-5">
-			<div>
-				<h2 class="font-medium">User lookup</h2>
-				<p class="text-sm text-muted-foreground">
-					A support view of one account's subscription and AI usage. No message content — read-only
-					entitlement data.
-				</p>
-			</div>
-
-			<div class="flex flex-wrap items-end gap-2">
-				<div class="flex-1 space-y-1">
-					<Label class="text-xs">User id</Label>
-					<Input
-						placeholder="paste a user id"
-						bind:value={lookupId}
-						disabled={looking}
-						onkeydown={(e) => e.key === 'Enter' && lookup()}
-					/>
-				</div>
-				<Button onclick={lookup} disabled={looking || !lookupId.trim()}>
-					{looking ? 'Looking…' : 'Look up'}
-				</Button>
-			</div>
-
-			{#if userView}
-				{@const v = userView}
-				<div class="space-y-4 rounded-lg border bg-background p-4">
-					<div class="flex flex-wrap items-center justify-between gap-2">
-						<div class="min-w-0">
-							<p class="font-medium">{v.user.name || v.user.email || v.user.id}</p>
-							{#if v.user.email}<p class="text-sm text-muted-foreground">{v.user.email}</p>{/if}
-							<a
-								href={`/users/${encodeURIComponent(v.user.id)}`}
-								class="font-mono text-xs text-muted-foreground hover:text-foreground"
-							>
-								{v.user.id}
-							</a>
-						</div>
-						<div class="flex flex-wrap gap-1.5">
-							<Badge variant="secondary" class="capitalize">{v.usage.tier}</Badge>
-							{#if v.usage.status}<Badge variant="outline">{v.usage.status}</Badge>{/if}
-							<Badge variant="secondary" class={v.usage.aiEntitled ? '' : 'text-muted-foreground'}>
-								{v.usage.aiEntitled ? 'AI entitled' : 'AI off'}
-							</Badge>
-						</div>
-					</div>
-
-					<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-						<div>
-							<p class="text-xs text-muted-foreground">Tokens this period</p>
-							<p class="text-lg font-semibold tabular-nums">
-								{v.usage.tokensThisPeriod.toLocaleString()}<span
-									class="text-sm text-muted-foreground"
-									>{v.usage.tokenBudget != null
-										? ` / ${v.usage.tokenBudget.toLocaleString()}`
-										: ' / ∞'}</span
-								>
-							</p>
-						</div>
-						<div>
-							<p class="text-xs text-muted-foreground">Tokens today</p>
-							<p class="text-lg font-semibold tabular-nums">
-								{v.usage.tokensToday.toLocaleString()}
-							</p>
-						</div>
-						<div>
-							<p class="text-xs text-muted-foreground">Window</p>
-							<p class="text-sm">{v.usage.periodDays}d ({v.usage.sinceDay} → {v.usage.day})</p>
-						</div>
-						<div>
-							<p class="text-xs text-muted-foreground">Burst / minute</p>
-							<p class="text-sm tabular-nums">{v.usage.burstPerMinute}</p>
-						</div>
-					</div>
-
-					{#if v.flags.trialConsumed || v.flags.abuse || v.flags.tombstoned}
-						<div class="flex flex-wrap gap-1.5">
-							{#if v.flags.trialConsumed}
-								<Badge variant="secondary">trial consumed</Badge>
-							{/if}
-							{#if v.flags.abuse}
-								<Badge variant="secondary" class="text-destructive">abuse flagged</Badge>
-							{/if}
-							{#if v.flags.tombstoned}
-								<Badge variant="secondary" class="text-destructive">
-									tombstoned{v.flags.tombstoneStatus ? ` (${v.flags.tombstoneStatus})` : ''}
-								</Badge>
-							{/if}
-						</div>
-					{/if}
-
-					<!-- Support actions -->
-					<div class="space-y-3 border-t pt-3">
-						<p class="text-xs font-medium text-muted-foreground">Support actions</p>
-						<div class="flex flex-wrap items-end gap-2">
-							<div class="space-y-1">
-								<Label class="text-xs">Comp grant</Label>
-								<select
-									class="h-9 w-36 rounded-md border border-input bg-background px-2 text-sm"
-									bind:value={compKind}
-									disabled={acting}
-									aria-label="Comp kind"
-								>
-									<option value="free_forever">Free forever</option>
-									<option value="free_days">Free days</option>
-								</select>
-							</div>
-							{#if compKind === 'free_days'}
-								<div class="space-y-1">
-									<Label class="text-xs">Days</Label>
-									<Input class="h-9 w-24" type="number" bind:value={compDays} disabled={acting} />
-								</div>
-							{/if}
-							<Button variant="outline" size="sm" onclick={grantComp} disabled={acting}>
-								Grant comp
-							</Button>
-							{#if v.subscription?.comp}
-								<Button variant="outline" size="sm" onclick={revokeComp} disabled={acting}>
-									Revoke comp
-								</Button>
-							{/if}
-						</div>
-						<div class="flex flex-wrap items-end gap-2">
-							<div class="flex-1 space-y-1">
-								<Label class="text-xs">Support note (audit only)</Label>
-								<Textarea
-									bind:value={noteText}
-									rows={2}
-									placeholder="e.g. refund issued in Dodo dashboard"
-									disabled={acting}
-								/>
-							</div>
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={saveNote}
-								disabled={acting || !noteText.trim()}
-							>
-								Log note
-							</Button>
-						</div>
-					</div>
-				</div>
-			{/if}
 		</section>
 	{/if}
 </div>

@@ -16,19 +16,43 @@ import {
   type AccessCode,
   AccessCodeKind,
   BillingConfig,
-  type CompSource,
-  isSourceActive,
   LimitsConfig,
   type SubStatus,
   type SubscriptionRecord,
   type SubTier,
 } from '@pendi/types';
+import {
+  type CancelMode,
+  EntitlementService,
+  type SubscriptionSummary,
+  summarizeSubscription,
+} from '@pendi/billing';
 import { AuditService } from '../audit/audit.service';
 import { DbService } from '../db/db.service';
+import { UsersService } from '../users/users.service';
 import type { AdminContext } from '../common/admin-request';
+import {
+  clampPage,
+  clampPageSize,
+  runList,
+  type ListResult,
+} from '../common/query';
 
 const DAY_MS = 86_400_000;
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+const TIERS: SubTier[] = ['free', 'trial', 'paid', 'comp'];
+const STATUSES: SubStatus[] = [
+  'trialing',
+  'active',
+  'grace',
+  'paused',
+  'refunded',
+  'disputed',
+  'canceled',
+  'expired',
+];
+const SOURCES = ['dodo', 'rc', 'comp'] as const;
 
 // Safe fallbacks shown in the editor before anything is configured. The main
 // API owns the runtime defaults; these are only what the console displays when
@@ -93,6 +117,11 @@ export class BillingService {
     private readonly tombstones: BillingTombstoneRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
+    // The SHARED entitlement writer, wired in-process (see billingCoreProviders)
+    // — comp grants + the subscription actions run through it so the product
+    // API's entitlement cache is busted (immediate effect) and SSE fires.
+    private readonly entitlement: EntitlementService,
+    private readonly users: UsersService,
   ) {}
 
   // ── Pricing (config:billing) ───────────────────────────────────────────────
@@ -263,7 +292,148 @@ export class BillingService {
     return after;
   }
 
+  // ── Subscriber roster (read-only) ───────────────────────────────────────────
+
+  /** Paginated roster over all subscription records, filterable by tier /
+   *  status / source, searchable by the holder's email/name/exact id. Rows
+   *  carry a point-in-time summary + a `drift` flag when the stored
+   *  tier/aiEntitled disagree with it (records go stale between reconcile
+   *  crons — surfaced, never written back from here). */
+  async listSubscriptions(query: {
+    page?: string;
+    pageSize?: string;
+    q?: string;
+    tier?: string;
+    status?: string;
+    source?: string;
+    sort?: string;
+    dir?: string;
+  }): Promise<ListResult & { sortable: string[] }> {
+    const db = this.db.getDb();
+    const page = clampPage(query.page);
+    const pageSize = clampPageSize(query.pageSize);
+    const clauses: string[] = [];
+    const vars: Record<string, unknown> = {};
+
+    if (query.tier && TIERS.includes(query.tier as SubTier)) {
+      clauses.push('tier = $tier');
+      vars.tier = query.tier;
+    }
+    if (query.status && STATUSES.includes(query.status as SubStatus)) {
+      clauses.push(
+        '(dodo.status = $st OR rc.status = $st OR comp.status = $st)',
+      );
+      vars.st = query.status;
+    }
+    if (SOURCES.includes(query.source as (typeof SOURCES)[number])) {
+      // Interpolated from the allowlist above, never from user input.
+      clauses.push(`${query.source} != NONE`);
+    }
+    if (query.q) {
+      const qraw = query.q.trim();
+      const [uids] = await db.query<[string[]]>(
+        `SELECT VALUE meta::id(id) FROM user
+           WHERE string::contains(string::lowercase(email), $q)
+              OR string::contains(string::lowercase(name), $q)
+              OR meta::id(id) = $qraw
+           LIMIT 500;`,
+        { q: qraw.toLowerCase(), qraw },
+      );
+      vars.uids = (uids ?? []).map(String);
+      clauses.push('meta::id(id) IN $uids');
+    }
+
+    const sortField = ['updatedAt', 'tier'].includes(query.sort ?? '')
+      ? query.sort!
+      : 'updatedAt';
+    const dir = query.dir === 'asc' ? 'ASC' : 'DESC';
+
+    const base = await runList<Record<string, unknown>>(db, {
+      table: 'subscription',
+      select: '*, meta::id(id) AS _key',
+      where: clauses.join(' AND '),
+      orderBy: `${sortField} ${dir}`,
+      vars,
+      page,
+      pageSize,
+    });
+
+    const ids = base.rows.map((r) => String(r._key));
+    const resolved = await this.users.resolve(ids);
+    const now = Date.now();
+    base.rows = base.rows.map((r) => {
+      const id = String(r._key);
+      const summary: SubscriptionSummary = summarizeSubscription(
+        r as unknown as SubscriptionRecord,
+        now,
+      );
+      return {
+        ...r,
+        id,
+        holder: resolved[id] ?? { email: '', name: '' },
+        summary,
+        drift:
+          summary.aiEntitledNow !== Boolean(r.aiEntitled) ||
+          summary.effectiveTier !== ((r.tier as SubTier) ?? 'free'),
+      };
+    });
+    return { ...base, sortable: ['updatedAt', 'tier'] };
+  }
+
+  /** Instance-wide token metering: per-day series + top consumers. */
+  async usageOverview(
+    daysRaw?: string,
+    topRaw?: string,
+  ): Promise<{
+    days: number;
+    sinceDay: string;
+    totalTokens: number;
+    daily: Array<{ day: string; tokens: number }>;
+    topUsers: Array<{
+      user: string;
+      tokens: number;
+      email: string;
+      name: string;
+    }>;
+  }> {
+    const days = Math.min(Math.max(Math.floor(Number(daysRaw) || 30), 1), 365);
+    const top = Math.min(Math.max(Math.floor(Number(topRaw) || 20), 1), 100);
+    const sinceDay = utcDay(Date.now() - (days - 1) * DAY_MS);
+    const [daily, byUser] = await Promise.all([
+      this.usage.globalDaily(sinceDay),
+      this.usage.sumByUserSince(sinceDay),
+    ]);
+    const topUsers = byUser.sort((a, b) => b.tokens - a.tokens).slice(0, top);
+    const resolved = await this.users.resolve(topUsers.map((t) => t.user));
+    return {
+      days,
+      sinceDay,
+      totalTokens: daily.reduce((sum, d) => sum + d.tokens, 0),
+      daily,
+      topUsers: topUsers.map((t) => ({
+        ...t,
+        email: resolved[t.user]?.email ?? '',
+        name: resolved[t.user]?.name ?? '',
+      })),
+    };
+  }
+
   // ── Per-user support view (read-only, non-invasive) ─────────────────────────
+
+  /** The read endpoint accepts an email as well as a user id (support agents
+   *  usually start from an email); the mutation endpoints keep exact ids. */
+  async resolveUserId(idOrEmail: string): Promise<string> {
+    const v = idOrEmail.trim();
+    if (!v.includes('@')) return v;
+    const [rows] = await this.db.getDb().query<[Array<{ id: string }>]>(
+      `SELECT meta::id(id) AS id FROM user
+           WHERE email = $email OR string::lowercase(email) = $email LIMIT 1;`,
+      { email: v.toLowerCase() },
+    );
+    const id = rows?.[0]?.id;
+    if (!id) throw new NotFoundException('No user with that email.');
+    return String(id);
+  }
 
   async userBilling(userId: string): Promise<UserBillingView> {
     const [idRows] = await this.db
@@ -325,23 +495,12 @@ export class BillingService {
     };
   }
 
-  // ── Support actions (conservative; canonical aiEntitled kept faithful) ──────
-  // These write the `comp` source only and recompute `aiEntitled` with the
-  // shared pure `isSourceActive` — the exact rule the app + main API use — so
-  // the invariant never drifts. `tier` is a display mirror the main API's
-  // reconcile owns; we set a best-effort value the next provider event corrects.
-
-  private recomputeEntitled(
-    sub: SubscriptionRecord | null,
-    nowMs: number,
-  ): boolean {
-    if (!sub) return false;
-    return (
-      isSourceActive(sub.dodo, nowMs) ||
-      isSourceActive(sub.rc, nowMs) ||
-      isSourceActive(sub.comp, nowMs)
-    );
-  }
+  // ── Subscription actions (delegate to the shared EntitlementService) ────────
+  // Comp grants + the disable/cancel/refund/block actions all run through the
+  // SAME hardened writer the product API uses — so `aiEntitled` never drifts, the
+  // product's entitlement cache is busted (immediate effect, not a 60s wait), and
+  // `subscription.changed` fires to the user's live session. Every mutation is
+  // audit-logged, like the rest of the console.
 
   async grantComp(
     userId: string,
@@ -363,19 +522,11 @@ export class BillingService {
     }
 
     const before = await this.subs.get(userId);
-    const comp: CompSource = {
-      status: 'active',
+    await this.entitlement.grantComp(userId, {
       code: 'admin-comp',
       kind,
-      ...(expiresAt ? { expiresAt } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    const projected: SubscriptionRecord = {
-      ...(before ?? { tier: 'free', aiEntitled: false }),
-      comp,
-    };
-    const aiEntitled = this.recomputeEntitled(projected, Date.now());
-    await this.subs.upsert(userId, { comp, tier: 'comp', aiEntitled });
+      expiresAt,
+    });
     const after = await this.subs.get(userId);
     await this.audit.record({
       admin,
@@ -396,17 +547,7 @@ export class BillingService {
     if (!before?.comp) {
       throw new NotFoundException('This account has no comp grant to revoke.');
     }
-    await this.subs.unsetSource(userId, 'comp');
-    const now = Date.now();
-    const remaining = await this.subs.get(userId);
-    const aiEntitled = this.recomputeEntitled(remaining, now);
-    // Best-effort tier mirror; the main API's reconcile refines it on the next
-    // provider event. When nothing else is active the account falls to free.
-    const paidActive =
-      isSourceActive(remaining?.dodo, now) ||
-      isSourceActive(remaining?.rc, now);
-    const tier: SubTier = !aiEntitled ? 'free' : paidActive ? 'paid' : 'comp';
-    await this.subs.upsert(userId, { tier, aiEntitled });
+    await this.entitlement.revokeComp(userId);
     const after = await this.subs.get(userId);
     await this.audit.record({
       admin,
@@ -417,6 +558,108 @@ export class BillingService {
       after,
     });
     return after;
+  }
+
+  // ── Subscription enforcement actions (support + abuse prevention) ───────────
+
+  /** Immediately expire every entitlement source → no-AI now (billing untouched). */
+  async disableAi(
+    userId: string,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.subs.get(userId);
+    await this.entitlement.adminDisableAi(userId);
+    await this.recordAction(userId, admin, before, 'disable_ai');
+    return this.userBilling(userId);
+  }
+
+  /** Cancel the paying subscription at the provider. `immediate` also revokes now. */
+  async cancel(
+    userId: string,
+    mode: CancelMode,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.subs.get(userId);
+    await this.entitlement.adminCancel(userId, mode);
+    await this.recordAction(userId, admin, before, `cancel_${mode}`);
+    return this.userBilling(userId);
+  }
+
+  /** Refund the latest Dodo charge (full or partial) + revoke immediately. */
+  async refund(
+    userId: string,
+    opts: { amount?: number; reason?: string },
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.subs.get(userId);
+    await this.entitlement.adminRefund(userId, {
+      amount: opts.amount,
+      reason: opts.reason,
+    });
+    await this.recordAction(userId, admin, before, 'refund', {
+      amount: opts.amount ?? 'full',
+      reason: opts.reason,
+    });
+    return this.userBilling(userId);
+  }
+
+  /**
+   * Abuse block: cancel + revoke + deny-list + flag the email (bars re-signup),
+   * optionally also banning account sign-in. Reverse with {@link unblock}.
+   */
+  async block(
+    userId: string,
+    opts: { banAccount?: boolean; reason?: string },
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.subs.get(userId);
+    await this.entitlement.adminBlock(userId, { reason: opts.reason });
+    if (opts.banAccount) {
+      await this.users.setBanned(userId, true, opts.reason, admin);
+    }
+    await this.recordAction(
+      userId,
+      admin,
+      before,
+      opts.banAccount ? 'block_and_ban' : 'block',
+      { reason: opts.reason },
+    );
+    return this.userBilling(userId);
+  }
+
+  /** Lift an abuse block (clear deny-list + abuse flag + reconcile), optionally
+   *  also lifting the account sign-in ban. */
+  async unblock(
+    userId: string,
+    opts: { unban?: boolean },
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.subs.get(userId);
+    await this.entitlement.adminUnblock(userId);
+    if (opts.unban) {
+      await this.users.setBanned(userId, false, undefined, admin);
+    }
+    await this.recordAction(userId, admin, before, 'unblock');
+    return this.userBilling(userId);
+  }
+
+  /** Shared audit-trail entry for a subscription action. */
+  private async recordAction(
+    userId: string,
+    admin: AdminContext,
+    before: SubscriptionRecord | null,
+    action: string,
+    extra?: Record<string, unknown>,
+  ): Promise<void> {
+    const after = await this.subs.get(userId);
+    await this.audit.record({
+      admin,
+      action: 'update',
+      entity: 'subscription',
+      recordId: `subscription:${userId}`,
+      before,
+      after: { ...after, _action: action, ...(extra ?? {}) },
+    });
   }
 
   /** Support annotation only — writes an audit trail entry, mutates nothing. */

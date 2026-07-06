@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import type { CancelMode } from '@pendi/billing';
 import type {
   AccessCode,
   BillingConfig,
@@ -79,11 +80,42 @@ export class BillingController {
     return this.billing.revokeCode(id, admin);
   }
 
+  // ── Subscriber roster + instance-wide metering ──────────────────────────────
+
+  @Get('subscriptions')
+  listSubscriptions(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+    @Query('tier') tier?: string,
+    @Query('status') status?: string,
+    @Query('source') source?: string,
+    @Query('sort') sort?: string,
+    @Query('dir') dir?: string,
+  ) {
+    return this.billing.listSubscriptions({
+      page,
+      pageSize,
+      q,
+      tier,
+      status,
+      source,
+      sort,
+      dir,
+    });
+  }
+
+  @Get('usage')
+  usage(@Query('days') days?: string, @Query('top') top?: string) {
+    return this.billing.usageOverview(days, top);
+  }
+
   // ── Per-user support ────────────────────────────────────────────────────────
 
+  /** Read view; `:id` may be a user id OR an email (mutations take ids only). */
   @Get('users/:id')
-  userBilling(@Param('id') id: string): Promise<UserBillingView> {
-    return this.billing.userBilling(id);
+  async userBilling(@Param('id') id: string): Promise<UserBillingView> {
+    return this.billing.userBilling(await this.billing.resolveUserId(id));
   }
 
   @Post('users/:id/comp')
@@ -110,5 +142,66 @@ export class BillingController {
     @CurrentAdmin() admin: AdminContext,
   ): Promise<{ ok: true }> {
     return this.billing.addNote(id, body?.note ?? '', admin);
+  }
+
+  // ── Subscription actions (support + abuse prevention) ───────────────────────
+
+  /** Put the user into the no-AI state immediately (billing untouched). */
+  @Post('users/:id/disable')
+  disableAi(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.disableAi(id, admin);
+  }
+
+  /** Cancel the paying subscription at the provider (immediate or period_end). */
+  @Post('users/:id/cancel')
+  cancelSub(
+    @Param('id') id: string,
+    @Body() body: { mode?: string },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const mode: CancelMode =
+      body?.mode === 'period_end' ? 'period_end' : 'immediate';
+    return this.billing.cancel(id, mode, admin);
+  }
+
+  /** Refund the latest Dodo charge — full, or partial when `amount` (minor units). */
+  @Post('users/:id/refund')
+  refund(
+    @Param('id') id: string,
+    @Body() body: { amount?: number; reason?: string },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.refund(
+      id,
+      { amount: body?.amount, reason: body?.reason },
+      admin,
+    );
+  }
+
+  /** Abuse block: cut off AI + billing + deny re-signup; optionally ban sign-in. */
+  @Post('users/:id/block')
+  block(
+    @Param('id') id: string,
+    @Body() body: { banAccount?: boolean; reason?: string },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.block(
+      id,
+      { banAccount: !!body?.banAccount, reason: body?.reason },
+      admin,
+    );
+  }
+
+  /** Lift an abuse block; optionally also lift the account sign-in ban. */
+  @Post('users/:id/unblock')
+  unblock(
+    @Param('id') id: string,
+    @Body() body: { unban?: boolean },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.unblock(id, { unban: !!body?.unban }, admin);
   }
 }

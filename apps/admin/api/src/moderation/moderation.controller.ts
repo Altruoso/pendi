@@ -12,8 +12,9 @@ export class ModerationController {
     @Query('status') status?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
   ) {
-    return this.moderation.list({ status, page, pageSize });
+    return this.moderation.list({ status, page, pageSize, q });
   }
 
   @Post('reports/:id/resolve')

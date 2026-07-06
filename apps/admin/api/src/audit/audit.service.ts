@@ -40,15 +40,40 @@ export class AuditService {
     );
   }
 
-  list(query: { page?: unknown; pageSize?: unknown; entity?: string }) {
+  list(query: {
+    page?: unknown;
+    pageSize?: unknown;
+    entity?: string;
+    adminEmail?: string;
+    action?: string;
+    q?: string;
+  }) {
     const page = clampPage(query.page);
     const pageSize = clampPageSize(query.pageSize);
+    const clauses: string[] = [];
+    const vars: Record<string, unknown> = {};
+    if (query.entity) {
+      clauses.push('entity = $entity');
+      vars.entity = query.entity;
+    }
+    if (query.adminEmail) {
+      clauses.push('adminEmail = $adminEmail');
+      vars.adminEmail = query.adminEmail.trim().toLowerCase();
+    }
+    if (query.action && ['create', 'update', 'delete'].includes(query.action)) {
+      clauses.push('action = $action');
+      vars.action = query.action;
+    }
+    if (query.q) {
+      clauses.push(`string::contains(string::lowercase(recordId ?? ''), $q)`);
+      vars.q = query.q.trim().toLowerCase();
+    }
     return runList(this.db.getDb(), {
       table: 'admin_audit',
       select: '*',
-      where: query.entity ? 'entity = $entity' : '',
+      where: clauses.join(' AND '),
       orderBy: 'at DESC',
-      vars: { entity: query.entity },
+      vars,
       page,
       pageSize,
     });

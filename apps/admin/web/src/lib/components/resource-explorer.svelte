@@ -20,7 +20,8 @@
 		filterValue,
 		editorKind = 'generic',
 		resolveUsersCols = true,
-		rowHref
+		rowHref,
+		openKey = undefined
 	}: {
 		table: string;
 		columns: ColumnDef[];
@@ -34,11 +35,16 @@
 		editorKind?: 'generic' | 'circle';
 		resolveUsersCols?: boolean;
 		rowHref?: (row: Row) => string | undefined;
+		/** When set, opens this record's view dialog on mount (?open= deep links). */
+		openKey?: unknown;
 	} = $props();
 
 	let reloadKey = $state(0);
-	let viewOpen = $state(false);
-	let viewKey = $state<unknown>(null);
+	// Opens once on mount by design (?open= deep links):
+	// svelte-ignore state_referenced_locally
+	let viewOpen = $state(openKey != null);
+	// svelte-ignore state_referenced_locally
+	let viewKey = $state<unknown>(openKey ?? null);
 	let editOpen = $state(false);
 	let editRecord = $state<Row | null>(null);
 	let delOpen = $state(false);

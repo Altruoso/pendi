@@ -6,18 +6,30 @@
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
 	import * as Dialog from '@pendi/ui/dialog';
+	import * as Tabs from '@pendi/ui/tabs';
 	import { ArrowLeft, MailCheck, LogOut, Trash2, Ban, ShieldCheck } from '@lucide/svelte';
 	import { adminApi, type UserBillingView } from '$lib/admin-client';
 	import { fmtDate, relTime } from '$lib/format';
 	import type { ResourceMeta, UserDetail } from '$lib/types';
 	import ResourceExplorer from '$lib/components/resource-explorer.svelte';
+	import UserBillingPanel from '$lib/components/user-billing-panel.svelte';
 	import JsonView from '$lib/components/json-view.svelte';
 	import ConfirmDialog from '$lib/components/confirm-dialog.svelte';
 
 	const id = $derived(page.params.id ?? '');
+	const TAB_VALUES = ['overview', 'billing', 'data'] as const;
+	type Tab = (typeof TAB_VALUES)[number];
+
+	// ?tab= / ?table= deep links (e.g. ?tab=data&table=device_token for push debugging).
+	const urlTab = $derived.by((): Tab => {
+		const t = page.url.searchParams.get('tab');
+		return (TAB_VALUES as readonly string[]).includes(t ?? '') ? (t as Tab) : 'overview';
+	});
 
 	let detail = $state<UserDetail | null>(null);
 	let billing = $state<UserBillingView | null>(null);
+	let billingLoading = $state(false);
+	let billingError = $state(false);
 	let meta = $state<ResourceMeta[]>([]);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
@@ -32,6 +44,35 @@
 
 	const scoped = $derived(meta.filter((m) => m.userScoped && m.table !== 'user'));
 	const activeMeta = $derived(scoped.find((m) => m.table === activeTable));
+	// The data tab's chips, grouped the same way /data groups tables.
+	const scopedGroups = $derived.by(() => {
+		const order: string[] = [];
+		const byGroup: Record<string, ResourceMeta[]> = {};
+		for (const m of scoped) {
+			if (!byGroup[m.group]) {
+				byGroup[m.group] = [];
+				order.push(m.group);
+			}
+			byGroup[m.group].push(m);
+		}
+		return order.map((g) => [g, byGroup[g]] as const);
+	});
+
+	function setTab(value: string) {
+		const u = new URL(page.url);
+		if (value === 'overview') u.searchParams.delete('tab');
+		else u.searchParams.set('tab', value);
+		if (value !== 'data') u.searchParams.delete('table');
+		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
+	}
+
+	function setTable(table: string) {
+		activeTable = table;
+		const u = new URL(page.url);
+		u.searchParams.set('tab', 'data');
+		u.searchParams.set('table', table);
+		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
+	}
 
 	async function reload() {
 		loading = true;
@@ -43,7 +84,10 @@
 			]);
 			detail = d;
 			meta = m;
-			if (!activeTable) {
+			const urlTable = page.url.searchParams.get('table');
+			if (urlTable && scoped.some((r) => r.table === urlTable)) {
+				activeTable = urlTable;
+			} else if (!activeTable) {
 				const firstWithRows = scoped.find((r) => (d.counts[r.table] ?? 0) > 0);
 				activeTable = firstWithRows?.table ?? scoped[0]?.table ?? '';
 			}
@@ -54,14 +98,19 @@
 		}
 	}
 
-	// A non-invasive billing/AI snapshot (subscription + usage rollup). Failures
-	// here never block the rest of the 360 view.
+	// A non-invasive billing/AI snapshot for the overview tab. Failures here
+	// never block the rest of the 360 view.
 	async function loadBilling() {
 		billing = null;
+		billingError = false;
+		billingLoading = true;
 		try {
 			billing = await adminApi.userBilling(id);
 		} catch {
-			/* billing view is best-effort */
+			// Best-effort, but surface the failure instead of asserting "on Free".
+			billingError = true;
+		} finally {
+			billingLoading = false;
 		}
 	}
 
@@ -176,6 +225,24 @@
 					</div>
 					<p class="text-sm text-muted-foreground">{u.email}</p>
 					<p class="mt-1 font-mono text-xs text-muted-foreground">{id}</p>
+					{#if u.providers?.length}
+						<div class="mt-2 flex flex-wrap gap-1.5">
+							{#each u.providers as pr (pr.providerId + pr.accountId)}
+								<Badge
+									variant="outline"
+									class="gap-1 font-normal"
+									title={pr.accountId ? `Provider account id: ${pr.accountId}` : undefined}
+								>
+									<span class="capitalize">{pr.providerId}</span>
+									{#if pr.providerId !== 'credential' && pr.accountId}
+										<span class="font-mono text-[0.65rem] text-muted-foreground"
+											>{pr.accountId}</span
+										>
+									{/if}
+								</Badge>
+							{/each}
+						</div>
+					{/if}
 					<div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
 						<span>Joined {fmtDate(u.createdAt)}</span>
 						<span>Last seen {relTime(u.lastSeenAt)}</span>
@@ -228,100 +295,162 @@
 			{/if}
 		</div>
 
-		<!-- Counts / data tabs -->
-		<div class="flex flex-wrap gap-1.5">
-			{#each scoped as m (m.table)}
-				{@const c = detail.counts[m.table] ?? 0}
-				<button
-					type="button"
-					onclick={() => (activeTable = m.table)}
-					class="rounded-lg px-2.5 py-1.5 text-xs ring-1 transition-colors {activeTable === m.table
-						? 'bg-primary/10 text-primary ring-primary/30'
-						: c > 0
-							? 'ring-border hover:bg-muted'
-							: 'text-muted-foreground ring-border'}"
-				>
-					{m.label} <span class="font-semibold tabular-nums">{c}</span>
-				</button>
-			{/each}
-		</div>
+		<Tabs.Root value={urlTab} onValueChange={setTab}>
+			<Tabs.List>
+				<Tabs.Trigger value="overview">Overview</Tabs.Trigger>
+				<Tabs.Trigger value="billing">Billing &amp; AI</Tabs.Trigger>
+				<Tabs.Trigger value="data">Data</Tabs.Trigger>
+			</Tabs.List>
 
-		{#if activeMeta}
-			<div class="space-y-2">
-				<h2 class="text-sm font-semibold">{activeMeta.label}</h2>
-				{#key activeMeta.table}
-					<ResourceExplorer
-						table={activeMeta.table}
-						columns={activeMeta.columns}
-						caps={activeMeta.caps}
-						searchable={activeMeta.searchable}
-						defaultSort={activeMeta.defaultSort}
-						userId={id}
-					/>
-				{/key}
-			</div>
-		{/if}
-
-		<!-- Billing & AI -->
-		<section class="space-y-2">
-			<div class="flex items-center justify-between">
-				<h2 class="text-sm font-semibold">Billing &amp; AI</h2>
-				<a
-					href={`/billing?user=${encodeURIComponent(id)}`}
-					class="text-xs text-muted-foreground hover:text-foreground"
-				>
-					Open in Billing
-				</a>
-			</div>
-			{#if billing}
-				{@const b = billing}
-				<div class="rounded-xl bg-card p-4 ring-1 ring-border">
-					<div class="flex flex-wrap items-center gap-1.5">
-						<Badge variant="secondary" class="capitalize">{b.usage.tier}</Badge>
-						{#if b.usage.status}<Badge variant="outline">{b.usage.status}</Badge>{/if}
-						<Badge variant="secondary" class={b.usage.aiEntitled ? '' : 'text-muted-foreground'}>
-							{b.usage.aiEntitled ? 'AI entitled' : 'AI off'}
-						</Badge>
-						{#if b.flags.trialConsumed}<Badge variant="secondary">trial consumed</Badge>{/if}
-						{#if b.flags.abuse}
-							<Badge variant="secondary" class="text-destructive">abuse flagged</Badge>
-						{/if}
-						{#if b.flags.tombstoned}
-							<Badge variant="secondary" class="text-destructive">tombstoned</Badge>
-						{/if}
+			<Tabs.Content value="overview" class="mt-4 space-y-5">
+				<!-- Billing snapshot -->
+				<section class="space-y-2">
+					<div class="flex items-center justify-between">
+						<h2 class="text-sm font-semibold">Billing &amp; AI</h2>
+						<button
+							type="button"
+							class="text-xs text-muted-foreground hover:text-foreground"
+							onclick={() => setTab('billing')}
+						>
+							Open billing tab
+						</button>
 					</div>
-					<div class="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-						<span>
-							Tokens this period
-							<span class="font-semibold text-foreground tabular-nums">
-								{b.usage.tokensThisPeriod.toLocaleString()}</span
-							>{b.usage.tokenBudget != null ? ` / ${b.usage.tokenBudget.toLocaleString()}` : ' / ∞'}
-						</span>
-						<span>
-							Today
-							<span class="font-semibold text-foreground tabular-nums"
-								>{b.usage.tokensToday.toLocaleString()}</span
-							>
-						</span>
-						<span>Window {b.usage.periodDays}d</span>
+					{#if billing}
+						{@const b = billing}
+						<div class="rounded-xl bg-card p-4 ring-1 ring-border">
+							<div class="flex flex-wrap items-center gap-1.5">
+								<Badge variant="secondary" class="capitalize">{b.usage.tier}</Badge>
+								{#if b.usage.status}<Badge variant="outline">{b.usage.status}</Badge>{/if}
+								<Badge
+									variant="secondary"
+									class={b.usage.aiEntitled ? '' : 'text-muted-foreground'}
+								>
+									{b.usage.aiEntitled ? 'AI entitled' : 'AI off'}
+								</Badge>
+								{#if b.flags.trialConsumed}<Badge variant="secondary">trial consumed</Badge>{/if}
+								{#if b.flags.abuse}
+									<Badge variant="secondary" class="text-destructive">abuse flagged</Badge>
+								{/if}
+								{#if b.flags.tombstoned}
+									<Badge variant="secondary" class="text-destructive">tombstoned</Badge>
+								{/if}
+							</div>
+							<div class="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+								<span>
+									Tokens this period
+									<span class="font-semibold text-foreground tabular-nums">
+										{b.usage.tokensThisPeriod.toLocaleString()}</span
+									>{b.usage.tokenBudget != null
+										? ` / ${b.usage.tokenBudget.toLocaleString()}`
+										: ' / ∞'}
+								</span>
+								<span>
+									Today
+									<span class="font-semibold text-foreground tabular-nums"
+										>{b.usage.tokensToday.toLocaleString()}</span
+									>
+								</span>
+								<span>Window {b.usage.periodDays}d</span>
+							</div>
+						</div>
+					{:else if billingLoading}
+						<p class="text-sm text-muted-foreground">Loading billing…</p>
+					{:else if billingError}
+						<p class="text-sm text-destructive">Couldn't load billing.</p>
+					{:else}
+						<p class="text-sm text-muted-foreground">
+							No billing record yet; this account is on Free.
+						</p>
+					{/if}
+				</section>
+
+				<!-- Profile -->
+				<section class="space-y-2">
+					<h2 class="text-sm font-semibold">Onboarding profile</h2>
+					{#if detail.profile}
+						<JsonView value={detail.profile} max={320} />
+					{:else}
+						<p class="text-sm text-muted-foreground">
+							No profile yet; onboarding is not completed.
+						</p>
+					{/if}
+				</section>
+			</Tabs.Content>
+
+			<Tabs.Content value="billing" class="mt-4">
+				<!-- The full support panel — same actions as Billing, no tab hopping. -->
+				<UserBillingPanel userId={id} showIdentity={false} />
+			</Tabs.Content>
+
+			<Tabs.Content value="data" class="mt-4">
+				{@const counts = detail.counts}
+				<div class="grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
+					<!-- Table picker: wrapping chips on mobile, a sticky vertical rail on
+					     desktop, so switching tables never scrolls the data out of view.
+					     lg:px-1 gives the button focus/selection rings room inside the
+					     scroll container (overflow-y-auto also clips overflow-x). -->
+					<nav
+						class="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:px-1"
+						aria-label="User data tables"
+					>
+						{#each scopedGroups as [group, items] (group)}
+							<div class="space-y-1">
+								<p
+									class="px-1 text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
+									{group}
+								</p>
+								<div class="flex flex-wrap gap-1.5 lg:flex-col">
+									{#each items as m (m.table)}
+										{@const count = counts[m.table] ?? 0}
+										<button
+											type="button"
+											aria-pressed={activeTable === m.table}
+											onclick={() => setTable(m.table)}
+											class="inline-flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:w-full {activeTable ===
+											m.table
+												? 'bg-primary/10 text-primary ring-primary/30'
+												: count === 0
+													? 'text-muted-foreground ring-border hover:bg-muted hover:text-foreground'
+													: 'ring-border hover:bg-muted'}"
+										>
+											<span>{m.label}</span>
+											<span
+												class="tabular-nums {activeTable === m.table
+													? ''
+													: 'text-muted-foreground'} {count === 0 ? 'opacity-70' : 'font-semibold'}"
+											>
+												{count}
+											</span>
+										</button>
+									{/each}
+								</div>
+							</div>
+						{/each}
+					</nav>
+
+					<div class="min-w-0 space-y-2">
+						{#if activeMeta}
+							<h2 class="text-sm font-semibold">{activeMeta.label}</h2>
+							{#key activeMeta.table}
+								<ResourceExplorer
+									table={activeMeta.table}
+									columns={activeMeta.columns}
+									caps={activeMeta.caps}
+									searchable={activeMeta.searchable}
+									defaultSort={activeMeta.defaultSort}
+									userId={id}
+								/>
+							{/key}
+						{:else}
+							<p class="py-10 text-center text-sm text-muted-foreground">
+								Select a table to view its records.
+							</p>
+						{/if}
 					</div>
 				</div>
-			{:else}
-				<p class="text-sm text-muted-foreground">
-					No billing record yet — this account is on Free.
-				</p>
-			{/if}
-		</section>
-
-		<!-- Profile -->
-		<section class="space-y-2">
-			<h2 class="text-sm font-semibold">Onboarding profile</h2>
-			{#if detail.profile}
-				<JsonView value={detail.profile} max={320} />
-			{:else}
-				<p class="text-sm text-muted-foreground">No profile — onboarding not completed.</p>
-			{/if}
-		</section>
+			</Tabs.Content>
+		</Tabs.Root>
 	{/if}
 </div>
 
@@ -337,7 +466,7 @@
 <ConfirmDialog
 	bind:open={purgeOpen}
 	title="Delete this user?"
-	description="Permanently erases the account and ALL of their data across every table. This cannot be undone."
+	description="Permanently erases the account and ALL of their data across every table, cancels any active subscription, and writes the deletion-surviving billing safeguards. This cannot be undone."
 	confirmLabel="Delete everything"
 	destructive
 	loading={busy}

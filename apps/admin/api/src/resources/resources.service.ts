@@ -76,12 +76,18 @@ export class ResourcesService {
 
     // Exact-match column filter (powers the Circles/Feeds child tables). The
     // field is validated as an identifier and must not be a secret column; the
-    // value is always a bound param.
+    // value is always a bound param. 'true'/'false' bind as booleans so
+    // filters over boolean columns (abuseFlag, read, …) actually match.
     if (query.filterField && query.filterValue != null) {
       const f = query.filterField;
       if (isIdent(f) && !r.secret.includes(f)) {
         clauses.push(`${f} = $filterValue`);
-        vars.filterValue = query.filterValue;
+        vars.filterValue =
+          query.filterValue === 'true'
+            ? true
+            : query.filterValue === 'false'
+              ? false
+              : query.filterValue;
       }
     }
 

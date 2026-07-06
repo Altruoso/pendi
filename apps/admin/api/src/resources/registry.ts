@@ -9,12 +9,19 @@ export type ColumnType =
   | 'badge'
   | 'json'
   | 'id'
-  | 'user';
+  | 'user'
+  | 'ref';
 
 export interface ColumnDef {
   key: string;
   label: string;
   type?: ColumnType;
+  /** For `type:'ref'` — the table the id in this column points at. The web
+   *  turns the cell into a link (dedicated route or /data/<ref>?open=). */
+  ref?: string;
+  /** false ⇒ the web must not offer sort on this column (the API would
+   *  silently ignore it). Defaults to sortable. */
+  sortable?: boolean;
 }
 
 /**
@@ -26,6 +33,7 @@ export type Owner =
   | { kind: 'user'; fields: string[] } // (f = $uid OR f = type::record('user', $uid)) OR …
   | { kind: 'plain'; fields: string[] } // f = $uid OR …  (bare-uuid columns)
   | { kind: 'idKey' } // record keyed BY the user id: meta::id(id) = $uid
+  | { kind: 'idPrefix' } // record id starts with `<userId>_` (e.g. day_copy)
   | { kind: 'none' }; // global table — no per-user scoping
 
 export interface ResourceCaps {
@@ -49,6 +57,10 @@ export interface AdminResource {
   secret: string[];
   defaultSort: { field: string; dir: 'asc' | 'desc' };
   caps: ResourceCaps;
+  /** User-scoped rows that must SURVIVE an account purge (deletion-surviving
+   *  by design: trial ledger, cancel tombstones, deleted-user markers). They
+   *  still count in the user-360 view; the purge just skips them. */
+  excludeFromPurge?: boolean;
 }
 
 // ── The registry ─────────────────────────────────────────────────────────────
@@ -143,6 +155,21 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     secret: ['value'],
     defaultSort: { field: 'createdAt', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
+  },
+  {
+    // Tombstones for hard-deleted accounts whose circle messages survive.
+    // Swept automatically once those messages are gone — never purge by hand.
+    table: 'deleted_user',
+    label: 'Deleted users',
+    group: 'Identity',
+    owner: { kind: 'plain', fields: ['user'] },
+    excludeFromPurge: true,
+    searchFields: [],
+    columns: [user(), dt('deletedAt', 'Deleted')],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'deletedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
   },
 
   // ── Profile & Planning ────────────────────────────────────────────────────
@@ -242,15 +269,49 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
+    // Rows carry NO user field — the record id is `<userId>_<date>`.
     table: 'day_copy',
     label: 'Cached day plans',
     group: 'Profile & Planning',
-    owner: U(),
+    owner: { kind: 'idPrefix' },
     searchFields: ['date'],
-    columns: [user(), { key: 'date', label: 'Date' }],
-    heavy: ['plan'],
+    columns: [{ key: 'date', label: 'Date' }, dt('createdAt', 'Created')],
+    heavy: ['plan', 'intro', 'recs'],
     secret: [],
     defaultSort: { field: 'date', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    table: 'journal',
+    label: 'Journal entries',
+    group: 'Profile & Planning',
+    owner: U(),
+    // Deliberately unsearchable + content NEVER returned: a private diary.
+    // Admin sees only that entries exist (metadata), and may delete on request.
+    searchFields: [],
+    columns: [
+      user(),
+      { key: 'date', label: 'Date' },
+      dt('updatedAt', 'Updated'),
+    ],
+    heavy: [],
+    secret: ['content', 'preview'],
+    defaultSort: { field: 'date', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    table: 'dashboard',
+    label: 'Home dashboards',
+    group: 'Profile & Planning',
+    owner: { kind: 'idKey' },
+    searchFields: [],
+    columns: [
+      { key: 'version', label: 'Version', type: 'number' },
+      { key: 'activeId', label: 'Active board' },
+    ],
+    heavy: ['dashboards'],
+    secret: [],
+    defaultSort: { field: 'version', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
   },
 
@@ -309,6 +370,64 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     secret: [],
     defaultSort: { field: 'releaseAt', dir: 'desc' },
     caps: { create: true, update: true, delete: true },
+  },
+
+  // ── Projects ──────────────────────────────────────────────────────────────
+  {
+    table: 'project',
+    label: 'Projects',
+    group: 'Projects',
+    owner: U(),
+    searchFields: ['title'],
+    columns: [
+      user(),
+      { key: 'title', label: 'Title' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'targetDate', label: 'Target' },
+      dt('createdAt', 'Created'),
+    ],
+    heavy: ['description', 'log', 'nature', 'workingDays'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: true, delete: true },
+  },
+  {
+    table: 'project_step',
+    label: 'Project steps',
+    group: 'Projects',
+    owner: U(),
+    searchFields: ['title'],
+    columns: [
+      user(),
+      { key: 'projectId', label: 'Project', type: 'ref', ref: 'project' },
+      { key: 'title', label: 'Title' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      user('assignee', 'Assignee'),
+      { key: 'order', label: 'Order', type: 'number' },
+    ],
+    heavy: ['note', 'dependsOn'],
+    secret: [],
+    defaultSort: { field: 'order', dir: 'asc' },
+    caps: { create: false, update: true, delete: true },
+  },
+  {
+    // Membership edge — composite natural id [projectId, userId].
+    table: 'project_member',
+    label: 'Project members',
+    group: 'Projects',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: [],
+    columns: [
+      { key: 'project', label: 'Project', type: 'ref', ref: 'project' },
+      user(),
+      { key: 'role', label: 'Role', type: 'badge' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      dt('joinedAt', 'Joined'),
+    ],
+    heavy: ['skills', 'timeOff', 'workingDays'],
+    secret: [],
+    defaultSort: { field: 'joinedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
   },
 
   // ── Todos & Focus ─────────────────────────────────────────────────────────
@@ -384,6 +503,25 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     defaultSort: { field: 'createdAt', dir: 'desc' },
     caps: { create: false, update: true, delete: true },
   },
+  {
+    table: 'rhythm',
+    label: 'Rhythms',
+    group: 'Todos & Focus',
+    owner: U(),
+    searchFields: ['label'],
+    columns: [
+      user(),
+      { key: 'label', label: 'Label' },
+      { key: 'category', label: 'Category', type: 'badge' },
+      { key: 'lastDoneAt', label: 'Last done' },
+      { key: 'cadenceDays', label: 'Cadence (d)', type: 'number' },
+      { key: 'archived', label: 'Archived', type: 'boolean' },
+    ],
+    heavy: ['tags', 'notes'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: true, delete: true },
+  },
 
   // ── Social & Circles ──────────────────────────────────────────────────────
   {
@@ -446,7 +584,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     owner: U(),
     searchFields: [],
     columns: [
-      { key: 'circle', label: 'Circle' },
+      { key: 'circle', label: 'Circle', type: 'ref', ref: 'circle' },
       user(),
       { key: 'role', label: 'Role', type: 'badge' },
       { key: 'shareAvailability', label: 'Shares', type: 'boolean' },
@@ -466,7 +604,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     columns: [
       user('inviter', 'Inviter'),
       { key: 'email', label: 'Email' },
-      { key: 'circle', label: 'Circle' },
+      { key: 'circle', label: 'Circle', type: 'ref', ref: 'circle' },
       { key: 'status', label: 'Status', type: 'badge' },
       dt('createdAt', 'Created'),
     ],
@@ -506,7 +644,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     owner: { kind: 'plain', fields: ['organizer'] },
     searchFields: ['title'],
     columns: [
-      { key: 'circle', label: 'Circle' },
+      { key: 'circle', label: 'Circle', type: 'ref', ref: 'circle' },
       user('organizer', 'Organizer'),
       { key: 'title', label: 'Title' },
       { key: 'startLocal', label: 'Start' },
@@ -517,6 +655,43 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     secret: [],
     defaultSort: { field: 'createdAt', dir: 'desc' },
     caps: { create: false, update: true, delete: true },
+  },
+  {
+    // 24h-ephemeral photo/video posts — the moderation surface for stories.
+    table: 'story',
+    label: 'Stories',
+    group: 'Social & Circles',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: ['caption'],
+    columns: [
+      user(),
+      { key: 'kind', label: 'Kind', type: 'badge' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'caption', label: 'Caption' },
+      dt('publishedAt', 'Published'),
+      dt('expiresAt', 'Expires'),
+    ],
+    heavy: ['audience', 'mediaKey'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    // View receipts — composite natural id [storyId, viewerId].
+    table: 'story_view',
+    label: 'Story views',
+    group: 'Social & Circles',
+    owner: { kind: 'plain', fields: ['viewer'] },
+    searchFields: [],
+    columns: [
+      { key: 'story', label: 'Story', type: 'ref', ref: 'story' },
+      user('viewer', 'Viewer'),
+      dt('seenAt', 'Seen'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'seenAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
   },
 
   // ── Chat ──────────────────────────────────────────────────────────────────
@@ -554,6 +729,76 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     heavy: [],
     secret: [],
     defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    // Custom emoji / stickers / gifs / media / trees. `scope:'global'` rows are
+    // the instance-wide catalog (they simply don't match a ?userId filter).
+    table: 'library_item',
+    label: 'Library items',
+    group: 'Chat',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: ['shortcode'],
+    columns: [
+      user(),
+      { key: 'kind', label: 'Kind', type: 'badge' },
+      { key: 'scope', label: 'Scope', type: 'badge' },
+      { key: 'shortcode', label: 'Shortcode' },
+      { key: 'source', label: 'Source', type: 'badge' },
+      dt('createdAt', 'Created'),
+    ],
+    heavy: [
+      'keywords',
+      'key',
+      'previewKey',
+      'treeSpec',
+      'state',
+      'blobData',
+      'previewData',
+      'url',
+      'previewUrl',
+      'mp4Url',
+      'blurPreview',
+      'sourceId',
+    ],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: true, delete: true },
+  },
+  {
+    // One reaction per [message, user, value] (composite natural id).
+    table: 'message_reaction',
+    label: 'Reactions',
+    group: 'Chat',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: [],
+    columns: [
+      { key: 'message', label: 'Message', type: 'ref', ref: 'message' },
+      user(),
+      { key: 'kind', label: 'Kind', type: 'badge' },
+      { key: 'value', label: 'Value' },
+      dt('createdAt', 'Created'),
+    ],
+    heavy: ['imageKey'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    // Read cursors — composite natural id [userId, conversationId].
+    table: 'conversation_read',
+    label: 'Read cursors',
+    group: 'Chat',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: [],
+    columns: [
+      user(),
+      { key: 'conversation', label: 'Conversation' },
+      dt('lastReadAt', 'Last read'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'lastReadAt', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
   },
 
@@ -622,7 +867,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     owner: { kind: 'none' },
     searchFields: ['title'],
     columns: [
-      { key: 'feedId', label: 'Feed' },
+      { key: 'feedId', label: 'Feed', type: 'ref', ref: 'feed' },
       { key: 'title', label: 'Title' },
       dt('publishedAt', 'Published'),
       { key: 'read', label: 'Read', type: 'boolean' },
@@ -640,8 +885,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     searchFields: [],
     columns: [
       user(),
-      { key: 'feedId', label: 'Feed' },
-      { key: 'folderId', label: 'Folder' },
+      { key: 'feedId', label: 'Feed', type: 'ref', ref: 'feed' },
+      { key: 'folderId', label: 'Folder', type: 'ref', ref: 'reader_folder' },
       { key: 'order', label: 'Order', type: 'number' },
       dt('addedAt', 'Added'),
     ],
@@ -681,6 +926,158 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     secret: [],
     defaultSort: { field: 'readAt', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
+  },
+
+  // ── Notifications & Push ──────────────────────────────────────────────────
+  {
+    table: 'notification',
+    label: 'Notifications',
+    group: 'Notifications',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: ['title', 'type'],
+    columns: [
+      user(),
+      { key: 'type', label: 'Type', type: 'badge' },
+      { key: 'title', label: 'Title' },
+      dt('readAt', 'Read'),
+      dt('createdAt', 'Created'),
+    ],
+    heavy: ['body', 'data'],
+    secret: [],
+    defaultSort: { field: 'createdAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+  {
+    table: 'notification_prefs',
+    label: 'Notification prefs',
+    group: 'Notifications',
+    owner: { kind: 'idKey' },
+    searchFields: [],
+    columns: [{ key: 'prefs', label: 'Prefs', type: 'json' }],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'id', dir: 'asc' },
+    caps: { create: false, update: true, delete: true },
+  },
+  {
+    // Registered push targets — the "why isn't push arriving" debugging view.
+    table: 'device_token',
+    label: 'Push devices',
+    group: 'Notifications',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: ['platform', 'deviceId'],
+    columns: [
+      user(),
+      { key: 'transport', label: 'Transport', type: 'badge' },
+      { key: 'platform', label: 'Platform', type: 'badge' },
+      { key: 'deviceId', label: 'Device' },
+      dt('lastSeenAt', 'Last seen'),
+      dt('createdAt', 'Registered'),
+    ],
+    heavy: [],
+    // Push credentials — never expose (a token lets you push to the device).
+    secret: ['token', 'p256dh', 'auth'],
+    defaultSort: { field: 'lastSeenAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: true },
+  },
+
+  // ── Billing (read-only browsing; mutations go through EntitlementService) ──
+  {
+    table: 'subscription',
+    label: 'Subscriptions',
+    group: 'Billing',
+    owner: { kind: 'idKey' },
+    searchFields: [],
+    columns: [
+      { key: 'tier', label: 'Tier', type: 'badge' },
+      { key: 'aiEntitled', label: 'AI', type: 'boolean' },
+      { key: 'managementPlatform', label: 'Platform', type: 'badge' },
+      dt('updatedAt', 'Updated'),
+    ],
+    heavy: ['dodo', 'rc', 'comp', 'remindersSent'],
+    secret: [],
+    defaultSort: { field: 'updatedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
+  {
+    // Per-user token metering — composite id [userId, day].
+    table: 'ai_usage',
+    label: 'AI usage',
+    group: 'Billing',
+    owner: { kind: 'plain', fields: ['user'] },
+    searchFields: [],
+    columns: [
+      user(),
+      { key: 'day', label: 'Day' },
+      { key: 'tokens', label: 'Tokens', type: 'number' },
+      dt('updatedAt', 'Updated'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'day', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
+  {
+    // Webhook two-phase idempotency log. The _key IS the provider eventId.
+    // No delete: removing a committed event would re-open webhook replay.
+    table: 'billing_event',
+    label: 'Webhook events',
+    group: 'Billing',
+    owner: { kind: 'none' },
+    searchFields: [],
+    columns: [
+      { key: '_key', label: 'Event', type: 'id' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      dt('claimedAt', 'Claimed'),
+      dt('committedAt', 'Committed'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'claimedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
+  {
+    // "One trial per identity, ever" — keyed by lowercased email. Deletion-
+    // surviving BY DESIGN: the purge must never erase it.
+    table: 'trial_ledger',
+    label: 'Trial ledger',
+    group: 'Billing',
+    owner: { kind: 'plain', fields: ['userId'] },
+    excludeFromPurge: true,
+    searchFields: ['key'],
+    columns: [
+      { key: 'key', label: 'Identity' },
+      user('userId'),
+      dt('consumedAt', 'Trial consumed'),
+      { key: 'abuseFlag', label: 'Abuse', type: 'boolean' },
+      dt('flaggedAt', 'Flagged'),
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'consumedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
+  {
+    // Deletion deny-list + cancel-retry work queue. Deletion-surviving BY
+    // DESIGN — purging it would let a deleted user's sub resurrect.
+    table: 'billing_cancel_tombstone',
+    label: 'Cancel tombstones',
+    group: 'Billing',
+    owner: { kind: 'idKey' },
+    excludeFromPurge: true,
+    searchFields: [],
+    columns: [
+      user('userId'),
+      { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'provider', label: 'Provider', type: 'badge' },
+      { key: 'attempts', label: 'Attempts', type: 'number' },
+      { key: 'lastError', label: 'Last error' },
+      dt('updatedAt', 'Updated'),
+    ],
+    heavy: ['customerId', 'subId'],
+    secret: [],
+    defaultSort: { field: 'updatedAt', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
   },
 
   // ── Health ────────────────────────────────────────────────────────────────
@@ -743,6 +1140,8 @@ export function ownerWhere(owner: Owner): string | null {
       return `(${owner.fields.map((f) => `${assertIdent(f)} = $uid`).join(' OR ')})`;
     case 'idKey':
       return 'meta::id(id) = $uid';
+    case 'idPrefix':
+      return `string::starts_with(meta::id(id), $uid + '_')`;
     case 'none':
       return null;
   }

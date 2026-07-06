@@ -1,6 +1,16 @@
 import { ADMIN_API_URL } from './config';
 import { getToken, clearToken } from './token';
-import type { ListParams, ListResult, Overview, ResourceMeta, Row, UserDetail } from './types';
+import type {
+	AiUsageOverview,
+	ListParams,
+	ListResult,
+	Overview,
+	ResourceMeta,
+	Row,
+	SubscriptionListParams,
+	SubscriptionRow,
+	UserDetail
+} from './types';
 import type {
 	AccessCode,
 	BillingConfig,
@@ -160,7 +170,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 		throw new AdminApiError(res.status, msg);
 	}
 	if (res.status === 204) return undefined as T;
-	return (await res.json()) as T;
+	// A NestJS controller that returns null/undefined (e.g. an unset config
+	// singleton like the Discord URL) replies 200 with an EMPTY body — which
+	// res.json() would choke on as "Unexpected end of JSON input". Treat an
+	// empty 2xx body as null so those endpoints resolve cleanly.
+	const text = await res.text();
+	return (text ? JSON.parse(text) : null) as T;
 }
 
 const keyParam = (key: unknown) => qs({ key: JSON.stringify(key) });
@@ -187,10 +202,10 @@ export const adminApi = {
 
 	// Users
 	users: (params: ListParams = {}) =>
-		request<ListResult>(`/users${qs(params as Record<string, unknown>)}`),
+		request<ListResult & { sortable?: string[] }>(`/users${qs(params as Record<string, unknown>)}`),
 	user: (id: string) => request<UserDetail>(`/users/${encodeURIComponent(id)}`),
 	resolveUsers: (ids: string[]) =>
-		request<Record<string, { email: string; name: string }>>('/users/resolve', {
+		request<Record<string, { email: string; name: string; image?: string }>>('/users/resolve', {
 			method: 'POST',
 			body: JSON.stringify({ ids })
 		}),
@@ -211,7 +226,7 @@ export const adminApi = {
 		request<{ ok: true }>(`/users/${encodeURIComponent(id)}/unban`, { method: 'POST' }),
 
 	// Moderation (reports queue)
-	reports: (params: { status?: string; page?: number; pageSize?: number } = {}) =>
+	reports: (params: { status?: string; page?: number; pageSize?: number; q?: string } = {}) =>
 		request<ListResult>(`/moderation/reports${qs(params as Record<string, unknown>)}`),
 	resolveReport: (
 		id: string,
@@ -228,8 +243,16 @@ export const adminApi = {
 		}),
 
 	// Audit
-	audit: (params: { page?: number; pageSize?: number; entity?: string } = {}) =>
-		request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`),
+	audit: (
+		params: {
+			page?: number;
+			pageSize?: number;
+			entity?: string;
+			adminEmail?: string;
+			action?: string;
+			q?: string;
+		} = {}
+	) => request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`),
 
 	// App settings — the community Discord invite URL
 	getDiscord: () => request<DiscordConfig | null>('/settings/discord'),
@@ -260,7 +283,16 @@ export const adminApi = {
 		request<AccessCode>('/billing/codes', { method: 'POST', body: JSON.stringify(body) }),
 	revokeCode: (id: string) =>
 		request<AccessCode>(`/billing/codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
-	userBilling: (id: string) => request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}`),
+	// Subscriber roster + instance-wide token metering
+	listSubscriptions: (params: SubscriptionListParams = {}) =>
+		request<ListResult<SubscriptionRow> & { sortable?: string[] }>(
+			`/billing/subscriptions${qs(params as Record<string, unknown>)}`
+		),
+	aiUsage: (days?: number, top?: number) =>
+		request<AiUsageOverview>(`/billing/usage${qs({ days, top })}`),
+	/** Read view — accepts a user id OR an email. */
+	userBilling: (idOrEmail: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(idOrEmail)}`),
 	grantComp: (id: string, body: { kind?: string; days?: number; note?: string }) =>
 		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp`, {
 			method: 'POST',
@@ -274,5 +306,30 @@ export const adminApi = {
 		request<{ ok: true }>(`/billing/users/${encodeURIComponent(id)}/note`, {
 			method: 'POST',
 			body: JSON.stringify({ note })
+		}),
+	// Subscription actions — each returns the refreshed per-user billing view.
+	disableAi: (id: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/disable`, {
+			method: 'POST'
+		}),
+	cancelSub: (id: string, mode: 'immediate' | 'period_end') =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/cancel`, {
+			method: 'POST',
+			body: JSON.stringify({ mode })
+		}),
+	refundSub: (id: string, body: { amount?: number; reason?: string }) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/refund`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	blockUser: (id: string, body: { banAccount?: boolean; reason?: string }) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/block`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	unblockUser: (id: string, body: { unban?: boolean } = {}) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/unblock`, {
+			method: 'POST',
+			body: JSON.stringify(body)
 		})
 };
