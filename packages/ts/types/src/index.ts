@@ -4336,11 +4336,15 @@ export function isSourceActive(
 }
 
 /** Rolling token-usage summary surfaced to the client (for the warm
- *  "limit reached, resets in N" state — never an upgrade paywall). */
+ *  "limit reached" state, never an upgrade paywall). The budget is a SLIDING
+ *  `periodDays` window, not a counter that zeroes on a date: usage ages out
+ *  continuously, so the client shows the window length and never a fake reset
+ *  time. */
 export const UsageSummary = z.object({
   tokensUsed: z.number(),
   tokenBudget: z.number().nullable(),
-  resetsAt: z.iso.datetime().optional(),
+  /** Length of the rolling usage window in days (admin-tunable per tier). */
+  periodDays: z.number(),
   exhausted: z.boolean(),
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;

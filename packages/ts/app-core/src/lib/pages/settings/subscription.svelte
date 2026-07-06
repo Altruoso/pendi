@@ -168,9 +168,7 @@
 						></div>
 					</div>
 					<p class="mt-1.5 text-xs text-muted-foreground">
-						{usagePct}% of this period used{usage.resetsAt
-							? ` · resets ${fmt(usage.resetsAt)}`
-							: ''}
+						{usagePct}% of your AI allowance used (rolling {usage.periodDays}-day window)
 					</p>
 				</div>
 			{/if}

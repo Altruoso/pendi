@@ -920,14 +920,12 @@ export class EntitlementService implements OnApplicationBootstrap {
     const sinceDay = utcDay(Date.now() - periodDays * 86_400_000);
     const used = await this.usage.usageSince(userId, sinceDay);
     const budget = tl.tokenBudget;
-    const now = new Date();
-    const resetsAt = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
-    ).toISOString();
+    // No `resetsAt`: this is a rolling window, not a dated reset. The client
+    // renders the window length (`periodDays`) instead of a misleading date.
     return {
       tokensUsed: used,
       tokenBudget: budget,
-      resetsAt,
+      periodDays,
       exhausted: budget != null && used >= budget,
     };
   }

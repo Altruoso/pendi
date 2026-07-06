@@ -114,24 +114,12 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	/** Warm "limit reached" copy for a 429, with the reset time when known. */
+	/** Warm "limit reached" copy for a 429. The budget is a rolling window, so it
+	 *  frees up gradually (no single reset moment) — the copy says so honestly. */
 	function limitMessage(err: PendiAiError): string {
-		const resetsAt = err.usage?.resetsAt;
-		const when = resetsAt ? relativeReset(resetsAt) : '';
-		return when
-			? `You've reached your Pendi AI limit for now. It resets ${when}.`
+		return err.usage
+			? "You've reached your Pendi AI limit for now. It frees up gradually over the next few days as your recent use rolls off."
 			: err.message || "You've reached your Pendi AI limit for now.";
-	}
-
-	/** A gentle relative time ("in about 3 hours", "tomorrow") for a reset. */
-	function relativeReset(iso: string): string {
-		const ms = Date.parse(iso) - Date.now();
-		if (Number.isNaN(ms) || ms <= 0) return 'soon';
-		const hours = Math.round(ms / 3_600_000);
-		if (hours < 1) return 'in under an hour';
-		if (hours < 24) return `in about ${hours} hour${hours === 1 ? '' : 's'}`;
-		const days = Math.round(hours / 24);
-		return days <= 1 ? 'tomorrow' : `in ${days} days`;
 	}
 
 	async function send(text?: string) {
