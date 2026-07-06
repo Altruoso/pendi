@@ -8,8 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EntitlementService } from './entitlement.service';
-import { RevenueCatBillingProvider } from './providers/revenuecat.provider';
+import { EntitlementService, RevenueCatBillingProvider } from '@pendi/billing';
 
 /**
  * PUBLIC provider webhooks (no `AuthGuard`). The Dodo webhook is handled

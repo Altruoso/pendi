@@ -1,6 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import type { PublicBillingConfig } from '@pendi/types';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 /**
  * Public price slice the checkout UI needs before/around onboarding. No auth —

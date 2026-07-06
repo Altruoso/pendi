@@ -321,6 +321,16 @@ export class BillingTombstoneRepository extends BaseRepository {
     return !!t?.abuseFlag;
   }
 
+  /** Admin unblock: remove the deny-list tombstone so entitlement writes +
+   *  reconcile can re-grant. Only ever called for a LIVE user an admin blocked
+   *  (a deleted user has no record left to unblock). */
+  async clear(userId: string): Promise<void> {
+    await this.db.query(
+      `DELETE type::record('billing_cancel_tombstone', $uid);`,
+      { uid: userId },
+    );
+  }
+
   /** Work queue for the cancel-retry cron. */
   async pending(): Promise<TombstoneRow[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
@@ -369,6 +379,41 @@ export class AiUsageRepository extends BaseRepository {
       { u: userId, since: sinceDay },
     );
     return Number(rows?.[0]?.total ?? 0);
+  }
+
+  /** Instance-wide tokens per day since (inclusive) `sinceDay` — the admin
+   *  metering chart. Sparse: days with no usage have no row. */
+  async globalDaily(
+    sinceDay: string,
+  ): Promise<Array<{ day: string; tokens: number }>> {
+    const [rows] = await this.db.query<
+      [Array<{ day?: string; tokens?: number }>]
+    >(
+      `SELECT day, math::sum(tokens) AS tokens FROM ai_usage
+         WHERE day >= $since GROUP BY day;`,
+      { since: sinceDay },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.day === "string")
+      .map((r) => ({ day: String(r.day), tokens: Number(r.tokens ?? 0) }))
+      .sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  /** Per-user token totals since (inclusive) `sinceDay` — callers sort/slice
+   *  for a top-N view (never rely on ORDER BY over an aggregate). */
+  async sumByUserSince(
+    sinceDay: string,
+  ): Promise<Array<{ user: string; tokens: number }>> {
+    const [rows] = await this.db.query<
+      [Array<{ user?: string; tokens?: number }>]
+    >(
+      `SELECT user, math::sum(tokens) AS tokens FROM ai_usage
+         WHERE day >= $since GROUP BY user;`,
+      { since: sinceDay },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.user === "string")
+      .map((r) => ({ user: String(r.user), tokens: Number(r.tokens ?? 0) }));
   }
 }
 

@@ -1,0 +1,50 @@
+{
+  "name": "@pendi/billing",
+  "version": "0.0.1",
+  "description": "Pendi's provider-agnostic billing + entitlement core — shared IN-PROCESS by the hosted API and the admin API. EntitlementService (the single entitlement writer), the BillingProvider strategies (Dodo / RevenueCat / comp), and the deletion service. Framework-agnostic classes (no Nest decorators) wired via useFactory per app; app-local cache/realtime injected as ports.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "dependencies": {
+    "@pendi/data": "workspace:*",
+    "@pendi/types": "workspace:*",
+    "dodopayments": "^2.41.0",
+    "ioredis": "^5.11.1"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/config": "^4.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/config": "^4.0.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^6.0.2",
+    "tsdown": "^0.22.3"
+  }
+}

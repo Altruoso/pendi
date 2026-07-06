@@ -1,13 +1,12 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Logger } from "@nestjs/common";
 import {
   BillingTombstoneRepository,
   SubscriptionRepository,
   type TombstoneRow,
   TrialLedgerRepository,
   UserRepository,
-} from '@pendi/data';
-import { BILLING_PROVIDERS } from './billing.constants';
-import type { BillingProviderMap, BillingRef } from './billing-provider';
+} from "@pendi/data";
+import type { BillingProviderMap, BillingRef } from "./billing-provider";
 
 /**
  * Money-safety on account deletion. Order is load-bearing:
@@ -19,7 +18,6 @@ import type { BillingProviderMap, BillingRef } from './billing-provider';
  * by the retry cron using the ids the tombstone captured (the user row is gone
  * by then, so `userId → customerId` can no longer be resolved live).
  */
-@Injectable()
 export class BillingDeletionService {
   private readonly log = new Logger(BillingDeletionService.name);
 
@@ -28,7 +26,6 @@ export class BillingDeletionService {
     private readonly tombstones: BillingTombstoneRepository,
     private readonly ledger: TrialLedgerRepository,
     private readonly users: UserRepository,
-    @Inject(BILLING_PROVIDERS)
     private readonly providers: BillingProviderMap,
   ) {}
 
@@ -48,8 +45,8 @@ export class BillingDeletionService {
       const hadDodo = !!rec?.dodo;
       const hadRc = !!rec?.rc;
       await this.tombstones.write(userId, {
-        status: 'pending',
-        provider: hadDodo ? 'dodo' : hadRc ? 'rc' : undefined,
+        status: "pending",
+        provider: hadDodo ? "dodo" : hadRc ? "rc" : undefined,
         customerId: rec?.dodo?.customerId,
         subId: rec?.dodo?.subId ?? rec?.rc?.subId,
         abuseFlag: abuse || undefined,
@@ -90,7 +87,7 @@ export class BillingDeletionService {
       // Dodo — we control billing: cancel immediately + delete the customer so
       // there is never a future charge.
       if (which.dodo && this.providers.dodo) {
-        await this.providers.dodo.cancel?.(ref, 'immediate');
+        await this.providers.dodo.cancel?.(ref, "immediate");
         await this.providers.dodo.deleteCustomer?.(ref);
       }
       // Store sub (RC): we cannot cancel it server-side (only the store can),
@@ -100,14 +97,14 @@ export class BillingDeletionService {
       }
       await this.tombstones.write(ref.userId, {
         status: which.dodo
-          ? 'cancelled'
+          ? "cancelled"
           : which.rc
-            ? 'rc_deleted'
-            : 'cancelled',
+            ? "rc_deleted"
+            : "cancelled",
       });
     } catch (e) {
       await this.tombstones.write(ref.userId, {
-        status: 'failed',
+        status: "failed",
         lastError: String(e),
       });
     }

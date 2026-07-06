@@ -1,5 +1,5 @@
 import type { NormalizedSubEvent } from '@pendi/types';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 /**
  * Unit specs for the canonical entitlement path — the money-safety invariants
@@ -19,7 +19,11 @@ function makeMocks() {
       commit: jest.fn().mockResolvedValue(undefined),
       release: jest.fn().mockResolvedValue(undefined),
     },
-    tombstones: { isDenied: jest.fn().mockResolvedValue(false) },
+    tombstones: {
+      isDenied: jest.fn().mockResolvedValue(false),
+      write: jest.fn().mockResolvedValue(undefined),
+      clear: jest.fn().mockResolvedValue(undefined),
+    },
     ledger: {
       markConsumed: jest.fn().mockResolvedValue(undefined),
       flagAbuse: jest.fn().mockResolvedValue(undefined),
@@ -44,6 +48,9 @@ function makeMocks() {
       get: jest.fn().mockResolvedValue(null),
       set: jest.fn().mockResolvedValue(undefined),
       del: jest.fn().mockResolvedValue(undefined),
+      setNx: jest.fn().mockResolvedValue(true),
+      // Per-user apply lock: acquired by default so the paid-path specs proceed.
+      tryAcquireLock: jest.fn().mockResolvedValue('acquired'),
     },
     realtime: { emitToUser: jest.fn() },
   };
@@ -63,6 +70,12 @@ function build(
       getRemoteState: jest.fn().mockResolvedValue(null),
     },
     rc: { configured, getRemoteState: jest.fn().mockResolvedValue(null) },
+    dodo: {
+      configured,
+      getRemoteState: jest.fn().mockResolvedValue(null),
+      cancel: jest.fn().mockResolvedValue(undefined),
+      refund: jest.fn().mockResolvedValue(undefined),
+    },
   } as never;
   return new EntitlementService(
     m.subs as never,
@@ -147,11 +160,13 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.events.claim).not.toHaveBeenCalled();
   });
 
-  it('flags abuse (deletion-surviving) on a refund', async () => {
+  it('revokes access WITHOUT flagging abuse on a refund', async () => {
     const m = makeMocks();
     const svc = build(m);
     await svc.applyEvent(activeEvent({ status: 'refunded', eventId: 'evt-r' }));
-    expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
+    // A refund revokes access but NEVER brands the user an abuser — flagging is
+    // the separate explicit adminBlock action.
+    expect(m.ledger.flagAbuse).not.toHaveBeenCalled();
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(false); // refund → immediate revoke
   });
@@ -172,11 +187,23 @@ describe('EntitlementService.applyEvent', () => {
     );
     // Reconcile must be SKIPPED for a payment revocation…
     expect(getRemoteState).not.toHaveBeenCalled();
-    // …so the refund stands: revoked + abuse flagged.
+    // …so the refund stands: revoked, but NOT abuse-flagged.
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(false);
     expect(patch.rc.status).toBe('refunded');
+    expect(m.ledger.flagAbuse).not.toHaveBeenCalled();
+  });
+
+  it('DOES flag abuse on a chargeback (dispute), the hostile reversal', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({ status: 'disputed', eventId: 'evt-cb' }),
+    );
+    // A chargeback is a fraud signal → flag the email (bars re-trial) AND revoke.
     expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(false);
   });
 
   it('keeps a disputed source revoked on a routine active webhook (no resurrection)', async () => {
@@ -267,6 +294,155 @@ describe('EntitlementService.applyEvent', () => {
     expect(patch.aiEntitled).toBe(true);
     expect(patch.dodo.subId).toBe('sub-new');
   });
+
+  it('cancels a DUPLICATE new sub and keeps the current one (money-safety)', async () => {
+    const m = makeMocks();
+    // The user already has a live current sub.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-A' },
+    });
+    const svc = build(m);
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    // getRemoteState confirms the CURRENT (stored) sub is genuinely still active,
+    // so the incoming second sub is a true duplicate (not a re-subscription).
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(
+        activeEvent({ provider: 'dodo', status: 'active', subId: 'sub-A' }),
+      );
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState, cancel },
+    };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'active',
+        subId: 'sub-B',
+        eventId: 'evt-dup',
+        customerId: 'cus-1',
+      }),
+    );
+    // The NEW (duplicate) sub is cancelled immediately; the record is untouched.
+    expect(cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus-1', subId: 'sub-B' },
+      'immediate',
+    );
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.events.commit).toHaveBeenCalledWith('evt-dup');
+  });
+
+  it('ignores a terminal event for a SUPERSEDED sub (no clobber of the live one)', async () => {
+    const m = makeMocks();
+    // Current sub is sub-B (live). A late cancel for the OLD sub-A arrives — it
+    // must NOT overwrite the live sub and revoke the user.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-B' },
+    });
+    const svc = build(m);
+    const cancel = jest.fn();
+    const getRemoteState = jest.fn();
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState, cancel },
+    };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'expired',
+        subId: 'sub-A',
+        eventId: 'evt-oldcancel',
+      }),
+    );
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(getRemoteState).not.toHaveBeenCalled();
+    expect(m.events.commit).toHaveBeenCalledWith('evt-oldcancel');
+  });
+
+  it('adopts a new sub when the stored one is not really alive (legit re-subscription)', async () => {
+    const m = makeMocks();
+    // Record says active, but the provider says that stored sub is actually gone
+    // — so the incoming sub is a real re-subscription, not a duplicate.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-old' },
+    });
+    const svc = build(m);
+    const cancel = jest.fn();
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(
+        activeEvent({ provider: 'dodo', status: 'expired', subId: 'sub-old' }),
+      );
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState, cancel },
+    };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'active',
+        subId: 'sub-new',
+        eventId: 'evt-legit',
+      }),
+    );
+    expect(cancel).not.toHaveBeenCalled();
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.dodo.subId).toBe('sub-new');
+  });
+
+  it('cancels the OLD dunning (grace) sub when adopting a fresh one (no recover-and-double-charge)', async () => {
+    const m = makeMocks();
+    // Current sub is dunning; a fresh working sub arrives.
+    m.subs.get.mockResolvedValue({ dodo: { status: 'grace', subId: 'sub-A' } });
+    const svc = build(m);
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    const getRemoteState = jest.fn();
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState, cancel },
+    };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'active',
+        subId: 'sub-B',
+        eventId: 'evt-grace',
+        customerId: 'cus-1',
+      }),
+    );
+    // The OLD failing sub is cancelled so a later recovery can't double-charge…
+    expect(cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus-1', subId: 'sub-A' },
+      'immediate',
+    );
+    // …and the new working sub is adopted as canonical.
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.dodo.subId).toBe('sub-B');
+  });
+
+  it('releases the claim and 5xx-retries when another event for the user is in-flight (per-user lock)', async () => {
+    const m = makeMocks();
+    // The lock is held by a concurrent event for the same user.
+    m.cache.tryAcquireLock.mockResolvedValue('held');
+    const svc = build(m);
+    await expect(svc.applyEvent(activeEvent())).rejects.toThrow('contended');
+    expect(m.events.release).toHaveBeenCalledWith('evt-1');
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.events.commit).not.toHaveBeenCalled();
+  });
+
+  it('processes lock-free (fails open) when the apply lock is unavailable (Valkey outage)', async () => {
+    const m = makeMocks();
+    // Valkey errored → the lock is 'unavailable'; we must still process the event
+    // (the eventId claim is the per-event dedupe) rather than stranding it.
+    m.cache.tryAcquireLock.mockResolvedValue('unavailable');
+    const svc = build(m);
+    await svc.applyEvent(activeEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(m.events.commit).toHaveBeenCalledWith('evt-1');
+    // Never acquired the lock, so nothing to release.
+    expect(m.cache.del).not.toHaveBeenCalledWith('billing:apply:u1');
+  });
 });
 
 describe('EntitlementService.isAiEntitled', () => {
@@ -351,5 +527,120 @@ describe('EntitlementService open-access (payments unconfigured)', () => {
     await expect(svc.publicBillingConfig()).resolves.toMatchObject({
       enabled: false,
     });
+  });
+});
+
+// ── Admin actions (support + abuse prevention) ────────────────────────────────
+// A record with one active PAID Dodo source, the state the admin actions target.
+const dodoRec = () => ({
+  tier: 'paid',
+  aiEntitled: true,
+  dodo: {
+    status: 'active',
+    subId: 'sub_1',
+    customerId: 'cus_1',
+    expiresAt: '2999-01-01T00:00:00.000Z',
+    updatedAt: '2020-01-01T00:00:00.000Z',
+  },
+});
+
+const dodoOf = (svc: EntitlementService) =>
+  (
+    svc as unknown as {
+      providers: { dodo: { cancel: jest.Mock; refund: jest.Mock } };
+    }
+  ).providers.dodo;
+
+describe('EntitlementService admin actions', () => {
+  it('adminDisableAi expires the paid source, busts cache, and emits', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminDisableAi('u1');
+    expect(m.subs.upsert).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ aiEntitled: false }),
+    );
+    expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
+    expect(m.realtime.emitToUser).toHaveBeenCalledWith('u1', {
+      type: 'subscription.changed',
+    });
+  });
+
+  it('adminCancel(immediate) cancels at the provider AND expires locally', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminCancel('u1', 'immediate');
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus_1', subId: 'sub_1' },
+      'immediate',
+    );
+    expect(m.subs.upsert).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ aiEntitled: false }),
+    );
+  });
+
+  it('adminCancel(period_end) cancels at the provider but keeps access', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminCancel('u1', 'period_end');
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      expect.objectContaining({ subId: 'sub_1' }),
+      'period_end',
+    );
+    // No immediate local expiry ⇒ no expire-driven upsert.
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('adminRefund issues the Dodo refund and optimistically expires', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminRefund('u1', { amount: 500, reason: 'support' });
+    expect(dodoOf(svc).refund).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus_1', subId: 'sub_1' },
+      { amount: 500, reason: 'support' },
+    );
+    expect(m.subs.upsert).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ aiEntitled: false }),
+    );
+  });
+
+  it('adminRefund throws when the user has no Dodo subscription', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({ tier: 'free', aiEntitled: false });
+    const svc = build(m);
+    await expect(svc.adminRefund('u1')).rejects.toThrow();
+  });
+
+  it('adminBlock cancels, expires, deny-lists, and flags abuse', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminBlock('u1', { reason: 'chargeback fraud' });
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      expect.objectContaining({ subId: 'sub_1' }),
+      'immediate',
+    );
+    expect(m.tombstones.write).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ status: 'cancelled', abuseFlag: true }),
+    );
+    expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
+    expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
+  });
+
+  it('adminUnblock clears the tombstone, unflags abuse, and reconciles', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({ tier: 'free', aiEntitled: false });
+    const svc = build(m);
+    await svc.adminUnblock('u1');
+    expect(m.tombstones.clear).toHaveBeenCalledWith('u1');
+    expect(m.ledger.unflagAbuse).toHaveBeenCalledWith('user@example.com');
+    expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
   });
 });

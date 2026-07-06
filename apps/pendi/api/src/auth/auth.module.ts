@@ -5,9 +5,11 @@ import type { Surreal } from 'surrealdb';
 import { connectSurreal } from '@pendi/data';
 import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
-import { BillingDeletionService } from '../billing/billing-deletion.service';
-import { EntitlementService } from '../billing/entitlement.service';
-import { DodoBillingProvider } from '../billing/providers/dodo.provider';
+import {
+  BillingDeletionService,
+  DodoBillingProvider,
+  EntitlementService,
+} from '@pendi/billing';
 import { buildDodoAuthPlugin } from '../billing/dodo-auth-plugin';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';

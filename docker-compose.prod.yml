@@ -202,8 +202,18 @@ services:
       # Allowlist of admin emails (EMPTY = deny everyone) + the admin web origin.
       ADMIN_EMAILS: ${ADMIN_EMAILS}
       ADMIN_CORS_ORIGIN: ${ADMIN_CORS_ORIGIN}
+      # Same shared Valkey as the API: admin subscription actions run the shared
+      # EntitlementService in-process and must bust the SAME entitlement:<userId>
+      # cache + publish subscription.changed to the API's SSE subscriber.
+      VALKEY_URL: redis://valkey:6379
+      # Dodo credentials for the admin cancel / refund actions (SDK client). The
+      # webhook secret is NOT needed here — admin never receives Dodo webhooks.
+      DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
+      DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
+      DODO_ENV: ${DODO_ENV:-test}
     depends_on:
       - surrealdb
+      - valkey
     restart: unless-stopped
     healthcheck:
       test:

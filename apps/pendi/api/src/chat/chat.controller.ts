@@ -17,7 +17,7 @@ import {
   type ChatMessage,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { EntitlementService } from '../billing/entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
 import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { ChatMessageRepository } from './chat.repository';

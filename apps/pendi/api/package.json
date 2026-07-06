@@ -33,6 +33,7 @@
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/schedule": "^6.1.3",
     "@pendi/agent": "workspace:*",
+    "@pendi/billing": "workspace:*",
     "@pendi/data": "workspace:*",
     "@pendi/engine": "workspace:*",
     "@pendi/hltb": "workspace:*",

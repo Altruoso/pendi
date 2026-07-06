@@ -9,14 +9,8 @@ import {
   OverrideRepository,
   ScheduleRepository,
 } from '../plans/plans.repository';
-import {
-  FriendshipRepository,
-  MeetupRepository,
-} from '../social/social.repository';
-import { DeletedUserRepository } from '@pendi/data';
+import { DeletedUserRepository, userPurgeStatements } from '@pendi/data';
 import { StorageService } from '../storage/storage.service';
-
-const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /** Erases ALL app data for a user — called by Better Auth on account deletion. */
 @Injectable()
@@ -29,8 +23,6 @@ export class PurgeService {
     private readonly avatars: AvatarRepository,
     private readonly schedules: ScheduleRepository,
     private readonly overrides: OverrideRepository,
-    private readonly friendships: FriendshipRepository,
-    private readonly meetups: MeetupRepository,
     private readonly deletedUsers: DeletedUserRepository,
     private readonly storage: StorageService,
   ) {}
@@ -67,58 +59,11 @@ export class PurgeService {
         .deleteByPrefix(`circles/${cid}/`)
         .catch(() => undefined);
     }
-    await db.query(
-      `DELETE override WHERE ${USER_WHERE};
-       DELETE tracked_media WHERE ${USER_WHERE};
-       DELETE todo WHERE ${USER_WHERE};
-       DELETE reminder WHERE ${USER_WHERE};
-       DELETE focus_session WHERE ${USER_WHERE};
-       DELETE exam_plan WHERE ${USER_WHERE};
-       DELETE pursuit WHERE ${USER_WHERE};
-       DELETE project_member WHERE user = $uid
-         OR project IN (SELECT VALUE meta::id(id) FROM project WHERE ${USER_WHERE});
-       UPDATE project_step SET assignee = NONE WHERE assignee = $uid;
-       DELETE project_step WHERE ${USER_WHERE};
-       DELETE project WHERE ${USER_WHERE};
-       DELETE cycle_log WHERE ${USER_WHERE};
-       DELETE user_block WHERE blocker = $uid OR blocked = $uid;
-       DELETE content_report WHERE reporter = $uid;
-       DELETE story_view WHERE viewer = $uid
-         OR story IN (SELECT VALUE meta::id(id) FROM story WHERE user = $uid);
-       DELETE story WHERE user = $uid;
-       DELETE device_token WHERE user = $uid;
-       DELETE notification WHERE user = $uid;
-       DELETE type::record('notification_prefs', $uid);
-       DELETE chat_message WHERE ${USER_WHERE};
-       DELETE type::record('health_snapshot', $uid);
-       DELETE day_copy WHERE string::starts_with(meta::id(id), $uid + '_');
-       DELETE message WHERE sender = $uid AND scope = 'dm';
-       DELETE conversation_read WHERE user = $uid;
-       DELETE message WHERE conversation IN
-         (SELECT VALUE string::concat('circle:', meta::id(id)) FROM circle WHERE owner = $uid);
-       DELETE feed_sub WHERE ${USER_WHERE};
-       DELETE reader_folder WHERE ${USER_WHERE};
-       DELETE item_read WHERE ${USER_WHERE};
-       DELETE availability_window WHERE ${USER_WHERE};
-       DELETE availability_grant WHERE ${USER_WHERE};
-       LET $delHangoutUids = (SELECT VALUE string::concat('hangout-', string::slice(meta::id(id), 0, 12))
-         FROM hangout WHERE organizer = $uid
-           OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));
-       DELETE override WHERE uid IN $delHangoutUids;
-       UPDATE hangout SET rsvps = rsvps[WHERE user != $uid] WHERE $uid IN rsvps.user;
-       DELETE hangout WHERE organizer = $uid
-         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
-       DELETE invite WHERE inviter = $uid OR invitedUserId = $uid
-         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
-       DELETE circle_member WHERE user = $uid
-         OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);
-       DELETE circle WHERE owner = $uid;
-       DELETE type::record('subscription', $uid);
-       DELETE ai_usage WHERE user = $uid;`,
-      { uid: userId },
-    );
-    await this.friendships.purgeFor(userId);
-    await this.meetups.purgeFor(userId);
+    // The statement list is shared with the admin API's purge (@pendi/data's
+    // `userPurgeStatements`) so the two paths can never drift. It also covers
+    // friendship/meetup and the profile/avatar/schedule rows the repo calls
+    // above already removed (re-deletes are no-ops).
+    await db.query(userPurgeStatements().join('\n'), { uid: userId });
     void this.overrides; // composite-id table purged above by user filter
 
     // If any of their messages survived (circle messages they didn't own),

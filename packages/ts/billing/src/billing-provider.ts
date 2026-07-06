@@ -1,6 +1,14 @@
-import type { BillingProviderKind, NormalizedSubEvent } from '@pendi/types';
+import type { BillingProviderKind, NormalizedSubEvent } from "@pendi/types";
 
-export type CancelMode = 'immediate' | 'period_end';
+export type CancelMode = "immediate" | "period_end";
+
+export interface RefundOpts {
+  /** Partial-refund amount in the charge's MINOR units (e.g. cents). Omit for a
+   *  full refund of the latest succeeded charge. */
+  amount?: number;
+  /** Free-text reason recorded with the refund (support/audit). */
+  reason?: string;
+}
 
 export interface CheckoutOpts {
   /** Region code for regional pricing resolution (falls back to default). */
@@ -69,6 +77,14 @@ export interface BillingProvider {
 
   /** Cancel a subscription we control (Dodo). Store subs cancel only in-store. */
   cancel?(ref: BillingRef, mode: CancelMode): Promise<void>;
+
+  /**
+   * Refund the latest succeeded charge of a subscription we control (Dodo),
+   * full or partial (`opts.amount`). Store providers (RevenueCat) MUST throw —
+   * store refunds only happen in the App Store / Google Play. Tolerant of an
+   * already-refunded charge (idempotent, like `cancel`).
+   */
+  refund?(ref: BillingRef, opts?: RefundOpts): Promise<void>;
 
   /** Delete/deactivate the customer during account deletion (GDPR + stop re-grant). */
   deleteCustomer?(ref: BillingRef): Promise<void>;

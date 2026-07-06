@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { EntitlementService } from '../entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 /**
  * Per-minute burst cap + rolling token-budget enforcement for hosted-AI routes.

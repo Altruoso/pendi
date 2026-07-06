@@ -1,7 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import type { NormalizedSubEvent, SubStatus } from '@pendi/types';
-import type { BillingProvider, BillingRef } from '../billing-provider';
+import { Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { NormalizedSubEvent, SubStatus } from "@pendi/types";
+import type {
+  BillingProvider,
+  BillingRef,
+  RefundOpts,
+} from "../billing-provider";
 
 /**
  * The single RevenueCat adapter for BOTH stores (iOS + Android). Store
@@ -12,17 +16,16 @@ import type { BillingProvider, BillingRef } from '../billing-provider';
  * our userId). Webhooks are parsed by `parseWebhook`; the public webhook
  * controller verifies the shared secret and hands events to `applyEvent`.
  */
-@Injectable()
 export class RevenueCatBillingProvider implements BillingProvider {
-  readonly kind = 'rc' as const;
+  readonly kind = "rc" as const;
   private readonly log = new Logger(RevenueCatBillingProvider.name);
   private readonly apiKey?: string;
   private readonly entitlementId: string;
 
   constructor(private readonly config: ConfigService) {
-    this.apiKey = this.config.get<string>('REVENUECAT_API_KEY');
+    this.apiKey = this.config.get<string>("REVENUECAT_API_KEY");
     this.entitlementId =
-      this.config.get<string>('REVENUECAT_ENTITLEMENT_ID') ?? 'pendi_ai';
+      this.config.get<string>("REVENUECAT_ENTITLEMENT_ID") ?? "pendi_ai";
   }
 
   /** Configured once an RC API key is present (mobile store validation live). */
@@ -47,11 +50,11 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const ent = body.subscriber?.entitlements?.[this.entitlementId];
     if (!ent) {
       return {
-        provider: 'rc',
+        provider: "rc",
         userId,
-        status: 'expired',
+        status: "expired",
         eventId: `rc-reconcile-${userId}-none`,
-        environment: 'production',
+        environment: "production",
       };
     }
     // Environment isolation: a sandbox / TestFlight receipt validated through
@@ -71,19 +74,19 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const isSandbox =
       sub?.is_sandbox === true ||
       (Array.isArray(nonSubs) && nonSubs.some((t) => t?.is_sandbox === true));
-    const env: NormalizedSubEvent['environment'] = isSandbox
-      ? 'sandbox'
-      : 'production';
+    const env: NormalizedSubEvent["environment"] = isSandbox
+      ? "sandbox"
+      : "production";
     const expiresAt = ent.expires_date ?? undefined;
     const active = !expiresAt || Date.parse(expiresAt) > Date.now();
     return {
-      provider: 'rc',
+      provider: "rc",
       userId,
-      status: active ? 'active' : 'expired',
+      status: active ? "active" : "expired",
       expiresAt,
       store: ent.store,
       subId: ent.product_identifier,
-      eventId: `rc-reconcile-${userId}-${expiresAt ?? 'na'}`,
+      eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
     };
   }
@@ -99,11 +102,20 @@ export class RevenueCatBillingProvider implements BillingProvider {
     if (!this.apiKey) return;
     const res = await fetch(
       `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(ref.userId)}`,
-      { method: 'DELETE', headers: { Authorization: `Bearer ${this.apiKey}` } },
+      { method: "DELETE", headers: { Authorization: `Bearer ${this.apiKey}` } },
     );
     if (!res.ok && res.status !== 404) {
       throw new Error(`RevenueCat DELETE subscriber ${res.status}`);
     }
+  }
+
+  /** Store refunds happen ONLY in the App Store / Google Play — we cannot issue
+   *  them server-side. Throw so the admin action surfaces a clear message rather
+   *  than silently appearing to succeed. */
+  async refund(_ref: BillingRef, _opts?: RefundOpts): Promise<void> {
+    throw new Error(
+      "Store refunds must be issued in the App Store or Google Play — Pendi cannot refund a store subscription.",
+    );
   }
 
   /** Map an RC webhook body to normalized event(s). */
@@ -115,8 +127,8 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // ends now and abuse is flagged. Validate against live RC payloads when the
     // mobile clients ship (#99/#100).
     const status =
-      evt.type === 'EXPIRATION' && evt.expiration_reason === 'REFUND'
-        ? 'refunded'
+      evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND"
+        ? "refunded"
         : RC_STATUS[evt.type];
     if (!status) return null; // informational events (e.g. TEST) → ignore
     const expiresAt = evt.expiration_at_ms
@@ -125,40 +137,40 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const graceUntil = evt.grace_period_expiration_at_ms
       ? new Date(evt.grace_period_expiration_at_ms).toISOString()
       : undefined;
-    const trialing = evt.period_type === 'TRIAL';
+    const trialing = evt.period_type === "TRIAL";
     return {
-      provider: 'rc',
+      provider: "rc",
       userId: evt.app_user_id,
-      status: trialing && status === 'active' ? 'trialing' : status,
+      status: trialing && status === "active" ? "trialing" : status,
       expiresAt,
       graceUntil,
       store: evt.store,
       subId: evt.product_id,
       eventId:
         evt.id ??
-        `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ''}`,
-      environment: evt.environment === 'SANDBOX' ? 'sandbox' : 'production',
+        `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ""}`,
+      environment: evt.environment === "SANDBOX" ? "sandbox" : "production",
       // REFUND_REVERSED is the explicit reversal that may lift a sticky
       // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
       // does, even though both map to `active`).
-      reversal: evt.type === 'REFUND_REVERSED' || undefined,
+      reversal: evt.type === "REFUND_REVERSED" || undefined,
     };
   }
 }
 
 /** RC status mapping — event type → normalized status. */
 const RC_STATUS: Record<string, SubStatus | undefined> = {
-  INITIAL_PURCHASE: 'active',
-  RENEWAL: 'active',
-  UNCANCELLATION: 'active',
-  PRODUCT_CHANGE: 'active',
-  SUBSCRIPTION_EXTENDED: 'active',
-  NON_RENEWING_PURCHASE: 'active',
-  CANCELLATION: 'canceled', // auto-renew off; access kept until expiration
-  EXPIRATION: 'expired',
-  BILLING_ISSUE: 'grace',
-  SUBSCRIPTION_PAUSED: 'paused',
-  REFUND_REVERSED: 'active',
+  INITIAL_PURCHASE: "active",
+  RENEWAL: "active",
+  UNCANCELLATION: "active",
+  PRODUCT_CHANGE: "active",
+  SUBSCRIPTION_EXTENDED: "active",
+  NON_RENEWING_PURCHASE: "active",
+  CANCELLATION: "canceled", // auto-renew off; access kept until expiration
+  EXPIRATION: "expired",
+  BILLING_ISSUE: "grace",
+  SUBSCRIPTION_PAUSED: "paused",
+  REFUND_REVERSED: "active",
 };
 
 interface RcEntitlement {

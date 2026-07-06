@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SubscriptionRepository, UserRepository } from '@pendi/data';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 /**
  * Existing-user migration: every current account is grandfathered onto Free.

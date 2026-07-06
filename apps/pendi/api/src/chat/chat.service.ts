@@ -28,7 +28,7 @@ import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
 import { ProjectsService } from '../projects/projects.service';
-import { EntitlementService } from '../billing/entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';

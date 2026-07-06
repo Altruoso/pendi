@@ -1,9 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import express from 'express';
-import { toNodeHandler } from 'better-auth/node';
+import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
 import { AppModule } from './app.module';
 import { BETTER_AUTH, type AuthInstance } from './auth/better-auth';
+import { EntitlementService } from '@pendi/billing';
 
 async function bootstrap() {
   // bodyParser:false so we can mount Better Auth's handler BEFORE express.json()
@@ -41,6 +42,51 @@ async function bootstrap() {
   // requires a NAMED wildcard, hence `/api/auth/*splat`.
   const auth = app.get<AuthInstance>(BETTER_AUTH);
   const expressApp = app.getHttpAdapter().getInstance();
+
+  // One subscription per user (money-safety): reject a checkout when the caller
+  // ALREADY has an active PAYING subscription, before Better Auth's Dodo checkout
+  // handler can mint a second one. Scoped to the two checkout endpoints;
+  // everything else falls straight through to the handler below. Only mounted
+  // when billing is configured (the checkout endpoints only exist then, so an
+  // open-access deploy correctly 404s instead of a misleading 409). Gates on a
+  // paying source (not `isAiEntitled`) so a comp/promo user can still buy a plan,
+  // and reads fresh so a silent expiry can't 409 a re-subscription. Fails OPEN on
+  // any guard error — never block a first-time buyer over a transient hiccup; the
+  // webhook-side reactive backstop (EntitlementService) is the net for the race.
+  const entitlement = app.get(EntitlementService, { strict: false });
+  if (entitlement.billingActive) {
+    expressApp.all(
+      [
+        '/api/auth/dodopayments/checkout-session',
+        '/api/auth/dodopayments/checkout',
+      ],
+      (
+        req: express.Request,
+        res: express.Response,
+        next: express.NextFunction,
+      ) => {
+        void (async () => {
+          try {
+            const session = await auth.api.getSession({
+              headers: fromNodeHeaders(req.headers),
+            });
+            const userId = session?.user?.id;
+            if (userId && (await entitlement.hasActivePaidSource(userId))) {
+              res.status(409).json({
+                code: 'ALREADY_SUBSCRIBED',
+                message: 'You already have an active Pendi AI subscription.',
+              });
+              return;
+            }
+          } catch {
+            // Fail open — a guard error must never block a legitimate checkout.
+          }
+          next();
+        })();
+      },
+    );
+  }
+
   expressApp.all('/api/auth/*splat', toNodeHandler(auth));
 
   // Now parse JSON for every other route (Nest controllers).

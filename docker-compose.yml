@@ -28,6 +28,7 @@ x-app-volumes: &app-volumes
   - /app/apps/admin/web/node_modules
   - /app/packages/ts/agent/node_modules
   - /app/packages/ts/app-core/node_modules
+  - /app/packages/ts/billing/node_modules
   - /app/packages/ts/client/node_modules
   - /app/packages/ts/data/node_modules
   - /app/packages/ts/engine/node_modules
@@ -198,6 +199,11 @@ services:
     environment:
       ADMIN_API_PORT: "3001"
       SURREALDB_URL: ws://surrealdb:8000/rpc
+      # Same shared Valkey as the product API: admin subscription actions run the
+      # shared EntitlementService in-process and must bust the SAME
+      # entitlement:<userId> cache + publish subscription.changed to the API's SSE
+      # subscriber (DODO_* come through env_file for Dodo cancel/refund).
+      VALKEY_URL: redis://valkey:6379
       # Validates Better Auth sessions against the same shared secret/DB as the API.
       CI: "true"
     ports:
@@ -207,6 +213,8 @@ services:
       packages:
         condition: service_completed_successfully
       surrealdb:
+        condition: service_started
+      valkey:
         condition: service_started
     restart: unless-stopped
 

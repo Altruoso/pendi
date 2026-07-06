@@ -86,6 +86,9 @@ importers:
       "@nestjs/platform-express":
         specifier: ^11.0.1
         version: 11.1.26(@nestjs/common@11.1.26(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.1.26)
+      "@pendi/billing":
+        specifier: workspace:*
+        version: link:../../../packages/ts/billing
       "@pendi/data":
         specifier: workspace:*
         version: link:../../../packages/ts/data
@@ -304,6 +307,9 @@ importers:
       "@pendi/agent":
         specifier: workspace:*
         version: link:../../../packages/ts/agent
+      "@pendi/billing":
+        specifier: workspace:*
+        version: link:../../../packages/ts/billing
       "@pendi/data":
         specifier: workspace:*
         version: link:../../../packages/ts/data
@@ -1045,6 +1051,40 @@ importers:
       vite:
         specifier: ^8.0.7
         version: 8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)
+
+  packages/ts/billing:
+    dependencies:
+      "@pendi/data":
+        specifier: workspace:*
+        version: link:../data
+      "@pendi/types":
+        specifier: workspace:*
+        version: link:../types
+      dodopayments:
+        specifier: ^2.41.0
+        version: 2.41.0
+      ioredis:
+        specifier: ^5.11.1
+        version: 5.11.1
+    devDependencies:
+      "@biomejs/biome":
+        specifier: 2.5.0
+        version: 2.5.0
+      "@nestjs/common":
+        specifier: ^11.0.1
+        version: 11.1.26(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      "@nestjs/config":
+        specifier: ^4.0.0
+        version: 4.0.4(@nestjs/common@11.1.26(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(rxjs@7.8.2)
+      "@types/node":
+        specifier: ^22.0.0
+        version: 22.19.20
+      tsdown:
+        specifier: ^0.22.3
+        version: 0.22.3(publint@0.3.21)(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ts/client:
     dependencies:

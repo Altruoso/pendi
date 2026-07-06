@@ -2,8 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { SubscriptionRepository, UserRepository } from '@pendi/data';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { NotificationsService } from '../notifications/notifications.service';
-import { BILLING_PROVIDERS } from './billing.constants';
-import type { BillingProviderMap } from './billing-provider';
+import { BILLING_PROVIDERS, type BillingProviderMap } from '@pendi/billing';
 
 export type ManagementAction = 'cancel' | 'update_card' | 'price_consent';
 

@@ -156,6 +156,31 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
+  /**
+   * Like {@link setNx} but distinguishes a Valkey OUTAGE from genuine contention,
+   * so a caller can fail OPEN on infra errors instead of fail-closed. Returns
+   * `'acquired'` (won the lock), `'held'` (someone else holds it), or
+   * `'unavailable'` (Valkey errored — the caller should proceed without the lock).
+   */
+  async tryAcquireLock(
+    key: string,
+    ttlSec: number,
+  ): Promise<'acquired' | 'held' | 'unavailable'> {
+    if (this.redis) {
+      try {
+        const r = await this.redis.set(key, '1', 'EX', ttlSec, 'NX');
+        return r === 'OK' ? 'acquired' : 'held';
+      } catch {
+        return 'unavailable';
+      }
+    }
+    const now = Date.now();
+    const hit = this.memory.get(key);
+    if (hit && (hit.exp === null || hit.exp >= now)) return 'held';
+    this.memory.set(key, { v: '1', exp: now + ttlSec * 1000 });
+    return 'acquired';
+  }
+
   async del(...keys: string[]): Promise<void> {
     if (!keys.length) return;
     if (this.redis) {

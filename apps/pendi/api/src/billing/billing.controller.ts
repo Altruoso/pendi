@@ -18,7 +18,7 @@ import {
   BillingManagementService,
   type ManagementAction,
 } from './billing-management.service';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 /**
  * The authenticated entitlement surface. Entitlement is GLOBAL — one record per

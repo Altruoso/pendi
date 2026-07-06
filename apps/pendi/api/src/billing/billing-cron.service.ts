@@ -4,8 +4,7 @@ import {
   BillingTombstoneRepository,
   SubscriptionRepository,
 } from '@pendi/data';
-import { BillingDeletionService } from './billing-deletion.service';
-import { EntitlementService } from './entitlement.service';
+import { BillingDeletionService, EntitlementService } from '@pendi/billing';
 
 /** After this many failed cancel attempts, stop auto-retrying and leave the
  *  tombstone for manual inspection (it never re-grants entitlement regardless). */

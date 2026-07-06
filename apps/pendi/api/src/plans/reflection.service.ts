@@ -6,7 +6,7 @@ import type { BalanceReflectionResponse, QuotaReport } from '@pendi/types';
 import { HealthSnapshotRepository } from '@pendi/data';
 import { ProfileRepository } from '../profile/profile.repository';
 import { CacheService } from '../cache/cache.service';
-import { EntitlementService } from '../billing/entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 import { PlansService } from './plans.service';
 
 /**

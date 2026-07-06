@@ -5,6 +5,7 @@ export {
   type SurrealConnectConfig,
 } from "./connect";
 export { defineCoreSchema } from "./schema";
+export { userPurgeStatements, USER_PURGE_TABLES } from "./purge";
 export { BaseRepository } from "./base.repository";
 export {
   createRepositories,

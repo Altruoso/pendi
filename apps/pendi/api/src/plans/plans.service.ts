@@ -41,7 +41,7 @@ import {
 import { OverrideRepository, ScheduleRepository } from './plans.repository';
 import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
-import { EntitlementService } from '../billing/entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 import { AvailabilityNotifierService } from './availability-notifier.service';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 import {

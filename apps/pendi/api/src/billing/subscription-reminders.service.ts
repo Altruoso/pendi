@@ -6,7 +6,7 @@ import type { BillingPrice, SubscriptionRecord } from '@pendi/types';
 import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { NotificationsService } from '../notifications/notifications.service';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementService } from '@pendi/billing';
 
 type Bucket = 'd3' | 'd2' | 'd1' | 'd0';
 const DAY_MS = 86_400_000;

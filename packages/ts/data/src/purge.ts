@@ -1,0 +1,136 @@
+/**
+ * The canonical "erase all of one user's app data" statement list, shared by
+ * the product API's `PurgeService` (Better Auth account deletion) and the
+ * admin API's user purge — one list, so the two paths can never drift.
+ *
+ * Every statement binds `$uid` (the Better Auth user id). Semantics preserved
+ * from the product purge: messages the user sent into circles they do NOT own
+ * are kept (group history stays readable — callers tombstone the account via
+ * `deleted_user` when survivors remain), while their DMs and the whole threads
+ * of circles they own are deleted.
+ *
+ * NOT covered here (caller-owned): S3 objects (avatars/stories/circle photos),
+ * Better Auth rows (user/session/account), billing money-safety
+ * (`BillingDeletionService.onBeforeDelete` must run BEFORE these statements),
+ * and the deletion-surviving billing tables (`trial_ledger`,
+ * `billing_cancel_tombstone`) which must NEVER be purged.
+ */
+
+const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
+
+const STATEMENTS: readonly string[] = [
+  `DELETE type::record('profile', $uid);`,
+  `DELETE type::record('avatar', $uid);`,
+  `DELETE schedule WHERE ${USER_WHERE};`,
+  `DELETE override WHERE ${USER_WHERE};`,
+  `DELETE tracked_media WHERE ${USER_WHERE};`,
+  `DELETE todo WHERE ${USER_WHERE};`,
+  `DELETE reminder WHERE ${USER_WHERE};`,
+  `DELETE focus_session WHERE ${USER_WHERE};`,
+  `DELETE exam_plan WHERE ${USER_WHERE};`,
+  `DELETE pursuit WHERE ${USER_WHERE};`,
+  `DELETE project_member WHERE user = $uid
+     OR project IN (SELECT VALUE meta::id(id) FROM project WHERE ${USER_WHERE});`,
+  `UPDATE project_step SET assignee = NONE WHERE assignee = $uid;`,
+  `DELETE project_step WHERE ${USER_WHERE};`,
+  `DELETE project WHERE ${USER_WHERE};`,
+  `DELETE rhythm WHERE ${USER_WHERE};`,
+  `DELETE journal WHERE ${USER_WHERE};`,
+  `DELETE cycle_log WHERE ${USER_WHERE};`,
+  `DELETE user_block WHERE blocker = $uid OR blocked = $uid;`,
+  `DELETE content_report WHERE reporter = $uid;`,
+  `DELETE story_view WHERE viewer = $uid
+     OR story IN (SELECT VALUE meta::id(id) FROM story WHERE user = $uid);`,
+  `DELETE story WHERE user = $uid;`,
+  `DELETE device_token WHERE user = $uid;`,
+  `DELETE notification WHERE user = $uid;`,
+  `DELETE type::record('notification_prefs', $uid);`,
+  `DELETE chat_message WHERE ${USER_WHERE};`,
+  `DELETE type::record('health_snapshot', $uid);`,
+  `DELETE type::record('dashboard', $uid);`,
+  `DELETE day_copy WHERE string::starts_with(meta::id(id), $uid + '_');`,
+  `DELETE library_item WHERE ${USER_WHERE};`,
+  `DELETE message_reaction WHERE ${USER_WHERE};`,
+  `DELETE message WHERE sender = $uid AND scope = 'dm';`,
+  `DELETE conversation_read WHERE user = $uid;`,
+  `DELETE message WHERE conversation IN
+     (SELECT VALUE string::concat('circle:', meta::id(id)) FROM circle WHERE owner = $uid);`,
+  `DELETE feed_sub WHERE ${USER_WHERE};`,
+  `DELETE reader_folder WHERE ${USER_WHERE};`,
+  `DELETE item_read WHERE ${USER_WHERE};`,
+  `DELETE availability_window WHERE ${USER_WHERE};`,
+  `DELETE availability_grant WHERE ${USER_WHERE};`,
+  `LET $delHangoutUids = (SELECT VALUE string::concat('hangout-', string::slice(meta::id(id), 0, 12))
+     FROM hangout WHERE organizer = $uid
+       OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));`,
+  `DELETE override WHERE uid IN $delHangoutUids;`,
+  `UPDATE hangout SET rsvps = rsvps[WHERE user != $uid] WHERE $uid IN rsvps.user;`,
+  `DELETE hangout WHERE organizer = $uid
+     OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
+  `DELETE invite WHERE inviter = $uid OR invitedUserId = $uid
+     OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
+  `DELETE circle_member WHERE user = $uid
+     OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
+  `DELETE circle WHERE owner = $uid;`,
+  `DELETE friendship WHERE requester = $uid OR addressee = $uid;`,
+  `DELETE meetup WHERE proposer = $uid OR invitee = $uid;`,
+  `DELETE type::record('subscription', $uid);`,
+  `DELETE ai_usage WHERE ${USER_WHERE};`,
+];
+
+/** All `$uid`-parameterized statements, ready to join into one query() call. */
+export function userPurgeStatements(): string[] {
+  return [...STATEMENTS];
+}
+
+/**
+ * Every table the statement list touches — consumers (the admin purge) use it
+ * to know which registered tables still need a belt-and-braces delete of their
+ * own (a table added to a registry but forgotten here).
+ */
+export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
+  "profile",
+  "avatar",
+  "schedule",
+  "override",
+  "tracked_media",
+  "todo",
+  "reminder",
+  "focus_session",
+  "exam_plan",
+  "pursuit",
+  "project_member",
+  "project_step",
+  "project",
+  "rhythm",
+  "journal",
+  "cycle_log",
+  "user_block",
+  "content_report",
+  "story_view",
+  "story",
+  "device_token",
+  "notification",
+  "notification_prefs",
+  "chat_message",
+  "health_snapshot",
+  "dashboard",
+  "day_copy",
+  "library_item",
+  "message_reaction",
+  "message",
+  "conversation_read",
+  "feed_sub",
+  "reader_folder",
+  "item_read",
+  "availability_window",
+  "availability_grant",
+  "hangout",
+  "invite",
+  "circle_member",
+  "circle",
+  "friendship",
+  "meetup",
+  "subscription",
+  "ai_usage",
+]);

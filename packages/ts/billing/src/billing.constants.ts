@@ -1,5 +1,5 @@
 /** DI token for the assembled provider registry (mirrors MAIL_SENDER). */
-export const BILLING_PROVIDERS = Symbol('BILLING_PROVIDERS');
+export const BILLING_PROVIDERS = Symbol("BILLING_PROVIDERS");
 
 /**
  * THE one canonical short-TTL entitlement cache key. DEL on every change (after
@@ -13,14 +13,14 @@ export const entitlementCacheKey = (userId: string): string =>
 export const ENTITLEMENT_TTL_SEC = 60;
 
 /** 402 body code the client maps to an upsell CTA (entitlement missing). */
-export const AI_ENTITLEMENT_REQUIRED = 'AI_ENTITLEMENT_REQUIRED';
+export const AI_ENTITLEMENT_REQUIRED = "AI_ENTITLEMENT_REQUIRED";
 
 /** 429 body code the client maps to a warm "limit reached, resets in N" state
  *  — NEVER an upgrade paywall (an entitled user is not upsold). */
-export const AI_QUOTA_EXCEEDED = 'AI_QUOTA_EXCEEDED';
+export const AI_QUOTA_EXCEEDED = "AI_QUOTA_EXCEEDED";
 
 /** Reflector metadata key set by `@RequireAiEntitled()`. */
-export const REQUIRE_AI_ENTITLED = 'require_ai_entitled';
+export const REQUIRE_AI_ENTITLED = "require_ai_entitled";
 
 /** "YYYY-MM-DD" (UTC) day bucket for `ai_usage` metering. */
 export function utcDay(ms: number): string {

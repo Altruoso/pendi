@@ -7,8 +7,7 @@ import {
 import type { BetterAuthPlugin } from 'better-auth';
 import { Logger } from '@nestjs/common';
 import type { SubStatus } from '@pendi/types';
-import type { EntitlementService } from './entitlement.service';
-import type { DodoBillingProvider } from './providers/dodo.provider';
+import type { DodoBillingProvider, EntitlementService } from '@pendi/billing';
 
 const log = new Logger('DodoAuthPlugin');
 

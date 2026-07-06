@@ -7,8 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { AI_ENTITLEMENT_REQUIRED } from '../billing.constants';
-import { EntitlementService } from '../entitlement.service';
+import { AI_ENTITLEMENT_REQUIRED, EntitlementService } from '@pendi/billing';
 
 /**
  * Gate a hosted-AI route on the user being AI-entitled. MUST be listed AFTER

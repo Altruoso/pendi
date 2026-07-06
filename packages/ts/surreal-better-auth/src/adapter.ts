@@ -48,6 +48,9 @@ const INDEXES: Record<string, string[]> = {
   account: [
     "DEFINE INDEX IF NOT EXISTS account_user ON account FIELDS userId",
     "DEFINE INDEX IF NOT EXISTS account_lookup ON account FIELDS providerId, accountId",
+    // accountId-only equality (the admin's search-by-provider-account-id) —
+    // the composite account_lookup index can't serve it.
+    "DEFINE INDEX IF NOT EXISTS account_account_id ON account FIELDS accountId",
   ],
   verification: [
     "DEFINE INDEX IF NOT EXISTS verification_identifier ON verification FIELDS identifier",
