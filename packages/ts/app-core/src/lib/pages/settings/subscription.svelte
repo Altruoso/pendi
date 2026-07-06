@@ -71,8 +71,11 @@
 		return s.expiresAt ? `Renews ${fmt(s.expiresAt)}.` : 'Pendi AI is on.';
 	});
 
+	// Only the TRIAL tier converts to a paid charge, so "then $X/mo" is true only
+	// there. Comp (complimentary/forever) never pays, and a paid user is already
+	// paying — neither should show the suffix.
 	const priceSuffix = $derived(
-		config?.enabled
+		subscription.tier === 'trial' && config?.enabled
 			? `, then ${formatBillingPrice(config.price)}/${billingIntervalShort(config.price)}`
 			: ''
 	);
