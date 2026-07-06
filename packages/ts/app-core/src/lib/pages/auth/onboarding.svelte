@@ -154,6 +154,16 @@
 			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
+		{#if auth.user?.email}
+			<!-- OAuth signups often never see the email their provider gave us; show
+			     it up front so they know their account email (it's what support and
+			     receipts key on). -->
+			<p class="mb-5 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+				You're signed in as
+				<span class="font-medium text-foreground">{auth.user.email}</span>. That's your Pendi
+				account email, the one to mention if you ever need help.
+			</p>
+		{/if}
 		<OnboardingWizard
 			{form}
 			loggedIn={auth.isLoggedIn}

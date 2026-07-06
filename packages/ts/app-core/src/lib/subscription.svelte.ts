@@ -173,7 +173,29 @@ function dodo(): DodoAuthActions {
  * provider error so the caller can surface it. (Web only — a native shell should
  * open this in the system browser via a one-time-token handoff instead.)
  */
-export async function startCheckout(slug = 'pendi'): Promise<void> {
+export async function startCheckout(
+	slug = 'pendi',
+	origin: 'onboarding' | 'resub' = 'resub'
+): Promise<void> {
+	// One subscription per user: if the caller is already entitled, never open a
+	// second checkout (a stale tab or double-tap would otherwise mint a duplicate
+	// the server then has to cancel). Route a web/Dodo-managed subscriber to
+	// self-manage instead; others just no-op — their upsell is already hidden.
+	if (subscription.aiEntitled) {
+		if (subscription.manageOn === 'web') await openBillingPortal();
+		return;
+	}
+	// Remember WHERE checkout began so the return page reacts correctly: a
+	// re-subscription lands on (and celebrates in) the Pendi tab; onboarding
+	// celebrates on the return screen and stays in its own flow. sessionStorage
+	// survives the full-page hop out to Dodo and back (same tab, same origin).
+	try {
+		if (typeof sessionStorage !== 'undefined')
+			sessionStorage.setItem('pendi_checkout_origin', origin);
+	} catch {
+		// Private mode / storage blocked: the return page falls back to the safe
+		// (onboarding-style) path, so this is non-fatal.
+	}
 	// Pass our userId as referenceId so the confirming webhook maps back to THIS
 	// user via `metadata.referenceId` (see dodo.provider resolveUserId) — works even
 	// for accounts created before Dodo existed (no dodoCustomerId yet), instead of

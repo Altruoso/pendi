@@ -8,6 +8,7 @@
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { api } from '$lib/api.js';
+	import { auth } from '$lib/auth.svelte.js';
 	import {
 		subscription,
 		startCheckout,
@@ -64,7 +65,9 @@
 	async function trial() {
 		starting = true;
 		try {
-			await startCheckout('pendi');
+			// `onboarding` origin → the return screen celebrates here and continues
+			// the wizard, never yanking a first-time user off to the Pendi tab.
+			await startCheckout('pendi', 'onboarding');
 			// startCheckout navigates to hosted checkout on success; it returns here
 			// only if nothing opened.
 		} catch (e) {
@@ -137,6 +140,14 @@
 					{config.trialDays}-day free trial · your card is charged {price} on {chargeDate} unless you
 					cancel · we'll remind you 3 days before and daily until then · cancel anytime in Settings.
 				</p>
+				{#if auth.user?.email}
+					<!-- OAuth signups may not know which email their provider handed us;
+					     receipts and reminders go there, so say it plainly. -->
+					<p class="mt-1.5 text-xs text-muted-foreground">
+						Receipts and reminders go to
+						<span class="font-medium text-foreground">{auth.user.email}</span>.
+					</p>
+				{/if}
 			{:else}
 				<div class="h-10 animate-pulse rounded-md bg-muted"></div>
 			{/if}

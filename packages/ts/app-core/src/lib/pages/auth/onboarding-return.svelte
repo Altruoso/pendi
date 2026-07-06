@@ -2,11 +2,12 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Sparkles, TriangleAlert, Copy, Check } from '@lucide/svelte';
+	import { Sparkles, TriangleAlert, Copy, Check, PartyPopper } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { auth } from '$lib/auth.svelte.js';
 	import { subscription, startCheckout } from '$lib/subscription.svelte.js';
+	import { celebrate } from '$lib/confetti.js';
 	import { api } from '$lib/api.js';
 
 	// Return landing from Dodo hosted checkout (`/onboarding/return`). On SUCCESS we
@@ -32,7 +33,7 @@
 		'processing'
 	]);
 
-	let phase = $state<'working' | 'error'>('working');
+	let phase = $state<'working' | 'celebrating' | 'error'>('working');
 	let reference = $state('');
 	let reason = $state('');
 	let rawParams = $state('');
@@ -44,6 +45,24 @@
 		if (typeof window === 'undefined') return out;
 		for (const [k, v] of new URLSearchParams(window.location.search)) out[k] = v;
 		return out;
+	}
+
+	// Where checkout began (set by `startCheckout`, survives the Dodo round-trip).
+	function readCheckoutOrigin(): string {
+		try {
+			return typeof sessionStorage !== 'undefined'
+				? (sessionStorage.getItem('pendi_checkout_origin') ?? '')
+				: '';
+		} catch {
+			return '';
+		}
+	}
+	function clearCheckoutOrigin(): void {
+		try {
+			sessionStorage.removeItem('pendi_checkout_origin');
+		} catch {
+			/* ignore */
+		}
 	}
 
 	onMount(async () => {
@@ -67,7 +86,25 @@
 
 		const failed = (!!status && !SUCCESS.has(status)) || !!errMsg;
 		if (subscription.aiEntitled || !failed) {
-			// Entitled now, or nothing says it failed → into the app (SSE fills the rest).
+			// Success. Where checkout began decides the celebration:
+			//  • re-subscription (already onboarded) → route to the Pendi tab and let
+			//    it throw the confetti, so the user lands right on what they unlocked.
+			//  • onboarding (or an unknown origin, the SAFE default that never yanks a
+			//    first-timer out of the wizard) → celebrate here, then continue.
+			const origin = readCheckoutOrigin();
+			clearCheckoutOrigin();
+			if (origin === 'resub') {
+				try {
+					sessionStorage.setItem('pendi_celebrate_ai', '1');
+				} catch {
+					// The tab still lands; it just won't confetti.
+				}
+				await goto(`${resolve('/goals')}?tab=pendi`);
+				return;
+			}
+			phase = 'celebrating';
+			celebrate();
+			await new Promise((r) => setTimeout(r, 2200));
 			await goto(resolve('/'));
 			return;
 		}
@@ -91,9 +128,12 @@
 	async function tryAgain() {
 		retrying = true;
 		try {
+			// Keep the same origin so a retry celebrates the same way the first
+			// attempt would have (onboarding stays onboarding).
+			const origin = readCheckoutOrigin() === 'onboarding' ? 'onboarding' : 'resub';
 			// Navigates the tab to hosted checkout on success; only returns here (and
 			// resets the button) if nothing opened.
-			await startCheckout('pendi');
+			await startCheckout('pendi', origin);
 		} catch {
 			retrying = false;
 		}
@@ -118,6 +158,18 @@
 		<h1 class="mt-4 font-display text-2xl font-semibold tracking-tight">Finishing up…</h1>
 		<p class="mt-2 max-w-sm text-sm text-muted-foreground">
 			Setting up Pendi AI for you. This only takes a moment.
+		</p>
+	</main>
+{:else if phase === 'celebrating'}
+	<main class="flex min-h-[60vh] flex-col items-center justify-center px-5 text-center">
+		<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
+			<PartyPopper class="size-6 text-primary" />
+		</div>
+		<h1 class="mt-4 font-display text-2xl font-semibold tracking-tight">
+			You're in. Pendi AI is on.
+		</h1>
+		<p class="mt-2 max-w-sm text-sm text-muted-foreground">
+			Here's to investing in your time. Let's build days actually worth living.
 		</p>
 	</main>
 {:else}
