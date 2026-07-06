@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { live } from '$lib/live.svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
@@ -118,7 +118,12 @@
 		return `${c.value ?? 0}% off`;
 	}
 
-	onMount(load);
+	// Initial load, and reload whenever a code is redeemed live (the bus bumps
+	// live.codes → this effect re-runs). Reading live.codes registers the dep.
+	$effect(() => {
+		void live.codes;
+		void load();
+	});
 </script>
 
 <div class="space-y-4">

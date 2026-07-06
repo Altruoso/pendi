@@ -1,7 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { ConfigService } from '@nestjs/config';
+import type { MicroserviceOptions } from '@nestjs/microservices';
 import express from 'express';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
+import { realtimeConsumerOptions } from '@pendi/events';
 import { AppModule } from './app.module';
 import { BETTER_AUTH, type AuthInstance } from './auth/better-auth';
 import { EntitlementService } from '@pendi/billing';
@@ -104,6 +107,19 @@ async function bootstrap() {
 
   // Now parse JSON for every other route (Nest controllers).
   app.use(express.json());
+
+  // Consume realtime cues off the RabbitMQ bus (a transient, per-instance queue
+  // bound to the topic exchange → `realtime.user.#` reaches this app's SSE hub).
+  // Only when a broker is configured; otherwise the app serves HTTP + local SSE
+  // and billing falls back to in-process emits.
+  const rabbitUrl = app.get(ConfigService).get<string>('RABBITMQ_URL')?.trim();
+  if (rabbitUrl) {
+    app.connectMicroservice<MicroserviceOptions>(
+      realtimeConsumerOptions(rabbitUrl, 'pendi.realtime.product'),
+      { inheritAppConfig: true },
+    );
+    await app.startAllMicroservices();
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

@@ -10,6 +10,7 @@ import {
   DodoBillingProvider,
   EntitlementService,
 } from '@pendi/billing';
+import { EventsPublisher } from '@pendi/events';
 import { buildDodoAuthPlugin } from '../billing/dodo-auth-plugin';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { BETTER_AUTH, createAuth, type AuthInstance } from './better-auth';
@@ -56,6 +57,7 @@ const AUTH_DB = Symbol('AUTH_DB');
         BillingDeletionService,
         DodoBillingProvider,
         EntitlementService,
+        EventsPublisher,
       ],
       useFactory: (
         db: Surreal,
@@ -66,6 +68,7 @@ const AUTH_DB = Symbol('AUTH_DB');
         billingDeletion: BillingDeletionService,
         dodo: DodoBillingProvider,
         entitlement: EntitlementService,
+        events: EventsPublisher,
       ): AuthInstance => {
         const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement);
         return createAuth({
@@ -81,6 +84,9 @@ const AUTH_DB = Symbol('AUTH_DB');
             await billingDeletion.onBeforeDelete(userId);
             await purge.deleteAllUserData(userId);
           },
+          // Nudge the admin dashboard's Users view when someone signs up.
+          onUserCreated: (userId) =>
+            events.emitToAdmins({ type: 'user.created', userId }),
           // Only hand Better Auth a session cache when a REAL Valkey/Redis is
           // connected — the in-memory fallback would silently drop sessions
           // across API restarts.

@@ -38,6 +38,20 @@ services:
       - valkey-data:/data
     restart: unless-stopped
 
+  # RabbitMQ — the cross-process event bus (@nestjs/microservices). Internal
+  # only (no published ports; reached over the compose network). Carries live
+  # realtime cues + future reliable service-to-service commands.
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -52,6 +66,7 @@ services:
       SURREALDB_USER: ${SURREALDB_USER}
       SURREALDB_PASS: ${SURREALDB_PASS}
       VALKEY_URL: redis://valkey:6379
+      RABBITMQ_URL: amqp://rabbitmq:5672
       # Auth — BETTER_AUTH_URL is the ORIGIN (auth basePath /api/auth is added).
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
@@ -150,6 +165,7 @@ services:
     depends_on:
       - surrealdb
       - valkey
+      - rabbitmq
     restart: unless-stopped
     # Up = the server is accepting connections (any HTTP response, incl. 404).
     healthcheck:
@@ -204,8 +220,12 @@ services:
       ADMIN_CORS_ORIGIN: ${ADMIN_CORS_ORIGIN}
       # Same shared Valkey as the API: admin subscription actions run the shared
       # EntitlementService in-process and must bust the SAME entitlement:<userId>
-      # cache + publish subscription.changed to the API's SSE subscriber.
+      # cache.
       VALKEY_URL: redis://valkey:6379
+      # RabbitMQ event bus: admin actions publish subscription.changed to the
+      # user's SSE (product API consumes) + billing/moderation cues to the admin
+      # dashboard's own SSE.
+      RABBITMQ_URL: amqp://rabbitmq:5672
       # Dodo credentials for the admin cancel / refund actions (SDK client). The
       # webhook secret is NOT needed here — admin never receives Dodo webhooks.
       DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
@@ -214,6 +234,7 @@ services:
     depends_on:
       - surrealdb
       - valkey
+      - rabbitmq
     restart: unless-stopped
     healthcheck:
       test:
@@ -243,3 +264,4 @@ services:
 volumes:
   surreal-data:
   valkey-data:
+  rabbitmq-data:

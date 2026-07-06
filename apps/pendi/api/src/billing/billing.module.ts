@@ -22,8 +22,8 @@ import {
   DodoBillingProvider,
   EntitlementService,
   RevenueCatBillingProvider,
-  ValkeyRealtimePublisher,
 } from '@pendi/billing';
+import { EventsPublisher } from '@pendi/events';
 import { CacheService } from '../cache/cache.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -97,20 +97,24 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         dodo: DodoBillingProvider,
       ): BillingProviderMap => ({ comp, rc, dodo }),
     },
-    // Ports: cache = the app's real CacheService; realtime = Valkey publisher
-    // (its emits are delivered by RealtimeService's subscriber, so cross-process
-    // + replica-safe) with a local-emit fallback when Valkey is unconfigured.
+    // Ports: cache = the app's real CacheService; realtime = the RabbitMQ event
+    // bus (EventsPublisher). Its `emitToUser` rides the bus and is delivered back
+    // by this app's RealtimeConsumerController → the user's SSE (cross-process +
+    // replica-safe), and its `emitToAdmins` fans a billing/code change out to the
+    // admin dashboard. With NO broker configured, fall back to the local
+    // RealtimeService so in-process billing changes still reach the user's SSE
+    // directly (admin live updates simply require the bus).
     { provide: BILLING_CACHE, useExisting: CacheService },
     {
       provide: BILLING_REALTIME,
-      inject: [ConfigService, RealtimeService],
+      inject: [ConfigService, EventsPublisher, RealtimeService],
       useFactory: (
         config: ConfigService,
+        events: EventsPublisher,
         realtime: RealtimeService,
       ): BillingRealtime => {
-        const url =
-          config.get<string>('VALKEY_URL') || config.get<string>('REDIS_URL');
-        return url ? new ValkeyRealtimePublisher(url) : realtime;
+        const url = config.get<string>('RABBITMQ_URL')?.trim();
+        return url ? events : realtime;
       },
     },
     {

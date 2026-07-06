@@ -17,6 +17,7 @@ const BIOME_DIRS = [
 	'/packages/ts/client/',
 	'/packages/ts/types/',
 	'/packages/ts/data/',
+	'/packages/ts/events/',
 	'/packages/ts/engine/',
 	'/packages/ts/florasynth/',
 	'/packages/ts/presets/',

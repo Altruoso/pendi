@@ -5,6 +5,7 @@
 	import * as Select from '@pendi/ui/select';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { adminApi } from '$lib/admin-client';
+	import { live } from '$lib/live.svelte';
 	import type {
 		ColumnDef,
 		ListParams,
@@ -113,6 +114,7 @@
 		}
 	}
 	$effect(() => {
+		void live.subscribers; // re-check drift on any live billing change
 		void checkDrift();
 	});
 </script>
@@ -215,6 +217,7 @@
 		<DataTable
 			{columns}
 			{load}
+			reloadKey={live.subscribers}
 			searchable
 			searchPlaceholder="Search email, name, or user id…"
 			defaultSort={{ field: 'updatedAt', dir: 'desc' }}

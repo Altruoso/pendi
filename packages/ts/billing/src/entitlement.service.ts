@@ -566,6 +566,14 @@ export class EntitlementService implements OnApplicationBootstrap {
       expiresAt,
     });
     if (ac.id) await this.codes.incrementRedemption(ac.id);
+    // grantComp already fired `billing.changed`; this is the finer cue the Codes
+    // page needs (a redemption count moved). Emit AFTER incrementRedemption so
+    // the admin's refetch sees the committed count, not the pre-redeem value.
+    this.realtime.emitToAdmins?.({
+      type: "code.redeemed",
+      code: ac.code,
+      userId,
+    });
     return this.getEntitlement(userId);
   }
 
@@ -1108,7 +1116,12 @@ export class EntitlementService implements OnApplicationBootstrap {
       managementPlatform: this.deriveMgmt(merged, now),
     });
     await this.bustEntitlement(userId);
+    // The user's own client refetches its entitlement…
     this.realtime.emitToUser(userId, { type: "subscription.changed" });
+    // …and the admin dashboard refreshes its Subscribers view. persist() is the
+    // one choke-point every entitlement change funnels through, so this covers
+    // charges, refunds, disputes, comp grants, grace, cancels — all of it.
+    this.realtime.emitToAdmins?.({ type: "billing.changed", userId });
   }
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {

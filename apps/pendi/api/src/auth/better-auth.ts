@@ -52,6 +52,11 @@ export interface AuthDeps {
   /** Erase a user's app data just before Better Auth deletes the account. */
   onDeleteUser?: (userId: string) => Promise<void>;
   /**
+   * Fire-and-forget hook run just after a new account is created (any provider).
+   * Used to fan a `user.created` cue onto the event bus for the admin dashboard.
+   */
+  onUserCreated?: (userId: string) => void;
+  /**
    * Extra Better Auth plugins wired up in the module layer (they need Nest
    * services). The Dodo payments plugin lands here — kept out of `createAuth`
    * so this file stays free of billing concerns. Absent → Dodo checkout/portal/
@@ -188,6 +193,15 @@ export function createAuth(deps: AuthDeps) {
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          // Fan a `user.created` cue to the admin dashboard after signup.
+          // Fire-and-forget — never let a realtime cue affect account creation.
+          after: async (user) => {
+            deps.onUserCreated?.(user.id);
+          },
+        },
+      },
       // A suspended account can't mint a new session — blocks sign-in (email,
       // OAuth, device-link) while it's banned. Active sessions are revoked at
       // ban time, and the AuthGuard 403s any leftover token.

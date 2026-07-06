@@ -9,6 +9,7 @@
 	import { Label } from '@pendi/ui/label';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { adminApi } from '$lib/admin-client';
+	import { live } from '$lib/live.svelte';
 	import { fmtDate } from '$lib/format';
 	import type { ColumnDef, ListParams, ResourceMeta, Row } from '$lib/types';
 	import DataTable from '$lib/components/data-table.svelte';
@@ -135,7 +136,7 @@
 				searchable
 				searchPlaceholder="Search reason, notes, or target id…"
 				onView={review}
-				reloadKey={`${activeStatus}:${reloadNonce}`}
+				reloadKey={`${activeStatus}:${reloadNonce}:${live.moderation}`}
 			/>
 		</Tabs.Content>
 

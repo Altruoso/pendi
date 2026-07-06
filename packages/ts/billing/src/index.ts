@@ -24,18 +24,8 @@ export type {
   RefundOpts,
 } from "./billing-provider";
 
-export {
-  BILLING_CACHE,
-  BILLING_REALTIME,
-  REALTIME_EMIT_CHANNEL,
-  ValkeyBillingCache,
-  ValkeyRealtimePublisher,
-} from "./ports";
-export type {
-  BillingCache,
-  BillingRealtime,
-  RealtimeEmitEnvelope,
-} from "./ports";
+export { BILLING_CACHE, BILLING_REALTIME, ValkeyBillingCache } from "./ports";
+export type { BillingCache, BillingRealtime } from "./ports";
 
 export { EntitlementService } from "./entitlement.service";
 export { BillingDeletionService } from "./billing-deletion.service";

@@ -2347,6 +2347,34 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
+/**
+ * Events the ADMIN dashboard listens for over its own SSE stream, fed by the
+ * RabbitMQ event bus (`realtime.admin.*`). Like {@link RealtimeEvent} these are
+ * coarse refresh cues, never trusted data: the admin UI refetches the affected
+ * slice (subscribers / codes / users / moderation) when one arrives. Optional
+ * ids are hints for future targeted patching, safe to ignore.
+ */
+export const AdminEvent = z.discriminatedUnion("type", [
+  /** SSE handshake frame — sent once when the stream opens. */
+  z.object({ type: z.literal("ready") }),
+  /** A subscription / entitlement changed (charge, refund, comp, grace, …). */
+  z.object({
+    type: z.literal("billing.changed"),
+    userId: z.string().optional(),
+  }),
+  /** An access code was redeemed (its redemption count moved). */
+  z.object({
+    type: z.literal("code.redeemed"),
+    code: z.string().optional(),
+    userId: z.string().optional(),
+  }),
+  /** A new user signed up. */
+  z.object({ type: z.literal("user.created"), userId: z.string().optional() }),
+  /** A moderation report was filed or its status changed. */
+  z.object({ type: z.literal("moderation.changed") }),
+]);
+export type AdminEvent = z.infer<typeof AdminEvent>;
+
 export const ChatCapabilities = z.object({
   available: z.boolean(),
   model: z.string().optional(),

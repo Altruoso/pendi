@@ -16,6 +16,7 @@ import {
   UserBlockRepository,
   UserRepository,
 } from '@pendi/data';
+import { EventsPublisher } from '@pendi/events';
 
 /**
  * User safety: blocking and reporting. Blocking is mutual-effect — a block
@@ -31,6 +32,7 @@ export class ModerationService {
     private readonly users: UserRepository,
     private readonly avatars: AvatarRepository,
     private readonly messages: MessageRepository,
+    private readonly events: EventsPublisher,
   ) {}
 
   async block(blocker: string, blocked: string): Promise<void> {
@@ -102,5 +104,7 @@ export class ModerationService {
       reason: req.reason,
       ...(req.note ? { note: req.note } : {}),
     });
+    // Nudge the admin dashboard's Moderation view for the new report.
+    this.events.emitToAdmins({ type: 'moderation.changed' });
   }
 }

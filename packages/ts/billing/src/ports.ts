@@ -1,13 +1,13 @@
 import Redis from "ioredis";
-import type { RealtimeEvent } from "@pendi/types";
+import type { AdminEvent, RealtimeEvent } from "@pendi/types";
 
 /**
  * The two app-local seams `EntitlementService` needs but that cannot live in a
- * shared package: a short-TTL cache (Valkey/Redis) and the realtime push hub
- * (SSE, whose sockets are process-local). Each app binds a concrete impl to
- * these DI tokens — the product API its own richer `CacheService` + a realtime
- * publisher bridged to its SSE hub; the admin API the self-contained defaults
- * shipped here (`ValkeyBillingCache` / `ValkeyRealtimePublisher`).
+ * shared package: a short-TTL cache (Valkey/Redis) and the realtime push hub.
+ * Each app binds a concrete impl to these DI tokens — for the cache, the product
+ * API its own richer `CacheService`, the admin API the self-contained
+ * `ValkeyBillingCache` shipped here; for realtime, both bind the RabbitMQ
+ * `EventsPublisher` from `@pendi/events` (which fans emits out over the bus).
  */
 export const BILLING_CACHE = Symbol("BILLING_CACHE");
 export const BILLING_REALTIME = Symbol("BILLING_REALTIME");
@@ -30,23 +30,17 @@ export interface BillingCache {
   ): Promise<"acquired" | "held" | "unavailable">;
 }
 
-/** The one realtime method the entitlement path calls after a change. */
+/**
+ * The realtime seam the entitlement path calls after a change. `emitToUser`
+ * pushes a coarse refresh cue to the affected user's SSE socket. `emitToAdmins`
+ * is optional so the admin API's self-contained wiring (which has no admin SSE
+ * of its own) can omit it; the product/admin `EventsPublisher` supplies it to
+ * fan a billing/code change out to the admin dashboard. Both are fire-and-forget
+ * and best-effort — a bus outage must never be load-bearing on a money path.
+ */
 export interface BillingRealtime {
   emitToUser(userId: string, event: RealtimeEvent): void;
-}
-
-/**
- * The Valkey pub/sub channel the realtime bridge uses. The admin API (a separate
- * process) PUBLISHES `{ userId, event }` here via `ValkeyRealtimePublisher`; the
- * product API's `RealtimeService` SUBSCRIBES and delivers to the user's local SSE
- * socket — the only way a cross-process entitlement change reaches an open client.
- */
-export const REALTIME_EMIT_CHANNEL = "realtime:emit";
-
-/** Wire shape published on {@link REALTIME_EMIT_CHANNEL}. */
-export interface RealtimeEmitEnvelope {
-  userId: string;
-  event: RealtimeEvent;
+  emitToAdmins?(event: AdminEvent): void;
 }
 
 /**
@@ -160,43 +154,6 @@ export class ValkeyBillingCache implements BillingCache {
     if (hit && (hit.exp === null || hit.exp >= now)) return "held";
     this.memory.set(key, { v: "1", exp: now + ttlSec * 1000 });
     return "acquired";
-  }
-
-  async close(): Promise<void> {
-    await this.redis?.quit().catch(() => undefined);
-  }
-}
-
-/**
- * A {@link BillingRealtime} that PUBLISHES `{ userId, event }` to
- * {@link REALTIME_EMIT_CHANNEL} instead of writing a socket directly — the
- * cross-process bridge. Bound in the admin API (whose process holds no SSE
- * sockets) and, when Valkey is configured, in the product API too (so its own
- * emits become replica-safe; the product's subscriber delivers them locally).
- * A no-op when no URL is set (best-effort; the cache bust still enforces no-AI).
- */
-export class ValkeyRealtimePublisher implements BillingRealtime {
-  private readonly redis: Redis | null;
-
-  constructor(url?: string | null) {
-    this.redis = url
-      ? new Redis(url, {
-          lazyConnect: true,
-          maxRetriesPerRequest: 2,
-          connectTimeout: 4000,
-          retryStrategy: (times) => Math.min(times * 500, 5000),
-        })
-      : null;
-    this.redis?.on("error", () => undefined);
-  }
-
-  emitToUser(userId: string, event: RealtimeEvent): void {
-    if (!this.redis) return;
-    const payload: RealtimeEmitEnvelope = { userId, event };
-    // Fire-and-forget: realtime is best-effort, never load-bearing.
-    void this.redis
-      .publish(REALTIME_EMIT_CHANNEL, JSON.stringify(payload))
-      .catch(() => undefined);
   }
 
   async close(): Promise<void> {

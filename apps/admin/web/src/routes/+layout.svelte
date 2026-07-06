@@ -8,6 +8,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { LogOut, Search, ShieldCheck } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte';
+	import { live } from '$lib/live.svelte';
 	import { NAV_GROUPS, NAV_ITEMS, isNavActive } from '$lib/nav';
 	import CommandPalette from '$lib/components/command-palette.svelte';
 
@@ -15,6 +16,14 @@
 
 	onMount(() => {
 		void auth.restore();
+	});
+
+	// Open the live-updates SSE stream while signed in; stop on logout/teardown.
+	$effect(() => {
+		if (browser && auth.isLoggedIn) {
+			live.start();
+			return () => live.stop();
+		}
 	});
 
 	// Public pages that render bare (no shell) and aren't gated by the session:

@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { adminApi } from '$lib/admin-client';
+	import { live } from '$lib/live.svelte';
 	import DataTable from '$lib/components/data-table.svelte';
 	import FilterChips from '$lib/components/filter-chips.svelte';
 	import type { ColumnDef, ListParams, Row, UserListFilter } from '$lib/types';
@@ -76,6 +77,7 @@
 		<DataTable
 			{columns}
 			{load}
+			reloadKey={live.users}
 			searchable
 			searchPlaceholder="Search email, name, user id, or provider account id…"
 			defaultSort={{ field: 'createdAt', dir: 'desc' }}

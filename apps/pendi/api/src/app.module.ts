@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
+import { EventsModule } from '@pendi/events';
 import { join } from 'node:path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -46,6 +47,15 @@ import { BillingModule } from './billing/billing.module';
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
     ScheduleModule.forRoot(),
+    // The cross-process event bus (RabbitMQ). Global; `EventsPublisher` becomes
+    // injectable everywhere. URL resolved from ConfigService at DI time (after
+    // .env loads); no URL → publishes no-op and the app runs bus-less.
+    EventsModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        url: config.get<string>('RABBITMQ_URL'),
+      }),
+    }),
     CacheModule,
     LlmModule,
     DbModule,

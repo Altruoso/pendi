@@ -22,8 +22,8 @@ import {
   EntitlementService,
   RevenueCatBillingProvider,
   ValkeyBillingCache,
-  ValkeyRealtimePublisher,
 } from '@pendi/billing';
+import { EventsPublisher } from '@pendi/events';
 
 const valkeyUrl = (config: ConfigService): string | null =>
   config.get<string>('VALKEY_URL') || config.get<string>('REDIS_URL') || null;
@@ -72,12 +72,12 @@ export const billingCoreProviders: Provider[] = [
     useFactory: (config: ConfigService): BillingCache =>
       new ValkeyBillingCache(valkeyUrl(config)),
   },
-  {
-    provide: BILLING_REALTIME,
-    inject: [ConfigService],
-    useFactory: (config: ConfigService): BillingRealtime =>
-      new ValkeyRealtimePublisher(valkeyUrl(config)),
-  },
+  // Realtime = the RabbitMQ event bus. An admin subscription action (disable /
+  // cancel / refund / block) pushes `subscription.changed` to the affected
+  // user's SSE via the bus (product API consumes it), and `billing.changed` to
+  // the admin dashboard. No broker → EventsPublisher no-ops (same as the old
+  // no-Valkey behaviour: the admin process holds no SSE sockets of its own).
+  { provide: BILLING_REALTIME, useExisting: EventsPublisher },
   {
     provide: EntitlementService,
     inject: [

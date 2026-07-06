@@ -13,6 +13,7 @@ import type {
 } from './types';
 import type {
 	AccessCode,
+	AdminEvent,
 	BillingConfig,
 	LimitsConfig,
 	SubStatus,
@@ -176,6 +177,75 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 	// empty 2xx body as null so those endpoints resolve cleanly.
 	const text = await res.text();
 	return (text ? JSON.parse(text) : null) as T;
+}
+
+/**
+ * Subscribe to the admin live-updates SSE stream (`GET /realtime/events`).
+ * Yields AdminEvent refresh cues. Uses `fetch` (not raw EventSource) so it can
+ * carry the bearer token — same approach as the product client. The caller
+ * passes an AbortSignal to stop it; the live store owns reconnect/backoff.
+ */
+export async function* subscribeAdminEvents(signal: AbortSignal): AsyncGenerator<AdminEvent> {
+	const token = getToken();
+	const res = await fetch(`${ADMIN_API_URL}/realtime/events`, {
+		headers: {
+			accept: 'text/event-stream',
+			...(token ? { Authorization: `Bearer ${token}` } : {})
+		},
+		signal
+	});
+	if (res.status === 401) {
+		clearToken();
+		if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+			window.location.href = '/login';
+		}
+		throw new AdminApiError(401, 'Session expired');
+	}
+	if (!res.ok || !res.body) throw new AdminApiError(res.status, 'Live stream failed');
+
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			// SSE frames are separated by a blank line.
+			let sep = buffer.indexOf('\n\n');
+			while (sep !== -1) {
+				const frame = buffer.slice(0, sep);
+				buffer = buffer.slice(sep + 2);
+				const evt = parseSseFrame(frame);
+				if (evt) yield evt;
+				sep = buffer.indexOf('\n\n');
+			}
+		}
+	} finally {
+		reader.cancel().catch(() => {});
+	}
+}
+
+/** Parse one SSE frame into an AdminEvent, or null (heartbeat / malformed). */
+function parseSseFrame(raw: string): AdminEvent | null {
+	let type = '';
+	let data = '';
+	for (const line of raw.split('\n')) {
+		if (line.startsWith(':')) continue; // heartbeat comment
+		if (line.startsWith('event:')) type = line.slice(6).trim();
+		else if (line.startsWith('data:')) data += line.slice(5).trim();
+	}
+	if (!type) return null;
+	let payload: Record<string, unknown> = {};
+	if (data) {
+		try {
+			payload = JSON.parse(data) as Record<string, unknown>;
+		} catch {
+			return null;
+		}
+	}
+	// The store only reads `type`; the server is the source of truth for shape.
+	return { type, ...payload } as AdminEvent;
 }
 
 const keyParam = (key: unknown) => qs({ key: JSON.stringify(key) });
