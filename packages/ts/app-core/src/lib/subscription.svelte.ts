@@ -41,6 +41,10 @@ class SubscriptionStore {
 	/** Coalesces concurrent hydrates — awaiting always resolves after the current
 	 *  fetch settles, so a caller that awaits reads the freshest state. */
 	private inflight: Promise<void> | null = null;
+	/** Bumped on every reset (logout/account switch); an in-flight hydrate that
+	 *  started under an older epoch discards its result, so a slow fetch for the
+	 *  previous account can never write its entitlement over the new one. */
+	private epoch = 0;
 
 	/** Standalone (BYOK / on-device) — never paywalled, no hosted server to ask.
 	 *  The paywall gates ONLY Pendi-hosted AI. */
@@ -114,21 +118,33 @@ class SubscriptionStore {
 			return;
 		}
 		if (this.inflight) return this.inflight;
+		const startedEpoch = this.epoch;
 		this.inflight = (async () => {
 			try {
-				this.dto = await api.getEntitlement();
+				const dto = await api.getEntitlement();
+				// A reset (logout/account switch) during the fetch bumped the epoch —
+				// drop this now-stale result so it can't grant the OLD account's
+				// entitlement to whoever is signed in now.
+				if (startedEpoch === this.epoch) this.dto = dto;
 			} catch {
 				// Keep the last-known DTO on a blip; only an explicit signed-out clears.
 			} finally {
-				this.inflight = null;
-				this.loaded = true;
+				// Only clear these if no reset landed mid-flight; after a reset a newer
+				// hydrate owns `inflight`/`loaded` and this stale one must not clobber it.
+				if (startedEpoch === this.epoch) {
+					this.inflight = null;
+					this.loaded = true;
+				}
 			}
 		})();
 		return this.inflight;
 	}
 
-	/** Clear on logout so the next account starts from a fresh (fail-closed) read. */
+	/** Clear on logout so the next account starts from a fresh (fail-closed) read.
+	 *  Bumps the epoch so any in-flight hydrate for the old account is discarded. */
 	reset(): void {
+		this.epoch += 1;
+		this.inflight = null;
 		this.dto = null;
 		this.loaded = false;
 	}
@@ -168,6 +184,24 @@ function dodo(): DodoAuthActions {
 }
 
 /**
+ * Send the user to a Dodo billing URL (checkout or portal). The native shell
+ * opens it in the SYSTEM browser: an in-WebView payment page traps the user with
+ * no browser chrome (no address bar to verify, no back), and store anti-steering
+ * aside, card entry belongs in a real browser. Web just redirects the tab. After
+ * paying/cancelling the user returns to the app and the `subscription.changed`
+ * SSE + focus re-hydrate flips their entitlement — no deep-link needed.
+ */
+async function openBillingUrl(url: string): Promise<void> {
+	if (typeof window === 'undefined') return;
+	const openExternal = runtime.openExternal();
+	if (openExternal) {
+		await openExternal(url);
+		return;
+	}
+	window.location.href = url;
+}
+
+/**
  * Open Dodo hosted checkout for the plan `slug` (default `pendi`). The endpoint
  * answers with the hosted-checkout URL; we navigate the tab to it. Throws on a
  * provider error so the caller can surface it. (Web only — a native shell should
@@ -203,20 +237,22 @@ export async function startCheckout(
 	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
 	if (res?.error) throw new Error(res.error.message ?? 'Could not start checkout.');
 	const url = res?.data?.url;
-	if (url && typeof window !== 'undefined') {
-		window.location.href = url;
+	if (url) {
+		await openBillingUrl(url);
 		return;
 	}
 	// No URL and no error means the plugin already redirected (or isn't wired);
 	// nothing more to do here.
 }
 
-/** Open the Dodo customer portal (self-manage: update card, cancel). */
+/** Open the Dodo customer portal (self-manage: update card, cancel). The single
+ *  self-serve cancel path — surfaced from Settings so cancelling is always one
+ *  tap away (fair to the customer). Native opens it in the system browser. */
 export async function openBillingPortal(): Promise<void> {
 	const res = await dodo().customer.portal();
 	if (res?.error) throw new Error(res.error.message ?? 'Could not open the billing portal.');
 	const url = res?.data?.url;
-	if (url && typeof window !== 'undefined') window.location.href = url;
+	if (url) await openBillingUrl(url);
 }
 
 // ── Price formatting (shared by the upsell + onboarding disclosure) ────────────

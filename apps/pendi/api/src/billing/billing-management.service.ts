@@ -67,4 +67,51 @@ export class BillingManagementService {
       .catch(() => undefined);
     return { sent: true };
   }
+
+  /**
+   * Payment-failed dunning nudge: a Dodo sub in its grace/dunning window gets an
+   * email + push with a portal link to fix their card, so a fixable failure
+   * doesn't silently churn them (fair to the customer) while access is bounded
+   * (fair to us). Dodo only — a store sub self-manages billing and has no portal
+   * we can link. Called by the reminders cron, deduped per grace window there.
+   */
+  async sendDunningNudge(
+    userId: string,
+    graceUntilIso: string,
+  ): Promise<{ sent: boolean }> {
+    const rec = await this.subs.get(userId);
+    const dodo = this.providers.dodo;
+    if (!rec?.dodo || rec.dodo.status !== 'grace' || !dodo?.openPortal)
+      return { sent: false };
+
+    const { url } = await dodo.openPortal(userId);
+    if (!url) return { sent: false };
+
+    const by = new Date(graceUntilIso).toISOString().slice(0, 10);
+    const lede = `Your last Pendi payment didn't go through. Update your card by ${by} to keep Pendi AI, otherwise access pauses until it's fixed.`;
+    const user = await this.users.publicById(userId);
+    if (user?.email) {
+      await this.mail.send({
+        to: user.email,
+        subject: 'Action needed: update your Pendi payment',
+        html:
+          `<p>Hi ${user.name || 'there'},</p>` +
+          `<p>${lede}</p>` +
+          `<p><a href="${url}">Update your payment method</a></p>`,
+        text: `${lede}\n\nUpdate your payment method: ${url}`,
+      });
+    }
+    await this.notifications
+      .notifyUser(
+        userId,
+        {
+          title: 'Update your Pendi payment',
+          body: lede,
+          data: { kind: 'billing' },
+        },
+        'billing',
+      )
+      .catch(() => undefined);
+    return { sent: true };
+  }
 }

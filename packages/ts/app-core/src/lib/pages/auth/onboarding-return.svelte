@@ -84,13 +84,15 @@
 			// A hydrate blip is not a checkout failure — don't decide on it.
 		}
 
-		const failed = (!!status && !SUCCESS.has(status)) || !!errMsg;
-		if (subscription.aiEntitled || !failed) {
-			// Success. Where checkout began decides the celebration:
-			//  • re-subscription (already onboarded) → route to the Pendi tab and let
-			//    it throw the confetti, so the user lands right on what they unlocked.
-			//  • onboarding (or an unknown origin, the SAFE default that never yanks a
-			//    first-timer out of the wizard) → celebrate here, then continue.
+		const explicitFail = (!!status && !SUCCESS.has(status)) || !!errMsg;
+		const explicitOk = !!status && SUCCESS.has(status);
+
+		// Where checkout began decides the celebration:
+		//  • re-subscription (already onboarded) → route to the Pendi tab and let it
+		//    throw the confetti, so the user lands right on what they unlocked.
+		//  • onboarding (or an unknown origin, the SAFE default that never yanks a
+		//    first-timer out of the wizard) → celebrate here, then continue.
+		const celebrateSuccess = async () => {
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
 			if (origin === 'resub') {
@@ -106,6 +108,39 @@
 			celebrate();
 			await new Promise((r) => setTimeout(r, 2200));
 			await goto(resolve('/'));
+		};
+
+		// SUCCESS requires a POSITIVE signal — entitlement already landed, or Dodo
+		// returned an explicit success status. "No signal at all" is NOT treated as
+		// success (that would celebrate a user who never actually paid).
+		if (subscription.aiEntitled || explicitOk) {
+			await celebrateSuccess();
+			return;
+		}
+
+		if (!explicitFail) {
+			// Ambiguous: no positive signal AND no explicit failure. The usual cause
+			// is a webhook still in flight (the redirect can beat it back). Poll the
+			// entitlement briefly so we neither falsely celebrate nor flash an error
+			// at someone who really did pay.
+			for (let i = 0; i < 4 && !subscription.aiEntitled; i++) {
+				await new Promise((r) => setTimeout(r, 1500));
+				try {
+					await subscription.hydrate();
+				} catch {
+					// keep polling; a blip isn't a verdict
+				}
+			}
+			if (subscription.aiEntitled) {
+				await celebrateSuccess();
+				return;
+			}
+			// Still nothing. Don't declare a hard failure (the charge may just be
+			// lagging) and don't falsely celebrate: send them into the app with no
+			// confetti. If the webhook lands, `subscription.changed` flips them live.
+			const origin = readCheckoutOrigin();
+			clearCheckoutOrigin();
+			await goto(origin === 'resub' ? `${resolve('/goals')}?tab=pendi` : resolve('/'));
 			return;
 		}
 

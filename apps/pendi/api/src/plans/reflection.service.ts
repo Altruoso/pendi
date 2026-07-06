@@ -202,6 +202,15 @@ export class ReflectionService {
           },
         ],
       });
+      // Meter this gated hosted-AI call against the user's rolling budget, same
+      // as chat — so an entitled user's total token spend is accounted honestly
+      // (best-effort, never blocks the reflection).
+      void this.ent
+        .recordTokens(
+          userId,
+          (msg.usage?.input_tokens ?? 0) + (msg.usage?.output_tokens ?? 0),
+        )
+        .catch(() => undefined);
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))
         .join('')

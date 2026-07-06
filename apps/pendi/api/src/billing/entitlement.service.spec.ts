@@ -30,6 +30,7 @@ function makeMocks() {
       unflagAbuse: jest.fn().mockResolvedValue(undefined),
       hasConsumed: jest.fn().mockResolvedValue(false),
       hasAbuse: jest.fn().mockResolvedValue(false),
+      consumedByOtherCustomer: jest.fn().mockResolvedValue(false),
     },
     usage: {
       increment: jest.fn().mockResolvedValue(undefined),
@@ -48,6 +49,8 @@ function makeMocks() {
       get: jest.fn().mockResolvedValue(null),
       set: jest.fn().mockResolvedValue(undefined),
       del: jest.fn().mockResolvedValue(undefined),
+      // Entitlement-epoch counter (bumped on every bust); returns a number.
+      incr: jest.fn().mockResolvedValue(1),
       setNx: jest.fn().mockResolvedValue(true),
       // Per-user apply lock: acquired by default so the paid-path specs proceed.
       tryAcquireLock: jest.fn().mockResolvedValue('acquired'),
@@ -445,6 +448,143 @@ describe('EntitlementService.applyEvent', () => {
   });
 });
 
+const trialEvent = (
+  over: Partial<NormalizedSubEvent> = {},
+): NormalizedSubEvent => ({
+  provider: 'rc',
+  userId: 'u1',
+  status: 'trialing',
+  expiresAt: '2999-01-01T00:00:00.000Z',
+  trialEndsAt: '2999-01-01T00:00:00.000Z',
+  customerId: 'cus-new',
+  eventId: 'evt-trial',
+  environment: 'production',
+  ...over,
+});
+
+describe('EntitlementService one-free-trial enforcement', () => {
+  it('grants a genuine FIRST trial and marks the ledger', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(trialEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(m.ledger.markConsumed).toHaveBeenCalledWith({
+      identity: 'user@example.com',
+      userId: 'u1',
+      customerId: 'cus-new',
+    });
+  });
+
+  it('withholds free access on a REPEAT trial (consumed under another customer)', async () => {
+    const m = makeMocks();
+    m.ledger.consumedByOtherCustomer.mockResolvedValue(true);
+    const svc = build(m);
+    await svc.applyEvent(trialEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    // The trial source is written, but grants NO access until the first charge.
+    expect(patch.rc.status).toBe('trialing');
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+    // A repeat trial must NOT re-mark (or reset) the surviving ledger row.
+    expect(m.ledger.markConsumed).not.toHaveBeenCalled();
+  });
+
+  it('withholds free access on an abuse-flagged identity', async () => {
+    const m = makeMocks();
+    m.ledger.hasAbuse.mockResolvedValue(true);
+    const svc = build(m);
+    await svc.applyEvent(trialEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+    expect(m.ledger.markConsumed).not.toHaveBeenCalled();
+  });
+
+  it('grants access once the repeat trialer is actually CHARGED (active)', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    // The active event rebuilds the source without the marker → entitled.
+    await svc.applyEvent(
+      activeEvent({ status: 'active', eventId: 'evt-charged' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+  });
+});
+
+describe('EntitlementService.expireGraceSource', () => {
+  const dodoProvider = (svc: EntitlementService, getRemoteState: jest.Mock) => {
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState },
+    };
+  };
+
+  it('does NOT resurrect a source that went refunded during the reconcile window', async () => {
+    const m = makeMocks();
+    // A refund landed on the SAME sub while grace was lapsing (the race).
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'refunded', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    dodoProvider(
+      svc,
+      jest
+        .fn()
+        .mockResolvedValue(
+          activeEvent({ provider: 'dodo', status: 'active', subId: 'sub-1' }),
+        ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('recovers a genuinely active (non-revoked) payer whose recovery webhook was lost', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'grace', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    dodoProvider(
+      svc,
+      jest
+        .fn()
+        .mockResolvedValue(
+          activeEvent({ provider: 'dodo', status: 'active', subId: 'sub-1' }),
+        ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('active');
+    expect(patch.aiEntitled).toBe(true);
+  });
+
+  it('expires (never resurrects) a deny-listed user even if the sub reads active', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'grace', subId: 'sub-1' },
+    });
+    m.tombstones.isDenied.mockResolvedValue(true);
+    const svc = build(m);
+    dodoProvider(
+      svc,
+      jest
+        .fn()
+        .mockResolvedValue(
+          activeEvent({ provider: 'dodo', status: 'active', subId: 'sub-1' }),
+        ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
+  });
+});
+
 describe('EntitlementService.isAiEntitled', () => {
   it('is fail-closed: no subscription record → not entitled', async () => {
     const m = makeMocks();
@@ -607,6 +747,18 @@ describe('EntitlementService admin actions', () => {
     expect(m.subs.upsert).toHaveBeenCalledWith(
       'u1',
       expect.objectContaining({ aiEntitled: false }),
+    );
+  });
+
+  it('adminRefund ALSO cancels the sub so a revoked user is never billed again', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(dodoRec());
+    const svc = build(m);
+    await svc.adminRefund('u1');
+    // Money-fairness: refund gives money back AND stops future billing.
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus_1', subId: 'sub_1' },
+      'immediate',
     );
   });
 

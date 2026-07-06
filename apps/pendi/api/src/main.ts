@@ -71,6 +71,19 @@ async function bootstrap() {
               headers: fromNodeHeaders(req.headers),
             });
             const userId = session?.user?.id;
+            const email = session?.user?.email;
+            // Abuse block (chargeback/dispute history, email-keyed so it survives
+            // delete→re-signup): deny a NEW subscription outright. A repeat TRIAL
+            // by a non-abusive returning customer is allowed through here and
+            // handled reactively (no second free trial) by the webhook path.
+            if (email && (await entitlement.hasAbuse(email))) {
+              res.status(403).json({
+                code: 'BILLING_BLOCKED',
+                message:
+                  'This account is not eligible for a new Pendi AI subscription. Please contact support.',
+              });
+              return;
+            }
             if (userId && (await entitlement.hasActivePaidSource(userId))) {
               res.status(409).json({
                 code: 'ALREADY_SUBSCRIBED',

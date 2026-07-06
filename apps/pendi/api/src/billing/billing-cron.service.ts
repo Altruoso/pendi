@@ -67,7 +67,26 @@ export class BillingCronService {
   @Cron(CronExpression.EVERY_30_MINUTES)
   async drainCancelTombstones(): Promise<void> {
     for (const t of await this.tombstones.pending()) {
-      if ((t.attempts ?? 0) >= MAX_CANCEL_ATTEMPTS) continue;
+      if ((t.attempts ?? 0) >= MAX_CANCEL_ATTEMPTS) {
+        // Retries exhausted. Don't silently drop it — a deleted user can no
+        // longer be looked up by email, so a permanently-failing cancel would
+        // over-charge them invisibly. Mark 'abandoned' (drops it out of the
+        // pending queue and surfaces distinctly in the admin billing-internals
+        // tombstone list) and log LOUDLY so an operator cancels it by hand in the
+        // provider dashboard. Only escalate once.
+        if (t.status !== 'abandoned') {
+          this.log.error(
+            `ABANDONED cancel tombstone for ${t.userId} after ${t.attempts} attempts ` +
+              `(customer=${t.customerId ?? 'n/a'} sub=${t.subId ?? 'n/a'} ` +
+              `lastError=${t.lastError ?? 'n/a'}). Cancel this subscription MANUALLY ` +
+              `in the provider dashboard — the customer is otherwise still billed.`,
+          );
+          await this.tombstones
+            .write(t.userId, { status: 'abandoned' })
+            .catch(() => undefined);
+        }
+        continue;
+      }
       await this.deletion
         .retry(t)
         .catch((e) =>

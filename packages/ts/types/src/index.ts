@@ -4223,9 +4223,16 @@ const SubSourceBase = {
   updatedAt: z.iso.datetime().optional(),
 };
 
+/** Set on a REPEAT (or abuse) identity's trial source: the free-trial window
+ *  grants NO access (one free trial per identity, ever), so entitlement begins
+ *  only when the first real charge posts (status → active). Keeps a returning
+ *  customer able to subscribe and pay, without handing out a second freebie. */
+const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
+
 /** Dodo (web/desktop) source on the subscription record. */
 export const DodoSource = z.object({
   ...SubSourceBase,
+  ...noFreeTrialField,
   customerId: z.string().optional(),
   subId: z.string().optional(),
   trialEndsAt: z.iso.datetime().optional(),
@@ -4237,6 +4244,7 @@ export type DodoSource = z.infer<typeof DodoSource>;
 /** RevenueCat (iOS/Android store) source on the subscription record. */
 export const RcSource = z.object({
   ...SubSourceBase,
+  ...noFreeTrialField,
   subId: z.string().optional(),
   /** RC `store` field: app_store | play_store | mac_app_store | … */
   store: z.string().optional(),

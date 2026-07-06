@@ -125,6 +125,23 @@ export class SubscriptionRepository extends BaseRepository {
       return p ? [p as unknown as SubscriptionRecord] : [];
     });
   }
+
+  /** Dodo subs currently WITHIN a dunning window (grace, not yet lapsed) — the
+   *  reminders cron nudges these to update their card so a fixable payment
+   *  failure doesn't silently churn them. Dodo only (a store sub self-manages
+   *  its billing, and we have no portal to link). */
+  async findActiveDunning(nowIso: string): Promise<SubscriptionRecord[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id FROM subscription
+         WHERE dodo.status = 'grace' AND dodo.graceUntil != NONE
+           AND dodo.graceUntil > $now;`,
+      { now: nowIso },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as SubscriptionRecord] : [];
+    });
+  }
 }
 
 /**
@@ -229,6 +246,27 @@ export class TrialLedgerRepository extends BaseRepository {
     return !!rows?.[0]?.id;
   }
 
+  /** True when this identity ALREADY consumed a trial under a DIFFERENT customer
+   *  (a delete→re-signup / repeat trial). Same-customer re-observations of the
+   *  ORIGINAL trial return false, so the legitimate first trial is never
+   *  revoked. When either customer id is unknown, err toward FALSE (grant) — the
+   *  primary abuse vector (re-signup) always mints a new, present customer id. */
+  async consumedByOtherCustomer(
+    identity: string,
+    customerId?: string,
+  ): Promise<boolean> {
+    const [rows] = await this.db.query<
+      [{ customerId?: string; id?: unknown }[]]
+    >(
+      `SELECT customerId, meta::id(id) AS id FROM type::record('trial_ledger', $k);`,
+      { k: this.key(identity) },
+    );
+    const row = rows?.[0];
+    if (!row?.id) return false;
+    if (!customerId || !row.customerId) return false;
+    return row.customerId !== customerId;
+  }
+
   /** Refund/dispute abuse flag — deletion-surviving + email-keyed so it also
    *  survives `delete → re-signup` with the same identity. */
   async flagAbuse(identity: string): Promise<void> {
@@ -262,7 +300,12 @@ export class TrialLedgerRepository extends BaseRepository {
   }
 }
 
-export type TombstoneStatus = "pending" | "cancelled" | "rc_deleted" | "failed";
+export type TombstoneStatus =
+  | "pending"
+  | "cancelled"
+  | "rc_deleted"
+  | "failed"
+  | "abandoned"; // retries exhausted → needs a manual provider-dashboard cancel
 
 export interface TombstoneRow {
   userId: string;
@@ -292,11 +335,17 @@ export class BillingTombstoneRepository extends BaseRepository {
 
   async write(userId: string, data: Partial<TombstoneRow>): Promise<void> {
     const now = new Date().toISOString();
+    // MERGE the caller's patch (without stamping createdAt over an existing
+    // row), then set createdAt once on first write — so retries and status
+    // transitions preserve the original creation timestamp.
     await this.db.query(
-      `UPSERT type::record('billing_cancel_tombstone', $uid) MERGE $data;`,
+      `UPSERT type::record('billing_cancel_tombstone', $uid) MERGE $data;
+       UPDATE type::record('billing_cancel_tombstone', $uid)
+         SET createdAt = $now WHERE createdAt = NONE;`,
       {
         uid: userId,
-        data: { userId, createdAt: now, ...data, updatedAt: now },
+        now,
+        data: { userId, ...data, updatedAt: now },
       },
     );
   }

@@ -97,9 +97,15 @@ export class BillingController {
   ): { eventId: string } {
     const eventId = `chk_${randomUUID().slice(0, 12)}`;
     const b = (body ?? {}) as Record<string, unknown>;
-    const outcome = typeof b.outcome === 'string' ? b.outcome : 'unknown';
-    const status = typeof b.status === 'string' && b.status ? b.status : '-';
-    const reason = typeof b.reason === 'string' ? b.reason : '';
+    // Strip CR/LF (and cap length) from client-supplied fields folded into the
+    // single-line log entry, so a crafted value can't forge extra log lines.
+    const oneLine = (s: string, max = 200): string =>
+      s.replace(/[\r\n\t]+/g, ' ').slice(0, max);
+    const outcome =
+      typeof b.outcome === 'string' ? oneLine(b.outcome, 32) : 'unknown';
+    const status =
+      typeof b.status === 'string' && b.status ? oneLine(b.status, 64) : '-';
+    const reason = typeof b.reason === 'string' ? oneLine(b.reason, 500) : '';
     let params = '{}';
     try {
       params = JSON.stringify(b.params ?? {}).slice(0, 2000);

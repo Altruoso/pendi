@@ -7,9 +7,11 @@ import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EntitlementService } from '@pendi/billing';
+import { BillingManagementService } from './billing-management.service';
 
 type Bucket = 'd3' | 'd2' | 'd1' | 'd0';
 const DAY_MS = 86_400_000;
+const DAY_SEC = 86_400;
 
 /**
  * Pre-charge trial reminders. Legally-required, so email-first (never
@@ -30,8 +32,37 @@ export class SubscriptionRemindersService {
     private readonly notifications: NotificationsService,
     private readonly ent: EntitlementService,
     private readonly config: ConfigService,
+    private readonly management: BillingManagementService,
     @Inject(MAIL_SENDER) private readonly mail: MailSender,
   ) {}
+
+  /**
+   * Payment-failed dunning nudge. Once per grace window, tell a card-declined
+   * Dodo subscriber to update their card before access pauses. Deduped by a
+   * Valkey key scoped to `graceUntil` (a NEW dunning window mints a new key, so
+   * a genuinely new failure re-nudges while a re-tick does not); the TTL covers
+   * the max grace window so it can't fire twice for the same window.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async dunningNudge(): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const grace = await this.subs.findActiveDunning(nowIso).catch(() => []);
+    for (const rec of grace) {
+      const until = rec.dodo?.graceUntil;
+      if (!rec.id || !until) continue;
+      const won = await this.cache.setNx(
+        `billing:dunning:${rec.id}:${until}`,
+        '1',
+        15 * DAY_SEC,
+      );
+      if (!won) continue;
+      await this.management
+        .sendDunningNudge(rec.id, until)
+        .catch((e) =>
+          this.log.warn(`Dunning nudge for ${rec.id} failed: ${String(e)}`),
+        );
+    }
+  }
 
   @Cron(CronExpression.EVERY_HOUR)
   async run(): Promise<void> {

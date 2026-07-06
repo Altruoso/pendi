@@ -40,7 +40,13 @@ function toPlain(row: Row | null | undefined): Row | null {
 
 /** Indexes for the core Better Auth models — turn field lookups into index hits. */
 const INDEXES: Record<string, string[]> = {
-  user: ["DEFINE INDEX IF NOT EXISTS user_email ON user FIELDS email UNIQUE"],
+  user: [
+    "DEFINE INDEX IF NOT EXISTS user_email ON user FIELDS email UNIQUE",
+    // Every Dodo webhook resolves our userId from the payload's customer id via
+    // `WHERE dodoCustomerId = $cid`; without this it is a full-table scan on the
+    // hot billing path.
+    "DEFINE INDEX IF NOT EXISTS user_dodo_customer ON user FIELDS dodoCustomerId",
+  ],
   session: [
     "DEFINE INDEX IF NOT EXISTS session_token ON session FIELDS token UNIQUE",
     "DEFINE INDEX IF NOT EXISTS session_user ON session FIELDS userId",

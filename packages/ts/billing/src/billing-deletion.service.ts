@@ -9,14 +9,16 @@ import {
 import type { BillingProviderMap, BillingRef } from "./billing-provider";
 
 /**
- * Money-safety on account deletion. Order is load-bearing:
- *   1. capture provider ids + carry the abuse flag into the deletion-surviving
- *      tombstone/ledger BEFORE the user row is erased,
- *   2. mark the (email-keyed) trial ledger so re-signup can't mint a fresh trial,
- *   3. attempt to cancel what WE control (Dodo) + delete the RC subscriber.
- * It NEVER throws — deletion must always proceed; anything unfinished is drained
- * by the retry cron using the ids the tombstone captured (the user row is gone
- * by then, so `userId → customerId` can no longer be resolved live).
+ * Money-safety on account deletion. Order is load-bearing, most-critical first:
+ *   1. write the deletion-surviving tombstone (captures provider ids + doubles
+ *      as the anti-resurrection deny-list) BEFORE anything fallible,
+ *   2. attempt to cancel what WE control (Dodo) + delete the RC subscriber,
+ *   3. mark the (email-keyed) trial ledger — only for users who actually had a
+ *      paying source — so re-signup can't mint a fresh trial.
+ * Each step self-guards; the method NEVER throws — deletion must always proceed,
+ * and anything unfinished is drained by the retry cron using the ids the
+ * tombstone captured (the user row is gone by then, so `userId → customerId` can
+ * no longer be resolved live).
  */
 export class BillingDeletionService {
   private readonly log = new Logger(BillingDeletionService.name);
@@ -29,44 +31,84 @@ export class BillingDeletionService {
     private readonly providers: BillingProviderMap,
   ) {}
 
-  /** Called from the Better Auth delete hook, BEFORE `PurgeService` erases data. */
+  /**
+   * Called from the Better Auth delete hook, BEFORE `PurgeService` erases data.
+   * Order is load-bearing and each step self-guards so NOTHING can throw out of
+   * here (deletion must always proceed): capture the record, write the durable
+   * tombstone (the retry cron's ONLY handle once the user row — and the
+   * `userId → customerId` mapping — is purged), cancel what we control, and only
+   * THEN touch the trial ledger. A failure in a later step can never strand the
+   * earlier, more-critical ones.
+   */
   async onBeforeDelete(userId: string): Promise<void> {
+    // Tolerate a transient read failure — we must still write a tombstone so the
+    // retry cron has something to drain, even if we couldn't read the ids.
+    const rec = await this.subs.get(userId).catch((e) => {
+      this.log.error(
+        `Billing deletion: subs.get failed for ${userId}: ${String(e)}`,
+      );
+      return null;
+    });
+    const email = await this.users.emailById(userId).catch(() => null);
+    const hadDodo = !!rec?.dodo;
+    const hadRc = !!rec?.rc;
+
+    // (1) The deletion-surviving tombstone FIRST — captures the provider ids the
+    // retry cron needs, and doubles as the anti-resurrection deny-list. It is the
+    // most important write here, so nothing fallible precedes it.
     try {
-      const rec = await this.subs.get(userId);
-      const email = await this.users.emailById(userId).catch(() => null);
-      const abuse = email ? await this.ledger.hasAbuse(email) : false;
-      if (email) {
-        await this.ledger.markConsumed({
-          identity: email,
-          userId,
-          customerId: rec?.dodo?.customerId,
-        });
-      }
-      const hadDodo = !!rec?.dodo;
-      const hadRc = !!rec?.rc;
       await this.tombstones.write(userId, {
         status: "pending",
         provider: hadDodo ? "dodo" : hadRc ? "rc" : undefined,
         customerId: rec?.dodo?.customerId,
         subId: rec?.dodo?.subId ?? rec?.rc?.subId,
-        abuseFlag: abuse || undefined,
         hadDodo,
         hadRc,
         attempts: 0,
       });
-      await this.runCancel(
-        {
+    } catch (e) {
+      this.log.error(
+        `Billing deletion: tombstone write failed for ${userId}: ${String(e)} — a live sub may be stranded.`,
+      );
+    }
+
+    // (2) Cancel what we control now (idempotent with the retry cron). Its own
+    // try/catch records failed → the cron retries; the .catch is belt-and-braces.
+    await this.runCancel(
+      {
+        userId,
+        customerId: rec?.dodo?.customerId,
+        subId: rec?.dodo?.subId ?? rec?.rc?.subId,
+      },
+      { dodo: hadDodo, rc: hadRc },
+    ).catch((e) =>
+      this.log.error(
+        `Billing deletion: runCancel failed for ${userId}: ${String(e)}`,
+      ),
+    );
+
+    // (3) Trial-abuse ledger, LAST and separately guarded so a ledger blip can
+    // never prevent the tombstone/cancel above. Only mark consumed when the user
+    // ACTUALLY had a paying source/trial — a never-subscribed account that
+    // deletes and later returns keeps its first free trial. Carry the abuse flag
+    // onto the tombstone when we can read it.
+    if (email && (hadDodo || hadRc)) {
+      try {
+        const abuse = await this.ledger.hasAbuse(email);
+        await this.ledger.markConsumed({
+          identity: email,
           userId,
           customerId: rec?.dodo?.customerId,
-          subId: rec?.dodo?.subId ?? rec?.rc?.subId,
-        },
-        { dodo: hadDodo, rc: hadRc },
-      );
-    } catch (e) {
-      // Never block deletion — leave the tombstone pending for the retry cron.
-      this.log.error(
-        `Billing deletion prep failed for ${userId}: ${String(e)} — left pending.`,
-      );
+        });
+        if (abuse)
+          await this.tombstones
+            .write(userId, { abuseFlag: true })
+            .catch(() => undefined);
+      } catch (e) {
+        this.log.error(
+          `Billing deletion: trial-ledger step failed for ${userId}: ${String(e)}`,
+        );
+      }
     }
   }
 
@@ -103,6 +145,9 @@ export class BillingDeletionService {
             : "cancelled",
       });
     } catch (e) {
+      this.log.warn(
+        `Cancel attempt failed for ${ref.userId}: ${String(e)} — tombstone kept for retry.`,
+      );
       await this.tombstones.write(ref.userId, {
         status: "failed",
         lastError: String(e),

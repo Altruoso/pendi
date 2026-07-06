@@ -36,8 +36,10 @@ import {
 } from "@pendi/types";
 import {
   AI_QUOTA_EXCEEDED,
+  ENTITLEMENT_EPOCH_TTL_SEC,
   ENTITLEMENT_TTL_SEC,
   entitlementCacheKey,
+  entitlementEpochKey,
   utcDay,
 } from "./billing.constants";
 import type {
@@ -376,8 +378,31 @@ export class EntitlementService implements OnApplicationBootstrap {
         if (email) await this.ledger.unflagAbuse(email);
       }
 
+      // A refund/dispute revokes access; also STOP future billing so a sticky-
+      // revoked sub can't keep charging a customer who has no service (e.g. a
+      // refund issued from the Dodo dashboard, not through adminRefund). Best-
+      // effort + idempotent (cancel verifies real state); the later
+      // cancelled/expired webhook for this now-revoked sub is dropped by the
+      // sticky-revocation guard above, so there is no loop.
+      if (paymentRevocation && evt.subId && provider?.cancel) {
+        await provider
+          .cancel(
+            {
+              userId: evt.userId,
+              customerId: evt.customerId,
+              subId: evt.subId,
+            },
+            "immediate",
+          )
+          .catch((e) =>
+            this.log.warn(
+              `revocation cancel failed for ${evt.userId}: ${String(e)}`,
+            ),
+          );
+      }
+
       // DB is committed above; bust cache AFTER (guards the DEL→GET stale race).
-      await this.cache.del(entitlementCacheKey(evt.userId));
+      await this.bustEntitlement(evt.userId);
       await this.events.commit(evt.eventId);
       this.realtime.emitToUser(evt.userId, { type: "subscription.changed" });
     } catch (e) {
@@ -417,9 +442,17 @@ export class EntitlementService implements OnApplicationBootstrap {
     const key = entitlementCacheKey(userId);
     const cached = await this.cache.get(key);
     if (cached != null) return cached === "1";
+    // Read-populate guarded by the epoch: a revocation landing between our DB
+    // read and the cache SET bumps the epoch (see bustEntitlement), so we skip
+    // the populate rather than persist a now-stale grant for the full TTL.
+    const epochKey = entitlementEpochKey(userId);
+    const before = await this.cache.get(epochKey).catch(() => null);
     const rec = await this.subs.get(userId);
     const entitled = rec ? this.recEntitled(rec, Date.now()) : false;
-    await this.cache.set(key, entitled ? "1" : "0", ENTITLEMENT_TTL_SEC);
+    const after = await this.cache.get(epochKey).catch(() => before);
+    if (after === before) {
+      await this.cache.set(key, entitled ? "1" : "0", ENTITLEMENT_TTL_SEC);
+    }
     return entitled;
   }
 
@@ -500,7 +533,7 @@ export class EntitlementService implements OnApplicationBootstrap {
           const email = await this.users.emailById(userId);
           if (email) await this.ledger.flagAbuse(email);
         }
-        await this.cache.del(entitlementCacheKey(userId));
+        await this.bustEntitlement(userId);
         this.realtime.emitToUser(userId, { type: "subscription.changed" });
       }
     }
@@ -642,6 +675,23 @@ export class EntitlementService implements OnApplicationBootstrap {
       { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
       opts,
     );
+    // A refund gives the money back AND must stop future billing: a sticky-
+    // revoked sub left running would keep charging a customer who now has no
+    // access — the opposite of fair. Cancel immediately at the provider (the
+    // refund.succeeded webhook does the authoritative sticky revoke). Best-
+    // effort + idempotent so a cancel hiccup never fails the refund that already
+    // succeeded, and a later cancelled/expired webhook for this now-refunded sub
+    // is ignored by the sticky-revocation guard (no loop).
+    if (provider.cancel) {
+      await provider
+        .cancel(
+          { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
+          "immediate",
+        )
+        .catch((e) =>
+          this.log.warn(`refund: cancel failed for ${userId}: ${String(e)}`),
+        );
+    }
     // Optimistic local revoke — the refund.succeeded webhook does the
     // authoritative sticky revoke; expiring here just makes no-AI immediate
     // (idempotent). A refund does NOT flag abuse (that is the explicit
@@ -694,7 +744,7 @@ export class EntitlementService implements OnApplicationBootstrap {
     // Bar re-trial by email identity.
     const email = await this.users.emailById(userId).catch(() => null);
     if (email) await this.ledger.flagAbuse(email);
-    await this.cache.del(entitlementCacheKey(userId));
+    await this.bustEntitlement(userId);
     this.realtime.emitToUser(userId, { type: "subscription.changed" });
     return this.getEntitlement(userId);
   }
@@ -708,7 +758,7 @@ export class EntitlementService implements OnApplicationBootstrap {
     await this.tombstones.clear(userId);
     const email = await this.users.emailById(userId).catch(() => null);
     if (email) await this.ledger.unflagAbuse(email);
-    await this.cache.del(entitlementCacheKey(userId));
+    await this.bustEntitlement(userId);
     // Re-grant if a provider sub is still active (bare reconcile is idempotent).
     await this.reconcile(userId, "dodo").catch(() => undefined);
     return this.getEntitlement(userId);
@@ -733,10 +783,27 @@ export class EntitlementService implements OnApplicationBootstrap {
         remote.status === "trialing" ||
         remote.status === "canceled")
     ) {
-      await this.writeFromEvent(userId, remote);
-      await this.cache.del(entitlementCacheKey(userId));
-      this.realtime.emitToUser(userId, { type: "subscription.changed" });
-      return;
+      // Same guards as applyEvent/reconcile: a bare reconcile-GET (the sub can
+      // still read `active` after a payment-level revocation) must NEVER
+      // resurrect a stored refunded/disputed source or write past a deletion
+      // tombstone. Only a genuinely NEW subscription (different subId) may move
+      // it off a revoked state. A concurrent refund webhook flipping the source
+      // to refunded during the getRemoteState window is thus never re-granted.
+      const prior = (await this.subs.get(userId))?.[key] as
+        | { status?: SubStatus; subId?: string }
+        | undefined;
+      const wasRevoked =
+        prior?.status === "refunded" || prior?.status === "disputed";
+      const remoteSubId = (remote as { subId?: string }).subId;
+      const newSubscription =
+        !!remoteSubId && !!prior?.subId && remoteSubId !== prior.subId;
+      const denied = await this.tombstones.isDenied(userId);
+      if (!denied && (!wasRevoked || newSubscription)) {
+        await this.writeFromEvent(userId, remote);
+        await this.bustEntitlement(userId);
+        this.realtime.emitToUser(userId, { type: "subscription.changed" });
+        return;
+      }
     }
     await this.expireSource(userId, key);
   }
@@ -983,20 +1050,50 @@ export class EntitlementService implements OnApplicationBootstrap {
     ) {
       (source as { graceUntil?: string }).graceUntil = prior.graceUntil;
     }
-    const merged = { ...rec, [key]: source } as SubscriptionRecord;
-    await this.persist(userId, { [key]: source }, merged);
 
-    // Trial start writes the (deletion-surviving) ledger — the ONLY place it's
-    // written on trial start, so re-signup can't mint a fresh trial.
+    // One free trial per identity, ever — decided BEFORE persist so the source
+    // carries the verdict. A genuine FIRST trial grants access and writes the
+    // (deletion-surviving) ledger so re-signup can't mint a fresh trial. A
+    // REPEAT identity (abuse-flagged, or already trialed under a DIFFERENT
+    // customer via delete→re-signup) is marked `noFreeTrial` so the free window
+    // grants nothing — access begins only at the first real charge. This keeps a
+    // returning customer able to subscribe and PAY, without a second freebie.
     if (evt.status === "trialing") {
       const email = await this.users.emailById(userId);
-      if (email)
-        await this.ledger.markConsumed({
-          identity: email,
-          userId,
-          customerId: evt.customerId,
-        });
+      if (email) {
+        const [abuse, repeat] = await Promise.all([
+          this.ledger.hasAbuse(email),
+          this.ledger.consumedByOtherCustomer(email, evt.customerId),
+        ]);
+        if (abuse || repeat) {
+          (source as { noFreeTrial?: boolean }).noFreeTrial = true;
+          this.log.warn(
+            `Repeat/abuse trial for ${userId}: free-trial access withheld until first charge.`,
+          );
+        } else {
+          await this.ledger.markConsumed({
+            identity: email,
+            userId,
+            customerId: evt.customerId,
+          });
+        }
+      }
     }
+
+    const merged = { ...rec, [key]: source } as SubscriptionRecord;
+    await this.persist(userId, { [key]: source }, merged);
+  }
+
+  /**
+   * Invalidate the entitlement cache AND bump the epoch generation. Every
+   * revocation/grant path goes through here so a concurrent read-populate in
+   * `isAiEntitled` can detect it moved and refuse to cache a stale value.
+   */
+  private async bustEntitlement(userId: string): Promise<void> {
+    await this.cache.del(entitlementCacheKey(userId));
+    await this.cache
+      .incr(entitlementEpochKey(userId), ENTITLEMENT_EPOCH_TTL_SEC)
+      .catch(() => undefined);
   }
 
   /** Recompute derived fields from `merged`, persist the patch, bust, SSE. */
@@ -1012,16 +1109,32 @@ export class EntitlementService implements OnApplicationBootstrap {
       tier: this.deriveTier(merged, now),
       managementPlatform: this.deriveMgmt(merged, now),
     });
-    await this.cache.del(entitlementCacheKey(userId));
+    await this.bustEntitlement(userId);
     this.realtime.emitToUser(userId, { type: "subscription.changed" });
   }
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {
     return (
-      isSourceActive(rec.dodo, now) ||
-      isSourceActive(rec.rc, now) ||
+      this.paidSourceEntitled(rec.dodo, now) ||
+      this.paidSourceEntitled(rec.rc, now) ||
       isSourceActive(rec.comp, now)
     );
+  }
+
+  /**
+   * A PAYING source's entitlement, honoring the one-free-trial rule: a
+   * `trialing` source marked `noFreeTrial` (a repeat/abuse identity) grants NO
+   * access — entitlement begins only once the first real charge posts (status →
+   * active), at which point the source is rebuilt without the marker.
+   */
+  private paidSourceEntitled(
+    s: DodoSource | RcSource | undefined,
+    now: number,
+  ): boolean {
+    if (!s) return false;
+    if (s.status === "trialing" && (s as { noFreeTrial?: boolean }).noFreeTrial)
+      return false;
+    return isSourceActive(s, now);
   }
 
   /**
