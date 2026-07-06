@@ -1,17 +1,25 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { expectDayView } from './helpers';
 
-// Page object for the 5-step onboarding flow — the three-act narrative plus a
-// final review step (Account + who-you-are → what-you-do → what-you-have →
-// ready). Selectors lean on accessible roles/labels (and the aria-labels on the
-// icon-only commitment/goal buttons) so the tests double as a light a11y check
-// and survive copy tweaks.
+// Page object for the 6-step onboarding flow — Account, the identity act, the
+// Pendi AI trial (step 3), then what-you-do → what-you-have → ready. When billing
+// is off (the e2e env) the trial step self-skips, so tests flow straight from
+// step 2 to step 4. Selectors lean on accessible roles/labels (and the aria-labels
+// on the icon-only commitment/goal buttons) so the tests double as a light a11y
+// check and survive copy tweaks.
 
-const STEP_LABEL = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'] as const;
+const STEP_LABEL = [
+	'Account',
+	'Who you are',
+	'Your plan',
+	'What you do',
+	'What you have',
+	'Ready'
+] as const;
 
-/** Assert which step is on screen via the "Step N of 5 · Label" progress line. */
-export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
-	await expect(page.getByText(`Step ${n} of 5 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+/** Assert which step is on screen via the "Step N of 6 · Label" progress line. */
+export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5 | 6): Promise<void> {
+	await expect(page.getByText(`Step ${n} of 6 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
 }
 
 export async function gotoOnboarding(page: Page): Promise<void> {
@@ -37,9 +45,10 @@ export async function accountStep(page: Page, acc: Account): Promise<void> {
 	await expectStep(page, 2);
 }
 
-/** Act 1 ("Who you are") — fill the required fields and continue to "What you
- *  do" (step 3). Note: the name isn't carried over from the email sign-up step
- *  (only from OAuth), so it starts empty here and must be filled. */
+/** Act 1 ("Who you are") — fill the required fields and continue. The trial step
+ *  (step 3) self-skips when billing is off, so this lands on "What you do" (step
+ *  4). Note: the name isn't carried over from the email sign-up step (only from
+ *  OAuth), so it starts empty here and must be filled. */
 export async function aboutYouStep(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
@@ -55,7 +64,7 @@ export async function aboutYouStep(
 		await page.getByRole('option', { name: opts.sex, exact: true }).click();
 	}
 	await clickContinue(page);
-	await expectStep(page, 3);
+	await expectStep(page, 4);
 }
 
 /** "Where are you?" is a combobox, not a plain input: open the picker, type,
@@ -136,7 +145,7 @@ export async function removeCommitment(page: Page, label: string): Promise<void>
 	await expect(commitmentRow(page, label)).toHaveCount(0);
 }
 
-/** Act 3 ("What you have", step 4) — add an amenity by free text and wait for
+/** Act 3 ("What you have", step 5) — add an amenity by free text and wait for
  *  its chip (the manual input below the seeded per-activity groups). */
 export async function addAmenity(page: Page, label: string): Promise<void> {
 	await page.getByPlaceholder(/Add anything/).fill(label);
@@ -150,7 +159,7 @@ export async function removeAmenity(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Act 2 ("What you do", step 3) — add a practice via its labelled add button.
+/** Act 2 ("What you do", step 4) — add a practice via its labelled add button.
  *  Real keystrokes (not fill) so the bound draft updates before the add click. */
 export async function addGoal(page: Page, label: string): Promise<void> {
 	const input = page.getByPlaceholder(/Add a practice/);
@@ -170,7 +179,7 @@ export async function removeGoal(page: Page, label: string): Promise<void> {
  *  review step and finish → the profile is saved and we land on the day view. */
 export async function finish(page: Page): Promise<void> {
 	await clickContinue(page);
-	await expectStep(page, 5);
+	await expectStep(page, 6);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);
 }

@@ -107,7 +107,9 @@
 			phase = 'celebrating';
 			celebrate();
 			await new Promise((r) => setTimeout(r, 2200));
-			await goto(resolve('/'));
+			// Onboarding isn't finished — the trial is step 3. Re-enter the wizard,
+			// which restores the saved draft and resumes at act 2 with AI now on.
+			await goto(resolve('/onboarding'));
 		};
 
 		// SUCCESS requires a POSITIVE signal — entitlement already landed, or Dodo
@@ -140,7 +142,8 @@
 			// confetti. If the webhook lands, `subscription.changed` flips them live.
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
-			await goto(origin === 'resub' ? `${resolve('/goals')}?tab=pendi` : resolve('/'));
+			// Onboarding resumes the wizard (draft restore); resub lands on the tab.
+			await goto(origin === 'resub' ? `${resolve('/goals')}?tab=pendi` : resolve('/onboarding'));
 			return;
 		}
 
@@ -252,7 +255,12 @@
 			<Button class="w-full" onclick={tryAgain} disabled={retrying}>
 				{retrying ? 'Opening checkout…' : 'Try again'}
 			</Button>
-			<Button variant="ghost" class="w-full" onclick={() => goto(resolve('/'))}>
+			<Button
+				variant="ghost"
+				class="w-full"
+				onclick={() =>
+					goto(readCheckoutOrigin() === 'onboarding' ? resolve('/onboarding') : resolve('/'))}
+			>
 				Continue on Free
 			</Button>
 		</div>

@@ -3,7 +3,7 @@ import { MOCK_PASSWORD, uniqueEmail } from './helpers';
 import * as ob from './onboarding.po';
 
 test.describe('onboarding — email + password', () => {
-	test('completes all 5 steps and lands on the day view', async ({ page }) => {
+	test('completes all steps and lands on the day view', async ({ page }) => {
 		await ob.gotoOnboarding(page);
 		await ob.accountStep(page, {
 			name: 'Ada Lovelace',
@@ -32,7 +32,7 @@ test.describe('onboarding — email + password', () => {
 		await ob.addGoal(page, 'Evening run');
 		await ob.removeGoal(page, 'Evening run');
 		await ob.clickContinue(page);
-		await ob.expectStep(page, 4);
+		await ob.expectStep(page, 5);
 
 		// Act 3 "What you have" — the manual add still works alongside the seeded groups.
 		await ob.addAmenity(page, 'Home gym');
@@ -60,7 +60,7 @@ test.describe('onboarding — email + password', () => {
 
 		// "What you do" and "What you have" are both optional — skip to finish.
 		await ob.clickContinue(page);
-		await ob.expectStep(page, 4);
+		await ob.expectStep(page, 5);
 		await ob.finish(page);
 	});
 
@@ -135,7 +135,7 @@ test.describe('onboarding — validation gates', () => {
 
 		await ob.pickLocation(page, 'Berlin');
 		await ob.clickContinue(page);
-		await ob.expectStep(page, 3);
+		await ob.expectStep(page, 4);
 	});
 });
 

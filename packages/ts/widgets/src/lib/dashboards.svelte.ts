@@ -23,6 +23,9 @@ const KEY = 'pendi_dashboards';
 // width never freezes the others: crossing a breakpoint lands on THAT width's
 // pin when you made one, else the board matching the width.
 const ACTIVE_KEY = 'pendi_dashboards_active';
+// Set once, the first time we top up empty boards with the default essentials, so
+// a user who later deliberately clears a board isn't re-seeded on every load.
+const SEED_KEY = 'pendi_dashboards_seeded';
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -111,9 +114,11 @@ function resolveActiveId(dashboards: Dashboard[], pins: ActivePins): string {
 	return dashboards[0].id;
 }
 
-// The default layout is tuned PER TYPE so it fills its grid (a 2×1 looks full on
-// a 2-col phone but tiny on a 6-col desktop) — the day across the top, then to-dos
-// and the balance donut, sized to the room each grid affords.
+// A focused, useful-out-of-the-box home so a new user never faces an empty board
+// and has to know to "+ Add": the day itself, a warm line, the wellbeing balance,
+// and the "this day" digest. Everything else (weather, to-dos, tree, make-room …)
+// stays one "+ Add" away. Tuned PER TYPE so each fills its grid (a 2×1 looks full
+// on a 2-col phone but tiny on a 6-col desktop).
 function defaultWidgets(type: DashboardType): PlacedWidget[] {
 	const w = (
 		id: string,
@@ -126,40 +131,38 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 	if (type === 'desktop')
 		return [
 			w('your-day', 'panel', 0, 0, 3, 2),
-			w('todos', 'panel', 0, 2, 3, 2),
 			w('wellbeing', 'canvas', 3, 0, 3, 3),
-			w('make-room', 'panel', 0, 4, 3, 2),
-			w('motivator', 'banner', 3, 3, 3, 1),
-			w('weather', 'wide', 3, 4, 2, 1),
-			w('day-digest', 'panel', 3, 5, 3, 2)
+			w('motivator', 'banner', 0, 2, 3, 1),
+			w('day-digest', 'panel', 0, 3, 3, 2)
 		];
 	if (type === 'tablet')
 		return [
 			w('your-day', 'wide', 0, 0, 2, 1),
 			w('wellbeing', 'block', 2, 0, 2, 2),
-			w('todos', 'block', 0, 1, 2, 2),
-			w('make-room', 'block', 0, 3, 2, 2),
-			w('motivator', 'wide', 2, 3, 2, 1),
-			w('weather', 'wide', 2, 4, 2, 1),
-			w('day-digest', 'block', 0, 5, 2, 2)
+			w('motivator', 'wide', 0, 1, 2, 1),
+			w('day-digest', 'block', 0, 2, 2, 2)
 		];
 	return [
 		w('your-day', 'wide', 0, 0, 2, 1),
-		w('todos', 'tall', 0, 1, 1, 2),
-		w('wellbeing', 'tall', 1, 1, 1, 2),
-		w('make-room', 'block', 0, 3, 2, 2),
-		w('motivator', 'wide', 0, 5, 2, 1),
-		w('weather', 'wide', 0, 6, 2, 1),
-		w('day-digest', 'block', 0, 7, 2, 2)
+		w('motivator', 'wide', 0, 1, 2, 1),
+		w('wellbeing', 'block', 0, 2, 2, 2),
+		w('day-digest', 'block', 0, 4, 2, 2)
 	];
 }
 
+// A fresh user gets one Home board per device type, each laid out for its grid, so
+// the active board (resolved per device from the viewport) always fits the screen.
 function defaultState(): DashboardState {
-	return {
-		version: 1,
-		dashboards: [{ id: 'home', name: 'Home', type: 'mobile', widgets: defaultWidgets('mobile') }],
-		activeId: 'home'
-	};
+	const home = (type: DashboardType): Dashboard => ({
+		id: `home-${type}`,
+		name: 'Home',
+		type,
+		widgets: defaultWidgets(type)
+	});
+	const dashboards: Dashboard[] = [home('mobile'), home('tablet'), home('desktop')];
+	const factor = deviceFactor();
+	const active = dashboards.find((d) => d.type === factor) ?? dashboards[0];
+	return { version: 1, dashboards, activeId: active.id };
 }
 
 type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
@@ -350,6 +353,9 @@ class DashboardStore {
 					this.dirty = true;
 					this.queueSave();
 				}
+				// Now that we've reconciled with the real board, top up any empty one
+				// with the default essentials (once) so nobody lands on a blank home.
+				this.seedEmptyBoards();
 				this.pendingLocalIds.clear();
 			})
 			.catch(() => {
@@ -379,6 +385,35 @@ class DashboardStore {
 		clearTimeout(this.saveTimer);
 		this.saveTimer = undefined;
 		void this.port.save(this.state).catch(() => {});
+	}
+
+	/** One-time top-up: fill any board that has NO widgets with the default
+	 *  essentials, so a legacy/empty board isn't a blank home a new user must know
+	 *  to populate. Runs once PER DEVICE (a localStorage flag), after the server
+	 *  reconcile, and pushes the seeded board like any other change (queueSave gates
+	 *  on reconcile). A non-empty (customized) board is never touched. Caveat: the
+	 *  flag is per-device, so a board a user deliberately emptied could be re-seeded
+	 *  once on a device that hasn't run this yet — acceptable, since a blank home is
+	 *  the worse default and re-emptying is one click. */
+	private seedEmptyBoards() {
+		try {
+			if (localStorage.getItem(SEED_KEY)) return;
+		} catch {
+			// No storage → we can't remember we ran, so don't risk re-seeding.
+			return;
+		}
+		let changed = false;
+		this.state.dashboards = this.state.dashboards.map((d) => {
+			if (d.widgets.length > 0) return d;
+			changed = true;
+			return { ...d, widgets: defaultWidgets(d.type) };
+		});
+		try {
+			localStorage.setItem(SEED_KEY, '1');
+		} catch {
+			/* best-effort */
+		}
+		if (changed) this.persist();
 	}
 
 	get all(): Dashboard[] {

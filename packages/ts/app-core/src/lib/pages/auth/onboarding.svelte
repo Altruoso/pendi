@@ -11,18 +11,30 @@
 	import OnboardingWizard from '$lib/components/onboarding-wizard.svelte';
 	import OnboardingPayment from '$lib/components/onboarding-payment.svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { saveProfile } from '$lib/profile.js';
 	import { takePendingConsent } from '$lib/consent.js';
+	import {
+		saveOnboardingDraft,
+		peekOnboardingDraft,
+		clearOnboardingDraft
+	} from '$lib/onboarding-draft.js';
 
-	// A story that zooms in — who you are → what you do → what you have to do it.
-	// The account step lives here; the three narrative acts are the shared
-	// <OnboardingWizard> (also mounted by native's /welcome/profile).
-	const steps = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'];
+	// A story that zooms in — who you are → invest in it → what you do → what you
+	// have. The trial sits at step 3 (right after identity), so a user commits to
+	// Pendi up front, then fills the rest. The account step + the trial interstitial
+	// live here; the three narrative acts are the shared <OnboardingWizard> (also
+	// mounted by native's /welcome/profile, which has no account/trial step).
+	// Short progress labels (the wizard shows the full act titles). 'Your plan' is
+	// the trial step, inserted right after the identity act.
+	const steps = ['Account', 'Who you are', 'Your plan', 'What you do', 'What you have', 'Ready'];
 	// True once the account exists (signed up or already signed in) → show the acts.
 	let accountDone = $state(false);
-	// True once the profile is saved → show the (new-signup-only) Payment step:
-	// Pendi AI's free trial. Skippable — the deterministic app works on Free.
-	let showPayment = $state(false);
+	// The trial interstitial (step 3) shows after act 1 validates; `paymentDone`
+	// flips once the user has decided (started a trial, redeemed a code, or skipped)
+	// and re-mounts the wizard at act 2. Skippable — the deterministic app is free.
+	let showTrial = $state(false);
+	let paymentDone = $state(false);
 
 	const initialData = {
 		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
@@ -54,19 +66,49 @@
 				// profile carries proof of Privacy/Terms acceptance.
 				const consent = takePendingConsent();
 				await saveProfile(consent ? { ...f.data, consent } : f.data);
-				// New signups land on the Payment step (Pendi AI's free trial) before
-				// the app. It's skippable and self-skips when billing is off, so a
-				// self-hosted / billing-disabled instance flows straight through.
-				showPayment = true;
+				// The trial already happened at step 3 — finishing the wizard just
+				// saves the profile and drops the user into their first day.
+				clearOnboardingDraft();
+				await goto(resolve('/'));
 			}
 		}
 	});
+
+	const { form: formData } = form;
 
 	onMount(async () => {
 		await auth.restore();
 		// Already signed in (e.g. finishing setup) → skip straight to the acts.
 		if (auth.isLoggedIn) accountDone = true;
+		// Returning from the Dodo redirect mid-wizard: restore what they entered in
+		// step 1 and jump past the trial screen (their choice is made either way).
+		// Peeked, not consumed — a browser Back to the return page and forward again
+		// still restores; the draft is cleared only when onboarding finishes.
+		const draft = peekOnboardingDraft();
+		if (draft) {
+			$formData = { ...$formData, ...(draft as Partial<typeof $formData>) };
+			paymentDone = true;
+			void subscription.hydrate();
+		}
 	});
+
+	// After act 1 validates the wizard hands control here. Show the trial screen,
+	// unless the user is already entitled (resumed / redeemed) — then just proceed.
+	function onReachTrial() {
+		if (subscription.aiEntitled) paymentDone = true;
+		else showTrial = true;
+	}
+	// The user decided on the trial screen (skipped or redeemed a code, no redirect)
+	// → drop any draft and re-mount the wizard at act 2.
+	function resumeAfterTrial() {
+		clearOnboardingDraft();
+		showTrial = false;
+		paymentDone = true;
+	}
+	// Persist the in-progress form before the checkout redirect wipes the page.
+	function saveDraftBeforeCheckout() {
+		saveOnboardingDraft($formData);
+	}
 
 	// When email verification is required (prod), signup creates no session, so
 	// we can't proceed to the (authenticated) acts — gate on a verify-email screen
@@ -110,9 +152,7 @@
 </script>
 
 <main class="mx-auto max-w-2xl px-5 py-12 pb-28">
-	{#if showPayment}
-		<OnboardingPayment onDone={() => goto(resolve('/'))} />
-	{:else if awaitingVerification}
+	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
 			<p class="text-muted-foreground">
@@ -154,23 +194,43 @@
 			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
-		{#if auth.user?.email}
+		{#if !showTrial && auth.user?.email}
 			<!-- OAuth signups often never see the email their provider gave us; show
 			     it up front so they know their account email (it's what support and
-			     receipts key on). -->
+			     receipts key on). The trial screen shows the same email itself. -->
 			<p class="mb-5 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
 				You're signed in as
 				<span class="font-medium text-foreground">{auth.user.email}</span>. That's your Pendi
 				account email, the one to mention if you ever need help.
 			</p>
 		{/if}
-		<OnboardingWizard
-			{form}
-			loggedIn={auth.isLoggedIn}
-			stepLabels={steps}
-			stepOffset={1}
-			onExit={switchAccount}
-			exitLabel="Log in with a different account"
-		/>
+		{#if showTrial}
+			<!-- Step 3: invest in Pendi AI (or continue on Free). Sits between act 1
+			     and the rest of the wizard; skippable and self-skips when billing is off. -->
+			<OnboardingPayment
+				stepLabels={steps}
+				stepIndex={2}
+				onDone={resumeAfterTrial}
+				onBeforeCheckout={saveDraftBeforeCheckout}
+			/>
+		{:else}
+			<!-- `paymentDone` re-keys the wizard so it re-mounts at act 2 after the
+			     trial step (props alone wouldn't reset the internal act state). -->
+			{#key paymentDone}
+				<OnboardingWizard
+					{form}
+					loggedIn={auth.isLoggedIn}
+					stepLabels={steps}
+					totalActs={4}
+					stepOffset={1}
+					insertedStepAfterAct={1}
+					initialAct={paymentDone ? 2 : 1}
+					pauseAfterAct={paymentDone ? undefined : 1}
+					onPause={onReachTrial}
+					onExit={switchAccount}
+					exitLabel="Log in with a different account"
+				/>
+			{/key}
+		{/if}
 	{/if}
 </main>

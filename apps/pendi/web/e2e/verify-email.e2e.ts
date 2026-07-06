@@ -41,10 +41,10 @@ describe('onboarding — email verification gate', () => {
 		// into onboarding — resuming at the profile step, with the consent captured
 		// at sign-up still applying. Completing it lands them on the day view.
 		await page.waitForURL('**/onboarding');
-		await expect(page.getByText('Step 2 of 5 · Who you are')).toBeVisible();
+		await expect(page.getByText('Step 2 of 6 · Who you are')).toBeVisible();
 		await ob.aboutYouStep(page, { name: 'Verified User', location: 'Lisbon' });
 		await ob.clickContinue(page); // skip "what you do"
-		await ob.expectStep(page, 4);
+		await ob.expectStep(page, 5);
 		await ob.finish(page); // skip "what you have" → lands on the day view
 	});
 });

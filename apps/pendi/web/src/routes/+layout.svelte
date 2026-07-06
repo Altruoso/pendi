@@ -68,7 +68,18 @@
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
-	const authRoutes = ['/onboarding', '/login', '/forgot-password', '/reset', '/auth/callback'];
+	// `/onboarding/return` (the Dodo checkout landing) is here too: the trial now
+	// sits mid-wizard, so an account returning from checkout hasn't saved its
+	// profile yet — without this the onboarding gate below would bounce it away
+	// before the return page can process the result and resume the wizard.
+	const authRoutes = [
+		'/onboarding',
+		'/onboarding/return',
+		'/login',
+		'/forgot-password',
+		'/reset',
+		'/auth/callback'
+	];
 	// Chat conversation views are immersive — hide the nav there so the floating
 	// pill never sits over the composer; it returns on the chat list + elsewhere.
 	const onChat = $derived(

@@ -3,7 +3,15 @@
 	import { toast } from 'svelte-sonner';
 	import { DateFormatter, getLocalTimeZone, today } from '@internationalized/date';
 	import type { PublicBillingConfig } from '@pendi/types';
-	import { Sparkles, KeyRound } from '@lucide/svelte';
+	import {
+		Sparkles,
+		KeyRound,
+		Unlock,
+		Bell,
+		Star,
+		CalendarClock,
+		HeartPulse
+	} from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
@@ -22,12 +30,16 @@
 	// Free. AI is a feature, never a gate: skipping loses no core capability.
 	let {
 		onDone,
+		onBeforeCheckout,
 		stepLabels = [],
 		stepIndex = 0
 	}: {
-		/** Continue into the app — called on skip and on a successful code redeem.
-		 *  (Starting the trial navigates to hosted checkout instead.) */
+		/** Continue past the trial step — called on skip and on a successful code
+		 *  redeem. (Starting the trial navigates out to hosted checkout instead.) */
 		onDone: () => void;
+		/** Called right before the checkout redirect, so the host can persist the
+		 *  in-progress onboarding to survive the full-page navigation. */
+		onBeforeCheckout?: () => void;
 		/** Full progress-bar labels (so the bar matches the wizard's), or [] to hide. */
 		stepLabels?: string[];
 		/** 0-based index of THIS (payment) step within stepLabels. */
@@ -45,19 +57,69 @@
 
 	const price = $derived(config ? formatBillingPrice(config.price) : '');
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
+	const trialDays = $derived(config?.trialDays ?? 7);
+	const reminderInDays = $derived(Math.max(1, trialDays - 3));
 	const chargeDate = $derived.by(() => {
 		if (!config) return '';
 		const d = today(getLocalTimeZone()).add({ days: config.trialDays });
 		return df.format(d.toDate(getLocalTimeZone()));
 	});
 
+	// What Pendi AI does — the "why" before the "how".
+	const benefits = [
+		{
+			icon: CalendarClock,
+			label: 'Plans your day',
+			sub: 'A day shaped around your energy and rhythms.'
+		},
+		{
+			icon: Sparkles,
+			label: 'Fills your forms',
+			sub: 'Tell Pendi about your life in chat, it sets up the rest.'
+		},
+		{
+			icon: HeartPulse,
+			label: 'Keeps you balanced',
+			sub: 'Your goals, days, and wellbeing in one calm place.'
+		}
+	];
+
+	// The trial timeline, doubling as the required charge disclosure: what unlocks
+	// now, the reminder before any charge, and exactly when/what you're charged.
+	const milestones = $derived([
+		{
+			icon: Unlock,
+			title: 'Today',
+			sub: 'Pendi AI unlocks in full, free. Nothing is charged now.'
+		},
+		{
+			icon: Bell,
+			title: `In ${reminderInDays} ${reminderInDays === 1 ? 'day' : 'days'}`,
+			sub: "We'll remind you the trial is ending, then daily until the last day."
+		},
+		{
+			icon: Star,
+			title: `On ${chargeDate}`,
+			sub: `Your card is charged ${price}/${interval} unless you cancel first. Cancel anytime in Settings.`
+		}
+	]);
+
 	onMount(async () => {
 		try {
-			config = await api.getPublicBillingConfig();
-			// Paywall disabled (self-hosted / off) → nothing to sell; continue.
-			if (!config.enabled) onDone();
+			// Resolve pricing and the true entitlement together, so we never show
+			// "start a trial" to someone who already has AI (a fresh onboarding hasn't
+			// hydrated the subscription yet).
+			const [cfg] = await Promise.all([
+				api.getPublicBillingConfig(),
+				subscription.hydrate().catch(() => undefined)
+			]);
+			config = cfg;
+			// Nothing to sell → continue past the step: paywall disabled (self-hosted /
+			// off), or the user is already entitled (resumed after checkout, or redeemed
+			// a code earlier).
+			if (!config.enabled || subscription.aiEntitled) onDone();
 		} catch {
-			// If we can't resolve pricing, don't trap onboarding — let them in.
+			// If we can't resolve pricing, don't trap onboarding — let them through.
 			onDone();
 		}
 	});
@@ -65,8 +127,11 @@
 	async function trial() {
 		starting = true;
 		try {
-			// `onboarding` origin → the return screen celebrates here and continues
-			// the wizard, never yanking a first-time user off to the Pendi tab.
+			// Persist the in-progress wizard BEFORE the redirect wipes the page, so the
+			// return lands the user back at step 2 with their identity intact.
+			onBeforeCheckout?.();
+			// `onboarding` origin → the return screen celebrates, then re-enters the
+			// wizard, never yanking a first-time user off to the Pendi tab.
 			await startCheckout('pendi', 'onboarding');
 			// startCheckout navigates to hosted checkout on success; it returns here
 			// only if nothing opened.
@@ -123,44 +188,77 @@
 			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
 				<Sparkles class="size-6 text-primary" />
 			</div>
-			<h1 class="font-display text-3xl font-semibold tracking-tight">Start your free trial</h1>
+			<h1 class="font-display text-3xl font-semibold tracking-tight">
+				Try Pendi AI free for {trialDays} days
+			</h1>
 			<p class="text-muted-foreground">
-				Pendi AI plans your day, fills your forms, and keeps your life in one place. Try it free.
-				The rest of Pendi works either way.
+				Invest in your days up front. Pendi AI shapes them around you, and the rest of Pendi works
+				either way.
 			</p>
 		</header>
 
-		<div class="rounded-xl border p-4">
-			{#if config}
-				<p class="text-sm font-medium">
-					{config.trialDays}-day free trial, then {price}/{interval}
+		<!-- What you get. A plain list, not a card grid: icon chip + a warm line each. -->
+		<ul class="space-y-3.5">
+			{#each benefits as b (b.label)}
+				{@const Icon = b.icon}
+				<li class="flex items-start gap-3">
+					<span
+						class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+					>
+						<Icon class="size-4.5" />
+					</span>
+					<div class="pt-0.5">
+						<p class="text-sm font-medium leading-tight">{b.label}</p>
+						<p class="mt-0.5 text-sm text-muted-foreground">{b.sub}</p>
+					</div>
+				</li>
+			{/each}
+		</ul>
+
+		<!-- How the trial works: a timeline rail (chip + 1px connector), which IS the
+		     required charge disclosure — what unlocks now, the reminder, the charge. -->
+		<div class="rounded-xl border p-4 sm:p-5">
+			<p class="text-sm font-medium">{trialDays}-day free trial, then {price}/{interval}</p>
+			<ol class="mt-4">
+				{#each milestones as m, i (m.title)}
+					{@const Icon = m.icon}
+					<li class="flex gap-3.5">
+						<div class="flex flex-col items-center">
+							<span
+								class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+							>
+								<Icon class="size-4.5" />
+							</span>
+							{#if i < milestones.length - 1}
+								<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
+							{/if}
+						</div>
+						<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
+							<p class="text-sm font-medium leading-none">{m.title}</p>
+							<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
+						</div>
+					</li>
+				{/each}
+			</ol>
+			{#if auth.user?.email}
+				<!-- OAuth signups may not know which email their provider handed us;
+				     receipts and reminders go there, so say it plainly. -->
+				<p class="mt-1 border-t pt-3 text-xs text-muted-foreground">
+					Receipts and reminders go to
+					<span class="font-medium text-foreground">{auth.user.email}</span>.
 				</p>
-				<!-- The required charge disclosure. Middot separators, no em dashes. -->
-				<p class="mt-1.5 text-sm text-muted-foreground">
-					{config.trialDays}-day free trial · your card is charged {price} on {chargeDate} unless you
-					cancel · we'll remind you 3 days before and daily until then · cancel anytime in Settings.
-				</p>
-				{#if auth.user?.email}
-					<!-- OAuth signups may not know which email their provider handed us;
-					     receipts and reminders go there, so say it plainly. -->
-					<p class="mt-1.5 text-xs text-muted-foreground">
-						Receipts and reminders go to
-						<span class="font-medium text-foreground">{auth.user.email}</span>.
-					</p>
-				{/if}
-			{:else}
-				<div class="h-10 animate-pulse rounded-md bg-muted"></div>
 			{/if}
 		</div>
 
-		<div class="space-y-3">
+		<div class="space-y-2.5">
 			<Button class="w-full" onclick={trial} disabled={starting || !config}>
-				{starting ? 'Opening checkout…' : `Start ${config?.trialDays ?? 7}-day free trial`}
+				{starting ? 'Opening checkout…' : `Start ${trialDays}-day free trial`}
 			</Button>
+			<p class="text-center text-xs text-muted-foreground">No charge today. Cancel anytime.</p>
 
-			<Collapsible.Root bind:open={codeOpen}>
+			<Collapsible.Root bind:open={codeOpen} class="pt-1">
 				<Collapsible.Trigger
-					class="flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+					class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
 				>
 					<KeyRound class="size-3" /> Have an access code?
 				</Collapsible.Trigger>
