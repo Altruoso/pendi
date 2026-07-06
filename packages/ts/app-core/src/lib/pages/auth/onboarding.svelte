@@ -15,8 +15,9 @@
 	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';
+	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import { saveProfile, loadProfile } from '$lib/profile.js';
-	import { takePendingConsent } from '$lib/consent.js';
+	import { takePendingConsent, peekPendingConsent, clearPendingConsent } from '$lib/consent.js';
 	import {
 		saveOnboardingDraft,
 		peekOnboardingDraft,
@@ -38,13 +39,13 @@
 	// and re-mounts the wizard at act 2. Skippable — the deterministic app is free.
 	let showTrial = $state(false);
 	let paymentDone = $state(false);
-	// Acts 2-3 offer an AI chat-fill accelerator (trial users only). `fillPhase`
-	// swaps the manual wizard for the embedded Pendi chat; `profileSaved` tracks
-	// the one early save that gives the chat a profile row to write to.
-	let fillPhase = $state<'form' | 'chat'>('form');
+	// Acts 2-3 offer an AI chat-fill accelerator (trial users only). `chatOpen`
+	// docks a floating Pendi chat over the wizard; the form stays put and updates
+	// live as the chat writes. `profileSaved` tracks the early save that gives the
+	// chat a profile row to write to.
+	let chatOpen = $state(false);
 	let profileSaved = $state(false);
 	let enteringChat = $state(false);
-	let finishing = $state(false);
 
 	const initialData = {
 		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
@@ -139,7 +140,8 @@
 	}
 
 	// ── AI chat-fill (acts 2-3) ──────────────────────────────────────────────
-	// Onboarding-flavoured prompts for the embedded chat's empty state.
+	// Onboarding prompts for the chat's empty state: a hint that poses the three
+	// things the form collects, plus tappable example answers.
 	const ONBOARDING_SUGGESTIONS = [
 		'I work Monday to Friday, 9 to 5',
 		'Add my Tuesday and Thursday class, 6 to 8pm',
@@ -148,21 +150,23 @@
 		'Help me make time for the guitar'
 	];
 	const ONBOARDING_HINT =
-		'Tell Pendi about your week and what matters to you. It sets up your commitments, the things you want to make time for, and what you have to do them. You can fine-tune it all here after.';
+		"Tell me about your week and I'll fill it in as we go: your fixed commitments, the things you want to make time for, and what you have to work with. Tap a starter or just type.";
 
 	// Persist the current form so the AI chat — which needs a saved profile — has
 	// the latest to work from. Runs on EVERY chat entry (saveProfile is an upsert),
-	// so manual edits made between chat sessions are never dropped. Consent is only
-	// needed to CREATE the row, so it's consumed once, on the first save.
+	// so manual edits made before opening the chat are carried in. Consent is only
+	// needed to CREATE the row, and is consumed only AFTER the save succeeds, so a
+	// failed save can be retried (a premature take would strand the user).
 	async function ensureProfileSaved() {
-		const consent = profileSaved ? undefined : takePendingConsent();
+		const consent = profileSaved ? undefined : peekPendingConsent();
 		await saveProfile(consent ? { ...$formData, consent } : $formData);
+		if (consent) clearPendingConsent();
 		profileSaved = true;
 	}
 
-	// The chat-fill accelerator. A Free user is routed (back) to the trial screen
+	// Open the docked chat. A Free user is routed (back) to the trial screen
 	// without losing anything ($formData is untouched); an entitled user gets the
-	// embedded chat once their profile row exists.
+	// floating chat once their profile row exists.
 	async function enterChatFill() {
 		if (!subscription.aiEntitled) {
 			showTrial = true;
@@ -171,7 +175,7 @@
 		enteringChat = true;
 		try {
 			await ensureProfileSaved();
-			fillPhase = 'chat';
+			chatOpen = true;
 		} catch {
 			toast.error("Couldn't start chat setup just now. You can fill it in here instead.");
 		} finally {
@@ -179,24 +183,41 @@
 		}
 	}
 
-	// Back to the manual forms — reseed from the server first so the editors
-	// reflect anything the chat already saved (the chat's work is never lost).
-	async function exitChatFill() {
+	// Close the pane. Pull the final server state FIRST so $formData carries every
+	// write the chat made — otherwise the wizard's own Finish (saveProfile) or a
+	// re-open (ensureProfileSaved) would push a stale form back and clobber the
+	// chat's last writes. The tool card the user acted on renders only after the
+	// server committed, so by the time they hit Done the write is there to pull.
+	async function closeChatFill() {
+		await reseedFromServer();
+		chatOpen = false;
+	}
+
+	// Live form: while the chat pane is open, reflect Pendi's writes into the
+	// wizard's editors so commitments/practices/amenities appear as the user
+	// answers. The chat writes the server profile and bumps lifeSignal once per
+	// turn; we re-pull and reset the form. Onboarding has no autosave, so there's
+	// no writer to race — the chat is the only mutator while the pane is open.
+	let seenLifeSignal = lifeSignal.version;
+	$effect(() => {
+		const v = lifeSignal.version;
+		if (v === seenLifeSignal) return;
+		seenLifeSignal = v;
+		if (!chatOpen) return;
+		if (
+			lifeSignal.kinds.some(
+				(k) => k === 'commitment' || k === 'amenity' || k === 'practice' || k === 'profile'
+			)
+		)
+			void reseedFromServer();
+	});
+	async function reseedFromServer() {
 		try {
 			const fresh = await loadProfile();
 			if (fresh) form.reset({ data: fresh });
 		} catch {
-			/* keep the current form; re-entering chat will converge it */
+			/* keep the current form; the next write converges it */
 		}
-		fillPhase = 'form';
-	}
-
-	// Everything the chat set up is already saved server-side (the early save plus
-	// its own tool writes), so finishing just drops the user into their first day.
-	async function finishFromChat() {
-		finishing = true;
-		clearOnboardingDraft();
-		await goto(resolve('/'));
 	}
 
 	// When email verification is required (prod), signup creates no session, so
@@ -283,7 +304,7 @@
 			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
 		</p>
 	{:else}
-		{#if !showTrial && fillPhase === 'form' && auth.user?.email}
+		{#if !showTrial && auth.user?.email}
 			<!-- OAuth signups often never see the email their provider gave us; show
 			     it up front so they know their account email (it's what support and
 			     receipts key on). The trial screen shows the same email itself. -->
@@ -302,49 +323,11 @@
 				onDone={resumeAfterTrial}
 				onBeforeCheckout={saveDraftBeforeCheckout}
 			/>
-		{:else if fillPhase === 'chat'}
-			<!-- Chat-fill: Pendi interviews the user and fills the same fields the
-			     acts-2-3 forms do. The profile row was saved on the way in, so the
-			     chat has something to write to; "Fill it in myself" reseeds from the
-			     server and returns to the manual forms with nothing lost. -->
-			<div class="flex h-[72dvh] min-h-[460px] flex-col">
-				<header class="mb-4 space-y-1.5">
-					<div class="flex items-start justify-between gap-3">
-						<div class="flex items-center gap-2.5">
-							<span
-								class="flex size-8 items-center justify-center rounded-full bg-primary/10 text-primary"
-							>
-								<Sparkles class="size-4" />
-							</span>
-							<h1 class="font-display text-2xl font-semibold tracking-tight">
-								Set up your days with Pendi
-							</h1>
-						</div>
-						<button
-							type="button"
-							class="mt-1 shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-							onclick={exitChatFill}
-						>
-							Fill it in myself
-						</button>
-					</div>
-					<p class="text-sm text-muted-foreground">
-						Tell Pendi about your week and it sets up the rest. Everything it adds stays yours to
-						edit here after.
-					</p>
-				</header>
-				<div class="min-h-0 flex-1">
-					<PendiChat suggestions={ONBOARDING_SUGGESTIONS} emptyHint={ONBOARDING_HINT} />
-				</div>
-				<div class="mt-4 flex justify-end border-t pt-4">
-					<Button onclick={finishFromChat} disabled={finishing}>
-						{finishing ? 'Saving…' : 'All done, start my days'}
-					</Button>
-				</div>
-			</div>
 		{:else}
 			<!-- `paymentDone` re-keys the wizard so it re-mounts at act 2 after the
-			     trial step (props alone wouldn't reset the internal act state). -->
+			     trial step (props alone wouldn't reset the internal act state). The
+			     chat-fill runs as a floating pane OVER this form (below), so the user
+			     always sees what's being recorded. -->
 			{#key paymentDone}
 				<OnboardingWizard
 					{form}
@@ -366,12 +349,41 @@
 	{/if}
 </main>
 
+{#if chatOpen}
+	<!-- The chat docks alongside the wizard (bottom-right on desktop, a bottom
+	     sheet on phones) so the form stays visible and updates live as Pendi fills
+	     it. Non-modal on purpose: the user watches details land in the form. -->
+	<section
+		class="fixed inset-x-0 bottom-0 z-50 flex h-[58dvh] flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:h-[70vh] sm:max-h-[640px] sm:w-[400px] sm:rounded-2xl"
+		aria-label="Set up with Pendi"
+	>
+		<header class="flex items-center justify-between gap-2 border-b px-4 py-3">
+			<div class="flex items-center gap-2.5">
+				<span
+					class="flex size-7 items-center justify-center rounded-full bg-primary/10 text-primary"
+				>
+					<Sparkles class="size-3.5" />
+				</span>
+				<div>
+					<p class="text-sm font-semibold leading-none">Set up with Pendi</p>
+					<p class="mt-1 text-xs text-muted-foreground">Your answers fill the form live</p>
+				</div>
+			</div>
+			<Button variant="ghost" size="sm" class="shrink-0" onclick={closeChatFill}>Done</Button>
+		</header>
+		<div class="flex min-h-0 flex-1 flex-col px-4 pb-3">
+			<PendiChat onboarding suggestions={ONBOARDING_SUGGESTIONS} emptyHint={ONBOARDING_HINT} />
+		</div>
+	</section>
+{/if}
+
 {#snippet chatFillBanner()}
 	<!-- Sits atop acts 2-3. Entitled → open the chat; Free → a locked teaser that
 	     routes to the trial (manual progress is never lost). AI is an accelerator
 	     on the same fields, never the only door. Held until entitlement is known,
-	     so a just-paid user never flashes the locked variant. -->
-	{#if subscription.loaded}
+	     so a just-paid user never flashes the locked variant. Hidden while the
+	     chat pane is open (the offer is already taken). -->
+	{#if subscription.loaded && !chatOpen}
 		<div class="rounded-xl border bg-primary/[0.04] p-4">
 			<div class="flex items-start gap-3">
 				<span

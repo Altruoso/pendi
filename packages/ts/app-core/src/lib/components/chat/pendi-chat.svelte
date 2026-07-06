@@ -46,11 +46,18 @@
 	// re-runs when it becomes visible again.
 	// `suggestions` / `emptyHint` let a host (e.g. onboarding chat-fill) reframe the
 	// empty state for its context; both default to the day-to-day Life copy.
+	// `onboarding` tells the server to lead a first-run setup interview.
 	let {
 		active = true,
 		suggestions,
-		emptyHint
-	}: { active?: boolean; suggestions?: string[]; emptyHint?: string } = $props();
+		emptyHint,
+		onboarding = false
+	}: {
+		active?: boolean;
+		suggestions?: string[];
+		emptyHint?: string;
+		onboarding?: boolean;
+	} = $props();
 
 	type Bubble = {
 		role: 'user' | 'assistant';
@@ -153,7 +160,12 @@
 		// multi-tool turn triggers a single refetch per manual list, not N.
 		const touched = new Set<LifeSignalKind>();
 		try {
-			for await (const ev of api.chatStream(message, abort.signal, health.snapshotForPlanning())) {
+			for await (const ev of api.chatStream(
+				message,
+				abort.signal,
+				health.snapshotForPlanning(),
+				onboarding ? { onboarding: true } : undefined
+			)) {
 				if (ev.type === 'text') {
 					patch((b) => ({ ...b, text: b.text + ev.delta }));
 					void scrollDown();

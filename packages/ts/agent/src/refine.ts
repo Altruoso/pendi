@@ -41,8 +41,10 @@ export type RefineComplete = (req: {
 // ── Suggestions ("More ideas ✨") ────────────────────────────────────────────
 
 export const SUGGEST_SYSTEM =
-  "You are Pendi, a warm day-planning companion. Personalize suggestions to the profile. " +
-  "Never suggest something already in their lists. Return ONLY JSON, exactly the shape requested.";
+  "You are Pendi, a warm day-planning companion. Personalize suggestions to the profile — " +
+  "build on the person's own words first: their bio/self-description, how they focus, and what " +
+  "already fills their days. Never suggest something already in their lists. Return ONLY JSON, " +
+  "exactly the shape requested.";
 
 /** The JSON shape the model is asked to return, per suggestion kind. */
 export function suggestShape(kind: SuggestKind): string {
@@ -88,6 +90,12 @@ export function suggestUserContent(
       age: profile.age,
       sex: profile.sex,
       location: profile.location.label,
+      // The person's own words come first — suggestions build on these.
+      bio: profile.bio || undefined,
+      personality: profile.personality,
+      focusStyle: profile.focusStyle,
+      understanding: profile.understanding?.summary || undefined,
+      commitments: profile.commitments.map((c) => c.label),
       amenities: profile.amenities.map((a) => a.label),
       goals: profile.goals.map((g) => `${g.label} (${g.category})`),
       already: have,

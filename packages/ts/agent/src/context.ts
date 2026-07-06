@@ -33,6 +33,7 @@ export interface ClientClock {
 export async function buildContextBlock(
   ctx: ToolCtx,
   clock?: ClientClock,
+  onboarding?: boolean,
 ): Promise<string> {
   const { userId, profile, health } = ctx;
   // The user's wall clock beats the server's (containers run UTC). Their
@@ -81,6 +82,17 @@ export async function buildContextBlock(
         }
       : { date, note: "local time unknown — server date only" },
     today: date,
+    // First-run setup surface: the user is filling their profile via chat, with
+    // the manual form open beside you and updating live as you write. Open by
+    // asking about the three things the form collects — their fixed COMMITMENTS
+    // (work, school, standing classes), the PRACTICES they want to make time for
+    // (upsert_practice writes profile.goals), and the AMENITIES they have (spaces,
+    // gear). Build on their bio/self-description above; ask in one warm batched
+    // message, then fill each via upsert_commitment / upsert_practice /
+    // upsert_amenity. Keep it brief and encouraging; skip anything they don't have.
+    onboarding: onboarding
+      ? "The user is setting up Pendi for the first time. The UI has already greeted them and asked about their commitments, the practices they want to make time for, and the amenities they have — so DON'T re-introduce yourself. As they answer, fill each via upsert_commitment / upsert_practice / upsert_amenity, gently ask about whichever of the three they haven't covered, and skip anything they don't have. Keep it warm and brief."
+      : undefined,
     // The user's standing confirmation preference (persona OVERRIDE bullet).
     // A per-message "just do it" / "ask me first" still wins over this default.
     confirmation: profile.assist?.autoConfirm

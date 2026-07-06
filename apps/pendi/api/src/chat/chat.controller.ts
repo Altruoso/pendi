@@ -36,6 +36,9 @@ const ChatRequest = z.object({
   /** Compact device-health summary (native mobile) — request-scoped, lets
    *  the assistant see sleep/workouts and plan health-aware days. */
   health: HealthSnapshot.optional(),
+  /** First-run setup: open by asking about commitments, practices, and
+   *  amenities, and fill each via the tools. */
+  onboarding: z.boolean().optional(),
 });
 
 @Controller('chat')
@@ -71,6 +74,7 @@ export class ChatController {
       res,
       parsed.data.client,
       parsed.data.health,
+      parsed.data.onboarding,
     );
   }
 

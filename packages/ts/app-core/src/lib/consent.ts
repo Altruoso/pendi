@@ -50,3 +50,27 @@ export function takePendingConsent(): Consent | undefined {
 		return undefined;
 	}
 }
+
+/** Read the pending consent WITHOUT clearing it — so a save that fails can be
+ *  retried (a premature take would strand the user with consent gone and every
+ *  retry rejected for a new, consent-less profile). Clear it only once the save
+ *  that carried it succeeds, via clearPendingConsent(). */
+export function peekPendingConsent(): Consent | undefined {
+	try {
+		const raw = localStorage.getItem(KEY);
+		if (!raw) return undefined;
+		const parsed = Consent.safeParse(JSON.parse(raw));
+		return parsed.success ? parsed.data : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Drop the pending consent (its save landed). */
+export function clearPendingConsent(): void {
+	try {
+		localStorage.removeItem(KEY);
+	} catch {
+		/* ignore */
+	}
+}

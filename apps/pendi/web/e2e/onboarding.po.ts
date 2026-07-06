@@ -45,11 +45,10 @@ export async function accountStep(page: Page, acc: Account): Promise<void> {
 	await expectStep(page, 2);
 }
 
-/** Act 1 ("Who you are") — fill the required fields and continue. The trial step
- *  (step 3) self-skips when billing is off, so this lands on "What you do" (step
- *  4). Note: the name isn't carried over from the email sign-up step (only from
- *  OAuth), so it starts empty here and must be filled. */
-export async function aboutYouStep(
+/** Fill act 1 ("Who you are")'s required fields WITHOUT advancing — so a test
+ *  can assert what the Continue lands on (the trial screen, or act 2). The name
+ *  isn't carried from the email sign-up step (only from OAuth), so fill it. */
+export async function fillAboutYou(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
@@ -63,8 +62,68 @@ export async function aboutYouStep(
 		// exact so e.g. "Male" never also matches "Female" (strict-mode safety).
 		await page.getByRole('option', { name: opts.sex, exact: true }).click();
 	}
+}
+
+/** After act 1 the wizard shows the Pendi AI trial (step 3). A fresh, unentitled
+ *  user skips it onto Free; an entitled user's trial self-skips. Tolerate both:
+ *  wait for the "continue on Free" button OR act 2, and click skip only if shown. */
+export async function passTrialStep(page: Page): Promise<void> {
+	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
+	const act2 = page.getByText(`Step 4 of 6 · ${STEP_LABEL[3]}`);
+	await expect(skip.or(act2).first()).toBeVisible();
+	if (await skip.isVisible()) await skip.click();
+}
+
+/** Act 1 ("Who you are") — fill the required fields, continue, and pass the trial
+ *  interstitial (step 3) onto the rest of the wizard ("What you do", step 4). */
+export async function aboutYouStep(
+	page: Page,
+	opts: { name: string; location: string; sex?: string; dob?: string }
+): Promise<void> {
+	await fillAboutYou(page, opts);
 	await clickContinue(page);
+	await passTrialStep(page);
 	await expectStep(page, 4);
+}
+
+/** Force the entitlement/billing endpoints to a known state so we can exercise
+ *  the paid (chat-fill available) and unpaid (locked → trial) onboarding paths.
+ *  The e2e stack runs billing-off (everyone entitled), so this is the only way
+ *  to see a Free user's locked chat-fill and the trial interstitial. */
+export async function mockBilling(
+	page: Page,
+	opts: { entitled: boolean; chatAvailable?: boolean }
+): Promise<void> {
+	const dto = opts.entitled
+		? { aiEntitled: true, tier: 'trial', managementPlatform: 'web', manageOn: 'web' }
+		: {
+				aiEntitled: false,
+				tier: 'free',
+				managementPlatform: 'none',
+				manageOn: 'none',
+				trialEligible: true
+			};
+	const json = (body: unknown) => ({
+		status: 200,
+		contentType: 'application/json',
+		body: JSON.stringify(body)
+	});
+	// GET /subscription is the entitlement view; leave POSTs (checkout etc.) alone.
+	await page.route('**/subscription', async (route) =>
+		route.request().method() === 'GET' ? route.fulfill(json(dto)) : route.continue()
+	);
+	await page.route('**/config/billing', async (route) =>
+		route.fulfill(
+			json({
+				trialDays: 7,
+				price: { amount: 1000, currency: 'USD', interval: 'month' },
+				enabled: true
+			})
+		)
+	);
+	await page.route('**/chat/capabilities', async (route) =>
+		route.fulfill(json({ available: opts.chatAvailable ?? false }))
+	);
 }
 
 /** "Where are you?" is a combobox, not a plain input: open the picker, type,

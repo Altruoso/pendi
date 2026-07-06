@@ -136,6 +136,7 @@ export class ChatService {
     res: Response,
     clock?: ClientClock,
     health?: HealthSnapshot,
+    onboarding?: boolean,
   ): Promise<void> {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -169,7 +170,7 @@ export class ChatService {
       const ctx = this.toolCtx(userId, profile, resolvedHealth);
       const [history, context, model, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
-        buildContextBlock(ctx, clock),
+        buildContextBlock(ctx, clock, onboarding),
         this.resolveModel(),
         // Start-of-turn budget snapshot; null = open-access / unlimited tier.
         (

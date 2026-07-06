@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
   AssessPlanRequest,
   GenerateMotivationRequest,
+  OnboardingProfile,
   SuggestExamRequest,
   SuggestKind,
   type AssessPlanResponse,
@@ -27,7 +28,13 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService } from '../plans/plans.service';
 import { SuggestService } from './suggest.service';
 
-const SuggestRequest = z.object({ kind: SuggestKind });
+// `profile` lets the client pass the in-progress onboarding form (before any
+// profile row is saved) so "More ideas" works mid-onboarding; the saved profile
+// is the fallback. Prefer the passed one — it's the freshest client state.
+const SuggestRequest = z.object({
+  kind: SuggestKind,
+  profile: OnboardingProfile.optional(),
+});
 const EnrichRequest = z.object({ label: z.string().min(1).max(120) });
 
 @Controller()
@@ -61,7 +68,9 @@ export class SuggestController {
   ): Promise<SuggestResponse> {
     const parsed = SuggestRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const profile = await this.profiles.get(userId);
+    // Onboarding sends its in-progress form; an established user relies on the
+    // saved profile. Either is enough — only 404 when we have neither.
+    const profile = parsed.data.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
     return this.suggest.suggest(parsed.data.kind, profile);
   }

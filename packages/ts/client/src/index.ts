@@ -804,10 +804,17 @@ export class PendiClient {
 
   /** AI "more ideas" for goals / amenities / feeds (empty when no key configured).
    *  A hosted paywall/quota rejection degrades to the same "no AI" answer, so the
-   *  suggestions surface simply shows nothing extra rather than erroring. */
-  async suggest(kind: SuggestKind): Promise<SuggestResponse> {
+   *  suggestions surface simply shows nothing extra rather than erroring.
+   *  `profile` carries the in-progress onboarding form so suggestions work before
+   *  a profile row is saved; omit it once a profile exists (the server uses that). */
+  async suggest(
+    kind: SuggestKind,
+    profile?: OnboardingProfile,
+  ): Promise<SuggestResponse> {
     try {
-      return SuggestResponse.parse(await this.post(`/suggest`, { kind }));
+      return SuggestResponse.parse(
+        await this.post(`/suggest`, { kind, ...(profile ? { profile } : {}) }),
+      );
     } catch (e) {
       if (e instanceof PendiAiError)
         return { aiAvailable: false, goals: [], amenities: [], feeds: [] };
@@ -2123,6 +2130,7 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
+    opts?: { onboarding?: boolean },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -2142,7 +2150,14 @@ export class PendiClient {
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ message, client, ...(health ? { health } : {}) }),
+      body: JSON.stringify({
+        message,
+        client,
+        ...(health ? { health } : {}),
+        // First-run setup: the server opens by asking about commitments,
+        // practices, and amenities, and fills each via the tools.
+        ...(opts?.onboarding ? { onboarding: true } : {}),
+      }),
       signal,
     });
     if (!res.ok || !res.body) {

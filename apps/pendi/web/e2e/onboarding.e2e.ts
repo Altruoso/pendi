@@ -135,6 +135,7 @@ test.describe('onboarding — validation gates', () => {
 
 		await ob.pickLocation(page, 'Berlin');
 		await ob.clickContinue(page);
+		await ob.passTrialStep(page);
 		await ob.expectStep(page, 4);
 	});
 });
@@ -161,5 +162,52 @@ test.describe('onboarding — abort', () => {
 		// account step (step 1), not the mid-wizard state a still-signed-in user
 		// would resume into.
 		await ob.gotoOnboarding(page);
+	});
+});
+
+test.describe('onboarding — trial gating (paid vs unpaid)', () => {
+	test('Free user: trial shows at step 3, chat-fill is locked and routes back to trial', async ({
+		page
+	}) => {
+		await ob.mockBilling(page, { entitled: false });
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Free User',
+			email: uniqueEmail('e2e-free'),
+			password: MOCK_PASSWORD
+		});
+		// Billing is enabled and the user isn't entitled, so act 1 → Continue lands
+		// on the trial interstitial (step 3), not auto-skipped.
+		await ob.fillAboutYou(page, { name: 'Free User', location: 'Lisbon' });
+		await ob.clickContinue(page);
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		// Continue on Free → the rest of the wizard (step 4).
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await ob.expectStep(page, 4);
+		// The chat-fill banner is the LOCKED variant, and tapping it routes back to
+		// the trial (manual progress is untouched) instead of opening the chat.
+		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
+		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+	});
+
+	test('Paid user: trial auto-skips, chat-fill opens the docked pane', async ({ page }) => {
+		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Paid User',
+			email: uniqueEmail('e2e-paid'),
+			password: MOCK_PASSWORD
+		});
+		// Entitled → the trial self-skips; act 1 Continue lands on act 2 (step 4).
+		await ob.aboutYouStep(page, { name: 'Paid User', location: 'Lisbon' });
+		// The entitled banner opens the docked chat pane; the form stays visible.
+		await expect(page.getByText('Rather just talk it through?')).toBeVisible();
+		await page.getByRole('button', { name: 'Set it up with Pendi' }).click();
+		const pane = page.getByRole('region', { name: 'Set up with Pendi' });
+		await expect(pane).toBeVisible();
+		// Done closes the pane, back to the manual form.
+		await pane.getByRole('button', { name: 'Done' }).click();
+		await expect(pane).toHaveCount(0);
 	});
 });

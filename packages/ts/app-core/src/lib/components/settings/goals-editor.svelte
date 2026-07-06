@@ -161,7 +161,9 @@
 	async function moreIdeas() {
 		aiLoading = true;
 		try {
-			const res = await api.suggest('goals');
+			// Pass the in-progress form so ideas work mid-onboarding (no saved
+			// profile yet) and build on the bio/self-description the user just gave.
+			const res = await api.suggest('goals', $state.snapshot($formData));
 			if (!res.aiAvailable) {
 				aiHidden = true;
 				toast.info('Connect an AI key to get personalized ideas.');
