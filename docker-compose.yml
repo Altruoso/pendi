@@ -103,7 +103,7 @@ services:
       SURREALDB_URL: ws://surrealdb:8000/rpc
       VALKEY_URL: redis://valkey:6379
       # RabbitMQ event bus (cross-process realtime + future reliable commands).
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: amqp://pendi:pendi@rabbitmq:5672
       # Object storage (avatars + story media). The API reaches MinIO over the
       # compose network (S3_ENDPOINT), but presigned URLs are SIGNED against the
       # browser-reachable host (S3_PUBLIC_URL) — otherwise the browser gets a
@@ -212,7 +212,7 @@ services:
       # RabbitMQ event bus: admin actions publish subscription.changed to the
       # user's SSE (product API consumes it) + billing/moderation cues to the
       # admin dashboard's own SSE.
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: amqp://pendi:pendi@rabbitmq:5672
       # Validates Better Auth sessions against the same shared secret/DB as the API.
       CI: "true"
     ports:
@@ -312,11 +312,16 @@ services:
 
   # RabbitMQ — the cross-process event bus (@nestjs/microservices). Carries live
   # realtime cues (product SSE + admin dashboard) and is the foundation for
-  # future reliable service-to-service commands. Management UI at :15672
-  # (guest/guest in dev). Healthcheck gates api/admin-api startup.
+  # future reliable service-to-service commands. Management UI at
+  # http://localhost:15672 (pendi/pendi in dev). Healthcheck gates api/admin-api
+  # startup. NOTE: the default user is created only on a FRESH ./db/rabbitmq
+  # volume — if you change these creds later, wipe that dir (or use rabbitmqctl).
   rabbitmq:
     container_name: pendi-rabbitmq
     image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: pendi
+      RABBITMQ_DEFAULT_PASS: pendi
     ports:
       - "5672:5672" # AMQP
       - "15672:15672" # management UI

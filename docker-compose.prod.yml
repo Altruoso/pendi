@@ -40,9 +40,15 @@ services:
 
   # RabbitMQ — the cross-process event bus (@nestjs/microservices). Internal
   # only (no published ports; reached over the compose network). Carries live
-  # realtime cues + future reliable service-to-service commands.
+  # realtime cues + future reliable service-to-service commands. The management
+  # UI (:15672) is NOT published — reach it privately over a VPN, never the
+  # public internet (see docs/PRIVATE_ACCESS.md). Set a strong RABBITMQ_PASS in
+  # the environment; the default user is created only on a FRESH volume.
   rabbitmq:
     image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pendi}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -66,7 +72,7 @@ services:
       SURREALDB_USER: ${SURREALDB_USER}
       SURREALDB_PASS: ${SURREALDB_PASS}
       VALKEY_URL: redis://valkey:6379
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pendi}:${RABBITMQ_PASS}@rabbitmq:5672
       # Auth — BETTER_AUTH_URL is the ORIGIN (auth basePath /api/auth is added).
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
@@ -225,7 +231,7 @@ services:
       # RabbitMQ event bus: admin actions publish subscription.changed to the
       # user's SSE (product API consumes) + billing/moderation cues to the admin
       # dashboard's own SSE.
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pendi}:${RABBITMQ_PASS}@rabbitmq:5672
       # Dodo credentials for the admin cancel / refund actions (SDK client). The
       # webhook secret is NOT needed here — admin never receives Dodo webhooks.
       DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}

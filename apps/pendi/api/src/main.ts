@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
@@ -114,11 +115,19 @@ async function bootstrap() {
   // and billing falls back to in-process emits.
   const rabbitUrl = app.get(ConfigService).get<string>('RABBITMQ_URL')?.trim();
   if (rabbitUrl) {
-    app.connectMicroservice<MicroserviceOptions>(
-      realtimeConsumerOptions(rabbitUrl, 'pendi.realtime.product'),
-      { inheritAppConfig: true },
-    );
-    await app.startAllMicroservices();
+    try {
+      app.connectMicroservice<MicroserviceOptions>(
+        realtimeConsumerOptions(rabbitUrl, 'pendi.realtime.product'),
+        { inheritAppConfig: true },
+      );
+      await app.startAllMicroservices();
+    } catch (err) {
+      // The realtime bus is best-effort — a broker hiccup must never keep the
+      // HTTP API from booting. amqp-connection-manager reconnects on its own.
+      new Logger('Bootstrap').warn(
+        `Event bus consumer not started: ${(err as Error).message}`,
+      );
+    }
   }
 
   await app.listen(process.env.PORT ?? 3000);
