@@ -72,7 +72,7 @@ export class SuggestController {
     // saved profile. Either is enough — only 404 when we have neither.
     const profile = parsed.data.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
-    return this.suggest.suggest(parsed.data.kind, profile);
+    return this.suggest.suggest(parsed.data.kind, profile, userId);
   }
 
   /** Prefill the exam-prep form from an exam name (the "✨ Autofill" button).
@@ -116,9 +116,12 @@ export class SuggestController {
    *  accelerator only — no key → `text: null` and the widget uses its warm lines. */
   @Post('motivation')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
-  async motivation(@Body() body: unknown): Promise<GenerateMotivationResponse> {
+  async motivation(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<GenerateMotivationResponse> {
     const parsed = GenerateMotivationRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.suggest.motivate(parsed.data);
+    return this.suggest.motivate(parsed.data, userId);
   }
 }

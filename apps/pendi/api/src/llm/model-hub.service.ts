@@ -288,6 +288,37 @@ export class ModelHubService implements OnApplicationBootstrap {
     );
   }
 
+  /**
+   * Meter a DIRECT-provider call (suggest / motivation / exam & project prefill /
+   * plan assess) that drives its own Anthropic client instead of routing through
+   * `complete()`. Lands the tokens in the admin metric AND — when a `userId` is
+   * passed — the user's rolling paywall budget, so these features can no longer
+   * burn entitlement without being counted. `feature` is a free label because
+   * these aren't hub-routed, so they need no `Route`.
+   */
+  recordDirectUsage(
+    feature: string,
+    call: {
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      usage?: LlmUsage;
+      userId?: string;
+    },
+  ): void {
+    const day = new Date().toISOString().slice(0, 10);
+    this.meter(
+      feature,
+      'anthropic',
+      call.model,
+      call.ok,
+      call.latencyMs,
+      call.usage,
+      day,
+      call.userId,
+    );
+  }
+
   /** Fire-and-forget metric write — never delays or fails a call. */
   private meter(
     feature: string,
@@ -319,14 +350,19 @@ export class ModelHubService implements OnApplicationBootstrap {
       );
     // Per-user token metering for the paywall's rolling budget — best-effort +
     // non-blocking, exactly like the global metric above. Only when a userId is
-    // threaded through (chat today; other features as they pass it).
+    // threaded through. A failed write must NOT be swallowed silently: an unlogged
+    // drop under-counts a user's budget and lets them exceed their tier unseen.
     if (userId) {
       void this.entitlement
         ?.recordTokens(
           userId,
           (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0),
         )
-        .catch(() => undefined);
+        .catch((err: unknown) =>
+          this.logger.warn(
+            `Could not record per-user token usage for ${userId}: ${(err as Error).message}`,
+          ),
+        );
     }
   }
 }
