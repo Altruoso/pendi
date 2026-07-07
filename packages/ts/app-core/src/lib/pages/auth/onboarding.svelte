@@ -273,7 +273,7 @@
 	}
 </script>
 
-<main class="mx-auto max-w-2xl px-5 py-12 pb-28">
+<main class="mx-auto max-w-2xl px-5 pt-12 {chatOpen ? 'pb-[62dvh] sm:pb-28' : 'pb-28'}">
 	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
