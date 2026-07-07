@@ -102,6 +102,21 @@ export class ChatController {
     }
   }
 
+  /** Dismiss ONE previewed change durably — the mirror of `commit`. Flags the
+   *  stored card so a reopened/reloaded chat shows it settled ("not done")
+   *  rather than re-offering the buttons. Reuses the commit request shape (the
+   *  tool + input identify which preview to settle). */
+  @Post('dismiss')
+  async dismiss(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    const parsed = ChatCommitRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.chat.dismissTool(userId, parsed.data.tool, parsed.data.input);
+    return { ok: true };
+  }
+
   @Get('history')
   async history(@CurrentUserId() userId: string): Promise<ChatMessage[]> {
     const rows = await this.chatMessages.history(userId, 50);

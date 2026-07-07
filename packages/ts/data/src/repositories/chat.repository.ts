@@ -85,6 +85,41 @@ export class ChatMessageRepository extends BaseRepository {
     }
   }
 
+  /**
+   * The mirror of {@link settlePreview} for a declined preview: flag that ONE
+   * card `dismissed` in its stored message so a reopened/reloaded chat renders
+   * it settled ("not done") rather than re-offering the buttons. Matches the
+   * most recent assistant message carrying a preview whose `commit` equals the
+   * dismissed call. No-op if none matches (already settled).
+   */
+  async dismissPreview(
+    userId: string,
+    commit: ChatCommitRequest,
+  ): Promise<void> {
+    const recent = await this.history(userId, 12);
+    const key = JSON.stringify(canonical([commit.tool, commit.input]));
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const m = recent[i];
+      if (m.role !== "assistant" || !m.tools?.length) continue;
+      const ti = m.tools.findIndex(
+        (t) =>
+          t.card?.kind === "preview" &&
+          t.card.commit &&
+          JSON.stringify(
+            canonical([t.card.commit.tool, t.card.commit.input]),
+          ) === key,
+      );
+      if (ti === -1) continue;
+      const tools = m.tools.map((t, j) =>
+        j === ti && t.card?.kind === "preview"
+          ? { ...t, card: { ...t.card, dismissed: true } }
+          : t,
+      );
+      await this.merge(m.id as string, { tools } as Partial<ChatMessage>);
+      return;
+    }
+  }
+
   async clear(userId: string): Promise<void> {
     await this.db.query(`DELETE chat_message WHERE ${USER_WHERE};`, {
       uid: userId,

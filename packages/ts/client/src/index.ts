@@ -1748,6 +1748,13 @@ export class PendiClient {
     return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
   }
 
+  /** Dismiss ONE previewed change durably — flag the stored card so a reopened
+   *  or reloaded chat shows it settled ("not done") instead of re-offering the
+   *  buttons. The mirror of {@link commitToolCard}. */
+  async dismissToolCard(commit: ChatCommitRequest): Promise<void> {
+    await this.post(`/chat/dismiss`, commit);
+  }
+
   // ── Billing & entitlement (the hosted-AI paywall) ─────────────────────────
   // The paywall gates ONLY Pendi-hosted AI. BYOK / on-device are exempt — the
   // native local adapter returns a fully-entitled result so local is never

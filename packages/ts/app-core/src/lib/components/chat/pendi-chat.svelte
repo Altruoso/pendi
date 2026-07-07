@@ -241,7 +241,12 @@
 		if (!b || i <= lastUserIndex) return [];
 		const out: number[] = [];
 		b.tools.forEach((t, ti) => {
-			if (t.card?.kind === 'preview' && t.card.commit && !answeredCards.has(`${i}:${ti}`))
+			if (
+				t.card?.kind === 'preview' &&
+				t.card.commit &&
+				!t.card.dismissed &&
+				!answeredCards.has(`${i}:${ti}`)
+			)
 				out.push(ti);
 		});
 		return out;
@@ -324,18 +329,40 @@
 		reflectCommits(results);
 	}
 
-	/** Dismiss ONE preview locally: nothing was saved (a preview never writes), so
-	 *  there's nothing to undo — hide its buttons and leave a read-only record,
-	 *  keeping the turn's other previews live. */
+	/** Dismiss ONE preview DURABLY: a preview never wrote anything, so there's
+	 *  nothing to undo — but flag the stored card so a reopened or reloaded chat
+	 *  shows it settled ("not done") instead of re-offering the buttons (the
+	 *  mirror of a committed card's swap). Legacy cards (no commit) can't be
+	 *  flagged server-side, so they stay a client-only hide. */
+	function dismissCardCore(i: number, ti: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'preview') return;
+		answeredCards = new Set(answeredCards).add(`${i}:${ti}`); // optimistic hide
+		// Mark the card dismissed in place so it reads "Dismissed" at once and
+		// survives a re-mount even before the server round-trip lands.
+		bubbles = bubbles.map((b, bi) =>
+			bi !== i
+				? b
+				: {
+						...b,
+						tools: b.tools.map((t, tj) =>
+							tj !== ti || t.card?.kind !== 'preview'
+								? t
+								: { ...t, card: { ...t.card, dismissed: true } }
+						)
+					}
+		);
+		if (card.commit) void api.dismissToolCard(card.commit).catch(() => {});
+	}
+
+	/** Dismiss ONE preview via its card button. */
 	function cancelCard(i: number, ti: number) {
-		answeredCards = new Set(answeredCards).add(`${i}:${ti}`);
+		dismissCardCore(i, ti);
 	}
 
 	/** Dismiss every pending preview in a turn at once. */
 	function dismissAll(i: number) {
-		const next = new Set(answeredCards);
-		for (const ti of livePreviewIndices(i)) next.add(`${i}:${ti}`);
-		answeredCards = next;
+		for (const ti of livePreviewIndices(i)) dismissCardCore(i, ti);
 	}
 
 	async function clearAll() {

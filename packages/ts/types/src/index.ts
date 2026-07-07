@@ -2221,6 +2221,10 @@ export const ChatCard = z.discriminatedUnion("kind", [
     commit: z
       .object({ tool: z.string(), input: z.record(z.string(), z.unknown()) })
       .optional(),
+    /** The user declined this preview. Persisted so a reopened/reloaded chat
+     *  shows it settled ("Dismissed", read-only) instead of re-offering the
+     *  Confirm/Cancel buttons — the mirror of a committed preview's swap. */
+    dismissed: z.boolean().optional(),
   }),
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;

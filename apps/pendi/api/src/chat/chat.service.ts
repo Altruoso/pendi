@@ -305,4 +305,19 @@ export class ChatService {
       planUpdated: !!outcome.mutatedDate,
     };
   }
+
+  /**
+   * Dismiss ONE previewed change durably — the mirror of {@link commitTool}. No
+   * model call and no write beyond flagging the stored card, so a reopened or
+   * reloaded chat shows it settled ("not done") instead of re-offering Confirm.
+   * Idempotent and touches only the chat message (never the profile), so it
+   * needs no commit lock.
+   */
+  async dismissTool(
+    userId: string,
+    tool: string,
+    input: Record<string, unknown>,
+  ): Promise<void> {
+    await this.chatMessages.dismissPreview(userId, { tool, input });
+  }
 }

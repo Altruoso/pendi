@@ -178,5 +178,19 @@ export function makeLocalChat(
 		};
 	}
 
-	return { getChatCapabilities, getChatHistory, clearChat, chatStream, commitToolCard };
+	/** Dismiss ONE preview durably — flag the stored card so a reopened/reloaded
+	 *  chat shows it settled ("not done"). The mirror of commitToolCard; no model
+	 *  call, no profile write, so it needs no serialization. */
+	async function dismissToolCard(commit: ChatCommitRequest): Promise<void> {
+		await repos.chatMessages.dismissPreview(LOCAL_USER, commit).catch(() => {});
+	}
+
+	return {
+		getChatCapabilities,
+		getChatHistory,
+		clearChat,
+		chatStream,
+		commitToolCard,
+		dismissToolCard
+	};
 }
