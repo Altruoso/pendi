@@ -153,6 +153,11 @@ export const AuthProviders = z.object({
   discord: z.boolean(),
   google: z.boolean(),
   github: z.boolean(),
+  /** Whether this server requires a verified email before it grants a session
+   *  (production, or REQUIRE_EMAIL_VERIFICATION=true). Lets the app show a
+   *  "verify your email" nudge only where verification actually applies, so dev
+   *  builds (verification off) never nag. */
+  emailVerificationRequired: z.boolean(),
 });
 export type AuthProviders = z.infer<typeof AuthProviders>;
 

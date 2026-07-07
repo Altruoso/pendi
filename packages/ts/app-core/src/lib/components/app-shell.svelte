@@ -10,6 +10,7 @@
 	import { dashboards, KNOWN_TYPES } from '@pendi/widgets';
 	import NavPill from './nav-pill.svelte';
 	import AppSidebar from './app-sidebar.svelte';
+	import VerifyEmailBanner from './verify-email-banner.svelte';
 	import { overlay } from '@pendi/ui/overlay';
 
 	let { children, showNav = true }: { children: Snippet; showNav?: boolean } = $props();
@@ -36,6 +37,11 @@
 		<AppSidebar />
 	{/if}
 	<div class={sidebar ? 'min-w-0 flex-1' : 'contents'}>
+		<!-- Inside the content column (not above the flex row) so it never offsets
+		     the sticky h-svh sidebar's footer or add a spurious page scrollbar. -->
+		{#if showNav}
+			<VerifyEmailBanner />
+		{/if}
 		{@render children()}
 	</div>
 </div>

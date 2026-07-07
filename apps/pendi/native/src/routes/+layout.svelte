@@ -23,6 +23,7 @@
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
+	import VerifyEmailBanner from '@pendi/app-core/components/verify-email-banner';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -187,7 +188,11 @@
 		</div>
 	</div>
 {:else if IS_MOBILE}
-	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill. -->
+	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill.
+	     (This branch bypasses AppShell, so mount the verify banner here too.) -->
+	{#if showNav}
+		<VerifyEmailBanner />
+	{/if}
 	{@render children()}
 	{#if showNav}
 		<NavPill suppressed={overlay.open} />

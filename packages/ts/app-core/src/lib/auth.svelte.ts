@@ -29,17 +29,23 @@ const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
  *  start or unreadable storage). Seeds the initial paint only; the live fetch in
  *  ensureSocialProviders() always runs and reconciles any change. */
 function cachedProviders(): AuthProviders {
-	if (typeof localStorage === 'undefined') return { discord: false, google: false, github: false };
+	if (typeof localStorage === 'undefined')
+		return { discord: false, google: false, github: false, emailVerificationRequired: false };
 	try {
 		const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
 		if (raw) {
 			const data = JSON.parse(raw) as Partial<AuthProviders>;
-			return { discord: !!data.discord, google: !!data.google, github: !!data.github };
+			return {
+				discord: !!data.discord,
+				google: !!data.google,
+				github: !!data.github,
+				emailVerificationRequired: !!data.emailVerificationRequired
+			};
 		}
 	} catch {
 		// Corrupt or blocked storage — fall through to the hidden defaults.
 	}
-	return { discord: false, google: false, github: false };
+	return { discord: false, google: false, github: false, emailVerificationRequired: false };
 }
 
 /** Display details for a linked social account (fetched from the provider on demand). */
@@ -57,6 +63,10 @@ export interface SocialConnection {
 /** Reactive auth state for the web app (account required), backed by Better Auth. */
 class AuthStore {
 	user = $state<User | null>(null);
+	/** Whether the signed-in user's email is verified. `null` until a session
+	 *  carrying the flag loads; only meaningful while `isLoggedIn`. Drives the
+	 *  verify-your-email banner. */
+	emailVerified = $state<boolean | null>(null);
 	/** True once we've checked for an existing session on load. */
 	loaded = $state(false);
 	/** Which social providers the server has configured — drives button
@@ -81,7 +91,8 @@ class AuthStore {
 				this.socialProviders = {
 					discord: !!data.discord,
 					google: !!data.google,
-					github: !!data.github
+					github: !!data.github,
+					emailVerificationRequired: !!data.emailVerificationRequired
 				};
 				this.providersLoaded = true;
 				// Cache for next time so the buttons render without a flash. Best
@@ -99,8 +110,9 @@ class AuthStore {
 		}
 	}
 
-	private adopt(user: { id: string; email: string; name: string }): void {
+	private adopt(user: { id: string; email: string; name: string; emailVerified?: boolean }): void {
 		this.user = { id: user.id, email: user.email, name: user.name };
+		this.emailVerified = user.emailVerified ?? null;
 		this.loaded = true;
 		// Register this device for push (native FCM/APNs). No-op on web/on-device;
 		// fire-and-forget so a permission prompt never blocks the auth flow.
@@ -121,6 +133,7 @@ class AuthStore {
 					email: data.user.email,
 					name: data.user.name
 				};
+				this.emailVerified = data.user.emailVerified ?? null;
 				void notifications.registerIfEnabled();
 				// Hydrate the hosted-AI entitlement for the restored session.
 				void subscription.hydrate();
@@ -179,6 +192,7 @@ class AuthStore {
 		} finally {
 			clearToken();
 			this.user = null;
+			this.emailVerified = null;
 			// Drop the entitlement so the next account starts fail-closed.
 			subscription.reset();
 		}
