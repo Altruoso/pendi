@@ -23,6 +23,7 @@ import {
 } from '@pendi/types';
 import {
   type CancelMode,
+  computeTrialBudget,
   DEFAULT_LIMITS,
   EntitlementService,
   type SubscriptionSummary,
@@ -95,6 +96,16 @@ export interface UserBillingView {
     tombstoned: boolean;
     tombstoneStatus: string | null;
   };
+  /** Cumulative FREE-trial budget for this identity (across every incarnation),
+   *  so support can see WHY a trial is consumed and how much is left. Null when
+   *  there is no email to key the ledger by. */
+  trial: {
+    incarnations: number;
+    usedDays: number;
+    remainingDays: number;
+    tokensUsed: number;
+    exhausted: boolean;
+  } | null;
 }
 
 /**
@@ -458,14 +469,27 @@ export class BillingService {
     // Inclusive rolling window: today + the previous (periodDays - 1) days.
     const sinceDay = utcDay(Date.now() - Math.max(0, periodDays - 1) * DAY_MS);
 
-    const [tokensThisPeriod, tokensToday, trialConsumed, abuse, tomb] =
+    const [tokensThisPeriod, tokensToday, trialRow, billing, tomb] =
       await Promise.all([
         this.usage.usageSince(userId, sinceDay),
         this.usage.getDay(userId, day),
-        u?.email ? this.trial.hasConsumed(u.email) : Promise.resolve(false),
-        u?.email ? this.trial.hasAbuse(u.email) : Promise.resolve(false),
+        u?.email ? this.trial.read(u.email) : Promise.resolve(null),
+        this.getBilling(),
         this.tombstones.get(userId),
       ]);
+
+    // Fold the cumulative trial ledger once — it yields both the consumed/abuse
+    // flags AND the used/remaining budget (a single read replaces the old
+    // hasConsumed + hasAbuse pair).
+    const totalMs = (billing.trialDays ?? 7) * DAY_MS;
+    const trialTokenCap = limits.trial.tokenBudget ?? Number.MAX_SAFE_INTEGER;
+    const budget = computeTrialBudget(trialRow, {
+      totalMs,
+      tokenBudget: trialTokenCap,
+      nowMs: Date.now(),
+    });
+    const trialConsumed = budget.hasHistory;
+    const abuse = budget.abuseFlag;
 
     const status: SubStatus | null =
       sub?.dodo?.status ?? sub?.rc?.status ?? sub?.comp?.status ?? null;
@@ -495,6 +519,15 @@ export class BillingService {
         tombstoned: !!tomb,
         tombstoneStatus: tomb?.status ?? null,
       },
+      trial: u?.email
+        ? {
+            incarnations: trialRow?.incarnations.length ?? 0,
+            usedDays: Math.round((budget.usedMs / DAY_MS) * 10) / 10,
+            remainingDays: Math.round((budget.remainingMs / DAY_MS) * 10) / 10,
+            tokensUsed: trialRow?.trialTokensUsed ?? 0,
+            exhausted: budget.remainingMs <= 0 || budget.remainingTokens <= 0,
+          }
+        : null,
     };
   }
 
@@ -664,6 +697,32 @@ export class BillingService {
     const before = await this.subs.get(userId);
     await this.entitlement.reconcile(userId, provider);
     await this.recordAction(userId, admin, before, `resync_${provider}`);
+    return this.userBilling(userId);
+  }
+
+  /**
+   * Wipe this identity's cumulative trial ledger so a fresh free trial can start
+   * (support goodwill, or a budget consumed by mistake). Deliberately distinct
+   * from `unblock`, which only lifts the abuse tombstone and leaves the consumed
+   * trial history in place. Keyed by the canonical email like every ledger op.
+   */
+  async resetTrial(
+    userId: string,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const [rows] = await this.db
+      .getDb()
+      .query<[Array<{ email?: string }>]>(
+        `SELECT email FROM type::record('user', $uid);`,
+        { uid: userId },
+      );
+    const email = rows?.[0]?.email;
+    if (!email) {
+      throw new BadRequestException('User has no email to reset a trial for.');
+    }
+    const before = await this.subs.get(userId);
+    await this.trial.reset(email);
+    await this.recordAction(userId, admin, before, 'reset_trial');
     return this.userBilling(userId);
   }
 

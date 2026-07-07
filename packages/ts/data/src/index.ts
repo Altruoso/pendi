@@ -147,4 +147,7 @@ export {
   type EventClaim,
   type TombstoneRow,
   type TombstoneStatus,
+  type TrialIncarnation,
+  type TrialLedgerRow,
 } from "./repositories/billing.repository";
+export { canonicalizeEmail } from "./canonical-email";

@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  AiUsageRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -91,6 +92,7 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         SubscriptionRepository,
         BillingTombstoneRepository,
         TrialLedgerRepository,
+        AiUsageRepository,
         UserRepository,
         BILLING_PROVIDERS,
       ],
@@ -98,10 +100,18 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         subs: SubscriptionRepository,
         tombstones: BillingTombstoneRepository,
         ledger: TrialLedgerRepository,
+        usage: AiUsageRepository,
         users: UserRepository,
         providers: BillingProviderMap,
       ) =>
-        new BillingDeletionService(subs, tombstones, ledger, users, providers),
+        new BillingDeletionService(
+          subs,
+          tombstones,
+          ledger,
+          usage,
+          users,
+          providers,
+        ),
     },
   ],
   exports: [

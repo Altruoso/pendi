@@ -109,6 +109,13 @@ export interface UserBillingView {
 		tombstoned: boolean;
 		tombstoneStatus: string | null;
 	};
+	trial: {
+		incarnations: number;
+		usedDays: number;
+		remainingDays: number;
+		tokensUsed: number;
+		exhausted: boolean;
+	} | null;
 }
 
 /** Body for issuing a new access/discount code. */
@@ -406,5 +413,9 @@ export const adminApi = {
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/resync`, {
 			method: 'POST',
 			body: JSON.stringify({ provider })
+		}),
+	resetTrial: (id: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/reset-trial`, {
+			method: 'POST'
 		})
 };

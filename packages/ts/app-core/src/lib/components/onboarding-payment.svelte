@@ -57,11 +57,23 @@
 
 	const price = $derived(config ? formatBillingPrice(config.price) : '');
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
-	const trialDays = $derived(config?.trialDays ?? 7);
+	const fullTrialDays = $derived(config?.trialDays ?? 7);
+
+	// Returning identity (a prior delete → re-signup): the free-trial budget is
+	// cumulative, so we never promise a fresh window. `exhausted` → no free trial
+	// left (subscribe to turn AI back on); otherwise shorten the window to what
+	// actually remains, so the copy + the charge disclosure stay honest.
+	const prior = $derived(subscription.priorTrial);
+	const exhausted = $derived(!!prior?.exhausted);
+	const returning = $derived(!!prior);
+	const trialDays = $derived.by(() => {
+		if (!prior || prior.exhausted) return fullTrialDays;
+		return Math.min(fullTrialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
+	});
 	const reminderInDays = $derived(Math.max(1, trialDays - 3));
 	const chargeDate = $derived.by(() => {
 		if (!config) return '';
-		const d = today(getLocalTimeZone()).add({ days: config.trialDays });
+		const d = today(getLocalTimeZone()).add({ days: trialDays });
 		return df.format(d.toDate(getLocalTimeZone()));
 	});
 
@@ -188,12 +200,29 @@
 			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
 				<Sparkles class="size-6 text-primary" />
 			</div>
+			{#if returning}
+				<p class="text-sm font-medium text-primary">Welcome back</p>
+			{/if}
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
-				Try Pendi AI free for {trialDays} days
+				{#if exhausted}
+					Turn Pendi AI back on
+				{:else if returning}
+					{trialDays} {trialDays === 1 ? 'day' : 'days'} of free trial left
+				{:else}
+					Try Pendi AI free for {trialDays} days
+				{/if}
 			</h1>
 			<p class="text-muted-foreground">
-				Invest in your days up front. Pendi AI shapes them around you, and the rest of Pendi works
-				either way.
+				{#if exhausted}
+					You've already used your free trial on this account. Subscribe to keep Pendi AI shaping
+					your days, and the rest of Pendi works either way.
+				{:else if returning}
+					Your free trial picks up where it left off. Pendi AI shapes your days around you, and the
+					rest of Pendi works either way.
+				{:else}
+					Invest in your days up front. Pendi AI shapes them around you, and the rest of Pendi works
+					either way.
+				{/if}
 			</p>
 		</header>
 
@@ -216,30 +245,46 @@
 		</ul>
 
 		<!-- How the trial works: a timeline rail (chip + 1px connector), which IS the
-		     required charge disclosure — what unlocks now, the reminder, the charge. -->
+		     required charge disclosure — what unlocks now, the reminder, the charge.
+		     An exhausted returning user has no free window, so they get a plain
+		     subscribe disclosure instead of a trial timeline. -->
 		<div class="rounded-xl border p-4 sm:p-5">
-			<p class="text-sm font-medium">{trialDays}-day free trial, then {price}/{interval}</p>
-			<ol class="mt-4">
-				{#each milestones as m, i (m.title)}
-					{@const Icon = m.icon}
-					<li class="flex gap-3.5">
-						<div class="flex flex-col items-center">
-							<span
-								class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
-							>
-								<Icon class="size-4.5" />
-							</span>
-							{#if i < milestones.length - 1}
-								<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
-							{/if}
-						</div>
-						<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
-							<p class="text-sm font-medium leading-none">{m.title}</p>
-							<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
-						</div>
-					</li>
-				{/each}
-			</ol>
+			{#if exhausted}
+				<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
+				<p class="mt-2 text-sm text-muted-foreground">
+					No free trial this time, it's already been used on this account. Subscribe to turn Pendi
+					AI back on. Your card is charged {price}/{interval} and you can cancel anytime in Settings.
+				</p>
+			{:else}
+				<p class="text-sm font-medium">
+					{#if returning}
+						{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
+					{:else}
+						{trialDays}-day free trial, then {price}/{interval}
+					{/if}
+				</p>
+				<ol class="mt-4">
+					{#each milestones as m, i (m.title)}
+						{@const Icon = m.icon}
+						<li class="flex gap-3.5">
+							<div class="flex flex-col items-center">
+								<span
+									class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+								>
+									<Icon class="size-4.5" />
+								</span>
+								{#if i < milestones.length - 1}
+									<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
+								{/if}
+							</div>
+							<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
+								<p class="text-sm font-medium leading-none">{m.title}</p>
+								<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
+							</div>
+						</li>
+					{/each}
+				</ol>
+			{/if}
 			{#if auth.user?.email}
 				<!-- OAuth signups may not know which email their provider handed us;
 				     receipts and reminders go there, so say it plainly. -->
@@ -252,9 +297,17 @@
 
 		<div class="space-y-2.5">
 			<Button class="w-full" onclick={trial} disabled={starting || !config}>
-				{starting ? 'Opening checkout…' : `Start ${trialDays}-day free trial`}
+				{#if starting}
+					Opening checkout…
+				{:else if exhausted}
+					Subscribe for {price}/{interval}
+				{:else}
+					Start {trialDays}-day free trial
+				{/if}
 			</Button>
-			<p class="text-center text-xs text-muted-foreground">No charge today. Cancel anytime.</p>
+			<p class="text-center text-xs text-muted-foreground">
+				{exhausted ? 'Cancel anytime in Settings.' : 'No charge today. Cancel anytime.'}
+			</p>
 
 			<Collapsible.Root bind:open={codeOpen} class="pt-1">
 				<Collapsible.Trigger

@@ -26,17 +26,23 @@ export interface SubscriptionSummary {
 }
 
 /** Whether a PAYING (Dodo / RevenueCat) source currently GRANTS access: active
- *  AND not a withheld repeat/abuse trial. A `trialing` source flagged
- *  `noFreeTrial` grants nothing until the first real charge, so it must not read
- *  as active here — this mirrors `EntitlementService.paidSourceEntitled` so the
- *  summary/tier and the real entitlement gate can never disagree. */
-function paidSourceGrants(
+ *  AND its (possibly shortened) trial window hasn't lapsed. A `trialing` source
+ *  flagged `noFreeTrial` grants nothing until the first real charge; a returning
+ *  user's `trialAccessUntil` cuts the free window off early once their cumulative
+ *  budget is spent. This is THE shared trial-aware gate — `EntitlementService`
+ *  delegates to it, so the summary/tier and the real entitlement decision can
+ *  never disagree (the `{tier:trial, aiEntitled:false}` contradiction the specs
+ *  forbid). Guarded on `status==="trialing"` so comp/active/rc are unaffected. */
+export function paidSourceGrants(
   s: DodoSource | RcSource | undefined,
   nowMs: number,
 ): boolean {
   if (!s) return false;
-  if (s.status === "trialing" && (s as { noFreeTrial?: boolean }).noFreeTrial)
-    return false;
+  if (s.status === "trialing") {
+    if ((s as { noFreeTrial?: boolean }).noFreeTrial) return false;
+    const cut = (s as { trialAccessUntil?: string }).trialAccessUntil;
+    if (cut && nowMs >= Date.parse(cut)) return false; // cumulative time spent
+  }
   return isSourceActive(s, nowMs);
 }
 

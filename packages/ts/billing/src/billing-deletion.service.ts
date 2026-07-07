@@ -1,12 +1,19 @@
 import { Logger } from "@nestjs/common";
 import {
+  AiUsageRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   type TombstoneRow,
   TrialLedgerRepository,
   UserRepository,
 } from "@pendi/data";
+import { utcDay } from "./billing.constants";
 import type { BillingProviderMap, BillingRef } from "./billing-provider";
+
+/** The default free-trial length in days, mirrored from `DEFAULT_BILLING.trialDays`
+ *  in `entitlement.service.ts`. Only used to synthesize a consumed window for a
+ *  paying account with no recorded trial incarnation (legacy / immediate-paid). */
+const DEFAULT_TRIAL_DAYS = 7;
 
 /**
  * Money-safety on account deletion. Order is load-bearing, most-critical first:
@@ -27,6 +34,7 @@ export class BillingDeletionService {
     private readonly subs: SubscriptionRepository,
     private readonly tombstones: BillingTombstoneRepository,
     private readonly ledger: TrialLedgerRepository,
+    private readonly usage: AiUsageRepository,
     private readonly users: UserRepository,
     private readonly providers: BillingProviderMap,
   ) {}
@@ -87,19 +95,59 @@ export class BillingDeletionService {
       ),
     );
 
-    // (3) Trial-abuse ledger, LAST and separately guarded so a ledger blip can
-    // never prevent the tombstone/cancel above. Only mark consumed when the user
-    // ACTUALLY had a paying source/trial — a never-subscribed account that
-    // deletes and later returns keeps its first free trial. Carry the abuse flag
-    // onto the tombstone when we can read it.
+    // (3) Trial ledger, LAST and separately guarded so a ledger blip can never
+    // prevent the tombstone/cancel above. Only touched when the user ACTUALLY had
+    // a paying source/trial — a never-subscribed account that deletes and later
+    // returns keeps its first free trial. This is the ONE chance to persist the
+    // trial's final token floor before PurgeService erases `ai_usage`, and to
+    // stamp the open incarnation's `trialEnd` so its counted time stops here.
+    // Carry the abuse flag onto the tombstone when we can read it.
     if (email && (hadDodo || hadRc)) {
       try {
         const abuse = await this.ledger.hasAbuse(email);
-        await this.ledger.markConsumed({
-          identity: email,
-          userId,
-          customerId: rec?.dodo?.customerId,
-        });
+        const led = await this.ledger.read(email);
+        const mine = (led?.incarnations ?? []).filter(
+          (i) => i.userId === userId,
+        );
+        const open = mine.find((i) => i.trialEnd == null);
+        const closedAt = new Date().toISOString();
+        if (open) {
+          // Deleted mid-trial: floor the cumulative token counter with this
+          // incarnation's real spend (day-granular) BEFORE ai_usage is purged,
+          // then bound the window. `reconcileTokens` is a MAX, so it never
+          // double-counts tokens live metering already added.
+          const finalTokens = await this.usage
+            .usageSince(userId, utcDay(Date.parse(open.trialStart)))
+            .catch(() => 0);
+          await this.ledger.reconcileTokens(email, finalTokens);
+          await this.ledger.closeIncarnation({
+            identity: email,
+            userId,
+            trialEnd: closedAt,
+          });
+        } else if (mine.length === 0) {
+          // Had a paying source but NO recorded trial incarnation (a legacy row,
+          // or an immediate-paid signup): synthesize a fully-used trial window so
+          // re-signup still can't mint a fresh trial (preserves one-per-identity).
+          const trialEndsAt = rec?.dodo?.trialEndsAt;
+          const end = trialEndsAt ?? closedAt;
+          const start = new Date(
+            Date.parse(end) - DEFAULT_TRIAL_DAYS * 86_400_000,
+          ).toISOString();
+          await this.ledger.appendIncarnation({
+            identity: email,
+            userId,
+            customerId: rec?.dodo?.customerId,
+            trialStart: start,
+          });
+          await this.ledger.closeIncarnation({
+            identity: email,
+            userId,
+            trialEnd: end,
+          });
+        }
+        // else: this user has only CLOSED incarnations (trial already converted /
+        // ended) — already recorded, so nothing more to do.
         if (abuse)
           await this.tombstones
             .write(userId, { abuseFlag: true })

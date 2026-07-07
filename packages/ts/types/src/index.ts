@@ -4297,10 +4297,18 @@ const SubSourceBase = {
  *  customer able to subscribe and pay, without handing out a second freebie. */
 const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
 
+/** Server-owned TIGHTER bound on a trialing source's FREE access (ISO). A
+ *  returning identity with a partially-spent cumulative trial budget is granted
+ *  `now + remainingMs` here, never more than the provider's `trialEndsAt`; absent
+ *  on a first-ever full trial. Once the first charge posts (status → active) it
+ *  stops mattering. Distinct from `noFreeTrial`, which withholds ALL free access. */
+const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
+
 /** Dodo (web/desktop) source on the subscription record. */
 export const DodoSource = z.object({
   ...SubSourceBase,
   ...noFreeTrialField,
+  ...trialAccessField,
   customerId: z.string().optional(),
   subId: z.string().optional(),
   trialEndsAt: z.iso.datetime().optional(),
@@ -4313,6 +4321,7 @@ export type DodoSource = z.infer<typeof DodoSource>;
 export const RcSource = z.object({
   ...SubSourceBase,
   ...noFreeTrialField,
+  ...trialAccessField,
   subId: z.string().optional(),
   /** RC `store` field: app_store | play_store | mac_app_store | … */
   store: z.string().optional(),
@@ -4436,6 +4445,20 @@ export const EntitlementDTO = z.object({
    *  false once trialed or refund/dispute-flagged). Lets the client hide the
    *  trial CTA for repeat/abusive signups. Only set while the user is Free. */
   trialEligible: z.boolean().optional(),
+  /** For a currently-trialing user: the server-owned cutoff at which the FREE
+   *  window ends (a returning user's shortened cumulative window; dodo OR rc). */
+  trialAccessUntil: z.iso.datetime().optional(),
+  /** Present when this identity has prior-incarnation trial history (a
+   *  delete → re-signup): what's LEFT of the cumulative 7-day / token budget, so
+   *  the client can say "welcome back, X left" instead of promising a fresh
+   *  trial. Distinct from `trialEligible` (= never trialed at all). */
+  priorTrial: z
+    .object({
+      remainingMs: z.number(),
+      remainingTokens: z.number(),
+      exhausted: z.boolean(),
+    })
+    .optional(),
   /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
   billingWarning: z.string().optional(),
   /** True when both a Dodo and a store sub are active (double-billing). */

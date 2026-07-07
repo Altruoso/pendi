@@ -126,6 +126,10 @@ services:
       # pnpm's verify-deps-before-run auto-install must run non-interactively
       # (no TTY in containers) instead of aborting into a restart loop.
       CI: "true"
+      # DEV convenience: let a repeat/exhausted identity re-trial (delete +
+      # recreate a test account without burning its cumulative trial budget).
+      # Hard-ignored when NODE_ENV=production; overridable from .env.
+      BILLING_ALLOW_TRIAL_REUSE: ${BILLING_ALLOW_TRIAL_REUSE:-true}
     ports:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes

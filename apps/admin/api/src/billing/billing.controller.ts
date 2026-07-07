@@ -215,4 +215,15 @@ export class BillingController {
   ): Promise<UserBillingView> {
     return this.billing.resync(id, body?.provider ?? '', admin);
   }
+
+  /** Wipe this identity's cumulative trial ledger so it may start a fresh free
+   *  trial (support goodwill / a mistakenly-consumed budget). Unlike unblock,
+   *  which only clears the abuse tombstone, this clears the consumed history. */
+  @Post('users/:id/reset-trial')
+  resetTrial(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.resetTrial(id, admin);
+  }
 }

@@ -5,6 +5,7 @@ import type {
   SubscriptionRecord,
 } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { canonicalizeEmail } from "../canonical-email";
 
 /**
  * The single source of truth for entitlement, keyed `subscription:<userId>`
@@ -206,68 +207,237 @@ export class BillingEventRepository extends BaseRepository {
   }
 }
 
+/** One incarnation of an identity's trial: the window a real (card-on-file)
+ *  trial was open for one account. `trialEnd` is null while ongoing, stamped on
+ *  deletion / conversion / expiry. The array survives account deletion, so
+ *  cumulative trial time is measured across every delete → re-signup of the same
+ *  identity. */
+export interface TrialIncarnation {
+  userId?: string;
+  customerId?: string;
+  /** ISO timestamp the trial began (the `trialing` webhook). */
+  trialStart: string;
+  /** ISO timestamp the trial ended, or null while still open. */
+  trialEnd: string | null;
+}
+
+/** The deletion-surviving trial ledger row for one canonical identity. */
+export interface TrialLedgerRow {
+  incarnations: TrialIncarnation[];
+  /** Cumulative tokens spent while on a FREE trial, across all incarnations. */
+  trialTokensUsed: number;
+  abuseFlag: boolean;
+  /** Set on the first-ever trial; also present on legacy boolean rows. */
+  consumedAt?: string;
+}
+
 /**
- * A deletion-surviving record that a user has consumed their one 7-day trial.
- * Keyed by a STABLE identity (lowercased email) so `delete → re-signup` with a
- * fresh userId can't mint an infinite trial. Kept out of the purge DELETE set.
+ * A deletion-surviving record of an identity's cumulative FREE-TRIAL usage —
+ * time (via {@link TrialIncarnation} intervals) and tokens — keyed by a CANONICAL
+ * identity ({@link canonicalizeEmail}) so `delete → re-signup` (even via a Gmail
+ * dot / +tag alias) can't reset the 7-day / token budget. Kept out of the purge
+ * DELETE set, so the history outlives the account.
  */
 export class TrialLedgerRepository extends BaseRepository {
   protected tableName = "trial_ledger";
 
   private key(identity: string): string {
-    return identity.trim().toLowerCase();
+    return canonicalizeEmail(identity);
   }
 
-  async markConsumed(params: {
+  /** Point-read the ledger row (null when this identity has no history). */
+  async read(identity: string): Promise<TrialLedgerRow | null> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT incarnations, trialTokensUsed, abuseFlag, consumedAt,
+              meta::id(id) AS id
+         FROM type::record('trial_ledger', $k);`,
+      { k: this.key(identity) },
+    );
+    const r = rows?.[0];
+    if (!r?.id) return null;
+    return {
+      incarnations: Array.isArray(r.incarnations)
+        ? (r.incarnations as TrialIncarnation[])
+        : [],
+      trialTokensUsed: Number(r.trialTokensUsed ?? 0),
+      abuseFlag: r.abuseFlag === true,
+      consumedAt: typeof r.consumedAt === "string" ? r.consumedAt : undefined,
+    };
+  }
+
+  /** Append a new trial incarnation (an account's real trial started). SET-append
+   *  — never MERGE, which REPLACES the array. Also refreshes the legacy scalar
+   *  fields + set-once `consumedAt` so `hasConsumed` + the admin view stay
+   *  coherent with the old boolean model. */
+  async appendIncarnation(params: {
     identity: string;
     userId?: string;
     customerId?: string;
+    trialStart: string;
   }): Promise<void> {
     const k = this.key(params.identity);
     await this.db.query(
-      `UPSERT type::record('trial_ledger', $k) MERGE $data;`,
+      `UPSERT type::record('trial_ledger', $k)
+         SET key = $k,
+             incarnations = (incarnations ?? []) + [$inc],
+             consumedAt = consumedAt ?? $now,
+             userId = $uid,
+             customerId = $cid;`,
       {
         k,
-        data: {
-          key: k,
+        now: new Date().toISOString(),
+        uid: params.userId,
+        cid: params.customerId,
+        inc: {
           userId: params.userId,
           customerId: params.customerId,
-          consumedAt: new Date().toISOString(),
+          trialStart: params.trialStart,
+          trialEnd: null,
         },
       },
     );
   }
 
+  /** Stamp `trialEnd` on the still-open incarnation for this user (deletion /
+   *  trial → paid conversion / expiry), so its counted trial time stops growing. */
+  async closeIncarnation(params: {
+    identity: string;
+    userId?: string;
+    trialEnd: string;
+  }): Promise<void> {
+    const cur = await this.read(params.identity);
+    if (!cur) return;
+    const incs = cur.incarnations.map((i) =>
+      i.trialEnd == null &&
+      (params.userId == null || i.userId === params.userId)
+        ? { ...i, trialEnd: params.trialEnd }
+        : i,
+    );
+    await this.db.query(
+      `UPDATE type::record('trial_ledger', $k) SET incarnations = $incs;`,
+      { k: this.key(params.identity), incs },
+    );
+  }
+
+  /** Atomically add to the cumulative trial-token counter (single UPSERT SET, so
+   *  it is race-safe — mirrors `AiUsageRepository.increment`). */
+  async addTrialTokens(identity: string, delta: number): Promise<void> {
+    if (!(delta > 0)) return;
+    const k = this.key(identity);
+    await this.db.query(
+      `UPSERT type::record('trial_ledger', $k)
+         SET key = $k, trialTokensUsed = (trialTokensUsed ?? 0) + $d;`,
+      { k, d: delta },
+    );
+  }
+
+  /** Raise the cumulative counter to at least `floor` (a MAX, never a +=, so the
+   *  deletion floor can't double-count tokens already added by live metering). */
+  async reconcileTokens(identity: string, floor: number): Promise<void> {
+    if (!(floor > 0)) return;
+    await this.db.query(
+      `UPDATE type::record('trial_ledger', $k)
+         SET trialTokensUsed = math::max([trialTokensUsed ?? 0, $floor]);`,
+      { k: this.key(identity), floor },
+    );
+  }
+
+  async getTrialTokens(identity: string): Promise<number> {
+    const [rows] = await this.db.query<[{ trialTokensUsed?: number }[]]>(
+      `SELECT trialTokensUsed FROM type::record('trial_ledger', $k);`,
+      { k: this.key(identity) },
+    );
+    return Number(rows?.[0]?.trialTokensUsed ?? 0);
+  }
+
+  /** Whether this identity has ANY trial history — a new incarnation OR a legacy
+   *  boolean `consumedAt` row (so pre-migration consumed identities stay blocked). */
   async hasConsumed(identity: string): Promise<boolean> {
-    const [rows] = await this.db.query<[{ id?: unknown }[]]>(
-      `SELECT meta::id(id) AS id FROM type::record('trial_ledger', $k);`,
-      { k: this.key(identity) },
-    );
-    return !!rows?.[0]?.id;
-  }
-
-  /** True when this identity ALREADY consumed a trial under a DIFFERENT customer
-   *  (a delete→re-signup / repeat trial). Same-customer re-observations of the
-   *  ORIGINAL trial return false, so the legitimate first trial is never
-   *  revoked. When either customer id is unknown, err toward FALSE (grant) — the
-   *  primary abuse vector (re-signup) always mints a new, present customer id. */
-  async consumedByOtherCustomer(
-    identity: string,
-    customerId?: string,
-  ): Promise<boolean> {
     const [rows] = await this.db.query<
-      [{ customerId?: string; id?: unknown }[]]
+      [{ n?: number; consumedAt?: unknown; id?: unknown }[]]
     >(
-      `SELECT customerId, meta::id(id) AS id FROM type::record('trial_ledger', $k);`,
+      `SELECT array::len(incarnations ?? []) AS n, consumedAt, meta::id(id) AS id
+         FROM type::record('trial_ledger', $k);`,
       { k: this.key(identity) },
     );
-    const row = rows?.[0];
-    if (!row?.id) return false;
-    if (!customerId || !row.customerId) return false;
-    return row.customerId !== customerId;
+    const r = rows?.[0];
+    return !!r?.id && ((r.n ?? 0) > 0 || r.consumedAt != null);
   }
 
-  /** Refund/dispute abuse flag — deletion-surviving + email-keyed so it also
+  /** Admin/support (and dev) reset: wipe an identity's trial history so it may
+   *  start a fresh trial. Mirrors the tombstone `clear` DELETE. */
+  async reset(identity: string): Promise<void> {
+    await this.db.query(`DELETE type::record('trial_ledger', $k);`, {
+      k: this.key(identity),
+    });
+  }
+
+  /**
+   * ONE-TIME, idempotent migration: re-key legacy rows (keyed by the raw
+   * lowercased email) to the CANONICAL identity, merging any collisions. MUST run
+   * alongside the `key()` switch to `canonicalizeEmail`, or a legacy Gmail-dot /
+   * +tag row becomes unreachable under the new key and re-mints a fresh trial (a
+   * money leak). A row already at its canonical key is skipped, so re-running is a
+   * cheap no-op. Returns the number of source rows rekeyed. */
+  async rekeyToCanonical(): Promise<number> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id FROM trial_ledger;`,
+    );
+    // Group every row by the canonical form of its current (raw) key.
+    const groups = new Map<
+      string,
+      { rawKey: string; row: Record<string, unknown> }[]
+    >();
+    for (const r of rows ?? []) {
+      const rawKey =
+        typeof r.id === "string"
+          ? r.id
+          : typeof r.key === "string"
+            ? r.key
+            : "";
+      if (!rawKey) continue;
+      const canon = canonicalizeEmail(rawKey);
+      const g = groups.get(canon) ?? [];
+      g.push({ rawKey, row: r });
+      groups.set(canon, g);
+    }
+    let rekeyed = 0;
+    for (const [canon, group] of groups) {
+      const aliases = group
+        .filter((g) => g.rawKey !== canon)
+        .map((g) => g.rawKey);
+      // No-op when the only row already sits at its canonical key.
+      if (aliases.length === 0) continue;
+      const merged = mergeTrialLedgerRows(group.map((g) => g.row));
+      const params: Record<string, unknown> = {
+        canon,
+        data: { ...merged, key: canon },
+      };
+      const deletes = aliases
+        .map((a, i) => {
+          params[`a${i}`] = a;
+          return `DELETE type::record('trial_ledger', $a${i});`;
+        })
+        .join("\n");
+      // ATOMIC: fold the aliases into the canonical row AND delete them in one
+      // transaction, so an interrupted/retried pass can never observe a "merged
+      // but alias survived" state and re-fold (which would double-count tokens /
+      // duplicate incarnations). This is what makes the migration truly idempotent
+      // — a re-run finds only the canonical row and skips it. Two racing runners
+      // both compute from the SAME pre-merge snapshot, so they converge.
+      await this.db.query(
+        `BEGIN TRANSACTION;
+         UPSERT type::record('trial_ledger', $canon) MERGE $data;
+         ${deletes}
+         COMMIT TRANSACTION;`,
+        params,
+      );
+      rekeyed += aliases.length;
+    }
+    return rekeyed;
+  }
+
+  /** Refund/dispute abuse flag — deletion-surviving + identity-keyed so it also
    *  survives `delete → re-signup` with the same identity. */
   async flagAbuse(identity: string): Promise<void> {
     const k = this.key(identity);
@@ -298,6 +468,37 @@ export class TrialLedgerRepository extends BaseRepository {
       { k: this.key(identity), t: new Date().toISOString() },
     );
   }
+}
+
+/** Merge two-or-more trial ledger rows that collapse to one canonical identity
+ *  (used by the rekey migration): UNION their incarnations, OR the abuse flag,
+ *  SUM the token counters, and keep the EARLIEST `consumedAt`. */
+function mergeTrialLedgerRows(rows: Record<string, unknown>[]): {
+  incarnations: TrialIncarnation[];
+  trialTokensUsed: number;
+  abuseFlag: boolean;
+  consumedAt?: string;
+} {
+  const incarnations: TrialIncarnation[] = [];
+  const seen = new Set<string>(); // dedupe identical incarnations (idempotency guard)
+  let trialTokensUsed = 0;
+  let abuseFlag = false;
+  let consumedAt: string | undefined;
+  for (const r of rows) {
+    if (Array.isArray(r.incarnations)) {
+      for (const inc of r.incarnations as TrialIncarnation[]) {
+        const sig = `${inc.userId ?? ""}|${inc.trialStart}|${inc.trialEnd ?? ""}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        incarnations.push(inc);
+      }
+    }
+    trialTokensUsed += Number(r.trialTokensUsed ?? 0);
+    if (r.abuseFlag === true) abuseFlag = true;
+    const c = typeof r.consumedAt === "string" ? r.consumedAt : undefined;
+    if (c && (!consumedAt || c < consumedAt)) consumedAt = c;
+  }
+  return { incarnations, trialTokensUsed, abuseFlag, consumedAt };
 }
 
 export type TombstoneStatus =

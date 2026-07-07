@@ -102,6 +102,18 @@ class SubscriptionStore {
 	get trialEligible(): boolean {
 		return this.local ? true : (this.dto?.trialEligible ?? true);
 	}
+	/** For a currently-trialing user: when the FREE window ends (a returning user's
+	 *  shortened cumulative window). Undefined when not trialing or in local mode. */
+	get trialAccessUntil(): string | undefined {
+		return this.current?.trialAccessUntil;
+	}
+	/** Present when this identity has PRIOR trial history (a delete → re-signup):
+	 *  what's left of the cumulative 7-day / token budget. Lets the upsell say
+	 *  "welcome back, X left" (or "already used") instead of promising a fresh
+	 *  trial. Undefined for a first-ever signup or in local mode. */
+	get priorTrial(): EntitlementDTO['priorTrial'] {
+		return this.local ? undefined : this.dto?.priorTrial;
+	}
 
 	/** True while the user has AI, but a card/dunning issue needs attention. */
 	get hasBillingWarning(): boolean {

@@ -30,9 +30,11 @@ export { DEFAULT_LIMITS, EntitlementService } from "./entitlement.service";
 export { BillingDeletionService } from "./billing-deletion.service";
 export {
   activeSubSource,
+  paidSourceGrants,
   type SubscriptionSummary,
   summarizeSubscription,
 } from "./subscription-summary";
+export { computeTrialBudget, type TrialBudget } from "./trial-budget";
 export { CompCodeProvider } from "./providers/comp-code.provider";
 export { DodoBillingProvider } from "./providers/dodo.provider";
 export { RevenueCatBillingProvider } from "./providers/revenuecat.provider";

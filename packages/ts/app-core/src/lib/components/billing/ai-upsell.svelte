@@ -35,17 +35,28 @@
 	let code = $state('');
 	let redeeming = $state(false);
 
-	// A repeat/abuse signup is not trial-eligible, so never promise them a free
-	// trial: the CTA and price line adapt (the server would deny it anyway).
+	// Trial framing adapts to the identity's cumulative budget so we never over- or
+	// under-promise: a first-timer gets the full free trial; a returning user with
+	// budget left gets their REMAINING window; an exhausted/abuse identity is shown
+	// a plain subscribe (the server would deny a fresh trial anyway).
 	const eligible = $derived(subscription.trialEligible);
-	const ctaLabel = $derived(eligible ? 'Start free trial' : 'Subscribe');
+	const prior = $derived(subscription.priorTrial);
+	const partialDays = $derived.by(() => {
+		if (!prior || prior.exhausted || !config) return 0;
+		return Math.min(config.trialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
+	});
+	// Can still start a (possibly shortened) free trial: a first-timer, or a
+	// returning user whose cumulative window isn't spent yet.
+	const canTrial = $derived(eligible || partialDays > 0);
+	const ctaLabel = $derived(canTrial ? 'Start free trial' : 'Subscribe');
 	const priceLine = $derived.by(() => {
 		if (!config?.enabled) return '';
 		const p = formatBillingPrice(config.price);
 		const per = billingIntervalShort(config.price);
-		return eligible
-			? `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`
-			: `${p}/${per}. Cancel anytime.`;
+		if (eligible) return `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`;
+		if (partialDays > 0)
+			return `${partialDays} ${partialDays === 1 ? 'day' : 'days'} of trial left, then ${p}/${per}. Cancel anytime.`;
+		return `${p}/${per}. Cancel anytime.`;
 	});
 
 	onMount(async () => {
