@@ -2207,9 +2207,34 @@ export const ChatCard = z.discriminatedUnion("kind", [
     fields: z.array(ChatCardField).max(12).default([]),
     /** Provider CDN art (https only) for media previews; absent → kind icon. */
     imageUrl: z.url().optional(),
+    /** The exact tool call that commits THIS preview alone. Clicking Confirm
+     *  re-issues it verbatim with confirm:true (`POST /chat/commit`), so a turn
+     *  with several previews commits one form per click — never the whole batch.
+     *  Absent on legacy cards, which fall back to the old "reply yes" path. */
+    commit: z
+      .object({ tool: z.string(), input: z.record(z.string(), z.unknown()) })
+      .optional(),
   }),
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;
+
+/** Confirm one previewed change: re-run its exact tool with confirm forced on.
+ *  Bound to the caller's own account server-side, so it can only touch their
+ *  own data — the same reach the chat itself already has. */
+export const ChatCommitRequest = z.object({
+  tool: z.string().min(1).max(80),
+  input: z.record(z.string(), z.unknown()),
+});
+export type ChatCommitRequest = z.infer<typeof ChatCommitRequest>;
+
+/** The committed outcome: a one-line summary, the "it's done" card, and whether
+ *  the day plan moved (so the UI can nudge Today). */
+export const ChatCommitResult = z.object({
+  summary: z.string(),
+  card: ChatCard.optional(),
+  planUpdated: z.boolean().default(false),
+});
+export type ChatCommitResult = z.infer<typeof ChatCommitResult>;
 
 export const ChatToolUse = z.object({
   name: z.string(),

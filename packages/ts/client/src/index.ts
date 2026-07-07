@@ -5,6 +5,8 @@ import {
   BalanceDay,
   BalanceReflectionResponse,
   ChatCapabilities,
+  ChatCommitRequest,
+  ChatCommitResult,
   ChatMessage,
   ChatStreamEvent,
   RealtimeEvent,
@@ -1738,6 +1740,12 @@ export class PendiClient {
 
   async clearChat(): Promise<void> {
     await this.del(`/chat`);
+  }
+
+  /** Confirm ONE previewed change — commit just this card's form (not the whole
+   *  turn's batch) by re-running its tool with confirm forced on. */
+  async commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
+    return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
   }
 
   // ── Billing & entitlement (the hosted-AI paywall) ─────────────────────────

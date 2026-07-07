@@ -20,6 +20,26 @@ const MAX_LOOPS = 8;
 /** History window each turn loads for replay (callers pass it to `history`). */
 export const HISTORY_LIMIT = 30;
 
+/** Almost every mutating tool commits on `confirm:true`. `update_exam_plan` is
+ *  the lone exception — its `confirm` is a slot-lock OBJECT, and `apply:true` is
+ *  the write gate — so a preview from it must re-issue with `apply` instead (and
+ *  keep any `confirm` object intact). Keep this in lockstep with the tools. */
+const APPLY_GATED_TOOLS = new Set(["update_exam_plan"]);
+
+/** The exact input that COMMITS a preview: the model's original call plus the
+ *  tool's write flag forced on, so a per-card Confirm re-runs just this one.
+ *  Shared with the commit endpoint so it forces the SAME flag (never a blind
+ *  confirm:true, which would clobber update_exam_plan's `confirm` OBJECT). */
+export function commitInputFor(
+  name: string,
+  input: unknown,
+): Record<string, unknown> {
+  const base = { ...(input as Record<string, unknown>) };
+  return APPLY_GATED_TOOLS.has(name)
+    ? { ...base, apply: true }
+    : { ...base, confirm: true };
+}
+
 export interface ChatTurnDeps {
   /** A ready Anthropic client (the caller checked availability/keys). */
   client: Anthropic;
@@ -226,17 +246,31 @@ export async function runChatTurn(
         sink.emit({ type: "tool_start", name: tu.name });
         try {
           const outcome = await runLlmTool(tu.name, ctx, tu.input);
+          // A preview card carries the exact call that commits IT alone, so a
+          // per-card Confirm re-issues just this one tool with confirm:true —
+          // instead of a vague "yes" that would commit every pending preview in
+          // the turn (the reported "one confirm added four entries" bug).
+          const card =
+            outcome.card?.kind === "preview"
+              ? {
+                  ...outcome.card,
+                  commit: {
+                    tool: tu.name,
+                    input: commitInputFor(tu.name, tu.input),
+                  },
+                }
+              : outcome.card;
           toolLog.push({
             name: tu.name,
             summary: outcome.summary,
-            ...(outcome.card ? { card: outcome.card } : {}),
+            ...(card ? { card } : {}),
           });
           if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);
           sink.emit({
             type: "tool_result",
             name: tu.name,
             summary: outcome.summary,
-            ...(outcome.card ? { card: outcome.card } : {}),
+            ...(card ? { card } : {}),
           });
           results.push({
             type: "tool_result",

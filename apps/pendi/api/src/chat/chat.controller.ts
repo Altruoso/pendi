@@ -12,8 +12,10 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import {
+  ChatCommitRequest,
   HealthSnapshot,
   type ChatCapabilities,
+  type ChatCommitResult,
   type ChatMessage,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -76,6 +78,28 @@ export class ChatController {
       parsed.data.health,
       parsed.data.onboarding,
     );
+  }
+
+  /** Confirm ONE previewed change: re-run its exact tool with confirm forced on,
+   *  so a per-card Confirm commits a single form (not the whole turn's batch).
+   *  Not AI-gated — it's a form edit the user could also make by hand, scoped to
+   *  their own account. */
+  @Post('commit')
+  async commit(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ChatCommitResult> {
+    const parsed = ChatCommitRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    try {
+      return await this.chat.commitTool(
+        userId,
+        parsed.data.tool,
+        parsed.data.input,
+      );
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
   }
 
   @Get('history')

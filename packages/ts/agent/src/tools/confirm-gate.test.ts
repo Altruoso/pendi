@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OnboardingProfile } from "@pendi/types";
+import { COMMITTABLE_TOOLS } from "./index";
 import type { ToolCtx } from "./types";
 import { addEventTool } from "./add-event.llm.tool";
 import { upsertCommitmentTool } from "./upsert-commitment.llm.tool";
@@ -103,6 +104,32 @@ function fakeCtx() {
     examsUpdate,
   };
 }
+
+describe("COMMITTABLE_TOOLS — the /chat/commit allowlist", () => {
+  it("admits every preview-producing mutation tool", () => {
+    for (const name of [
+      "upsert_practice",
+      "upsert_commitment",
+      "upsert_amenity",
+      "create_pursuit",
+      "track_media",
+      "add_event",
+      "update_exam_plan", // apply-gated, still committable
+    ])
+      expect(COMMITTABLE_TOOLS.has(name)).toBe(true);
+  });
+
+  it("excludes read / LLM / external tools and the confirm-exempt bio tool", () => {
+    for (const name of [
+      "get_day_plan",
+      "search_media",
+      "get_weather",
+      "classify_game_amenity", // an LLM call — must not be reachable via commit
+      "update_understanding", // confirm-exempt, never previews
+    ])
+      expect(COMMITTABLE_TOOLS.has(name)).toBe(false);
+  });
+});
 
 describe("confirm gate — add_event", () => {
   const base = {

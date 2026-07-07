@@ -19,6 +19,7 @@
 		Trash2,
 		Wrench,
 		CalendarCheck,
+		CheckCheck,
 		Mic,
 		Clock3
 	} from '@lucide/svelte';
@@ -224,6 +225,115 @@
 		abort?.abort();
 	}
 
+	// A previewed change committed or dismissed via its OWN card buttons, keyed
+	// "<bubble>:<tool>" so settling one card never touches its siblings — the
+	// whole point of the fix: a turn's other pending previews stay confirmable.
+	let answeredCards = $state<Set<string>>(new Set());
+
+	/** The live, still-pending preview cards in bubble `i` (committable ones only),
+	 *  as their tool indices — drives per-turn "Confirm all". */
+	function livePreviewIndices(i: number): number[] {
+		const b = bubbles[i];
+		if (!b || i <= lastUserIndex) return [];
+		const out: number[] = [];
+		b.tools.forEach((t, ti) => {
+			if (t.card?.kind === 'preview' && t.card.commit && !answeredCards.has(`${i}:${ti}`))
+				out.push(ti);
+		});
+		return out;
+	}
+
+	/** Commit ONE preview card: re-run just its tool with the write flag forced on,
+	 *  through the commit endpoint — never a chat "yes", which re-commits EVERY
+	 *  pending preview in the turn (the "one confirm added four entries" bug). Swaps
+	 *  the card for its committed "done" form. Returns what to refresh so the caller
+	 *  (single or batch) can bump signals + toast ONCE. Null if not committable. */
+	async function commitCardCore(
+		i: number,
+		ti: number
+	): Promise<{ planUpdated: boolean; kinds: LifeSignalKind[] } | { error: true } | null> {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'preview' || !card.commit) return null;
+		const key = `${i}:${ti}`;
+		if (answeredCards.has(key)) return null; // a second click before the re-render hides it
+		answeredCards = new Set(answeredCards).add(key); // optimistic: hide the buttons
+		try {
+			const res = await api.commitToolCard(card.commit);
+			bubbles = bubbles.map((b, bi) =>
+				bi !== i
+					? b
+					: {
+							...b,
+							tools: b.tools.map((t, tj) =>
+								tj !== ti ? t : { ...t, summary: res.summary, card: res.card }
+							)
+						}
+			);
+			const kinds: LifeSignalKind[] = [];
+			const byName = TOOL_ANCHOR_FALLBACK[card.commit.tool];
+			if (byName) kinds.push(byName);
+			if (res.card) kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
+			return { planUpdated: res.planUpdated, kinds };
+		} catch {
+			const next = new Set(answeredCards);
+			next.delete(key);
+			answeredCards = next; // let the user retry
+			return { error: true };
+		}
+	}
+
+	/** Bump the plan/Life signals for a batch of committed results, toasting once. */
+	function reflectCommits(
+		results: ({ planUpdated: boolean; kinds: LifeSignalKind[] } | { error: true } | null)[]
+	) {
+		const ok = results.filter(
+			(r): r is { planUpdated: boolean; kinds: LifeSignalKind[] } => !!r && !('error' in r)
+		);
+		if (ok.some((r) => r.planUpdated)) {
+			bumpPlanSignal();
+			toast.success('Plan updated — Today reflects the change.');
+		}
+		const kinds = new Set<LifeSignalKind>();
+		for (const r of ok) for (const k of r.kinds) kinds.add(k);
+		if (kinds.size) bumpLifeSignal([...kinds]);
+		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added — try again.");
+	}
+
+	/** Confirm ONE preview via its card button. */
+	async function confirmCard(i: number, ti: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		// Legacy preview (persisted before commit payloads existed) — fall back to
+		// the old conversational confirm.
+		if (card?.kind === 'preview' && !card.commit) {
+			void send('Yes, go ahead.');
+			return;
+		}
+		reflectCommits([await commitCardCore(i, ti)]);
+	}
+
+	/** Confirm EVERY pending preview in a turn, one at a time (sequential so each
+	 *  tool reads the profile after the previous write — no read-modify-write race),
+	 *  then refresh once. This is the "yes to all" the user explicitly asks for. */
+	async function confirmAll(i: number) {
+		const results = [];
+		for (const ti of livePreviewIndices(i)) results.push(await commitCardCore(i, ti));
+		reflectCommits(results);
+	}
+
+	/** Dismiss ONE preview locally: nothing was saved (a preview never writes), so
+	 *  there's nothing to undo — hide its buttons and leave a read-only record,
+	 *  keeping the turn's other previews live. */
+	function cancelCard(i: number, ti: number) {
+		answeredCards = new Set(answeredCards).add(`${i}:${ti}`);
+	}
+
+	/** Dismiss every pending preview in a turn at once. */
+	function dismissAll(i: number) {
+		const next = new Set(answeredCards);
+		for (const ti of livePreviewIndices(i)) next.add(`${i}:${ti}`);
+		answeredCards = next;
+	}
+
 	async function clearAll() {
 		try {
 			await api.clearChat();
@@ -385,6 +495,7 @@
 						</div>
 					</div>
 				{:else}
+					{@const pendingPreviews = livePreviewIndices(i)}
 					<div class="flex justify-start">
 						<div class="max-w-[90%] space-y-2">
 							{#if b.text}
@@ -399,12 +510,33 @@
 								<ToolCard
 									tool={t}
 									onEdit={requestLifeEdit}
-									onConfirm={() => send('Yes, go ahead.')}
-									onCancel={() => send('Actually, cancel that.')}
+									onConfirm={() => confirmCard(i, ti)}
+									onCancel={() => cancelCard(i, ti)}
 									onEditPreview={() => (draft = 'Actually, ')}
-									live={i > lastUserIndex}
+									live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
 								/>
 							{/each}
+							{#if pendingPreviews.length >= 2}
+								<!-- Only when a turn left several previews pending: confirm/dismiss the
+								     whole batch in one tap (each still commits as its own form). -->
+								<div class="flex flex-wrap items-center gap-2 pt-0.5">
+									<Button
+										size="sm"
+										class="h-7 gap-1.5 px-2.5 text-xs"
+										onclick={() => confirmAll(i)}
+									>
+										<CheckCheck class="size-3" /> Confirm all ({pendingPreviews.length})
+									</Button>
+									<Button
+										size="sm"
+										variant="ghost"
+										class="h-7 px-2 text-xs text-muted-foreground"
+										onclick={() => dismissAll(i)}
+									>
+										Dismiss all
+									</Button>
+								</div>
+							{/if}
 							{#if b.pendingTool}
 								<div
 									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"

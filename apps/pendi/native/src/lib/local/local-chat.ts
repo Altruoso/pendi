@@ -1,11 +1,21 @@
 import {
 	buildContextBlock,
+	commitInputFor,
+	COMMITTABLE_TOOLS,
 	createBrowserAnthropic,
 	HISTORY_LIMIT,
 	runChatTurn,
+	runLlmTool,
 	type ChatSink
 } from '@pendi/agent';
-import type { ChatCapabilities, ChatMessage, ChatStreamEvent, HealthSnapshot } from '@pendi/types';
+import type {
+	ChatCapabilities,
+	ChatCommitRequest,
+	ChatCommitResult,
+	ChatMessage,
+	ChatStreamEvent,
+	HealthSnapshot
+} from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
@@ -136,5 +146,37 @@ export function makeLocalChat(
 		}
 	}
 
-	return { getChatCapabilities, getChatHistory, clearChat, chatStream };
+	/** Confirm one previewed change in-process: re-run its exact tool with confirm
+	 *  forced on, so a per-card Confirm commits a single form (not the turn's
+	 *  batch). No model call — just the deterministic tool against local repos. */
+	// Serialize commits so rapid confirms (or a "Confirm all") don't race the
+	// local profile read-modify-write and drop a write.
+	let commitChain: Promise<unknown> = Promise.resolve();
+	function commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
+		const run = commitChain.catch(() => {}).then(() => runCommit(commit));
+		commitChain = run.catch(() => {});
+		return run;
+	}
+
+	async function runCommit(commit: ChatCommitRequest): Promise<ChatCommitResult> {
+		if (!COMMITTABLE_TOOLS.has(commit.tool))
+			throw new Error('That change cannot be confirmed here.');
+		const profile = await repos.profiles.get(LOCAL_USER);
+		if (!profile) throw new Error('Set up your profile first.');
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, undefined, fetchImpl);
+		// Force the tool's own write flag (apply:true for update_exam_plan, else
+		// confirm:true) — a blind confirm:true would break that tool's schema.
+		const outcome = await runLlmTool(commit.tool, ctx, commitInputFor(commit.tool, commit.input));
+		// Settle the stored preview so a reload can't re-run it (best-effort).
+		await repos.chatMessages
+			.settlePreview(LOCAL_USER, commit, { summary: outcome.summary, card: outcome.card })
+			.catch(() => {});
+		return {
+			summary: outcome.summary,
+			card: outcome.card,
+			planUpdated: !!outcome.mutatedDate
+		};
+	}
+
+	return { getChatCapabilities, getChatHistory, clearChat, chatStream, commitToolCard };
 }
