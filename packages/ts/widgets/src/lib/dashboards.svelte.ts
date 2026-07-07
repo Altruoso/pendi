@@ -23,9 +23,15 @@ const KEY = 'pendi_dashboards';
 // width never freezes the others: crossing a breakpoint lands on THAT width's
 // pin when you made one, else the board matching the width.
 const ACTIVE_KEY = 'pendi_dashboards_active';
-// Set once, the first time we top up empty boards with the default essentials, so
-// a user who later deliberately clears a board isn't re-seeded on every load.
+// Records the default-set VERSION this device last topped up empty boards with, so
+// a user who later deliberately clears a board isn't re-seeded on every load — yet
+// a bumped default set (e.g. tablet/desktop finally get their own layouts) reaches
+// already-seeded devices exactly once.
 const SEED_KEY = 'pendi_dashboards_seeded';
+// Bump when defaultWidgets() changes so empty boards get one fresh top-up pass.
+const SEED_VERSION = '2';
+// Every device factor gets its own Home board; the store always intends all three.
+const DEVICE_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -387,33 +393,52 @@ class DashboardStore {
 		void this.port.save(this.state).catch(() => {});
 	}
 
-	/** One-time top-up: fill any board that has NO widgets with the default
-	 *  essentials, so a legacy/empty board isn't a blank home a new user must know
-	 *  to populate. Runs once PER DEVICE (a localStorage flag), after the server
-	 *  reconcile, and pushes the seeded board like any other change (queueSave gates
-	 *  on reconcile). A non-empty (customized) board is never touched. Caveat: the
-	 *  flag is per-device, so a board a user deliberately emptied could be re-seeded
-	 *  once on a device that hasn't run this yet — acceptable, since a blank home is
-	 *  the worse default and re-emptying is one click. */
+	/** Make sure the home is never blank on any width. Two parts:
+	 *
+	 *  1. GUARANTEE a Home board for every device type. A state saved by an older
+	 *     build (or another device) can lack the tablet/desktop board entirely,
+	 *     which strands those widths on a blank or foreign board. This is always
+	 *     safe — the store always intends all three — so it isn't gated.
+	 *  2. TOP UP any board that has NO widgets with the current default essentials,
+	 *     so a legacy/empty board isn't a blank home a new user must know to
+	 *     populate. Gated by the default-set VERSION (per device): it runs once per
+	 *     new default set, so a board the user deliberately emptied is re-seeded at
+	 *     most once when the defaults improve — never on every load.
+	 *
+	 *  Runs after the server reconcile and pushes any change like a normal edit
+	 *  (queueSave gates on reconcile). A non-empty (customized) board is untouched. */
 	private seedEmptyBoards() {
-		try {
-			if (localStorage.getItem(SEED_KEY)) return;
-		} catch {
-			// No storage → we can't remember we ran, so don't risk re-seeding.
-			return;
-		}
 		let changed = false;
-		this.state.dashboards = this.state.dashboards.map((d) => {
-			if (d.widgets.length > 0) return d;
+		let boards = [...this.state.dashboards];
+		// 1) Add any missing device board, laid out for its grid.
+		for (const type of DEVICE_TYPES) {
+			if (boards.some((d) => d.type === type)) continue;
+			boards.push({ id: `home-${type}`, name: 'Home', type, widgets: defaultWidgets(type) });
 			changed = true;
-			return { ...d, widgets: defaultWidgets(d.type) };
-		});
-		try {
-			localStorage.setItem(SEED_KEY, '1');
-		} catch {
-			/* best-effort */
 		}
-		if (changed) this.persist();
+		// 2) Version-gated top-up of empty boards.
+		let canSeed = false;
+		try {
+			canSeed = localStorage.getItem(SEED_KEY) !== SEED_VERSION;
+		} catch {
+			// No storage → we can't remember we ran, so don't risk re-seeding (stays false).
+		}
+		if (canSeed) {
+			boards = boards.map((d) => {
+				if (d.widgets.length > 0) return d;
+				changed = true;
+				return { ...d, widgets: defaultWidgets(d.type) };
+			});
+			try {
+				localStorage.setItem(SEED_KEY, SEED_VERSION);
+			} catch {
+				/* best-effort */
+			}
+		}
+		if (changed) {
+			this.state.dashboards = boards;
+			this.persist();
+		}
 	}
 
 	get all(): Dashboard[] {
