@@ -31,9 +31,6 @@ export const AI_ENTITLEMENT_REQUIRED = "AI_ENTITLEMENT_REQUIRED";
  *  — NEVER an upgrade paywall (an entitled user is not upsold). */
 export const AI_QUOTA_EXCEEDED = "AI_QUOTA_EXCEEDED";
 
-/** Reflector metadata key set by `@RequireAiEntitled()`. */
-export const REQUIRE_AI_ENTITLED = "require_ai_entitled";
-
 /** "YYYY-MM-DD" (UTC) day bucket for `ai_usage` metering. */
 export function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);

@@ -25,8 +25,25 @@ export interface SubscriptionSummary {
   aiEntitledNow: boolean;
 }
 
+/** Whether a PAYING (Dodo / RevenueCat) source currently GRANTS access: active
+ *  AND not a withheld repeat/abuse trial. A `trialing` source flagged
+ *  `noFreeTrial` grants nothing until the first real charge, so it must not read
+ *  as active here — this mirrors `EntitlementService.paidSourceEntitled` so the
+ *  summary/tier and the real entitlement gate can never disagree. */
+function paidSourceGrants(
+  s: DodoSource | RcSource | undefined,
+  nowMs: number,
+): boolean {
+  if (!s) return false;
+  if (s.status === "trialing" && (s as { noFreeTrial?: boolean }).noFreeTrial)
+    return false;
+  return isSourceActive(s, nowMs);
+}
+
 /** The one active source under the canonical precedence: comp (a deliberate
- *  grant) wins, then Dodo, then RevenueCat. */
+ *  grant) wins, then Dodo, then RevenueCat. A withheld repeat/abuse trial is
+ *  skipped (it grants no access), so a user with only such a trial resolves to
+ *  no active source — free, not an entitled "trial". */
 export function activeSubSource(
   rec: SubscriptionRecord,
   nowMs: number,
@@ -36,9 +53,9 @@ export function activeSubSource(
 } | null {
   if (isSourceActive(rec.comp, nowMs) && rec.comp)
     return { key: "comp", source: rec.comp };
-  if (isSourceActive(rec.dodo, nowMs) && rec.dodo)
+  if (paidSourceGrants(rec.dodo, nowMs) && rec.dodo)
     return { key: "dodo", source: rec.dodo };
-  if (isSourceActive(rec.rc, nowMs) && rec.rc)
+  if (paidSourceGrants(rec.rc, nowMs) && rec.rc)
     return { key: "rc", source: rec.rc };
   return null;
 }

@@ -38,7 +38,7 @@ function makeMocks() {
     },
     codes: {
       getByCode: jest.fn().mockResolvedValue(null),
-      incrementRedemption: jest.fn().mockResolvedValue(undefined),
+      tryClaimRedemption: jest.fn().mockResolvedValue(true),
     },
     billingCfg: {
       getBilling: jest.fn().mockResolvedValue(null),
@@ -623,7 +623,96 @@ describe('EntitlementService.redeemCode', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.comp).toBeDefined();
     expect(patch.aiEntitled).toBe(true);
-    expect(m.codes.incrementRedemption).toHaveBeenCalledWith('c1');
+    expect(m.codes.tryClaimRedemption).toHaveBeenCalledWith('c1');
+  });
+
+  it('rejects when the atomic redemption claim loses (fully redeemed race)', async () => {
+    const m = makeMocks();
+    m.codes.getByCode.mockResolvedValue({
+      id: 'c1',
+      code: 'ONCE',
+      kind: 'free_forever',
+      redemptions: 1,
+      maxRedemptions: 1,
+      revoked: false,
+    });
+    // The atomic conditional UPDATE matched no row (already at the cap) → false.
+    m.codes.tryClaimRedemption.mockResolvedValue(false);
+    const svc = build(m);
+    await expect(svc.redeemCode('u1', 'ONCE')).rejects.toThrow(
+      'fully redeemed',
+    );
+    // No grant when the claim lost.
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('EntitlementService PR #102 review fixes', () => {
+  it('cancels a webhook refund that carries NO subId, via the stored subId', async () => {
+    const m = makeMocks();
+    // A dashboard refund references a payment, not the subscription → no subId on
+    // the event; the still-live sub must be cancelled via the stored canonical id.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-1', customerId: 'cus-1' },
+    });
+    const svc = build(m);
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    (svc as unknown as { providers: unknown }).providers = { dodo: { cancel } };
+    await svc.applyEvent(
+      activeEvent({
+        provider: 'dodo',
+        status: 'refunded',
+        subId: undefined,
+        customerId: 'cus-1',
+        eventId: 'evt-refund-nosub',
+      }),
+    );
+    expect(cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus-1', subId: 'sub-1' },
+      'immediate',
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('refunded');
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('reconcile skips its write when a webhook holds the apply lock (no clobber)', async () => {
+    const m = makeMocks();
+    m.cache.tryAcquireLock.mockResolvedValue('held');
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'refunded', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(
+        activeEvent({ provider: 'dodo', status: 'active', subId: 'sub-1' }),
+      );
+    (svc as unknown as { providers: unknown }).providers = {
+      dodo: { getRemoteState },
+    };
+    await svc.reconcile('u1', 'dodo');
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('reports a withheld repeat trial as free + not entitled (tier and gate agree)', async () => {
+    const m = makeMocks();
+    // A trialing source flagged noFreeTrial grants nothing — the DTO must not say
+    // {tier: trial} while aiEntitled is false (the contradiction the reviewer hit).
+    m.subs.get.mockResolvedValue({
+      tier: 'trial',
+      aiEntitled: false,
+      dodo: {
+        status: 'trialing',
+        subId: 'sub-1',
+        noFreeTrial: true,
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.aiEntitled).toBe(false);
+    expect(dto.tier).toBe('free');
   });
 });
 
@@ -655,7 +744,6 @@ describe('EntitlementService open-access (payments unconfigured)', () => {
     const m = makeMocks();
     const svc = build(m, {}, false);
     await expect(svc.enforceRateLimit('u1')).resolves.toBeUndefined();
-    await expect(svc.withinQuota('u1', 'free')).resolves.toBe(true);
     await svc.recordTokens('u1', 5_000);
     expect(m.usage.increment).not.toHaveBeenCalled();
     expect(m.subs.get).not.toHaveBeenCalled();
@@ -794,5 +882,23 @@ describe('EntitlementService admin actions', () => {
     expect(m.tombstones.clear).toHaveBeenCalledWith('u1');
     expect(m.ledger.unflagAbuse).toHaveBeenCalledWith('user@example.com');
     expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
+  });
+
+  it('adminUnblock restores a still-valid comp grant (no provider to reconcile)', async () => {
+    const m = makeMocks();
+    // The block force-expired a free_forever comp; unblock must bring it back —
+    // reconcile(dodo) alone (the old behavior) would leave a comp user revoked.
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      comp: { status: 'expired', code: 'REVIEW', kind: 'free_forever' },
+    });
+    const svc = build(m);
+    await svc.adminUnblock('u1');
+    const restore = m.subs.upsert.mock.calls.find(
+      (c) => c[1]?.comp?.status === 'active',
+    );
+    expect(restore).toBeDefined();
+    expect(restore?.[1].aiEntitled).toBe(true);
   });
 });

@@ -494,11 +494,21 @@ export class AccessCodeRepository extends BaseRepository {
     return rows as unknown as AccessCode[];
   }
 
-  async incrementRedemption(id: string): Promise<void> {
-    await this.db.query(
-      `UPDATE type::record('access_code', $id) SET redemptions = (redemptions ?? 0) + 1;`,
+  /**
+   * Atomically claim one redemption iff the code is under its cap (or uncapped).
+   * Returns false when it is already fully redeemed — a single conditional UPDATE
+   * so two concurrent redeems of a single-use code can't both pass a non-atomic
+   * read-check-write. `RETURN AFTER` yields the row only when the WHERE matched.
+   */
+  async tryClaimRedemption(id: string): Promise<boolean> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `UPDATE type::record('access_code', $id)
+         SET redemptions = (redemptions ?? 0) + 1
+         WHERE maxRedemptions = NONE OR (redemptions ?? 0) < maxRedemptions
+         RETURN AFTER;`,
       { id },
     );
+    return Array.isArray(rows) && rows.length > 0;
   }
 
   async revoke(id: string): Promise<void> {

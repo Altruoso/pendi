@@ -248,8 +248,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       const isReversal = evt.reversal === true;
       const newSubscription =
         !!evt.subId && !!priorSubId && evt.subId !== priorSubId;
-      const keepRevoked =
-        wasRevoked && !isReversal && !paymentRevocation && !newSubscription;
+      const keepRevoked = !this.mayWriteOverRevocation(priorSource, evt);
 
       if (keepRevoked) {
         // Ignore the resurrecting signal; leave the revoked source untouched, and
@@ -384,13 +383,18 @@ export class EntitlementService implements OnApplicationBootstrap {
       // effort + idempotent (cancel verifies real state); the later
       // cancelled/expired webhook for this now-revoked sub is dropped by the
       // sticky-revocation guard above, so there is no loop.
-      if (paymentRevocation && evt.subId && provider?.cancel) {
+      // A dashboard/webhook refund or dispute frequently carries NO subId (Dodo's
+      // refund.succeeded / dispute.opened reference a payment, not a subscription),
+      // so fall back to the stored canonical subId — otherwise the still-live sub
+      // is never cancelled and keeps billing a revoked user.
+      const revokeSubId = evt.subId ?? priorSubId;
+      if (paymentRevocation && revokeSubId && provider?.cancel) {
         await provider
           .cancel(
             {
               userId: evt.userId,
               customerId: evt.customerId,
-              subId: evt.subId,
+              subId: revokeSubId,
             },
             "immediate",
           )
@@ -486,8 +490,17 @@ export class EntitlementService implements OnApplicationBootstrap {
       managementPlatform: mgmt,
       manageOn: mgmt,
       expiresAt: active?.source.expiresAt,
-      trialEndsAt: rec?.dodo?.trialEndsAt,
-      cancelAtPeriodEnd: rec?.dodo?.cancelAtPeriodEnd,
+      // Read the trial/cancel dates from the source ACTUALLY granting access, not
+      // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
+      // newer comp/rc source is live. Only Dodo carries these fields.
+      trialEndsAt:
+        active?.key === "dodo"
+          ? (active.source as DodoSource).trialEndsAt
+          : undefined,
+      cancelAtPeriodEnd:
+        active?.key === "dodo"
+          ? (active.source as DodoSource).cancelAtPeriodEnd
+          : undefined,
       trialEligible,
       billingWarning: this.billingWarning(rec, now),
       duplicateBilling: this.isDuplicate(rec, now),
@@ -513,28 +526,40 @@ export class EntitlementService implements OnApplicationBootstrap {
       this.sandboxAllowed(remote) &&
       !(await this.tombstones.isDenied(userId))
     ) {
-      // Sticky revocation (same rule as applyEvent): a bare reconcile-GET can
-      // NEVER lift a stored refunded/disputed source (the sub GET still reads
-      // active) — only an explicit reversal webhook does. A genuinely NEW
-      // subscription (different subId) is still allowed through.
-      const priorSource = (await this.subs.get(userId))?.[
-        this.sourceKeyFor(remote)
-      ];
-      const priorSubId = (priorSource as { subId?: string } | undefined)?.subId;
-      const wasRevoked =
-        priorSource?.status === "refunded" ||
-        priorSource?.status === "disputed";
-      const newSubscription =
-        !!remote.subId && !!priorSubId && remote.subId !== priorSubId;
-      if (!wasRevoked || newSubscription) {
-        await this.writeFromEvent(userId, remote);
-        // Chargebacks flag abuse; plain refunds revoke without flagging (see applyEvent).
-        if (remote.status === "disputed") {
-          const email = await this.users.emailById(userId);
-          if (email) await this.ledger.flagAbuse(email);
+      // The prior-read → decide → write is a read-modify-write on the same source
+      // a refund webhook can touch, so run it UNDER the per-user apply lock (the
+      // same one applyEvent holds) — otherwise a concurrent refund can be clobbered
+      // back to active. `held` → a webhook is mid-flight and authoritative; skip
+      // this idempotent pull. `unavailable` (Valkey outage) → proceed lock-free.
+      const lockKey = `billing:apply:${userId}`;
+      let locked = false;
+      try {
+        const lock = await this.cache.tryAcquireLock(
+          lockKey,
+          APPLY_LOCK_TTL_SEC,
+        );
+        if (lock !== "held") {
+          locked = lock === "acquired";
+          // Sticky revocation (shared with applyEvent/expireGraceSource): a bare
+          // reconcile-GET can NEVER lift a stored refunded/disputed source (the sub
+          // GET still reads active) — only an explicit reversal or a genuinely NEW
+          // subscription (different subId) may.
+          const prior = (await this.subs.get(userId))?.[
+            this.sourceKeyFor(remote)
+          ] as { status?: SubStatus; subId?: string } | undefined;
+          if (this.mayWriteOverRevocation(prior, remote)) {
+            await this.writeFromEvent(userId, remote);
+            // Chargebacks flag abuse; plain refunds revoke without flagging (see applyEvent).
+            if (remote.status === "disputed") {
+              const email = await this.users.emailById(userId);
+              if (email) await this.ledger.flagAbuse(email);
+            }
+            await this.bustEntitlement(userId);
+            this.realtime.emitToUser(userId, { type: "subscription.changed" });
+          }
         }
-        await this.bustEntitlement(userId);
-        this.realtime.emitToUser(userId, { type: "subscription.changed" });
+      } finally {
+        if (locked) await this.cache.del(lockKey).catch(() => undefined);
       }
     }
     return this.getEntitlement(userId);
@@ -549,12 +574,16 @@ export class EntitlementService implements OnApplicationBootstrap {
     if (!ac || ac.revoked) throw new BadRequestException("Invalid code.");
     if (ac.expiresAt && Date.parse(ac.expiresAt) < Date.now())
       throw new BadRequestException("This code has expired.");
-    if (ac.maxRedemptions != null && (ac.redemptions ?? 0) >= ac.maxRedemptions)
-      throw new BadRequestException("This code has been fully redeemed.");
     if (ac.kind === "percent_off")
       throw new BadRequestException(
         "This is a checkout discount, not a free-access code.",
       );
+
+    // Atomically CLAIM a redemption slot BEFORE granting — a single conditional
+    // UPDATE, so two concurrent redeems of a single-use code can't both pass a
+    // non-atomic read-check-write and over-redeem it.
+    if (ac.id && !(await this.codes.tryClaimRedemption(ac.id)))
+      throw new BadRequestException("This code has been fully redeemed.");
 
     const expiresAt =
       ac.kind === "free_days" && ac.value
@@ -565,10 +594,9 @@ export class EntitlementService implements OnApplicationBootstrap {
       kind: ac.kind === "free_days" ? "free_days" : "free_forever",
       expiresAt,
     });
-    if (ac.id) await this.codes.incrementRedemption(ac.id);
     // grantComp already fired `billing.changed`; this is the finer cue the Codes
-    // page needs (a redemption count moved). Emit AFTER incrementRedemption so
-    // the admin's refetch sees the committed count, not the pre-redeem value.
+    // page needs (a redemption count moved). Emit AFTER the claim so the admin's
+    // refetch sees the committed count, not the pre-redeem value.
     this.realtime.emitToAdmins?.({
       type: "code.redeemed",
       code: ac.code,
@@ -767,9 +795,36 @@ export class EntitlementService implements OnApplicationBootstrap {
     const email = await this.users.emailById(userId).catch(() => null);
     if (email) await this.ledger.unflagAbuse(email);
     await this.bustEntitlement(userId);
-    // Re-grant if a provider sub is still active (bare reconcile is idempotent).
-    await this.reconcile(userId, "dodo").catch(() => undefined);
+    // Re-grant EVERY source the block expired, not just dodo: reconcile each
+    // provider sub (idempotent — a still-live sub re-grants, a dead one stays
+    // dead), and restore a comp grant locally (comp has no remote to reconcile,
+    // so a comp-only user would otherwise stay revoked forever).
+    for (const k of ["dodo", "rc"] as const) {
+      await this.reconcile(userId, k).catch(() => undefined);
+    }
+    await this.restoreComp(userId).catch(() => undefined);
     return this.getEntitlement(userId);
+  }
+
+  /**
+   * Re-activate a comp source that {@link adminBlock}/{@link adminDisableAi}
+   * force-expired. Comp has no provider to reconcile, so recompute its status
+   * from the grant itself: a `free_forever` code is active again; a `free_days`
+   * code only while its `expiresAt` is still in the future (a lapsed one stays
+   * expired). Never grants a comp the user never held.
+   */
+  private async restoreComp(userId: string): Promise<void> {
+    const rec = await this.subs.get(userId);
+    const comp = rec?.comp;
+    if (!rec || !comp || comp.status !== "expired") return;
+    const stillValid =
+      !comp.expiresAt || Date.parse(comp.expiresAt) > Date.now();
+    if (!stillValid) return;
+    const restored: CompSource = { ...comp, status: "active" };
+    await this.persist(userId, { comp: restored }, {
+      ...rec,
+      comp: restored,
+    } as SubscriptionRecord);
   }
 
   // ── Cron helpers (grace / comp expiry reconcile) ────────────────────────────
@@ -782,38 +837,45 @@ export class EntitlementService implements OnApplicationBootstrap {
    */
   async expireGraceSource(userId: string, key: SourceKey): Promise<void> {
     const provider = this.providers[key];
-    const remote = provider?.getRemoteState
-      ? await provider.getRemoteState(userId).catch(() => null)
-      : null;
-    if (
-      remote &&
-      (remote.status === "active" ||
-        remote.status === "trialing" ||
-        remote.status === "canceled")
-    ) {
-      // Same guards as applyEvent/reconcile: a bare reconcile-GET (the sub can
-      // still read `active` after a payment-level revocation) must NEVER
-      // resurrect a stored refunded/disputed source or write past a deletion
-      // tombstone. Only a genuinely NEW subscription (different subId) may move
-      // it off a revoked state. A concurrent refund webhook flipping the source
-      // to refunded during the getRemoteState window is thus never re-granted.
-      const prior = (await this.subs.get(userId))?.[key] as
-        | { status?: SubStatus; subId?: string }
-        | undefined;
-      const wasRevoked =
-        prior?.status === "refunded" || prior?.status === "disputed";
-      const remoteSubId = (remote as { subId?: string }).subId;
-      const newSubscription =
-        !!remoteSubId && !!prior?.subId && remoteSubId !== prior.subId;
-      const denied = await this.tombstones.isDenied(userId);
-      if (!denied && (!wasRevoked || newSubscription)) {
-        await this.writeFromEvent(userId, remote);
-        await this.bustEntitlement(userId);
-        this.realtime.emitToUser(userId, { type: "subscription.changed" });
-        return;
+    // Run the whole reconcile-or-expire under the per-user apply lock so a refund
+    // webhook flipping the source to refunded mid-window can't be clobbered back to
+    // active. `held` → a webhook is mid-flight; leave the source and retry next
+    // tick. `unavailable` → proceed lock-free (fail open, like applyEvent).
+    const lockKey = `billing:apply:${userId}`;
+    let locked = false;
+    try {
+      const lock = await this.cache.tryAcquireLock(lockKey, APPLY_LOCK_TTL_SEC);
+      if (lock === "held") return;
+      locked = lock === "acquired";
+
+      const remote = provider?.getRemoteState
+        ? await provider.getRemoteState(userId).catch(() => null)
+        : null;
+      if (
+        remote &&
+        (remote.status === "active" ||
+          remote.status === "trialing" ||
+          remote.status === "canceled")
+      ) {
+        // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
+        // must NEVER resurrect a stored refunded/disputed source or write past a
+        // deletion tombstone. Only a genuinely NEW subscription (different subId)
+        // may move it off a revoked state.
+        const prior = (await this.subs.get(userId))?.[key] as
+          | { status?: SubStatus; subId?: string }
+          | undefined;
+        const denied = await this.tombstones.isDenied(userId);
+        if (!denied && this.mayWriteOverRevocation(prior, remote)) {
+          await this.writeFromEvent(userId, remote);
+          await this.bustEntitlement(userId);
+          this.realtime.emitToUser(userId, { type: "subscription.changed" });
+          return;
+        }
       }
+      await this.expireSource(userId, key);
+    } finally {
+      if (locked) await this.cache.del(lockKey).catch(() => undefined);
     }
-    await this.expireSource(userId, key);
   }
 
   /** Force a source to `expired` + recompute (grace/comp-expiry crons). */
@@ -843,13 +905,6 @@ export class EntitlementService implements OnApplicationBootstrap {
     // Open-access: no limits, so nothing to meter.
     if (!this.paymentsConfigured || tokens <= 0) return;
     await this.usage.increment(userId, utcDay(Date.now()), tokens);
-  }
-
-  /** True when the user is within their tier's rolling token budget. */
-  async withinQuota(userId: string, tier: SubTier): Promise<boolean> {
-    if (!this.paymentsConfigured) return true;
-    const s = await this.usageSummary(userId, tier);
-    return !s.exhausted;
   }
 
   /**
@@ -970,11 +1025,6 @@ export class EntitlementService implements OnApplicationBootstrap {
     };
   }
 
-  /** Has this identity already consumed its one trial? (checkout eligibility). */
-  hasTrialed(email: string): Promise<boolean> {
-    return this.ledger.hasConsumed(email);
-  }
-
   /** Refund/dispute abuse flag (checkout / grant gate). */
   hasAbuse(email: string): Promise<boolean> {
     return this.ledger.hasAbuse(email);
@@ -1028,6 +1078,30 @@ export class EntitlementService implements OnApplicationBootstrap {
     if (evt.provider === "rc") return "rc";
     if (evt.provider === "comp") return "comp";
     return "dodo"; // dodo + future stripe share the dodo-shaped source slot
+  }
+
+  /**
+   * The ONE sticky-revocation decision, shared by `applyEvent`, `reconcile`, and
+   * `expireGraceSource` so the carve-outs can never drift apart again. A stored
+   * refunded/disputed source is STICKY: only an explicit provider reversal
+   * (dispute won / refund reversed), a fresh payment-level revocation, or a
+   * genuinely NEW subscription (a different subId) may write over it. Anything
+   * else — a routine active/renewal webhook, or a bare reconcile-GET that still
+   * reads `active` after a payment-level revocation — leaves the source revoked.
+   */
+  private mayWriteOverRevocation(
+    prior: { status?: SubStatus; subId?: string } | undefined,
+    evt: { status: SubStatus; subId?: string; reversal?: boolean },
+  ): boolean {
+    const wasRevoked =
+      prior?.status === "refunded" || prior?.status === "disputed";
+    if (!wasRevoked) return true;
+    const isReversal = evt.reversal === true;
+    const paymentRevocation =
+      evt.status === "refunded" || evt.status === "disputed";
+    const newSubscription =
+      !!evt.subId && !!prior?.subId && evt.subId !== prior.subId;
+    return isReversal || paymentRevocation || newSubscription;
   }
 
   private async writeFromEvent(
@@ -1201,7 +1275,14 @@ export class EntitlementService implements OnApplicationBootstrap {
       (rec.rc?.status === "grace" && rec.rc);
     if (grace)
       return "Your last payment failed. Update your card to keep Pendi AI.";
-    if (rec.dodo?.cancelAtPeriodEnd)
+    // Only warn about an end-of-period cancel when Dodo is the source CURRENTLY
+    // granting access — a stale expired Dodo `cancelAtPeriodEnd` must not shadow a
+    // newer active comp/rc source with a phantom "set to end" notice.
+    const active = this.activeSource(rec, now);
+    if (
+      active?.key === "dodo" &&
+      (active.source as DodoSource).cancelAtPeriodEnd
+    )
       return "Your subscription is set to end. Pendi AI stays available until then.";
     return undefined;
   }
