@@ -95,6 +95,13 @@ class SubscriptionStore {
 	get duplicateBilling(): boolean {
 		return this.current?.duplicateBilling ?? false;
 	}
+	/** Whether the user could still START a free trial (one per identity, barred
+	 *  for repeat/abuse signups). Drives the upsell CTA copy so a repeat signup is
+	 *  not promised a free trial it cannot get. Only meaningful while unentitled;
+	 *  defaults true when unknown (local, or a first-time signup). */
+	get trialEligible(): boolean {
+		return this.local ? true : (this.dto?.trialEligible ?? true);
+	}
 
 	/** True while the user has AI, but a card/dunning issue needs attention. */
 	get hasBillingWarning(): boolean {
@@ -169,7 +176,7 @@ interface DodoAuthActions {
 	// that requires `billing` + `customer` in the body (400s with just a slug).
 	checkoutSession: (opts: { slug?: string; productId?: string; referenceId?: string }) => Promise<{
 		data?: { url?: string; redirect?: boolean } | null;
-		error?: { message?: string } | null;
+		error?: { message?: string; status?: number; code?: string } | null;
 	}>;
 	customer: {
 		portal: () => Promise<{
@@ -235,7 +242,16 @@ export async function startCheckout(
 	// for accounts created before Dodo existed (no dodoCustomerId yet), instead of
 	// relying on customer-id matching alone.
 	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
-	if (res?.error) throw new Error(res.error.message ?? 'Could not start checkout.');
+	if (res?.error) {
+		// The server 409s when an active paid source already exists — e.g. a repeat
+		// signup still inside a `noFreeTrial` trial (active sub, but no AI access yet).
+		// Route them to the portal to manage/pay instead of a dead-end error toast.
+		if (res.error.status === 409 || res.error.code === 'ALREADY_SUBSCRIBED') {
+			await openBillingPortal();
+			return;
+		}
+		throw new Error(res.error.message ?? 'Could not start checkout.');
+	}
 	const url = res?.data?.url;
 	if (url) {
 		await openBillingUrl(url);

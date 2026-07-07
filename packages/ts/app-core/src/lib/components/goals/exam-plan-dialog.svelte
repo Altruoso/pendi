@@ -8,7 +8,9 @@
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Plus, Sparkles, X } from '@lucide/svelte';
+	import { PendiAiError } from '@pendi/client';
 	import { api } from '$lib/api.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { WEEKDAYS } from '$lib/components/settings/labels.js';
 
 	// The manual exam form — the real door (PRODUCT.md principle 7). Presets
@@ -226,8 +228,19 @@
 			} else {
 				toast.info("Couldn't find details for that one. Fill it in below.");
 			}
-		} catch {
-			toast.error("Couldn't reach the AI just now. The form still works.");
+		} catch (err) {
+			if (err instanceof PendiAiError) {
+				// Not entitled / over budget: hide the AI affordance and stay warm — the
+				// manual form is the real door and keeps working either way.
+				aiHidden = true;
+				toast.info(
+					err.isQuota
+						? 'You’ve reached your Pendi AI limit for now. The form still works.'
+						: 'Pendi AI can autofill this. The form still works either way.'
+				);
+			} else {
+				toast.error("Couldn't reach the AI just now. The form still works.");
+			}
 		} finally {
 			aiBusy = false;
 		}
@@ -298,9 +311,10 @@
 		<div class="space-y-1">
 			<div class="flex items-center justify-between gap-2">
 				<Label for="exam-label">What is it?</Label>
-				{#if !aiHidden}
+				{#if !aiHidden && subscription.aiEntitled}
 					<!-- AI is the optional fast path; the form is the door. Fills the
-						     same fields you could type, all still editable. -->
+						     same fields you could type, all still editable. Hidden for
+						     unentitled users so a click can't hit a paywall 402. -->
 					<Button
 						type="button"
 						variant="ghost"

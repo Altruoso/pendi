@@ -22,7 +22,7 @@
 	let {
 		onRedeemed,
 		title = 'Turn on Pendi AI',
-		blurb = 'Chat that plans your day, fills your forms, and keeps your life in one place. Start a free trial to switch it on. The rest of Pendi keeps working either way.'
+		blurb = 'Chat that plans your day, fills your forms, and keeps your life in one place. The rest of Pendi keeps working either way.'
 	}: {
 		onRedeemed?: () => void;
 		title?: string;
@@ -35,10 +35,17 @@
 	let code = $state('');
 	let redeeming = $state(false);
 
+	// A repeat/abuse signup is not trial-eligible, so never promise them a free
+	// trial: the CTA and price line adapt (the server would deny it anyway).
+	const eligible = $derived(subscription.trialEligible);
+	const ctaLabel = $derived(eligible ? 'Start free trial' : 'Subscribe');
 	const priceLine = $derived.by(() => {
 		if (!config?.enabled) return '';
 		const p = formatBillingPrice(config.price);
-		return `${config.trialDays}-day free trial, then ${p}/${billingIntervalShort(config.price)}. Cancel anytime.`;
+		const per = billingIntervalShort(config.price);
+		return eligible
+			? `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`
+			: `${p}/${per}. Cancel anytime.`;
 	});
 
 	onMount(async () => {
@@ -92,7 +99,7 @@
 	{/if}
 
 	<Button class="mt-5" onclick={trial} disabled={starting}>
-		{starting ? 'Opening…' : 'Start free trial'}
+		{starting ? 'Opening…' : ctaLabel}
 	</Button>
 
 	<Collapsible.Root bind:open={codeOpen} class="mt-4 w-full max-w-xs">

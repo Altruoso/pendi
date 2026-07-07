@@ -1384,6 +1384,10 @@ export type GenerateMotivationResponse = z.infer<
 export const EnrichAmenityResponse = z.object({
   category: AmenityCategory,
   tags: z.array(z.string()),
+  /** False when only the keyword heuristic ran (no key, or the user is not AI-
+   *  entitled / over budget) — the client keeps the deterministic tags and hides
+   *  the AI affordance rather than erroring. */
+  aiAvailable: z.boolean().optional(),
 });
 export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
 

@@ -22,7 +22,9 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
+	import { PendiAiError } from '@pendi/client';
 	import { api } from '$lib/api.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 
 	let {
 		open = $bindable(false),
@@ -163,8 +165,18 @@
 			} else {
 				toast.info("Couldn't draft steps for that. Adding them by hand works just as well.");
 			}
-		} catch {
-			toast.error("Couldn't draft steps just now.");
+		} catch (err) {
+			if (err instanceof PendiAiError) {
+				// Not entitled / over budget: stay warm and point at the manual path —
+				// steps by hand schedule exactly the same (docs/PROJECTS.md).
+				toast.info(
+					err.isQuota
+						? 'You’ve reached your Pendi AI limit for now. Add steps by hand; the schedule works the same.'
+						: 'Pendi AI can draft steps. Add them by hand; the schedule works the same.'
+				);
+			} else {
+				toast.error("Couldn't draft steps just now.");
+			}
 		} finally {
 			drafting = false;
 		}
@@ -296,17 +308,21 @@
 						>
 							<Plus class="size-3.5" /> Add one
 						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-7 gap-1.5 text-xs"
-							disabled={!$formData.title.trim() || drafting}
-							aria-label="Draft steps with AI"
-							onclick={draftSteps}
-						>
-							<Sparkles class="size-3.5" />
-							{drafting ? 'Drafting…' : 'Draft steps'}
-						</Button>
+						{#if subscription.aiEntitled}
+							<!-- Optional accelerator; hidden for unentitled users so a click
+								     can't hit a paywall 402. Steps by hand schedule the same. -->
+							<Button
+								variant="outline"
+								size="sm"
+								class="h-7 gap-1.5 text-xs"
+								disabled={!$formData.title.trim() || drafting}
+								aria-label="Draft steps with AI"
+								onclick={draftSteps}
+							>
+								<Sparkles class="size-3.5" />
+								{drafting ? 'Drafting…' : 'Draft steps'}
+							</Button>
+						{/if}
 					</span>
 				</div>
 				{#if $formData.steps.length}

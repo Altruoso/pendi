@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { ClassifyGameResponse } from '@pendi/types';
 import { classifyGameHeuristic } from '@pendi/engine';
+import { EntitlementService } from '@pendi/billing';
 import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
@@ -32,10 +33,25 @@ export class GameClassifierService {
   constructor(
     private readonly cache: CacheService,
     private readonly hub: ModelHubService,
+    @Optional() private readonly ent?: EntitlementService,
   ) {}
 
   get aiAvailable(): boolean {
     return this.hub.isAvailable('game-classify');
+  }
+
+  /** Whether the paid AI refinement may run: entitled AND within budget. The
+   *  heuristic classification is always returned regardless (AI.md); a 429
+   *  degrades to it. Open-access / no entitlement layer → allowed. */
+  private async aiAllowed(userId?: string): Promise<boolean> {
+    if (!this.ent || !userId) return true;
+    if (!(await this.ent.isAiEntitled(userId))) return false;
+    try {
+      await this.ent.enforceRateLimit(userId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async classify(
@@ -54,6 +70,11 @@ export class GameClassifierService {
       tags: h.tags,
     };
     if (!aiAvailable) return heuristic;
+    // Heuristic disposition is the open floor; AI refinement is the paid layer, so
+    // an unentitled / over-budget user keeps the heuristic (aiAvailable:false)
+    // instead of a 402 that would kill open-ended marking + the amenity chip.
+    if (!(await this.aiAllowed(userId)))
+      return { ...heuristic, aiAvailable: false };
     const cacheKey = `game:classify:v1:${title.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<ClassifyGameResponse>(cacheKey);
     if (cached) return { ...cached, aiAvailable: true };

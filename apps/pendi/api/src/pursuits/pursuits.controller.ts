@@ -24,8 +24,6 @@ import {
 } from '@pendi/types';
 import { sortPursuits } from '@pendi/engine';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
-import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { PursuitsService } from './pursuits.service';
 import { GameClassifierService } from './game-classifier.service';
 
@@ -133,9 +131,11 @@ export class PursuitsController {
     return { ok: true };
   }
 
-  /** Open-ended setup (amenity) or finishable story (pursuit)? */
+  /** Open-ended setup (amenity) or finishable story (pursuit)?
+   *  NOT AiEntitled/RateLimit-guarded: classifyGameHeuristic is the open floor
+   *  every user keeps (AI.md); the service gates the AI refinement on entitlement
+   *  + budget internally, so an unentitled user gets the heuristic, not a 402. */
   @Post('classify')
-  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async classify(
     @Body() body: unknown,
     @CurrentUserId() userId: string,

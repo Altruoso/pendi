@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
+import { EntitlementService } from '@pendi/billing';
 import {
   EnrichAmenityResponse,
   ExamSuggestion,
@@ -55,6 +56,7 @@ export class SuggestService {
     config: ConfigService,
     private readonly cache: CacheService,
     private readonly hub: ModelHubService,
+    @Optional() private readonly ent?: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -64,6 +66,23 @@ export class SuggestService {
 
   get aiAvailable(): boolean {
     return this.client !== null;
+  }
+
+  /**
+   * Whether the PAID AI refinement may run for this user: entitled AND within the
+   * rolling budget. The deterministic heuristic floor is always returned anyway
+   * (AI.md: AI is a feature, never a gate), so a 429 here degrades to the
+   * heuristic rather than erroring. Open-access / no entitlement layer → allowed.
+   */
+  private async aiAllowed(userId?: string): Promise<boolean> {
+    if (!this.ent || !userId) return true;
+    if (!(await this.ent.isAiEntitled(userId))) return false;
+    try {
+      await this.ent.enforceRateLimit(userId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** AI-personalized suggestions to supplement the curated presets. */
@@ -328,11 +347,17 @@ export class SuggestService {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
+      aiAvailable: false,
     };
     if (!this.hub.isAvailable('amenity-enrich')) return heuristic;
+    // The keyword heuristic above is the OPEN floor every user gets; the AI polish
+    // on top is the paid layer. An unentitled / over-budget user keeps the
+    // heuristic (aiAvailable:false) instead of a 402 that would strand their
+    // amenity as category:'other', tags:[] and quietly degrade engine placement.
+    if (!(await this.aiAllowed(userId))) return heuristic;
     const cacheKey = `amenity:enrich:v1:${label.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);
-    if (cached) return cached;
+    if (cached) return { ...cached, aiAvailable: true };
     try {
       const res = await this.hub.complete(
         'amenity-enrich',
@@ -346,7 +371,10 @@ export class SuggestService {
       );
       const parsed = parseEnrich(res?.json);
       if (!parsed) return heuristic;
-      const merged = mergeEnrich(heuristic, parsed);
+      const merged: EnrichAmenityResponse = {
+        ...mergeEnrich(heuristic, parsed),
+        aiAvailable: true,
+      };
       await this.cache.setJson(cacheKey, merged, 7 * 24 * 3600);
       return merged;
     } catch (err) {

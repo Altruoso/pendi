@@ -101,8 +101,11 @@ export class SuggestController {
     return this.suggest.suggestProjectPlan(parsed.data);
   }
 
+  // Deliberately NOT AiEntitled/RateLimit-guarded: enrichAmenity has a keyword
+  // heuristic floor (category + capability tags) every user must keep (AI.md).
+  // The service gates the AI polish on entitlement + budget internally, so an
+  // unentitled user still gets the deterministic tags instead of a 402.
   @Post('amenities/enrich')
-  @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async enrich(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
