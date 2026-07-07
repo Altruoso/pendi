@@ -90,13 +90,6 @@
 			: 'Manage or cancel in Google Play: open the Play Store, tap your profile, then Payments & subscriptions.'
 	);
 
-	const usage = $derived(subscription.usage);
-	const usagePct = $derived.by(() => {
-		const u = usage;
-		if (!u || u.tokenBudget == null || u.tokenBudget <= 0) return 0;
-		return Math.min(100, Math.round((u.tokensUsed / u.tokenBudget) * 100));
-	});
-
 	async function portal() {
 		opening = true;
 		try {
@@ -161,20 +154,6 @@
 					</div>
 				</div>
 			</div>
-
-			{#if usage && usage.tokenBudget != null}
-				<div class="mt-4">
-					<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							class="h-full rounded-full bg-primary transition-all"
-							style="width: {usagePct}%"
-						></div>
-					</div>
-					<p class="mt-1.5 text-xs text-muted-foreground">
-						{usagePct}% of your AI allowance used (rolling {usage.periodDays}-day window)
-					</p>
-				</div>
-			{/if}
 		</div>
 
 		{#if subscription.billingWarning}
