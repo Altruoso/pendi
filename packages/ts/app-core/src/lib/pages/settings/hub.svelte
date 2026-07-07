@@ -15,6 +15,7 @@
 		Bell,
 		ShieldAlert,
 		Library,
+		CreditCard,
 		ChevronRight
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
@@ -79,6 +80,14 @@
 			desc: 'App lock and on-device keys.'
 		},
 		{
+			// Hosted only — standalone (on-device / BYOK) has nothing to bill, so
+			// it's filtered out below.
+			href: '/settings/subscription',
+			icon: CreditCard,
+			title: 'Subscription',
+			desc: 'Your Pendi AI plan, billing, and access codes.'
+		},
+		{
 			href: '/settings/about',
 			icon: Info,
 			title: 'About & credits',
@@ -96,8 +105,13 @@
 	];
 
 	const text = (d: string | (() => string)) => (typeof d === 'function' ? d() : d);
+	// Standalone (on-device / BYOK) has no server to bill through, so the paywall
+	// and its Subscription surface don't apply.
+	const local = $derived(runtime.mode() === 'on-device' || runtime.mode() === 'byok');
 	const visibleSections = $derived(
-		sections.filter((s) => s.href !== '/settings/health' || health.visible)
+		sections
+			.filter((s) => s.href !== '/settings/health' || health.visible)
+			.filter((s) => s.href !== '/settings/subscription' || !local)
 	);
 
 	async function logout() {

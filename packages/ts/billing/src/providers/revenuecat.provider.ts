@@ -1,0 +1,212 @@
+import { Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { NormalizedSubEvent, SubStatus } from "@pendi/types";
+import type {
+  BillingProvider,
+  BillingRef,
+  RefundOpts,
+} from "../billing-provider";
+
+/**
+ * The single RevenueCat adapter for BOTH stores (iOS + Android). Store
+ * attribution comes from the RC event's own `store` field, so there is nothing
+ * platform-specific here — the mobile issues (#99/#100) own only their client.
+ *
+ * Reconcile-via-GET hits `GET /v1/subscribers/{app_user_id}` (app_user_id ===
+ * our userId). Webhooks are parsed by `parseWebhook`; the public webhook
+ * controller verifies the shared secret and hands events to `applyEvent`.
+ */
+export class RevenueCatBillingProvider implements BillingProvider {
+  readonly kind = "rc" as const;
+  private readonly log = new Logger(RevenueCatBillingProvider.name);
+  private readonly apiKey?: string;
+  private readonly entitlementId: string;
+
+  constructor(private readonly config: ConfigService) {
+    this.apiKey = this.config.get<string>("REVENUECAT_API_KEY");
+    this.entitlementId =
+      this.config.get<string>("REVENUECAT_ENTITLEMENT_ID") ?? "pendi_ai";
+  }
+
+  /** Configured once an RC API key is present (mobile store validation live). */
+  get configured(): boolean {
+    return !!this.apiKey;
+  }
+
+  /** Authoritative remote state for a user. Null when RC is unconfigured or the
+   *  subscriber has no relevant entitlement. Throws on a transient API failure
+   *  so `applyEvent` releases its claim and RC retries. */
+  async getRemoteState(userId: string): Promise<NormalizedSubEvent | null> {
+    if (!this.apiKey) return null;
+    const res = await fetch(
+      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
+      { headers: { Authorization: `Bearer ${this.apiKey}` } },
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(`RevenueCat GET subscriber ${res.status}`);
+    }
+    const body = (await res.json()) as RcSubscriberResponse;
+    const ent = body.subscriber?.entitlements?.[this.entitlementId];
+    if (!ent) {
+      return {
+        provider: "rc",
+        userId,
+        status: "expired",
+        eventId: `rc-reconcile-${userId}-none`,
+        environment: "production",
+      };
+    }
+    // Environment isolation: a sandbox / TestFlight receipt validated through
+    // the IAP path must NOT grant production entitlement. RC reports sandbox-ness
+    // on the SUBSCRIPTION (or the non-subscription transaction for a one-time
+    // grant), not the entitlement, so resolve it via the entitlement's linked
+    // product across both maps. Only genuinely-absent backing data falls back to
+    // 'production' (so a real prod sub is never dropped). The webhook path
+    // already reads the real environment from the event.
+    const productId = ent.product_identifier;
+    const sub = productId
+      ? body.subscriber?.subscriptions?.[productId]
+      : undefined;
+    const nonSubs = productId
+      ? body.subscriber?.non_subscriptions?.[productId]
+      : undefined;
+    const isSandbox =
+      sub?.is_sandbox === true ||
+      (Array.isArray(nonSubs) && nonSubs.some((t) => t?.is_sandbox === true));
+    const env: NormalizedSubEvent["environment"] = isSandbox
+      ? "sandbox"
+      : "production";
+    const expiresAt = ent.expires_date ?? undefined;
+    const active = !expiresAt || Date.parse(expiresAt) > Date.now();
+    return {
+      provider: "rc",
+      userId,
+      status: active ? "active" : "expired",
+      expiresAt,
+      store: ent.store,
+      subId: ent.product_identifier,
+      eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
+      environment: env,
+    };
+  }
+
+  /**
+   * Delete the RC subscriber (GDPR erase + stop any re-grant). Keyed by
+   * app_user_id === our userId, so the deletion retry cron can still call this
+   * with the tombstone's userId after the account row is gone. A store sub may
+   * still bill until the user cancels in the store — we can only stop OUR
+   * re-grant, hence the warning surfaced elsewhere.
+   */
+  async deleteCustomer(ref: BillingRef): Promise<void> {
+    if (!this.apiKey) return;
+    const res = await fetch(
+      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(ref.userId)}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${this.apiKey}` } },
+    );
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`RevenueCat DELETE subscriber ${res.status}`);
+    }
+  }
+
+  /** Store refunds happen ONLY in the App Store / Google Play — we cannot issue
+   *  them server-side. Throw so the admin action surfaces a clear message rather
+   *  than silently appearing to succeed. */
+  async refund(_ref: BillingRef, _opts?: RefundOpts): Promise<void> {
+    throw new Error(
+      "Store refunds must be issued in the App Store or Google Play — Pendi cannot refund a store subscription.",
+    );
+  }
+
+  /** Map an RC webhook body to normalized event(s). */
+  parseWebhook(payload: unknown): NormalizedSubEvent | null {
+    const evt = (payload as { event?: RcWebhookEvent })?.event;
+    if (!evt?.app_user_id || !evt.type) return null;
+    // A store refund surfaces as a CANCELLATION whose cancellation_reason is
+    // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
+    // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
+    // a plain UNSUBSCRIBE gets) so access ends now and abuse is flagged. RC does
+    // not send an `expiration_reason` of REFUND, but keep it as a defensive
+    // fallback. Validate against live RC payloads when the mobile clients ship
+    // (#99/#100).
+    const refunded =
+      (evt.type === "CANCELLATION" &&
+        evt.cancellation_reason === "CUSTOMER_SUPPORT") ||
+      (evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND");
+    const status = refunded ? "refunded" : RC_STATUS[evt.type];
+    if (!status) return null; // informational events (e.g. TEST) → ignore
+    const expiresAt = evt.expiration_at_ms
+      ? new Date(evt.expiration_at_ms).toISOString()
+      : undefined;
+    const graceUntil = evt.grace_period_expiration_at_ms
+      ? new Date(evt.grace_period_expiration_at_ms).toISOString()
+      : undefined;
+    const trialing = evt.period_type === "TRIAL";
+    return {
+      provider: "rc",
+      userId: evt.app_user_id,
+      status: trialing && status === "active" ? "trialing" : status,
+      expiresAt,
+      graceUntil,
+      store: evt.store,
+      subId: evt.product_id,
+      eventId:
+        evt.id ??
+        `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ""}`,
+      environment: evt.environment === "SANDBOX" ? "sandbox" : "production",
+      // REFUND_REVERSED is the explicit reversal that may lift a sticky
+      // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
+      // does, even though both map to `active`).
+      reversal: evt.type === "REFUND_REVERSED" || undefined,
+    };
+  }
+}
+
+/** RC status mapping — event type → normalized status. */
+const RC_STATUS: Record<string, SubStatus | undefined> = {
+  INITIAL_PURCHASE: "active",
+  RENEWAL: "active",
+  UNCANCELLATION: "active",
+  PRODUCT_CHANGE: "active",
+  SUBSCRIPTION_EXTENDED: "active",
+  NON_RENEWING_PURCHASE: "active",
+  CANCELLATION: "canceled", // auto-renew off; access kept until expiration
+  EXPIRATION: "expired",
+  BILLING_ISSUE: "grace",
+  SUBSCRIPTION_PAUSED: "paused",
+  REFUND_REVERSED: "active",
+};
+
+interface RcEntitlement {
+  expires_date?: string | null;
+  product_identifier?: string;
+  store?: string;
+}
+interface RcSubscription {
+  is_sandbox?: boolean;
+}
+interface RcSubscriberResponse {
+  subscriber?: {
+    entitlements?: Record<string, RcEntitlement>;
+    subscriptions?: Record<string, RcSubscription>;
+    /** One-time / non-renewing purchases: product id → transactions. */
+    non_subscriptions?: Record<string, RcSubscription[]>;
+  };
+}
+interface RcWebhookEvent {
+  id?: string;
+  type: string;
+  app_user_id: string;
+  store?: string;
+  product_id?: string;
+  period_type?: string;
+  environment?: string;
+  expiration_reason?: string;
+  /** On a CANCELLATION: UNSUBSCRIBE | BILLING_ERROR | DEVELOPER_INITIATED |
+   *  PRICE_INCREASE | CUSTOMER_SUPPORT | SUBSCRIPTION_PAUSED | UNKNOWN. A
+   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). */
+  cancellation_reason?: string;
+  expiration_at_ms?: number;
+  grace_period_expiration_at_ms?: number;
+  event_timestamp_ms?: number;
+}

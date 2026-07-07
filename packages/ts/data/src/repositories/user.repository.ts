@@ -46,6 +46,27 @@ export class UserRepository extends BaseRepository {
     return (await this.publicById(userId))?.email ?? null;
   }
 
+  /** Resolve our userId from the Dodo customer id (stored on the Better Auth
+   *  `user` row by the Dodo plugin's `createCustomerOnSignUp`). Used to map an
+   *  incoming Dodo webhook back to the account. */
+  async byDodoCustomerId(customerId: string): Promise<string | null> {
+    const [rows] = await this.db.query<[{ id?: unknown }[]]>(
+      `SELECT meta::id(id) AS id FROM user WHERE dodoCustomerId = $cid LIMIT 1;`,
+      { cid: customerId },
+    );
+    return rows?.[0]?.id != null ? String(rows[0].id) : null;
+  }
+
+  /** Every account id (billing backfill / admin sweeps). */
+  async allIds(): Promise<string[]> {
+    const [rows] = await this.db.query<[{ id?: unknown }[]]>(
+      `SELECT meta::id(id) AS id FROM user;`,
+    );
+    return (rows ?? [])
+      .map((r) => (r?.id != null ? String(r.id) : ""))
+      .filter(Boolean);
+  }
+
   /** The Better Auth `user.image` (an OAuth provider's picture URL), or null. */
   async imageById(userId: string): Promise<string | null> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(

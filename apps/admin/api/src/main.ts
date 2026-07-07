@@ -1,6 +1,10 @@
 import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { ConfigService } from '@nestjs/config';
+import type { MicroserviceOptions } from '@nestjs/microservices';
+import { realtimeConsumerOptions } from '@pendi/events';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -23,6 +27,25 @@ async function bootstrap() {
   // Translate SIGTERM/SIGINT into Nest lifecycle hooks so DB connections close
   // cleanly on container stop (see DbService / AdminAuthModule onModuleDestroy).
   app.enableShutdownHooks();
+
+  // Consume admin-facing cues off the RabbitMQ bus (a transient, per-instance
+  // queue bound to the topic exchange → `realtime.admin.#`) and fan them to the
+  // admin dashboard's SSE. Only when a broker is configured.
+  const rabbitUrl = app.get(ConfigService).get<string>('RABBITMQ_URL')?.trim();
+  if (rabbitUrl) {
+    try {
+      app.connectMicroservice<MicroserviceOptions>(
+        realtimeConsumerOptions(rabbitUrl, 'pendi.realtime.admin'),
+        { inheritAppConfig: true },
+      );
+      await app.startAllMicroservices();
+    } catch (err) {
+      // Best-effort: a broker hiccup must never keep the admin API from booting.
+      new Logger('Bootstrap').warn(
+        `Event bus consumer not started: ${(err as Error).message}`,
+      );
+    }
+  }
 
   await app.listen(process.env.ADMIN_API_PORT ?? 3001);
 }

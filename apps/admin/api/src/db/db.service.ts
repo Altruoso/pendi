@@ -39,6 +39,8 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
       DEFINE TABLE IF NOT EXISTS admin_audit SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS admin_audit_at ON admin_audit FIELDS at;
       DEFINE INDEX IF NOT EXISTS admin_audit_entity ON admin_audit FIELDS entity;
+      DEFINE INDEX IF NOT EXISTS admin_audit_admin ON admin_audit FIELDS adminEmail;
+      DEFINE INDEX IF NOT EXISTS admin_audit_action ON admin_audit FIELDS action;
     `);
     this.connected = true;
     this.logger.log('Admin SurrealDB connected.');

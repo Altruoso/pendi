@@ -43,6 +43,12 @@ export class AdminGuard implements CanActivate {
   }
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    // This gate authorizes HTTP admins. RMQ event-bus handlers (@EventPattern)
+    // run in a non-HTTP context with no request/headers to authorize — and are
+    // reachable only from the internal broker, never an external caller — so let
+    // them through rather than crashing on switchToHttp().
+    if (ctx.getType() !== 'http') return true;
+
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [
       ctx.getHandler(),
       ctx.getClass(),

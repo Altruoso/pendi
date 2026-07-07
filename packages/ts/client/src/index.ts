@@ -5,6 +5,8 @@ import {
   BalanceDay,
   BalanceReflectionResponse,
   ChatCapabilities,
+  ChatCommitRequest,
+  ChatCommitResult,
   ChatMessage,
   ChatStreamEvent,
   RealtimeEvent,
@@ -139,6 +141,9 @@ import {
   SuggestProjectPlanResponse,
   ProjectInvite,
   ProjectHandoff,
+  EntitlementDTO,
+  PublicBillingConfig,
+  UsageSummary,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies).
@@ -156,6 +161,48 @@ function sendPayload(b: SendMessageBody): Record<string, unknown> {
 }
 
 export type { ConnectivityMode } from "@pendi/types";
+
+/** 402 body code — the hosted user isn't AI-entitled. The client maps this to a
+ *  warm upsell CTA, never a raw "unavailable". Mirrors the API's constant. */
+export const AI_ENTITLEMENT_REQUIRED = "AI_ENTITLEMENT_REQUIRED";
+/** 429 body code — an entitled user is over their token budget / burst cap. The
+ *  client maps this to a warm "limit reached, resets in N" state — NEVER an
+ *  upsell (upselling an already-paying user is wrong). Mirrors the API's constant. */
+export const AI_QUOTA_EXCEEDED = "AI_QUOTA_EXCEEDED";
+
+/**
+ * Thrown by hosted-AI calls the paywall/quota layer rejects (HTTP 402/429).
+ * Callers branch on `code` — an entitlement miss becomes an upsell affordance,
+ * a quota miss becomes a warm resets-soon notice. Accelerators that already have
+ * a deterministic fallback (motivation lines, "more ideas", the re-tune judge)
+ * swallow it and degrade instead (AI is a feature, never a gate).
+ */
+export class PendiAiError extends Error {
+  readonly code: typeof AI_ENTITLEMENT_REQUIRED | typeof AI_QUOTA_EXCEEDED;
+  readonly status: number;
+  /** Rolling usage summary, present on a quota (429) rejection when known. */
+  readonly usage?: UsageSummary;
+  constructor(
+    code: typeof AI_ENTITLEMENT_REQUIRED | typeof AI_QUOTA_EXCEEDED,
+    status: number,
+    message: string,
+    usage?: UsageSummary,
+  ) {
+    super(message);
+    this.name = "PendiAiError";
+    this.code = code;
+    this.status = status;
+    this.usage = usage;
+  }
+  /** The hosted user needs an active subscription (402) → upsell. */
+  get isEntitlement(): boolean {
+    return this.code === AI_ENTITLEMENT_REQUIRED;
+  }
+  /** An entitled user hit their limit (429) → warm resets-soon, never upsell. */
+  get isQuota(): boolean {
+    return this.code === AI_QUOTA_EXCEEDED;
+  }
+}
 
 /** A bearer token, or a function that returns the current one (for dynamic auth). */
 export type TokenSource = string | (() => string | undefined);
@@ -234,29 +281,64 @@ export class PendiClient {
     return res;
   }
 
+  /**
+   * Map a 402/429 hosted-AI rejection body to a typed {@link PendiAiError}, or
+   * null when the status/body isn't an AI-gate error. Shared by `json` and
+   * `chatStream` so every gated route surfaces the same typed error.
+   */
+  private aiGateError(status: number, text: string): PendiAiError | null {
+    if (status !== 402 && status !== 429) return null;
+    try {
+      const body = JSON.parse(text) as {
+        code?: string;
+        message?: string;
+        usage?: unknown;
+      };
+      if (
+        body?.code === AI_ENTITLEMENT_REQUIRED ||
+        body?.code === AI_QUOTA_EXCEEDED
+      ) {
+        const usage = UsageSummary.safeParse(body.usage);
+        return new PendiAiError(
+          body.code,
+          status,
+          body.message ?? "Pendi AI is unavailable right now.",
+          usage.success ? usage.data : undefined,
+        );
+      }
+    } catch {
+      /* non-JSON body — not an AI-gate error */
+    }
+    return null;
+  }
+
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.request(path, init);
     if (!res.ok) {
-      // Surface the server's reason (NestJS puts it in `message`, which may be a
-      // string or an array of validation issues) so callers don't just see a bare
-      // status code.
-      let detail = "";
+      // Read the body once, then branch: a hosted-AI 402/429 becomes a typed
+      // PendiAiError the UI maps to an upsell / warm-limit state; anything else
+      // surfaces the server's reason (NestJS puts it in `message`, which may be a
+      // string or an array of validation issues).
+      let text = "";
       try {
-        const text = await res.text();
-        if (text) {
-          try {
-            const body = JSON.parse(text) as { message?: unknown };
-            const msg = body?.message;
-            detail =
-              msg == null
-                ? `: ${text.slice(0, 300)}`
-                : `: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
-          } catch {
-            detail = `: ${text.slice(0, 300)}`;
-          }
-        }
+        text = await res.text();
       } catch {
         /* body unreadable */
+      }
+      const gate = this.aiGateError(res.status, text);
+      if (gate) throw gate;
+      let detail = "";
+      if (text) {
+        try {
+          const body = JSON.parse(text) as { message?: unknown };
+          const msg = body?.message;
+          detail =
+            msg == null
+              ? `: ${text.slice(0, 300)}`
+              : `: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
+        } catch {
+          detail = `: ${text.slice(0, 300)}`;
+        }
       }
       throw new Error(
         `Pendi API ${res.status} ${res.statusText} for ${path}${detail}`,
@@ -673,11 +755,18 @@ export class PendiClient {
     await this.del(`/health/snapshot`);
   }
 
-  /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.) */
+  /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.)
+   *  A paywall/quota rejection degrades to "don't offer a re-tune", never an error. */
   async assessPlan(date: string, change: string): Promise<AssessPlanResponse> {
-    return AssessPlanResponse.parse(
-      await this.post(`/plans/assess`, { date, change }),
-    );
+    try {
+      return AssessPlanResponse.parse(
+        await this.post(`/plans/assess`, { date, change }),
+      );
+    } catch (e) {
+      if (e instanceof PendiAiError)
+        return { recommend: false, reason: "", aiAvailable: false };
+      throw e;
+    }
   }
 
   /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
@@ -715,21 +804,42 @@ export class PendiClient {
 
   // ── Suggestions & media search ───────────────────────────────────────────
 
-  /** AI "more ideas" for goals / amenities / feeds (empty when no key configured). */
-  async suggest(kind: SuggestKind): Promise<SuggestResponse> {
-    return SuggestResponse.parse(await this.post(`/suggest`, { kind }));
+  /** AI "more ideas" for goals / amenities / feeds (empty when no key configured).
+   *  A hosted paywall/quota rejection degrades to the same "no AI" answer, so the
+   *  suggestions surface simply shows nothing extra rather than erroring.
+   *  `profile` carries the in-progress onboarding form so suggestions work before
+   *  a profile row is saved; omit it once a profile exists (the server uses that). */
+  async suggest(
+    kind: SuggestKind,
+    profile?: OnboardingProfile,
+  ): Promise<SuggestResponse> {
+    try {
+      return SuggestResponse.parse(
+        await this.post(`/suggest`, { kind, ...(profile ? { profile } : {}) }),
+      );
+    } catch (e) {
+      if (e instanceof PendiAiError)
+        return { aiAvailable: false, goals: [], amenities: [], feeds: [] };
+      throw e;
+    }
   }
 
   /** One warm motivational line, sized to the caller (`maxWords` for small tiles;
-   *  `seed` shuffles). Returns null when no key is configured — the caller falls
-   *  back to its own warm lines (the deterministic lines are never gated by this). */
+   *  `seed` shuffles). Returns null when no key is configured OR the hosted user
+   *  isn't entitled / is over quota — the caller falls back to its own warm lines
+   *  (the deterministic lines are never gated by this). */
   async generateMotivation(
     opts: { maxWords?: number; seed?: number } = {},
   ): Promise<string | null> {
-    const res = GenerateMotivationResponse.parse(
-      await this.post(`/motivation`, opts),
-    );
-    return res.text;
+    try {
+      const res = GenerateMotivationResponse.parse(
+        await this.post(`/motivation`, opts),
+      );
+      return res.text;
+    } catch (e) {
+      if (e instanceof PendiAiError) return null;
+      throw e;
+    }
   }
 
   /** Capability tags + category for a free-text amenity label. */
@@ -1632,6 +1742,79 @@ export class PendiClient {
     await this.del(`/chat`);
   }
 
+  /** Confirm ONE previewed change — commit just this card's form (not the whole
+   *  turn's batch) by re-running its tool with confirm forced on. */
+  async commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
+    return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
+  }
+
+  /** Dismiss ONE previewed change durably — flag the stored card so a reopened
+   *  or reloaded chat shows it settled ("not done") instead of re-offering the
+   *  buttons. The mirror of {@link commitToolCard}. */
+  async dismissToolCard(commit: ChatCommitRequest): Promise<void> {
+    await this.post(`/chat/dismiss`, commit);
+  }
+
+  // ── Billing & entitlement (the hosted-AI paywall) ─────────────────────────
+  // The paywall gates ONLY Pendi-hosted AI. BYOK / on-device are exempt — the
+  // native local adapter returns a fully-entitled result so local is never
+  // paywalled. `subscription.changed` (SSE) tells the client to refetch this.
+
+  /** The signed-in user's authoritative entitlement view. */
+  async getEntitlement(): Promise<EntitlementDTO> {
+    return EntitlementDTO.parse(await this.json(`/subscription`));
+  }
+
+  /** Redeem an access code (reviewer / tester bypass) → free `comp` access. */
+  async redeemCode(code: string): Promise<EntitlementDTO> {
+    return EntitlementDTO.parse(
+      await this.post(`/billing/redeem-code`, { code }),
+    );
+  }
+
+  /**
+   * Diagnostic beacon for a hosted-checkout RETURN outcome (success/fail/cancel).
+   * Writes one correlatable line to the API log and returns an `eventId` the
+   * return page shows the user, so a FAILED checkout is traceable instead of a
+   * silent redirect. Never changes entitlement (the webhook is the one writer).
+   */
+  async reportCheckoutOutcome(report: {
+    outcome: "succeeded" | "failed" | "cancelled" | "unknown";
+    status?: string;
+    reason?: string;
+    params?: Record<string, string>;
+  }): Promise<{ eventId: string }> {
+    return (await this.post(`/billing/checkout-report`, report)) as {
+      eventId: string;
+    };
+  }
+
+  /** Ask the server to reconcile a store purchase (via RevenueCat). The server
+   *  never trusts the client receipt — it pulls the authoritative state itself. */
+  async validateIap(
+    platform: "ios" | "android" | "macos",
+  ): Promise<EntitlementDTO> {
+    return EntitlementDTO.parse(
+      await this.post(`/billing/iap/validate`, { platform }),
+    );
+  }
+
+  /** Email/push the billing-management (Dodo portal) link — the escape hatch on
+   *  clients that can't self-manage the sub (e.g. a Dodo sub opened on iOS). */
+  async sendManagementLink(
+    action?: "cancel" | "update_card" | "price_consent",
+  ): Promise<{ sent: boolean }> {
+    return (await this.post(
+      `/billing/management-link`,
+      action ? { action } : {},
+    )) as { sent: boolean };
+  }
+
+  /** The public price slice the checkout / onboarding UI needs (no auth needed). */
+  async getPublicBillingConfig(): Promise<PublicBillingConfig> {
+    return PublicBillingConfig.parse(await this.json(`/config/billing`));
+  }
+
   // ── Messaging (friend DMs + circle threads) ──────────────────────────────
 
   /** The unified chat list: the pinned AI summary, then friend/circle threads. */
@@ -1962,6 +2145,7 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
+    opts?: { onboarding?: boolean },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -1981,10 +2165,28 @@ export class PendiClient {
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ message, client, ...(health ? { health } : {}) }),
+      body: JSON.stringify({
+        message,
+        client,
+        ...(health ? { health } : {}),
+        // First-run setup: the server opens by asking about commitments,
+        // practices, and amenities, and fills each via the tools.
+        ...(opts?.onboarding ? { onboarding: true } : {}),
+      }),
       signal,
     });
     if (!res.ok || !res.body) {
+      // A paywall/quota rejection lands before the stream opens (guards run
+      // first) — surface it typed so the chat shows an upsell (402) or a warm
+      // limit notice (429) rather than a generic "couldn't reach Pendi".
+      let text = "";
+      try {
+        text = await res.text();
+      } catch {
+        /* body unreadable */
+      }
+      const gate = this.aiGateError(res.status, text);
+      if (gate) throw gate;
       throw new Error(`Pendi API ${res.status} ${res.statusText} for /chat`);
     }
     yield* this.sseFrames(res, ChatStreamEvent);

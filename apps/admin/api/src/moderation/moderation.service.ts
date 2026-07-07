@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ContentReportRepository } from '@pendi/data';
+import { EventsPublisher } from '@pendi/events';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { clampPage, clampPageSize } from '../common/query';
@@ -25,6 +26,7 @@ export class ModerationService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly users: UsersService,
+    private readonly events: EventsPublisher,
   ) {
     this.reports = new ContentReportRepository(this.db);
   }
@@ -34,6 +36,7 @@ export class ModerationService {
     status?: string;
     page?: string;
     pageSize?: string;
+    q?: string;
   }): Promise<{
     rows: Record<string, unknown>[];
     total: number;
@@ -49,6 +52,7 @@ export class ModerationService {
       status,
       page,
       pageSize,
+      query.q?.trim() || undefined,
     );
 
     // Offender = the user a moderator would act on: a reported user directly,
@@ -121,6 +125,8 @@ export class ModerationService {
         note: body.note ?? null,
       },
     });
+    // Refresh the Moderation view in other open dashboards.
+    this.events.emitToAdmins({ type: 'moderation.changed' });
     return { ok: true };
   }
 
@@ -140,6 +146,7 @@ export class ModerationService {
       before: { status: report.status },
       after: { status: 'dismissed', note: body.note ?? null },
     });
+    this.events.emitToAdmins({ type: 'moderation.changed' });
     return { ok: true };
   }
 

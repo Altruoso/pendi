@@ -19,6 +19,7 @@
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -139,7 +140,9 @@
 	async function moreIdeas() {
 		aiLoading = true;
 		try {
-			const res = await api.suggest('amenities');
+			// Pass the in-progress form so ideas work mid-onboarding (no saved
+			// profile yet) and build on the bio/self-description the user just gave.
+			const res = await api.suggest('amenities', $state.snapshot($formData));
 			if (!res.aiAvailable) {
 				aiHidden = true;
 				toast.info('Connect an AI key to get personalized ideas.');
@@ -270,7 +273,7 @@
 				</div>
 			{/if}
 
-			{#if !aiHidden}
+			{#if !aiHidden && subscription.aiEntitled}
 				<Button
 					type="button"
 					variant="ghost"

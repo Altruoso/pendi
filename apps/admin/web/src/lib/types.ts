@@ -7,12 +7,17 @@ export type ColumnType =
 	| 'badges'
 	| 'json'
 	| 'id'
-	| 'user';
+	| 'user'
+	| 'ref';
 
 export interface ColumnDef {
 	key: string;
 	label: string;
 	type?: ColumnType;
+	/** For `type:'ref'` — the table the id in this column points at. */
+	ref?: string;
+	/** false ⇒ don't offer a sort header (the API would silently ignore it). */
+	sortable?: boolean;
 }
 
 export interface ResourceCaps {
@@ -99,6 +104,13 @@ export interface UserSignal {
 	severity: 'info' | 'warning';
 }
 
+/** A linked auth provider (Better Auth account row, read-only). */
+export interface ProviderLink {
+	providerId: string;
+	accountId: string;
+	linkedAt?: string | null;
+}
+
 export interface UserDetail {
 	user: Row & {
 		id: string;
@@ -111,11 +123,14 @@ export interface UserDetail {
 		hasAvatar?: boolean;
 		banned?: boolean;
 		bannedReason?: string | null;
+		providers?: ProviderLink[];
 	};
 	profile: Row | null;
 	counts: Record<string, number>;
 	signals: UserSignal[];
 }
+
+export type UserListFilter = 'unverified' | 'onboarding' | 'inactive' | 'banned';
 
 export interface ListParams {
 	page?: number;
@@ -126,4 +141,62 @@ export interface ListParams {
 	userId?: string;
 	filterField?: string;
 	filterValue?: string;
+	/** Users list only — the Overview signal deep-link filters. */
+	filter?: UserListFilter | '';
+	/** Users list only — subscription tier + billing-provider slot filters. */
+	tier?: SubTier | '';
+	provider?: 'dodo' | 'rc' | '';
+}
+
+// ── Billing roster / metering ────────────────────────────────────────────────
+
+export type SubTier = 'free' | 'trial' | 'paid' | 'comp';
+export type SubStatus =
+	| 'trialing'
+	| 'active'
+	| 'grace'
+	| 'paused'
+	| 'refunded'
+	| 'disputed'
+	| 'canceled'
+	| 'expired';
+export type SubSource = 'dodo' | 'rc' | 'comp';
+
+export interface SubscriptionSummary {
+	activeSource: SubSource | null;
+	displayStatus: SubStatus | null;
+	effectiveTier: SubTier;
+	aiEntitledNow: boolean;
+}
+
+export interface SubscriptionRow extends Row {
+	id: string;
+	tier?: SubTier;
+	aiEntitled?: boolean;
+	managementPlatform?: string;
+	updatedAt?: string;
+	holder: { email: string; name: string; image?: string };
+	summary: SubscriptionSummary;
+	/** True when the stored tier/aiEntitled disagree with the point-in-time
+	 *  summary (stale between reconcile crons) — display-only. */
+	drift: boolean;
+}
+
+export interface SubscriptionListParams {
+	page?: number;
+	pageSize?: number;
+	q?: string;
+	tier?: SubTier | '';
+	status?: SubStatus | '';
+	source?: SubSource | '';
+	sort?: string;
+	dir?: 'asc' | 'desc';
+}
+
+export interface AiUsageOverview {
+	days: number;
+	sinceDay: string;
+	totalTokens: number;
+	daily: Array<{ day: string; tokens: number }>;
+	topUsers: Array<{ user: string; tokens: number; email: string; name: string }>;
 }

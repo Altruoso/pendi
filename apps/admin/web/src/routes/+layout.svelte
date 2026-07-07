@@ -1,29 +1,29 @@
 <script lang="ts">
 	import './layout.css';
 	import { onMount } from 'svelte';
+	import { browser } from '$app/environment';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { Toaster } from '@pendi/ui/sonner';
 	import { Button } from '@pendi/ui/button';
-	import {
-		LayoutDashboard,
-		Users,
-		Boxes,
-		Rss,
-		Database,
-		ScrollText,
-		Flag,
-		Cpu,
-		Settings,
-		LogOut,
-		ShieldCheck
-	} from '@lucide/svelte';
+	import { LogOut, Search, ShieldCheck } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte';
+	import { live } from '$lib/live.svelte';
+	import { NAV_GROUPS, NAV_ITEMS, isNavActive } from '$lib/nav';
+	import CommandPalette from '$lib/components/command-palette.svelte';
 
 	let { children } = $props();
 
 	onMount(() => {
 		void auth.restore();
+	});
+
+	// Open the live-updates SSE stream while signed in; stop on logout/teardown.
+	$effect(() => {
+		if (browser && auth.isLoggedIn) {
+			live.start();
+			return () => live.stop();
+		}
 	});
 
 	// Public pages that render bare (no shell) and aren't gated by the session:
@@ -41,21 +41,18 @@
 		else if (auth.isLoggedIn && path === '/login') void goto('/');
 	});
 
-	const nav = [
-		{ href: '/', label: 'Overview', icon: LayoutDashboard },
-		{ href: '/users', label: 'Users', icon: Users },
-		{ href: '/moderation', label: 'Moderation', icon: Flag },
-		{ href: '/circles', label: 'Circles', icon: Boxes },
-		{ href: '/feeds', label: 'Feeds', icon: Rss },
-		{ href: '/data', label: 'Data', icon: Database },
-		{ href: '/audit', label: 'Audit log', icon: ScrollText },
-		{ href: '/model-hub', label: 'Model hub', icon: Cpu },
-		{ href: '/settings', label: 'Settings', icon: Settings }
-	];
+	const isActive = (href: string) => isNavActive(page.url.pathname, href);
 
-	function isActive(href: string): boolean {
-		const p = page.url.pathname;
-		return href === '/' ? p === '/' : p === href || p.startsWith(href + '/');
+	// The handler accepts Cmd or Ctrl; show the glyph that matches the OS.
+	const modKey =
+		browser && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K';
+
+	let paletteOpen = $state(false);
+	function onKeydown(e: KeyboardEvent) {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			paletteOpen = !paletteOpen;
+		}
 	}
 
 	async function signOut() {
@@ -63,6 +60,8 @@
 		await goto('/login');
 	}
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <Toaster position="bottom-right" />
 
@@ -73,24 +72,49 @@
 		Loading…
 	</div>
 {:else}
+	<CommandPalette bind:open={paletteOpen} />
 	<div class="flex min-h-screen bg-background">
 		<aside class="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r bg-card sm:flex">
 			<div class="flex items-center gap-2 px-4 py-4">
 				<ShieldCheck class="size-5 text-primary" />
 				<span class="font-semibold">Pendi Admin</span>
 			</div>
-			<nav class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2">
-				{#each nav as item (item.href)}
-					{@const Icon = item.icon}
-					<a
-						href={item.href}
-						class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm {isActive(item.href)
-							? 'bg-primary/10 font-medium text-primary'
-							: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+			<div class="px-2 pb-2">
+				<button
+					type="button"
+					class="flex w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+					onclick={() => (paletteOpen = true)}
+				>
+					<Search class="size-3.5" />
+					<span class="flex-1 text-left">Search…</span>
+					<kbd
+						class="pointer-events-none rounded border bg-muted px-1.5 font-mono text-[0.65rem] text-muted-foreground"
 					>
-						<Icon class="size-4" />
-						{item.label}
-					</a>
+						{modKey}
+					</kbd>
+				</button>
+			</div>
+			<nav class="min-h-0 flex-1 space-y-3 overflow-y-auto px-2 pb-2">
+				{#each NAV_GROUPS as group (group.label)}
+					<div class="space-y-0.5">
+						<p
+							class="px-3 pt-1 text-[0.65rem] font-semibold tracking-wider text-muted-foreground/70 uppercase"
+						>
+							{group.label}
+						</p>
+						{#each group.items as item (item.href)}
+							{@const Icon = item.icon}
+							<a
+								href={item.href}
+								class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm {isActive(item.href)
+									? 'bg-primary/10 font-medium text-primary'
+									: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+							>
+								<Icon class="size-4" />
+								{item.label}
+							</a>
+						{/each}
+					</div>
 				{/each}
 			</nav>
 			<div class="border-t p-3">
@@ -106,16 +130,30 @@
 				<span class="flex items-center gap-2 font-semibold">
 					<ShieldCheck class="size-5 text-primary" /> Pendi Admin
 				</span>
-				<Button variant="ghost" size="icon-sm" aria-label="Sign out" onclick={signOut}>
-					<LogOut />
-				</Button>
+				<div class="flex items-center gap-1">
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						aria-label="Search"
+						onclick={() => (paletteOpen = true)}
+					>
+						<Search />
+					</Button>
+					<Button variant="ghost" size="icon-sm" aria-label="Sign out" onclick={signOut}>
+						<LogOut />
+					</Button>
+				</div>
 			</header>
-			<nav class="flex gap-1 overflow-x-auto border-b bg-card px-2 py-1.5 sm:hidden">
-				{#each nav as item (item.href)}
+			<nav
+				class="flex gap-1 overflow-x-auto border-b bg-card px-2 py-1.5 sm:hidden"
+				aria-label="Sections"
+			>
+				{#each NAV_ITEMS as item (item.href)}
 					<a
 						href={item.href}
+						aria-current={isActive(item.href) ? 'page' : undefined}
 						class="rounded-lg px-3 py-1.5 text-sm whitespace-nowrap {isActive(item.href)
-							? 'bg-primary/10 text-primary'
+							? 'bg-primary/10 font-medium text-primary'
 							: 'text-muted-foreground'}">{item.label}</a
 					>
 				{/each}

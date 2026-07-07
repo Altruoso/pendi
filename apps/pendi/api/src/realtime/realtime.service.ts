@@ -9,6 +9,12 @@ import type { RealtimeEvent } from '@pendi/types';
  * SSE transport (one-way server→client push, reusing the chat SSE plumbing)
  * since clients only ever mutate through REST. A user may have several live
  * connections at once (multiple tabs / devices); each gets every event.
+ *
+ * This is now a purely LOCAL hub: it writes to sockets held by THIS process.
+ * Cross-process delivery (an entitlement change made in the admin API reaching a
+ * user here, and replica-safe fan-out if the API ever scales) rides the RabbitMQ
+ * event bus — the `RealtimeConsumerController` receives `realtime.user.#` cues
+ * off the bus and calls back into this hub.
  */
 @Injectable()
 export class RealtimeService {
@@ -55,5 +61,10 @@ export class RealtimeService {
 
   emitToUser(userId: string, event: RealtimeEvent): void {
     this.emitToUsers([userId], event);
+  }
+
+  /** Push an event to every connected user (global setting changes). */
+  emitToAll(event: RealtimeEvent): void {
+    this.emitToUsers(this.clients.keys(), event);
   }
 }

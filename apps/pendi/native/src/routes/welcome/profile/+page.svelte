@@ -38,8 +38,13 @@
 			saveError = '';
 			try {
 				// Attach the consent accepted at the account step (or inline in the wizard).
+				// Finishing the wizard marks onboarding complete (native saves once, at
+				// the end — no early save — but keep the flag explicit for the app gate).
 				const consent = takePendingConsent();
-				await api.saveProfile(consent ? { ...f.data, consent } : f.data);
+				await api.saveProfile({
+					...(consent ? { ...f.data, consent } : f.data),
+					onboardingComplete: true
+				});
 				// api.saveProfile is the raw client call; unlike the app-core saveProfile
 				// wrapper it doesn't touch the onboarding cache, so mark it done here —
 				// otherwise the layout gate loops a fresh remote signup back into this

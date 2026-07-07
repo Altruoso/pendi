@@ -38,6 +38,26 @@ services:
       - valkey-data:/data
     restart: unless-stopped
 
+  # RabbitMQ — the cross-process event bus (@nestjs/microservices). Internal
+  # only (no published ports; reached over the compose network). Carries live
+  # realtime cues + future reliable service-to-service commands. The management
+  # UI (:15672) is NOT published — reach it privately over a VPN, never the
+  # public internet (see docs/PRIVATE_ACCESS.md). Set a strong RABBITMQ_PASS in
+  # the environment; the default user is created only on a FRESH volume.
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pendi}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -52,6 +72,7 @@ services:
       SURREALDB_USER: ${SURREALDB_USER}
       SURREALDB_PASS: ${SURREALDB_PASS}
       VALKEY_URL: redis://valkey:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pendi}:${RABBITMQ_PASS}@rabbitmq:5672
       # Auth — BETTER_AUTH_URL is the ORIGIN (auth basePath /api/auth is added).
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
@@ -107,6 +128,21 @@ services:
       # Google Places (New) — the onboarding/weather location picker. Optional;
       # without it location search falls back to Open-Meteo geocoding.
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      # ── Billing / AI paywall ──────────────────────────────────────────────
+      # Dodo (web/desktop). Absent → hosted AI is Free-only (no checkout/portal).
+      # DODO_ENV: test | live. The webhook secret verifies the Dodo webhook HMAC.
+      DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
+      DODO_PAYMENTS_WEBHOOK_SECRET: ${DODO_PAYMENTS_WEBHOOK_SECRET:-}
+      DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
+      DODO_ENV: ${DODO_ENV:-test}
+      # RevenueCat (iOS/Android stores). Absent → mobile IAP validation is inert.
+      REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
+      REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
+      REVENUECAT_ENTITLEMENT_ID: ${REVENUECAT_ENTITLEMENT_ID:-pendi_ai}
+      # Comma-separated userIds allowed to grant entitlement from SANDBOX events
+      # in production (QA only). BILLING_SKIP_BACKFILL=true skips the Free seed.
+      BILLING_SANDBOX_USER_IDS: ${BILLING_SANDBOX_USER_IDS:-}
+      BILLING_SKIP_BACKFILL: ${BILLING_SKIP_BACKFILL:-}
       # Chat messaging tunables (optional; sensible defaults baked in).
       MESSAGE_EMBEDS_ENABLED: ${MESSAGE_EMBEDS_ENABLED:-}
       MESSAGE_ATTACHMENT_MAX_BYTES: ${MESSAGE_ATTACHMENT_MAX_BYTES:-}
@@ -135,6 +171,7 @@ services:
     depends_on:
       - surrealdb
       - valkey
+      - rabbitmq
     restart: unless-stopped
     # Up = the server is accepting connections (any HTTP response, incl. 404).
     healthcheck:
@@ -187,8 +224,23 @@ services:
       # Allowlist of admin emails (EMPTY = deny everyone) + the admin web origin.
       ADMIN_EMAILS: ${ADMIN_EMAILS}
       ADMIN_CORS_ORIGIN: ${ADMIN_CORS_ORIGIN}
+      # Same shared Valkey as the API: admin subscription actions run the shared
+      # EntitlementService in-process and must bust the SAME entitlement:<userId>
+      # cache.
+      VALKEY_URL: redis://valkey:6379
+      # RabbitMQ event bus: admin actions publish subscription.changed to the
+      # user's SSE (product API consumes) + billing/moderation cues to the admin
+      # dashboard's own SSE.
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pendi}:${RABBITMQ_PASS}@rabbitmq:5672
+      # Dodo credentials for the admin cancel / refund actions (SDK client). The
+      # webhook secret is NOT needed here — admin never receives Dodo webhooks.
+      DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
+      DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
+      DODO_ENV: ${DODO_ENV:-test}
     depends_on:
       - surrealdb
+      - valkey
+      - rabbitmq
     restart: unless-stopped
     healthcheck:
       test:
@@ -218,3 +270,4 @@ services:
 volumes:
   surreal-data:
   valkey-data:
+  rabbitmq-data:

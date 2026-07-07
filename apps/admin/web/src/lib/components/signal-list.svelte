@@ -19,7 +19,7 @@
 		<h3 class="text-sm font-semibold">{title}</h3>
 	</div>
 	{#if active.length === 0}
-		<p class="px-4 py-6 text-center text-sm text-muted-foreground">All clear — nothing flagged.</p>
+		<p class="px-4 py-6 text-center text-sm text-muted-foreground">All clear, nothing flagged.</p>
 	{:else}
 		<ul class="divide-y">
 			{#each active as item (item.label)}

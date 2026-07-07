@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { BillingDeletionService } from '@pendi/billing';
+import { USER_PURGE_TABLES, userPurgeStatements } from '@pendi/data';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -16,7 +18,25 @@ const DAY_MS = 86_400_000;
 const INACTIVE_DAYS = 30;
 
 /** Every user-scoped table — drives the 360 counts and the full-purge delete. */
-const SCOPED = ADMIN_RESOURCES.filter((r) => r.owner.kind !== 'none');
+const SCOPED = ADMIN_RESOURCES.filter(
+  (r) => r.owner.kind !== 'none' && r.table !== 'user',
+);
+
+/** Sorts the list query actually honors — echoed to the web so it never
+ *  offers a sort header the API would silently ignore. */
+const SORTABLE = ['createdAt', 'updatedAt', 'email', 'name', 'emailVerified'];
+
+/** A linked auth provider (read-only view over Better Auth's account rows). */
+export interface ProviderLink {
+  providerId: string;
+  accountId: string;
+}
+
+export type UserListFilter =
+  | 'unverified'
+  | 'onboarding'
+  | 'inactive'
+  | 'banned';
 
 export interface UserSignal {
   key: string;
@@ -29,26 +49,91 @@ export class UsersService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly billingDeletion: BillingDeletionService,
   ) {}
 
-  /** Paginated, lightly-enriched roster (last-seen + a few issue flags). */
+  /** Paginated, lightly-enriched roster (last-seen, providers, issue flags).
+   *  `q` matches email/name substring, an exact user id, or an exact OAuth
+   *  provider account id (the Discord snowflake / GitHub id a requester may
+   *  know); `filter` powers the Overview signal deep-links. */
   async list(query: {
     page?: string;
     pageSize?: string;
     q?: string;
     sort?: string;
     dir?: string;
-  }): Promise<ListResult> {
+    filter?: string;
+    tier?: string;
+    provider?: string;
+  }): Promise<ListResult & { sortable: string[] }> {
     const db = this.db.getDb();
     const page = clampPage(query.page);
     const pageSize = clampPageSize(query.pageSize);
 
-    const where = query.q
-      ? '(string::contains(string::lowercase(email), $q) OR string::contains(string::lowercase(name), $q))'
-      : '';
-    const sortField = ['createdAt', 'updatedAt', 'email', 'name'].includes(
-      query.sort ?? '',
-    )
+    const clauses: string[] = [];
+    const vars: Record<string, unknown> = {};
+    let preamble = '';
+
+    if (query.q) {
+      const qraw = query.q.trim();
+      // Exact provider-account-id match → user ids (one indexed lookup).
+      const acct = await db.query<[string[]]>(
+        `SELECT VALUE userId FROM account WHERE accountId = $qraw;`,
+        { qraw },
+      );
+      vars.q = qraw.toLowerCase();
+      vars.qraw = qraw;
+      vars.acctUids = (acct[0] ?? []).map(String);
+      clauses.push(
+        '(string::contains(string::lowercase(email), $q)' +
+          ' OR string::contains(string::lowercase(name), $q)' +
+          ' OR meta::id(id) = $qraw' +
+          ' OR meta::id(id) IN $acctUids)',
+      );
+    }
+
+    switch (query.filter as UserListFilter | undefined) {
+      case 'unverified':
+        clauses.push('(emailVerified = NONE OR emailVerified = false)');
+        break;
+      case 'banned':
+        clauses.push('banned = true');
+        break;
+      case 'onboarding':
+        preamble += `LET $profiled = (SELECT VALUE meta::id(id) FROM profile);`;
+        clauses.push('meta::id(id) NOT IN $profiled');
+        break;
+      case 'inactive':
+        preamble += `LET $active = array::distinct((SELECT VALUE userId FROM session WHERE (updatedAt ?? createdAt) >= type::datetime($cutoff)));`;
+        vars.cutoff = new Date(
+          Date.now() - INACTIVE_DAYS * DAY_MS,
+        ).toISOString();
+        clauses.push('meta::id(id) NOT IN $active');
+        break;
+      default:
+        break;
+    }
+
+    if (query.tier && ['free', 'trial', 'paid', 'comp'].includes(query.tier)) {
+      if (query.tier === 'free') {
+        // Record-less users count as free too.
+        preamble += `LET $nonFree = (SELECT VALUE meta::id(id) FROM subscription WHERE tier != 'free');`;
+        clauses.push('meta::id(id) NOT IN $nonFree');
+      } else {
+        preamble += `LET $tierUids = (SELECT VALUE meta::id(id) FROM subscription WHERE tier = $tier);`;
+        vars.tier = query.tier;
+        clauses.push('meta::id(id) IN $tierUids');
+      }
+    }
+
+    // Billing-provider slot filter (dodo/rc). The value is whitelisted, so it is
+    // safe to interpolate as the field path (SurrealDB has no bind for a field).
+    if (query.provider === 'dodo' || query.provider === 'rc') {
+      preamble += `LET $provUids = (SELECT VALUE meta::id(id) FROM subscription WHERE ${query.provider}.subId != NONE);`;
+      clauses.push('meta::id(id) IN $provUids');
+    }
+
+    const sortField = SORTABLE.includes(query.sort ?? '')
       ? query.sort!
       : 'createdAt';
     const dir = query.dir === 'asc' ? 'ASC' : 'DESC';
@@ -56,17 +141,19 @@ export class UsersService {
     const base = await runList<Record<string, unknown>>(db, {
       table: 'user',
       select: '*, meta::id(id) AS _key OMIT image',
-      where,
+      where: clauses.join(' AND '),
       orderBy: `${sortField} ${dir}`,
-      vars: query.q ? { q: query.q.toLowerCase() } : {},
+      preamble,
+      vars,
       page,
       pageSize,
     });
 
     const ids = base.rows.map((r) => String(r._key));
-    const [lastSeen, profiled] = await Promise.all([
+    const [lastSeen, profiled, providers] = await Promise.all([
       this.lastSeenFor(ids),
       this.profiledSet(ids),
+      this.providersFor(ids),
     ]);
 
     const now = Date.now();
@@ -79,9 +166,16 @@ export class UsersService {
       if (!hasProfile) flags.push('onboardingIncomplete');
       if (!lastSeenAt || now - Date.parse(lastSeenAt) > INACTIVE_DAYS * DAY_MS)
         flags.push('inactive');
-      return { ...u, id, lastSeenAt, hasProfile, flags };
+      return {
+        ...u,
+        id,
+        lastSeenAt,
+        hasProfile,
+        flags,
+        providers: providers.get(id) ?? [],
+      };
     });
-    return base;
+    return { ...base, sortable: SORTABLE };
   }
 
   /** The 360° view: identity, profile, per-table counts, and issue signals. */
@@ -98,7 +192,8 @@ export class UsersService {
        SELECT count() FROM feed WHERE lastError != NONE
          AND meta::id(id) IN (SELECT VALUE feedId FROM feed_sub WHERE ${USER_WHERE}) GROUP ALL;
        SELECT count() FROM reminder WHERE status = 'pending' AND dueAt < $now AND ${USER_WHERE} GROUP ALL;
-       SELECT count() FROM invite WHERE status = 'pending' AND inviter = $uid GROUP ALL;`,
+       SELECT count() FROM invite WHERE status = 'pending' AND inviter = $uid GROUP ALL;
+       SELECT providerId, accountId, createdAt FROM account WHERE userId = $uid;`,
       { uid: userId, now },
     );
 
@@ -127,6 +222,14 @@ export class UsersService {
     const feedErrors = cnt(4);
     const remindersStuck = cnt(5);
     const stuckInvites = cnt(6);
+    const providers = ((fixed[7] as unknown[] | undefined) ?? []).map((r) => {
+      const row = plainify(r) as Record<string, unknown>;
+      return {
+        providerId: String(row.providerId ?? ''),
+        accountId: String(row.accountId ?? ''),
+        linkedAt: (row.createdAt as string | undefined) ?? null,
+      };
+    });
 
     // Per-table counts in a single round-trip.
     const countSql = SCOPED.map(
@@ -151,30 +254,45 @@ export class UsersService {
     });
 
     return {
-      user: { ...userRow, lastSeenAt, sessions, hasAvatar },
+      user: { ...userRow, lastSeenAt, sessions, hasAvatar, providers },
       profile,
       counts,
       signals,
     };
   }
 
-  /** Resolve user ids → {id, email, name} for the web's user-column links. */
+  /** Resolve user ids → {id, email, name, image?} for the web's user-column
+   *  links. `image` is included only when it's a plain http(s) URL (OAuth
+   *  avatars) — data-URI avatars would bloat the payload. */
   async resolve(
     ids: string[],
-  ): Promise<Record<string, { email: string; name: string }>> {
+  ): Promise<Record<string, { email: string; name: string; image?: string }>> {
     const clean = ids
       .filter((s) => typeof s === 'string' && s.length)
       .slice(0, 500);
     if (!clean.length) return {};
     const rows = await this.db
       .getDb()
-      .query<[Array<{ id: string; email?: string; name?: string }>]>(
-        `SELECT meta::id(id) AS id, email, name FROM user WHERE meta::id(id) IN $ids;`,
+      .query<
+        [Array<{ id: string; email?: string; name?: string; image?: string }>]
+      >(
+        `SELECT meta::id(id) AS id, email, name, image FROM user WHERE meta::id(id) IN $ids;`,
         { ids: clean },
       );
-    const out: Record<string, { email: string; name: string }> = {};
+    const out: Record<string, { email: string; name: string; image?: string }> =
+      {};
     for (const r of rows[0] ?? []) {
-      out[r.id] = { email: r.email ?? '', name: r.name ?? '' };
+      const image =
+        typeof r.image === 'string' &&
+        /^https?:\/\//.test(r.image) &&
+        r.image.length <= 2048
+          ? r.image
+          : undefined;
+      out[r.id] = {
+        email: r.email ?? '',
+        name: r.name ?? '',
+        ...(image ? { image } : {}),
+      };
     }
     return out;
   }
@@ -255,18 +373,53 @@ export class UsersService {
     return { ok: true };
   }
 
-  /** Full erase: every user-scoped table plus the auth user/session/account. */
+  /** Full erase: billing money-safety first, then every user-scoped table
+   *  (same shared statement list as the product API's purge, so circle
+   *  messages in circles the user doesn't own survive + get tombstoned),
+   *  then the Better Auth rows. */
   async purge(userId: string, admin: AdminContext): Promise<{ ok: true }> {
-    const deletes = SCOPED.map(
-      (r) => `DELETE ${r.table} WHERE ${ownerWhere(r.owner)};`,
-    );
+    // MONEY SAFETY, before any rows disappear: capture provider ids into the
+    // deletion-surviving tombstone/ledger and cancel Dodo / delete the RC
+    // subscriber. Never throws — anything unfinished is drained by the
+    // product API's retry cron off the tombstone.
+    await this.billingDeletion.onBeforeDelete(userId);
+
+    const db = this.db.getDb();
+    await db.query(userPurgeStatements().join('\n'), { uid: userId });
+
+    // Belt-and-braces: any registered user-scoped table the shared list
+    // doesn't know about yet — minus deletion-surviving rows (trial ledger,
+    // cancel tombstones, deleted-user markers) and the auth tables below.
+    const AUTH_TABLES = new Set(['session', 'account']);
+    const deletes = SCOPED.filter(
+      (r) =>
+        !r.excludeFromPurge &&
+        !AUTH_TABLES.has(r.table) &&
+        !USER_PURGE_TABLES.has(r.table),
+    ).map((r) => `DELETE ${r.table} WHERE ${ownerWhere(r.owner)};`);
     // Better Auth rows live alongside the app tables in the same database.
     deletes.push(
       `DELETE session WHERE userId = $uid;`,
       `DELETE account WHERE userId = $uid;`,
       `DELETE type::record('user', $uid);`,
     );
-    await this.db.getDb().query(deletes.join('\n'), { uid: userId });
+    await db.query(deletes.join('\n'), { uid: userId });
+
+    // Surviving circle messages render as "Deleted user" via the tombstone
+    // (same semantics as the product purge). NOTE: S3 media (avatars/stories/
+    // circle photos) is NOT deleted here — the admin API has no storage
+    // client; the product API's sweeps reclaim orphans.
+    const [survivors] = await db.query<[Array<{ c?: number }>]>(
+      `SELECT count() AS c FROM message WHERE sender = $uid GROUP ALL;`,
+      { uid: userId },
+    );
+    if ((survivors?.[0]?.c ?? 0) > 0) {
+      await db.query(
+        `UPSERT type::record('deleted_user', $uid) CONTENT { user: $uid, deletedAt: $at };`,
+        { uid: userId, at: new Date().toISOString() },
+      );
+    }
+
     await this.audit.record({
       admin,
       action: 'delete',
@@ -296,6 +449,32 @@ export class UsersService {
           String(r.userId),
           new Date(r.lastSeenUnix * 1000).toISOString(),
         );
+    }
+    return out;
+  }
+
+  /** Linked auth providers per user (read-only; never selects token columns). */
+  private async providersFor(
+    ids: string[],
+  ): Promise<Map<string, ProviderLink[]>> {
+    if (!ids.length) return new Map();
+    const rows = await this.db
+      .getDb()
+      .query<
+        [Array<{ userId: string; providerId?: string; accountId?: string }>]
+      >(
+        `SELECT userId, providerId, accountId FROM account WHERE userId IN $ids;`,
+        { ids },
+      );
+    const out = new Map<string, ProviderLink[]>();
+    for (const r of rows[0] ?? []) {
+      const uid = String(r.userId);
+      const list = out.get(uid) ?? [];
+      list.push({
+        providerId: String(r.providerId ?? ''),
+        accountId: String(r.accountId ?? ''),
+      });
+      out.set(uid, list);
     }
     return out;
   }

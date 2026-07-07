@@ -1,17 +1,25 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { expectDayView } from './helpers';
 
-// Page object for the 5-step onboarding flow — the three-act narrative plus a
-// final review step (Account + who-you-are → what-you-do → what-you-have →
-// ready). Selectors lean on accessible roles/labels (and the aria-labels on the
-// icon-only commitment/goal buttons) so the tests double as a light a11y check
-// and survive copy tweaks.
+// Page object for the 6-step onboarding flow — Account, the identity act, the
+// Pendi AI trial (step 3), then what-you-do → what-you-have → ready. When billing
+// is off (the e2e env) the trial step self-skips, so tests flow straight from
+// step 2 to step 4. Selectors lean on accessible roles/labels (and the aria-labels
+// on the icon-only commitment/goal buttons) so the tests double as a light a11y
+// check and survive copy tweaks.
 
-const STEP_LABEL = ['Account', 'Who you are', 'What you do', 'What you have', 'Ready'] as const;
+const STEP_LABEL = [
+	'Account',
+	'Who you are',
+	'Your plan',
+	'What you do',
+	'What you have',
+	'Ready'
+] as const;
 
-/** Assert which step is on screen via the "Step N of 5 · Label" progress line. */
-export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
-	await expect(page.getByText(`Step ${n} of 5 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+/** Assert which step is on screen via the "Step N of 6 · Label" progress line. */
+export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5 | 6): Promise<void> {
+	await expect(page.getByText(`Step ${n} of 6 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
 }
 
 export async function gotoOnboarding(page: Page): Promise<void> {
@@ -37,10 +45,10 @@ export async function accountStep(page: Page, acc: Account): Promise<void> {
 	await expectStep(page, 2);
 }
 
-/** Act 1 ("Who you are") — fill the required fields and continue to "What you
- *  do" (step 3). Note: the name isn't carried over from the email sign-up step
- *  (only from OAuth), so it starts empty here and must be filled. */
-export async function aboutYouStep(
+/** Fill act 1 ("Who you are")'s required fields WITHOUT advancing — so a test
+ *  can assert what the Continue lands on (the trial screen, or act 2). The name
+ *  isn't carried from the email sign-up step (only from OAuth), so fill it. */
+export async function fillAboutYou(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
@@ -54,8 +62,68 @@ export async function aboutYouStep(
 		// exact so e.g. "Male" never also matches "Female" (strict-mode safety).
 		await page.getByRole('option', { name: opts.sex, exact: true }).click();
 	}
+}
+
+/** After act 1 the wizard shows the Pendi AI trial (step 3). A fresh, unentitled
+ *  user skips it onto Free; an entitled user's trial self-skips. Tolerate both:
+ *  wait for the "continue on Free" button OR act 2, and click skip only if shown. */
+export async function passTrialStep(page: Page): Promise<void> {
+	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
+	const act2 = page.getByText(`Step 4 of 6 · ${STEP_LABEL[3]}`);
+	await expect(skip.or(act2).first()).toBeVisible();
+	if (await skip.isVisible()) await skip.click();
+}
+
+/** Act 1 ("Who you are") — fill the required fields, continue, and pass the trial
+ *  interstitial (step 3) onto the rest of the wizard ("What you do", step 4). */
+export async function aboutYouStep(
+	page: Page,
+	opts: { name: string; location: string; sex?: string; dob?: string }
+): Promise<void> {
+	await fillAboutYou(page, opts);
 	await clickContinue(page);
-	await expectStep(page, 3);
+	await passTrialStep(page);
+	await expectStep(page, 4);
+}
+
+/** Force the entitlement/billing endpoints to a known state so we can exercise
+ *  the paid (chat-fill available) and unpaid (locked → trial) onboarding paths.
+ *  The e2e stack runs billing-off (everyone entitled), so this is the only way
+ *  to see a Free user's locked chat-fill and the trial interstitial. */
+export async function mockBilling(
+	page: Page,
+	opts: { entitled: boolean; chatAvailable?: boolean }
+): Promise<void> {
+	const dto = opts.entitled
+		? { aiEntitled: true, tier: 'trial', managementPlatform: 'web', manageOn: 'web' }
+		: {
+				aiEntitled: false,
+				tier: 'free',
+				managementPlatform: 'none',
+				manageOn: 'none',
+				trialEligible: true
+			};
+	const json = (body: unknown) => ({
+		status: 200,
+		contentType: 'application/json',
+		body: JSON.stringify(body)
+	});
+	// GET /subscription is the entitlement view; leave POSTs (checkout etc.) alone.
+	await page.route('**/subscription', async (route) =>
+		route.request().method() === 'GET' ? route.fulfill(json(dto)) : route.continue()
+	);
+	await page.route('**/config/billing', async (route) =>
+		route.fulfill(
+			json({
+				trialDays: 7,
+				price: { amount: 1000, currency: 'USD', interval: 'month' },
+				enabled: true
+			})
+		)
+	);
+	await page.route('**/chat/capabilities', async (route) =>
+		route.fulfill(json({ available: opts.chatAvailable ?? false }))
+	);
 }
 
 /** "Where are you?" is a combobox, not a plain input: open the picker, type,
@@ -136,7 +204,7 @@ export async function removeCommitment(page: Page, label: string): Promise<void>
 	await expect(commitmentRow(page, label)).toHaveCount(0);
 }
 
-/** Act 3 ("What you have", step 4) — add an amenity by free text and wait for
+/** Act 3 ("What you have", step 5) — add an amenity by free text and wait for
  *  its chip (the manual input below the seeded per-activity groups). */
 export async function addAmenity(page: Page, label: string): Promise<void> {
 	await page.getByPlaceholder(/Add anything/).fill(label);
@@ -150,7 +218,7 @@ export async function removeAmenity(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Act 2 ("What you do", step 3) — add a practice via its labelled add button.
+/** Act 2 ("What you do", step 4) — add a practice via its labelled add button.
  *  Real keystrokes (not fill) so the bound draft updates before the add click. */
 export async function addGoal(page: Page, label: string): Promise<void> {
 	const input = page.getByPlaceholder(/Add a practice/);
@@ -170,7 +238,7 @@ export async function removeGoal(page: Page, label: string): Promise<void> {
  *  review step and finish → the profile is saved and we land on the day view. */
 export async function finish(page: Page): Promise<void> {
 	await clickContinue(page);
-	await expectStep(page, 5);
+	await expectStep(page, 6);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);
 }

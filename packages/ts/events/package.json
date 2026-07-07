@@ -1,0 +1,48 @@
+{
+  "name": "@pendi/events",
+  "version": "0.0.1",
+  "description": "Pendi's cross-process event bus — a thin @nestjs/microservices (RabbitMQ) layer shared IN-PROCESS by the hosted API and the admin API. Ships the event contracts (routing keys + payload types), the EventsPublisher (a fire-and-forget topic-exchange publisher that drops into the billing realtime port), the EventsModule, and the hybrid-app consumer-option factories. One broker, two patterns: transient fanout for live-UI, durable queues for reliable commands.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "dependencies": {
+    "@pendi/types": "workspace:*"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/microservices": "^11.0.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/microservices": "^11.0.1",
+    "@types/node": "^22.0.0",
+    "rxjs": "^7.8.1",
+    "typescript": "^6.0.2",
+    "tsdown": "^0.22.3"
+  }
+}

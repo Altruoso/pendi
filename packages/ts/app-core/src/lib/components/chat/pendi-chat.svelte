@@ -9,16 +9,29 @@
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { ChatToolUse } from '@pendi/types';
+	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
-	import { Sparkles, Send, Square, Trash2, Wrench, CalendarCheck, Mic } from '@lucide/svelte';
+	import {
+		Sparkles,
+		Send,
+		Square,
+		Trash2,
+		Wrench,
+		CalendarCheck,
+		CheckCheck,
+		Mic,
+		Clock3
+	} from '@lucide/svelte';
 	import { createDictation, type DictationController } from '$lib/voice/dictation.svelte.js';
 	import DictationErrorDialog from '$lib/voice/dictation-error-dialog.svelte';
+	import AiUpsell from '$lib/components/billing/ai-upsell.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
+	import { subscription } from '$lib/subscription.svelte.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 	import {
 		bumpLifeSignal,
@@ -32,7 +45,20 @@
 	// `active` = this panel is the visible sub-tab. The host keeps the panel
 	// mounted while hidden (streams survive tab switches), so the scroll pin
 	// re-runs when it becomes visible again.
-	let { active = true }: { active?: boolean } = $props();
+	// `suggestions` / `emptyHint` let a host (e.g. onboarding chat-fill) reframe the
+	// empty state for its context; both default to the day-to-day Life copy.
+	// `onboarding` tells the server to lead a first-run setup interview.
+	let {
+		active = true,
+		suggestions,
+		emptyHint,
+		onboarding = false
+	}: {
+		active?: boolean;
+		suggestions?: string[];
+		emptyHint?: string;
+		onboarding?: boolean;
+	} = $props();
 
 	type Bubble = {
 		role: 'user' | 'assistant';
@@ -42,9 +68,12 @@
 		planUpdated?: boolean;
 	};
 
-	let view = $state<'auth' | 'guest' | 'unavailable' | 'ready'>('auth');
+	let view = $state<'auth' | 'guest' | 'unavailable' | 'upsell' | 'ready'>('auth');
 	let bubbles = $state<Bubble[]>([]);
 	let draft = $state('');
+	// A warm "you've reached your Pendi AI limit" notice (429), with the reset
+	// time when known. Distinct from the upsell — an entitled user is never upsold.
+	let quotaNotice = $state<string | null>(null);
 
 	// A preview card is interactive only while it's the latest, unanswered one:
 	// once the user replies (a user bubble lands after it) the preview is settled,
@@ -82,14 +111,18 @@
 	onDestroy(() => dictation?.dispose());
 
 	// The chat is the Life tab's control surface: lead with anchor management,
-	// keep a couple of day-rescue prompts.
-	const SUGGESTIONS = [
+	// keep a couple of day-rescue prompts. A host can override these (onboarding).
+	const DEFAULT_SUGGESTIONS = [
 		'Add a gym commitment Mon and Wed, 7 to 8am',
 		'Track a show I want to watch',
 		'My class runs 9–11 tonight — fix my evening',
 		'Set up prep for an exam I have coming',
 		"It's pouring outside, what about my run?"
 	];
+	const shownSuggestions = $derived(suggestions ?? DEFAULT_SUGGESTIONS);
+	const shownHint = $derived(
+		emptyHint ?? "Your life, one conversation away. Say it like you'd tell a friend."
+	);
 
 	const render = (text: string) =>
 		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
@@ -99,10 +132,19 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
+	/** Warm "limit reached" copy for a 429. The budget is a rolling window, so it
+	 *  frees up gradually (no single reset moment) — the copy says so honestly. */
+	function limitMessage(err: PendiAiError): string {
+		return err.usage
+			? "You've reached your Pendi AI limit for now. It frees up gradually over the next few days as your recent use rolls off."
+			: err.message || "You've reached your Pendi AI limit for now.";
+	}
+
 	async function send(text?: string) {
 		const message = (text ?? draft).trim();
 		if (!message || streaming) return;
 		dictation?.stop();
+		quotaNotice = null;
 		draft = '';
 		bubbles = [
 			...bubbles,
@@ -119,7 +161,12 @@
 		// multi-tool turn triggers a single refetch per manual list, not N.
 		const touched = new Set<LifeSignalKind>();
 		try {
-			for await (const ev of api.chatStream(message, abort.signal, health.snapshotForPlanning())) {
+			for await (const ev of api.chatStream(
+				message,
+				abort.signal,
+				health.snapshotForPlanning(),
+				onboarding ? { onboarding: true } : undefined
+			)) {
 				if (ev.type === 'text') {
 					patch((b) => ({ ...b, text: b.text + ev.delta }));
 					void scrollDown();
@@ -142,15 +189,31 @@
 					if (ev.card) touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
 				} else if (ev.type === 'plan_updated') {
-					patch((b) => ({ ...b, planUpdated: true }));
-					bumpPlanSignal();
-					toast.success('Plan updated — Today reflects the change.');
+					// During first-run setup there's no Today to view yet, so skip the
+					// "view Today" link + toast (tapping it would just bounce off the gate).
+					if (!onboarding) {
+						patch((b) => ({ ...b, planUpdated: true }));
+						bumpPlanSignal();
+						toast.success('Plan updated — Today reflects the change.');
+					}
 				} else if (ev.type === 'error') {
 					patch((b) => ({ ...b, text: b.text || ev.message }));
 				}
 			}
 		} catch (err) {
-			if ((err as Error).name !== 'AbortError') {
+			if (err instanceof PendiAiError) {
+				if (err.isEntitlement) {
+					// Entitlement lapsed (e.g. a trial ended mid-session) — swap the
+					// whole surface to the warm upsell rather than an error bubble.
+					void subscription.hydrate();
+					view = 'upsell';
+				} else {
+					// Over the token budget / burst cap — an entitled user is NEVER
+					// upsold; show a warm resets-soon notice inline.
+					quotaNotice = limitMessage(err);
+					patch((b) => ({ ...b, text: b.text || quotaNotice! }));
+				}
+			} else if ((err as Error).name !== 'AbortError') {
 				patch((b) => ({ ...b, text: b.text || "Couldn't reach Pendi just now." }));
 			}
 		} finally {
@@ -164,6 +227,142 @@
 
 	function stop() {
 		abort?.abort();
+	}
+
+	// A previewed change committed or dismissed via its OWN card buttons, keyed
+	// "<bubble>:<tool>" so settling one card never touches its siblings — the
+	// whole point of the fix: a turn's other pending previews stay confirmable.
+	let answeredCards = $state<Set<string>>(new Set());
+
+	/** The live, still-pending preview cards in bubble `i` (committable ones only),
+	 *  as their tool indices — drives per-turn "Confirm all". */
+	function livePreviewIndices(i: number): number[] {
+		const b = bubbles[i];
+		if (!b || i <= lastUserIndex) return [];
+		const out: number[] = [];
+		b.tools.forEach((t, ti) => {
+			if (
+				t.card?.kind === 'preview' &&
+				t.card.commit &&
+				!t.card.dismissed &&
+				!answeredCards.has(`${i}:${ti}`)
+			)
+				out.push(ti);
+		});
+		return out;
+	}
+
+	/** Commit ONE preview card: re-run just its tool with the write flag forced on,
+	 *  through the commit endpoint — never a chat "yes", which re-commits EVERY
+	 *  pending preview in the turn (the "one confirm added four entries" bug). Swaps
+	 *  the card for its committed "done" form. Returns what to refresh so the caller
+	 *  (single or batch) can bump signals + toast ONCE. Null if not committable. */
+	async function commitCardCore(
+		i: number,
+		ti: number
+	): Promise<{ planUpdated: boolean; kinds: LifeSignalKind[] } | { error: true } | null> {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'preview' || !card.commit) return null;
+		const key = `${i}:${ti}`;
+		if (answeredCards.has(key)) return null; // a second click before the re-render hides it
+		answeredCards = new Set(answeredCards).add(key); // optimistic: hide the buttons
+		try {
+			const res = await api.commitToolCard(card.commit);
+			bubbles = bubbles.map((b, bi) =>
+				bi !== i
+					? b
+					: {
+							...b,
+							tools: b.tools.map((t, tj) =>
+								tj !== ti ? t : { ...t, summary: res.summary, card: res.card }
+							)
+						}
+			);
+			const kinds: LifeSignalKind[] = [];
+			const byName = TOOL_ANCHOR_FALLBACK[card.commit.tool];
+			if (byName) kinds.push(byName);
+			if (res.card) kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
+			return { planUpdated: res.planUpdated, kinds };
+		} catch {
+			const next = new Set(answeredCards);
+			next.delete(key);
+			answeredCards = next; // let the user retry
+			return { error: true };
+		}
+	}
+
+	/** Bump the plan/Life signals for a batch of committed results, toasting once. */
+	function reflectCommits(
+		results: ({ planUpdated: boolean; kinds: LifeSignalKind[] } | { error: true } | null)[]
+	) {
+		const ok = results.filter(
+			(r): r is { planUpdated: boolean; kinds: LifeSignalKind[] } => !!r && !('error' in r)
+		);
+		if (!onboarding && ok.some((r) => r.planUpdated)) {
+			bumpPlanSignal();
+			toast.success('Plan updated — Today reflects the change.');
+		}
+		const kinds = new Set<LifeSignalKind>();
+		for (const r of ok) for (const k of r.kinds) kinds.add(k);
+		if (kinds.size) bumpLifeSignal([...kinds]);
+		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added — try again.");
+	}
+
+	/** Confirm ONE preview via its card button. */
+	async function confirmCard(i: number, ti: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		// Legacy preview (persisted before commit payloads existed) — fall back to
+		// the old conversational confirm.
+		if (card?.kind === 'preview' && !card.commit) {
+			void send('Yes, go ahead.');
+			return;
+		}
+		reflectCommits([await commitCardCore(i, ti)]);
+	}
+
+	/** Confirm EVERY pending preview in a turn, one at a time (sequential so each
+	 *  tool reads the profile after the previous write — no read-modify-write race),
+	 *  then refresh once. This is the "yes to all" the user explicitly asks for. */
+	async function confirmAll(i: number) {
+		const results = [];
+		for (const ti of livePreviewIndices(i)) results.push(await commitCardCore(i, ti));
+		reflectCommits(results);
+	}
+
+	/** Dismiss ONE preview DURABLY: a preview never wrote anything, so there's
+	 *  nothing to undo — but flag the stored card so a reopened or reloaded chat
+	 *  shows it settled ("not done") instead of re-offering the buttons (the
+	 *  mirror of a committed card's swap). Legacy cards (no commit) can't be
+	 *  flagged server-side, so they stay a client-only hide. */
+	function dismissCardCore(i: number, ti: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'preview') return;
+		answeredCards = new Set(answeredCards).add(`${i}:${ti}`); // optimistic hide
+		// Mark the card dismissed in place so it reads "Dismissed" at once and
+		// survives a re-mount even before the server round-trip lands.
+		bubbles = bubbles.map((b, bi) =>
+			bi !== i
+				? b
+				: {
+						...b,
+						tools: b.tools.map((t, tj) =>
+							tj !== ti || t.card?.kind !== 'preview'
+								? t
+								: { ...t, card: { ...t.card, dismissed: true } }
+						)
+					}
+		);
+		if (card.commit) void api.dismissToolCard(card.commit).catch(() => {});
+	}
+
+	/** Dismiss ONE preview via its card button. */
+	function cancelCard(i: number, ti: number) {
+		dismissCardCore(i, ti);
+	}
+
+	/** Dismiss every pending preview in a turn at once. */
+	function dismissAll(i: number) {
+		for (const ti of livePreviewIndices(i)) dismissCardCore(i, ti);
 	}
 
 	async function clearAll() {
@@ -222,10 +421,22 @@
 			view = 'guest';
 			return;
 		}
+		// Know the entitlement before deciding WHY the chat might be off, so an
+		// unentitled hosted user gets the warm upsell (not the key-missing copy).
+		await subscription.hydrate();
+		await loadChat();
+	});
+
+	// Resolve capabilities + history into a view. Reused after an access-code
+	// redeem in the upsell so the chat re-enters without a full page reload.
+	async function loadChat() {
 		try {
 			const caps = await api.getChatCapabilities();
 			if (!caps.available) {
-				view = 'unavailable';
+				// A hosted user who simply isn't AI-entitled → warm upsell. A missing
+				// server key (or self-hosted / on-device with no BYOK key) → teach copy.
+				view =
+					!subscription.aiEntitled && runtime.mode() !== 'on-device' ? 'upsell' : 'unavailable';
 				return;
 			}
 			const history = await api.getChatHistory();
@@ -239,7 +450,7 @@
 		} catch {
 			view = 'unavailable';
 		}
-	});
+	}
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
@@ -255,6 +466,10 @@
 				Tell Pendi what changed — it adjusts your day and keeps your life in one place.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
+		</div>
+	{:else if view === 'upsell'}
+		<div class="flex flex-1 flex-col items-center justify-center px-2">
+			<AiUpsell onRedeemed={() => void loadChat()} />
 		</div>
 	{:else if view === 'unavailable'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
@@ -287,10 +502,10 @@
 				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
 					<Sparkles class="size-7 text-muted-foreground" />
 					<p class="max-w-xs text-sm text-muted-foreground">
-						Your life, one conversation away. Say it like you'd tell a friend.
+						{shownHint}
 					</p>
 					<div class="flex max-w-md flex-wrap justify-center gap-2">
-						{#each SUGGESTIONS as s (s)}
+						{#each shownSuggestions as s (s)}
 							<button
 								type="button"
 								class="rounded-full border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
@@ -311,6 +526,7 @@
 						</div>
 					</div>
 				{:else}
+					{@const pendingPreviews = livePreviewIndices(i)}
 					<div class="flex justify-start">
 						<div class="max-w-[90%] space-y-2">
 							{#if b.text}
@@ -325,12 +541,33 @@
 								<ToolCard
 									tool={t}
 									onEdit={requestLifeEdit}
-									onConfirm={() => send('Yes, go ahead.')}
-									onCancel={() => send('Actually, cancel that.')}
+									onConfirm={() => confirmCard(i, ti)}
+									onCancel={() => cancelCard(i, ti)}
 									onEditPreview={() => (draft = 'Actually, ')}
-									live={i > lastUserIndex}
+									live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
 								/>
 							{/each}
+							{#if pendingPreviews.length >= 2}
+								<!-- Only when a turn left several previews pending: confirm/dismiss the
+								     whole batch in one tap (each still commits as its own form). -->
+								<div class="flex flex-wrap items-center gap-2 pt-0.5">
+									<Button
+										size="sm"
+										class="h-7 gap-1.5 px-2.5 text-xs"
+										onclick={() => confirmAll(i)}
+									>
+										<CheckCheck class="size-3" /> Confirm all ({pendingPreviews.length})
+									</Button>
+									<Button
+										size="sm"
+										variant="ghost"
+										class="h-7 px-2 text-xs text-muted-foreground"
+										onclick={() => dismissAll(i)}
+									>
+										Dismiss all
+									</Button>
+								</div>
+							{/if}
 							{#if b.pendingTool}
 								<div
 									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
@@ -367,6 +604,15 @@
 			{/each}
 		</div>
 
+		{#if quotaNotice}
+			<div
+				class="mb-2 flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+				aria-live="polite"
+			>
+				<Clock3 class="mt-0.5 size-3.5 shrink-0" />
+				<span>{quotaNotice}</span>
+			</div>
+		{/if}
 		{#if dictating}
 			<p class="px-1 pb-1 text-xs text-muted-foreground" aria-live="polite">
 				<span class="font-medium text-primary">Listening…</span>

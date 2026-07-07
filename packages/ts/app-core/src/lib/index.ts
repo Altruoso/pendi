@@ -20,6 +20,16 @@ export type * from './native-nav.js';
 export type * from './notifications-bridge.js';
 export { notifications } from './notifications.svelte';
 export { auth, isLoggedInOrLocal, type SignupInput, type LoginInput } from './auth.svelte';
+// Hosted-AI entitlement (the paywall). The store is the one source of truth for
+// `aiEntitled`; the helpers open Dodo checkout / portal.
+export {
+	subscription,
+	startCheckout,
+	openBillingPortal,
+	formatBillingPrice,
+	billingIntervalLabel,
+	billingIntervalShort
+} from './subscription.svelte';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 // Live SSE control — the shells open ONE app-wide stream for the signed-in

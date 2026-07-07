@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { ClassifyGameResponse } from '@pendi/types';
 import { classifyGameHeuristic } from '@pendi/engine';
+import { EntitlementService } from '@pendi/billing';
 import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
@@ -32,13 +33,31 @@ export class GameClassifierService {
   constructor(
     private readonly cache: CacheService,
     private readonly hub: ModelHubService,
+    @Optional() private readonly ent?: EntitlementService,
   ) {}
 
   get aiAvailable(): boolean {
     return this.hub.isAvailable('game-classify');
   }
 
-  async classify(title: string): Promise<ClassifyGameResponse> {
+  /** Whether the paid AI refinement may run: entitled AND within budget. The
+   *  heuristic classification is always returned regardless (AI.md); a 429
+   *  degrades to it. Open-access / no entitlement layer → allowed. */
+  private async aiAllowed(userId?: string): Promise<boolean> {
+    if (!this.ent || !userId) return true;
+    if (!(await this.ent.isAiEntitled(userId))) return false;
+    try {
+      await this.ent.enforceRateLimit(userId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async classify(
+    title: string,
+    userId?: string,
+  ): Promise<ClassifyGameResponse> {
     const h = classifyGameHeuristic(title);
     const aiAvailable = this.hub.isAvailable('game-classify');
     const heuristic: ClassifyGameResponse = {
@@ -51,25 +70,34 @@ export class GameClassifierService {
       tags: h.tags,
     };
     if (!aiAvailable) return heuristic;
+    // Heuristic disposition is the open floor; AI refinement is the paid layer, so
+    // an unentitled / over-budget user keeps the heuristic (aiAvailable:false)
+    // instead of a 402 that would kill open-ended marking + the amenity chip.
+    if (!(await this.aiAllowed(userId)))
+      return { ...heuristic, aiAvailable: false };
     const cacheKey = `game:classify:v1:${title.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<ClassifyGameResponse>(cacheKey);
     if (cached) return { ...cached, aiAvailable: true };
     try {
-      const res = await this.hub.complete('game-classify', {
-        maxTokens: 250,
-        system:
-          'Classify a video game for a day-planning app using the serious-leisure criterion. ' +
-          '"amenity" = a repeatable need-satisfaction engine with NO terminal state — racing/flight sims, ' +
-          'sandbox builders, live-service/competitive multiplayer, fitness/rhythm games (casual leisure: ' +
-          'sessions forever, nothing to finish). "pursuit" = a narrative or campaign game with a real ending ' +
-          'or 100%-able finish line (project-based leisure: it can be completed). "either" only when it ' +
-          'genuinely supports both (e.g. a story game with a strong endless mode). ' +
-          'Return ONLY JSON: {"disposition":"amenity|pursuit|either","reason":string,"tags":string[]} — ' +
-          'reason is one warm sentence; tags are lowercase capability markers (sim, racing, vr, cardio, ' +
-          'sandbox, multiplayer, live-service, narrative, metroidvania…).',
-        messages: [{ role: 'user', content: `Game: ${title}` }],
-        json: { name: 'game_classification', schema: GAME_CLASSIFY_SCHEMA },
-      });
+      const res = await this.hub.complete(
+        'game-classify',
+        {
+          maxTokens: 250,
+          system:
+            'Classify a video game for a day-planning app using the serious-leisure criterion. ' +
+            '"amenity" = a repeatable need-satisfaction engine with NO terminal state — racing/flight sims, ' +
+            'sandbox builders, live-service/competitive multiplayer, fitness/rhythm games (casual leisure: ' +
+            'sessions forever, nothing to finish). "pursuit" = a narrative or campaign game with a real ending ' +
+            'or 100%-able finish line (project-based leisure: it can be completed). "either" only when it ' +
+            'genuinely supports both (e.g. a story game with a strong endless mode). ' +
+            'Return ONLY JSON: {"disposition":"amenity|pursuit|either","reason":string,"tags":string[]} — ' +
+            'reason is one warm sentence; tags are lowercase capability markers (sim, racing, vr, cardio, ' +
+            'sandbox, multiplayer, live-service, narrative, metroidvania…).',
+          messages: [{ role: 'user', content: `Game: ${title}` }],
+          json: { name: 'game_classification', schema: GAME_CLASSIFY_SCHEMA },
+        },
+        userId,
+      );
       const out = GameClassifyLlmOutput.safeParse(res?.json);
       if (!out.success) return heuristic;
       const merged: ClassifyGameResponse = {

@@ -109,6 +109,78 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Atomic increment with a first-write TTL (per-minute burst counters). Best
+   * effort: returns 0 if the backend errors so a cache outage never blocks a
+   * request (the rate-limit is protective, not load-bearing).
+   */
+  async incr(key: string, ttlSec: number): Promise<number> {
+    if (this.redis) {
+      try {
+        const n = await this.redis.incr(key);
+        if (n === 1) await this.redis.expire(key, ttlSec);
+        return n;
+      } catch {
+        return 0;
+      }
+    }
+    const now = Date.now();
+    const hit = this.memory.get(key);
+    if (!hit || (hit.exp !== null && hit.exp < now)) {
+      this.memory.set(key, { v: '1', exp: now + ttlSec * 1000 });
+      return 1;
+    }
+    const n = Number(hit.v) + 1;
+    hit.v = String(n);
+    return n;
+  }
+
+  /**
+   * `SET key val NX EX ttl` — acquire a lock / claim a bucket exactly once
+   * across replicas. Returns true only for the winner. Best-effort on the
+   * in-memory fallback (single-process, so still correct there).
+   */
+  async setNx(key: string, value: string, ttlSec: number): Promise<boolean> {
+    if (this.redis) {
+      try {
+        const r = await this.redis.set(key, value, 'EX', ttlSec, 'NX');
+        return r === 'OK';
+      } catch {
+        return false;
+      }
+    }
+    const now = Date.now();
+    const hit = this.memory.get(key);
+    if (hit && (hit.exp === null || hit.exp >= now)) return false;
+    this.memory.set(key, { v: value, exp: now + ttlSec * 1000 });
+    return true;
+  }
+
+  /**
+   * Like {@link setNx} but distinguishes a Valkey OUTAGE from genuine contention,
+   * so a caller can fail OPEN on infra errors instead of fail-closed. Returns
+   * `'acquired'` (won the lock), `'held'` (someone else holds it), or
+   * `'unavailable'` (Valkey errored — the caller should proceed without the lock).
+   */
+  async tryAcquireLock(
+    key: string,
+    ttlSec: number,
+  ): Promise<'acquired' | 'held' | 'unavailable'> {
+    if (this.redis) {
+      try {
+        const r = await this.redis.set(key, '1', 'EX', ttlSec, 'NX');
+        return r === 'OK' ? 'acquired' : 'held';
+      } catch {
+        return 'unavailable';
+      }
+    }
+    const now = Date.now();
+    const hit = this.memory.get(key);
+    if (hit && (hit.exp === null || hit.exp >= now)) return 'held';
+    this.memory.set(key, { v: '1', exp: now + ttlSec * 1000 });
+    return 'acquired';
+  }
+
   async del(...keys: string[]): Promise<void> {
     if (!keys.length) return;
     if (this.redis) {

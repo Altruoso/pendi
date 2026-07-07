@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import { cn } from '@pendi/ui';
@@ -30,21 +31,50 @@
 		localMode = false,
 		stepLabels,
 		stepOffset = 0,
+		totalActs,
+		initialAct = 1,
+		insertedStepAfterAct,
+		pauseAfterAct,
+		onPause,
 		saveError = '',
 		onExit,
-		exitLabel = 'Use a different account'
+		exitLabel = 'Use a different account',
+		chatFillBanner,
+		consentSettled = false
 	}: {
 		form: SuperForm<OnboardingProfile>;
 		loggedIn: boolean;
 		localMode?: boolean;
 		stepLabels: string[];
 		stepOffset?: number;
+		/** How many acts this wizard runs. Defaults to `stepLabels.length - stepOffset`
+		 *  (the contiguous case). The web shell interleaves a non-act step (the trial
+		 *  screen) into `stepLabels`, so it passes the real act count explicitly. */
+		totalActs?: number;
+		/** Which act to start on (web resumes at 2 after the trial step). */
+		initialAct?: number;
+		/** A non-act step sits in `stepLabels` right after this act (web: the trial
+		 *  step after act 1). Acts beyond it shift one slot in the progress line, so
+		 *  Back to act 1 still reads "step 2", not the trial step. Unset = no gap. */
+		insertedStepAfterAct?: number;
+		/** After this act validates, hand control back to the shell instead of
+		 *  advancing — the web shell shows the trial screen here, then re-mounts the
+		 *  wizard at `initialAct`. Native/local leave it unset (no interruption). */
+		pauseAfterAct?: number;
+		onPause?: () => void;
 		saveError?: string;
 		/** Optional bail-out: leave onboarding without finishing (e.g. sign out to
 		 *  log in with a different account). Shown as a subtle header link — the
 		 *  wizard traps you otherwise, since Back is disabled on the first step. */
 		onExit?: () => void;
 		exitLabel?: string;
+		/** Optional accelerator shown atop the "what you do / have" acts: a host
+		 *  (web onboarding) offers "let Pendi set this up" chat-fill here. Native and
+		 *  local leave it unset, so nothing renders and the flow is manual-only. */
+		chatFillBanner?: Snippet;
+		/** Consent is already recorded (e.g. chat-fill saved the profile early) — so
+		 *  don't re-prompt for it when the user steps Back to act 1. */
+		consentSettled?: boolean;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
@@ -70,10 +100,13 @@
 	];
 
 	// 1..actCount; the LAST act is a review/confirm step (replaces the old dialog).
-	let act = $state(1);
+	let act = $state(initialAct);
 	const TOTAL = $derived(stepLabels.length);
-	const actCount = $derived(stepLabels.length - stepOffset);
-	const globalStep = $derived(stepOffset + act);
+	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
+	// Acts past an interleaved non-act step (the trial) shift one slot in the bar.
+	const globalStep = $derived(
+		stepOffset + act + (insertedStepAfterAct != null && act > insertedStepAfterAct ? 1 : 0)
+	);
 
 	// Consent is normally captured at the account step. A user who arrives
 	// already signed-in without one (social login, resumed signup) must accept
@@ -81,7 +114,9 @@
 	let over13 = $state(false);
 	let acceptedLegal = $state(false);
 	let consentError = $state('');
-	const needsInlineConsent = $derived(!localMode && loggedIn && !hasPendingConsent());
+	const needsInlineConsent = $derived(
+		!localMode && loggedIn && !consentSettled && !hasPendingConsent()
+	);
 
 	let formEl = $state<HTMLFormElement>();
 
@@ -105,6 +140,13 @@
 			}
 			const results = await Promise.all(ACT1_FIELDS.map((f) => validate(f)));
 			if (results.some((errs) => errs && errs.length)) return;
+		}
+		// Web trial interstitial: once this act validates, hand back to the shell
+		// (which paints the trial screen, then re-mounts the wizard at `initialAct`)
+		// instead of advancing. `pauseAfterAct` is unset everywhere else.
+		if (pauseAfterAct != null && act === pauseAfterAct) {
+			onPause?.();
+			return;
 		}
 		act = Math.min(act + 1, actCount);
 	}
@@ -188,7 +230,9 @@
 			</div>
 		{/if}
 	{:else if act === 2}
-		<!-- Act 2 — what you do: the fixed anchors, then the chosen practices. -->
+		<!-- Act 2 — what you do: the fixed anchors, then the chosen practices. An
+		     optional chat-fill accelerator sits above (web only). -->
+		{@render chatFillBanner?.()}
 		<div class="space-y-3">
 			<h2 class="font-display text-lg font-semibold tracking-tight">The fixed parts</h2>
 			<p class="-mt-1 text-sm text-muted-foreground">
@@ -202,6 +246,7 @@
 		</div>
 	{:else if act === 3}
 		<!-- Act 3 — what you have to do it: seeded from the activities above. -->
+		{@render chatFillBanner?.()}
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	{:else}
 		<!-- Final act — a gentle recap before Pendi builds the first plan. -->

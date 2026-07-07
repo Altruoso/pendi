@@ -15,6 +15,7 @@
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
+	import { celebrate } from '$lib/confetti.js';
 	import BalanceSection from '$lib/components/goals/balance-section.svelte';
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
@@ -222,6 +223,22 @@
 			return;
 		}
 		view = 'ready';
+		// A re-subscription just unlocked Pendi AI and routed here → land on the
+		// Pendi sub-tab and celebrate what they turned on. One-shot flag set by the
+		// checkout return page.
+		try {
+			if (
+				typeof sessionStorage !== 'undefined' &&
+				sessionStorage.getItem('pendi_celebrate_ai') === '1'
+			) {
+				sessionStorage.removeItem('pendi_celebrate_ai');
+				tab.value = 'pendi';
+				celebrate();
+				toast.success('Pendi AI is on. Welcome in.');
+			}
+		} catch {
+			/* storage blocked — skip the celebration, never trap the tab */
+		}
 		// System-bio auto-generation is AI-only; degrade to the explainer on any
 		// failure, never trap the tab.
 		try {

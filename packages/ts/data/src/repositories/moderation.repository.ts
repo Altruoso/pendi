@@ -148,21 +148,36 @@ export class ContentReportRepository extends BaseRepository {
     return (this.plain(rows?.[0]) as ContentReportRow | null) ?? null;
   }
 
-  /** Paginated report queue, optionally filtered to one status (admin). */
+  /** Paginated report queue, optionally filtered to one status and/or a
+   *  free-text query over reason/notes/exact target id (admin). Message text
+   *  is resolved post-query by the admin service, so it is NOT searchable
+   *  here. */
   async listByStatus(
     status: string | undefined,
     page: number,
     pageSize: number,
+    q?: string,
   ): Promise<{ rows: ContentReportRow[]; total: number }> {
-    const where = status ? `WHERE status = $status` : ``;
+    const clauses: string[] = [];
+    if (status) clauses.push(`status = $status`);
+    if (q) {
+      clauses.push(
+        `(string::contains(string::lowercase(reason ?? ''), $q)
+           OR string::contains(string::lowercase(note ?? ''), $q)
+           OR string::contains(string::lowercase(resolutionNote ?? ''), $q)
+           OR targetId = $qraw)`,
+      );
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : ``;
+    const vars = { status, q: q?.trim().toLowerCase(), qraw: q?.trim() };
     const [list] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM content_report ${where}
          ORDER BY createdAt DESC LIMIT $limit START $start;`,
-      { status, limit: pageSize, start: Math.max(0, (page - 1) * pageSize) },
+      { ...vars, limit: pageSize, start: Math.max(0, (page - 1) * pageSize) },
     );
     const [cnt] = await this.db.query<[{ total?: number }[]]>(
       `SELECT count() AS total FROM content_report ${where} GROUP ALL;`,
-      { status },
+      vars,
     );
     const rows = (list ?? []).flatMap((r) => {
       const p = this.plain(r);

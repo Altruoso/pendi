@@ -10,6 +10,8 @@
       "packages/ts/client/**",
       "packages/ts/types/**",
       "packages/ts/data/**",
+      "packages/ts/billing/**",
+      "packages/ts/events/**",
       "packages/ts/engine/**",
       "packages/ts/widget-sdk/**",
       "packages/ts/florasynth/**",

@@ -32,13 +32,25 @@ function fakeCtx() {
     async (_u: string, req: { priority?: number; blocks: { uid: string }[] }) =>
       req,
   );
+  // Minimal exams port so update_exam_plan (the lone apply-gated tool) can
+  // resolve a target and preview — used by the apply-gated commit test.
+  const examsUpdate = vi.fn(async () => ({
+    id: "e1",
+    label: "CAT",
+    examDate: "2026-12-01",
+    status: "active",
+  }));
   const ctx = {
     userId: "u1",
     profile,
     profiles: { get: vi.fn(async () => profile), save },
     plans: { appendVersion },
+    exams: {
+      list: vi.fn(async () => [{ id: "e1", label: "CAT" }]),
+      update: examsUpdate,
+    },
   } as unknown as ToolCtx;
-  return { ctx, save, appendVersion };
+  return { ctx, save, appendVersion, examsUpdate };
 }
 
 // ── Scripted provider messages ───────────────────────────────────────────────
@@ -184,6 +196,71 @@ describe("runChatTurn — card emission", () => {
     const modelResult = JSON.parse(resultBlock.content);
     expect(modelResult.ok).toBe(true);
     expect(modelResult).not.toHaveProperty("card");
+  });
+});
+
+describe("runChatTurn — preview card carries a per-card commit payload", () => {
+  it("attaches the exact tool call (confirm:true) so one Confirm commits one form", async () => {
+    // A COMPLETE commitment with no `confirm` → the tool previews (needs_confirmation).
+    const input = {
+      label: "Work",
+      type: "work",
+      days: ["MO", "TU"],
+      start: "09:00",
+      end: "17:00",
+    };
+    const { events, persist, run } = setup("add my work commitment", [
+      toolMsg("upsert_commitment", input),
+      textMsg("Add your work commitment? Confirm below."),
+    ]);
+    await run();
+
+    const toolResult = events.find(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result",
+    );
+    const card = toolResult?.card as
+      | (Extract<ChatCard, { kind: "preview" }> & {
+          commit?: { tool: string; input: Record<string, unknown> };
+        })
+      | undefined;
+    expect(card?.kind).toBe("preview");
+    // The commit re-issues THIS tool with confirm forced on — so the per-card
+    // Confirm commits exactly one form, never the whole turn's batch.
+    expect(card?.commit).toEqual({
+      tool: "upsert_commitment",
+      input: { ...input, confirm: true },
+    });
+    // The enriched card round-trips through the ChatCard schema.
+    expect(ChatCard.parse(card).kind).toBe("preview");
+
+    // Persisted with the commit intact, so a reloaded card still targets one form.
+    const turn = persist.mock.calls[0][0] as TurnLog;
+    const persisted = turn.tools[0].card as { kind: string; commit?: unknown };
+    expect(persisted.kind).toBe("preview");
+    expect(persisted.commit).toBeDefined();
+  });
+
+  it("forces apply (not confirm) for the apply-gated update_exam_plan", async () => {
+    const input = { label: "CAT", patch: { examDate: "2026-12-01" } };
+    const { events, run } = setup("move the CAT to Dec 1", [
+      toolMsg("update_exam_plan", input),
+      textMsg("Move the CAT to Dec 1? Confirm below."),
+    ]);
+    await run();
+
+    const toolResult = events.find(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result",
+    );
+    const card = toolResult?.card as
+      | { kind: string; commit?: { input: Record<string, unknown> } }
+      | undefined;
+    expect(card?.kind).toBe("preview");
+    // apply gates the write here; confirm must NOT be forced to a boolean (its
+    // `confirm` is a slot-lock object — a boolean would fail the tool's schema).
+    expect(card?.commit?.input).toMatchObject({ ...input, apply: true });
+    expect(card?.commit?.input).not.toHaveProperty("confirm");
   });
 });
 

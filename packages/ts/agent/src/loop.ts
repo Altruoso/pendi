@@ -20,6 +20,26 @@ const MAX_LOOPS = 8;
 /** History window each turn loads for replay (callers pass it to `history`). */
 export const HISTORY_LIMIT = 30;
 
+/** Almost every mutating tool commits on `confirm:true`. `update_exam_plan` is
+ *  the lone exception — its `confirm` is a slot-lock OBJECT, and `apply:true` is
+ *  the write gate — so a preview from it must re-issue with `apply` instead (and
+ *  keep any `confirm` object intact). Keep this in lockstep with the tools. */
+const APPLY_GATED_TOOLS = new Set(["update_exam_plan"]);
+
+/** The exact input that COMMITS a preview: the model's original call plus the
+ *  tool's write flag forced on, so a per-card Confirm re-runs just this one.
+ *  Shared with the commit endpoint so it forces the SAME flag (never a blind
+ *  confirm:true, which would clobber update_exam_plan's `confirm` OBJECT). */
+export function commitInputFor(
+  name: string,
+  input: unknown,
+): Record<string, unknown> {
+  const base = { ...(input as Record<string, unknown>) };
+  return APPLY_GATED_TOOLS.has(name)
+    ? { ...base, apply: true }
+    : { ...base, confirm: true };
+}
+
 export interface ChatTurnDeps {
   /** A ready Anthropic client (the caller checked availability/keys). */
   client: Anthropic;
@@ -53,6 +73,12 @@ export interface ChatTurnDeps {
   /** Optional abort signal — aborts the in-flight model request (the
    *  on-device generator wires the caller's signal here). */
   signal?: AbortSignal;
+  /** Optional mid-turn budget guard, checked before each CONTINUATION model call
+   *  (never the first — the request-start gate already vetted budget). Returning
+   *  false stops the loop GRACEFULLY (persists the partial + closes with `done`),
+   *  so the hosted path halts a turn that has burned the user's token budget
+   *  without an abort-throw. Bounds a single turn's overshoot. */
+  beforeModelCall?: () => boolean | Promise<boolean>;
 }
 
 /**
@@ -144,6 +170,18 @@ export async function runChatTurn(
     let nudged = false;
     let finalContent: Anthropic.ContentBlock[] | null = null;
     for (let loop = 0; loop < MAX_LOOPS; loop++) {
+      // Mid-turn budget stop: the first call always runs (start-gate vetted it);
+      // a continuation call that would push past the token budget stops the loop
+      // gracefully so the partial answer is still streamed + persisted below.
+      if (loop > 0 && deps.beforeModelCall && !(await deps.beforeModelCall())) {
+        const note =
+          "\n\n(Pausing here for now. You've reached your Pendi AI limit, which resets soon.)";
+        // Append to assistantText too, so the persisted + replayed message
+        // matches what the user actually saw streamed.
+        assistantText += note;
+        sink.emit({ type: "text", delta: note });
+        break;
+      }
       const forced = forceToolsNext;
       forceToolsNext = false;
       const callStart = Date.now();
@@ -208,17 +246,31 @@ export async function runChatTurn(
         sink.emit({ type: "tool_start", name: tu.name });
         try {
           const outcome = await runLlmTool(tu.name, ctx, tu.input);
+          // A preview card carries the exact call that commits IT alone, so a
+          // per-card Confirm re-issues just this one tool with confirm:true —
+          // instead of a vague "yes" that would commit every pending preview in
+          // the turn (the reported "one confirm added four entries" bug).
+          const card =
+            outcome.card?.kind === "preview"
+              ? {
+                  ...outcome.card,
+                  commit: {
+                    tool: tu.name,
+                    input: commitInputFor(tu.name, tu.input),
+                  },
+                }
+              : outcome.card;
           toolLog.push({
             name: tu.name,
             summary: outcome.summary,
-            ...(outcome.card ? { card: outcome.card } : {}),
+            ...(card ? { card } : {}),
           });
           if (outcome.mutatedDate) mutated.add(outcome.mutatedDate);
           sink.emit({
             type: "tool_result",
             name: tu.name,
             summary: outcome.summary,
-            ...(outcome.card ? { card: outcome.card } : {}),
+            ...(card ? { card } : {}),
           });
           results.push({
             type: "tool_result",

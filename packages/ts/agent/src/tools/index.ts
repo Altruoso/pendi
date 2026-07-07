@@ -123,6 +123,23 @@ export const LLM_TOOLS: LlmTool[] = [
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);
 
+/**
+ * Tools whose per-card Confirm may re-run via `POST /chat/commit`: exactly the
+ * mutating tools that gate their write behind a `confirm`/`apply` input (i.e.
+ * the ones that emit a pre-commit preview). Derived statically from the
+ * declarations, so it never drifts as tools are added — and it EXCLUDES the
+ * read/LLM/external tools (search_media, get_weather, classify_game_amenity …),
+ * closing the "commit endpoint invokes any tool" abuse vector.
+ */
+export const COMMITTABLE_TOOLS: ReadonlySet<string> = new Set(
+  LLM_TOOLS.filter((t) => {
+    const props =
+      (t.declaration.input_schema as { properties?: Record<string, unknown> })
+        .properties ?? {};
+    return "confirm" in props || "apply" in props;
+  }).map((t) => t.declaration.name),
+);
+
 const byName = new Map(LLM_TOOLS.map((t) => [t.declaration.name, t]));
 
 export async function runLlmTool(

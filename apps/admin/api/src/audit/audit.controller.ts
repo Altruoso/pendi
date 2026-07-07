@@ -10,7 +10,10 @@ export class AuditController {
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
     @Query('entity') entity?: string,
+    @Query('adminEmail') adminEmail?: string,
+    @Query('action') action?: string,
+    @Query('q') q?: string,
   ) {
-    return this.audit.list({ page, pageSize, entity });
+    return this.audit.list({ page, pageSize, entity, adminEmail, action, q });
   }
 }

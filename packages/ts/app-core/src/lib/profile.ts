@@ -11,17 +11,20 @@ export async function loadProfile(): Promise<OnboardingProfile | null> {
 /** Upsert the profile server-side. */
 export async function saveProfile(profile: OnboardingProfile): Promise<void> {
 	await api.saveProfile(profile);
-	// A saved profile means onboarding is done — record it so the layout gate
-	// lets the user straight into the app instead of bouncing back here.
-	markOnboarded();
+	// Update the gate cache from the save itself: a completing save (Finish, or a
+	// plain Settings save that carries no flag) opens the gate; an EARLY chat-fill
+	// save (onboardingComplete:false) must keep it shut, so the user can't slip
+	// into the app with the last steps unfinished.
+	onboardStatus = { token: getToken(), complete: profile.onboardingComplete !== false };
 }
 
 // ── Onboarding gate ──────────────────────────────────────────────────────────
-// A signed-in account that has no saved profile hasn't finished onboarding (and
-// so never accepted Privacy/Terms). The layout gate uses this to route such
-// accounts to /onboarding before they can use the app. "Complete" = a profile
-// exists; consent is enforced server-side on NEW profiles, and pre-existing
-// profiles are grandfathered.
+// A signed-in account that hasn't finished onboarding (no saved profile, or a
+// row saved early by chat-fill but not yet completed) is routed to /onboarding
+// before it can use the app. "Complete" = a profile exists AND wasn't left
+// explicitly unfinished (`onboardingComplete === false`). Consent is enforced
+// server-side on NEW profiles; pre-existing profiles (onboardingComplete
+// undefined) are grandfathered as complete.
 
 interface OnboardStatus {
 	/** The token this result was computed for; a new session re-checks. */
@@ -37,7 +40,9 @@ export async function ensureOnboarded(): Promise<boolean> {
 	const token = getToken();
 	if (onboardStatus && onboardStatus.token === token) return onboardStatus.complete;
 	const profile = await loadProfile();
-	const complete = profile !== null;
+	// A row saved early by chat-fill (onboardingComplete === false) is NOT done;
+	// existing/legacy profiles (undefined) are grandfathered complete.
+	const complete = profile !== null && profile.onboardingComplete !== false;
 	onboardStatus = { token, complete };
 	return complete;
 }

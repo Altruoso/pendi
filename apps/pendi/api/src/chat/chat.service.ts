@@ -1,11 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
-import type { HealthSnapshot, OnboardingProfile } from '@pendi/types';
+import type { ChatCard, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import {
   buildContextBlock,
+  commitInputFor,
+  COMMITTABLE_TOOLS,
   runChatTurn,
+  runLlmTool,
   HISTORY_LIMIT,
   type ChatSink,
   type ClientClock,
@@ -28,6 +31,7 @@ import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
 import { ProjectsService } from '../projects/projects.service';
+import { EntitlementService } from '@pendi/billing';
 import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
@@ -50,6 +54,9 @@ export class ChatService {
   private readonly logger = new Logger(ChatService.name);
   private readonly client: Anthropic | null;
   private readonly busy = new Set<string>();
+  /** Per-user commit serialization — one preview commits at a time so parallel
+   *  confirms don't race the profile read-modify-write. */
+  private readonly commitLocks = new Map<string, Promise<unknown>>();
 
   constructor(
     config: ConfigService,
@@ -71,6 +78,9 @@ export class ChatService {
     private readonly rhythms: RhythmRepository,
     private readonly projectsSvc: ProjectsService,
     private readonly media: MediaService,
+    // Optional so unit/local constructions without the billing module still work;
+    // when present it powers the mid-turn token-budget stop in `streamTurn`.
+    @Optional() private readonly entitlement?: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -132,6 +142,7 @@ export class ChatService {
     res: Response,
     clock?: ClientClock,
     health?: HealthSnapshot,
+    onboarding?: boolean,
   ): Promise<void> {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -163,11 +174,18 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth);
-      const [history, context, model] = await Promise.all([
+      const [history, context, model, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
-        buildContextBlock(ctx, clock),
+        buildContextBlock(ctx, clock, onboarding),
         this.resolveModel(),
+        // Start-of-turn budget snapshot; null = open-access / unlimited tier.
+        (
+          this.entitlement?.budgetSnapshot(userId) ?? Promise.resolve(null)
+        ).catch(() => null),
       ]);
+      // Accumulates THIS turn's tokens so the loop can stop before overshooting
+      // the rolling budget (the request-start gate only saw pre-turn usage).
+      let turnTokens = 0;
       await runChatTurn(message, {
         client: this.client,
         model,
@@ -196,18 +214,110 @@ export class ChatService {
         // Meter each model call into the hub so chat shows up in the admin
         // dashboard. The loop runs on Anthropic (the only provider its agent
         // loop supports), so the provider is always 'anthropic'.
-        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) =>
+        onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) => {
+          turnTokens += (inputTokens ?? 0) + (outputTokens ?? 0);
           this.hub.recordUsage('chat', {
             provider: 'anthropic',
             model,
             ok,
             latencyMs,
             usage: { inputTokens, outputTokens },
-          }),
+            userId,
+          });
+        },
+        // Stop before a continuation call that would cross the token budget.
+        beforeModelCall: budget
+          ? () => budget.used + turnTokens < budget.budget
+          : undefined,
       });
     } finally {
       this.busy.delete(userId);
       res.end();
     }
+  }
+
+  /**
+   * Commit ONE previewed change deterministically — no model call. The client
+   * hands back the exact tool + input a preview card carried; we force
+   * confirm:true and run just that tool against the user's own ctx. This is how
+   * a per-card Confirm writes a single form instead of a chat "yes" re-committing
+   * the whole turn's batch. It's a form edit the user could also make by hand
+   * (never an AI capability), so it isn't AI-gated — a lapsed trial can still
+   * confirm a pending preview.
+   */
+  async commitTool(
+    userId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    health?: HealthSnapshot,
+  ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
+    // Serialize a user's commits: two rapid Confirms (or a "Confirm all") must
+    // not race on the profile read-modify-write — each tool does freshProfile →
+    // save, so parallel commits would silently drop a write.
+    const prev = this.commitLocks.get(userId) ?? Promise.resolve();
+    const run = prev
+      .catch(() => {})
+      .then(() => this.runCommit(userId, tool, input, health));
+    const guard = run.catch(() => {});
+    this.commitLocks.set(userId, guard);
+    void guard.finally(() => {
+      if (this.commitLocks.get(userId) === guard)
+        this.commitLocks.delete(userId);
+    });
+    return run;
+  }
+
+  private async runCommit(
+    userId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    health?: HealthSnapshot,
+  ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
+    // Only the mutating tools that preview may be committed this way — never a
+    // read/LLM/external tool (which would be an un-metered abuse path).
+    if (!COMMITTABLE_TOOLS.has(tool))
+      throw new Error('That change cannot be confirmed here.');
+    const profile = await this.profiles.get(userId);
+    if (!profile) throw new Error('Set up your profile first.');
+    const resolvedHealth =
+      health ??
+      (await this.healthSnapshots.get(userId).catch(() => null)) ??
+      undefined;
+    const ctx = this.toolCtx(userId, profile, resolvedHealth);
+    // commitInputFor forces the tool's OWN write flag (confirm:true, or apply:true
+    // for update_exam_plan) — a blind confirm:true would clobber that tool's
+    // `confirm` object and fail its schema.
+    const outcome = await runLlmTool(tool, ctx, commitInputFor(tool, input));
+    // Swap the stored preview for its committed form so a reload can't re-run it
+    // (best-effort — the write already landed either way).
+    await this.chatMessages
+      .settlePreview(
+        userId,
+        { tool, input },
+        { summary: outcome.summary, card: outcome.card },
+      )
+      .catch((err) =>
+        this.logger.warn(`settlePreview failed: ${(err as Error).message}`),
+      );
+    return {
+      summary: outcome.summary,
+      card: outcome.card,
+      planUpdated: !!outcome.mutatedDate,
+    };
+  }
+
+  /**
+   * Dismiss ONE previewed change durably — the mirror of {@link commitTool}. No
+   * model call and no write beyond flagging the stored card, so a reopened or
+   * reloaded chat shows it settled ("not done") instead of re-offering Confirm.
+   * Idempotent and touches only the chat message (never the profile), so it
+   * needs no commit lock.
+   */
+  async dismissTool(
+    userId: string,
+    tool: string,
+    input: Record<string, unknown>,
+  ): Promise<void> {
+    await this.chatMessages.dismissPreview(userId, { tool, input });
   }
 }

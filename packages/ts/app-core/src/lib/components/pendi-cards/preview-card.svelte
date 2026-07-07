@@ -30,10 +30,14 @@
 	const actionLabel = $derived(
 		card.action === 'create' ? 'Add' : card.action === 'remove' ? 'Remove' : 'Update'
 	);
+	// `dismissed` is the DURABLE decline (persisted on the card), so it forces the
+	// card read-only even after a re-mount clears the in-session `live` hint —
+	// once declined, the buttons never come back.
+	const interactive = $derived(live && !card.dismissed);
 </script>
 
 <div
-	class="w-fit max-w-full min-w-56 rounded-xl border border-dashed bg-card p-3 {live
+	class="w-fit max-w-full min-w-56 rounded-xl border border-dashed bg-card p-3 {interactive
 		? ''
 		: 'opacity-60'}"
 >
@@ -57,13 +61,21 @@
 			</span>
 		{/if}
 		<p class="min-w-0 flex-1 truncate text-sm font-medium">{card.title}</p>
-		<span
-			class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium {destructive
-				? 'bg-destructive/15 text-destructive'
-				: 'bg-amber-500/15 text-amber-600 dark:text-amber-400'}"
-		>
-			{actionLabel}?
-		</span>
+		{#if card.dismissed}
+			<span
+				class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+			>
+				Dismissed
+			</span>
+		{:else}
+			<span
+				class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium {destructive
+					? 'bg-destructive/15 text-destructive'
+					: 'bg-amber-500/15 text-amber-600 dark:text-amber-400'}"
+			>
+				{actionLabel}?
+			</span>
+		{/if}
 	</div>
 
 	{#if card.fields.length}
@@ -75,7 +87,7 @@
 		</dl>
 	{/if}
 
-	{#if live}
+	{#if interactive}
 		<div class="mt-3 flex items-center gap-1.5 border-t pt-2.5">
 			<Button
 				size="sm"

@@ -2,12 +2,12 @@
 
 Production topology:
 
-| Domain | What | How it's deployed |
-|---|---|---|
-| `app.pendi.io` | The app (SvelteKit SPA) | Dokploy **Static** app |
-| `app.pendi.io/api/*` | The API (NestJS) | Dokploy **Compose** (`docker-compose.prod.yml`) |
-| `pendi.io` | Landing page | Dokploy **Static** app |
-| `showcase.pendi.io` | Showcase | Dokploy **Static** app |
+| Domain               | What                    | How it's deployed                               |
+| -------------------- | ----------------------- | ----------------------------------------------- |
+| `app.pendi.io`       | The app (SvelteKit SPA) | Dokploy **Static** app                          |
+| `app.pendi.io/api/*` | The API (NestJS)        | Dokploy **Compose** (`docker-compose.prod.yml`) |
+| `pendi.io`           | Landing page            | Dokploy **Static** app                          |
+| `showcase.pendi.io`  | Showcase                | Dokploy **Static** app                          |
 
 The whole API is served under `/api` (`main.ts` → `setGlobalPrefix('api')`, Better
 Auth at `/api/auth`), so the app and API share `app.pendi.io` with no path
@@ -19,17 +19,26 @@ rewriting — Traefik just routes `/api/*` to the API container.
 
 Create a Dokploy **Compose** service from this repo using `docker-compose.prod.yml`.
 It runs `surrealdb` (persistent `surreal-data` volume + the `files` cap for
-avatars), `valkey` (persistent `valkey-data`), and `api` (built from
-`docker/prod/Dockerfile.api`, `node dist/main`).
+avatars), `valkey` (persistent `valkey-data`), `rabbitmq` (the event bus, on
+`rabbitmq-data`), and `api` (built from `docker/prod/Dockerfile.api`,
+`node dist/main`).
 
 - **Environment:** paste from `.env.prod.example` (fill in `BETTER_AUTH_SECRET`,
-  `SURREALDB_PASS`, `RESEND_API_KEY`, `MAIL_FROM`, optionally `ANTHROPIC_API_KEY`).
+  `SURREALDB_PASS`, `RABBITMQ_PASS`, `RESEND_API_KEY`, `MAIL_FROM`, optionally
+  `ANTHROPIC_API_KEY`).
 - **Domain:** on the **`api`** service set host `app.pendi.io`, **Path Prefix
   `/api`**, port `3000`, HTTPS. Give it a **higher priority** than the static
   app's `/` router so `/api/*` wins. (No path stripping — the API already
   serves `/api/...`.)
-- **Volumes:** `surreal-data` and `valkey-data` are declared in the compose;
-  Dokploy persists them. Back up `surreal-data`.
+- **Volumes:** `surreal-data`, `valkey-data`, and `rabbitmq-data` are declared in
+  the compose; Dokploy persists them. Back up `surreal-data`.
+- **RabbitMQ (event bus):** carries live cross-process realtime cues and is the
+  foundation for future reliable service-to-service commands. AMQP (`:5672`)
+  stays in-network — no domain, no published port. Set a strong `RABBITMQ_PASS`
+  **before the first deploy** (the user is seeded once, on a fresh
+  `rabbitmq-data` volume; `guest` is removed). The APIs still boot without a
+  broker, just without live cross-process updates. Reach the management UI
+  (`:15672`) privately — see **[Internal dashboards](#internal-dashboards--private-access)**.
 
 ## 2. The three static apps
 
@@ -41,17 +50,18 @@ Dokploy **Application** with **Build Type = Dockerfile** pointing at the shared
 Per app — repo `pendi`, branch `main`, **Build Type: Dockerfile**, **Docker File:
 `docker/prod/Dockerfile.static`**, **container port `80`**, and **Build Args**:
 
-| App | Domain | Build Args |
-|---|---|---|
-| **landing** | `pendi.io` | `PKG=@pendi/landing` · `APP_DIR=apps/pendi/landing` |
-| **showcase** | `showcase.pendi.io` | `PKG=@pendi/showcase` · `APP_DIR=apps/pendi/showcase` |
-| **app** | `app.pendi.io` | `PKG=@pendi/web` · `APP_DIR=apps/pendi/web` · `PUBLIC_API_URL=https://app.pendi.io/api` · `PUBLIC_URL=https://app.pendi.io` |
+| App          | Domain              | Build Args                                                                                                                  |
+| ------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **landing**  | `pendi.io`          | `PKG=@pendi/landing` · `APP_DIR=apps/pendi/landing`                                                                         |
+| **showcase** | `showcase.pendi.io` | `PKG=@pendi/showcase` · `APP_DIR=apps/pendi/showcase`                                                                       |
+| **app**      | `app.pendi.io`      | `PKG=@pendi/web` · `APP_DIR=apps/pendi/web` · `PUBLIC_API_URL=https://app.pendi.io/api` · `PUBLIC_URL=https://app.pendi.io` |
 
 Notes:
+
 - **`PUBLIC_API_URL` is baked at build time** (`$env/static/public`) — it's a Build
   Arg; changing it means a rebuild of the `app` service.
 - The nginx config in `Dockerfile.static` uses `try_files $uri $uri.html $uri/
-  /index.html`, which serves the prerendered pages (landing/showcase) **and** the
+/index.html`, which serves the prerendered pages (landing/showcase) **and** the
   SPA fallback (web) — so no separate SPA toggle is needed.
 - `turbo build --filter=$PKG` builds the shared `@pendi/*` packages first (via
   `dependsOn: ["^build"]`); `svelte-kit sync` runs from the install `prepare` hook.
@@ -77,6 +87,27 @@ The `/api` prefix also applies in dev — `.env`'s `PUBLIC_API_URL` is now
 `http://localhost:3000/api`. If you have an existing `.env`, update it (and the
 native app's `PUBLIC_API_URL`) to include `/api`, then restart.
 
+**Event bus in dev.** `docker compose up` starts `rabbitmq` (creds `pendi/pendi`).
+The management UI is at **http://localhost:15672** — handy for watching the bus
+while developing: the `pendi.realtime` topic exchange, each API instance's
+transient queue, and message rates. `RABBITMQ_URL` is set for you in compose;
+running an API on the host instead uses `amqp://pendi:pendi@localhost:5672` from
+`.env`. Leave `RABBITMQ_URL` unset to run bus-less (no cross-process live updates).
+
+## Internal dashboards — private access
+
+Three operator-only surfaces must **never** be on the public internet: the
+**admin console**, the **RabbitMQ management UI** (`:15672`), and **SurrealDB** /
+**Surrealist**. Put them behind a VPN or overlay network you control, so they're
+reachable from your own devices only.
+
+**[docs/PRIVATE_ACCESS.md](PRIVATE_ACCESS.md)** is the full guide, with
+copy-pasteable recipes for **WireGuard + wg-easy** (fully free/libre, recommended)
+and **Tailscale / Headscale** (`tailscale serve`), plus a Traefik IP-allowlist
+alternative. All options are free; the primary ones are FOSS with no SaaS. The
+short version: bind each operator port to `127.0.0.1` (or the VPN interface),
+never `0.0.0.0`, and expose it to your devices through the VPN.
+
 ## Admin console (`apps/admin`) — internal tool
 
 A separate, **god-mode** console: a NestJS API (`apps/admin/api`, served under
@@ -86,7 +117,8 @@ the **same** SurrealDB across every user. Every mutation is recorded in the
 
 > ⚠️ This tool can read and modify every user's data. Treat it like a database
 > root console: keep it on an **internal network / VPN / IP allowlist**, never on
-> a public domain. The `ADMIN_EMAILS` allowlist is a second layer, not the only one.
+> a public domain (see [docs/PRIVATE_ACCESS.md](PRIVATE_ACCESS.md)). The
+> `ADMIN_EMAILS` allowlist is a second layer, not the only one.
 
 **Auth model.** Admins sign in with their normal Pendi account. The admin API
 validates that Better Auth session (it shares the API's `BETTER_AUTH_SECRET` and

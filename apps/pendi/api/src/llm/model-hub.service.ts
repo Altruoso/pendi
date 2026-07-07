@@ -2,9 +2,11 @@ import {
   Injectable,
   Logger,
   type OnApplicationBootstrap,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
+import { EntitlementService } from '@pendi/billing';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
 import type {
@@ -60,6 +62,9 @@ export class ModelHubService implements OnApplicationBootstrap {
     anthropic: AnthropicProvider,
     sarvam: SarvamProvider,
     private readonly hub: LlmHubRepository,
+    // Optional so the pure-unit spec can construct the hub without the billing
+    // graph; DI supplies it in the app (BillingModule is @Global).
+    @Optional() private readonly entitlement?: EntitlementService,
   ) {
     this.providers = { anthropic, sarvam };
 
@@ -214,6 +219,7 @@ export class ModelHubService implements OnApplicationBootstrap {
   async complete(
     feature: LlmFeature,
     req: Omit<LlmRequest, 'model'>,
+    userId?: string,
   ): Promise<LlmResponse | null> {
     const overrides = await this.currentOverrides();
     const resolved = this.resolve(feature, overrides[feature]);
@@ -233,6 +239,7 @@ export class ModelHubService implements OnApplicationBootstrap {
         Date.now() - t0,
         res.usage,
         day,
+        userId,
       );
       return res;
     } catch (err) {
@@ -244,6 +251,7 @@ export class ModelHubService implements OnApplicationBootstrap {
         Date.now() - t0,
         undefined,
         day,
+        userId,
       );
       throw err;
     }
@@ -263,6 +271,8 @@ export class ModelHubService implements OnApplicationBootstrap {
       ok: boolean;
       latencyMs: number;
       usage?: LlmUsage;
+      /** When set, the tokens also land in the user's `ai_usage` (paywall budget). */
+      userId?: string;
     },
   ): void {
     const day = new Date().toISOString().slice(0, 10);
@@ -274,6 +284,38 @@ export class ModelHubService implements OnApplicationBootstrap {
       call.latencyMs,
       call.usage,
       day,
+      call.userId,
+    );
+  }
+
+  /**
+   * Meter a DIRECT-provider call (suggest / motivation / exam & project prefill /
+   * plan assess) that drives its own Anthropic client instead of routing through
+   * `complete()`. Lands the tokens in the admin metric AND — when a `userId` is
+   * passed — the user's rolling paywall budget, so these features can no longer
+   * burn entitlement without being counted. `feature` is a free label because
+   * these aren't hub-routed, so they need no `Route`.
+   */
+  recordDirectUsage(
+    feature: string,
+    call: {
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      usage?: LlmUsage;
+      userId?: string;
+    },
+  ): void {
+    const day = new Date().toISOString().slice(0, 10);
+    this.meter(
+      feature,
+      'anthropic',
+      call.model,
+      call.ok,
+      call.latencyMs,
+      call.usage,
+      day,
+      call.userId,
     );
   }
 
@@ -286,6 +328,7 @@ export class ModelHubService implements OnApplicationBootstrap {
     latencyMs: number,
     usage: LlmResponse['usage'],
     day: string,
+    userId?: string,
   ): void {
     void this.hub
       .record({
@@ -305,5 +348,21 @@ export class ModelHubService implements OnApplicationBootstrap {
           `Could not record model-hub metric: ${(err as Error).message}`,
         ),
       );
+    // Per-user token metering for the paywall's rolling budget — best-effort +
+    // non-blocking, exactly like the global metric above. Only when a userId is
+    // threaded through. A failed write must NOT be swallowed silently: an unlogged
+    // drop under-counts a user's budget and lets them exceed their tier unseen.
+    if (userId) {
+      void this.entitlement
+        ?.recordTokens(
+          userId,
+          (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0),
+        )
+        .catch((err: unknown) =>
+          this.logger.warn(
+            `Could not record per-user token usage for ${userId}: ${(err as Error).message}`,
+          ),
+        );
+    }
   }
 }

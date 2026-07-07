@@ -8,13 +8,22 @@ set -euo pipefail
 #      the client talks straight to the hosted/production API.
 #
 #   2. DEV mode (PROD_ENABLED unset/false) — for `tauri android|ios dev` a
-#      Cloudflare quick tunnel to the local dev API container starts
-#      automatically and its https URL is baked in as PUBLIC_API_URL, so the
-#      phone/emulator reaches your local API from anywhere. Desktop dev and
-#      every other invocation pass straight through (PUBLIC_API_URL from .env).
+#      Cloudflare tunnel to the local dev stack starts automatically and its
+#      https URL is baked in as PUBLIC_API_URL, so the phone/emulator reaches
+#      your local API from anywhere. Desktop dev and every other invocation pass
+#      straight through (PUBLIC_API_URL from .env).
 #
-# PROD_ENABLED / PROD_URL are read from the monorepo-root .env (a shell env var
-# of the same name wins if set).
+#      Default is an EPHEMERAL quick tunnel (random *.trycloudflare.com host per
+#      run). Set CF_TUNNEL_NAME (+ CF_TUNNEL_HOSTNAME) to reuse a STABLE named
+#      tunnel instead — its config.yml ingress MUST forward to the dev nginx port
+#      (PENDI_NGINX_PORT, default 8090) so the phone gets web + /api + media on
+#      one origin (the same origin a Dodo/webhook endpoint would use). If that
+#      tunnel is already running (e.g. for webhooks), we reuse it rather than
+#      starting a duplicate, and never tear down one we didn't start.
+#
+# PROD_ENABLED / PROD_URL / CF_TUNNEL_* are read from the monorepo-root .env (a
+# shell env var of the same name wins if set). Full tunnel setup + gotchas:
+# docs/DEV_TUNNEL.md.
 
 cd "$(dirname "$0")/.."
 
@@ -29,6 +38,9 @@ read_env() {
 
 PROD_ENABLED="${PROD_ENABLED:-$(read_env PROD_ENABLED)}"
 PROD_URL="${PROD_URL:-$(read_env PROD_URL)}"
+# Optional stable named tunnel (else an ephemeral quick tunnel is used).
+CF_TUNNEL_NAME="${CF_TUNNEL_NAME:-$(read_env CF_TUNNEL_NAME)}"
+CF_TUNNEL_HOSTNAME="${CF_TUNNEL_HOSTNAME:-$(read_env CF_TUNNEL_HOSTNAME)}"
 
 # Portable lowercase compare (macOS ships bash 3.2 — no ${var,,}).
 is_true() { [[ "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" =~ ^(1|true|yes|on)$ ]]; }
@@ -66,26 +78,62 @@ if [[ "${1:-}" =~ ^(android|ios)$ && "${2:-}" == "dev" ]]; then
 	fi
 
 	LOG="$(mktemp -t pendi-tunnel.XXXXXX)"
-	cloudflared tunnel --url "http://localhost:${NGINX_PORT}" --no-autoupdate >"$LOG" 2>&1 &
-	TUNNEL_PID=$!
+	TUNNEL_PID=""
+	TUNNEL_URL=""
+
+	if [[ -n "$CF_TUNNEL_NAME" ]]; then
+		# Stable, named tunnel (reused across runs). Its ingress MUST forward to the
+		# dev nginx port so the phone gets web + /api + media on one origin;
+		# CF_TUNNEL_HOSTNAME gives us the fixed URL (named tunnels don't print one).
+		[[ -n "$CF_TUNNEL_HOSTNAME" ]] || {
+			echo "✗ CF_TUNNEL_NAME is set but CF_TUNNEL_HOSTNAME is empty — set both in .env" >&2
+			exit 1
+		}
+		TUNNEL_URL="https://${CF_TUNNEL_HOSTNAME#*://}"
+		TUNNEL_URL="${TUNNEL_URL%/}"
+		if curl -s -o /dev/null --max-time 3 "$TUNNEL_URL/api"; then
+			echo "── Reusing running named tunnel '$CF_TUNNEL_NAME' → $TUNNEL_URL ──"
+		else
+			echo "── Starting named tunnel '$CF_TUNNEL_NAME' → $TUNNEL_URL ──"
+			cloudflared tunnel run "$CF_TUNNEL_NAME" >"$LOG" 2>&1 &
+			TUNNEL_PID=$!
+		fi
+	else
+		# Ephemeral quick tunnel — random *.trycloudflare.com host per run.
+		cloudflared tunnel --url "http://localhost:${NGINX_PORT}" --no-autoupdate >"$LOG" 2>&1 &
+		TUNNEL_PID=$!
+	fi
+
 	cleanup() {
-		kill "$TUNNEL_PID" 2>/dev/null || true
-		wait "$TUNNEL_PID" 2>/dev/null || true
+		[[ -n "$TUNNEL_PID" ]] && { kill "$TUNNEL_PID" 2>/dev/null || true; wait "$TUNNEL_PID" 2>/dev/null || true; }
 		rm -f "$LOG"
 	}
 	trap cleanup EXIT INT TERM
 
-	# Quick tunnels print their assigned hostname once the edge connects.
-	TUNNEL_URL=""
-	for _ in $(seq 1 30); do
-		TUNNEL_URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
-		[[ -n "$TUNNEL_URL" ]] && break
-		sleep 1
-	done
-	if [[ -z "$TUNNEL_URL" ]]; then
-		echo "✗ Tunnel never reported a URL; cloudflared output:" >&2
-		cat "$LOG" >&2
-		exit 1
+	if [[ -n "$CF_TUNNEL_NAME" ]]; then
+		# Wait for the edge → nginx path to answer end-to-end (any HTTP reply = up).
+		ready=""
+		for _ in $(seq 1 30); do
+			curl -s -o /dev/null --max-time 3 "$TUNNEL_URL/api" && { ready=1; break; }
+			sleep 1
+		done
+		[[ -n "$ready" ]] || {
+			echo "✗ Named tunnel '$CF_TUNNEL_NAME' ($TUNNEL_URL) never answered; cloudflared output:" >&2
+			cat "$LOG" >&2
+			exit 1
+		}
+	else
+		# Quick tunnels print their assigned hostname once the edge connects.
+		for _ in $(seq 1 30); do
+			TUNNEL_URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+			[[ -n "$TUNNEL_URL" ]] && break
+			sleep 1
+		done
+		[[ -n "$TUNNEL_URL" ]] || {
+			echo "✗ Tunnel never reported a URL; cloudflared output:" >&2
+			cat "$LOG" >&2
+			exit 1
+		}
 	fi
 
 	# Point the API + web at the tunnel origin so everything the phone loads over

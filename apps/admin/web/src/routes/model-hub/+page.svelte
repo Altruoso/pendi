@@ -4,6 +4,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Badge } from '@pendi/ui/badge';
+	import * as Select from '@pendi/ui/select';
 	import * as Table from '@pendi/ui/table';
 	import KpiCard from '$lib/components/kpi-card.svelte';
 	import TimeSeries from '$lib/components/charts/time-series.svelte';
@@ -113,7 +114,7 @@
 			<h2 class="text-sm font-medium text-muted-foreground">Providers</h2>
 			{#if !data.status}
 				<p class="text-xs text-muted-foreground">
-					Awaiting the API's capabilities snapshot — start the pendi API once to populate it.
+					Awaiting the API's capabilities snapshot. Start the pendi API once to populate it.
 				</p>
 			{/if}
 			<div class="flex flex-wrap gap-2">
@@ -139,7 +140,7 @@
 				<h2 class="font-medium">Routing</h2>
 				<p class="text-sm text-muted-foreground">
 					Pin a feature to a provider &amp; model, or leave it on Default (env). Changes apply
-					within ~15s — no redeploy. The hub falls back to the default and then the deterministic
+					within ~15s, no redeploy. The hub falls back to the default and then the deterministic
 					engine if a chosen provider isn't keyed.
 				</p>
 			</div>
@@ -151,20 +152,29 @@
 							<p class="font-mono text-sm">{f}</p>
 							<p class="text-xs text-muted-foreground">Default: {describeDefault(f)}</p>
 						</div>
-						<select
-							class="h-9 rounded-md border border-input bg-background px-2 text-sm"
-							bind:value={routes[f].provider}
-							onchange={() => onProviderChange(f)}
+						<Select.Root
+							type="single"
+							value={routes[f].provider || 'default'}
+							onValueChange={(v) => {
+								routes[f].provider = v === 'default' ? '' : v;
+								onProviderChange(f);
+							}}
 							disabled={busy}
-							aria-label={`Provider for ${f}`}
 						>
-							<option value="">Default</option>
-							{#each providersFor(f) as p (p)}
-								<option value={p} disabled={isConfigured(p) === false}>
-									{p}{isConfigured(p) === false ? ' (no key)' : ''}
-								</option>
-							{/each}
-						</select>
+							<Select.Trigger class="h-9 w-44" aria-label={`Provider for ${f}`}>
+								{routes[f].provider || 'Default'}
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="default" label="Default" />
+								{#each providersFor(f) as p (p)}
+									<Select.Item
+										value={p}
+										label={`${p}${isConfigured(p) === false ? ' (no key)' : ''}`}
+										disabled={isConfigured(p) === false}
+									/>
+								{/each}
+							</Select.Content>
+						</Select.Root>
 						<Input
 							class="h-9 w-48"
 							placeholder={routes[f].provider ? providerModel(routes[f].provider) : 'default'}
@@ -184,7 +194,7 @@
 		<!-- Metrics -->
 		<section class="space-y-3">
 			<h2 class="text-sm font-medium text-muted-foreground">
-				Usage — last {data.metrics.days} days
+				Usage · last {data.metrics.days} days
 			</h2>
 
 			<div class="grid grid-cols-2 gap-3 md:grid-cols-4">

@@ -68,9 +68,11 @@ export function needsFields(
  * The pre-commit confirmation contract, shared by every mutating tool. Called
  * when a change has NOT been confirmed: nothing is written, and the filled-out
  * `preview` card is handed back so the user can review + Confirm / Edit /
- * Cancel. The model relays one warm line and, on the user's yes (or a Confirm
- * click), re-calls the SAME tool with confirm:true to commit. `summary` reads
- * as a question ("Add a walk at 15:00?") so the chip alone is legible too.
+ * Cancel. Each preview card has its OWN Confirm button that the app commits
+ * on its own (a single tool, confirm:true) — the model never sees or handles a
+ * button click, so it must NOT re-commit a whole batch of previews at once.
+ * `summary` reads as a question ("Add a walk at 15:00?") so the chip alone is
+ * legible too.
  */
 export function needsConfirmation(
   card: ChatCard,
@@ -82,11 +84,14 @@ export function needsConfirmation(
       status: "needs_confirmation",
       note:
         "PREVIEW only — nothing was saved. Add one warm line asking the user " +
-        "to confirm; on their yes (or a Confirm click) call this same tool " +
-        "again with confirm:true to commit. If the user handed you an " +
-        'override ("just do it", "I\'m in a hurry", or asked you to stop ' +
-        "confirming this session), pass confirm:true directly — except " +
-        "removals, which always confirm.",
+        "to confirm. Each previewed item has its OWN Confirm button that " +
+        "commits just that one, so if you previewed several, DON'T commit them " +
+        "together. When the user confirms in WORDS, re-call this same tool with " +
+        "confirm:true for ONLY the item(s) they named; a bare 'yes' while " +
+        "several previews are pending means the most recent one (ask which if " +
+        'unclear). If the user handed you an override ("just do it", "I\'m in a ' +
+        'hurry", or asked you to stop confirming this session), pass ' +
+        "confirm:true directly — except removals, which always confirm.",
     },
     summary,
     card,

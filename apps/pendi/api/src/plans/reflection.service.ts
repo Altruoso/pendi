@@ -6,6 +6,7 @@ import type { BalanceReflectionResponse, QuotaReport } from '@pendi/types';
 import { HealthSnapshotRepository } from '@pendi/data';
 import { ProfileRepository } from '../profile/profile.repository';
 import { CacheService } from '../cache/cache.service';
+import { EntitlementService } from '@pendi/billing';
 import { PlansService } from './plans.service';
 
 /**
@@ -28,6 +29,7 @@ export class ReflectionService {
     private readonly plans: PlansService,
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly cache: CacheService,
+    private readonly ent: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -129,7 +131,10 @@ export class ReflectionService {
     };
 
     const fallback = this.heuristic(day.quota, sleptActual, tense);
-    if (!this.client) return { date, text: fallback, aiAvailable: false };
+    // Hosted-AI reflection is gated; an unentitled user gets the deterministic
+    // heuristic caption (the Free floor), never a hard failure or an upsell.
+    if (!this.client || !(await this.ent.isAiEntitled(userId)))
+      return { date, text: fallback, aiAvailable: false };
 
     const hash = createHash('sha256')
       .update(JSON.stringify(facts))
@@ -138,6 +143,15 @@ export class ReflectionService {
     const cacheKey = `balance:reflect:v2:${userId}:${date}:${hash}`;
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { date, text: cached, aiAvailable: true };
+
+    // The Claude call below costs credits, so rate-limit it like chat (a cache hit
+    // above is free and skips this). Over budget / burst spike → the deterministic
+    // caption, never a hard 429 — reflection is ambient copy, not a user action.
+    try {
+      await this.ent.enforceRateLimit(userId);
+    } catch {
+      return { date, text: fallback, aiAvailable: false };
+    }
 
     try {
       const msg = await this.client.messages.create({
@@ -197,6 +211,15 @@ export class ReflectionService {
           },
         ],
       });
+      // Meter this gated hosted-AI call against the user's rolling budget, same
+      // as chat — so an entitled user's total token spend is accounted honestly
+      // (best-effort, never blocks the reflection).
+      void this.ent
+        .recordTokens(
+          userId,
+          (msg.usage?.input_tokens ?? 0) + (msg.usage?.output_tokens ?? 0),
+        )
+        .catch(() => undefined);
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))
         .join('')

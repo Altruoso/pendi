@@ -131,11 +131,17 @@ export class PursuitsController {
     return { ok: true };
   }
 
-  /** Open-ended setup (amenity) or finishable story (pursuit)? */
+  /** Open-ended setup (amenity) or finishable story (pursuit)?
+   *  NOT AiEntitled/RateLimit-guarded: classifyGameHeuristic is the open floor
+   *  every user keeps (AI.md); the service gates the AI refinement on entitlement
+   *  + budget internally, so an unentitled user gets the heuristic, not a 402. */
   @Post('classify')
-  async classify(@Body() body: unknown): Promise<ClassifyGameResponse> {
+  async classify(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ClassifyGameResponse> {
     const parsed = ClassifyGameRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.classifier.classify(parsed.data.title);
+    return this.classifier.classify(parsed.data.title, userId);
   }
 }

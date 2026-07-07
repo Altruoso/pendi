@@ -35,6 +35,7 @@
 		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",
+		"@dodopayments/better-auth": "^1.6.3",
 		"better-auth": "^1.6.15",
 		"clsx": "^2.1.1",
 		"dompurify": "^3.4.9",

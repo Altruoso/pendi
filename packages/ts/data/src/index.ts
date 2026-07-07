@@ -5,6 +5,7 @@ export {
   type SurrealConnectConfig,
 } from "./connect";
 export { defineCoreSchema } from "./schema";
+export { userPurgeStatements, USER_PURGE_TABLES } from "./purge";
 export { BaseRepository } from "./base.repository";
 export {
   createRepositories,
@@ -135,3 +136,18 @@ export {
   type MessageReactionRow,
   type ReactionSummaryRow,
 } from "./repositories/message-reaction.repository";
+export {
+  SubscriptionRepository,
+  BillingEventRepository,
+  TrialLedgerRepository,
+  BillingTombstoneRepository,
+  AiUsageRepository,
+  AccessCodeRepository,
+  BillingConfigRepository,
+  type EventClaim,
+  type TombstoneRow,
+  type TombstoneStatus,
+  type TrialIncarnation,
+  type TrialLedgerRow,
+} from "./repositories/billing.repository";
+export { canonicalizeEmail } from "./canonical-email";

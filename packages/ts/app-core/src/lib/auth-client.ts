@@ -1,4 +1,5 @@
 import { createAuthClient } from 'better-auth/client';
+import { dodopaymentsClient } from '@dodopayments/better-auth/client';
 import { runtime } from './runtime.js';
 import { getToken, setToken, clearToken } from './token.js';
 
@@ -23,6 +24,10 @@ function build(apiUrl: string): PendiAuthClient {
 	// https://app.pendi.io/api), so Better Auth lives at `${apiUrl}/auth`.
 	return createAuthClient({
 		baseURL: `${apiUrl}/auth`,
+		// Dodo hosted checkout / customer portal live behind the server's Dodo
+		// better-auth plugin; this client plugin exposes `authClient.dodopayments.*`
+		// (checkout / customer.portal). Inert when the server has no Dodo keys.
+		plugins: [dodopaymentsClient()],
 		fetchOptions: {
 			customFetchImpl: (...args: Parameters<typeof fetch>) => runtime.fetchImpl()(...args),
 			auth: {

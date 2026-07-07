@@ -22,6 +22,8 @@ target/
 # SeaweedFS / object storage data
 s3/data/
 db/valkey
+# RabbitMQ event-bus data (dev)
+db/rabbitmq
 # MinIO object storage data (dev S3 for avatars + story media)
 db/minio
 .pnpm-store

@@ -14,7 +14,7 @@
 	<div>
 		<h1 class="text-xl font-semibold">Feeds</h1>
 		<p class="text-sm text-muted-foreground">
-			Global RSS feeds. Rows with a “last error” are failing to poll — open one for its items.
+			Global RSS feeds. Rows with a “last error” are failing to poll; open one for its items.
 		</p>
 	</div>
 

@@ -107,6 +107,11 @@ export class OAuthBridgeController {
       discord: has('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET'),
       google: has('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'),
       github: has('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'),
+      // Mirror the same expression AuthModule uses for requireEmailVerification,
+      // so the client can show a verify-your-email nudge only when it applies.
+      emailVerificationRequired:
+        this.config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
+        this.config.get<string>('NODE_ENV') === 'production',
     };
   }
 

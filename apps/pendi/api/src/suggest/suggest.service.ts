@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
+import { EntitlementService } from '@pendi/billing';
 import {
   EnrichAmenityResponse,
   ExamSuggestion,
@@ -55,6 +56,7 @@ export class SuggestService {
     config: ConfigService,
     private readonly cache: CacheService,
     private readonly hub: ModelHubService,
+    @Optional() private readonly ent?: EntitlementService,
   ) {
     const key = config.get<string>('ANTHROPIC_API_KEY');
     this.client = key ? new Anthropic({ apiKey: key }) : null;
@@ -66,10 +68,50 @@ export class SuggestService {
     return this.client !== null;
   }
 
+  /**
+   * Whether the PAID AI refinement may run for this user: entitled AND within the
+   * rolling budget. The deterministic heuristic floor is always returned anyway
+   * (AI.md: AI is a feature, never a gate), so a 429 here degrades to the
+   * heuristic rather than erroring. Open-access / no entitlement layer → allowed.
+   */
+  private async aiAllowed(userId?: string): Promise<boolean> {
+    if (!this.ent || !userId) return true;
+    if (!(await this.ent.isAiEntitled(userId))) return false;
+    try {
+      await this.ent.enforceRateLimit(userId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** AI-personalized suggestions to supplement the curated presets. */
+  /** Count a direct-Anthropic accelerator's tokens against the caller's rolling
+   *  paywall budget (and the admin metric). These calls drive their own client
+   *  rather than routing through the hub's `complete()`, so without this they'd
+   *  burn entitlement uncounted. No-op metering when `userId` is absent. */
+  private meterCall(
+    feature: string,
+    startedAt: number,
+    msg: { usage: { input_tokens: number; output_tokens: number } },
+    userId?: string,
+  ): void {
+    this.hub.recordDirectUsage(feature, {
+      model: this.model,
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      usage: {
+        inputTokens: msg.usage.input_tokens,
+        outputTokens: msg.usage.output_tokens,
+      },
+      userId,
+    });
+  }
+
   async suggest(
     kind: SuggestKind,
     profile: OnboardingProfile,
+    userId?: string,
   ): Promise<SuggestResponse> {
     const empty: SuggestResponse = {
       aiAvailable: this.aiAvailable,
@@ -80,6 +122,7 @@ export class SuggestService {
     if (!this.client) return empty;
 
     const have = suggestHave(kind, profile);
+    const startedAt = Date.now();
     try {
       const msg = await this.client.messages.create({
         model: this.model,
@@ -89,6 +132,7 @@ export class SuggestService {
           { role: 'user', content: suggestUserContent(kind, profile, have) },
         ],
       });
+      this.meterCall('suggest', startedAt, msg, userId);
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))
         .join('');
@@ -107,19 +151,24 @@ export class SuggestService {
    * accelerator: no key → `text: null`, and the widget shows its built-in warm
    * vocabulary instead. The deterministic lines are never gated behind this.
    */
-  async motivate(opts: {
-    maxWords?: number;
-    seed?: number;
-  }): Promise<GenerateMotivationResponse> {
+  async motivate(
+    opts: {
+      maxWords?: number;
+      seed?: number;
+    },
+    userId?: string,
+  ): Promise<GenerateMotivationResponse> {
     if (!this.client) return { text: null, aiAvailable: false };
     const maxWords = Math.max(3, Math.min(40, Math.round(opts.maxWords ?? 16)));
     const seed = Math.trunc(opts.seed ?? 0);
     const day = new Date().toISOString().slice(0, 10);
     const cacheKey = `motivate:${maxWords}:${seed}:${day}`;
 
+    // A cache hit made no model call, so nothing to meter.
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { text: cached, aiAvailable: true };
 
+    const startedAt = Date.now();
     try {
       const msg = await this.client.messages.create({
         model: this.model,
@@ -129,6 +178,7 @@ export class SuggestService {
           { role: 'user', content: motivateUserContent(maxWords, seed) },
         ],
       });
+      this.meterCall('motivation', startedAt, msg, userId);
       const text = cleanMotivate(
         msg.content.map((c) => (c.type === 'text' ? c.text : '')).join(''),
       );
@@ -290,25 +340,41 @@ export class SuggestService {
    *  Runs through the model hub — Sarvam by default, Claude as fallback — with
    *  JSON-schema structured output. Results cache by label — "Beat Saber" is
    *  the same answer for everyone. */
-  async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
+  async enrichAmenity(
+    label: string,
+    userId?: string,
+  ): Promise<EnrichAmenityResponse> {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
+      aiAvailable: false,
     };
     if (!this.hub.isAvailable('amenity-enrich')) return heuristic;
+    // The keyword heuristic above is the OPEN floor every user gets; the AI polish
+    // on top is the paid layer. An unentitled / over-budget user keeps the
+    // heuristic (aiAvailable:false) instead of a 402 that would strand their
+    // amenity as category:'other', tags:[] and quietly degrade engine placement.
+    if (!(await this.aiAllowed(userId))) return heuristic;
     const cacheKey = `amenity:enrich:v1:${label.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);
-    if (cached) return cached;
+    if (cached) return { ...cached, aiAvailable: true };
     try {
-      const res = await this.hub.complete('amenity-enrich', {
-        maxTokens: 200,
-        system: ENRICH_SYSTEM,
-        messages: [{ role: 'user', content: enrichUserContent(label) }],
-        json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
-      });
+      const res = await this.hub.complete(
+        'amenity-enrich',
+        {
+          maxTokens: 200,
+          system: ENRICH_SYSTEM,
+          messages: [{ role: 'user', content: enrichUserContent(label) }],
+          json: { name: 'amenity_enrichment', schema: AMENITY_ENRICH_SCHEMA },
+        },
+        userId,
+      );
       const parsed = parseEnrich(res?.json);
       if (!parsed) return heuristic;
-      const merged = mergeEnrich(heuristic, parsed);
+      const merged: EnrichAmenityResponse = {
+        ...mergeEnrich(heuristic, parsed),
+        aiAvailable: true,
+      };
       await this.cache.setJson(cacheKey, merged, 7 * 24 * 3600);
       return merged;
     } catch (err) {

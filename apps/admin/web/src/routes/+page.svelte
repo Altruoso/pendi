@@ -17,19 +17,19 @@
 			{
 				label: 'Unverified emails',
 				count: data.signals.unverifiedUsers,
-				href: '/users',
+				href: '/users?filter=unverified',
 				severity: 'warning' as const
 			},
 			{
 				label: 'Onboarding incomplete',
 				count: data.signals.noProfileUsers,
-				href: '/users',
+				href: '/users?filter=onboarding',
 				severity: 'warning' as const
 			},
 			{
 				label: 'Inactive (30d+)',
 				count: data.signals.inactiveUsers,
-				href: '/users',
+				href: '/users?filter=inactive',
 				severity: 'info' as const
 			},
 			{

@@ -6,12 +6,14 @@
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import { adminApi, AdminApiError, type DiscordConfig } from '$lib/admin-client';
+	import ConfirmDialog from '$lib/components/confirm-dialog.svelte';
 
 	let current = $state<DiscordConfig | null>(null);
 	let url = $state('');
 	let enabled = $state(true);
 	let loading = $state(true);
 	let busy = $state(false);
+	let deleteOpen = $state(false);
 
 	const errMsg = (e: unknown) =>
 		e instanceof AdminApiError || e instanceof Error ? e.message : 'Something went wrong';
@@ -47,10 +49,10 @@
 	}
 
 	async function remove() {
-		if (!confirm('Delete the Discord invite URL? The app will stop showing it.')) return;
 		busy = true;
 		try {
 			await adminApi.deleteDiscord();
+			deleteOpen = false;
 			await load();
 			toast.success('Deleted');
 		} catch (e) {
@@ -108,9 +110,21 @@
 			<div class="flex gap-2 pt-1">
 				<Button onclick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
 				{#if current}
-					<Button variant="outline" onclick={remove} disabled={busy}>Delete</Button>
+					<Button variant="outline" onclick={() => (deleteOpen = true)} disabled={busy}>
+						Delete
+					</Button>
 				{/if}
 			</div>
 		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	bind:open={deleteOpen}
+	title="Delete the Discord invite URL?"
+	description="The app will stop showing it on the About / support page."
+	confirmLabel="Delete"
+	destructive
+	loading={busy}
+	onConfirm={remove}
+/>

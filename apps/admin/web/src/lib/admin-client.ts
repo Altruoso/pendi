@@ -1,6 +1,25 @@
 import { ADMIN_API_URL } from './config';
 import { getToken, clearToken } from './token';
-import type { ListParams, ListResult, Overview, ResourceMeta, Row, UserDetail } from './types';
+import type {
+	AiUsageOverview,
+	ListParams,
+	ListResult,
+	Overview,
+	ResourceMeta,
+	Row,
+	SubscriptionListParams,
+	SubscriptionRow,
+	UserDetail
+} from './types';
+import type {
+	AccessCode,
+	AdminEvent,
+	BillingConfig,
+	LimitsConfig,
+	SubStatus,
+	SubscriptionRecord,
+	SubTier
+} from '@pendi/types';
 
 /** The community/support Discord config singleton. */
 export interface DiscordConfig {
@@ -64,6 +83,51 @@ export interface LlmOverview {
 	metrics: LlmMetrics;
 }
 
+// ── Billing / paywall (pricing, token limits, access codes, support) ─────────
+
+export type { AccessCode, BillingConfig, LimitsConfig, SubscriptionRecord, SubTier, SubStatus };
+
+/** The per-user support view (subscription + usage rollup — no message content). */
+export interface UserBillingView {
+	user: { id: string; email: string; name: string };
+	subscription: SubscriptionRecord | null;
+	usage: {
+		tier: SubTier;
+		status: SubStatus | null;
+		aiEntitled: boolean;
+		tokenBudget: number | null;
+		periodDays: number;
+		burstPerMinute: number;
+		tokensThisPeriod: number;
+		tokensToday: number;
+		day: string;
+		sinceDay: string;
+	};
+	flags: {
+		trialConsumed: boolean;
+		abuse: boolean;
+		tombstoned: boolean;
+		tombstoneStatus: string | null;
+	};
+	trial: {
+		incarnations: number;
+		usedDays: number;
+		remainingDays: number;
+		tokensUsed: number;
+		exhausted: boolean;
+	} | null;
+}
+
+/** Body for issuing a new access/discount code. */
+export interface CreateCodeInput {
+	code?: string;
+	kind: AccessCode['kind'];
+	value?: number;
+	maxRedemptions?: number;
+	expiresAt?: string;
+	note?: string;
+}
+
 export class AdminApiError extends Error {
 	status: number;
 	constructor(status: number, message: string) {
@@ -114,7 +178,81 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 		throw new AdminApiError(res.status, msg);
 	}
 	if (res.status === 204) return undefined as T;
-	return (await res.json()) as T;
+	// A NestJS controller that returns null/undefined (e.g. an unset config
+	// singleton like the Discord URL) replies 200 with an EMPTY body — which
+	// res.json() would choke on as "Unexpected end of JSON input". Treat an
+	// empty 2xx body as null so those endpoints resolve cleanly.
+	const text = await res.text();
+	return (text ? JSON.parse(text) : null) as T;
+}
+
+/**
+ * Subscribe to the admin live-updates SSE stream (`GET /realtime/events`).
+ * Yields AdminEvent refresh cues. Uses `fetch` (not raw EventSource) so it can
+ * carry the bearer token — same approach as the product client. The caller
+ * passes an AbortSignal to stop it; the live store owns reconnect/backoff.
+ */
+export async function* subscribeAdminEvents(signal: AbortSignal): AsyncGenerator<AdminEvent> {
+	const token = getToken();
+	const res = await fetch(`${ADMIN_API_URL}/realtime/events`, {
+		headers: {
+			accept: 'text/event-stream',
+			...(token ? { Authorization: `Bearer ${token}` } : {})
+		},
+		signal
+	});
+	if (res.status === 401) {
+		clearToken();
+		if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+			window.location.href = '/login';
+		}
+		throw new AdminApiError(401, 'Session expired');
+	}
+	if (!res.ok || !res.body) throw new AdminApiError(res.status, 'Live stream failed');
+
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			// SSE frames are separated by a blank line.
+			let sep = buffer.indexOf('\n\n');
+			while (sep !== -1) {
+				const frame = buffer.slice(0, sep);
+				buffer = buffer.slice(sep + 2);
+				const evt = parseSseFrame(frame);
+				if (evt) yield evt;
+				sep = buffer.indexOf('\n\n');
+			}
+		}
+	} finally {
+		reader.cancel().catch(() => {});
+	}
+}
+
+/** Parse one SSE frame into an AdminEvent, or null (heartbeat / malformed). */
+function parseSseFrame(raw: string): AdminEvent | null {
+	let type = '';
+	let data = '';
+	for (const line of raw.split('\n')) {
+		if (line.startsWith(':')) continue; // heartbeat comment
+		if (line.startsWith('event:')) type = line.slice(6).trim();
+		else if (line.startsWith('data:')) data += line.slice(5).trim();
+	}
+	if (!type) return null;
+	let payload: Record<string, unknown> = {};
+	if (data) {
+		try {
+			payload = JSON.parse(data) as Record<string, unknown>;
+		} catch {
+			return null;
+		}
+	}
+	// The store only reads `type`; the server is the source of truth for shape.
+	return { type, ...payload } as AdminEvent;
 }
 
 const keyParam = (key: unknown) => qs({ key: JSON.stringify(key) });
@@ -141,10 +279,10 @@ export const adminApi = {
 
 	// Users
 	users: (params: ListParams = {}) =>
-		request<ListResult>(`/users${qs(params as Record<string, unknown>)}`),
+		request<ListResult & { sortable?: string[] }>(`/users${qs(params as Record<string, unknown>)}`),
 	user: (id: string) => request<UserDetail>(`/users/${encodeURIComponent(id)}`),
 	resolveUsers: (ids: string[]) =>
-		request<Record<string, { email: string; name: string }>>('/users/resolve', {
+		request<Record<string, { email: string; name: string; image?: string }>>('/users/resolve', {
 			method: 'POST',
 			body: JSON.stringify({ ids })
 		}),
@@ -165,7 +303,7 @@ export const adminApi = {
 		request<{ ok: true }>(`/users/${encodeURIComponent(id)}/unban`, { method: 'POST' }),
 
 	// Moderation (reports queue)
-	reports: (params: { status?: string; page?: number; pageSize?: number } = {}) =>
+	reports: (params: { status?: string; page?: number; pageSize?: number; q?: string } = {}) =>
 		request<ListResult>(`/moderation/reports${qs(params as Record<string, unknown>)}`),
 	resolveReport: (
 		id: string,
@@ -182,8 +320,16 @@ export const adminApi = {
 		}),
 
 	// Audit
-	audit: (params: { page?: number; pageSize?: number; entity?: string } = {}) =>
-		request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`),
+	audit: (
+		params: {
+			page?: number;
+			pageSize?: number;
+			entity?: string;
+			adminEmail?: string;
+			action?: string;
+			q?: string;
+		} = {}
+	) => request<ListResult>(`/audit${qs(params as Record<string, unknown>)}`),
 
 	// App settings — the community Discord invite URL
 	getDiscord: () => request<DiscordConfig | null>('/settings/discord'),
@@ -200,5 +346,76 @@ export const adminApi = {
 		request<unknown>('/llm/routes', {
 			method: 'PUT',
 			body: JSON.stringify({ features })
+		}),
+
+	// Billing — pricing, per-tier token limits, access codes, per-user support
+	getPricing: () => request<BillingConfig>('/billing/pricing'),
+	setPricing: (body: BillingConfig) =>
+		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
+	getLimits: () => request<LimitsConfig>('/billing/limits'),
+	setLimits: (body: LimitsConfig) =>
+		request<LimitsConfig>('/billing/limits', { method: 'PUT', body: JSON.stringify(body) }),
+	listCodes: () => request<AccessCode[]>('/billing/codes'),
+	createCode: (body: CreateCodeInput) =>
+		request<AccessCode>('/billing/codes', { method: 'POST', body: JSON.stringify(body) }),
+	revokeCode: (id: string) =>
+		request<AccessCode>(`/billing/codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
+	// Subscriber roster + instance-wide token metering
+	listSubscriptions: (params: SubscriptionListParams = {}) =>
+		request<ListResult<SubscriptionRow> & { sortable?: string[] }>(
+			`/billing/subscriptions${qs(params as Record<string, unknown>)}`
+		),
+	aiUsage: (days?: number, top?: number) =>
+		request<AiUsageOverview>(`/billing/usage${qs({ days, top })}`),
+	/** Read view — accepts a user id OR an email. */
+	userBilling: (idOrEmail: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(idOrEmail)}`),
+	grantComp: (id: string, body: { kind?: string; days?: number; note?: string }) =>
+		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	revokeComp: (id: string) =>
+		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp/revoke`, {
+			method: 'POST'
+		}),
+	addBillingNote: (id: string, note: string) =>
+		request<{ ok: true }>(`/billing/users/${encodeURIComponent(id)}/note`, {
+			method: 'POST',
+			body: JSON.stringify({ note })
+		}),
+	// Subscription actions — each returns the refreshed per-user billing view.
+	disableAi: (id: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/disable`, {
+			method: 'POST'
+		}),
+	cancelSub: (id: string, mode: 'immediate' | 'period_end') =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/cancel`, {
+			method: 'POST',
+			body: JSON.stringify({ mode })
+		}),
+	refundSub: (id: string, body: { amount?: number; reason?: string }) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/refund`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	blockUser: (id: string, body: { banAccount?: boolean; reason?: string }) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/block`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	unblockUser: (id: string, body: { unban?: boolean } = {}) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/unblock`, {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+	resyncProvider: (id: string, provider: 'dodo' | 'rc') =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/resync`, {
+			method: 'POST',
+			body: JSON.stringify({ provider })
+		}),
+	resetTrial: (id: string) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/reset-trial`, {
+			method: 'POST'
 		})
 };

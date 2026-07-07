@@ -48,6 +48,13 @@ import {
   LlmHubRepository,
   LibraryRepository,
   MessageReactionRepository,
+  SubscriptionRepository,
+  BillingEventRepository,
+  TrialLedgerRepository,
+  BillingTombstoneRepository,
+  AiUsageRepository,
+  AccessCodeRepository,
+  BillingConfigRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -102,6 +109,13 @@ const simpleRepos = [
   LlmHubRepository,
   LibraryRepository,
   MessageReactionRepository,
+  SubscriptionRepository,
+  BillingEventRepository,
+  TrialLedgerRepository,
+  BillingTombstoneRepository,
+  AiUsageRepository,
+  AccessCodeRepository,
+  BillingConfigRepository,
 ] as const;
 
 /**

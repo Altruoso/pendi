@@ -52,6 +52,7 @@
 	},
 	"dependencies": {
 		"@floating-ui/dom": "^1.7.6",
+		"@dodopayments/better-auth": "^1.6.3",
 		"@internationalized/date": "^3.12.0",
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/client": "workspace:*",
