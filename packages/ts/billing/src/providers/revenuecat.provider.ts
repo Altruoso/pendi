@@ -122,14 +122,18 @@ export class RevenueCatBillingProvider implements BillingProvider {
   parseWebhook(payload: unknown): NormalizedSubEvent | null {
     const evt = (payload as { event?: RcWebhookEvent })?.event;
     if (!evt?.app_user_id || !evt.type) return null;
-    // A store refund surfaces as EXPIRATION with expiration_reason REFUND — map
-    // it to an immediate-revoke `refunded` (not a graceful `expired`) so access
-    // ends now and abuse is flagged. Validate against live RC payloads when the
-    // mobile clients ship (#99/#100).
-    const status =
-      evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND"
-        ? "refunded"
-        : RC_STATUS[evt.type];
+    // A store refund surfaces as a CANCELLATION whose cancellation_reason is
+    // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
+    // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
+    // a plain UNSUBSCRIBE gets) so access ends now and abuse is flagged. RC does
+    // not send an `expiration_reason` of REFUND, but keep it as a defensive
+    // fallback. Validate against live RC payloads when the mobile clients ship
+    // (#99/#100).
+    const refunded =
+      (evt.type === "CANCELLATION" &&
+        evt.cancellation_reason === "CUSTOMER_SUPPORT") ||
+      (evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND");
+    const status = refunded ? "refunded" : RC_STATUS[evt.type];
     if (!status) return null; // informational events (e.g. TEST) → ignore
     const expiresAt = evt.expiration_at_ms
       ? new Date(evt.expiration_at_ms).toISOString()
@@ -198,6 +202,10 @@ interface RcWebhookEvent {
   period_type?: string;
   environment?: string;
   expiration_reason?: string;
+  /** On a CANCELLATION: UNSUBSCRIBE | BILLING_ERROR | DEVELOPER_INITIATED |
+   *  PRICE_INCREASE | CUSTOMER_SUPPORT | SUBSCRIPTION_PAUSED | UNKNOWN. A
+   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). */
+  cancellation_reason?: string;
   expiration_at_ms?: number;
   grace_period_expiration_at_ms?: number;
   event_timestamp_ms?: number;
