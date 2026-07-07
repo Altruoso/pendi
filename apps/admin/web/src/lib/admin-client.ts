@@ -401,5 +401,10 @@ export const adminApi = {
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/unblock`, {
 			method: 'POST',
 			body: JSON.stringify(body)
+		}),
+	resyncProvider: (id: string, provider: 'dodo' | 'rc') =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/resync`, {
+			method: 'POST',
+			body: JSON.stringify({ provider })
 		})
 };

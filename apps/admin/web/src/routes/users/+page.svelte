@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { Label } from '@pendi/ui/label';
+	import * as Select from '@pendi/ui/select';
 	import { adminApi } from '$lib/admin-client';
 	import { live } from '$lib/live.svelte';
 	import DataTable from '$lib/components/data-table.svelte';
 	import FilterChips from '$lib/components/filter-chips.svelte';
-	import type { ColumnDef, ListParams, Row, UserListFilter } from '$lib/types';
+	import type { ColumnDef, ListParams, Row, SubTier, UserListFilter } from '$lib/types';
 
 	const columns: ColumnDef[] = [
 		{ key: 'email', label: 'Email' },
@@ -27,22 +29,34 @@
 		{ value: 'banned', label: 'Suspended' }
 	];
 
+	const TIERS: SubTier[] = ['free', 'trial', 'paid', 'comp'];
+	// Friendly labels so the selected trigger matches the dropdown option copy.
+	const PROVIDER_LABELS: Record<'dodo' | 'rc', string> = {
+		dodo: 'dodo (web)',
+		rc: 'rc (stores)'
+	};
+
+	// Filters live in the URL so a roster view is a shareable deep link.
 	let filter = $state((page.url.searchParams.get('filter') ?? '') as UserListFilter | '');
+	let tier = $state((page.url.searchParams.get('tier') ?? '') as SubTier | '');
+	let provider = $state((page.url.searchParams.get('provider') ?? '') as 'dodo' | 'rc' | '');
 	const initialQ = $derived(page.url.searchParams.get('q') ?? '');
 
 	function syncUrl(q?: string) {
 		const u = new URL(page.url);
-		if (filter) u.searchParams.set('filter', filter);
-		else u.searchParams.delete('filter');
-		if (q !== undefined) {
-			if (q) u.searchParams.set('q', q);
-			else u.searchParams.delete('q');
-		}
+		const set = (k: string, v: string) => (v ? u.searchParams.set(k, v) : u.searchParams.delete(k));
+		set('filter', filter);
+		set('tier', tier);
+		set('provider', provider);
+		if (q !== undefined) set('q', q);
 		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
 	}
 
+	// Any filter change remounts the table so paging + search reset cleanly.
+	const reloadKey = $derived(`${filter}|${tier}|${provider}`);
+
 	const load = async (p: ListParams) => {
-		const res = await adminApi.users({ ...p, filter });
+		const res = await adminApi.users({ ...p, filter, tier, provider });
 		return {
 			...res,
 			rows: res.rows.map((r) => ({
@@ -73,7 +87,49 @@
 		}}
 	/>
 
-	{#key filter}
+	<div class="flex flex-wrap items-end gap-2">
+		<div class="space-y-1">
+			<Label class="text-xs text-muted-foreground">Tier</Label>
+			<Select.Root
+				type="single"
+				value={tier || 'all'}
+				onValueChange={(v) => {
+					tier = v === 'all' ? '' : (v as SubTier);
+					syncUrl();
+				}}
+			>
+				<Select.Trigger class="h-9 w-32 capitalize">{tier || 'All tiers'}</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="all" label="All tiers" />
+					{#each TIERS as t (t)}
+						<Select.Item value={t} label={t} />
+					{/each}
+				</Select.Content>
+			</Select.Root>
+		</div>
+		<div class="space-y-1">
+			<Label class="text-xs text-muted-foreground">Provider</Label>
+			<Select.Root
+				type="single"
+				value={provider || 'all'}
+				onValueChange={(v) => {
+					provider = v === 'all' ? '' : (v as 'dodo' | 'rc');
+					syncUrl();
+				}}
+			>
+				<Select.Trigger class="h-9 w-32">
+					{provider ? PROVIDER_LABELS[provider] : 'All providers'}
+				</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="all" label="All providers" />
+					<Select.Item value="dodo" label="dodo (web)" />
+					<Select.Item value="rc" label="rc (stores)" />
+				</Select.Content>
+			</Select.Root>
+		</div>
+	</div>
+
+	{#key reloadKey}
 		<DataTable
 			{columns}
 			{load}

@@ -143,6 +143,9 @@ export interface ListParams {
 	filterValue?: string;
 	/** Users list only — the Overview signal deep-link filters. */
 	filter?: UserListFilter | '';
+	/** Users list only — subscription tier + billing-provider slot filters. */
+	tier?: SubTier | '';
+	provider?: 'dodo' | 'rc' | '';
 }
 
 // ── Billing roster / metering ────────────────────────────────────────────────

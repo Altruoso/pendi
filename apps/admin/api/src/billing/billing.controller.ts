@@ -204,4 +204,15 @@ export class BillingController {
   ): Promise<UserBillingView> {
     return this.billing.unblock(id, { unban: !!body?.unban }, admin);
   }
+
+  /** Re-pull the live provider state (dodo/rc) and re-run the money-safe reconcile
+   *  to heal a record that drifted from the provider. */
+  @Post('users/:id/resync')
+  resync(
+    @Param('id') id: string,
+    @Body() body: { provider?: string },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.resync(id, body?.provider ?? '', admin);
+  }
 }

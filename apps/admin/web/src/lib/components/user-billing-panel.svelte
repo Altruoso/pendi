@@ -13,6 +13,7 @@
 		ZapOff,
 		CircleSlash,
 		Undo2,
+		RefreshCw,
 		ShieldAlert,
 		ShieldCheck
 	} from '@lucide/svelte';
@@ -44,6 +45,7 @@
 
 	// Enforcement actions
 	let cancelMode = $state<'immediate' | 'period_end'>('immediate');
+	let resyncProvider = $state<'dodo' | 'rc'>('dodo');
 	let refundAmount = $state('');
 	let refundReason = $state('');
 	let banAccount = $state(false);
@@ -60,6 +62,15 @@
 	$effect(() => {
 		void userId;
 		void reload();
+	});
+
+	// Keep the resync provider pointed at a slot the user actually has.
+	$effect(() => {
+		if (!view) return;
+		const hasDodo = !!view.subscription?.dodo?.subId;
+		const hasRc = !!view.subscription?.rc?.subId;
+		if (resyncProvider === 'dodo' && !hasDodo && hasRc) resyncProvider = 'rc';
+		else if (resyncProvider === 'rc' && !hasRc && hasDodo) resyncProvider = 'dodo';
 	});
 
 	async function reload() {
@@ -212,6 +223,19 @@
 				: 'Refunds the latest Dodo charge in full and ends AI access.',
 			'Issue refund',
 			() => runAction(() => adminApi.refundSub(id, { amount, reason }), 'Refund issued')
+		);
+	}
+
+	function askResync() {
+		if (!view) return;
+		const id = view.user.id;
+		const provider = resyncProvider;
+		ask(
+			'Resync from provider',
+			`Re-pulls the live ${provider === 'dodo' ? 'Dodo' : 'RevenueCat'} state and re-runs the money-safe reconcile to heal a record that drifted from a missed webhook. A refunded or disputed source stays revoked.`,
+			'Resync',
+			() => runAction(() => adminApi.resyncProvider(id, provider), 'Resynced from provider'),
+			false
 		);
 	}
 
@@ -415,6 +439,45 @@
 			<h3 class="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
 				Subscription
 			</h3>
+
+			<!-- Resync from provider -->
+			<div class="rounded-lg border p-4">
+				<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+					<div class="flex items-start gap-3">
+						<div
+							class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border bg-muted/40"
+						>
+							<RefreshCw class="size-4 text-muted-foreground" />
+						</div>
+						<div class="space-y-0.5">
+							<p class="text-sm leading-none font-medium">Resync from provider</p>
+							<p class="text-xs text-muted-foreground">
+								Re-pull the live provider state and reconcile, to heal a record that drifted from a
+								missed webhook. Never re-grants a refunded account.
+							</p>
+						</div>
+					</div>
+					<div class="flex flex-wrap items-end gap-2 sm:justify-end">
+						<Select.Root type="single" bind:value={resyncProvider} disabled={acting}>
+							<Select.Trigger class="h-9 w-32">
+								{resyncProvider === 'dodo' ? 'Dodo' : 'RevenueCat'}
+							</Select.Trigger>
+							<Select.Content>
+								{#if hasDodo}<Select.Item value="dodo" label="Dodo" />{/if}
+								{#if hasRc}<Select.Item value="rc" label="RevenueCat" />{/if}
+							</Select.Content>
+						</Select.Root>
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={askResync}
+							disabled={acting || !(hasDodo || hasRc)}
+						>
+							Resync
+						</Button>
+					</div>
+				</div>
+			</div>
 
 			<!-- Disable AI now -->
 			<div class="rounded-lg border p-4">

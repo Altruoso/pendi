@@ -24,8 +24,18 @@ export class UsersController {
     @Query('dir') dir?: string,
     @Query('filter') filter?: string,
     @Query('tier') tier?: string,
+    @Query('provider') provider?: string,
   ) {
-    return this.users.list({ page, pageSize, q, sort, dir, filter, tier });
+    return this.users.list({
+      page,
+      pageSize,
+      q,
+      sort,
+      dir,
+      filter,
+      tier,
+      provider,
+    });
   }
 
   /** Batch-resolve user ids → {email, name} for user-column links. */

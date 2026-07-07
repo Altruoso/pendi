@@ -646,6 +646,27 @@ export class BillingService {
     return this.userBilling(userId);
   }
 
+  /**
+   * Re-pull the live provider state and re-run the money-safe reconcile, so an
+   * admin can heal a record that drifted from Dodo/RC (a missed or out-of-order
+   * webhook). Uses the SAME hardened `reconcile` the webhook path does — sticky
+   * revocations stay sticky, so this can't silently re-grant a refunded user.
+   * Comp has no remote to pull and Stripe isn't wired, so only dodo/rc resync.
+   */
+  async resync(
+    userId: string,
+    provider: string,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    if (provider !== 'dodo' && provider !== 'rc') {
+      throw new BadRequestException('Resync provider must be "dodo" or "rc".');
+    }
+    const before = await this.subs.get(userId);
+    await this.entitlement.reconcile(userId, provider);
+    await this.recordAction(userId, admin, before, `resync_${provider}`);
+    return this.userBilling(userId);
+  }
+
   /** Shared audit-trail entry for a subscription action. */
   private async recordAction(
     userId: string,

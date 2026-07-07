@@ -64,6 +64,7 @@ export class UsersService {
     dir?: string;
     filter?: string;
     tier?: string;
+    provider?: string;
   }): Promise<ListResult & { sortable: string[] }> {
     const db = this.db.getDb();
     const page = clampPage(query.page);
@@ -123,6 +124,13 @@ export class UsersService {
         vars.tier = query.tier;
         clauses.push('meta::id(id) IN $tierUids');
       }
+    }
+
+    // Billing-provider slot filter (dodo/rc). The value is whitelisted, so it is
+    // safe to interpolate as the field path (SurrealDB has no bind for a field).
+    if (query.provider === 'dodo' || query.provider === 'rc') {
+      preamble += `LET $provUids = (SELECT VALUE meta::id(id) FROM subscription WHERE ${query.provider}.subId != NONE);`;
+      clauses.push('meta::id(id) IN $provUids');
     }
 
     const sortField = SORTABLE.includes(query.sort ?? '')
