@@ -36,3 +36,4 @@ export {
 export { CompCodeProvider } from "./providers/comp-code.provider";
 export { DodoBillingProvider } from "./providers/dodo.provider";
 export { RevenueCatBillingProvider } from "./providers/revenuecat.provider";
+export { billingCoreProviders } from "./nest-providers";

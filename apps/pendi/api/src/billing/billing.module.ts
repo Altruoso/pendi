@@ -1,10 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  AccessCodeRepository,
-  AiUsageRepository,
-  BillingConfigRepository,
-  BillingEventRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -14,14 +10,12 @@ import {
   BILLING_CACHE,
   BILLING_PROVIDERS,
   BILLING_REALTIME,
-  type BillingCache,
+  billingCoreProviders,
   BillingDeletionService,
   type BillingProviderMap,
   type BillingRealtime,
-  CompCodeProvider,
   DodoBillingProvider,
   EntitlementService,
-  RevenueCatBillingProvider,
 } from '@pendi/billing';
 import { EventsPublisher } from '@pendi/events';
 import { CacheService } from '../cache/cache.service';
@@ -67,56 +61,30 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
     SubscriptionRemindersService,
     AiEntitledGuard,
     AiRateLimitGuard,
-    // ── Shared @pendi/billing core, wired explicitly (decorator-free classes) ──
-    { provide: CompCodeProvider, useFactory: () => new CompCodeProvider() },
-    {
-      provide: RevenueCatBillingProvider,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        new RevenueCatBillingProvider(config),
-    },
-    {
-      provide: DodoBillingProvider,
-      inject: [ConfigService, SubscriptionRepository, UserRepository],
-      useFactory: (
-        config: ConfigService,
-        subs: SubscriptionRepository,
-        users: UserRepository,
-      ) => new DodoBillingProvider(config, subs, users),
-    },
-    {
-      provide: BILLING_PROVIDERS,
-      inject: [
-        CompCodeProvider,
-        RevenueCatBillingProvider,
-        DodoBillingProvider,
-      ],
-      useFactory: (
-        comp: CompCodeProvider,
-        rc: RevenueCatBillingProvider,
-        dodo: DodoBillingProvider,
-      ): BillingProviderMap => ({ comp, rc, dodo }),
-    },
-    // Ports: cache = the app's real CacheService; realtime = the RabbitMQ event
-    // bus (EventsPublisher). Its `emitToUser` rides the bus and is delivered back
-    // by this app's RealtimeConsumerController → the user's SSE (cross-process +
-    // replica-safe), and its `emitToAdmins` fans a billing/code change out to the
-    // admin dashboard. With NO broker configured, fall back to the local
-    // RealtimeService so in-process billing changes still reach the user's SSE
-    // directly (admin live updates simply require the bus).
-    { provide: BILLING_CACHE, useExisting: CacheService },
-    {
-      provide: BILLING_REALTIME,
-      inject: [ConfigService, EventsPublisher, RealtimeService],
-      useFactory: (
-        config: ConfigService,
-        events: EventsPublisher,
-        realtime: RealtimeService,
-      ): BillingRealtime => {
-        const url = config.get<string>('RABBITMQ_URL')?.trim();
-        return url ? events : realtime;
+    // ── Shared @pendi/billing core (one source for the 12-token inject list) ──
+    // Only the two app-local seams are bound here: cache = this app's real
+    // CacheService; realtime = the RabbitMQ event bus (EventsPublisher) whose
+    // `emitToUser` rides the bus back to the user's SSE (cross-process +
+    // replica-safe) and whose `emitToAdmins` fans a change out to the admin
+    // dashboard — falling back to the local RealtimeService when no broker is
+    // configured (in-process billing changes still reach the user's SSE).
+    ...billingCoreProviders({
+      cache: { provide: BILLING_CACHE, useExisting: CacheService },
+      realtime: {
+        provide: BILLING_REALTIME,
+        inject: [ConfigService, EventsPublisher, RealtimeService],
+        useFactory: (
+          config: ConfigService,
+          events: EventsPublisher,
+          realtime: RealtimeService,
+        ): BillingRealtime => {
+          const url = config.get<string>('RABBITMQ_URL')?.trim();
+          return url ? events : realtime;
+        },
       },
-    },
+    }),
+    // App-local (not registered by the admin API): the deletion writer that must
+    // cancel providers + capture ids into the deletion-surviving tombstone/ledger.
     {
       provide: BillingDeletionService,
       inject: [
@@ -134,51 +102,6 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         providers: BillingProviderMap,
       ) =>
         new BillingDeletionService(subs, tombstones, ledger, users, providers),
-    },
-    {
-      provide: EntitlementService,
-      inject: [
-        SubscriptionRepository,
-        BillingEventRepository,
-        BillingTombstoneRepository,
-        TrialLedgerRepository,
-        AiUsageRepository,
-        AccessCodeRepository,
-        BillingConfigRepository,
-        UserRepository,
-        BILLING_CACHE,
-        BILLING_REALTIME,
-        ConfigService,
-        BILLING_PROVIDERS,
-      ],
-      useFactory: (
-        subs: SubscriptionRepository,
-        events: BillingEventRepository,
-        tombstones: BillingTombstoneRepository,
-        ledger: TrialLedgerRepository,
-        usage: AiUsageRepository,
-        codes: AccessCodeRepository,
-        billingCfg: BillingConfigRepository,
-        users: UserRepository,
-        cache: BillingCache,
-        realtime: BillingRealtime,
-        config: ConfigService,
-        providers: BillingProviderMap,
-      ) =>
-        new EntitlementService(
-          subs,
-          events,
-          tombstones,
-          ledger,
-          usage,
-          codes,
-          billingCfg,
-          users,
-          cache,
-          realtime,
-          config,
-          providers,
-        ),
     },
   ],
   exports: [
