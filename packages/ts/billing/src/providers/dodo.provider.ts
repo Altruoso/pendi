@@ -123,7 +123,12 @@ export class DodoBillingProvider implements BillingProvider {
       this.log.warn(`Dodo webhook ${payload.type}: no user for customer.`);
       return null;
     }
-    const eventId = `dodo:${payload.type ?? statusHint}:${sub.subscription_id ?? "na"}:${payload.timestamp ?? ""}`;
+    // `timestamp` arrives as a Date from the better-auth transform; stringify it
+    // consistently so the same event never mints two different eventIds.
+    const ts = payload.timestamp
+      ? new Date(payload.timestamp).toISOString()
+      : "";
+    const eventId = `dodo:${payload.type ?? statusHint}:${sub.subscription_id ?? "na"}:${ts}`;
     return this.mapSubscription(sub, userId, eventId, statusHint, reversal);
   }
 
@@ -141,9 +146,17 @@ export class DodoBillingProvider implements BillingProvider {
     statusHint?: SubStatus,
     reversal = false,
   ): NormalizedSubEvent {
-    const nextBilling = s.next_billing_date ?? undefined;
+    // `@dodopayments/better-auth` zod-transforms these into Date objects before
+    // the handler runs, but our fields (and the stored source) are ISO strings —
+    // normalize once so a Date can't leak into persistence or the eventId.
+    const nextBilling = s.next_billing_date
+      ? new Date(s.next_billing_date).toISOString()
+      : undefined;
     const trialDays = s.trial_period_days ?? 0;
-    // Trial = has a trial period and hasn't been charged yet.
+    // Trial = has a trial period and hasn't been charged yet. The payload alone
+    // decides this — the onSubscriptionActive handler hardcodes a 'trialing' hint,
+    // so honoring the hint here would mislabel an immediate PAID activation as a
+    // trial (burning the customer's one free trial + denying a just-charged user).
     const trialActive = trialDays > 0 && !s.previous_billing_date;
     let status: SubStatus;
     if (statusHint && statusHint !== "active" && statusHint !== "trialing") {
@@ -152,7 +165,7 @@ export class DodoBillingProvider implements BillingProvider {
     } else if (s.status === "active" || s.status === "pending") {
       status = s.cancel_at_next_billing_date
         ? "canceled"
-        : trialActive || statusHint === "trialing"
+        : trialActive
           ? "trialing"
           : "active";
     } else if (s.status === "on_hold") {

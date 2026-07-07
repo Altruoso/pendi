@@ -52,8 +52,14 @@ import { activeSubSource, summarizeSubscription } from "./subscription-summary";
 
 type SourceKey = "dodo" | "rc" | "comp";
 
-/** Generous / abuse-only defaults, overridable in admin (`config:limits`). */
-const DEFAULT_LIMITS: LimitsConfig = {
+/**
+ * The ENFORCEMENT defaults for token/burst limits, applied whenever
+ * `config:limits` is unset or partial. Exported so the admin console's Limits
+ * editor prefills from (and falls back to) the exact same numbers the product
+ * API enforces — otherwise a fresh deploy's no-edit Save would persist permissive
+ * nulls (unlimited) and silently disable the quota gate for everyone.
+ */
+export const DEFAULT_LIMITS: LimitsConfig = {
   free: { tokenBudget: 0, periodDays: 30, burstPerMinute: 0 },
   trial: { tokenBudget: 2_000_000, periodDays: 30, burstPerMinute: 30 },
   paid: { tokenBudget: 10_000_000, periodDays: 30, burstPerMinute: 60 },

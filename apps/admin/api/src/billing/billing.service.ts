@@ -23,6 +23,7 @@ import {
 } from '@pendi/types';
 import {
   type CancelMode,
+  DEFAULT_LIMITS,
   EntitlementService,
   type SubscriptionSummary,
   summarizeSubscription,
@@ -60,12 +61,10 @@ const SOURCES = ['dodo', 'rc', 'comp'] as const;
 const DEFAULT_BILLING: BillingConfig = BillingConfig.parse({
   default: { amount: 1000, currency: 'usd', interval: 'month' },
 });
-const DEFAULT_LIMITS: LimitsConfig = LimitsConfig.parse({
-  free: {},
-  trial: {},
-  paid: {},
-  comp: {},
-});
+// The Limits editor falls back to (and prefills from) the SAME enforcement
+// defaults the product API applies — never the permissive all-null config that
+// `LimitsConfig.parse({...})` would yield, which one no-edit Save would persist
+// and thereby disable the quota gate for everyone.
 
 /** A code without ambiguous characters (no 0/O/1/I), 10 chars. */
 function generateCode(): string {
@@ -166,11 +165,15 @@ export class BillingService {
   async getLimits(): Promise<LimitsConfig> {
     const raw = await this.config.getLimits();
     if (!raw) return DEFAULT_LIMITS;
+    // Merge each stored tier OVER the enforcement default for that tier, so a tier
+    // the admin never touched keeps its real default (e.g. free tokenBudget 0)
+    // instead of zod's permissive null. An explicit admin edit still wins. This
+    // mirrors the product API's `resolvedLimits()` shallow merge.
     const merged = {
-      free: (raw.free as Record<string, unknown>) ?? {},
-      trial: (raw.trial as Record<string, unknown>) ?? {},
-      paid: (raw.paid as Record<string, unknown>) ?? {},
-      comp: (raw.comp as Record<string, unknown>) ?? {},
+      free: { ...DEFAULT_LIMITS.free, ...((raw.free as object) ?? {}) },
+      trial: { ...DEFAULT_LIMITS.trial, ...((raw.trial as object) ?? {}) },
+      paid: { ...DEFAULT_LIMITS.paid, ...((raw.paid as object) ?? {}) },
+      comp: { ...DEFAULT_LIMITS.comp, ...((raw.comp as object) ?? {}) },
     };
     const parsed = LimitsConfig.safeParse(merged);
     return parsed.success ? parsed.data : DEFAULT_LIMITS;
