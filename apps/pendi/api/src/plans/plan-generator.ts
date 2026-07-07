@@ -14,6 +14,13 @@ export interface RefineExtras {
   pursuits?: PursuitContextEntry[] | null;
 }
 
+/** Token usage from a PAID refinement, reported so the caller can meter it
+ *  against the user's rolling budget (the heuristic generator never reports). */
+export interface RefineUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
 /**
  * Refines a deterministically-expanded day. The schedule + energy science is
  * already computed (engine `expandSchedule`); implementations differ only in how
@@ -29,6 +36,8 @@ export interface PlanGenerator {
     profile: OnboardingProfile,
     health?: HealthSnapshot,
     extras?: RefineExtras,
+    /** Called with the token usage of a paid rewrite so the caller can meter it. */
+    onUsage?: (usage: RefineUsage) => void,
   ): Promise<GeneratedDayPlan>;
 }
 

@@ -144,6 +144,15 @@ export class ReflectionService {
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { date, text: cached, aiAvailable: true };
 
+    // The Claude call below costs credits, so rate-limit it like chat (a cache hit
+    // above is free and skips this). Over budget / burst spike → the deterministic
+    // caption, never a hard 429 — reflection is ambient copy, not a user action.
+    try {
+      await this.ent.enforceRateLimit(userId);
+    } catch {
+      return { date, text: fallback, aiAvailable: false };
+    }
+
     try {
       const msg = await this.client.messages.create({
         model: this.model,

@@ -5,7 +5,11 @@ import {
   type HealthSnapshot,
   type OnboardingProfile,
 } from '@pendi/types';
-import type { PlanGenerator, RefineExtras } from './plan-generator';
+import type {
+  PlanGenerator,
+  RefineExtras,
+  RefineUsage,
+} from './plan-generator';
 import { healthContextFor } from '@pendi/engine';
 
 /**
@@ -28,6 +32,7 @@ export class ClaudeGenerator implements PlanGenerator {
     profile: OnboardingProfile,
     health?: HealthSnapshot,
     extras?: RefineExtras,
+    onUsage?: (usage: RefineUsage) => void,
   ): Promise<GeneratedDayPlan> {
     try {
       const system =
@@ -76,6 +81,12 @@ export class ClaudeGenerator implements PlanGenerator {
               JSON.stringify(payload),
           },
         ],
+      });
+      // Report usage so the caller meters this paid rewrite against the user's
+      // rolling budget (previously the refine path spent tokens uncounted).
+      onUsage?.({
+        inputTokens: msg.usage?.input_tokens ?? 0,
+        outputTokens: msg.usage?.output_tokens ?? 0,
       });
       const text = msg.content
         .map((c) => (c.type === 'text' ? c.text : ''))

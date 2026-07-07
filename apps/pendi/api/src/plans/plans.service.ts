@@ -323,11 +323,13 @@ export class PlansService {
       profile,
       health,
       pursuits,
-      // AI copy-refinement is a hosted-AI accelerator → gate it on entitlement.
-      // The deterministic plan above is untouched (the Free floor), and any
-      // previously-saved warm copy still shows; only a NEW Claude rewrite is
-      // withheld from unentitled users. (`&&` short-circuits when refine=false.)
-      refine: (opts.refine ?? false) && (await this.ent.isAiEntitled(userId)),
+      // AI copy-refinement is a hosted-AI accelerator → gate it on entitlement AND
+      // the rolling rate limit. The deterministic plan above is untouched (the Free
+      // floor), and any previously-saved warm copy still shows; only a NEW Claude
+      // rewrite is withheld from an unentitled / over-budget user — so a chat-429'd
+      // user can't loop `refresh:true` for free, unmetered rewrites. (`&&`
+      // short-circuits when refine=false, skipping the rate-limit read.)
+      refine: (opts.refine ?? false) && (await this.aiRefineAllowed(userId)),
       refresh: opts.refresh,
     });
   }
@@ -341,6 +343,20 @@ export class PlansService {
    * has no snapshot. The Claude rewrite is the only part that costs credits, so
    * it's cached by an input hash and persisted.
    */
+  /** Whether a NEW Claude copy-rewrite may run: entitled AND within the rolling
+   *  budget. Over budget (or a burst spike) → false, so the day keeps its
+   *  last-saved / deterministic copy rather than a 429 (copy is ambient, not an
+   *  action). Mirrors the chat rate-limit so the quota means the same everywhere. */
+  private async aiRefineAllowed(userId: string): Promise<boolean> {
+    if (!(await this.ent.isAiEntitled(userId))) return false;
+    try {
+      await this.ent.enforceRateLimit(userId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async resolveCopy(args: {
     userId: string;
     date: string;
@@ -386,7 +402,18 @@ export class PlansService {
     if (saved?.healthAware && !healthContextFor(health)) {
       return applyCopy(saved);
     }
-    const refined = await this.generator.refine(plan, profile, health, extras);
+    const refined = await this.generator.refine(
+      plan,
+      profile,
+      health,
+      extras,
+      // Meter the paid rewrite against the user's rolling budget (best-effort,
+      // never blocks the plan) — this path previously spent tokens uncounted.
+      (u) =>
+        void this.ent
+          .recordTokens(userId, u.inputTokens + u.outputTokens)
+          .catch(() => undefined),
+    );
     const copy: RefinedCopy = {
       intro: refined.intro,
       recs: Object.fromEntries(
