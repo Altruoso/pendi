@@ -50,17 +50,27 @@ export class SubscriptionRemindersService {
     for (const rec of grace) {
       const until = rec.dodo?.graceUntil;
       if (!rec.id || !until) continue;
+      // Durable per-window dedupe — written ONLY after a successful send (below),
+      // so a mail/portal hiccup on the first tick can't silence a card-declined
+      // subscriber for the whole grace window. (The earlier bug claimed this
+      // 15-day key BEFORE the send, and `{sent:false}` / failures consumed it.)
+      const sentKey = `billing:dunning:sent:${rec.id}:${until}`;
+      if (await this.cache.get(sentKey)) continue;
+      // Short cross-replica tick lock so two replicas don't both send this hour.
       const won = await this.cache.setNx(
-        `billing:dunning:${rec.id}:${until}`,
+        `billing:dunning:tick:${rec.id}:${until}`,
         '1',
-        15 * DAY_SEC,
+        3600,
       );
       if (!won) continue;
-      await this.management
-        .sendDunningNudge(rec.id, until)
-        .catch((e) =>
-          this.log.warn(`Dunning nudge for ${rec.id} failed: ${String(e)}`),
-        );
+      try {
+        const { sent } = await this.management.sendDunningNudge(rec.id, until);
+        // Mark durably done only when the nudge actually went out; otherwise leave
+        // no marker so the next hourly tick retries this window.
+        if (sent) await this.cache.set(sentKey, '1', 15 * DAY_SEC);
+      } catch (e) {
+        this.log.warn(`Dunning nudge for ${rec.id} failed: ${String(e)}`);
+      }
     }
   }
 

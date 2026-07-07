@@ -85,6 +85,13 @@ const DEFAULT_BILLING: BillingConfig = {
  */
 const APPLY_LOCK_TTL_SEC = 90;
 
+/** Short TTL for the global `config:limits` cache. The limits are one shared
+ *  singleton read on every gated request, so caching them briefly removes a DB
+ *  round trip per request; a short window bounds how long an admin edit takes to
+ *  take effect. */
+const LIMITS_CACHE_TTL_SEC = 30;
+const LIMITS_CACHE_KEY = "billing:limits";
+
 /**
  * The SINGLE source of truth for entitlement. Owns the `subscription:<userId>`
  * record, the canonical entitlement-update path, and the fail-closed read every
@@ -944,7 +951,7 @@ export class EntitlementService implements OnApplicationBootstrap {
     const rec = await this.subs.get(userId);
     const now = Date.now();
     const tier: SubTier = rec ? this.deriveTier(rec, now) : "free";
-    const limits = await this.resolvedLimits();
+    const limits = await this.cachedLimits();
 
     const burst = this.tierBurstLimit(tier, limits);
     if (burst > 0) {
@@ -969,7 +976,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       }
     }
 
-    const summary = await this.usageSummary(userId, tier);
+    const summary = await this.usageSummary(userId, tier, limits);
     if (summary.exhausted) {
       throw new HttpException(
         {
@@ -982,9 +989,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
   }
 
-  async usageSummary(userId: string, tier: SubTier): Promise<UsageSummary> {
-    const limits = await this.resolvedLimits();
-    const tl: TierLimits = limits[tier] ?? limits.paid;
+  async usageSummary(
+    userId: string,
+    tier: SubTier,
+    limits?: LimitsConfig,
+  ): Promise<UsageSummary> {
+    // `enforceRateLimit` passes the limits it already read; other callers fetch
+    // them (cached) — either way this no longer double-reads `config:limits`.
+    const lim = limits ?? (await this.cachedLimits());
+    const tl: TierLimits = lim[tier] ?? lim.paid;
     const periodDays = tl.periodDays || 30;
     const sinceDay = utcDay(Date.now() - periodDays * 86_400_000);
     const used = await this.usage.usageSince(userId, sinceDay);
@@ -1017,6 +1030,23 @@ export class EntitlementService implements OnApplicationBootstrap {
     if (!raw) return DEFAULT_LIMITS;
     const parsed = LimitsConfig.safeParse({ ...DEFAULT_LIMITS, ...raw });
     return parsed.success ? parsed.data : DEFAULT_LIMITS;
+  }
+
+  /** `resolvedLimits` through a brief Valkey cache — the limits are a global
+   *  singleton hit on every gated request, so this removes the per-request DB
+   *  read (best-effort: a cache miss/outage just reads the DB). */
+  private async cachedLimits(): Promise<LimitsConfig> {
+    try {
+      const raw = await this.cache.get(LIMITS_CACHE_KEY);
+      if (raw) return JSON.parse(raw) as LimitsConfig;
+    } catch {
+      // Miss / parse error / outage → fall through to the authoritative DB read.
+    }
+    const limits = await this.resolvedLimits();
+    await this.cache
+      .set(LIMITS_CACHE_KEY, JSON.stringify(limits), LIMITS_CACHE_TTL_SEC)
+      .catch(() => undefined);
+    return limits;
   }
 
   /** Public price slice for the checkout UI (region resolution is future). */
