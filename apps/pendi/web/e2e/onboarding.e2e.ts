@@ -210,4 +210,24 @@ test.describe('onboarding — trial gating (paid vs unpaid)', () => {
 		await pane.getByRole('button', { name: 'Done' }).click();
 		await expect(pane).toHaveCount(0);
 	});
+
+	test('a chat-fill early save cannot skip the rest of onboarding', async ({ page }) => {
+		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
+		await ob.gotoOnboarding(page);
+		await ob.accountStep(page, {
+			name: 'Half Done',
+			email: uniqueEmail('e2e-acid'),
+			password: MOCK_PASSWORD
+		});
+		await ob.aboutYouStep(page, { name: 'Half Done', location: 'Lisbon' });
+		// Opening chat-fill saves the profile EARLY (so the AI has a row to write to),
+		// but that must NOT count as finished onboarding.
+		await page.getByRole('button', { name: 'Set it up with Pendi' }).click();
+		await expect(page.getByRole('region', { name: 'Set up with Pendi' })).toBeVisible();
+		// Jumping straight to the app must bounce back to onboarding — the last steps
+		// aren't done, so the gate keeps the user here.
+		await page.goto('/');
+		await page.waitForURL('**/onboarding');
+		await ob.expectStep(page, 4);
+	});
 });

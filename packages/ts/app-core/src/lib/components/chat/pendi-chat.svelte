@@ -189,9 +189,13 @@
 					if (ev.card) touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
 				} else if (ev.type === 'plan_updated') {
-					patch((b) => ({ ...b, planUpdated: true }));
-					bumpPlanSignal();
-					toast.success('Plan updated — Today reflects the change.');
+					// During first-run setup there's no Today to view yet, so skip the
+					// "view Today" link + toast (tapping it would just bounce off the gate).
+					if (!onboarding) {
+						patch((b) => ({ ...b, planUpdated: true }));
+						bumpPlanSignal();
+						toast.success('Plan updated — Today reflects the change.');
+					}
 				} else if (ev.type === 'error') {
 					patch((b) => ({ ...b, text: b.text || ev.message }));
 				}
@@ -289,7 +293,7 @@
 		const ok = results.filter(
 			(r): r is { planUpdated: boolean; kinds: LifeSignalKind[] } => !!r && !('error' in r)
 		);
-		if (ok.some((r) => r.planUpdated)) {
+		if (!onboarding && ok.some((r) => r.planUpdated)) {
 			bumpPlanSignal();
 			toast.success('Plan updated — Today reflects the change.');
 		}

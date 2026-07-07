@@ -76,7 +76,13 @@
 				// Attach the consent captured at signup (email or OAuth) so the
 				// profile carries proof of Privacy/Terms acceptance.
 				const consent = takePendingConsent();
-				await saveProfile(consent ? { ...f.data, consent } : f.data);
+				// onboardingComplete:true is the ONLY thing that opens the app gate —
+				// reaching Finish is what makes onboarding done (the chat-fill early save
+				// left it false), so the last steps can't be skipped into the dashboard.
+				await saveProfile({
+					...(consent ? { ...f.data, consent } : f.data),
+					onboardingComplete: true
+				});
 				// The trial already happened at step 3 — finishing the wizard just
 				// saves the profile and drops the user into their first day.
 				clearOnboardingDraft();
@@ -159,7 +165,13 @@
 	// failed save can be retried (a premature take would strand the user).
 	async function ensureProfileSaved() {
 		const consent = profileSaved ? undefined : peekPendingConsent();
-		await saveProfile(consent ? { ...$formData, consent } : $formData);
+		// onboardingComplete:false — this early save gives the chat a profile row to
+		// write to WITHOUT counting as finished onboarding; only the wizard's Finish
+		// flips it true, so the app gate keeps the user here until they complete.
+		await saveProfile({
+			...(consent ? { ...$formData, consent } : $formData),
+			onboardingComplete: false
+		});
 		if (consent) clearPendingConsent();
 		profileSaved = true;
 	}

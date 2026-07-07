@@ -609,6 +609,13 @@ export const OnboardingProfile = z.object({
    *  diagnosis. Surfaced to the model each turn so it doesn't re-ask what it
    *  already knows. See {@link Understanding}. */
   understanding: Understanding.optional(),
+  /** Did the user FINISH the onboarding wizard? The row can exist before the
+   *  wizard is done — the chat-fill accelerator saves it early so the AI has a
+   *  profile to write to — so mere existence must NOT count as onboarded. The
+   *  final "Finish" step sets this true; an early save sets it false; the app
+   *  gate treats `false` (and only false) as "still onboarding". Legacy
+   *  profiles have it undefined and are grandfathered as complete. */
+  onboardingComplete: z.boolean().optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
