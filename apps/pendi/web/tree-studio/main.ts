@@ -58,6 +58,10 @@ function loaderFailed(msg: string) {
 
 const params = new URLSearchParams(location.search);
 const returnUrl = params.get('return') || '/';
+// Launched from the native app (the mobile web handoff): the save must tag the
+// handoff so the consuming web page hands the tree back to the app instead of
+// planting it on the browser's own board.
+const appOrigin = params.get('app') === '1';
 
 let spec: TreeSpec = readInitialSpec();
 let engine: TreeEngineClient | null = null;
@@ -474,7 +478,8 @@ async function save() {
 			spec,
 			blob,
 			thumbnail: thumb,
-			createdAt: new Date().toISOString()
+			createdAt: new Date().toISOString(),
+			...(appOrigin ? { origin: 'app' as const } : {})
 		};
 		await writeHandoff(handoff);
 		status('Saved. Returning…');

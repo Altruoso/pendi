@@ -506,7 +506,12 @@ export class PendiClient {
         `Pendi API ${res.status} ${res.statusText} for /dashboards`,
       );
     }
-    const body = await res.json();
+    // Nest serializes the controller's `null` as an EMPTY 200 body — res.json()
+    // would throw, which reads as "load failed" and wrongly disables board sync
+    // for the whole session (a fresh account could then never save its first row).
+    const text = await res.text();
+    if (!text) return null;
+    const body: unknown = JSON.parse(text);
     if (body == null) return null;
     const parsed = DashboardState.safeParse(body);
     return parsed.success ? parsed.data : null;
@@ -514,10 +519,18 @@ export class PendiClient {
 
   /** Upsert the signed-in user's whole dashboards state (last write wins). */
   async saveDashboards(state: DashboardState): Promise<void> {
+    const body = JSON.stringify(state);
+    // Survive document teardown (the store flushes on pagehide/navigation).
+    // Browsers enforce the ~64 KiB keepalive cap in UTF-8 BYTES and REJECT an
+    // over-cap request outright (no fallback), so measure bytes — string
+    // .length counts UTF-16 code units and undercounts multibyte text (CJK
+    // board names, emoji) — and let a too-big board use a normal request.
+    const keepalive = new TextEncoder().encode(body).byteLength < 60_000;
     const res = await this.request(`/dashboards`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(state),
+      body,
+      ...(keepalive ? { keepalive: true } : {}),
     });
     if (!res.ok) {
       throw new Error(

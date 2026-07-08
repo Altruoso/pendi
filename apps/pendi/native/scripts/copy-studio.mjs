@@ -8,12 +8,28 @@
 //     these the widget renders untextured (foliage with a missing alpha texture
 //     goes invisible) in the native window.
 // Run after @pendi/web build:studio; see this app's package.json `build:studio`.
-import { rmSync, cpSync, existsSync } from 'node:fs';
+import { rmSync, cpSync, existsSync, chmodSync, statSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 const copies = [
 	['../../web/static/tree-studio/', '../static/tree-studio/', true],
 	['../../web/static/florasynth/', '../static/florasynth/', false]
 ];
+
+// Force readable modes on the copied tree. `cpSync` into a macOS Docker bind mount
+// (the dev container's `static/`) can read the written files back as `--w-------`,
+// so adapter-static's prerender walk then throws EACCES on `statSync`. An explicit
+// chmod sticks where the implicit copy mode doesn't; a no-op on a normal FS.
+function makeReadable(path) {
+	const st = statSync(path);
+	if (st.isDirectory()) {
+		chmodSync(path, 0o755);
+		for (const name of readdirSync(path)) makeReadable(join(path, name));
+	} else {
+		chmodSync(path, 0o644);
+	}
+}
 
 for (const [from, to, builtArtifact] of copies) {
 	const src = new URL(from, import.meta.url);
@@ -25,5 +41,6 @@ for (const [from, to, builtArtifact] of copies) {
 	}
 	rmSync(dest, { recursive: true, force: true });
 	cpSync(src, dest, { recursive: true });
+	makeReadable(fileURLToPath(dest));
 }
 console.log('copied tree-studio + florasynth assets into native static/');

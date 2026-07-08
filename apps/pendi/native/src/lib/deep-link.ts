@@ -6,10 +6,16 @@ import { isTauri } from '@tauri-apps/api/core';
 import { onOpenUrl, getCurrent } from '@tauri-apps/plugin-deep-link';
 import { goto } from '$app/navigation';
 import { toast } from '@pendi/ui/sonner';
-import { auth, syncProfileFromProvider } from '@pendi/app-core';
+import {
+	auth,
+	consumeStashedTreePlacement,
+	stashTreePlacement,
+	syncProfileFromProvider
+} from '@pendi/app-core';
 import { conn } from './conn.svelte';
 import { reconfigureApi } from './runtime';
 import { nativeShareBridge } from './share-bridge';
+import { disarmReturnRefresh } from './tree-handoff';
 
 function isAuthCallback(u: URL): boolean {
 	// pendi://auth/callback → host "auth", pathname "/callback".
@@ -20,6 +26,26 @@ function isShareTarget(u: URL): boolean {
 	// pendi://share → the iOS Share Extension / Android intent trampoline opened us
 	// to consume a share. Host "share" (any/no path).
 	return u.host === 'share';
+}
+
+function isTreePlanted(u: URL): boolean {
+	// pendi://tree/planted → host "tree", pathname "/planted". The web hands back a
+	// tree grown there for THIS device (the mobile studio handoff).
+	return `${u.host}${u.pathname}`.replace(/\/+$/, '') === 'tree/planted';
+}
+
+// Exactly-once acceptance of tree/planted deliveries. Durable (localStorage,
+// last 20 ids) because the SAME url is redelivered across process restarts.
+const TREE_SEEN_KEY = 'pendi_tree_planted_seen';
+function seenTreeItem(item: string): boolean {
+	try {
+		const seen = JSON.parse(localStorage.getItem(TREE_SEEN_KEY) ?? '[]') as string[];
+		if (seen.includes(item)) return true;
+		localStorage.setItem(TREE_SEEN_KEY, JSON.stringify([...seen.slice(-19), item]));
+		return false;
+	} catch {
+		return false;
+	}
 }
 
 async function handle(raw: string): Promise<void> {
@@ -35,6 +61,30 @@ async function handle(raw: string): Promise<void> {
 	// the queued items via getPendingShares(). Don't read/clear the queue here.
 	if (isShareTarget(u)) {
 		await goto('/share');
+		return;
+	}
+
+	// A tree grown in the browser for this device (the mobile studio handoff):
+	// place it on THIS device's board. Stash synchronously FIRST — the handoff's
+	// armed return-reload can fire before the placement finishes, and the reloaded
+	// Today page then picks the stash up instead of losing the tree.
+	if (isTreePlanted(u)) {
+		const item = u.searchParams.get('item');
+		if (!item) return;
+		// Android REDELIVERS the launch intent on every recents relaunch/reload
+		// (getCurrent re-reads it forever), so each item is honored exactly once —
+		// else an abandoned or deleted tree resurrects on every cold start.
+		if (seenTreeItem(item)) return;
+		stashTreePlacement(item);
+		disarmReturnRefresh();
+		// Let the session restore settle before placing: on a cold launch this
+		// handler outruns the layout's auth.restore(), and placing against a
+		// logged-out default board would be clobbered by the server reconcile.
+		// restore() is a no-op once loaded.
+		await auth.restore().catch(() => undefined);
+		await goto('/');
+		if (await consumeStashedTreePlacement())
+			toast.success('Your new tree is planted on your dashboard.');
 		return;
 	}
 

@@ -393,7 +393,7 @@
 								<div class="min-h-0 flex-1">
 									<C
 										size={w.size}
-										ctx={{ ...ctx, config: w.config ?? {} }}
+										ctx={{ ...ctx, config: w.config ?? {}, placementUid: w.uid }}
 										{editing}
 										onOpen={onOpenWidget ? () => onOpenWidget(w.type) : undefined}
 										configuring={configuringUid === w.uid}

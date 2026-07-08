@@ -58,17 +58,27 @@ async function mintOneTimeToken(): Promise<string | null> {
 // visibility), reload so the tree they grew — saved server-side — is pulled into
 // the app (its dashboard board loads once per session, so a live refresh needs a
 // reboot). Armed only after a successful handoff; disarms after firing once.
+// This is the FALLBACK return path — the primary one is the pendi://tree/planted
+// deep link the web hands back after saving, whose handler disarms this.
 let returnArmed = false;
+let onVisible: (() => void) | null = null;
 function armReturnRefresh(): void {
 	if (returnArmed || typeof document === 'undefined') return;
 	returnArmed = true;
-	const onVisible = () => {
+	onVisible = () => {
 		if (document.visibilityState !== 'visible') return;
-		document.removeEventListener('visibilitychange', onVisible);
-		returnArmed = false;
+		disarmReturnRefresh();
 		location.reload();
 	};
 	document.addEventListener('visibilitychange', onVisible);
+}
+
+/** Cancel the armed return-reload — the deep-link return supersedes it (its
+ *  handler stashes + places the tree itself; a reload on top would be noise). */
+export function disarmReturnRefresh(): void {
+	if (onVisible) document.removeEventListener('visibilitychange', onVisible);
+	onVisible = null;
+	returnArmed = false;
 }
 
 /**
@@ -90,9 +100,11 @@ export async function treeStudioHandoff(opts?: { spec?: TreeSpec }): Promise<voi
 		return;
 	}
 	// Land on the studio via the web `/auth/callback`, which adopts the token then
-	// forwards to `next`. The studio returns to `/` on the web after saving.
+	// forwards to `next`. `app=1` tags the session as app-launched: after saving,
+	// the web uploads the tree but does NOT plant it on the browser's board — it
+	// hands the item id back via pendi://tree/planted, and THIS device places it.
 	const webOrigin = apiBase().replace(/\/api$/, '');
-	const studioParams = new URLSearchParams({ return: '/' });
+	const studioParams = new URLSearchParams({ return: '/', app: '1' });
 	if (opts?.spec) studioParams.set('spec', btoa(JSON.stringify(opts.spec)));
 	const studioPath = `/tree-studio/index.html?${studioParams.toString()}`;
 	const url = `${webOrigin}/auth/callback#ott=${encodeURIComponent(ott)}&next=${encodeURIComponent(studioPath)}`;
@@ -101,7 +113,9 @@ export async function treeStudioHandoff(opts?: { spec?: TreeSpec }): Promise<voi
 		await openUrl(url);
 		toast.info('Finish growing your tree in the browser — it will appear here when you come back.');
 	} catch {
-		returnArmed = false;
+		// Full disarm (listener included) — just resetting the flag would orphan
+		// the attached closure, and a later arm's disarm couldn't remove it.
+		disarmReturnRefresh();
 		toast.error("Couldn't open the browser to grow your tree.");
 	}
 }

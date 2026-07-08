@@ -25,7 +25,7 @@
 		type CalendarDate,
 		type DateValue
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -55,7 +55,14 @@
 	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
-	import { consumePendingTree, openTreeStudio } from '$lib/tree-studio.js';
+	import {
+		consumePendingTree,
+		consumeStashedTreePlacement,
+		openTreeStudio,
+		placeSavedTree,
+		takeTreeReturnOffer,
+		takeTreeStudioSourceWidget
+	} from '$lib/tree-studio.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -153,6 +160,11 @@
 	// A reader item opened from the "This day" widget — shown in the article sheet
 	// (read here, with an "Open original" action) rather than jumping to the publisher.
 	let articleItem = $state<FeedItem | null>(null);
+
+	// A tree grown in THIS browser for the native app (the mobile web handoff):
+	// saved to the library, but its widget belongs on the phone's board — this
+	// item id drives the "Return to Pendi" card that deep-links it back.
+	let treeReturn = $state<string | null>(null);
 
 	// Cross-surface requests to reveal the timeline focused on a block — the Wellbeing
 	// detail's "Show on timeline", or a freshly planned reach row — bump a monotonic
@@ -279,7 +291,7 @@
 					mediaLibrary.invalidate(id);
 					treeLibrary.invalidate(id);
 				},
-				openTreeStudio: () => openTreeStudio()
+				openTreeStudio: (opts) => void openTreeStudio(opts)
 			},
 			// Wellbeing-detail capabilities: rhythm rows + cross-surface nav/placement
 			// (the page still owns the timeline + the schedule mutation).
@@ -851,21 +863,34 @@
 			await buildDay();
 		}
 		// If the user just came back from the Tree Studio, finish the save and plant
-		// it on the dashboard so they see it: fill an empty Tree widget if one is
-		// waiting (the usual "configure → grow new" path), else drop in a new one.
+		// it on the dashboard so they see it: fill the widget the studio was launched
+		// from (the usual "configure → grow new" path), else an empty Tree widget,
+		// else drop in a new one. A handoff grown FOR the phone (origin 'app' — the
+		// mobile web handoff runs the studio in the system browser) is only uploaded
+		// here: its widget belongs on the phone's board, so we hand the item id back
+		// via deep link instead of planting it on this browser's board.
 		void consumePendingTree().then(async (saved) => {
-			if (!saved) return;
-			if (auth.isLoggedIn) await dashboards.ready; // let the server board load first
-			const isTreeCfg = (w: { config?: unknown }) =>
-				(w.config as { treeItemId?: string } | undefined)?.treeItemId;
-			// Idempotent: if this exact tree is already placed, don't add another.
-			if (dashboards.active.widgets.some((w) => w.type === 'tree' && isTreeCfg(w) === saved.id))
+			if (!saved) {
+				// Another page consumed an app-bound handoff and routed here to offer
+				// the return trip (the library page can win the exactly-once take).
+				const offered = takeTreeReturnOffer();
+				if (offered) {
+					treeReturn = offered;
+					return;
+				}
+				// Native: a deep-linked tree from the browser flow may be stashed.
+				if (await consumeStashedTreePlacement())
+					toast.success('Your new tree is planted on your dashboard.');
 				return;
-			const empty = dashboards.active.widgets.find((w) => w.type === 'tree' && !isTreeCfg(w));
-			// Growth/settings live on the tree entity now (shared by every placement), so
-			// the placement only points at it.
-			if (empty) dashboards.setConfig(empty.uid, { treeItemId: saved.id });
-			else dashboards.add('tree', 'tile', { treeItemId: saved.id });
+			}
+			if (saved.origin === 'app') {
+				treeReturn = saved.item.id;
+				// Best-effort automatic return; gesture-gated on most mobile browsers,
+				// so the visible card below is the reliable path.
+				location.href = `pendi://tree/planted?item=${encodeURIComponent(saved.item.id)}`;
+				return;
+			}
+			await placeSavedTree(saved.item.id, { sourceWidgetUid: takeTreeStudioSourceWidget() });
 			toast.success('Your new tree is planted on your dashboard.');
 		});
 	});
@@ -1213,6 +1238,42 @@
 		{/if}
 	{/if}
 </main>
+
+<!-- The mobile web handoff's return door: a tree grown in this browser FOR the
+     native app was saved to the library but deliberately not planted on this
+     browser's board. A real anchor does the deep link — custom-scheme navigation
+     needs a user gesture on mobile browsers, so the automatic attempt above is
+     best-effort only. -->
+{#if treeReturn}
+	<!-- Clear the floating nav pill too (--sysnav-inset-bottom is set only where
+	     the pill renders), else the two z-50 fixed surfaces paint over each other
+	     on mobile web. -->
+	<div
+		class="fixed inset-x-0 z-50 flex justify-center px-4"
+		style="bottom: calc(1rem + max(var(--sysnav-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))"
+	>
+		<div
+			class="bg-card flex w-full max-w-md items-center gap-3 rounded-xl border p-4 shadow-lg"
+			role="status"
+		>
+			<div class="min-w-0 flex-1">
+				<p class="text-sm font-medium">Your tree is saved.</p>
+				<p class="text-muted-foreground text-xs">Head back to Pendi to see it planted.</p>
+			</div>
+			<Button href={`pendi://tree/planted?item=${encodeURIComponent(treeReturn)}`}>
+				Return to Pendi
+			</Button>
+			<button
+				type="button"
+				class="text-muted-foreground hover:text-foreground -m-1 shrink-0 rounded p-1"
+				aria-label="Dismiss"
+				onclick={() => (treeReturn = null)}
+			>
+				<X class="size-4" />
+			</button>
+		</div>
+	</div>
+{/if}
 
 <style>
 	/* The day header morphs as the viewed date changes; widget tile ↔ detail morphs

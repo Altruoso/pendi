@@ -16,12 +16,16 @@
 		open = $bindable(false),
 		library,
 		initial = {},
+		placementUid,
 		onsave
 	}: {
 		open?: boolean;
 		/** App-injected asset operations; absent in local-only modes. */
 		library?: WidgetLibrary;
 		initial?: Record<string, unknown>;
+		/** This placement's uid — recorded when opening the Tree Studio so the
+		 *  return trip fills THIS widget rather than guessing. */
+		placementUid?: string;
 		onsave: (cfg: TreeWidgetConfig) => void;
 	} = $props();
 
@@ -138,7 +142,12 @@
 		{/if}
 
 		<Dialog.Footer class="flex-col gap-2 sm:flex-row sm:justify-between">
-			<Button variant="outline" onclick={() => library?.openTreeStudio()} disabled={!library}>
+			<Button
+				variant="outline"
+				onclick={() =>
+					library?.openTreeStudio(placementUid ? { sourceWidgetUid: placementUid } : undefined)}
+				disabled={!library}
+			>
 				<Sprout class="size-4" />
 				Grow a new tree
 			</Button>
