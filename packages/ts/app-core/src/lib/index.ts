@@ -59,6 +59,7 @@ export * from './components/settings/labels.js';
 export {
 	stashTreePlacement,
 	consumeStashedTreePlacement,
+	consumePendingGrowFallback,
 	placeSavedTree,
 	type ConsumedTree
 } from './tree-studio.js';
