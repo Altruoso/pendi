@@ -34,6 +34,12 @@
 				{
 					"scheme": ["pendi"],
 					"appLink": false
+				},
+				{
+					"scheme": ["https"],
+					"host": "app.pendi.io",
+					"pathPrefix": ["/link"],
+					"appLink": true
 				}
 			]
 		}

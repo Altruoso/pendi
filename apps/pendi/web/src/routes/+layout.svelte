@@ -82,7 +82,10 @@
 		// The mobile Tree Studio handoff lands here (in the system browser) to
 		// upload the tree and deep-link back to the app — a transient, chrome-free
 		// page, exempt from the nav + the onboarding gate.
-		'/tree-return'
+		'/tree-return',
+		// The App Link fallback page (hit only when a verified https App Link did
+		// NOT intercept): re-emits the pendi:// custom scheme. Also chrome-free.
+		'/link/tree/planted'
 	];
 	// Chat conversation views are immersive — hide the nav there so the floating
 	// pill never sits over the composer; it returns on the chat list + elsewhere.

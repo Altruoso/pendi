@@ -15,6 +15,18 @@ import { treeLibrary } from './tree-library.svelte.js';
  *  a bare directory). It is a separate top-level page, not an app route. */
 export const TREE_STUDIO_URL = '/tree-studio/index.html';
 
+/**
+ * The link the browser hands back to the native app after a tree is grown/saved.
+ * An https App Link on the CURRENT origin: on prod (app.pendi.io) a verified
+ * Android App Link opens the app directly — no custom-scheme gesture gate — while
+ * everywhere else (dev tunnels, self-hosted, desktop, unverified/iOS) the URL just
+ * loads the `/link/tree/planted` page, which re-emits `pendi://tree/planted` as the
+ * universal fallback. So this is strictly an upgrade over the raw custom scheme.
+ */
+export function treeReturnHref(itemId: string): string {
+	return `${location.origin}/link/tree/planted?item=${encodeURIComponent(itemId)}`;
+}
+
 // Which placement launched the studio ("configure → grow new"), so the return
 // trip fills THAT widget instead of guessing. localStorage (not session) so it
 // survives the mobile round trip: the studio runs in the SYSTEM browser and the

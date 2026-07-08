@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.pendi.app",
+      "sha256_cert_fingerprints": [
+        "C7:05:BC:43:BD:19:5D:36:99:4C:EA:52:40:4E:BB:9C:E7:D8:B6:62:6F:0C:D6:1B:01:99:BD:27:BD:F2:56:F4"
+      ]
+    }
+  }
+]
