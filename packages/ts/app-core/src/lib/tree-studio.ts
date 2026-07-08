@@ -16,16 +16,40 @@ import { treeLibrary } from './tree-library.svelte.js';
 export const TREE_STUDIO_URL = '/tree-studio/index.html';
 
 // Which placement launched the studio ("configure → grow new"), so the return
-// trip fills THAT widget instead of guessing. sessionStorage survives the
-// same-tab round trip through the studio (a separate top-level page).
+// trip fills THAT widget instead of guessing. localStorage (not session) so it
+// survives the mobile round trip: the studio runs in the SYSTEM browser and the
+// result comes back via a `pendi://` deep link that can cold-relaunch the app;
+// the TTL + overwrite-on-open keep it from going stale.
 const SOURCE_WIDGET_KEY = 'pendi_tree_studio_source_widget';
 const SOURCE_WIDGET_TTL_MS = 60 * 60 * 1000; // an hour-old record is an abandoned session
+
+// A tree grow is in flight in the system browser (the mobile handoff). Lets the
+// app place the result even if the user returns WITHOUT tapping the deep link —
+// the poll fallback finds the freshly uploaded tree. Set only on the external
+// (mobile) path, so it's inert on web/desktop.
+const PENDING_GROW_KEY = 'pendi_tree_grow_pending';
+const PENDING_GROW_TTL_MS = 60 * 60 * 1000;
 
 // A tree grown FOR this device in another browser (the mobile web handoff hands
 // the saved item id back via pendi://tree/planted). Written synchronously by the
 // deep-link handler so it survives the armed return-reload racing it.
 const PENDING_PLACEMENT_KEY = 'pendi_pending_tree_placement';
 const PENDING_PLACEMENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+function setPendingGrow(): void {
+	try {
+		localStorage.setItem(PENDING_GROW_KEY, JSON.stringify({ at: Date.now() }));
+	} catch {
+		/* the deep link is the primary path; the fallback is best-effort */
+	}
+}
+function clearPendingGrow(): void {
+	try {
+		localStorage.removeItem(PENDING_GROW_KEY);
+	} catch {
+		/* ignore */
+	}
+}
 
 /** Navigate to the studio. `returnUrl` defaults to the current location so the
  *  user lands back where they were; an existing `spec` prefills it for editing.
@@ -37,26 +61,32 @@ export async function openTreeStudio(opts?: {
 	returnUrl?: string;
 	sourceWidgetUid?: string;
 }): Promise<void> {
+	// Remember which widget launched this, up front so BOTH paths record it (the
+	// mobile handoff hands off before it could otherwise). The return trip — a
+	// same-tab nav on desktop, a deep link from the browser on mobile — fills THAT
+	// widget.
+	try {
+		if (opts?.sourceWidgetUid)
+			localStorage.setItem(
+				SOURCE_WIDGET_KEY,
+				JSON.stringify({ uid: opts.sourceWidgetUid, at: Date.now() })
+			);
+		// No source (e.g. the library page): clear any stale record from an
+		// abandoned session so it can't misdirect this trip's fill.
+		else localStorage.removeItem(SOURCE_WIDGET_KEY);
+	} catch {
+		/* best-effort */
+	}
+
 	// Mobile (iOS + Android) can't run the FloraSynth engine, so the native shell
 	// provides a handoff that opens the studio in the hosted web portal (logged
 	// in) instead. When present it owns the whole flow — never fall through to the
 	// inline studio.
 	const external = runtime.openTreeStudioExternal();
 	if (external) {
+		setPendingGrow(); // the browser bakes + uploads; the app places on return
 		void external(opts?.spec ? { spec: opts.spec } : undefined);
 		return;
-	}
-	try {
-		if (opts?.sourceWidgetUid)
-			sessionStorage.setItem(
-				SOURCE_WIDGET_KEY,
-				JSON.stringify({ uid: opts.sourceWidgetUid, at: Date.now() })
-			);
-		// No source (e.g. the library page): clear any stale record from an
-		// abandoned session so it can't misdirect this trip's fill.
-		else sessionStorage.removeItem(SOURCE_WIDGET_KEY);
-	} catch {
-		/* session-only is fine */
 	}
 	await dashboards.flush();
 	const ret = opts?.returnUrl ?? location.pathname + location.search;
@@ -68,9 +98,9 @@ export async function openTreeStudio(opts?: {
 /** Read-and-clear the placement recorded when the studio was opened. */
 export function takeTreeStudioSourceWidget(): string | null {
 	try {
-		const raw = sessionStorage.getItem(SOURCE_WIDGET_KEY);
+		const raw = localStorage.getItem(SOURCE_WIDGET_KEY);
 		if (!raw) return null;
-		sessionStorage.removeItem(SOURCE_WIDGET_KEY);
+		localStorage.removeItem(SOURCE_WIDGET_KEY);
 		const parsed = JSON.parse(raw) as { uid?: string; at?: number };
 		if (typeof parsed.uid !== 'string') return null;
 		if (!parsed.at || Date.now() - parsed.at > SOURCE_WIDGET_TTL_MS) return null;
@@ -140,7 +170,49 @@ export async function consumeStashedTreePlacement(): Promise<boolean> {
 	} catch {
 		return false;
 	}
-	await placeSavedTree(itemId);
+	await placeSavedTree(itemId, { sourceWidgetUid: takeTreeStudioSourceWidget() });
+	clearPendingGrow();
+	return true;
+}
+
+/**
+ * Fallback for when the user returns to the app WITHOUT the deep link firing
+ * (they switch back manually): the item id never arrives, so find the freshest
+ * tree in the library — the browser already uploaded it — and place it on the
+ * launching widget. Only acts while a grow is pending (set on the mobile handoff),
+ * so it's inert on web/desktop and on ordinary mounts. Idempotent with the
+ * deep-link path: {@link placeSavedTree} no-ops if the tree is already placed.
+ */
+export async function consumePendingGrowFallback(): Promise<boolean> {
+	if (!auth.loaded || !auth.isLoggedIn) return false;
+	let startedAt: number;
+	try {
+		const raw = localStorage.getItem(PENDING_GROW_KEY);
+		if (!raw) return false;
+		const parsed = JSON.parse(raw) as { at?: number };
+		if (!parsed.at || Date.now() - parsed.at > PENDING_GROW_TTL_MS) {
+			clearPendingGrow();
+			return false;
+		}
+		startedAt = parsed.at;
+	} catch {
+		return false;
+	}
+	let newest: LibraryItem | undefined;
+	try {
+		const trees = await api.listLibraryItems(['tree']);
+		// Only a tree created since the grow started, newest first — never re-place
+		// an older tree if the bake never finished. Small skew for clock drift.
+		newest = trees
+			.filter((t) => t.owned && Date.parse(t.createdAt) >= startedAt - 60_000)
+			.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+	} catch {
+		return false; // offline / transient — leave the marker for a later mount
+	}
+	if (!newest) return false; // upload not finished yet; keep the marker within TTL
+	clearPendingGrow();
+	treeLibrary.prime(newest);
+	await placeSavedTree(newest.id, { sourceWidgetUid: takeTreeStudioSourceWidget() });
 	return true;
 }
 

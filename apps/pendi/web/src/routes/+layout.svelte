@@ -78,7 +78,11 @@
 		'/login',
 		'/forgot-password',
 		'/reset',
-		'/auth/callback'
+		'/auth/callback',
+		// The mobile Tree Studio handoff lands here (in the system browser) to
+		// upload the tree and deep-link back to the app — a transient, chrome-free
+		// page, exempt from the nav + the onboarding gate.
+		'/tree-return'
 	];
 	// Chat conversation views are immersive — hide the nav there so the floating
 	// pill never sits over the composer; it returns on the chat list + elsewhere.

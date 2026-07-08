@@ -56,6 +56,7 @@
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
 	import {
+		consumePendingGrowFallback,
 		consumePendingTree,
 		consumeStashedTreePlacement,
 		openTreeStudio,
@@ -878,8 +879,10 @@
 					treeReturn = offered;
 					return;
 				}
-				// Native: a deep-linked tree from the browser flow may be stashed.
-				if (await consumeStashedTreePlacement())
+				// Native: a deep-linked tree from the browser flow may be stashed, or —
+				// if the user returned without tapping the deep link — a grow may be
+				// pending whose freshly uploaded tree we can find and place.
+				if ((await consumeStashedTreePlacement()) || (await consumePendingGrowFallback()))
 					toast.success('Your new tree is planted on your dashboard.');
 				return;
 			}

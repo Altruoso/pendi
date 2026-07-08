@@ -100,11 +100,12 @@ export async function treeStudioHandoff(opts?: { spec?: TreeSpec }): Promise<voi
 		return;
 	}
 	// Land on the studio via the web `/auth/callback`, which adopts the token then
-	// forwards to `next`. `app=1` tags the session as app-launched: after saving,
-	// the web uploads the tree but does NOT plant it on the browser's board — it
-	// hands the item id back via pendi://tree/planted, and THIS device places it.
+	// forwards to `next`. `app=1` tags the session as app-launched, and the studio
+	// returns to the minimal `/tree-return` page (not the full web dashboard): it
+	// uploads the tree and deep-links straight back into this app via
+	// pendi://tree/planted, where THIS device plants it on the launching widget.
 	const webOrigin = apiBase().replace(/\/api$/, '');
-	const studioParams = new URLSearchParams({ return: '/', app: '1' });
+	const studioParams = new URLSearchParams({ return: '/tree-return', app: '1' });
 	if (opts?.spec) studioParams.set('spec', btoa(JSON.stringify(opts.spec)));
 	const studioPath = `/tree-studio/index.html?${studioParams.toString()}`;
 	const url = `${webOrigin}/auth/callback#ott=${encodeURIComponent(ott)}&next=${encodeURIComponent(studioPath)}`;
