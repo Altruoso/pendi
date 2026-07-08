@@ -218,6 +218,11 @@ export interface WidgetContext {
 	/** Per-placement opaque config (the board threads each placement's `config`
 	 *  slice in here; widget types read their own keys). */
 	config: Record<string, unknown>;
+	/** The uid of the placement this ctx was threaded into (set by the board;
+	 *  absent outside a board, e.g. a widget's detail page). Lets a flow that
+	 *  leaves and re-enters the app (the Tree Studio) find its way back to the
+	 *  exact widget it started from. */
+	placementUid?: string;
 	/** Resolve a library media item id to a renderable, cacheable descriptor —
 	 *  app-owned (the package can't reach the API client). Returns `undefined`
 	 *  while resolving (show a loader), `null` when missing/deleted (invite a
@@ -371,8 +376,10 @@ export interface WidgetLibrary {
 	uploadMedia: (file: File, onProgress?: (fraction: number) => void) => Promise<LibraryItem>;
 	/** Delete a library item by id (and drop it from the app's resolver caches). */
 	deleteItem: (id: string) => Promise<void>;
-	/** Open the Tree Studio (the isolated wasm page) to grow a new tree. */
-	openTreeStudio: () => void;
+	/** Open the Tree Studio (the isolated wasm page) to grow a new tree.
+	 *  `sourceWidgetUid` records which placement launched it, so the return trip
+	 *  fills that exact widget instead of guessing. */
+	openTreeStudio: (opts?: { sourceWidgetUid?: string }) => void;
 }
 
 /** Props every Pendi widget receives — the SDK contract specialized with the

@@ -420,6 +420,7 @@
 	bind:open={pickerOpen}
 	library={ctx.library}
 	initial={ctx.config}
+	placementUid={ctx.placementUid}
 	onsave={(cfg) => onConfigChange?.({ ...cfg })}
 />
 

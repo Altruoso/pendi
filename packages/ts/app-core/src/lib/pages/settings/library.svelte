@@ -6,6 +6,8 @@
 	// project rule: superforms + shadcn Form for the metadata; the file + its
 	// presigned upload are handled imperatively alongside.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -30,7 +32,7 @@
 	import { downloadBlob } from '$lib/download.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { mediaLibrary } from '$lib/media-library.svelte.js';
-	import { openTreeStudio, consumePendingTree } from '$lib/tree-studio.js';
+	import { openTreeStudio, consumePendingTree, offerTreeReturn } from '$lib/tree-studio.js';
 	import {
 		uploadLibraryRaw,
 		isLibraryAssetAccepted,
@@ -126,8 +128,14 @@
 	const treeItems = $derived(items.filter((i) => i.kind === 'tree'));
 
 	onMount(async () => {
-		// Returning from the Tree Studio? Finish the save before listing.
-		await consumePendingTree().catch(() => null);
+		// Returning from the Tree Studio? Finish the save before listing. A handoff
+		// grown FOR the phone (the mobile web handoff's app=1 studio session) must
+		// not end here: route home, where Today offers the "Return to Pendi" card.
+		const saved = await consumePendingTree().catch(() => null);
+		if (saved?.origin === 'app') {
+			offerTreeReturn(saved.item.id);
+			void goto(resolve('/'));
+		}
 		try {
 			// On-device: ask only for the kinds the local store keeps (trees +
 			// Showcase media) so we never hit the server-only path. Hosted: all kinds.

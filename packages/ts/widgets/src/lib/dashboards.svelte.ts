@@ -385,12 +385,38 @@ class DashboardStore {
 	}
 
 	/** Save the board right now, cancelling any pending debounce — used when the app
-	 *  backgrounds/closes so the latest change reaches the server. */
+	 *  backgrounds/closes so the latest change reaches the server. Synchronous
+	 *  fire-and-forget on purpose: a pagehide handler can't await, the request
+	 *  (keepalive) must be ISSUED before the document is torn down. */
 	private flushSave() {
 		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = undefined;
 		void this.port.save(this.state).catch(() => {});
+	}
+
+	/** Awaitable {@link flushSave} for callers about to leave the page ON PURPOSE
+	 *  (e.g. navigating to the Tree Studio): resolves when the write settles, so a
+	 *  just-added widget is on the server before the navigation — the return
+	 *  trip's reconcile would drop anything unsynced. The `ready` wait is bounded
+	 *  so a click right after mount can't hang navigation; check `port` FIRST —
+	 *  in never-synced modes (local/BYOK) `configureSync` never runs and `ready`
+	 *  never resolves. */
+	async flush(): Promise<void> {
+		if (!this.port) return;
+		const bounded = (p: Promise<unknown>, ms: number) =>
+			Promise.race([p, new Promise<void>((r) => setTimeout(r, ms))]);
+		await bounded(this.ready, 2000);
+		if (!this.serverReconciled || !this.dirty) return;
+		clearTimeout(this.saveTimer);
+		this.saveTimer = undefined;
+		try {
+			// Bounded too: a hung request must not hang the caller's navigation.
+			// The request itself isn't cancelled — it may still land.
+			await bounded(this.port.save(this.state), 5000);
+		} catch {
+			/* best-effort — the pagehide flush and next debounce retry */
+		}
 	}
 
 	/** Make sure the home is never blank on any width. Two parts:
@@ -542,6 +568,30 @@ class DashboardStore {
 			ws.map((p) => (p.uid === uid ? { ...p, config: { ...p.config, ...patch } } : p))
 		);
 		this.persist();
+	}
+
+	/** Like {@link setConfig}, but for a placement on WHICHEVER board holds it —
+	 *  active board first (the seeded default uids repeat across the Home boards,
+	 *  so an ambiguous uid resolves to the board the user is looking at). Returns
+	 *  false when no board holds the uid. Used by the Tree Studio return trip,
+	 *  which must fill the exact widget it was launched from even if the active
+	 *  board re-resolved while the user was away. */
+	setConfigAnywhere(uid: string, patch: Record<string, unknown>): boolean {
+		const holds = (d: Dashboard) => d.widgets.some((p) => p.uid === uid);
+		const target = holds(this.active) ? this.active : this.state.dashboards.find(holds);
+		if (!target) return false;
+		this.state.dashboards = this.state.dashboards.map((d) =>
+			d.id !== target.id
+				? d
+				: {
+						...d,
+						widgets: d.widgets.map((p) =>
+							p.uid === uid ? { ...p, config: { ...p.config, ...patch } } : p
+						)
+					}
+		);
+		this.persist();
+		return true;
 	}
 
 	/** Write gridstack geometry back after a drag/resize (no array reorder). */

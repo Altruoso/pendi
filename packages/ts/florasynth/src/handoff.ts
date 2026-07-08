@@ -19,6 +19,12 @@ export interface TreeHandoff {
   /** PNG thumbnail of the mature tree. */
   thumbnail: Blob;
   createdAt: string;
+  /** Set when the studio session was launched FROM the native app (the mobile
+   *  web handoff): the consuming web page must not place a widget on its own
+   *  boards — the widget belongs on the phone's board, so it hands the saved
+   *  item id back via the `pendi://tree/planted` deep link instead. Absent on
+   *  ordinary (same-device) studio sessions and on old handoffs. */
+  origin?: "app";
 }
 
 function openDb(): Promise<IDBDatabase> {

@@ -54,3 +54,11 @@ export { media } from './media-store.svelte';
 export { useSyncedTab } from './use-synced-tab.svelte';
 export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
 export * from './components/settings/labels.js';
+// The Tree Studio return trip — the native shell's deep-link handler places a
+// web-grown tree on THIS device's board (pendi://tree/planted).
+export {
+	stashTreePlacement,
+	consumeStashedTreePlacement,
+	placeSavedTree,
+	type ConsumedTree
+} from './tree-studio.js';
