@@ -7,12 +7,10 @@
 	import { onMount } from 'svelte';
 	import { Sprout } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
-	import { consumePendingTree } from '$lib/tree-studio.js';
+	import { consumePendingTree, treeReturnHref } from '$lib/tree-studio.js';
 
 	let itemId = $state<string | null>(null);
 	let phase = $state<'saving' | 'ready' | 'nothing'>('saving');
-
-	const returnHref = (id: string) => `pendi://tree/planted?item=${encodeURIComponent(id)}`;
 
 	onMount(async () => {
 		const saved = await consumePendingTree().catch(() => null);
@@ -22,12 +20,12 @@
 		}
 		itemId = saved.item.id;
 		phase = 'ready';
-		// Best-effort automatic return. Custom-scheme navigation is gesture-gated on
-		// most mobile browsers, so the button below is the reliable path.
+		// Best-effort automatic return. On prod Android the App Link opens the app
+		// directly; elsewhere it lands on /link/tree/planted → pendi:// fallback.
 		try {
-			location.href = returnHref(saved.item.id);
+			location.href = treeReturnHref(saved.item.id);
 		} catch {
-			/* the button covers it */
+			/* the button below covers it */
 		}
 	});
 </script>
@@ -46,7 +44,7 @@
 			<p class="text-lg font-medium">Your tree is ready.</p>
 			<p class="text-muted-foreground text-sm">Head back to Pendi to see it planted.</p>
 		</div>
-		<Button href={returnHref(itemId)} size="lg">Return to Pendi</Button>
+		<Button href={treeReturnHref(itemId)} size="lg">Return to Pendi</Button>
 	{:else}
 		<div class="space-y-1">
 			<p class="text-lg font-medium">Nothing to bring back.</p>

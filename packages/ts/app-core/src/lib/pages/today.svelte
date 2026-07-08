@@ -62,7 +62,8 @@
 		openTreeStudio,
 		placeSavedTree,
 		takeTreeReturnOffer,
-		takeTreeStudioSourceWidget
+		takeTreeStudioSourceWidget,
+		treeReturnHref
 	} from '$lib/tree-studio.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
@@ -888,9 +889,9 @@
 			}
 			if (saved.origin === 'app') {
 				treeReturn = saved.item.id;
-				// Best-effort automatic return; gesture-gated on most mobile browsers,
-				// so the visible card below is the reliable path.
-				location.href = `pendi://tree/planted?item=${encodeURIComponent(saved.item.id)}`;
+				// Best-effort automatic return; on prod Android the App Link opens the
+				// app directly, elsewhere the card below is the reliable path.
+				location.href = treeReturnHref(saved.item.id);
 				return;
 			}
 			await placeSavedTree(saved.item.id, { sourceWidgetUid: takeTreeStudioSourceWidget() });
@@ -1263,9 +1264,7 @@
 				<p class="text-sm font-medium">Your tree is saved.</p>
 				<p class="text-muted-foreground text-xs">Head back to Pendi to see it planted.</p>
 			</div>
-			<Button href={`pendi://tree/planted?item=${encodeURIComponent(treeReturn)}`}>
-				Return to Pendi
-			</Button>
+			<Button href={treeReturnHref(treeReturn)}>Return to Pendi</Button>
 			<button
 				type="button"
 				class="text-muted-foreground hover:text-foreground -m-1 shrink-0 rounded p-1"

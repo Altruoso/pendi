@@ -17,21 +17,21 @@ import { reconfigureApi } from './runtime';
 import { nativeShareBridge } from './share-bridge';
 import { disarmReturnRefresh } from './tree-handoff';
 
-function isAuthCallback(u: URL): boolean {
-	// pendi://auth/callback → host "auth", pathname "/callback".
-	return `${u.host}${u.pathname}`.replace(/\/+$/, '') === 'auth/callback';
+// The verified https App Link host (Android App Links / iOS Universal Links).
+// Keep in sync with tauri.conf.json → plugins.deep-link.mobile.
+const APP_LINK_HOST = 'app.pendi.io';
+
+function isAppLink(u: URL): boolean {
+	return u.protocol === 'https:' && u.host === APP_LINK_HOST;
 }
 
-function isShareTarget(u: URL): boolean {
-	// pendi://share → the iOS Share Extension / Android intent trampoline opened us
-	// to consume a share. Host "share" (any/no path).
-	return u.host === 'share';
-}
-
-function isTreePlanted(u: URL): boolean {
-	// pendi://tree/planted → host "tree", pathname "/planted". The web hands back a
-	// tree grown there for THIS device (the mobile studio handoff).
-	return `${u.host}${u.pathname}`.replace(/\/+$/, '') === 'tree/planted';
+// Scheme-agnostic route key. `pendi://tree/planted` and the verified App Link
+// `https://app.pendi.io/link/tree/planted` both reduce to `tree/planted`: custom
+// schemes carry the route in host+path; App Links carry it under the `/link/`
+// namespace (the pathPrefix the OS verifies), so strip that first.
+function routeKey(u: URL): string {
+	if (u.protocol === 'pendi:') return `${u.host}${u.pathname}`.replace(/\/+$/, '');
+	return u.pathname.replace(/^\/+link\/+/, '').replace(/^\/+|\/+$/g, '');
 }
 
 // Exactly-once acceptance of tree/planted deliveries. Durable (localStorage,
@@ -55,11 +55,15 @@ async function handle(raw: string): Promise<void> {
 	} catch {
 		return;
 	}
-	if (u.protocol !== 'pendi:') return;
+	// Accept the custom scheme (universal) OR a verified https App Link on the prod
+	// host — the latter opens the app with no browser gesture gate.
+	if (u.protocol !== 'pendi:' && !isAppLink(u)) return;
+	const route = routeKey(u);
 
 	// Pendi was opened as a share target: hand off to the /share flow, which reads
 	// the queued items via getPendingShares(). Don't read/clear the queue here.
-	if (isShareTarget(u)) {
+	// Share is custom-scheme only (the OS emits it); App Links never carry it.
+	if (u.protocol === 'pendi:' && route === 'share') {
 		await goto('/share');
 		return;
 	}
@@ -68,7 +72,7 @@ async function handle(raw: string): Promise<void> {
 	// place it on THIS device's board. Stash synchronously FIRST — the handoff's
 	// armed return-reload can fire before the placement finishes, and the reloaded
 	// Today page then picks the stash up instead of losing the tree.
-	if (isTreePlanted(u)) {
+	if (route === 'tree/planted') {
 		const item = u.searchParams.get('item');
 		if (!item) return;
 		// Android REDELIVERS the launch intent on every recents relaunch/reload
@@ -88,7 +92,8 @@ async function handle(raw: string): Promise<void> {
 		return;
 	}
 
-	if (!isAuthCallback(u)) return;
+	// Auth callback is custom-scheme only — the OAuth bridge 302s to pendi://.
+	if (u.protocol !== 'pendi:' || route !== 'auth/callback') return;
 
 	const hash = new URLSearchParams(u.hash.replace(/^#/, ''));
 	const token = hash.get('token');
