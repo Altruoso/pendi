@@ -90,6 +90,14 @@ export async function openTreeStudio(opts?: {
 		/* best-effort */
 	}
 
+	// Flush the board so a just-added empty Tree widget reaches the server BEFORE we
+	// hand off — on desktop before the same-tab nav tears the app down, and on
+	// MOBILE before the browser handoff. Otherwise a cold deep-link/App-Link return
+	// (or the visibility reload) reconciles the unsynced widget away, and the
+	// recorded source-widget uid then points at a widget that no longer exists, so
+	// the tree lands on a fresh tile instead of the one it was grown from.
+	await dashboards.flush();
+
 	// Mobile (iOS + Android) can't run the FloraSynth engine, so the native shell
 	// provides a handoff that opens the studio in the hosted web portal (logged
 	// in) instead. When present it owns the whole flow — never fall through to the
@@ -100,7 +108,6 @@ export async function openTreeStudio(opts?: {
 		void external(opts?.spec ? { spec: opts.spec } : undefined);
 		return;
 	}
-	await dashboards.flush();
 	const ret = opts?.returnUrl ?? location.pathname + location.search;
 	const params = new URLSearchParams({ return: ret });
 	if (opts?.spec) params.set('spec', btoa(JSON.stringify(opts.spec)));
