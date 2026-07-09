@@ -1,42 +1,140 @@
-# sv
+# Pendi Native (Tauri)
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+The Pendi desktop + mobile app: a SvelteKit frontend (shared UI from the
+`@pendi/*` workspace packages) wrapped in a Tauri v2 shell (Rust). Targets
+desktop (macOS / Windows / Linux) and mobile (Android / iOS).
 
-## Creating a project
+`pnpm tauri` here is a wrapper (`scripts/tauri.sh`) around the Tauri CLI that
+bakes the right `PUBLIC_API_URL` into the build (a Cloudflare tunnel to your
+local stack for `android|ios dev`, or a prod URL when `PROD_ENABLED=true`).
+Everything after `pnpm tauri` is passed straight through to `tauri`. Full tunnel
+details: [`../../../docs/DEV_TUNNEL.md`](../../../docs/DEV_TUNNEL.md).
 
-If you're seeing this, you've probably already done this step. Congrats!
+## Dev
 
-```sh
-# create a new project
-npx sv create my-app
+```bash
+# desktop dev window (from repo root)
+pnpm dev:native
+
+# live on-device / emulator Android dev — auto-starts a tunnel to the local
+# stack (needs `docker compose up -d` running + `cloudflared` installed).
+# Run from apps/pendi/native:
+pnpm android:dev
+pnpm tauri ios dev
 ```
 
-To recreate this project with the same configuration:
+Point a dev run at prod instead of the local stack with `PROD_ENABLED=true` +
+`PROD_URL=https://…` in the repo-root `.env`.
 
-```sh
-# recreate this project
-npx sv@0.15.4 create --template minimal --types ts --add prettier eslint tailwindcss="plugins:typography,forms" sveltekit-adapter="adapter:static" --no-download-check --no-install apps/pendi/native
+---
+
+## Android builds (APK / AAB) — quick reference
+
+Run from `apps/pendi/native`. **Prereqs:** JDK 17, Android SDK + NDK (`NDK_HOME`
+set), the Rust android targets, and built workspace deps.
+
+```bash
+# one-time: Rust android targets
+rustup target add aarch64-linux-android armv7-linux-androideabi \
+  i686-linux-android x86_64-linux-android
+
+# make sure the @pendi/* deps are built (or let the dev packages-watch do it)
+pnpm turbo run build --filter=@pendi/native^...   # from repo root
 ```
 
-## Developing
+`adb` isn't on `PATH` by default — it's at `"$ANDROID_HOME/platform-tools/adb"`
+(or add that dir to `PATH`).
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+### 1. Debug APK — sideload for adb testing (fastest)
 
-```sh
-npm run dev
+```bash
+cd apps/pendi/native
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+# arm64 only (most phones) — quickest. Drop --target for a universal APK.
+pnpm tauri android build --apk --debug --target aarch64
+
+# → src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
+"$ANDROID_HOME/platform-tools/adb" install -r \
+  src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
 ```
 
-## Building
+- Debug builds get app id **`io.pendi.app.debug`** (installs alongside a release
+  build — two icons) and allow cleartext, so they can hit a plain-http dev API.
+- **API URL gotcha:** a `build` (unlike `android dev`) does **not** start a
+  tunnel — it bakes `PUBLIC_API_URL` from the root `.env`. For an APK that works
+  away from your machine, bake a reachable URL:
 
-To create a production version of your app:
+  ```bash
+  PROD_ENABLED=true PROD_URL=https://<your-api> \
+    pnpm tauri android build --apk --debug --target aarch64
+  ```
 
-```sh
-npm run build
+### 2. Release APK — signed, single installable file
+
+```bash
+PROD_ENABLED=true PROD_URL=https://app.pendi.io/api \
+NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973" \
+pnpm tauri android build --apk
+# → src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
 
-You can preview the production build with `npm run preview`.
+```
+adb install -r "$HOME/projs/altruoso/pendi/apps/pendi/native/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+```
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Requires release signing (below). Release **disables cleartext**, so `PROD_URL`
+must be `https`.
+
+### 3. AAB — for the Play Console
+
+```bash
+PROD_ENABLED=true PROD_URL=https://<your-api> pnpm tauri android build --aab
+# → src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+```
+
+An `.aab` **cannot be sideloaded** — upload it to a Play testing track (or
+extract installable APKs with `bundletool build-apks`). This is exactly what CI
+does in [`.github/workflows/android-release.yml`](../../../.github/workflows/android-release.yml),
+which reconstructs the keystore from repo secrets and signs the bundle.
+
+> No `--target` builds all four ABIs (arm64-v8a, armeabi-v7a, x86, x86_64) into
+> one universal bundle; Play splits it per device. Add `--split-per-abi` for
+> separate per-ABI artifacts.
+
+### Release signing (needed for `--aab` and release `--apk`)
+
+`app/build.gradle.kts` reads `src-tauri/gen/android/keystore.properties`:
+
+```properties
+keyAlias=<alias>
+password=<store + key password>
+storeFile=<absolute path to your .jks>
+```
+
+Without that file, release signing is skipped (debug builds still work). Create a
+keystore once:
+
+```bash
+keytool -genkey -v -keystore pendi.jks -keyalg RSA -keysize 2048 \
+  -validity 10000 -alias pendi
+```
+
+### Versioning
+
+Each Play upload needs a **higher** `versionCode`. Bump `version` +
+`android.versionCode` in `src-tauri/tauri.conf.json` (currently `0.1.4` /
+`1004`). `gen/android/app/tauri.properties` is autogenerated from it — don't edit
+it directly.
+
+### Push (FCM)
+
+Android push needs `gen/android/app/google-services.json` (Firebase console, app
+`io.pendi.app`); without it, builds succeed without push. `pnpm android:dev`
+generates a debug one automatically. See
+[`../../../docs/NOTIFICATIONS_SETUP.md`](../../../docs/NOTIFICATIONS_SETUP.md).
+
+## See also
+
+- [`SHARE_TARGET_SETUP.md`](SHARE_TARGET_SETUP.md) — Pendi as a share target.
+- [`../../../docs/DEV_TUNNEL.md`](../../../docs/DEV_TUNNEL.md) — mobile dev tunnel.
+- [`../../../docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md) — monorepo layout.
