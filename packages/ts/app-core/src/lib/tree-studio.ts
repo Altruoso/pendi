@@ -130,9 +130,10 @@ export function takeTreeStudioSourceWidget(): string | null {
 }
 
 /**
- * Fill-empty-else-add placement of a saved tree onto THIS device's boards.
+ * Fill-else-add placement of a saved tree onto THIS device's boards.
  * Prefers the exact widget the studio was launched from (any board — the active
- * board can re-resolve while the user is away), then any empty Tree widget on
+ * board can re-resolve while the user is away), whether it's empty (first grow)
+ * or already holds a tree (a regrow REPLACES it); then any empty Tree widget on
  * the active board, else a new tile. Idempotent: replays (a deep-link
  * redelivery, a double mount) never plant the same tree twice.
  */
@@ -145,12 +146,15 @@ export async function placeSavedTree(
 		(w.config as { treeItemId?: string } | undefined)?.treeItemId;
 	if (dashboards.all.some((d) => d.widgets.some((w) => w.type === 'tree' && cfgId(w) === itemId)))
 		return;
-	// Growth/settings live on the tree entity (shared by every placement), so the
-	// placement only points at it.
+	// Fill the EXACT widget the studio was launched from, on whichever board holds
+	// it — empty (first grow) or already populated (regrow: overwrite). The
+	// placement only points at the tree entity (growth/settings live there, shared
+	// by every placement), so repointing an occupied widget is safe and is what the
+	// user asked for; the idempotency guard above stops a redelivery re-placing it.
 	const src = opts?.sourceWidgetUid
 		? dashboards.all
 				.flatMap((d) => d.widgets)
-				.find((w) => w.uid === opts.sourceWidgetUid && w.type === 'tree' && !cfgId(w))
+				.find((w) => w.uid === opts.sourceWidgetUid && w.type === 'tree')
 		: undefined;
 	if (src && dashboards.setConfigAnywhere(src.uid, { treeItemId: itemId })) return;
 	const empty = dashboards.active.widgets.find((w) => w.type === 'tree' && !cfgId(w));
