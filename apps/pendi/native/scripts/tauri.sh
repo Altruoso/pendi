@@ -45,6 +45,22 @@ CF_TUNNEL_HOSTNAME="${CF_TUNNEL_HOSTNAME:-$(read_env CF_TUNNEL_HOSTNAME)}"
 # Portable lowercase compare (macOS ships bash 3.2 — no ${var,,}).
 is_true() { [[ "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" =~ ^(1|true|yes|on)$ ]]; }
 
+# On-device / local ("BYOK") mode. Drive BOTH the frontend flag
+# (PUBLIC_ENABLE_LOCAL_MODE, read by src/lib/local-mode.ts) and the native Cargo
+# feature (--features local-mode, which compiles in the embedded SurrealDB) from
+# ONE value so they can never drift. Default: ON for `dev`, OFF for builds — so
+# distribution builds ship small and without the buggy flow. Override explicitly
+# with PENDI_LOCAL_MODE (a shell env var wins over .env). Placed above the PROD
+# branch below, which exec's early.
+PENDI_LOCAL_MODE="${PENDI_LOCAL_MODE:-$(read_env PENDI_LOCAL_MODE)}"
+if [[ -z "$PENDI_LOCAL_MODE" ]]; then
+	case " $* " in *" dev "*) PENDI_LOCAL_MODE=true ;; *) PENDI_LOCAL_MODE=false ;; esac
+fi
+export PUBLIC_ENABLE_LOCAL_MODE="$PENDI_LOCAL_MODE"
+if is_true "$PENDI_LOCAL_MODE"; then
+	set -- "$@" --features local-mode
+fi
+
 if is_true "${PROD_ENABLED:-}"; then
 	if [[ -z "$PROD_URL" ]]; then
 		echo "✗ PROD_ENABLED is set but PROD_URL is empty — set PROD_URL in .env" >&2

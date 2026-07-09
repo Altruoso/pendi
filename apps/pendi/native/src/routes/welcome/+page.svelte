@@ -18,6 +18,7 @@
 	import { makeAuthClient } from '$lib/auth-client';
 	import { nativeFetch } from '$lib/native-fetch';
 	import { IS_MOBILE } from '$lib/platform';
+	import { LOCAL_MODE_ENABLED } from '$lib/local-mode';
 	import AccountForm from '@pendi/app-core/components/account-form';
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
@@ -144,7 +145,7 @@
 	// A local profile already lives on this device (someone set one up, maybe
 	// signed into a hosted account later, then logged out — logout keeps the
 	// embedded db). Offer to walk straight back into it instead of re-running setup.
-	const canResumeLocal = $derived(conn.loaded && conn.hasLocalProfile);
+	const canResumeLocal = $derived(LOCAL_MODE_ENABLED && conn.loaded && conn.hasLocalProfile);
 	async function resumeLocalProfile() {
 		await conn.resumeLocal();
 		await reconfigureApi();
@@ -328,7 +329,7 @@
 					</p>
 				{/if}
 
-				{#if !signup && !canResumeLocal}
+				{#if LOCAL_MODE_ENABLED && !signup && !canResumeLocal}
 					<!-- Comfort without an account: everything on-device, no sign-up. -->
 					<a
 						href="/welcome/local"

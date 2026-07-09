@@ -1,3 +1,8 @@
+// On-device / local ("BYOK") mode: gated behind the `local-mode` Cargo feature
+// so distribution builds compile out the embedded SurrealDB engine (~60MB/ABI).
+// Enabled in dev via `--features local-mode`; kept in sync with the frontend
+// flag PUBLIC_ENABLE_LOCAL_MODE.
+#[cfg(feature = "local-mode")]
 mod db;
 // Native FloraSynth FFI is desktop-only — the vendored dylib ships only with the
 // desktop bundles; mobile grows trees in the hosted web studio (wasm) instead.
@@ -60,21 +65,29 @@ pub fn run() {
     // this instead — but the arch-specific dylib ships only with the desktop
     // bundles, and mobile (iOS/Android) grows trees in the hosted web studio
     // (wasm), so `tree_bake` is not registered there. `db_*` (the on-device
-    // embedded SurrealDB transport, see src/db.rs, replacing @surrealdb/wasm for
-    // local/BYOK mode) is needed on every platform.
+    // embedded SurrealDB transport, see src/db.rs) is gated behind the
+    // `local-mode` feature — absent from distribution builds, present in dev.
     #[cfg(desktop)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         tree::tree_bake,
+        #[cfg(feature = "local-mode")]
         db::db_open,
+        #[cfg(feature = "local-mode")]
         db::db_use,
+        #[cfg(feature = "local-mode")]
         db::db_query,
+        #[cfg(feature = "local-mode")]
         db::db_close
     ]);
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        #[cfg(feature = "local-mode")]
         db::db_open,
+        #[cfg(feature = "local-mode")]
         db::db_use,
+        #[cfg(feature = "local-mode")]
         db::db_query,
+        #[cfg(feature = "local-mode")]
         db::db_close
     ]);
 
