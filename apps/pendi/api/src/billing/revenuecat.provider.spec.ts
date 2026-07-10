@@ -194,6 +194,23 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     expect(evt?.status).toBe('refunded');
   });
 
+  it('maps a lapsed expiry WITH auto_resume_date to paused (Play pause in effect)', async () => {
+    // A Play pause takes effect at period end: during the pause the sub reads
+    // lapsed + auto_resume_date. Flattening it to expired would blind every
+    // single-biller gate while the pause quietly resumes billing later.
+    const evt = await getState(
+      subscriberBody(
+        { auto_resume_date: FUTURE, expires_date: PAST },
+        { expires_date: PAST },
+      ),
+    );
+    expect(evt?.status).toBe('paused');
+    const resumed = await getState(
+      subscriberBody({ expires_date: PAST }, { expires_date: PAST }),
+    );
+    expect(resumed?.status).toBe('expired');
+  });
+
   it('maps a lapsed expiry (no open grace) to expired — even if unsubscribed or trial', async () => {
     const evt = await getState(
       subscriberBody(

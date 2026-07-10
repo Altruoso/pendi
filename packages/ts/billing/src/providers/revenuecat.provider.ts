@@ -143,6 +143,12 @@ export class RevenueCatBillingProvider implements BillingProvider {
     let status: SubStatus;
     if (sub?.refunded_at) status = "refunded";
     else if (inGrace) status = "grace";
+    // A Play pause takes effect at period end, so DURING the pause the sub
+    // reads lapsed + auto_resume_date. Detect it BEFORE the lapsed→expired
+    // mapping, or the first reconcile during a pause flattens the stored
+    // 'paused' to 'expired' and blinds every single-biller gate (the pause
+    // later auto-RESUMES billing — exactly the double-billing hazard).
+    else if (lapsed && sub?.auto_resume_date) status = "paused";
     else if (lapsed) status = "expired";
     else if (sub?.unsubscribe_detected_at) status = "canceled";
     else if (sub?.period_type === "trial") status = "trialing";
@@ -348,6 +354,9 @@ interface RcSubscription {
   billing_issues_detected_at?: string | null;
   /** End of the store's billing-retry grace window, when one is granted. */
   grace_period_expires_date?: string | null;
+  /** Play pause: when the store will auto-resume billing. Present (with a
+   *  lapsed expiry) exactly while a pause is in effect. */
+  auto_resume_date?: string | null;
   /** Set when the store refunded the purchase (immediate revoke). */
   refunded_at?: string | null;
   store?: string;

@@ -517,6 +517,11 @@ export class EntitlementService implements OnApplicationBootstrap {
     const now = Date.now();
     const tier: SubTier = rec ? this.deriveTier(rec, now) : "free";
     const active = rec ? this.activeSource(rec, now) : null;
+    // A PAUSED store sub past its period end grants no access (isSourceActive
+    // fails closed) but still OWNS billing — surface it through the DTO so the
+    // client-side exclusivity gate (entitlementHasActivePaidSource's paused
+    // branch) can refuse a second billing method, without granting aiEntitled.
+    const pausedRc = !active && rec?.rc?.status === "paused" ? rec.rc : null;
     const mgmt: ManagementPlatform = rec ? this.deriveMgmt(rec, now) : "none";
     const usage = await this.usageSummary(userId, tier);
     // Trial eligibility only matters while the user could still start (or
@@ -545,11 +550,11 @@ export class EntitlementService implements OnApplicationBootstrap {
     return {
       aiEntitled: rec ? this.recEntitled(rec, now) : false,
       tier,
-      status: active?.source.status,
-      source: active?.key,
+      status: active?.source.status ?? pausedRc?.status,
+      source: active?.key ?? (pausedRc ? "rc" : undefined),
       managementPlatform: mgmt,
       manageOn: mgmt,
-      expiresAt: active?.source.expiresAt,
+      expiresAt: active?.source.expiresAt ?? pausedRc?.expiresAt,
       // Read the trial/cancel dates from the source ACTUALLY granting access, not
       // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
       // newer comp/rc source is live. Provider-agnostic: a currently-trialing
@@ -951,26 +956,48 @@ export class EntitlementService implements OnApplicationBootstrap {
       if (lock === "held") return;
       locked = lock === "acquired";
 
-      const remote = provider?.getRemoteState
-        ? await provider.getRemoteState(userId).catch(() => null)
-        : null;
+      // Distinguish "provider said dead" (null → expire) from "provider
+      // UNREACHABLE" (throw → leave the source and retry next tick): a
+      // transient GET hiccup must not force-expire a still-paying user — the
+      // expired row would drop out of the self-heal scan set for good, turning
+      // one blip into a revocation that only the next renewal webhook heals.
+      let remote: NormalizedSubEvent | null = null;
+      if (provider?.getRemoteState) {
+        try {
+          remote = await provider.getRemoteState(userId);
+        } catch (e) {
+          this.log.warn(
+            `expireGraceSource: ${key} unreachable for ${userId}; leaving the source for the next tick (${String(e)}).`,
+          );
+          return;
+        }
+      }
+      const prior = (await this.subs.get(userId))?.[key] as
+        | { status?: SubStatus; subId?: string; graceUntil?: string }
+        | undefined;
       // `paused` counts as recoverable state to WRITE (isSourceActive grants it
       // only until its bound and fails closed on a boundless pause), so an
       // Android pause observed at reconcile isn't force-expired prematurely.
+      // A remote GRACE with a still-open window is written honestly too — the
+      // store is granting billing-retry access, so we must not cut it early.
+      // Guarded on the prior NOT already being grace: Dodo mints a fresh
+      // now+window graceUntil on every GET, so writing grace over grace from
+      // the lapsed-grace cron would re-select the row hourly forever.
       if (
         remote &&
         (remote.status === "active" ||
           remote.status === "trialing" ||
           remote.status === "canceled" ||
-          remote.status === "paused")
+          remote.status === "paused" ||
+          (remote.status === "grace" &&
+            !!remote.graceUntil &&
+            Date.parse(remote.graceUntil) > Date.now() &&
+            prior?.status !== "grace"))
       ) {
         // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
         // must NEVER resurrect a stored refunded/disputed source or write past a
         // deletion tombstone. Only a genuinely NEW subscription (different subId)
         // may move it off a revoked state.
-        const prior = (await this.subs.get(userId))?.[key] as
-          | { status?: SubStatus; subId?: string }
-          | undefined;
         const denied = await this.tombstones.isDenied(userId);
         if (!denied && this.mayWriteOverRevocation(prior, remote)) {
           await this.writeFromEvent(userId, remote);
@@ -1188,6 +1215,13 @@ export class EntitlementService implements OnApplicationBootstrap {
         graceUntil: evt.graceUntil,
         // Reconcile-detected duplicate store billing (refreshed every pull).
         multiStore: evt.multiStore,
+        // ALWAYS enumerate the trial-verdict keys: persistence is a deep MERGE,
+        // so an omitted key survives forever — a stale noFreeTrial would keep
+        // denying a re-trial even after an admin trial reset. Explicit
+        // undefined encodes as NONE and deletes the stale key; the verdict
+        // block in writeFromEvent overwrites these whenever it runs.
+        noFreeTrial: undefined,
+        trialAccessUntil: undefined,
         updatedAt: nowIso,
       };
     }
@@ -1210,6 +1244,10 @@ export class EntitlementService implements OnApplicationBootstrap {
       cancelAtPeriodEnd: evt.cancelAtPeriodEnd,
       expiresAt,
       graceUntil: evt.graceUntil,
+      // Enumerated so MERGE persistence can't keep a stale verdict (see the
+      // rc literal above); the writeFromEvent verdict overwrites when it runs.
+      noFreeTrial: undefined,
+      trialAccessUntil: undefined,
       updatedAt: nowIso,
     };
   }
@@ -1483,7 +1521,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     const rec = await this.subs.get(userId);
     if (!rec) return false;
     const now = Date.now();
-    return isSourceActive(rec.dodo, now) || isSourceActive(rec.rc, now);
+    // A PAUSED store sub past its period end grants no access, but it still
+    // OWNS billing — a Play pause auto-resumes charging, so letting a second
+    // method start meanwhile is the double-billing this guard exists to stop
+    // (mirrors entitlementHasActivePaidSource's paused rule client-side).
+    return (
+      isSourceActive(rec.dodo, now) ||
+      isSourceActive(rec.rc, now) ||
+      rec.rc?.status === "paused"
+    );
   }
 
   private activeSource(
@@ -1505,13 +1551,21 @@ export class EntitlementService implements OnApplicationBootstrap {
   private deriveMgmt(rec: SubscriptionRecord, now: number): ManagementPlatform {
     // Management routes to where the paying sub lives (comp is not manageable).
     if (isSourceActive(rec.dodo, now)) return "web";
-    if (isSourceActive(rec.rc, now)) {
-      const store = rec.rc?.store ?? "";
-      if (store.includes("play")) return "android";
-      if (store.includes("app_store") || store.includes("mac")) return "ios";
-      return "web";
-    }
+    if (isSourceActive(rec.rc, now)) return this.rcStorePlatform(rec);
+    // A paused store sub past its period end still OWNS billing (the pause can
+    // resume charging): route management to its store so the client's
+    // exclusivity fallback (manageOn !== 'none' while unentitled) blocks a
+    // second billing method with the right affordance.
+    if (rec.rc?.status === "paused") return this.rcStorePlatform(rec);
     return "none";
+  }
+
+  /** The store platform an rc source is managed on (RC `store` → platform). */
+  private rcStorePlatform(rec: SubscriptionRecord): ManagementPlatform {
+    const store = rec.rc?.store ?? "";
+    if (store.includes("play")) return "android";
+    if (store.includes("app_store") || store.includes("mac")) return "ios";
+    return "web";
   }
 
   private billingWarning(

@@ -1,4 +1,7 @@
-import type { NormalizedSubEvent } from '@pendi/types';
+import {
+  entitlementHasActivePaidSource,
+  type NormalizedSubEvent,
+} from '@pendi/types';
 import { EntitlementService } from '@pendi/billing';
 
 /**
@@ -632,6 +635,61 @@ describe('EntitlementService one-window trial enforcement', () => {
     expect(patch.rc.noFreeTrial).toBeUndefined();
   });
 
+  it('ALWAYS enumerates the trial-verdict keys so MERGE persistence clears stale flags', async () => {
+    const m = makeMocks();
+    // Persistence is a deep MERGE: a key OMITTED from the patch survives
+    // forever. The first charge must therefore write noFreeTrial /
+    // trialAccessUntil as explicit undefined (encoded NONE → deleted), or a
+    // stale withheld verdict poisons the source for good.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-first-charge',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(Object.keys(patch.rc)).toEqual(
+      expect.arrayContaining(['noFreeTrial', 'trialAccessUntil']),
+    );
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.rc.trialAccessUntil).toBeUndefined();
+  });
+
+  it('lets an admin trial reset actually work: an eligible re-trial clears the stale noFreeTrial', async () => {
+    const m = makeMocks();
+    // The stored source still carries the withheld verdict from a repeat trial;
+    // support then wiped the ledger (admin "Reset trial"). The fresh trialing
+    // event must re-run the verdict AND clear the stale flag — not leave a
+    // poisoned trialing+noFreeTrial that denies the whole granted window.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    m.ledger.read.mockResolvedValue(null); // ledger reset → eligible again
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({ subId: 'app.pendi.ai.monthly', eventId: 'evt-retrial' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.aiEntitled).toBe(true);
+    expect(m.ledger.markTrialStarted).toHaveBeenCalled();
+  });
+
   it('withholds across a CANCEL-DURING-TRIAL rewrite (canceled + trialEndsAt runs the verdict)', async () => {
     const m = makeMocks();
     // The spent identity's withheld trial source is already stored; the user
@@ -835,6 +893,42 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     expect(dto.billingWarning).toContain('card');
   });
 
+  it('surfaces a PAST-period paused store sub through the DTO (owns billing, grants nothing)', async () => {
+    const m = makeMocks();
+    // A Play pause takes effect at period end, so during the pause the stored
+    // rc source is paused with a LAPSED expiry — no access, but the method
+    // still owns billing (the pause auto-resumes charging). The DTO must say
+    // so, or every single-biller gate goes blind and a second method can open
+    // a payment sheet.
+    const past = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.aiEntitled).toBe(false);
+    expect(dto.source).toBe('rc');
+    expect(dto.status).toBe('paused');
+    expect(dto.manageOn).toBe('android');
+    // The shared client gate now fires on the real server-produced DTO — the
+    // exact state billing.test.ts pins for entitlementHasActivePaidSource.
+    expect(entitlementHasActivePaidSource(dto, Date.now())).toBe(true);
+  });
+
+  it('treats a PAST-period paused store sub as owning billing (server checkout 409 guard)', async () => {
+    const m = makeMocks();
+    const past = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+    });
+    const svc = build(m);
+    await expect(svc.hasActivePaidSource('u1')).resolves.toBe(true);
+  });
+
   it('flags duplicateBilling from a live rc source with reconcile-detected multiStore', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
@@ -999,6 +1093,80 @@ describe('EntitlementService.expireGraceSource', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.dodo.status).toBe('paused');
     expect(patch.aiEntitled).toBe(true); // bounded pause: paid through `until`
+  });
+
+  it('leaves the source alone when the provider is UNREACHABLE (retry next tick, never false-expire)', async () => {
+    const m = makeMocks();
+    // A transient GET failure is NOT "provider says dead": expiring here would
+    // drop the row out of the self-heal scan set for good, revoking a payer
+    // over one hiccup. Leave it — the hourly cron retries.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'grace', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    dodoProvider(svc, jest.fn().mockRejectedValue(new Error('provider down')));
+    await expect(svc.expireGraceSource('u1', 'dodo')).resolves.toBeUndefined();
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('writes a remote GRACE window honestly over a lapsed live source (lost BILLING_ISSUE webhook)', async () => {
+    const m = makeMocks();
+    // The stored sub lapsed active (renewal webhook lost); the provider says
+    // the store granted a billing-retry GRACE window that is still open. Write
+    // that state — the store is granting access until graceUntil — instead of
+    // force-expiring a user the store still serves.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    const graceUntil = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'grace',
+          subId: 'sub-1',
+          expiresAt: undefined,
+          graceUntil,
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('grace');
+    expect(patch.aiEntitled).toBe(true); // granted until graceUntil
+  });
+
+  it('still closes a LAPSED grace window (grace-over-grace never rewrites)', async () => {
+    const m = makeMocks();
+    // The stored source is ALREADY grace and its window lapsed: a remote that
+    // still reads grace (Dodo mints a fresh now+window graceUntil every GET)
+    // must not roll the window forward forever — the cron closes it.
+    m.subs.get.mockResolvedValue({
+      dodo: {
+        status: 'grace',
+        subId: 'sub-1',
+        graceUntil: new Date(Date.now() - 86_400_000).toISOString(),
+      },
+    });
+    const svc = build(m);
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'grace',
+          subId: 'sub-1',
+          expiresAt: undefined,
+          graceUntil: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
   });
 
   it('expires (never resurrects) a deny-listed user even if the sub reads active', async () => {

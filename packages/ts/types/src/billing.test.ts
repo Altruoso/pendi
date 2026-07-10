@@ -145,7 +145,10 @@ describe("entitlementHasActivePaidSource", () => {
 
   it("paused counts as UNENDED even with a lapsed or absent expiry", () => {
     // The exclusivity gate fails the OPPOSITE way from isSourceActive: a pause
-    // can resume billing, so a second method may not start meanwhile.
+    // can resume billing, so a second method may not start meanwhile. The
+    // server really produces this DTO state — getEntitlement surfaces a
+    // past-period paused rc source (source 'rc', status 'paused', no
+    // aiEntitled) precisely so this branch fires end-to-end.
     expect(entitlementHasActivePaidSource(dto("rc", "paused"), NOW)).toBe(true);
     expect(entitlementHasActivePaidSource(dto("rc", "paused", past), NOW)).toBe(
       true,
