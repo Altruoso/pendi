@@ -38,7 +38,7 @@
 		"@pendi/ui": "workspace:*",
 		"@saurl/tauri-plugin-safe-area-insets-css-api": "^0.1.0",
 		"@sosweetham/tauri-plugin-health-api": "^0.1.0",
-		"@spicavi/tauri-plugin-purchases": "^0.1.0",
+		"@spicavi/tauri-plugin-purchases": "^0.2.1",
 		"@sosweetham/tauri-plugin-sharehub-api": "^0.1.3",
 		"@sosweetham/tauri-plugin-system-components-api": "^0.1.5",
 		"@tauri-apps/api": "^2.5.0",

@@ -52,7 +52,7 @@ tauri-plugin-health = "0.1.0"
 # In-app subscriptions (issue #100): StoreKit 2 on iOS; the Android side is a
 # stub until Play Billing (#99). 0.1.1+ requires the iOS deployment target to
 # be >= 15 (bundle.iOS.minimumSystemVersion) — see docs/IOS_IAP.md.
-tauri-plugin-purchases = "0.1.1"
+tauri-plugin-purchases = "0.2"
 # Speech-to-text for AI-chat dictation (iOS SFSpeechRecognizer / Android
 # SpeechRecognizer). Mobile target ONLY, so the desktop whisper.cpp backend
 # (large model downloads) never compiles — desktop dictation uses Web Speech.
