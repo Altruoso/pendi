@@ -4,10 +4,11 @@ import { IS_MOBILE } from './platform';
 
 /**
  * The mobile implementation of app-core's IapBridge: a thin passthrough to
- * tauri-plugin-purchases (StoreKit 2 on iOS; Android rejects until Play
- * Billing lands with #99). Resolves undefined on desktop/browser so the
- * compile-time IS_MOBILE check dead-code-eliminates the plugin import from
- * desktop builds (same pattern as health-bridge).
+ * tauri-plugin-purchases (StoreKit 2 on iOS; Google Play Billing on Android
+ * from plugin 0.2 — the published 0.1.x reports unsupported there). Resolves
+ * undefined on desktop/browser so the compile-time IS_MOBILE check
+ * dead-code-eliminates the plugin import from desktop builds (same pattern
+ * as health-bridge).
  *
  * The bridge is ALWAYS present on mobile — its presence is the store-client
  * signal (#97) that keeps external (Dodo) checkout out of store builds, so a

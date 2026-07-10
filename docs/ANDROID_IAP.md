@@ -129,9 +129,15 @@ license-tester account, the app once on a testing track, then local
 
 The Android implementation lives in
 [spicavi/tauri-plugin-purchases PR #1](https://github.com/spicavi/tauri-plugin-purchases/pull/1)
-(`feat/android-play-billing`, 0.2.0). Until it merges and `v0.2.0` publishes,
-local builds use an **uncommitted** `[patch.crates-io]` path override in
+(`feat/android-play-billing`, 0.2.0), which also reworks **iOS** purchase-update
+delivery: guest-js 0.2.0 arms the StoreKit updates stream via a new
+`start_purchase_updates` command AFTER the JS listener registers (pre-listener
+transactions wait in StoreKit's unfinished queue instead of being dropped).
+That makes the crate and npm versions **coupled**: bump BOTH to 0.2 together —
+new-Swift + old-JS never arms delivery on iOS, old-Swift + new-JS is safe but
+inert. Until PR #1 merges and `v0.2.0` publishes, local builds use an
+**uncommitted** `[patch.crates-io]` path override in
 `apps/pendi/native/src-tauri/Cargo.toml` (plus the dep bumped to `"0.2"`
-locally); the published npm 0.1.1 JS bindings are unchanged and need no
-override. After the release: drop the patch and commit the real bump
-(`chore(native): use published tauri-plugin-purchases 0.2.0`).
+locally) and, when testing the update-delivery path, an npm `link` to the
+plugin's `dist-js`. After the release: drop the overrides and commit the real
+bump of both (`chore(native): use published tauri-plugin-purchases 0.2.0`).
