@@ -35,13 +35,26 @@ export {
 export {
 	isStoreClient,
 	loadStoreOffer,
+	manageStoreSubscriptions,
 	purchaseFromStore,
 	restoreFromStore,
 	initStorePurchaseSync,
 	storeAvailability,
+	storeDevicePlatform,
+	StorePurchaseBlockedError,
 	type StoreAvailability,
 	type StoreOffer
 } from './store-purchase.js';
+// The single-biller compliance matrix (Apple 3.1.1 / Play parity): one pure
+// function decides the ONE manage affordance a client may offer for a sub.
+export {
+	manageAffordance,
+	storeDisplayName,
+	APP_STORE_SUBSCRIPTIONS_URL,
+	PLAY_STORE_SUBSCRIPTIONS_URL,
+	type ManageAffordance,
+	type ManageClientKind
+} from './manage-routing.js';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 // Live SSE control — the shells open ONE app-wide stream for the signed-in

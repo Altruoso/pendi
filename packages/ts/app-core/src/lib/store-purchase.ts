@@ -1,4 +1,4 @@
-import type { PublicBillingConfig } from '@pendi/types';
+import type { ManagementPlatform, PublicBillingConfig } from '@pendi/types';
 import type { IapBridge, IapProduct, IapPurchase, IapSupportStatus } from './iap-bridge.js';
 import { api } from './api.js';
 import { auth } from './auth.svelte.js';
@@ -63,6 +63,37 @@ export async function storeAvailability(): Promise<StoreAvailability> {
 	return s.supported && s.platform !== 'unsupported' ? 'ready' : 'unavailable';
 }
 
+/** The store platform THIS device buys through (same cached probe), or
+ *  undefined when there is no working store here. */
+export async function storeDevicePlatform(): Promise<'ios' | 'android' | undefined> {
+	const iap = runtime.iap();
+	if (!iap) return undefined;
+	const s = await probeSupport(iap);
+	return s.supported && s.platform !== 'unsupported' ? s.platform : undefined;
+}
+
+/** Open THIS store's own manage/cancel surface (StoreKit sheet / Play app) —
+ *  the sole in-app management affordance allowed for a store sub. */
+export async function manageStoreSubscriptions(): Promise<void> {
+	await runtime.iap()?.manageSubscriptions();
+}
+
+/**
+ * Thrown by {@link purchaseFromStore} BEFORE any payment sheet opens when a
+ * DIFFERENT billing method still owns the subscription (single-biller
+ * exclusivity — two methods must never bill at once, so the old one has to
+ * fully end first). `manageOn` says where that method lives, so the surface
+ * renders the one compliant manage affordance (see manage-routing.ts).
+ */
+export class StorePurchaseBlockedError extends Error {
+	readonly manageOn: ManagementPlatform;
+	constructor(manageOn: ManagementPlatform) {
+		super('Another billing method already covers this subscription.');
+		this.name = 'StorePurchaseBlockedError';
+		this.manageOn = manageOn;
+	}
+}
+
 export interface StoreOffer {
 	platform: 'ios' | 'android';
 	product: IapProduct;
@@ -101,12 +132,23 @@ export async function loadStoreOffer(config: PublicBillingConfig): Promise<Store
  * the caller drives its own copy ('cancelled' is a normal outcome, not an
  * error; 'pending' is Ask to Buy — the transaction lands later through the
  * purchase-updated listener).
+ *
+ * Single-biller exclusivity runs FIRST, on freshly-hydrated state (never the
+ * last render's view): while ANY paid method still owns the subscription —
+ * even one granting no access right now — no second method may charge.
+ * The same store routes to its own manage sheet ('already-subscribed'); any
+ * OTHER method throws {@link StorePurchaseBlockedError} before a sheet opens.
  */
 export async function purchaseFromStore(
 	offer: StoreOffer
-): Promise<'purchased' | 'pending' | 'cancelled'> {
+): Promise<'purchased' | 'pending' | 'cancelled' | 'already-subscribed'> {
 	const iap = runtime.iap();
 	if (!iap) throw new Error('Store purchases are not available here.');
+	await subscription.hydrate();
+	if (subscription.hasActivePaidSource) {
+		if (subscription.manageOn === offer.platform) return 'already-subscribed';
+		throw new StorePurchaseBlockedError(subscription.manageOn);
+	}
 	const result = await iap.purchase(offer.product.id, {
 		appAccountToken: await iapAccountToken()
 	});

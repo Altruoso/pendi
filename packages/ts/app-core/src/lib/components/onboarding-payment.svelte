@@ -26,11 +26,16 @@
 	import {
 		isStoreClient,
 		loadStoreOffer,
+		manageStoreSubscriptions,
 		purchaseFromStore,
 		restoreFromStore,
 		storeAvailability,
+		storeDevicePlatform,
+		StorePurchaseBlockedError,
 		type StoreOffer
 	} from '$lib/store-purchase.js';
+	import type { ManageClientKind } from '$lib/manage-routing.js';
+	import SubscriptionBlock from './billing/subscription-block.svelte';
 
 	// The onboarding Payment step (new signups only). Offers Pendi AI's free trial
 	// with the legally-required charge disclosure, plus an access-code bypass
@@ -79,6 +84,17 @@
 	// Billing ships): an honest steady state, not a transient failure — no retry,
 	// no web-checkout fallback, and the free path continues untrapped.
 	let storeUnavailable = $state(false);
+	// Which store THIS device buys through (probed on mount when storeClient) —
+	// the client half of the manage-affordance matrix for the block state.
+	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
+	const clientKind = $derived<ManageClientKind | undefined>(storeClient ? devicePlatform : 'web');
+
+	// Single-biller exclusivity: an unentitled user whose subscription is STILL
+	// owned by a billing method (a withheld repeat-identity trial keeps billing;
+	// a scheduled cancel keeps its period) buys nothing new here — render the
+	// block state with the one compliant manage affordance and let them continue
+	// on Free. Entitled users never reach this step (onMount → onDone).
+	const blocked = $derived(!subscription.aiEntitled && subscription.hasActivePaidSource);
 
 	const df = new DateFormatter('en', { month: 'long', day: 'numeric', year: 'numeric' });
 
@@ -182,8 +198,12 @@
 			if (storeClient) {
 				// An unavailable store is a steady state (Android pre-Play-Billing) —
 				// render the honest note instead of an offer that can never load.
-				if ((await storeAvailability()) === 'ready') await loadOffer();
-				else storeUnavailable = true;
+				if ((await storeAvailability()) === 'ready') {
+					devicePlatform = await storeDevicePlatform();
+					await loadOffer();
+				} else {
+					storeUnavailable = true;
+				}
 			}
 		} catch {
 			// If we can't resolve pricing, don't trap onboarding — let them through.
@@ -216,6 +236,11 @@
 					// listener; onboarding continues on Free in the meantime.
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
 					onDone();
+				} else if (outcome === 'already-subscribed') {
+					// Same store, still owning the sub — its manage sheet is the one
+					// compliant affordance; never a second charge. Continue on.
+					toast.info(`You already have a subscription through ${storeName}.`);
+					await manageStoreSubscriptions();
 				}
 				// 'cancelled' — the user closed the sheet; stay right here.
 				return;
@@ -229,6 +254,13 @@
 			// startCheckout navigates to hosted checkout on success; it returns here
 			// only if nothing opened.
 		} catch (e) {
+			if (e instanceof StorePurchaseBlockedError) {
+				// A DIFFERENT method owns the sub: purchaseFromStore hydrated before
+				// throwing, so `blocked` re-renders this step into the block state
+				// with the right affordance — the toast just explains the click.
+				toast.info("You already have a subscription. Manage it where it's billed.");
+				return;
+			}
 			toast.error((e as Error).message || "Couldn't start the trial just now.");
 		} finally {
 			starting = false;
@@ -304,7 +336,9 @@
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
-				{#if storeUnavailable}
+				{#if blocked}
+					You already have a subscription
+				{:else if storeUnavailable}
 					Pendi AI is coming here soon
 				{:else if exhausted}
 					Turn Pendi AI back on
@@ -315,7 +349,10 @@
 				{/if}
 			</h1>
 			<p class="text-muted-foreground">
-				{#if storeUnavailable}
+				{#if blocked}
+					There's nothing new to buy – Pendi AI reconnects through your existing subscription.
+					Manage it where it's billed, and the rest of Pendi works in the meantime.
+				{:else if storeUnavailable}
 					Subscriptions aren't available in this version of the app yet. Keep going on Free –
 					everything else in Pendi works, and this step will light up when they arrive.
 				{:else if exhausted}
@@ -354,8 +391,12 @@
 		     required charge disclosure — what unlocks now, the reminder, the charge.
 		     An exhausted returning user has no free window, so they get a plain
 		     subscribe disclosure instead of a trial timeline. With no working store
-		     there is nothing to disclose (or sell) — the honest note below stands in. -->
-		{#if !storeUnavailable}
+		     there is nothing to disclose (or sell) — the honest note below stands in.
+		     A blocked user (another billing method still owns the sub) gets the
+		     single-biller block card with its one compliant manage affordance. -->
+		{#if blocked && clientKind}
+			<SubscriptionBlock client={clientKind} />
+		{:else if !storeUnavailable}
 			<div class="rounded-xl border p-4 sm:p-5">
 				{#if exhausted}
 					<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
@@ -412,7 +453,10 @@
 		{/if}
 
 		<div class="space-y-2.5">
-			{#if storeUnavailable}
+			{#if blocked}
+				<!-- No buy CTA while another method owns the sub; the block card above
+				     carries the manage affordance, and skip/code keep working. -->
+			{:else if storeUnavailable}
 				<!-- The honest no-store state: nothing transient to retry, and a store
 				     client never falls back to web checkout (anti-steering). Skip and
 				     the access code (reviewers/testers) remain. -->

@@ -1,10 +1,11 @@
-import type {
-	BillingPrice,
-	EntitlementDTO,
-	ManagementPlatform,
-	SubStatus,
-	SubTier,
-	UsageSummary
+import {
+	entitlementHasActivePaidSource,
+	type BillingPrice,
+	type EntitlementDTO,
+	type ManagementPlatform,
+	type SubStatus,
+	type SubTier,
+	type UsageSummary
 } from '@pendi/types';
 import { api } from './api.js';
 import { runtime } from './runtime.js';
@@ -121,6 +122,25 @@ class SubscriptionStore {
 	}
 
 	/**
+	 * Single-biller exclusivity: whether ANY paid billing method (web Dodo or a
+	 * store) still OWNS this account's subscription — even one granting no
+	 * access right now. Two shapes count: the DTO's live paid source (see
+	 * `entitlementHasActivePaidSource`), and the withheld repeat-identity trial —
+	 * a `noFreeTrial` source bills but grants nothing, so the server surfaces NO
+	 * source/status for it, yet still routes management to it (`manageOn` stays
+	 * non-'none' while unentitled). While true, every OTHER method's purchase
+	 * surface must refuse up front; only after the old method fully ends may a
+	 * new one start.
+	 */
+	get hasActivePaidSource(): boolean {
+		if (this.local) return false;
+		const dto = this.dto;
+		if (!dto) return false;
+		if (entitlementHasActivePaidSource(dto, Date.now())) return true;
+		return !dto.aiEntitled && dto.manageOn !== 'none';
+	}
+
+	/**
 	 * Load the entitlement view. Local mode skips the fetch (entitled by
 	 * construction); a signed-out hosted user clears to not-entitled (fail
 	 * closed). A transient fetch failure keeps the last-known view so a network
@@ -230,11 +250,14 @@ export async function startCheckout(
 	slug = 'pendi',
 	origin: 'onboarding' | 'resub' = 'resub'
 ): Promise<void> {
-	// One subscription per user: if the caller is already entitled, never open a
-	// second checkout (a stale tab or double-tap would otherwise mint a duplicate
-	// the server then has to cancel). Route a web/Dodo-managed subscriber to
-	// self-manage instead; others just no-op — their upsell is already hidden.
-	if (subscription.aiEntitled) {
+	// One subscription per user — and ONE BILLING METHOD at a time: if the
+	// caller is already entitled, or ANY paid method still owns the sub (even
+	// one granting no access yet — a withheld repeat-identity trial, a paused
+	// store sub), never open a second checkout (that would mint the duplicate
+	// the server then has to cancel). A web/Dodo-managed subscriber goes to the
+	// portal to self-manage; a store-managed sub is handled on its own platform
+	// (the purchase surfaces render the compliant affordance), so just no-op.
+	if (subscription.aiEntitled || subscription.hasActivePaidSource) {
 		if (subscription.manageOn === 'web') await openBillingPortal();
 		return;
 	}
@@ -256,10 +279,14 @@ export async function startCheckout(
 	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
 	if (res?.error) {
 		// The server 409s when an active paid source already exists — e.g. a repeat
-		// signup still inside a `noFreeTrial` trial (active sub, but no AI access yet).
-		// Route them to the portal to manage/pay instead of a dead-end error toast.
+		// signup still inside a `noFreeTrial` trial (active sub, but no AI access
+		// yet) this client's view had missed. Re-read the truth, then only a
+		// WEB-managed sub may open the Dodo portal from here — a store-managed sub
+		// is managed on its own platform, and the refreshed DTO flips the purchase
+		// surfaces into their block state with the compliant affordance.
 		if (res.error.status === 409 || res.error.code === 'ALREADY_SUBSCRIBED') {
-			await openBillingPortal();
+			await subscription.hydrate();
+			if (subscription.manageOn === 'web') await openBillingPortal();
 			return;
 		}
 		throw new Error(res.error.message ?? 'Could not start checkout.');

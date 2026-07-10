@@ -16,11 +16,16 @@
 	import {
 		isStoreClient,
 		loadStoreOffer,
+		manageStoreSubscriptions,
 		purchaseFromStore,
 		restoreFromStore,
 		storeAvailability,
+		storeDevicePlatform,
+		StorePurchaseBlockedError,
 		type StoreOffer
 	} from '$lib/store-purchase.js';
+	import { storeDisplayName, type ManageClientKind } from '$lib/manage-routing.js';
+	import SubscriptionBlock from './subscription-block.svelte';
 
 	// A warm upsell for the hosted-AI paywall — never a raw "unavailable". Shown
 	// where an AI surface needs a subscription the user doesn't have. Offers the
@@ -58,6 +63,17 @@
 	// lie, and NEVER a web-checkout fallback (anti-steering). The access-code
 	// path stays for reviewers/testers.
 	let storeUnavailable = $state(false);
+	// Which store THIS device buys through (probed on mount when storeClient) —
+	// the client half of the manage-affordance matrix for the block state.
+	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
+	const clientKind = $derived<ManageClientKind | undefined>(storeClient ? devicePlatform : 'web');
+
+	// Single-biller exclusivity: while ANY paid method still owns the sub (even
+	// one granting no access — a withheld repeat-identity trial still bills),
+	// render the block state with its ONE compliant manage affordance instead
+	// of a buy CTA. Purely reactive: the CTA returns once a refreshed DTO shows
+	// the old method fully ended.
+	const blocked = $derived(!subscription.aiEntitled && subscription.hasActivePaidSource);
 
 	// Trial framing adapts to the identity's cumulative budget so we never over- or
 	// under-promise: a first-timer gets the full free trial; a returning user with
@@ -76,6 +92,7 @@
 		storeClient ? (offer?.introEligible ?? false) : eligible || partialDays > 0
 	);
 	const ctaLabel = $derived(canTrial ? 'Start free trial' : 'Subscribe');
+	const storeName = $derived(storeDisplayName(offer?.platform ?? devicePlatform ?? 'ios'));
 	const priceLine = $derived.by(() => {
 		if (!config?.enabled) return '';
 		if (storeClient) {
@@ -95,11 +112,18 @@
 	});
 
 	onMount(async () => {
+		// Fresh entitlement first (coalesced with any in-flight hydrate): the
+		// block state must reflect the server's CURRENT view, not the last render.
+		void subscription.hydrate();
 		try {
 			config = await api.getPublicBillingConfig();
 			if (storeClient && config) {
-				if ((await storeAvailability()) === 'ready') offer = await loadStoreOffer(config);
-				else storeUnavailable = true;
+				if ((await storeAvailability()) === 'ready') {
+					devicePlatform = await storeDevicePlatform();
+					offer = await loadStoreOffer(config);
+				} else {
+					storeUnavailable = true;
+				}
 			}
 		} catch {
 			// The price line just stays hidden; the trial button still works.
@@ -123,11 +147,24 @@
 				if (outcome === 'purchased') toast.success('You’re all set. Pendi AI is on.');
 				else if (outcome === 'pending')
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
+				else if (outcome === 'already-subscribed') {
+					// Same store, still owning the sub — route to its manage sheet
+					// (the one compliant affordance), never a second charge.
+					toast.info(`You already have a subscription through ${storeName}.`);
+					await manageStoreSubscriptions();
+				}
 				return;
 			}
 			await startCheckout('pendi');
 			// startCheckout navigates away on success; if it returns, nothing opened.
 		} catch (e) {
+			if (e instanceof StorePurchaseBlockedError) {
+				// A DIFFERENT method owns the sub: purchaseFromStore hydrated before
+				// throwing, so `blocked` above re-renders this surface into the block
+				// state with the right affordance — the toast just explains the click.
+				toast.info("You already have a subscription. Manage it where it's billed.");
+				return;
+			}
 			toast.error((e as Error).message || "Couldn't start the trial just now.");
 		} finally {
 			starting = false;
@@ -174,7 +211,13 @@
 	<h2 class="mt-3 font-display text-xl font-semibold tracking-tight">{title}</h2>
 	<p class="mt-2 max-w-sm text-sm text-muted-foreground">{blurb}</p>
 
-	{#if storeUnavailable}
+	{#if blocked && clientKind}
+		<!-- Single-biller exclusivity: a billing method still owns the sub, so no
+		     buy CTA — one compliant manage affordance instead (block matrix). -->
+		<div class="mt-4 w-full max-w-sm">
+			<SubscriptionBlock client={clientKind} />
+		</div>
+	{:else if storeUnavailable}
 		<!-- The honest no-store state: nothing to buy here (yet), nothing to retry.
 		     The deterministic app keeps working; the access code remains below. -->
 		<p class="mt-4 max-w-sm text-sm text-muted-foreground">
