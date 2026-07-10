@@ -118,8 +118,15 @@ class AuthStore {
 		// fire-and-forget so a permission prompt never blocks the auth flow.
 		void notifications.registerIfEnabled();
 		// Pull the hosted-AI entitlement so the paywall/upsell surfaces know
-		// whether this user has AI. Fire-and-forget — never blocks the auth flow.
-		void subscription.hydrate();
+		// whether this user has AI, THEN flush any store receipts that arrived
+		// before login (buffered by the purchase-updated listener). Dynamic
+		// import — auth ⇄ store-purchase would otherwise be a module cycle.
+		// Fire-and-forget — never blocks the auth flow.
+		void subscription
+			.hydrate()
+			.then(() => import('./store-purchase.js'))
+			.then((m) => m.flushStorePurchases())
+			.catch(() => {});
 	}
 
 	/** Restore the session from a stored bearer token, if any. */
@@ -135,8 +142,14 @@ class AuthStore {
 				};
 				this.emailVerified = data.user.emailVerified ?? null;
 				void notifications.registerIfEnabled();
-				// Hydrate the hosted-AI entitlement for the restored session.
-				void subscription.hydrate();
+				// Hydrate the hosted-AI entitlement for the restored session, then
+				// flush store receipts buffered before the session was back (same
+				// dynamic-import rationale as adopt()).
+				void subscription
+					.hydrate()
+					.then(() => import('./store-purchase.js'))
+					.then((m) => m.flushStorePurchases())
+					.catch(() => {});
 			} else {
 				clearToken();
 				this.user = null;

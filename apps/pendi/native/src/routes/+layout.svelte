@@ -55,7 +55,10 @@
 		}
 		// Store transactions that land OUTSIDE a foreground purchase — renewals,
 		// Ask to Buy approvals, store offer-code redemptions, refunds — each get
-		// revalidated server-side. No-op off mobile (no IAP bridge).
+		// revalidated server-side. Registering BEFORE auth.restore() (below) is
+		// correct by design: anything arriving pre-login buffers in app-core and
+		// flushes right after the session's entitlement hydrates, so an early
+		// event is never dropped. No-op off mobile (no IAP bridge).
 		initStorePurchaseSync();
 		// On-screen IAP smoke-test panel (raw bridge QA — kept for the #99 Play
 		// Billing bring-up): the mobile-sim Web Inspector can't evaluate console

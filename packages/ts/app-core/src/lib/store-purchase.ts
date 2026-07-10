@@ -143,12 +143,26 @@ export async function restoreFromStore(platform?: 'ios' | 'android'): Promise<bo
 
 let purchaseSyncRegistered = false;
 
+// Receipts that couldn't reach the server yet — arrived while nobody was
+// signed in (a launch-time renewal or Ask to Buy approval landing on the
+// welcome screen), or whose sync failed transiently. Keyed by transactionId so
+// a redelivered event overwrites, never duplicates. Drained by
+// {@link flushStorePurchases} after the next login's entitlement hydrate.
+const pendingPurchases = new Map<string, { purchase: IapPurchase; platform: 'ios' | 'android' }>();
+
+function bufferPurchase(purchase: IapPurchase, platform: 'ios' | 'android'): void {
+	pendingPurchases.set(purchase.transactionId, { purchase, platform });
+}
+
 /**
  * Register the app-lifetime purchase-updated listener ONCE (call from the
  * shell after the runtime is wired). Renewals, Ask to Buy approvals, offer-code
  * redemptions made in the store app, and refunds/revocations all arrive here —
  * each gets its receipt revalidated server-side, exactly like a foreground
  * purchase. No-op without a bridge (web/desktop) so shells can call it blindly.
+ *
+ * Registering before the session restores is safe BY DESIGN: pre-login events
+ * buffer and {@link flushStorePurchases} delivers them once a user is in.
  */
 export function initStorePurchaseSync(): void {
 	const iap = runtime.iap();
@@ -157,20 +171,52 @@ export function initStorePurchaseSync(): void {
 	void probeSupport(iap)
 		.then((support) => {
 			if (!support.supported || support.platform === 'unsupported') return;
+			const platform = support.platform as 'ios' | 'android';
 			return iap.onPurchaseUpdated((purchase) => {
-				// Signed-out / local profiles have no hosted entitlement to update;
-				// the receipt is re-synced by restore/validate after the next login.
-				if (!auth.isLoggedIn) return;
-				void syncPurchase(purchase, support.platform as 'ios' | 'android').catch(() => {
-					// Transient server/network failure: RC's own webhook (or the next
-					// launch's reconcile) converges the record — never crash the app
-					// over a background transaction.
+				// Signed-out / local profiles have no hosted entitlement to update
+				// YET — hold the receipt; auth flushes it right after the next
+				// login hydrates the subscription, so it is never dropped.
+				if (!auth.isLoggedIn) {
+					bufferPurchase(purchase, platform);
+					return;
+				}
+				void syncPurchase(purchase, platform).catch(() => {
+					// Transient server/network failure: keep the receipt so a later
+					// flush retries it — and RC's own webhook (or the next launch's
+					// reconcile) converges the record regardless. Never crash the
+					// app over a background transaction.
+					bufferPurchase(purchase, platform);
 				});
 			});
 		})
 		.catch(() => {
 			purchaseSyncRegistered = false; // bridge probe failed — allow a retry
 		});
+}
+
+/**
+ * Deliver any buffered store receipts to the server. Called after a login /
+ * session restore completes its `subscription.hydrate()` (auth wires this via
+ * dynamic import — auth ⇄ store-purchase would otherwise be a module cycle).
+ * Drains the buffer and validates the FRESHEST receipt (they all describe the
+ * same subscription; RevenueCat pulls the full history from the store
+ * server-side), re-buffering everything on failure so a later flush retries.
+ * Safe to call any time: no-ops signed out, empty, or without a bridge.
+ */
+export async function flushStorePurchases(): Promise<void> {
+	if (!auth.isLoggedIn) return;
+	if (pendingPurchases.size === 0) return;
+	const drained = [...pendingPurchases.values()];
+	pendingPurchases.clear();
+	const freshest = pickFreshest(drained.map((d) => d.purchase));
+	if (!freshest) return; // only revoked/tokenless receipts — nothing to grant
+	const platform = drained.find((d) => d.purchase === freshest)?.platform ?? drained[0].platform;
+	try {
+		await syncPurchase(freshest, platform);
+	} catch {
+		// Server/network blip: put everything back for the next flush.
+		for (const d of drained) bufferPurchase(d.purchase, d.platform);
+	}
 }
 
 /** Hand one verified store transaction to the server, then refresh. */
