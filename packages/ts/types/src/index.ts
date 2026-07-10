@@ -4415,6 +4415,15 @@ export const NormalizedSubEvent = z.object({
    *  clears the abuse flag — a routine active/renewal (or a bare reconcile-GET)
    *  never does. */
   reversal: z.boolean().optional(),
+  /** True for an event that proves the store took a genuinely NEW charge (RC
+   *  INITIAL_PURCHASE) or moved a live sub onto this account (RC TRANSFER-to).
+   *  It lifts a sticky refunded/disputed source — RC's subId is the PRODUCT id,
+   *  identical across every purchase a user ever makes, so the "different
+   *  subId" escape can never fire for a store re-purchase and a re-subscribing
+   *  refunded user would otherwise be charged with no access forever. Unlike
+   *  `reversal` it NEVER clears the abuse flag (a fresh purchase does not
+   *  un-prove a chargeback). */
+  freshPurchase: z.boolean().optional(),
   /** RC reconcile only: MORE THAN ONE live store subscription backs this user
    *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
    *  so the duplicate-billing alert can fire. */

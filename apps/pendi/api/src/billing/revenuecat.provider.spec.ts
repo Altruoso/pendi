@@ -270,6 +270,10 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     // Date-/subId-free by design: reconcile-via-GET fills the enriched state.
     expect(list[1].subId).toBeUndefined();
     expect(list[1].expiresAt).toBeUndefined();
+    // The GAINER carries freshPurchase (a live sub moved onto the account — it
+    // may lift sticky revocation); the LOSER must not.
+    expect(list[1].freshPurchase).toBe(true);
+    expect(list[0].freshPurchase).toBeUndefined();
   });
 
   it('filters RC anonymous ids (not Pendi users)', () => {
@@ -312,6 +316,30 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
       },
     });
     expect(evt).toMatchObject({ userId: 'u1', status: 'active' });
+  });
+
+  it('marks INITIAL_PURCHASE as a freshPurchase (lifts sticky revocation), never a RENEWAL', () => {
+    const initial = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'INITIAL_PURCHASE',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(initial).toMatchObject({ status: 'active', freshPurchase: true });
+    // A RENEWAL continues the SAME sub a refund revoked — it must stay sticky.
+    const renewal = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'RENEWAL',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(renewal.freshPurchase).toBeUndefined();
+    // …and a fresh purchase is not a reversal (it never clears the abuse flag).
+    expect(initial.reversal).toBeUndefined();
   });
 
   it('maps TEMPORARY_ENTITLEMENT_GRANT to a time-bounded active', () => {

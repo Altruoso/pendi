@@ -268,6 +268,57 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
   });
 
+  it('grants a FRESH store purchase over sticky revocation with the SAME product subId (rc), WITHOUT unflagging abuse', async () => {
+    const m = makeMocks();
+    // RC's subId is the PRODUCT id — identical for every purchase the user ever
+    // makes — so the different-subId escape can never fire for a store
+    // re-purchase. The freshPurchase flag (INITIAL_PURCHASE / TRANSFER-to) is
+    // what proves the store took a new charge.
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        freshPurchase: true,
+        eventId: 'evt-fresh',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.rc.status).toBe('active');
+    // A fresh purchase is NOT a reversal — the abuse flag must persist.
+    expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
+  });
+
+  it('still drops a routine same-subId RENEWAL over sticky revocation, but alerts the admin (paying store user kept revoked)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-renew-revoked',
+      }),
+    );
+    // Sticky revocation holds: nothing written, event committed (no retry loop)…
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.events.commit).toHaveBeenCalledWith('evt-renew-revoked');
+    // …but an operator is told the store may still be charging this user.
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_kept_revoked',
+        userId: 'u1',
+      }),
+    );
+  });
+
   it('does NOT reconcile a re-subscription against the stored (old) subId', async () => {
     const m = makeMocks();
     // Prior dodo source is the OLD, now-expired sub.

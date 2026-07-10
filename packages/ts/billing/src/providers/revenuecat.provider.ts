@@ -235,6 +235,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
             store: evt.store,
             eventId: `${base}:to:${uid}`,
             environment,
+            // A TRANSFER-to moves a LIVE store sub onto this account — proof of
+            // real store billing, so it may lift a sticky refunded/disputed
+            // source (see NormalizedSubEvent.freshPurchase).
+            freshPurchase: true,
           }),
         ),
       ];
@@ -277,6 +281,14 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
       // does, even though both map to `active`).
       reversal: evt.type === "REFUND_REVERSED" || undefined,
+      // INITIAL_PURCHASE proves the store took a genuinely NEW charge. RC's
+      // subId is the product id — the same string for every purchase this user
+      // ever makes — so without this flag a support-refunded user who later
+      // legitimately re-subscribes in the store would be stuck behind the
+      // sticky-revocation guard: charged by Apple/Google with no access,
+      // forever. Never set on RENEWAL/UNCANCELLATION (those continue the SAME
+      // sub the refund revoked) and never clears the abuse flag.
+      freshPurchase: evt.type === "INITIAL_PURCHASE" || undefined,
     };
   }
 }

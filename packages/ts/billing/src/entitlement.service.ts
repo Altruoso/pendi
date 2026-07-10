@@ -286,6 +286,24 @@ export class EntitlementService implements OnApplicationBootstrap {
         this.log.warn(
           `Sticky revocation: ignoring ${evt.status} event ${evt.eventId} for ${evt.userId} (source is ${priorStatus}).`,
         );
+        // A LIVE store event dropped here means the store may still be CHARGING
+        // a user we keep revoked (e.g. an RC RENEWAL after a partial refund) —
+        // the store cannot be cancelled server-side, so an operator must see it
+        // and unstick the account, not just a log line.
+        if (
+          evt.provider === "rc" &&
+          (evt.status === "active" ||
+            evt.status === "trialing" ||
+            evt.status === "grace")
+        ) {
+          this.realtime.emitToAdmins?.({
+            type: "billing.alert",
+            kind: "store_sub_kept_revoked",
+            userId: evt.userId,
+            message:
+              "A live store-subscription event was dropped by sticky revocation — the store may still be charging this user while their access stays revoked. Review and unstick the account.",
+          });
+        }
         await this.events.commit(evt.eventId);
         return;
       }
@@ -1206,14 +1224,22 @@ export class EntitlementService implements OnApplicationBootstrap {
    * The ONE sticky-revocation decision, shared by `applyEvent`, `reconcile`, and
    * `expireGraceSource` so the carve-outs can never drift apart again. A stored
    * refunded/disputed source is STICKY: only an explicit provider reversal
-   * (dispute won / refund reversed), a fresh payment-level revocation, or a
-   * genuinely NEW subscription (a different subId) may write over it. Anything
-   * else — a routine active/renewal webhook, or a bare reconcile-GET that still
-   * reads `active` after a payment-level revocation — leaves the source revoked.
+   * (dispute won / refund reversed), a fresh payment-level revocation, a
+   * genuinely NEW subscription (a different subId), or a `freshPurchase` event
+   * (RC INITIAL_PURCHASE / TRANSFER-to — the store took a new charge or moved a
+   * live sub, but RC's subId is the product id so it can never differ) may
+   * write over it. Anything else — a routine active/renewal webhook, or a bare
+   * reconcile-GET that still reads `active` after a payment-level revocation —
+   * leaves the source revoked.
    */
   private mayWriteOverRevocation(
     prior: { status?: SubStatus; subId?: string } | undefined,
-    evt: { status: SubStatus; subId?: string; reversal?: boolean },
+    evt: {
+      status: SubStatus;
+      subId?: string;
+      reversal?: boolean;
+      freshPurchase?: boolean;
+    },
   ): boolean {
     const wasRevoked =
       prior?.status === "refunded" || prior?.status === "disputed";
@@ -1223,7 +1249,12 @@ export class EntitlementService implements OnApplicationBootstrap {
       evt.status === "refunded" || evt.status === "disputed";
     const newSubscription =
       !!evt.subId && !!prior?.subId && evt.subId !== prior.subId;
-    return isReversal || paymentRevocation || newSubscription;
+    // A fresh store purchase re-grants (never strand a charged user) but —
+    // unlike `reversal` — does NOT clear the abuse flag in applyEvent.
+    const freshPurchase =
+      evt.freshPurchase === true &&
+      (evt.status === "active" || evt.status === "trialing");
+    return isReversal || paymentRevocation || newSubscription || freshPurchase;
   }
 
   private async writeFromEvent(
