@@ -204,6 +204,34 @@ export class PendiAiError extends Error {
   }
 }
 
+/**
+ * Thrown for any non-OK Pendi API response that isn't a typed AI-gate error
+ * (see {@link PendiAiError}). Carries the HTTP `status` plus the server body's
+ * `code`/`message` (when the body was JSON), so callers can branch on specific
+ * failures — e.g. the 409 `IAP_ACCOUNT_MISMATCH` from `POST /billing/iap/validate`
+ * — instead of string-matching. The thrown message keeps the familiar
+ * "Pendi API <status> <statusText> for <path>…" text.
+ */
+export class PendiApiError extends Error {
+  /** The HTTP status code of the failed response. */
+  readonly status: number;
+  /** Machine-readable error code from the JSON body (e.g. IAP_ACCOUNT_MISMATCH). */
+  readonly code?: string;
+  /** The server's human-readable reason (the JSON body's `message`), when present. */
+  readonly detail?: string;
+  constructor(
+    status: number,
+    message: string,
+    opts: { code?: string; detail?: string } = {},
+  ) {
+    super(message);
+    this.name = "PendiApiError";
+    this.status = status;
+    this.code = opts.code;
+    this.detail = opts.detail;
+  }
+}
+
 /** A bearer token, or a function that returns the current one (for dynamic auth). */
 export type TokenSource = string | (() => string | undefined);
 
@@ -312,13 +340,45 @@ export class PendiClient {
     return null;
   }
 
+  /**
+   * Build the typed {@link PendiApiError} for a non-OK response: same message
+   * text as before ("Pendi API <status> <statusText> for <path>: <reason>"),
+   * plus `status`/`code`/`detail` parsed from the body when it's JSON (NestJS
+   * puts the reason in `message` — a string or an array of validation issues —
+   * and machine codes in `code`).
+   */
+  private apiError(res: Response, path: string, text: string): PendiApiError {
+    let code: string | undefined;
+    let detail: string | undefined;
+    let suffix = "";
+    if (text) {
+      try {
+        const body = JSON.parse(text) as { message?: unknown; code?: unknown };
+        if (typeof body?.code === "string") code = body.code;
+        const msg = body?.message;
+        if (msg == null) {
+          suffix = `: ${text.slice(0, 300)}`;
+        } else {
+          detail = typeof msg === "string" ? msg : JSON.stringify(msg);
+          suffix = `: ${detail}`;
+        }
+      } catch {
+        suffix = `: ${text.slice(0, 300)}`;
+      }
+    }
+    return new PendiApiError(
+      res.status,
+      `Pendi API ${res.status} ${res.statusText} for ${path}${suffix}`,
+      { code, detail },
+    );
+  }
+
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.request(path, init);
     if (!res.ok) {
       // Read the body once, then branch: a hosted-AI 402/429 becomes a typed
       // PendiAiError the UI maps to an upsell / warm-limit state; anything else
-      // surfaces the server's reason (NestJS puts it in `message`, which may be a
-      // string or an array of validation issues).
+      // becomes a PendiApiError carrying the status + the server's reason.
       let text = "";
       try {
         text = await res.text();
@@ -327,22 +387,7 @@ export class PendiClient {
       }
       const gate = this.aiGateError(res.status, text);
       if (gate) throw gate;
-      let detail = "";
-      if (text) {
-        try {
-          const body = JSON.parse(text) as { message?: unknown };
-          const msg = body?.message;
-          detail =
-            msg == null
-              ? `: ${text.slice(0, 300)}`
-              : `: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
-        } catch {
-          detail = `: ${text.slice(0, 300)}`;
-        }
-      }
-      throw new Error(
-        `Pendi API ${res.status} ${res.statusText} for ${path}${detail}`,
-      );
+      throw this.apiError(res, path, text);
     }
     // A nullable GET (e.g. a per-day journal with no entry yet) comes back as an
     // empty 200 body; `res.json()` throws on that ("Unexpected end of JSON input"),
@@ -360,7 +405,8 @@ export class PendiClient {
     });
   }
 
-  /** POST for endpoints that answer 204 No Content — never parses a body. */
+  /** POST for endpoints that answer 204 No Content — never parses a body on
+   *  success; a failure still surfaces the typed error with the body's reason. */
   private async postVoid(path: string, body: unknown): Promise<void> {
     const res = await this.request(path, {
       method: "POST",
@@ -368,7 +414,13 @@ export class PendiClient {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new Error(`Pendi API ${res.status} ${res.statusText} for ${path}`);
+      let text = "";
+      try {
+        text = await res.text();
+      } catch {
+        /* body unreadable */
+      }
+      throw this.apiError(res, path, text);
     }
   }
 
