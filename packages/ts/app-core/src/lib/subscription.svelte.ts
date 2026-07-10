@@ -9,7 +9,7 @@ import {
 } from '@pendi/types';
 import { api } from './api.js';
 import { runtime } from './runtime.js';
-import { onLive } from './live.js';
+import { onLive, onLiveReconnect } from './live.js';
 import { auth } from './auth.svelte.js';
 import { getAuthClient } from './auth-client.js';
 
@@ -196,6 +196,31 @@ export const subscription = new SubscriptionStore();
 // authoritative `GET /subscription` rather than trust anything in the event.
 onLive('subscription.changed', () => void subscription.hydrate());
 
+// A dropped SSE stream can silently miss a `subscription.changed` (a checkout
+// finishing in another tab, a store purchase confirming from another device,
+// an admin grant). Two safety nets keep the view fresh — they are what make
+// openBillingUrl's "returning to the app flips entitlement" promise true:
+//  1. re-hydrate when the live stream RECONNECTS after a drop;
+//  2. re-hydrate when the app regains focus/visibility, throttled to one per
+//     5s and guarded to a visible, signed-in, server-backed session.
+onLiveReconnect(() => void subscription.hydrate());
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+	let lastFocusHydrate = 0;
+	const rehydrate = (): void => {
+		if (document.visibilityState !== 'visible') return;
+		if (!auth.isLoggedIn) return;
+		const mode = runtime.mode();
+		if (mode === 'on-device' || mode === 'byok') return;
+		const now = Date.now();
+		if (now - lastFocusHydrate < 5_000) return;
+		lastFocusHydrate = now;
+		void subscription.hydrate();
+	};
+	document.addEventListener('visibilitychange', rehydrate);
+	window.addEventListener('focus', rehydrate);
+}
+
 // ── Dodo hosted checkout / portal (better-auth dodopaymentsClient plugin) ──────
 // The published client plugin only infers server endpoints (`$InferServerPlugin`),
 // so the `dodopayments.*` actions aren't in the auth client's static type. We
@@ -228,7 +253,8 @@ function dodo(): DodoAuthActions {
  * no browser chrome (no address bar to verify, no back), and store anti-steering
  * aside, card entry belongs in a real browser. Web just redirects the tab. After
  * paying/cancelling the user returns to the app and the `subscription.changed`
- * SSE + focus re-hydrate flips their entitlement — no deep-link needed.
+ * SSE, the reconnect re-hydrate, and the throttled focus/visibility re-hydrate
+ * (all wired above) flip their entitlement — no deep-link needed.
  */
 async function openBillingUrl(url: string): Promise<void> {
 	if (typeof window === 'undefined') return;
