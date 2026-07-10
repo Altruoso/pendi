@@ -1,4 +1,9 @@
-import type { ManagementPlatform, PublicBillingConfig } from '@pendi/types';
+import {
+	PENDI_IAP_NAMESPACE,
+	uuidV5,
+	type ManagementPlatform,
+	type PublicBillingConfig
+} from '@pendi/types';
 import { PendiApiError } from '@pendi/client';
 import type { IapBridge, IapProduct, IapPurchase, IapSupportStatus } from './iap-bridge.js';
 import { api } from './api.js';
@@ -381,11 +386,11 @@ function pickFreshest(purchases: IapPurchase[]): IapPurchase | undefined {
 
 // ── appAccountToken (StoreKit) / obfuscated account id (Play) ─────────────────
 // StoreKit only accepts a UUID, so derive one DETERMINISTICALLY from the Pendi
-// userId (UUIDv5) — the same user always attributes to the same token, letting
-// the server correlate a bare store transaction back to the account even before
-// RC's app_user_id mapping exists.
-
-const PENDI_IAP_NAMESPACE = '9f2c1af4-52fd-4f6b-9a83-6c5c5d9f6c21';
+// userId — UUIDv5 under the SHARED `@pendi/types` namespace, byte-identical to
+// what the server derives when it verifies a submitted receipt against the
+// signed-in account (the 409 IAP_ACCOUNT_MISMATCH check). The same user always
+// attributes to the same token, letting the server correlate a bare store
+// transaction back to the account even before RC's app_user_id mapping exists.
 
 async function iapAccountToken(): Promise<string | undefined> {
 	const userId = auth.user?.id;
@@ -399,21 +404,4 @@ async function iapAccountToken(): Promise<string | undefined> {
 			? crypto.randomUUID()
 			: undefined;
 	}
-}
-
-/** RFC 4122 v5 (SHA-1, name-based) UUID. */
-async function uuidV5(name: string, namespace: string): Promise<string> {
-	const ns = namespace.replace(/-/g, '');
-	const nsBytes = new Uint8Array(16);
-	for (let i = 0; i < 16; i++) nsBytes[i] = parseInt(ns.slice(i * 2, i * 2 + 2), 16);
-	const nameBytes = new TextEncoder().encode(name);
-	const data = new Uint8Array(nsBytes.length + nameBytes.length);
-	data.set(nsBytes);
-	data.set(nameBytes, nsBytes.length);
-	const hash = new Uint8Array(await crypto.subtle.digest('SHA-1', data));
-	const b = hash.slice(0, 16);
-	b[6] = (b[6] & 0x0f) | 0x50; // version 5
-	b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
-	const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
