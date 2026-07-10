@@ -23,11 +23,11 @@ import {
 } from '@pendi/types';
 import {
   type CancelMode,
-  computeTrialBudget,
   DEFAULT_LIMITS,
   EntitlementService,
   type SubscriptionSummary,
   summarizeSubscription,
+  trialWindow,
 } from '@pendi/billing';
 import { AuditService } from '../audit/audit.service';
 import { DbService } from '../db/db.service';
@@ -96,15 +96,16 @@ export interface UserBillingView {
     tombstoned: boolean;
     tombstoneStatus: string | null;
   };
-  /** Cumulative FREE-trial budget for this identity (across every incarnation),
-   *  so support can see WHY a trial is consumed and how much is left. Null when
+  /** The identity's ONE free-trial window (one trial per canonical email,
+   *  ever), so support can see WHY a trial is or isn't available. Null when
    *  there is no email to key the ledger by. */
   trial: {
-    incarnations: number;
-    usedDays: number;
-    remainingDays: number;
-    tokensUsed: number;
-    exhausted: boolean;
+    /** Any trial history — the window was opened at some point. */
+    used: boolean;
+    /** ISO timestamp the window opened (null when never trialed). */
+    consumedAt: string | null;
+    /** Whether a (new or resumed) free trial would still be granted. */
+    eligible: boolean;
   } | null;
 }
 
@@ -478,18 +479,13 @@ export class BillingService {
         this.tombstones.get(userId),
       ]);
 
-    // Fold the cumulative trial ledger once — it yields both the consumed/abuse
-    // flags AND the used/remaining budget (a single read replaces the old
-    // hasConsumed + hasAbuse pair).
+    // Fold the trial ledger once into the identity's ONE trial window — it
+    // yields the consumed/abuse flags AND whether a free trial is still on the
+    // table (a single read replaces the old hasConsumed + hasAbuse pair).
     const totalMs = (billing.trialDays ?? 7) * DAY_MS;
-    const trialTokenCap = limits.trial.tokenBudget ?? Number.MAX_SAFE_INTEGER;
-    const budget = computeTrialBudget(trialRow, {
-      totalMs,
-      tokenBudget: trialTokenCap,
-      nowMs: Date.now(),
-    });
-    const trialConsumed = budget.hasHistory;
-    const abuse = budget.abuseFlag;
+    const window = trialWindow(trialRow, { totalMs, nowMs: Date.now() });
+    const trialConsumed = window.hasHistory;
+    const abuse = window.abuseFlag;
 
     const status: SubStatus | null =
       sub?.dodo?.status ?? sub?.rc?.status ?? sub?.comp?.status ?? null;
@@ -521,11 +517,12 @@ export class BillingService {
       },
       trial: u?.email
         ? {
-            incarnations: trialRow?.incarnations.length ?? 0,
-            usedDays: Math.round((budget.usedMs / DAY_MS) * 10) / 10,
-            remainingDays: Math.round((budget.remainingMs / DAY_MS) * 10) / 10,
-            tokensUsed: trialRow?.trialTokensUsed ?? 0,
-            exhausted: budget.remainingMs <= 0 || budget.remainingTokens <= 0,
+            used: window.hasHistory,
+            consumedAt: window.startedAt ?? trialRow?.consumedAt ?? null,
+            // Returning-within-window stays eligible (resumes the ORIGINAL end).
+            eligible:
+              !window.abuseFlag &&
+              (!window.hasHistory || window.remainingMs > 0),
           }
         : null,
     };
@@ -701,10 +698,10 @@ export class BillingService {
   }
 
   /**
-   * Wipe this identity's cumulative trial ledger so a fresh free trial can start
-   * (support goodwill, or a budget consumed by mistake). Deliberately distinct
-   * from `unblock`, which only lifts the abuse tombstone and leaves the consumed
-   * trial history in place. Keyed by the canonical email like every ledger op.
+   * Wipe this identity's one-trial window so a fresh free trial can start
+   * (support goodwill, or a window opened by mistake). Deliberately distinct
+   * from `unblock`, which only lifts the abuse tombstone and leaves the trial
+   * history in place. Keyed by the canonical email like every ledger op.
    */
   async resetTrial(
     userId: string,

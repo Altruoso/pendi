@@ -216,9 +216,9 @@ export class BillingController {
     return this.billing.resync(id, body?.provider ?? '', admin);
   }
 
-  /** Wipe this identity's cumulative trial ledger so it may start a fresh free
-   *  trial (support goodwill / a mistakenly-consumed budget). Unlike unblock,
-   *  which only clears the abuse tombstone, this clears the consumed history. */
+  /** Wipe this identity's one-trial window so it may start a fresh free trial
+   *  (support goodwill / a mistakenly-opened window). Unlike unblock, which
+   *  only clears the abuse tombstone, this clears the trial history. */
   @Post('users/:id/reset-trial')
   resetTrial(
     @Param('id') id: string,

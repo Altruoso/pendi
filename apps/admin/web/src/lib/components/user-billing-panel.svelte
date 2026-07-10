@@ -19,6 +19,7 @@
 		ShieldCheck
 	} from '@lucide/svelte';
 	import { adminApi, AdminApiError, type UserBillingView } from '$lib/admin-client';
+	import { fmtDate } from '$lib/format';
 	import ConfirmDialog from './confirm-dialog.svelte';
 
 	let {
@@ -245,7 +246,7 @@
 		const id = view.user.id;
 		ask(
 			'Reset trial',
-			"Wipes this identity's cumulative trial ledger so it can start a fresh free trial. Use for support goodwill or a budget consumed by mistake. Does not touch any active subscription.",
+			"Wipes this identity's one-trial window so it can start a fresh free trial. Use for support goodwill or a window opened by mistake. Does not touch any active subscription.",
 			'Reset trial',
 			() => runAction(() => adminApi.resetTrial(id), 'Trial reset'),
 			false
@@ -361,13 +362,15 @@
 			</div>
 		{/if}
 
-		{#if v.trial && (v.trial.incarnations > 0 || v.flags.trialConsumed)}
+		{#if v.trial}
 			<p class="text-xs text-muted-foreground">
-				Cumulative trial: <span class="font-medium text-foreground">{v.trial.usedDays}d</span> used,
-				<span class="font-medium text-foreground">{v.trial.remainingDays}d</span> left ·
-				{v.trial.tokensUsed.toLocaleString()} tokens ·
-				{v.trial.incarnations}
-				{v.trial.incarnations === 1 ? 'signup' : 'signups'}{v.trial.exhausted ? ' · exhausted' : ''}
+				{#if v.trial.used}
+					Free trial: <span class="font-medium text-foreground"
+						>used {fmtDate(v.trial.consumedAt)}</span
+					>{v.trial.eligible ? ' · window still open' : ''}
+				{:else}
+					Free trial: <span class="font-medium text-foreground">available</span>
+				{/if}
 			</p>
 		{/if}
 
@@ -502,7 +505,7 @@
 				</div>
 			</div>
 
-			<!-- Reset trial (clears the cumulative trial ledger for this identity) -->
+			<!-- Reset trial (clears the identity's one-trial window) -->
 			<div class="rounded-lg border p-4">
 				<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 					<div class="flex items-start gap-3">
@@ -514,9 +517,8 @@
 						<div class="space-y-0.5">
 							<p class="text-sm leading-none font-medium">Reset trial</p>
 							<p class="text-xs text-muted-foreground">
-								Clears this identity's cumulative trial ledger so it can start a fresh free trial.
-								Support goodwill or a budget consumed by mistake. Leaves any active subscription
-								untouched.
+								Clears this identity's one-trial window so it can start a fresh free trial. Support
+								goodwill or a window opened by mistake. Leaves any active subscription untouched.
 							</p>
 						</div>
 					</div>

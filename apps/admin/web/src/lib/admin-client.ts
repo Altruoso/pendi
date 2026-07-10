@@ -109,12 +109,11 @@ export interface UserBillingView {
 		tombstoned: boolean;
 		tombstoneStatus: string | null;
 	};
+	/** The identity's ONE free-trial window (one trial per canonical email, ever). */
 	trial: {
-		incarnations: number;
-		usedDays: number;
-		remainingDays: number;
-		tokensUsed: number;
-		exhausted: boolean;
+		used: boolean;
+		consumedAt: string | null;
+		eligible: boolean;
 	} | null;
 }
 
