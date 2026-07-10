@@ -18,6 +18,7 @@
 		loadStoreOffer,
 		purchaseFromStore,
 		restoreFromStore,
+		storeAvailability,
 		type StoreOffer
 	} from '$lib/store-purchase.js';
 
@@ -52,6 +53,11 @@
 	// intro-offer eligibility drive the copy, and the CTA runs the payment sheet.
 	const storeClient = isStoreClient();
 	let offer = $state<StoreOffer | null>(null);
+	// A store client whose store can't sell here at all (e.g. Android before
+	// Play Billing ships) — an honest steady state: no purchase CTA, no retry
+	// lie, and NEVER a web-checkout fallback (anti-steering). The access-code
+	// path stays for reviewers/testers.
+	let storeUnavailable = $state(false);
 
 	// Trial framing adapts to the identity's cumulative budget so we never over- or
 	// under-promise: a first-timer gets the full free trial; a returning user with
@@ -91,7 +97,10 @@
 	onMount(async () => {
 		try {
 			config = await api.getPublicBillingConfig();
-			if (storeClient && config) offer = await loadStoreOffer(config);
+			if (storeClient && config) {
+				if ((await storeAvailability()) === 'ready') offer = await loadStoreOffer(config);
+				else storeUnavailable = true;
+			}
 		} catch {
 			// The price line just stays hidden; the trial button still works.
 		}
@@ -165,23 +174,32 @@
 	<h2 class="mt-3 font-display text-xl font-semibold tracking-tight">{title}</h2>
 	<p class="mt-2 max-w-sm text-sm text-muted-foreground">{blurb}</p>
 
-	{#if priceLine}
-		<p class="mt-3 text-sm font-medium">{priceLine}</p>
-	{/if}
+	{#if storeUnavailable}
+		<!-- The honest no-store state: nothing to buy here (yet), nothing to retry.
+		     The deterministic app keeps working; the access code remains below. -->
+		<p class="mt-4 max-w-sm text-sm text-muted-foreground">
+			Subscriptions aren't available in this version of the app yet. Everything else in Pendi keeps
+			working in the meantime.
+		</p>
+	{:else}
+		{#if priceLine}
+			<p class="mt-3 text-sm font-medium">{priceLine}</p>
+		{/if}
 
-	<Button class="mt-5" onclick={trial} disabled={starting}>
-		{starting ? (storeClient ? 'Waiting for the store…' : 'Opening…') : ctaLabel}
-	</Button>
+		<Button class="mt-5" onclick={trial} disabled={starting}>
+			{starting ? (storeClient ? 'Waiting for the store…' : 'Opening…') : ctaLabel}
+		</Button>
 
-	{#if storeClient}
-		<button
-			type="button"
-			class="mt-3 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
-			onclick={restore}
-			disabled={restoring}
-		>
-			{restoring ? 'Restoring…' : 'Restore Purchases'}
-		</button>
+		{#if storeClient}
+			<button
+				type="button"
+				class="mt-3 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+				onclick={restore}
+				disabled={restoring}
+			>
+				{restoring ? 'Restoring…' : 'Restore Purchases'}
+			</button>
+		{/if}
 	{/if}
 
 	<Collapsible.Root bind:open={codeOpen} class="mt-4 w-full max-w-xs">

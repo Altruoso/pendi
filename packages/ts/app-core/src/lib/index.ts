@@ -38,6 +38,8 @@ export {
 	purchaseFromStore,
 	restoreFromStore,
 	initStorePurchaseSync,
+	storeAvailability,
+	type StoreAvailability,
 	type StoreOffer
 } from './store-purchase.js';
 export { getAuthClient } from './auth-client.js';

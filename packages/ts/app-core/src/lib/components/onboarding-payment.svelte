@@ -28,6 +28,7 @@
 		loadStoreOffer,
 		purchaseFromStore,
 		restoreFromStore,
+		storeAvailability,
 		type StoreOffer
 	} from '$lib/store-purchase.js';
 
@@ -74,6 +75,10 @@
 	const storeClient = isStoreClient();
 	let offer = $state<StoreOffer | null>(null);
 	let offerFailed = $state(false);
+	// The store client's store can't sell here at all (e.g. Android before Play
+	// Billing ships): an honest steady state, not a transient failure — no retry,
+	// no web-checkout fallback, and the free path continues untrapped.
+	let storeUnavailable = $state(false);
 
 	const df = new DateFormatter('en', { month: 'long', day: 'numeric', year: 'numeric' });
 
@@ -174,7 +179,12 @@
 				onDone();
 				return;
 			}
-			if (storeClient) await loadOffer();
+			if (storeClient) {
+				// An unavailable store is a steady state (Android pre-Play-Billing) —
+				// render the honest note instead of an offer that can never load.
+				if ((await storeAvailability()) === 'ready') await loadOffer();
+				else storeUnavailable = true;
+			}
 		} catch {
 			// If we can't resolve pricing, don't trap onboarding — let them through.
 			onDone();
@@ -294,7 +304,9 @@
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
-				{#if exhausted}
+				{#if storeUnavailable}
+					Pendi AI is coming here soon
+				{:else if exhausted}
 					Turn Pendi AI back on
 				{:else if returning}
 					{trialDays} {trialDays === 1 ? 'day' : 'days'} of free trial left
@@ -303,7 +315,10 @@
 				{/if}
 			</h1>
 			<p class="text-muted-foreground">
-				{#if exhausted}
+				{#if storeUnavailable}
+					Subscriptions aren't available in this version of the app yet. Keep going on Free –
+					everything else in Pendi works, and this step will light up when they arrive.
+				{:else if exhausted}
 					{storeClient
 						? 'This store account has already used its free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way.'
 						: "You've already used your free trial on this account. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
@@ -338,100 +353,115 @@
 		<!-- How the trial works: a timeline rail (chip + 1px connector), which IS the
 		     required charge disclosure — what unlocks now, the reminder, the charge.
 		     An exhausted returning user has no free window, so they get a plain
-		     subscribe disclosure instead of a trial timeline. -->
-		<div class="rounded-xl border p-4 sm:p-5">
-			{#if exhausted}
-				<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
-				<p class="mt-2 text-sm text-muted-foreground">
-					{#if storeClient}
-						A free trial isn't available on this store account (it's one per account, and it's been
-						used). Subscribe to turn Pendi AI on — you're billed {price}/{interval} through
-						{storeName} and can cancel anytime in your {storeName} subscriptions.
-					{:else}
-						No free trial this time, it's already been used on this account. Subscribe to turn Pendi
-						AI back on. Your card is charged {price}/{interval} and you can cancel anytime in Settings.
-					{/if}
-				</p>
-			{:else}
-				<p class="text-sm font-medium">
-					{#if returning}
-						{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
-					{:else}
-						{trialDays}-day free trial, then {price}/{interval}
-					{/if}
-				</p>
-				<ol class="mt-4">
-					{#each milestones as m, i (m.title)}
-						{@const Icon = m.icon}
-						<li class="flex gap-3.5">
-							<div class="flex flex-col items-center">
-								<span
-									class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
-								>
-									<Icon class="size-4.5" />
-								</span>
-								{#if i < milestones.length - 1}
-									<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
-								{/if}
-							</div>
-							<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
-								<p class="text-sm font-medium leading-none">{m.title}</p>
-								<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
-							</div>
-						</li>
-					{/each}
-				</ol>
-			{/if}
-			{#if auth.user?.email}
-				<!-- OAuth signups may not know which email their provider handed us;
+		     subscribe disclosure instead of a trial timeline. With no working store
+		     there is nothing to disclose (or sell) — the honest note below stands in. -->
+		{#if !storeUnavailable}
+			<div class="rounded-xl border p-4 sm:p-5">
+				{#if exhausted}
+					<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
+					<p class="mt-2 text-sm text-muted-foreground">
+						{#if storeClient}
+							A free trial isn't available on this store account (it's one per account, and it's
+							been used). Subscribe to turn Pendi AI on — you're billed {price}/{interval} through
+							{storeName} and can cancel anytime in your {storeName} subscriptions.
+						{:else}
+							No free trial this time, it's already been used on this account. Subscribe to turn
+							Pendi AI back on. Your card is charged {price}/{interval} and you can cancel anytime in
+							Settings.
+						{/if}
+					</p>
+				{:else}
+					<p class="text-sm font-medium">
+						{#if returning}
+							{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
+						{:else}
+							{trialDays}-day free trial, then {price}/{interval}
+						{/if}
+					</p>
+					<ol class="mt-4">
+						{#each milestones as m, i (m.title)}
+							{@const Icon = m.icon}
+							<li class="flex gap-3.5">
+								<div class="flex flex-col items-center">
+									<span
+										class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+									>
+										<Icon class="size-4.5" />
+									</span>
+									{#if i < milestones.length - 1}
+										<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
+									{/if}
+								</div>
+								<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
+									<p class="text-sm font-medium leading-none">{m.title}</p>
+									<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
+								</div>
+							</li>
+						{/each}
+					</ol>
+				{/if}
+				{#if auth.user?.email}
+					<!-- OAuth signups may not know which email their provider handed us;
 				     receipts and reminders go there, so say it plainly. -->
-				<p class="mt-1 border-t pt-3 text-xs text-muted-foreground">
-					Receipts and reminders go to
-					<span class="font-medium text-foreground">{auth.user.email}</span>.
-				</p>
-			{/if}
-		</div>
+					<p class="mt-1 border-t pt-3 text-xs text-muted-foreground">
+						Receipts and reminders go to
+						<span class="font-medium text-foreground">{auth.user.email}</span>.
+					</p>
+				{/if}
+			</div>
+		{/if}
 
 		<div class="space-y-2.5">
-			{#if storeClient && offerFailed}
-				<!-- A store client NEVER falls back to web checkout (anti-steering) —
-				     the store being unreachable gets a retry, and skip/code remain. -->
-				<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
-					<p class="text-sm">We couldn't reach {storeName} just now.</p>
-					<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
+			{#if storeUnavailable}
+				<!-- The honest no-store state: nothing transient to retry, and a store
+				     client never falls back to web checkout (anti-steering). Skip and
+				     the access code (reviewers/testers) remain. -->
+				<div class="rounded-xl border p-4 text-center">
+					<p class="text-sm text-muted-foreground">
+						Subscriptions aren't available in this version of the app yet.
+					</p>
 				</div>
-			{/if}
-			<Button
-				class="w-full"
-				onclick={trial}
-				disabled={starting || !config || (storeClient && !offer)}
-			>
-				{#if starting}
-					{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
-				{:else if exhausted}
-					Subscribe for {price}/{interval}
-				{:else}
-					Start {trialDays}-day free trial
+			{:else}
+				{#if storeClient && offerFailed}
+					<!-- A store client NEVER falls back to web checkout (anti-steering) —
+					     the store being unreachable gets a retry, and skip/code remain. -->
+					<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
+						<p class="text-sm">We couldn't reach {storeName} just now.</p>
+						<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
+					</div>
 				{/if}
-			</Button>
-			<p class="text-center text-xs text-muted-foreground">
-				{#if exhausted}
-					{storeClient
-						? `Cancel anytime in your ${storeName} subscriptions.`
-						: 'Cancel anytime in Settings.'}
-				{:else}
-					No charge today. Cancel anytime.
-				{/if}
-			</p>
-			{#if storeClient}
-				<button
-					type="button"
-					class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
-					onclick={restore}
-					disabled={restoring}
+				<Button
+					class="w-full"
+					onclick={trial}
+					disabled={starting || !config || (storeClient && !offer)}
 				>
-					{restoring ? 'Restoring…' : 'Restore Purchases'}
-				</button>
+					{#if starting}
+						{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
+					{:else if exhausted}
+						Subscribe for {price}/{interval}
+					{:else}
+						Start {trialDays}-day free trial
+					{/if}
+				</Button>
+				<p class="text-center text-xs text-muted-foreground">
+					{#if exhausted}
+						{storeClient
+							? `Cancel anytime in your ${storeName} subscriptions.`
+							: 'Cancel anytime in Settings.'}
+					{:else}
+						No charge today. Cancel anytime.
+					{/if}
+				</p>
+				{#if storeClient}
+					<button
+						type="button"
+						class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+						onclick={restore}
+						disabled={restoring}
+					>
+						{restoring ? 'Restoring…' : 'Restore Purchases'}
+					</button>
+				{/if}
 			{/if}
 
 			<Collapsible.Root bind:open={codeOpen} class="pt-1">

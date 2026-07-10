@@ -1,5 +1,5 @@
 import type { PublicBillingConfig } from '@pendi/types';
-import type { IapProduct, IapPurchase } from './iap-bridge.js';
+import type { IapBridge, IapProduct, IapPurchase, IapSupportStatus } from './iap-bridge.js';
 import { api } from './api.js';
 import { auth } from './auth.svelte.js';
 import { runtime } from './runtime.js';
@@ -21,6 +21,46 @@ import { subscription } from './subscription.svelte.js';
 /** True when this client subscribes through a store (mobile IAP bridge wired). */
 export function isStoreClient(): boolean {
 	return !!runtime.iap();
+}
+
+// One support probe per launch. The native bridge already probes at init and
+// degrades to a deterministic `{supported:false}` stub on failure, so a cached
+// result can't mask a store that would have come back — a rejecting probe here
+// is the same "no store" answer, kept stable so every surface agrees.
+let supportProbe: Promise<IapSupportStatus> | null = null;
+
+function probeSupport(iap: IapBridge): Promise<IapSupportStatus> {
+	if (!supportProbe) {
+		supportProbe = iap.isSupported().catch(
+			(): IapSupportStatus => ({
+				supported: false,
+				platform: 'unsupported',
+				reason: 'support probe failed'
+			})
+		);
+	}
+	return supportProbe;
+}
+
+/**
+ * The three honest store states a purchase surface renders from:
+ *  - 'none'        — no IAP bridge at all (web/desktop) → web checkout applies.
+ *  - 'unavailable' — this IS a store client (bridge present, so external
+ *                    checkout stays forbidden) but the store can't sell here —
+ *                    e.g. Android before Play Billing ships. Surfaces say
+ *                    "subscriptions aren't available in this version yet",
+ *                    never a retry (nothing transient about it).
+ *  - 'ready'       — the store works; a failed offer load is transient and MAY
+ *                    show a retry.
+ */
+export type StoreAvailability = 'ready' | 'unavailable' | 'none';
+
+/** Resolve (and cache for the launch) whether this client's store can sell. */
+export async function storeAvailability(): Promise<StoreAvailability> {
+	const iap = runtime.iap();
+	if (!iap) return 'none';
+	const s = await probeSupport(iap);
+	return s.supported && s.platform !== 'unsupported' ? 'ready' : 'unavailable';
 }
 
 export interface StoreOffer {
@@ -114,8 +154,7 @@ export function initStorePurchaseSync(): void {
 	const iap = runtime.iap();
 	if (!iap || purchaseSyncRegistered) return;
 	purchaseSyncRegistered = true;
-	void iap
-		.isSupported()
+	void probeSupport(iap)
 		.then((support) => {
 			if (!support.supported || support.platform === 'unsupported') return;
 			return iap.onPurchaseUpdated((purchase) => {
