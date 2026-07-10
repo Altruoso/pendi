@@ -1490,6 +1490,43 @@ describe('EntitlementService admin actions', () => {
     expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
   });
 
+  it('adminCancel on a TRUE DUPLICATE cancels the web sub, returns (no throw), and alerts the residue', async () => {
+    const m = makeMocks();
+    // Live Dodo AND live store sub — the alerts tab's one-click duplicate
+    // resolution. The web cancel is a provider mutation, so this must RETURN
+    // (the admin caller audits it), never mutate-then-throw; the store residue
+    // surfaces as an admin alert instead of an inverted "cancel it there" 400.
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 'sub_1',
+        customerId: 'cus_1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'app_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await expect(svc.adminCancel('u1', 'period_end')).resolves.toBeDefined();
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus_1', subId: 'sub_1' },
+      'period_end',
+    );
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_remains',
+        userId: 'u1',
+      }),
+    );
+  });
+
   it('adminCancel(immediate) on a STORE sub cuts local access then throws honestly', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
@@ -1524,9 +1561,14 @@ describe('EntitlementService admin actions', () => {
       },
     });
     const svc = build(m);
-    await expect(svc.adminCancel('u1', 'period_end')).rejects.toThrow(
-      /cancel it there/,
-    );
+    const err = (await svc.adminCancel('u1', 'period_end').catch(
+      (e: unknown) => e,
+    )) as { message: string; getResponse: () => unknown };
+    expect(err.message).toMatch(/cancel it there/);
+    // Machine-readable so the admin UI matches the code, never a blanket 400.
+    expect(err.getResponse()).toMatchObject({
+      code: 'STORE_CANCEL_UNAVAILABLE',
+    });
     expect(m.subs.upsert).not.toHaveBeenCalled();
   });
 

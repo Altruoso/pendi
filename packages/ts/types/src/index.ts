@@ -2421,9 +2421,12 @@ export const AdminEvent = z.discriminatedUnion("type", [
    * An operator-attention billing signal — something no automated path can
    * fully resolve: a store subscription moved between accounts (rc_transfer),
    * two billing methods active at once (duplicate_billing), a refund that
-   * failed at the provider (refund_failed), or an abuse block placed on a user
-   * whose store sub keeps billing (store_sub_blocked). Like every AdminEvent
-   * it is a refresh cue, not trusted data — the dashboard refetches its alerts.
+   * failed at the provider (refund_failed), an abuse block placed on a user
+   * whose store sub keeps billing (store_sub_blocked), an admin web-cancel
+   * that left a live store sub behind (store_sub_remains), or a live store
+   * event dropped by sticky revocation — the store may still be charging a
+   * revoked user (store_sub_kept_revoked). Like every AdminEvent it is a
+   * refresh cue, not trusted data — the dashboard refetches its alerts.
    */
   z.object({
     type: z.literal("billing.alert"),
@@ -2432,6 +2435,8 @@ export const AdminEvent = z.discriminatedUnion("type", [
       "duplicate_billing",
       "refund_failed",
       "store_sub_blocked",
+      "store_sub_remains",
+      "store_sub_kept_revoked",
       // A Dodo refund/dispute whose user could not be resolved: the money
       // moved but no entitlement was revoked (persisted as a billing_alert
       // row while Dodo retries the webhook).

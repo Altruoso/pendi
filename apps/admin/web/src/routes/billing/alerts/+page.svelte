@@ -46,12 +46,18 @@
 		acting = true;
 		try {
 			await adminApi.cancelSub(target.userId, 'period_end');
-			toast.success('Web subscription set to cancel at period end');
+			// On a true duplicate the server returns success (and audits the
+			// mutation) — the store sub remains, so say the WHOLE truth, not just
+			// the web half.
+			toast.success(
+				'Web subscription set to cancel at period end. The store subscription remains – only the user can cancel it there.'
+			);
 		} catch (e) {
-			if (e instanceof AdminApiError && e.status === 400) {
-				// On a true duplicate the web cancel DID go through before the server
-				// threw its honest "store subs cancel only in the store" message —
-				// surface it as info, not failure, and re-derive the view.
+			if (e instanceof AdminApiError && e.code === 'STORE_CANCEL_UNAVAILABLE') {
+				// Store-only sub: nothing was web-cancelable — the server's honest
+				// explanation is guidance, not a failure. Matched on the machine-
+				// readable code, never a blanket 400 (a real 400 must read as an
+				// error).
 				toast.message(e.message);
 			} else {
 				toast.error(errMsg(e));
@@ -108,6 +114,12 @@
 					and the store becomes the single biller. Store-only duplicates must be resolved in the
 					store; Pendi cannot cancel store billing.
 				</p>
+				{#if v.truncated.duplicates}
+					<p class="text-xs font-medium text-amber-600 dark:text-amber-400">
+						Showing the first 500 candidates by most recent update – the list may be incomplete.
+						The Overview's duplicate count covers everything.
+					</p>
+				{/if}
 				{#if v.duplicates.length === 0}
 					<p class="text-sm text-muted-foreground">No duplicate billing right now.</p>
 				{:else}
@@ -187,6 +199,12 @@
 					live. Pendi cannot cancel a store subscription – the person keeps being charged until they
 					cancel it in the App Store / Google Play. Reach out, or refund from the store dashboard.
 				</p>
+				{#if v.truncated.storeSubOnBlock}
+					<p class="text-xs font-medium text-amber-600 dark:text-amber-400">
+						Showing the first 500 store subscriptions by most recent update – the list may be
+						incomplete.
+					</p>
+				{/if}
 				{#if v.storeSubOnBlock.length === 0}
 					<p class="text-sm text-muted-foreground">No store subscriptions outliving a block.</p>
 				{:else}
@@ -249,6 +267,12 @@
 						>Internals → Cancel tombstones</a
 					>.
 				</p>
+				{#if v.truncated.stuckTombstones}
+					<p class="text-xs font-medium text-amber-600 dark:text-amber-400">
+						Showing the first 1000 stuck entries by most recent update – the list may be
+						incomplete. The Overview's stuck count covers everything.
+					</p>
+				{/if}
 				{#if v.stuckTombstones.length === 0}
 					<p class="text-sm text-muted-foreground">Nothing stuck in the cancel queue.</p>
 				{:else}
@@ -365,7 +389,7 @@
 				<h2 class="text-sm font-semibold">Config health</h2>
 			</div>
 			<ul class="divide-y">
-				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – store webhooks are unauthenticated.' }, { label: 'App Store product id', ok: v.config.appstoreProductId, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store product id', ok: v.config.playstoreProductId, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
+				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – every RevenueCat webhook is rejected (401), so store renewals/cancellations/refunds only land via reconcile pulls.' }, { label: 'App Store product id', ok: v.config.appstoreProductId, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store product id', ok: v.config.playstoreProductId, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
 					<li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
 						<span>{c.label}</span>
 						{#if c.ok}

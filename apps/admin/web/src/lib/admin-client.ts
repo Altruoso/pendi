@@ -167,6 +167,13 @@ export interface BillingAlertsView {
 		appstoreProductId: boolean;
 		playstoreProductId: boolean;
 	};
+	/** True when a section's bounded scan hit its LIMIT — the list may be
+	 *  incomplete, so the page says "showing the first N". */
+	truncated: {
+		duplicates: boolean;
+		storeSubOnBlock: boolean;
+		stuckTombstones: boolean;
+	};
 }
 
 /** Body for issuing a new access/discount code. */
@@ -181,9 +188,13 @@ export interface CreateCodeInput {
 
 export class AdminApiError extends Error {
 	status: number;
-	constructor(status: number, message: string) {
+	/** Machine-readable error code from the JSON body (e.g.
+	 *  STORE_CANCEL_UNAVAILABLE) — match on THIS, never on a bare status. */
+	code?: string;
+	constructor(status: number, message: string, code?: string) {
 		super(message);
 		this.status = status;
+		this.code = code;
 		this.name = 'AdminApiError';
 	}
 }
@@ -218,15 +229,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 	}
 	if (!res.ok) {
 		let msg = `Request failed (${res.status})`;
+		let code: string | undefined;
 		try {
 			const body = await res.json();
 			const m = (body as { message?: unknown })?.message;
 			if (Array.isArray(m)) msg = m.join(', ');
 			else if (typeof m === 'string') msg = m;
+			const c = (body as { code?: unknown })?.code;
+			if (typeof c === 'string') code = c;
 		} catch {
 			/* non-JSON error body */
 		}
-		throw new AdminApiError(res.status, msg);
+		throw new AdminApiError(res.status, msg, code);
 	}
 	if (res.status === 204) return undefined as T;
 	// A NestJS controller that returns null/undefined (e.g. an unset config

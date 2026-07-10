@@ -181,17 +181,20 @@
 		}
 	}
 
-	// Cancel-only variant: on a live STORE sub the server changes what it can
-	// (immediate mode still cuts local access) and then throws an honest
-	// "store subscriptions cancel only in the store" BadRequest — state DID
-	// change, so surface it as info and reload rather than as a failure.
+	// Cancel-only variant: on a STORE-ONLY live sub the server changes what it
+	// can (immediate mode still cuts local access, and audits it) and then
+	// throws an honest "store subscriptions cancel only in the store"
+	// BadRequest with a machine-readable code — state MAY have changed, so
+	// surface it as info and reload rather than as a failure. Matched on the
+	// code, never a blanket 400: any other 400 is a real error. (A true
+	// duplicate no longer throws — the web cancel succeeds and is audited.)
 	async function runCancelAction(fn: () => Promise<UserBillingView>, ok: string) {
 		acting = true;
 		try {
 			view = await fn();
 			toast.success(ok);
 		} catch (e) {
-			if (e instanceof AdminApiError && e.status === 400) {
+			if (e instanceof AdminApiError && e.code === 'STORE_CANCEL_UNAVAILABLE') {
 				toast.message(e.message);
 				await reload();
 			} else {

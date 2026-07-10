@@ -180,6 +180,14 @@ export interface BillingAlertsView {
     appstoreProductId: boolean;
     playstoreProductId: boolean;
   };
+  /** True when a section's bounded scan hit its LIMIT: the list may be
+   *  incomplete (the sets grow monotonically), so the page must say
+   *  "showing the first N" instead of implying completeness. */
+  truncated: {
+    duplicates: boolean;
+    storeSubOnBlock: boolean;
+    stuckTombstones: boolean;
+  };
 }
 
 /**
@@ -540,13 +548,22 @@ export class BillingService {
     const now = Date.now();
     const cutoff = new Date(now - DAY_MS).toISOString();
 
+    // Every scan below is bounded AND deterministically ordered (updatedAt
+    // DESC): both underlying sets grow monotonically (expired sources are kept
+    // on the record; tombstones are a permanent deny-list), so once a table
+    // outgrows its LIMIT an unordered scan returns an arbitrary subset and
+    // real live alerts silently vanish while the overview's unbounded counts
+    // still see them. Recency-ordering biases truncation toward live records,
+    // and each section reports `truncated` so the page never implies
+    // completeness.
+
     // 1) Duplicate billing: both sources present (or RC flagged multi-store),
     //    then a JS isSourceActive filter — SurrealQL can't evaluate the
     //    status/expiry semantics, so the WHERE only narrows the candidates.
     const [dupRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
          WHERE (dodo != NONE AND rc != NONE) OR rc.multiStore = true
-         LIMIT 500;`,
+         ORDER BY updatedAt DESC LIMIT 500;`,
     );
     const dupRows = ((plainify(dupRaw ?? []) as Record<string, unknown>[]) ??
       []) as Array<SubscriptionRecord & { _key: string }>;
@@ -556,47 +573,44 @@ export class BillingService {
       return (dodoActive && rcActive) || (!!r.rc?.multiStore && rcActive);
     });
 
-    // 2) Store sub on a blocked/deleted account: tombstones × live rc. Only
-    //    accounts whose subscription row still exists can show here (a purge
-    //    erases the record) — fully-deleted stragglers surface via the
-    //    tombstone queue below instead.
-    const [tombRaw] = await db.query<[Record<string, unknown>[]]>(
-      `SELECT *, meta::id(id) AS _key FROM billing_cancel_tombstone
-         LIMIT 1000;`,
+    // 2) Store sub on a blocked/deleted account: live rc × tombstones, joined
+    //    FROM the subscription side (bounded at 500 by construction — feeding
+    //    up to 1000 tombstone ids into a 500-row subscription query silently
+    //    dropped rows). Only accounts whose subscription row still exists can
+    //    show here (a purge erases the record) — fully-deleted stragglers
+    //    surface via the tombstone queue below instead.
+    const [rcSubRaw] = await db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS _key FROM subscription
+         WHERE rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
     );
-    const tombRows = ((plainify(tombRaw ?? []) as Record<string, unknown>[]) ??
-      []) as Array<{
-      _key: string;
-      status?: string;
-      provider?: string;
-      attempts?: number;
-      lastError?: string;
-      hadDodo?: boolean;
-      hadRc?: boolean;
-      createdAt?: string;
-      updatedAt?: string;
-    }>;
-    const tombByUser = new Map(tombRows.map((t) => [String(t._key), t]));
+    const rcSubRows = ((plainify(rcSubRaw ?? []) as Record<
+      string,
+      unknown
+    >[]) ?? []) as Array<SubscriptionRecord & { _key: string }>;
+    const rcLiveRows = rcSubRows.filter((r) => isSourceActive(r.rc, now));
     let storeSubOnBlock: BillingAlertsView['storeSubOnBlock'] = [];
-    if (tombByUser.size > 0) {
-      const [blockedRaw] = await db.query<[Record<string, unknown>[]]>(
-        `SELECT *, meta::id(id) AS _key FROM subscription
-           WHERE rc != NONE AND meta::id(id) IN $uids LIMIT 500;`,
-        { uids: [...tombByUser.keys()] },
+    if (rcLiveRows.length > 0) {
+      const [tombForRaw] = await db.query<[Record<string, unknown>[]]>(
+        `SELECT status, meta::id(id) AS _key FROM billing_cancel_tombstone
+           WHERE meta::id(id) IN $uids;`,
+        { uids: rcLiveRows.map((r) => String(r._key)) },
       );
-      const blockedRows = ((plainify(blockedRaw ?? []) as Record<
-        string,
-        unknown
-      >[]) ?? []) as Array<SubscriptionRecord & { _key: string }>;
-      storeSubOnBlock = blockedRows.flatMap((r) => {
+      const tombByUser = new Map(
+        (
+          ((plainify(tombForRaw ?? []) as Record<string, unknown>[]) ??
+            []) as Array<{ _key: string; status?: string }>
+        ).map((t) => [String(t._key), t]),
+      );
+      storeSubOnBlock = rcLiveRows.flatMap((r) => {
+        const tomb = tombByUser.get(String(r._key));
         const rc = r.rc;
-        if (!rc || !isSourceActive(rc, now)) return [];
+        if (!tomb || !rc) return [];
         return [
           {
             userId: String(r._key),
             email: '',
             name: '',
-            tombstoneStatus: tombByUser.get(String(r._key))?.status ?? '',
+            tombstoneStatus: tomb.status ?? '',
             rcStatus: rc.status,
             store: rc.store ?? null,
             expiresAt: rc.graceUntil ?? rc.expiresAt ?? null,
@@ -607,18 +621,33 @@ export class BillingService {
 
     // 3) Stuck tombstones: not terminal ('cancelled'/'rc_deleted' are done) and
     //    no longer making progress — retries exhausted ('abandoned'), attempts
-    //    piling up, or simply sitting unfinished for over a day.
-    const stuckTombstones: BillingAlertsView['stuckTombstones'] = tombRows
-      .filter((t) => {
-        const status = t.status ?? '';
-        if (status === 'cancelled' || status === 'rc_deleted') return false;
-        return (
-          status === 'abandoned' ||
-          (t.attempts ?? 0) >= 3 ||
-          (t.createdAt ?? '') < cutoff
-        );
-      })
-      .map((t) => ({
+    //    piling up, or simply sitting unfinished for over a day. The STUCK
+    //    predicate lives in the query (like the overview's count does), so the
+    //    LIMIT bounds the stuck set itself — a blind 1000-row scan let stuck
+    //    rows past the window vanish while the overview still counted them.
+    const [stuckRaw] = await db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS _key FROM billing_cancel_tombstone
+         WHERE status NOT IN ['cancelled','rc_deleted']
+           AND (status = 'abandoned' OR attempts >= 3 OR createdAt < $cutoff)
+         ORDER BY updatedAt DESC LIMIT 1000;`,
+      { cutoff },
+    );
+    const stuckRows = ((plainify(stuckRaw ?? []) as Record<
+      string,
+      unknown
+    >[]) ?? []) as Array<{
+      _key: string;
+      status?: string;
+      provider?: string;
+      attempts?: number;
+      lastError?: string;
+      hadDodo?: boolean;
+      hadRc?: boolean;
+      createdAt?: string;
+      updatedAt?: string;
+    }>;
+    const stuckTombstones: BillingAlertsView['stuckTombstones'] = stuckRows.map(
+      (t) => ({
         userId: String(t._key),
         status: t.status ?? '',
         provider: t.provider ?? null,
@@ -628,8 +657,8 @@ export class BillingService {
         hadRc: !!t.hadRc,
         createdAt: t.createdAt ?? null,
         updatedAt: t.updatedAt ?? null,
-      }))
-      .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+      }),
+    );
 
     // 4) Persisted orphaned-revocation alerts + 5) config health.
     const [orphanedRows, billing] = await Promise.all([
@@ -683,6 +712,11 @@ export class BillingService {
         appstoreProductId: !!billing.providerRefs?.appstore?.productId?.trim(),
         playstoreProductId:
           !!billing.providerRefs?.playstore?.productId?.trim(),
+      },
+      truncated: {
+        duplicates: dupRows.length >= 500,
+        storeSubOnBlock: rcSubRows.length >= 500,
+        stuckTombstones: stuckRows.length >= 1000,
       },
     };
   }
@@ -893,8 +927,30 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<UserBillingView> {
     const before = await this.subs.get(userId);
-    await this.entitlement.adminCancel(userId, mode);
-    await this.recordAction(userId, admin, before, `cancel_${mode}`);
+    const rcLive = !!before?.rc && isSourceActive(before.rc, Date.now());
+    try {
+      await this.entitlement.adminCancel(userId, mode);
+    } catch (e) {
+      // adminCancel now throws ONLY when nothing was provider-cancelable (a
+      // store-only sub) — but `immediate` mode still expired local access
+      // first, and that mutation must reach the audit trail before the honest
+      // 400 surfaces (every mutation is audit-logged; a throw must not skip it).
+      if (e instanceof BadRequestException && mode === 'immediate') {
+        await this.recordAction(userId, admin, before, 'cancel_immediate', {
+          storeResidue: true,
+        });
+      }
+      throw e;
+    }
+    // A true duplicate (web cancelled, store remains) is a PARTIAL success:
+    // annotate the audit record so the store residue is visible in the trail.
+    await this.recordAction(
+      userId,
+      admin,
+      before,
+      `cancel_${mode}`,
+      rcLive ? { storeResidue: true } : undefined,
+    );
     return this.userBilling(userId);
   }
 

@@ -746,28 +746,52 @@ export class EntitlementService implements OnApplicationBootstrap {
    * `BillingDeletionService.runCancel` but without deleting the customer.
    *
    * STORE subs (rc) cannot be cancelled server-side — only the user can, in
-   * the App Store / Google Play. Be honest instead of silently no-opping (the
-   * old rc branch was dead code behind a `cancel` method the provider doesn't
-   * have): `immediate` still cuts LOCAL access now (reversible by reconcile),
-   * then BOTH modes throw the adminRefund-style message so the admin UI shows
-   * what actually happened — billing continues until the user cancels there.
+   * the App Store / Google Play. Two honest outcomes:
+   *  - a TRUE DUPLICATE (web sub cancelled here + a live store sub remains):
+   *    PARTIAL SUCCESS, not an error — the provider mutation must reach the
+   *    admin caller's audit log, so this RETURNS normally and surfaces the
+   *    store residue as a `store_sub_remains` admin alert (the adminBlock
+   *    pattern). Throwing after mutating Dodo skipped the audit record and
+   *    told the operator the OPPOSITE of the duplicate resolution.
+   *  - a STORE-ONLY sub (nothing was provider-cancelable): `immediate` still
+   *    cuts LOCAL access now (reversible by reconcile), then BOTH modes throw
+   *    the adminRefund-style message with a machine-readable
+   *    `STORE_CANCEL_UNAVAILABLE` code so the admin UI can tell this apart
+   *    from a real failure — billing continues until the user cancels there.
    */
   async adminCancel(userId: string, mode: CancelMode): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
+    let dodoCancelled = false;
     if (rec?.dodo?.subId && this.providers.dodo?.cancel) {
       await this.providers.dodo.cancel(
         { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
         mode,
       );
+      dodoCancelled = true;
       if (mode === "immediate") await this.expireSource(userId, "dodo");
     }
     if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
       if (mode === "immediate") await this.expireSource(userId, "rc");
-      throw new BadRequestException(
-        mode === "immediate"
-          ? "Pendi AI access was disabled, but store subscriptions cancel only in the App Store / Google Play — the user keeps being billed until they cancel it there."
-          : "Store subscriptions cancel only in the App Store / Google Play — Pendi cannot schedule a store cancellation. Ask the user to cancel it there.",
-      );
+      if (dodoCancelled) {
+        this.log.warn(
+          `adminCancel(${userId}): web sub cancelled (${mode}), but a LIVE store subscription remains — only the user can cancel it in the store.`,
+        );
+        this.realtime.emitToAdmins?.({
+          type: "billing.alert",
+          kind: "store_sub_remains",
+          userId,
+          message:
+            "The web subscription was cancelled, but the store subscription remains live — only the user can cancel it in the App Store / Google Play.",
+        });
+      } else {
+        throw new BadRequestException({
+          message:
+            mode === "immediate"
+              ? "Pendi AI access was disabled, but store subscriptions cancel only in the App Store / Google Play — the user keeps being billed until they cancel it there."
+              : "Store subscriptions cancel only in the App Store / Google Play — Pendi cannot schedule a store cancellation. Ask the user to cancel it there.",
+          code: "STORE_CANCEL_UNAVAILABLE",
+        });
+      }
     }
     return this.getEntitlement(userId);
   }

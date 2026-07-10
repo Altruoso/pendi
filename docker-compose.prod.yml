@@ -237,6 +237,13 @@ services:
       DODO_PAYMENTS_API_KEY: ${DODO_PAYMENTS_API_KEY:-}
       DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
       DODO_ENV: ${DODO_ENV:-test}
+      # MUST mirror the api service's value: the alerts page's config-health row
+      # (apps/admin/api billing.service rcWebhookAuth) reads THIS process's env,
+      # while enforcement lives in the product API's RevenueCat webhook
+      # controller. Both interpolate the same deployer variable here so they
+      # cannot drift; per-service env deployments (e.g. Dokploy) must set it on
+      # BOTH services or the health row lies.
+      REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
     depends_on:
       - surrealdb
       - valkey
