@@ -1313,6 +1313,29 @@ export class EntitlementService implements OnApplicationBootstrap {
     // one choke-point every entitlement change funnels through, so this covers
     // charges, refunds, disputes, comp grants, grace, cancels — all of it.
     this.realtime.emitToAdmins?.({ type: "billing.changed", userId });
+    // Duplicate billing (a Dodo sub AND a store sub live at once, or a
+    // multi-store rc source): the server ACCEPTS the state — never strand a
+    // charged user — but flags it loudly for the admin, whose one-click
+    // resolution is the existing adminCancel(userId, 'period_end') on the web
+    // sub. Deduped to one alert per user per 24h via a cache lock; if the
+    // cache is down, skip rather than spam (best-effort, like all realtime).
+    if (this.isDuplicate(merged, now)) {
+      const lock = await this.cache
+        .tryAcquireLock(`billing:dupalert:${userId}`, 24 * 3600)
+        .catch(() => "unavailable" as const);
+      if (lock === "acquired") {
+        this.log.warn(
+          `Duplicate billing for ${userId}: two live billing methods at once.`,
+        );
+        this.realtime.emitToAdmins?.({
+          type: "billing.alert",
+          kind: "duplicate_billing",
+          userId,
+          message:
+            "This user is being billed by two methods at once. Resolve by cancelling the web subscription at period end.",
+        });
+      }
+    }
   }
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {

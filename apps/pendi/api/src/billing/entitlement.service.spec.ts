@@ -56,7 +56,7 @@ function makeMocks() {
       // Per-user apply lock: acquired by default so the paid-path specs proceed.
       tryAcquireLock: jest.fn().mockResolvedValue('acquired'),
     },
-    realtime: { emitToUser: jest.fn() },
+    realtime: { emitToUser: jest.fn(), emitToAdmins: jest.fn() },
   };
 }
 
@@ -717,6 +717,57 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     );
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.rc.multiStore).toBe(true);
+  });
+
+  it('emits a duplicate_billing admin alert when a second live method lands', async () => {
+    const m = makeMocks();
+    // Already paying via Dodo; a live store sub now arrives (accepted — never
+    // strand a charged user — but the admin must see it).
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 's1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill' }));
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'duplicate_billing',
+        userId: 'u1',
+      }),
+    );
+  });
+
+  it('dedupes the duplicate_billing alert while the 24h lock is held', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 's1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    // The apply lock acquires; the dupalert dedupe lock is already held.
+    m.cache.tryAcquireLock.mockImplementation((key: string) =>
+      Promise.resolve(key.startsWith('billing:dupalert:') ? 'held' : 'acquired'),
+    );
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill2' }));
+    const alertCalls = m.realtime.emitToAdmins.mock.calls.filter(
+      (c) => c[0]?.type === 'billing.alert',
+    );
+    expect(alertCalls).toHaveLength(0);
+    // The routine refresh cue still fires.
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'billing.changed' }),
+    );
   });
 });
 
