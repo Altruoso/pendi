@@ -36,7 +36,10 @@ export {
 } from "./subscription-summary";
 export { trialWindow, type TrialWindow } from "./trial-budget";
 export { CompCodeProvider } from "./providers/comp-code.provider";
-export { DodoBillingProvider } from "./providers/dodo.provider";
+export {
+  DodoBillingProvider,
+  DodoOrphanedRevocationError,
+} from "./providers/dodo.provider";
 export {
   RevenueCatBillingProvider,
   RcReceiptRejectedError,

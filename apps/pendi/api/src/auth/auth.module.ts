@@ -2,11 +2,13 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { defineSchema } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
-import { connectSurreal } from '@pendi/data';
+import { BillingAlertRepository, connectSurreal } from '@pendi/data';
 import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
 import {
+  BILLING_REALTIME,
   BillingDeletionService,
+  type BillingRealtime,
   DodoBillingProvider,
   EntitlementService,
 } from '@pendi/billing';
@@ -58,6 +60,8 @@ const AUTH_DB = Symbol('AUTH_DB');
         DodoBillingProvider,
         EntitlementService,
         EventsPublisher,
+        BillingAlertRepository,
+        BILLING_REALTIME,
       ],
       useFactory: (
         db: Surreal,
@@ -69,8 +73,13 @@ const AUTH_DB = Symbol('AUTH_DB');
         dodo: DodoBillingProvider,
         entitlement: EntitlementService,
         events: EventsPublisher,
+        billingAlerts: BillingAlertRepository,
+        billingRealtime: BillingRealtime,
       ): AuthInstance => {
-        const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement);
+        const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement, {
+          alerts: billingAlerts,
+          realtime: billingRealtime,
+        });
         return createAuth({
           db,
           mail,

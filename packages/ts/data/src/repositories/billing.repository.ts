@@ -558,6 +558,58 @@ export class BillingTombstoneRepository extends BaseRepository {
   }
 }
 
+/** An operator-attention billing alert persisted for the admin dashboard —
+ *  currently the orphaned-revocation path (a Dodo refund/dispute whose user
+ *  cannot be resolved: the money moved but no entitlement was revoked). */
+export interface BillingAlertRow {
+  id?: string;
+  kind: string;
+  provider?: string;
+  eventId?: string;
+  detail?: string;
+  at?: string;
+  /** Stamped by the admin's ack action (admin API owns that write). */
+  acknowledgedAt?: string;
+}
+
+/**
+ * Schemaless `billing_alert` rows the admin alerts view reads. `record()` keys
+ * the row by the provider eventId, so a webhook the provider RETRIES (it gets
+ * a non-2xx while the condition persists) upserts ONE row instead of spamming
+ * a new alert per retry.
+ */
+export class BillingAlertRepository extends BaseRepository {
+  protected tableName = "billing_alert";
+
+  async record(alert: {
+    kind: string;
+    provider?: string;
+    eventId?: string;
+    detail?: string;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    if (alert.eventId) {
+      // Set-once `at` (mirrors the tombstone write) so retries keep the
+      // original first-seen timestamp.
+      await this.db.query(
+        `UPSERT type::record('billing_alert', $eid) MERGE $data;
+         UPDATE type::record('billing_alert', $eid) SET at = $now WHERE at = NONE;`,
+        { eid: alert.eventId, now, data: { ...alert } },
+      );
+      return;
+    }
+    await this.create({ ...alert, at: now });
+  }
+
+  async list(limit = 200): Promise<BillingAlertRow[]> {
+    const rows = await this.findMany(
+      {},
+      { sort: { field: "at", order: "desc" }, limit },
+    );
+    return rows as unknown as BillingAlertRow[];
+  }
+}
+
 /**
  * Per-user token metering, keyed by the composite id `ai_usage:[userId, day]`
  * (`day` = "YYYY-MM-DD", UTC). Distinct from the global `llm_metric` table,

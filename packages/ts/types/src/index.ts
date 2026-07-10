@@ -2432,6 +2432,10 @@ export const AdminEvent = z.discriminatedUnion("type", [
       "duplicate_billing",
       "refund_failed",
       "store_sub_blocked",
+      // A Dodo refund/dispute whose user could not be resolved: the money
+      // moved but no entitlement was revoked (persisted as a billing_alert
+      // row while Dodo retries the webhook).
+      "orphaned_revocation",
     ]),
     userId: z.string().optional(),
     userIds: z.array(z.string()).optional(),
