@@ -2,6 +2,7 @@ import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AccessCodeRepository,
   AiUsageRepository,
+  BillingAlertRepository,
   BillingConfigRepository,
   BillingEventRepository,
   BillingTombstoneRepository,
@@ -26,6 +27,9 @@ const sharedRepos = [
   AiUsageRepository,
   TrialLedgerRepository,
   BillingTombstoneRepository,
+  // Operator-attention billing alerts (orphaned revocations) — the admin
+  // alerts view reads + acks them.
+  BillingAlertRepository,
   // Needed by the shared EntitlementService (@pendi/billing) wired in
   // BillingModule for the admin subscription actions (disable/cancel/refund/…).
   BillingEventRepository,

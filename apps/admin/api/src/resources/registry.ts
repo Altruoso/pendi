@@ -1079,6 +1079,27 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     defaultSort: { field: 'updatedAt', dir: 'desc' },
     caps: { create: false, update: false, delete: false },
   },
+  {
+    // Operator-attention alerts (orphaned revocations). Keyed by the provider
+    // eventId; acked via the billing alerts endpoint, never edited here.
+    table: 'billing_alert',
+    label: 'Billing alerts',
+    group: 'Billing',
+    owner: { kind: 'none' },
+    searchFields: ['kind', 'detail'],
+    columns: [
+      { key: 'kind', label: 'Kind', type: 'badge' },
+      { key: 'provider', label: 'Provider', type: 'badge' },
+      { key: 'detail', label: 'Detail' },
+      dt('at', 'First seen'),
+      dt('acknowledgedAt', 'Acked'),
+      { key: 'acknowledgedBy', label: 'Acked by' },
+    ],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'at', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
 
   // ── Health ────────────────────────────────────────────────────────────────
   {

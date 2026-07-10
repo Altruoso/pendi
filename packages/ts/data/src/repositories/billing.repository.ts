@@ -599,6 +599,8 @@ export interface BillingAlertRow {
   at?: string;
   /** Stamped by the admin's ack action (admin API owns that write). */
   acknowledgedAt?: string;
+  /** Email of the admin who acknowledged (audit convenience). */
+  acknowledgedBy?: string;
 }
 
 /**
@@ -636,6 +638,17 @@ export class BillingAlertRepository extends BaseRepository {
       { sort: { field: "at", order: "desc" }, limit },
     );
     return rows as unknown as BillingAlertRow[];
+  }
+
+  /** Admin ack: stamp who looked at it and when (set-once — the first ack
+   *  wins, so a double-click or a second admin never rewrites the trail). */
+  async acknowledge(id: string, by: string): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('billing_alert', $id)
+         SET acknowledgedAt = acknowledgedAt ?? $now,
+             acknowledgedBy = acknowledgedBy ?? $by;`,
+      { id, now: new Date().toISOString(), by },
+    );
   }
 }
 

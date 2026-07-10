@@ -8,7 +8,11 @@ import type {
 } from '@pendi/types';
 import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
-import { BillingService, type UserBillingView } from './billing.service';
+import {
+  type BillingAlertsView,
+  BillingService,
+  type UserBillingView,
+} from './billing.service';
 
 /**
  * Paywall admin: pricing, per-tier token limits, access codes, and a per-user
@@ -108,6 +112,25 @@ export class BillingController {
   @Get('usage')
   usage(@Query('days') days?: string, @Query('top') top?: string) {
     return this.billing.usageOverview(days, top);
+  }
+
+  // ── Operator-attention alerts ───────────────────────────────────────────────
+
+  /** Everything needing a human: duplicate billing, store subs still charging
+   *  blocked accounts, stuck deletion cancels, orphaned revocations, config
+   *  health. Derived at read time — see the service for the exact rules. */
+  @Get('alerts')
+  billingAlerts(): Promise<BillingAlertsView> {
+    return this.billing.billingAlerts();
+  }
+
+  /** Acknowledge a persisted (orphaned-revocation) alert. Audit-logged. */
+  @Post('alerts/:id/ack')
+  ackAlert(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<{ ok: true }> {
+    return this.billing.ackAlert(id, admin);
   }
 
   // ── Per-user support ────────────────────────────────────────────────────────
