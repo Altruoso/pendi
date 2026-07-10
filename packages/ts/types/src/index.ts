@@ -2417,6 +2417,26 @@ export const AdminEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user.created"), userId: z.string().optional() }),
   /** A moderation report was filed or its status changed. */
   z.object({ type: z.literal("moderation.changed") }),
+  /**
+   * An operator-attention billing signal — something no automated path can
+   * fully resolve: a store subscription moved between accounts (rc_transfer),
+   * two billing methods active at once (duplicate_billing), a refund that
+   * failed at the provider (refund_failed), or an abuse block placed on a user
+   * whose store sub keeps billing (store_sub_blocked). Like every AdminEvent
+   * it is a refresh cue, not trusted data — the dashboard refetches its alerts.
+   */
+  z.object({
+    type: z.literal("billing.alert"),
+    kind: z.enum([
+      "rc_transfer",
+      "duplicate_billing",
+      "refund_failed",
+      "store_sub_blocked",
+    ]),
+    userId: z.string().optional(),
+    userIds: z.array(z.string()).optional(),
+    message: z.string().optional(),
+  }),
 ]);
 export type AdminEvent = z.infer<typeof AdminEvent>;
 

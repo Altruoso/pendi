@@ -214,3 +214,85 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     await expect(getState(undefined, 503)).rejects.toThrow('503');
   });
 });
+
+/**
+ * TRANSFER fan-out: RC moves a store sub between app_user_ids (a restore on a
+ * device signed into a different account). It carries user ARRAYS instead of
+ * app_user_id, so it must map to one event per affected user — losers expire,
+ * gainers activate — instead of being dropped by the single-user guard.
+ */
+describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
+  const parse = (event: Record<string, unknown>) =>
+    makeProvider('sk_test').parseWebhook({ event });
+
+  it('maps transferred_from to expired and transferred_to to active, per user', () => {
+    const events = parse({
+      type: 'TRANSFER',
+      id: 'evt-1',
+      store: 'APP_STORE',
+      environment: 'PRODUCTION',
+      transferred_from: ['user-old'],
+      transferred_to: ['user-new'],
+    });
+    expect(Array.isArray(events)).toBe(true);
+    const list = events as Array<Record<string, unknown>>;
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({
+      provider: 'rc',
+      userId: 'user-old',
+      status: 'expired',
+      eventId: 'evt-1:from:user-old',
+      environment: 'production',
+    });
+    expect(list[1]).toMatchObject({
+      userId: 'user-new',
+      status: 'active',
+      eventId: 'evt-1:to:user-new',
+    });
+    // Date-/subId-free by design: reconcile-via-GET fills the enriched state.
+    expect(list[1].subId).toBeUndefined();
+    expect(list[1].expiresAt).toBeUndefined();
+  });
+
+  it('filters RC anonymous ids (not Pendi users)', () => {
+    const events = parse({
+      type: 'TRANSFER',
+      id: 'evt-2',
+      transferred_from: ['$RCAnonymousID:abc123'],
+      transferred_to: ['user-new'],
+    });
+    const list = events as Array<Record<string, unknown>>;
+    expect(list).toHaveLength(1);
+    expect(list[0].userId).toBe('user-new');
+  });
+
+  it('returns null when every side is anonymous (nothing to apply)', () => {
+    expect(
+      parse({
+        type: 'TRANSFER',
+        transferred_from: ['$RCAnonymousID:a'],
+        transferred_to: ['$RCAnonymousID:b'],
+      }),
+    ).toBeNull();
+  });
+
+  it('marks a sandbox transfer as sandbox (env isolation drops it in prod)', () => {
+    const events = parse({
+      type: 'TRANSFER',
+      environment: 'SANDBOX',
+      transferred_to: ['user-new'],
+    }) as Array<Record<string, unknown>>;
+    expect(events[0].environment).toBe('sandbox');
+  });
+
+  it('still parses ordinary single-user events (guard order intact)', () => {
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'RENEWAL',
+        app_user_id: 'u1',
+        environment: 'PRODUCTION',
+      },
+    });
+    expect(evt).toMatchObject({ userId: 'u1', status: 'active' });
+  });
+});

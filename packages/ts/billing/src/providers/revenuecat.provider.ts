@@ -188,10 +188,50 @@ export class RevenueCatBillingProvider implements BillingProvider {
     );
   }
 
-  /** Map an RC webhook body to normalized event(s). */
-  parseWebhook(payload: unknown): NormalizedSubEvent | null {
+  /** Map an RC webhook body to normalized event(s). TRANSFER fans out to one
+   *  event per affected user; everything else stays a single event. */
+  parseWebhook(payload: unknown): NormalizedSubEvent | NormalizedSubEvent[] | null {
     const evt = (payload as { event?: RcWebhookEvent })?.event;
-    if (!evt?.app_user_id || !evt.type) return null;
+    if (!evt?.type) return null;
+    // A TRANSFER moves a store subscription between app_user_ids (restore on a
+    // device signed into another account). It carries user ARRAYS instead of an
+    // app_user_id, so handle it BEFORE the single-user guard: every
+    // transferred_from user loses the source, every transferred_to user gains
+    // it. Deliberately date-/subId-free — applyEvent's reconcile-via-GET pulls
+    // each user's enriched authoritative state, so the events only need to name
+    // who moved. Anonymous RC ids are not Pendi users → filtered.
+    if (evt.type === "TRANSFER") {
+      const base =
+        evt.id ?? `TRANSFER-${evt.event_timestamp_ms ?? ""}`;
+      const environment: NormalizedSubEvent["environment"] =
+        evt.environment === "SANDBOX" ? "sandbox" : "production";
+      const real = (ids?: string[]): string[] =>
+        (ids ?? []).filter((u) => !!u && !u.startsWith("$RCAnonymousID:"));
+      const events: NormalizedSubEvent[] = [
+        ...real(evt.transferred_from).map(
+          (uid): NormalizedSubEvent => ({
+            provider: "rc",
+            userId: uid,
+            status: "expired",
+            store: evt.store,
+            eventId: `${base}:from:${uid}`,
+            environment,
+          }),
+        ),
+        ...real(evt.transferred_to).map(
+          (uid): NormalizedSubEvent => ({
+            provider: "rc",
+            userId: uid,
+            status: "active",
+            store: evt.store,
+            eventId: `${base}:to:${uid}`,
+            environment,
+          }),
+        ),
+      ];
+      return events.length ? events : null;
+    }
+    if (!evt.app_user_id) return null;
     // A store refund surfaces as a CANCELLATION whose cancellation_reason is
     // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
     // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
@@ -289,7 +329,10 @@ interface RcSubscriberResponse {
 interface RcWebhookEvent {
   id?: string;
   type: string;
-  app_user_id: string;
+  app_user_id?: string;
+  /** TRANSFER only: every app_user_id that LOST / GAINED the subscription. */
+  transferred_from?: string[];
+  transferred_to?: string[];
   store?: string;
   product_id?: string;
   period_type?: string;

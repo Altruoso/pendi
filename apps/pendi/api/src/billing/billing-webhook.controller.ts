@@ -4,11 +4,17 @@ import {
   Controller,
   Headers,
   HttpCode,
+  Inject,
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EntitlementService, RevenueCatBillingProvider } from '@pendi/billing';
+import {
+  BILLING_REALTIME,
+  type BillingRealtime,
+  EntitlementService,
+  RevenueCatBillingProvider,
+} from '@pendi/billing';
 
 /**
  * PUBLIC provider webhooks (no `AuthGuard`). The Dodo webhook is handled
@@ -24,6 +30,7 @@ export class BillingWebhookController {
     private readonly ent: EntitlementService,
     private readonly rc: RevenueCatBillingProvider,
     private readonly config: ConfigService,
+    @Inject(BILLING_REALTIME) private readonly realtime: BillingRealtime,
   ) {}
 
   @Post('revenuecat/webhook')
@@ -36,7 +43,23 @@ export class BillingWebhookController {
     if (!secret || !safeEqual(auth ?? '', secret)) {
       throw new UnauthorizedException();
     }
-    await this.ent.applyEvents(this.rc.parseWebhook(body));
+    const events = this.rc.parseWebhook(body);
+    await this.ent.applyEvents(events);
+    // A TRANSFER silently re-homes a paying store sub between accounts — apply
+    // handles the entitlement, but an operator should still see it happened
+    // (support tickets about "my subscription vanished" start here). Emit AFTER
+    // apply so the dashboard's refetch sees the moved state. Best-effort.
+    const type = (body as { event?: { type?: string } } | null)?.event?.type;
+    if (type === 'TRANSFER' && events) {
+      const list = Array.isArray(events) ? events : [events];
+      this.realtime.emitToAdmins?.({
+        type: 'billing.alert',
+        kind: 'rc_transfer',
+        userIds: list.map((e) => e.userId),
+        message:
+          'RevenueCat transferred a store subscription between accounts.',
+      });
+    }
     return { ok: true };
   }
 }
