@@ -1,4 +1,5 @@
 import type { ManagementPlatform, PublicBillingConfig } from '@pendi/types';
+import { PendiApiError } from '@pendi/client';
 import type { IapBridge, IapProduct, IapPurchase, IapSupportStatus } from './iap-bridge.js';
 import { api } from './api.js';
 import { auth } from './auth.svelte.js';
@@ -127,11 +128,46 @@ export async function loadStoreOffer(config: PublicBillingConfig): Promise<Store
 }
 
 /**
+ * The honest result of a store purchase flow. `outcome` is the STORE's verdict;
+ * `entitled` is the SERVER's (read fresh after the receipt synced) — a surface
+ * must only celebrate when the server agrees, otherwise say "payment received,
+ * finishing setup". `synced: false` on a completed purchase means the receipt
+ * couldn't reach the server yet: it is buffered and retried automatically
+ * (5s/30s, plus every later flush), so the purchase is never lost — and never
+ * toasted as a bare error (the user HAS paid).
+ */
+export interface StorePurchaseOutcome {
+	outcome: 'purchased' | 'pending' | 'cancelled' | 'already-subscribed';
+	/** Fresh server entitlement after the sync (false while it hasn't landed). */
+	entitled: boolean;
+	/** Whether the receipt reached the server (meaningful for 'purchased' only). */
+	synced: boolean;
+	/** The server rejected the receipt as belonging to ANOTHER Pendi account
+	 *  (409 IAP_ACCOUNT_MISMATCH) — surface guidance, never a success toast. */
+	conflict?: 'account-mismatch';
+}
+
+/** Whether an error is the server's 409 "this receipt is linked to a different
+ *  Pendi account" rejection (shared by the purchase and restore paths). */
+export function isIapAccountMismatch(e: unknown): boolean {
+	return e instanceof PendiApiError && e.status === 409 && e.code === 'IAP_ACCOUNT_MISMATCH';
+}
+
+/** Post-charge sync failed: retry the buffered flush shortly (5s), then once
+ *  more (30s). The receipt stays buffered, so any later flush (login, launch
+ *  heal) also picks it up — a charged user is never stranded. */
+function scheduleFlushRetries(): void {
+	for (const delayMs of [5_000, 30_000]) {
+		setTimeout(() => void flushStorePurchases(), delayMs);
+	}
+}
+
+/**
  * Run the store payment sheet for the offer and, on success, validate the
- * receipt server-side + refresh the subscription store. Returns the outcome so
- * the caller drives its own copy ('cancelled' is a normal outcome, not an
- * error; 'pending' is Ask to Buy — the transaction lands later through the
- * purchase-updated listener).
+ * receipt server-side + refresh the subscription store. Returns the honest
+ * {@link StorePurchaseOutcome} so the caller drives its own copy ('cancelled'
+ * is a normal outcome, not an error; 'pending' is Ask to Buy — the transaction
+ * lands later through the purchase-updated listener).
  *
  * Single-biller exclusivity runs FIRST, on freshly-hydrated state (never the
  * last render's view): while ANY paid method still owns the subscription —
@@ -139,23 +175,43 @@ export async function loadStoreOffer(config: PublicBillingConfig): Promise<Store
  * The same store routes to its own manage sheet ('already-subscribed'); any
  * OTHER method throws {@link StorePurchaseBlockedError} before a sheet opens.
  */
-export async function purchaseFromStore(
-	offer: StoreOffer
-): Promise<'purchased' | 'pending' | 'cancelled' | 'already-subscribed'> {
+export async function purchaseFromStore(offer: StoreOffer): Promise<StorePurchaseOutcome> {
 	const iap = runtime.iap();
 	if (!iap) throw new Error('Store purchases are not available here.');
 	await subscription.hydrate();
 	if (subscription.hasActivePaidSource) {
-		if (subscription.manageOn === offer.platform) return 'already-subscribed';
+		if (subscription.manageOn === offer.platform) {
+			return { outcome: 'already-subscribed', entitled: subscription.aiEntitled, synced: false };
+		}
 		throw new StorePurchaseBlockedError(subscription.manageOn);
 	}
 	const result = await iap.purchase(offer.product.id, {
 		appAccountToken: await iapAccountToken()
 	});
 	if (result.outcome === 'purchased' && result.purchase) {
-		await syncPurchase(result.purchase, offer.platform);
+		try {
+			await syncPurchase(result.purchase, offer.platform);
+			return { outcome: 'purchased', entitled: subscription.aiEntitled, synced: true };
+		} catch (e) {
+			if (isIapAccountMismatch(e)) {
+				// Delivered and definitively rejected — no retry will change it; the
+				// purchase stays attributed to its buyer (money-fairness), it just
+				// isn't THIS account's.
+				return {
+					outcome: 'purchased',
+					entitled: subscription.aiEntitled,
+					synced: true,
+					conflict: 'account-mismatch'
+				};
+			}
+			// The user HAS been charged and the receipt couldn't reach the server:
+			// buffer + retry in the background — never a bare post-charge error.
+			bufferPurchase(result.purchase, offer.platform);
+			scheduleFlushRetries();
+			return { outcome: 'purchased', entitled: subscription.aiEntitled, synced: false };
+		}
 	}
-	return result.outcome;
+	return { outcome: result.outcome, entitled: subscription.aiEntitled, synced: false };
 }
 
 /**

@@ -24,6 +24,7 @@
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import {
+		isIapAccountMismatch,
 		isStoreClient,
 		loadStoreOffer,
 		manageStoreSubscriptions,
@@ -227,16 +228,26 @@
 			if (storeClient) {
 				// Store payment sheet, in place — no navigation, no card form.
 				if (!offer) return;
-				const outcome = await purchaseFromStore(offer);
-				if (outcome === 'purchased') {
-					toast.success('You’re all set. Pendi AI is on.');
+				const res = await purchaseFromStore(offer);
+				if (res.outcome === 'purchased') {
+					// Celebrate only when the SERVER agrees; a charge the entitlement
+					// hasn't caught up with gets the honest "finishing setup" (the
+					// receipt retries in the background). Either way the wizard moves
+					// on — onboarding is never trapped behind billing.
+					if (res.conflict === 'account-mismatch')
+						toast.error(
+							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
+						);
+					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
+					else
+						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 					onDone();
-				} else if (outcome === 'pending') {
+				} else if (res.outcome === 'pending') {
 					// Ask to Buy: the approval lands later via the purchase-updated
 					// listener; onboarding continues on Free in the meantime.
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
 					onDone();
-				} else if (outcome === 'already-subscribed') {
+				} else if (res.outcome === 'already-subscribed') {
 					// Same store, still owning the sub — its manage sheet is the one
 					// compliant affordance; never a second charge. Continue on.
 					toast.info(`You already have a subscription through ${storeName}.`);
@@ -279,8 +290,12 @@
 			} else {
 				toast.message('No purchases to restore on this store account.');
 			}
-		} catch {
-			toast.error("Couldn't reach the store to restore just now.");
+		} catch (e) {
+			if (isIapAccountMismatch(e))
+				toast.error(
+					'That subscription is linked to a different Pendi account. Sign in with that account to use it.'
+				);
+			else toast.error("Couldn't reach the store to restore just now.");
 		} finally {
 			restoring = false;
 		}

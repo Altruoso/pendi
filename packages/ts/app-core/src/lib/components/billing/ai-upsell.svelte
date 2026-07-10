@@ -14,6 +14,7 @@
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import {
+		isIapAccountMismatch,
 		isStoreClient,
 		loadStoreOffer,
 		manageStoreSubscriptions,
@@ -143,11 +144,21 @@
 						return;
 					}
 				}
-				const outcome = await purchaseFromStore(offer);
-				if (outcome === 'purchased') toast.success('You’re all set. Pendi AI is on.');
-				else if (outcome === 'pending')
+				const res = await purchaseFromStore(offer);
+				if (res.outcome === 'purchased') {
+					// Only celebrate when the SERVER agrees the user is entitled —
+					// a charge the entitlement hasn't caught up with yet gets the
+					// honest "finishing setup" (the receipt retries in the background).
+					if (res.conflict === 'account-mismatch')
+						toast.error(
+							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
+						);
+					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
+					else
+						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
+				} else if (res.outcome === 'pending')
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
-				else if (outcome === 'already-subscribed') {
+				else if (res.outcome === 'already-subscribed') {
 					// Same store, still owning the sub — route to its manage sheet
 					// (the one compliant affordance), never a second charge.
 					toast.info(`You already have a subscription through ${storeName}.`);
@@ -178,8 +189,12 @@
 			const entitled = await restoreFromStore(offer?.platform);
 			if (entitled) toast.success('Subscription restored. Pendi AI is on.');
 			else toast.message('No purchases to restore on this store account.');
-		} catch {
-			toast.error("Couldn't reach the store to restore just now.");
+		} catch (e) {
+			if (isIapAccountMismatch(e))
+				toast.error(
+					'That subscription is linked to a different Pendi account. Sign in with that account to use it.'
+				);
+			else toast.error("Couldn't reach the store to restore just now.");
 		} finally {
 			restoring = false;
 		}

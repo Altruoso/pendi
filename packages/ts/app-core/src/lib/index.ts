@@ -33,6 +33,7 @@ export {
 // Store-IAP purchase flow (mobile clients with an IapBridge — #99/#100). The
 // shell calls initStorePurchaseSync() once after wiring the runtime.
 export {
+	isIapAccountMismatch,
 	isStoreClient,
 	loadStoreOffer,
 	manageStoreSubscriptions,
@@ -43,7 +44,8 @@ export {
 	storeDevicePlatform,
 	StorePurchaseBlockedError,
 	type StoreAvailability,
-	type StoreOffer
+	type StoreOffer,
+	type StorePurchaseOutcome
 } from './store-purchase.js';
 // The single-biller compliance matrix (Apple 3.1.1 / Play parity): one pure
 // function decides the ONE manage affordance a client may offer for a sub.
