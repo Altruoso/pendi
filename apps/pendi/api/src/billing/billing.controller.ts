@@ -22,6 +22,7 @@ import {
   EntitlementService,
   RcReceiptRejectedError,
   RevenueCatBillingProvider,
+  verifyIapAccountToken,
 } from '@pendi/billing';
 
 /**
@@ -74,6 +75,11 @@ export class BillingController {
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const { fetchToken, platform, productId } = parsed.data;
     if (fetchToken) {
+      // Account attribution check, BEFORE the receipt reaches RevenueCat: a
+      // StoreKit receipt stamped with another user's appAccountToken 409s
+      // (IAP_ACCOUNT_MISMATCH) instead of being re-attributed to this account;
+      // tokenless/opaque receipts pass. See verifyIapAccountToken.
+      await verifyIapAccountToken(fetchToken, userId);
       try {
         await this.rc.submitReceipt(userId, {
           fetchToken,

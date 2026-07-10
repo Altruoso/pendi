@@ -4595,6 +4595,47 @@ export type AccessCode = z.infer<typeof AccessCode>;
 export const RedeemCodeRequest = z.object({ code: z.string().min(1) });
 export type RedeemCodeRequest = z.infer<typeof RedeemCodeRequest>;
 
+// ── IAP account attribution (StoreKit appAccountToken / Play obfuscated id) ──
+// StoreKit only accepts a UUID, so the client derives one DETERMINISTICALLY
+// from the Pendi userId (UUIDv5 under this fixed namespace) — the same user
+// always attributes to the same token, letting the server correlate a bare
+// store transaction back to the account AND verify a submitted receipt was
+// bought by the signed-in user. Shared here so client and server can never
+// drift; the constant is pinned byte-identical by a test.
+
+export const PENDI_IAP_NAMESPACE = "9f2c1af4-52fd-4f6b-9a83-6c5c5d9f6c21";
+
+/** WebCrypto/TextEncoder reached structurally through globalThis: this package
+ *  compiles with the bare ES lib (no DOM, no node types), but both globals
+ *  exist at runtime in every supported environment (browsers, WebViews,
+ *  node >= 19). */
+type IapGlobals = {
+  crypto: {
+    subtle: { digest(alg: string, data: Uint8Array): Promise<ArrayBuffer> };
+  };
+  TextEncoder: new () => { encode(s: string): Uint8Array };
+};
+
+/** RFC 4122 v5 (SHA-1, name-based) UUID via WebCrypto — byte-identical on the
+ *  browser (app-core) and node (API), which is the whole point. */
+export async function uuidV5(name: string, namespace: string): Promise<string> {
+  const g = globalThis as unknown as IapGlobals;
+  const ns = namespace.replace(/-/g, "");
+  const nsBytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i++)
+    nsBytes[i] = parseInt(ns.slice(i * 2, i * 2 + 2), 16);
+  const nameBytes = new g.TextEncoder().encode(name);
+  const data = new Uint8Array(nsBytes.length + nameBytes.length);
+  data.set(nsBytes);
+  data.set(nameBytes, nsBytes.length);
+  const hash = new Uint8Array(await g.crypto.subtle.digest("SHA-1", data));
+  const b = hash.slice(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x50; // version 5
+  b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /** `POST /billing/iap/validate` — the client asks the server to reconcile its
  *  store purchase via RevenueCat (the server never trusts the client receipt). */
 export const IapValidateRequest = z.object({

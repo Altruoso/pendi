@@ -35,6 +35,11 @@ export {
   summarizeSubscription,
 } from "./subscription-summary";
 export { trialWindow, type TrialWindow } from "./trial-budget";
+export {
+  extractAppAccountToken,
+  IAP_ACCOUNT_MISMATCH,
+  verifyIapAccountToken,
+} from "./storekit";
 export { CompCodeProvider } from "./providers/comp-code.provider";
 export {
   DodoBillingProvider,
