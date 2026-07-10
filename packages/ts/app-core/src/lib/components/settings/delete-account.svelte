@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -13,12 +14,51 @@
 	import { TriangleAlert } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
+	import { subscription } from '$lib/subscription.svelte.js';
+	import { manageStoreSubscriptions } from '$lib/store-purchase.js';
+	import { storeDisplayName } from '$lib/manage-routing.js';
 
 	// On-device there is no account or server: "delete" means erasing this
 	// device's local profile + embedded data, confirmed by the typed phrase.
 	const onDevice = runtime.mode() === 'on-device';
 
 	let open = $state(false);
+
+	// Store-billing awareness: deleting the Pendi account CANNOT cancel an App
+	// Store / Google Play subscription — only the user can, in their store
+	// account — so a store-billed user gets a loud warning (never a block:
+	// deletion stays available, per Apple 5.1.1(v)). Hydrate fresh entitlement
+	// and probe which store THIS device buys through (the in-app manage sheet
+	// may only open for the matching platform). Hosted accounts only.
+	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
+	onMount(() => {
+		if (onDevice) return;
+		void subscription.hydrate();
+		void runtime
+			.iap()
+			?.isSupported()
+			.then((s) => {
+				if (s.supported && s.platform !== 'unsupported') devicePlatform = s.platform;
+			})
+			.catch(() => undefined);
+	});
+	const storeBilled = $derived.by(() => {
+		if (onDevice) return undefined;
+		const on = subscription.manageOn;
+		return on === 'ios' || on === 'android' ? on : undefined;
+	});
+	const storeName = $derived(storeBilled ? storeDisplayName(storeBilled) : '');
+	let managing = $state(false);
+	async function manageInStore() {
+		managing = true;
+		try {
+			await manageStoreSubscriptions();
+		} catch {
+			toast.error('Could not open the store subscription settings.');
+		} finally {
+			managing = false;
+		}
+	}
 
 	// Whether the account has a password (a `credential` provider) decides which
 	// confirmation the dialog asks for. On any error, assume it does — so the
@@ -143,6 +183,32 @@
 				{/await}
 			</Dialog.Description>
 		</Dialog.Header>
+
+		{#if storeBilled}
+			<!-- Warns, never blocks (Apple 5.1.1(v)): we cannot cancel a store sub
+			     for the user, so say it plainly before the account disappears. -->
+			<div class="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+				<TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-600" />
+				<div class="min-w-0 space-y-2">
+					<p class="text-sm">
+						Your Pendi AI subscription is billed through {storeName}. Deleting your Pendi account
+						does not cancel it – {storeName} will keep charging you. Cancel it in your {storeName}
+						subscriptions first.
+					</p>
+					{#if devicePlatform === storeBilled}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onclick={manageInStore}
+							disabled={managing}
+						>
+							{managing ? 'Opening…' : `Manage in ${storeName}`}
+						</Button>
+					{/if}
+				</div>
+			</div>
+		{/if}
 
 		{#await passwordCheck}
 			<p class="text-sm text-muted-foreground">One moment…</p>
