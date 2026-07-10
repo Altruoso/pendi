@@ -84,6 +84,9 @@ class SubscriptionStore {
 	get billingWarning(): string | undefined {
 		return this.current?.billingWarning;
 	}
+	/** While trialing: when the free window ends (provider-agnostic). For a FREE
+	 *  user still inside their one identity window (a returning delete →
+	 *  re-signup), the ORIGINAL window end. */
 	get trialEndsAt(): string | undefined {
 		return this.current?.trialEndsAt;
 	}
@@ -96,24 +99,15 @@ class SubscriptionStore {
 	get duplicateBilling(): boolean {
 		return this.current?.duplicateBilling ?? false;
 	}
-	/** Whether the user could still START a free trial (one per identity, barred
-	 *  for repeat/abuse signups). Drives the upsell CTA copy so a repeat signup is
-	 *  not promised a free trial it cannot get. Only meaningful while unentitled;
-	 *  defaults true when unknown (local, or a first-time signup). */
+	/** Whether this identity may still START — or resume — its ONE free trial:
+	 *  never trialed, or still inside the single 7-day window its first
+	 *  activation opened (one trial per identity, EVER; no cumulative budget).
+	 *  Drives the upsell CTA copy so a spent identity is never promised a trial.
+	 *  Only meaningful while unentitled; defaults true when unknown (local, or
+	 *  pre-hydrate). A returning eligible user's window end arrives as
+	 *  `trialEndsAt` — render "runs until {date}", never a fresh 7 days. */
 	get trialEligible(): boolean {
 		return this.local ? true : (this.dto?.trialEligible ?? true);
-	}
-	/** For a currently-trialing user: when the FREE window ends (a returning user's
-	 *  shortened cumulative window). Undefined when not trialing or in local mode. */
-	get trialAccessUntil(): string | undefined {
-		return this.current?.trialAccessUntil;
-	}
-	/** Present when this identity has PRIOR trial history (a delete → re-signup):
-	 *  what's left of the cumulative 7-day / token budget. Lets the upsell say
-	 *  "welcome back, X left" (or "already used") instead of promising a fresh
-	 *  trial. Undefined for a first-ever signup or in local mode. */
-	get priorTrial(): EntitlementDTO['priorTrial'] {
-		return this.local ? undefined : this.dto?.priorTrial;
 	}
 
 	/** True while the user has AI, but a card/dunning issue needs attention. */

@@ -109,24 +109,37 @@
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
 	const fullTrialDays = $derived(config?.trialDays ?? 7);
 
-	// Returning identity (a prior delete → re-signup): the free-trial budget is
-	// cumulative, so we never promise a fresh window. `exhausted` → no free trial
-	// left (subscribe to turn AI back on); otherwise shorten the window to what
-	// actually remains, so the copy + the charge disclosure stay honest.
-	//
-	// On the STORE path the store enforces its own rule instead (one intro offer
-	// per Apple ID / Google account) and we can neither shorten nor re-grant it,
-	// so `introEligible` alone decides the trial copy there.
-	const prior = $derived(subscription.priorTrial);
-	const exhausted = $derived(storeClient ? !(offer?.introEligible ?? false) : !!prior?.exhausted);
-	const returning = $derived(!storeClient && !!prior);
+	// One trial per identity, EVER (server-enforced): `trialEligible` says
+	// whether this identity may still start — or resume — its single 7-day
+	// window. On the STORE path the store's intro-offer rule must ALSO pass:
+	// Apple/Google would happily run their own "free" period, but a spent
+	// identity gets no free access from us during it, so the copy must never
+	// promise one. `exhausted` → a plain subscribe disclosure, decided BEFORE
+	// any payment sheet ever opens.
+	const eligible = $derived(subscription.trialEligible);
+	const exhausted = $derived(
+		storeClient ? !((offer?.introEligible ?? false) && eligible) : !eligible
+	);
+	// A returning identity still inside its window resumes the ORIGINAL end —
+	// every date/day below derives from it: "runs until {date}", never a fresh
+	// 7 days.
+	const windowEndsAt = $derived.by(() => {
+		if (exhausted) return undefined;
+		const iso = subscription.trialEndsAt;
+		if (!iso || Number.isNaN(Date.parse(iso))) return undefined;
+		return iso;
+	});
+	const resuming = $derived(!!windowEndsAt);
 	const trialDays = $derived.by(() => {
-		if (storeClient || !prior || prior.exhausted) return fullTrialDays;
-		return Math.min(fullTrialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
+		if (!windowEndsAt) return fullTrialDays;
+		const left = Math.round((Date.parse(windowEndsAt) - Date.now()) / 86_400_000);
+		return Math.min(fullTrialDays, Math.max(1, left));
 	});
 	const reminderInDays = $derived(Math.max(1, trialDays - 3));
 	const chargeDate = $derived.by(() => {
 		if (!config) return '';
+		// A resumed window charges at the ORIGINAL end, not today + trialDays.
+		if (windowEndsAt) return df.format(new Date(Date.parse(windowEndsAt)));
 		const d = today(getLocalTimeZone()).add({ days: trialDays });
 		return df.format(d.toDate(getLocalTimeZone()));
 	});
@@ -347,7 +360,7 @@
 			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
 				<Sparkles class="size-6 text-primary" />
 			</div>
-			{#if returning}
+			{#if resuming}
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
@@ -357,7 +370,7 @@
 					Pendi AI is coming here soon
 				{:else if exhausted}
 					Turn Pendi AI back on
-				{:else if returning}
+				{:else if resuming}
 					{trialDays} {trialDays === 1 ? 'day' : 'days'} of free trial left
 				{:else}
 					Try Pendi AI free for {trialDays} days
@@ -372,11 +385,11 @@
 					everything else in Pendi works, and this step will light up when they arrive.
 				{:else if exhausted}
 					{storeClient
-						? 'This store account has already used its free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way.'
-						: "You've already used your free trial on this account. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
-				{:else if returning}
-					Your free trial picks up where it left off. Pendi AI shapes your days around you, and the
-					rest of Pendi works either way.
+						? "A free trial isn't available here – it's one per person, and it's been used. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."
+						: "You've already used your free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
+				{:else if resuming}
+					Your free trial is still open – it runs until {chargeDate}. Pendi AI shapes your days
+					around you, and the rest of Pendi works either way.
 				{:else}
 					Invest in your days up front. Pendi AI shapes them around you, and the rest of Pendi works
 					either way.
@@ -417,18 +430,17 @@
 					<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
 					<p class="mt-2 text-sm text-muted-foreground">
 						{#if storeClient}
-							A free trial isn't available on this store account (it's one per account, and it's
-							been used). Subscribe to turn Pendi AI on — you're billed {price}/{interval} through
+							A free trial isn't available here (it's one per person, and it's been used). Subscribe
+							to turn Pendi AI on – you're billed {price}/{interval} through
 							{storeName} and can cancel anytime in your {storeName} subscriptions.
 						{:else}
-							No free trial this time, it's already been used on this account. Subscribe to turn
-							Pendi AI back on. Your card is charged {price}/{interval} and you can cancel anytime in
-							Settings.
+							No free trial this time, it's already been used. Subscribe to turn Pendi AI back on.
+							Your card is charged {price}/{interval} and you can cancel anytime in Settings.
 						{/if}
 					</p>
 				{:else}
 					<p class="text-sm font-medium">
-						{#if returning}
+						{#if resuming}
 							{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
 						{:else}
 							{trialDays}-day free trial, then {price}/{interval}
@@ -498,6 +510,8 @@
 						{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
 					{:else if exhausted}
 						Subscribe for {price}/{interval}
+					{:else if resuming}
+						Resume free trial
 					{:else}
 						Start {trialDays}-day free trial
 					{/if}

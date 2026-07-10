@@ -76,41 +76,47 @@
 	// the old method fully ended.
 	const blocked = $derived(!subscription.aiEntitled && subscription.hasActivePaidSource);
 
-	// Trial framing adapts to the identity's cumulative budget so we never over- or
-	// under-promise: a first-timer gets the full free trial; a returning user with
-	// budget left gets their REMAINING window; an exhausted/abuse identity is shown
-	// a plain subscribe (the server would deny a fresh trial anyway). On the store
-	// path the store enforces its own one-intro-per-account rule instead.
+	// One trial per identity, EVER: `trialEligible` is the server's verdict
+	// (never trialed, or still inside the single 7-day window the first
+	// activation opened). On the store path the STORE's intro-offer rule must
+	// ALSO pass — Apple/Google would happily run their own "free" period, but a
+	// spent identity gets no free access from us during it, so promising a
+	// trial there would be a lie. The verdict lands BEFORE any payment sheet.
 	const eligible = $derived(subscription.trialEligible);
-	const prior = $derived(subscription.priorTrial);
-	const partialDays = $derived.by(() => {
-		if (storeClient || !prior || prior.exhausted || !config) return 0;
-		return Math.min(config.trialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
+	const canTrial = $derived(storeClient ? (offer?.introEligible ?? false) && eligible : eligible);
+	// A returning identity still inside its window resumes the ORIGINAL end —
+	// copy says "runs until {date}", never a fresh 7 days.
+	const windowEndsAt = $derived.by(() => {
+		if (!canTrial) return undefined;
+		const iso = subscription.trialEndsAt;
+		if (!iso || Number.isNaN(Date.parse(iso))) return undefined;
+		return iso;
 	});
-	// Can still start a (possibly shortened) free trial: a first-timer, or a
-	// returning user whose cumulative window isn't spent yet.
-	const canTrial = $derived(
-		storeClient ? (offer?.introEligible ?? false) : eligible || partialDays > 0
+	// The honest "no trial" explainer, only once we truly KNOW it (post-hydrate
+	// for the identity rule, post-offer for the store rule) — never a loading
+	// flash claiming a first-timer's trial was used.
+	const trialSpent = $derived(
+		(subscription.loaded && !eligible) || (storeClient && !!offer && !offer.introEligible)
 	);
 	const ctaLabel = $derived(canTrial ? 'Start free trial' : 'Subscribe');
 	const storeName = $derived(storeDisplayName(offer?.platform ?? devicePlatform ?? 'ios'));
 	const priceLine = $derived.by(() => {
 		if (!config?.enabled) return '';
-		if (storeClient) {
-			if (!offer) return '';
-			const p = offer.product.displayPrice;
-			const per = billingIntervalShort(config.price);
-			return canTrial
-				? `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`
-				: `${p}/${per}. Cancel anytime.`;
-		}
-		const p = formatBillingPrice(config.price);
+		const p = storeClient ? offer?.product.displayPrice : formatBillingPrice(config.price);
+		if (!p) return '';
 		const per = billingIntervalShort(config.price);
-		if (eligible) return `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`;
-		if (partialDays > 0)
-			return `${partialDays} ${partialDays === 1 ? 'day' : 'days'} of trial left, then ${p}/${per}. Cancel anytime.`;
-		return `${p}/${per}. Cancel anytime.`;
+		if (!canTrial) return `${p}/${per}. Cancel anytime.`;
+		return windowEndsAt
+			? `Your free trial runs until ${fmtDate(windowEndsAt)}, then ${p}/${per}. Cancel anytime.`
+			: `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`;
 	});
+
+	function fmtDate(iso: string): string {
+		return new Intl.DateTimeFormat(undefined, {
+			month: 'long',
+			day: 'numeric'
+		}).format(Date.parse(iso));
+	}
 
 	onMount(async () => {
 		// Fresh entitlement first (coalesced with any in-flight hydrate): the
@@ -242,6 +248,14 @@
 	{:else}
 		{#if priceLine}
 			<p class="mt-3 text-sm font-medium">{priceLine}</p>
+		{/if}
+		{#if trialSpent}
+			<!-- The one-per-identity verdict, stated BEFORE any payment sheet: a
+			     store "free" period would grant no Pendi AI access to a spent
+			     identity, so the CTA reads Subscribe and nothing promises free. -->
+			<p class="mt-2 max-w-sm text-xs text-muted-foreground">
+				No free trial this time – it's one per person, and it's been used.
+			</p>
 		{/if}
 
 		<Button class="mt-5" onclick={trial} disabled={starting}>
