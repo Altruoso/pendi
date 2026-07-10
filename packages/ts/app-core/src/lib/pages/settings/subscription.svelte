@@ -12,6 +12,8 @@
 		formatBillingPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
+	import { isStoreClient } from '$lib/store-purchase.js';
+	import { manageAffordance } from '$lib/manage-routing.js';
 	import AiUpsell from '$lib/components/billing/ai-upsell.svelte';
 
 	// The user-facing billing home. Read/manage the same one-record entitlement the
@@ -72,16 +74,24 @@
 
 	const statusLine = $derived.by(() => {
 		const s = subscription;
-		if (s.tier === 'comp') return 'Pendi AI is on, on the house.';
+		if (s.tier === 'comp') {
+			// Comp + a still-live paid method can coexist (a promo/reviewer code on
+			// top of a real sub) — say so, or the user forgets they are still billed.
+			return s.hasActivePaidSource
+				? 'Pendi AI is on, on the house. Your paid subscription still bills separately – manage or cancel it below.'
+				: 'Pendi AI is on, on the house.';
+		}
 		if (s.status === 'grace') return 'There is a payment issue. Update your card to keep Pendi AI.';
+		// A scheduled cancellation outranks the trial/renews lines: any provider's
+		// `canceled` status (or Dodo's explicit flag) means "ends at period close".
+		if (s.status === 'canceled' || s.cancelAtPeriodEnd)
+			return s.expiresAt
+				? `Set to cancel ${fmt(s.expiresAt)}. You keep Pendi AI until then.`
+				: 'Set to cancel at the end of this period. You keep Pendi AI until then.';
 		if (s.tier === 'trial')
 			return s.trialEndsAt
 				? `Free trial ends ${fmt(s.trialEndsAt)}.`
 				: 'Your free trial is active.';
-		if (s.cancelAtPeriodEnd)
-			return s.expiresAt
-				? `Set to cancel ${fmt(s.expiresAt)}. You keep Pendi AI until then.`
-				: 'Set to cancel at the end of this period. You keep Pendi AI until then.';
 		return s.expiresAt ? `Renews ${fmt(s.expiresAt)}.` : 'Pendi AI is on.';
 	});
 
@@ -106,6 +116,14 @@
 			? 'Manage or cancel in the App Store: open Settings, tap your name, then Subscriptions.'
 			: 'Manage or cancel in Google Play: open the Play Store, tap your profile, then Payments & subscriptions.'
 	);
+	// A WEB client may LINK OUT to the store's account subscriptions page (the
+	// anti-steering rule binds store apps, not the web); a store client looking
+	// at the OTHER store's sub stays text-only guidance.
+	const storeAccountUrl = $derived.by(() => {
+		if (isStoreClient()) return undefined;
+		const a = manageAffordance('web', subscription.manageOn);
+		return a.kind === 'store-link' ? a.url : undefined;
+	});
 
 	async function portal() {
 		opening = true;
@@ -210,10 +228,15 @@
 					</p>
 				</div>
 				<div class="flex flex-wrap gap-2">
-					<Button variant="outline" size="sm" onclick={portal} disabled={opening}>
-						<CreditCard class="size-4" />
-						{opening ? 'Opening…' : 'Open billing portal'}
-					</Button>
+					{#if !isStoreClient()}
+						<!-- The Dodo portal is an EXTERNAL billing URL — never rendered
+						     inside a store client (Apple 3.1.1 / Play parity); the emailed
+						     link below is the compliant path there. -->
+						<Button variant="outline" size="sm" onclick={portal} disabled={opening}>
+							<CreditCard class="size-4" />
+							{opening ? 'Opening…' : 'Open billing portal'}
+						</Button>
+					{/if}
 					<Button variant="ghost" size="sm" onclick={emailLink} disabled={emailing}>
 						<Mail class="size-4" />
 						{emailing ? 'Sending…' : 'Email me a management link'}
@@ -244,6 +267,19 @@
 			<div class="rounded-xl border p-4">
 				<p class="font-medium">Manage your subscription</p>
 				<p class="mt-1 text-sm text-muted-foreground">{storeText}</p>
+				{#if storeAccountUrl}
+					<Button
+						class="mt-3"
+						variant="outline"
+						size="sm"
+						href={storeAccountUrl}
+						target="_blank"
+						rel="noreferrer"
+					>
+						<CreditCard class="size-4" />
+						{subscription.manageOn === 'ios' ? 'Manage in the App Store' : 'Manage in Google Play'}
+					</Button>
+				{/if}
 			</div>
 		{:else if subscription.tier !== 'comp'}
 			<div class="rounded-xl border p-4">
