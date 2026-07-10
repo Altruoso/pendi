@@ -127,6 +127,35 @@ export class SubscriptionRepository extends BaseRepository {
     });
   }
 
+  /**
+   * Paid sources whose stored `expiresAt` LAPSED without any terminal webhook
+   * arriving (lost EXPIRATION/cancel event, missed renewal) — the self-heal
+   * cron reconciles each against the provider and either refreshes a renewed
+   * payer or closes the lapse. Bounded to lapses within `[cutoff, now)` so one
+   * cron tick never trawls the full historical backlog (older rows have long
+   * been treated as inactive by the read path). `paused` is rc-only: an
+   * Android pause keeps a bounded grant that must also close when it lapses.
+   */
+  async findLapsedPaid(
+    nowIso: string,
+    cutoffIso: string,
+  ): Promise<SubscriptionRecord[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id FROM subscription
+         WHERE (dodo.status IN ['active','trialing','canceled']
+                 AND dodo.expiresAt != NONE
+                 AND dodo.expiresAt < $now AND dodo.expiresAt > $cutoff)
+            OR (rc.status IN ['active','trialing','canceled','paused']
+                 AND rc.expiresAt != NONE
+                 AND rc.expiresAt < $now AND rc.expiresAt > $cutoff);`,
+      { now: nowIso, cutoff: cutoffIso },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as SubscriptionRecord] : [];
+    });
+  }
+
   /** Dodo subs currently WITHIN a dunning window (grace, not yet lapsed) — the
    *  reminders cron nudges these to update their card so a fixable payment
    *  failure doesn't silently churn them. Dodo only (a store sub self-manages

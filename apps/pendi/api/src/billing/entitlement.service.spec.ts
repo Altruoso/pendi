@@ -768,6 +768,33 @@ describe('EntitlementService.expireGraceSource', () => {
     expect(patch.aiEntitled).toBe(true);
   });
 
+  it('writes a PAUSED remote honestly instead of force-expiring it (self-heal)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    // The lapsed local sub is actually PAUSED remotely with a future bound —
+    // the honest state to store (isSourceActive grants it until the bound and
+    // fails closed on a boundless pause), not a forced 'expired'.
+    const until = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'paused',
+          subId: 'sub-1',
+          expiresAt: until,
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('paused');
+    expect(patch.aiEntitled).toBe(true); // bounded pause: paid through `until`
+  });
+
   it('expires (never resurrects) a deny-listed user even if the sub reads active', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({

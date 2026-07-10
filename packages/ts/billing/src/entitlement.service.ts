@@ -906,11 +906,15 @@ export class EntitlementService implements OnApplicationBootstrap {
       const remote = provider?.getRemoteState
         ? await provider.getRemoteState(userId).catch(() => null)
         : null;
+      // `paused` counts as recoverable state to WRITE (isSourceActive grants it
+      // only until its bound and fails closed on a boundless pause), so an
+      // Android pause observed at reconcile isn't force-expired prematurely.
       if (
         remote &&
         (remote.status === "active" ||
           remote.status === "trialing" ||
-          remote.status === "canceled")
+          remote.status === "canceled" ||
+          remote.status === "paused")
       ) {
         // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
         // must NEVER resurrect a stored refunded/disputed source or write past a

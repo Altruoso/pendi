@@ -10,6 +10,11 @@ import { BillingDeletionService, EntitlementService } from '@pendi/billing';
  *  tombstone for manual inspection (it never re-grants entitlement regardless). */
 const MAX_CANCEL_ATTEMPTS = 12;
 
+/** How far back the lapsed-paid self-heal scans. Anything older has been
+ *  treated as inactive by the read path for days already; a bounded window
+ *  keeps the hourly scan from trawling the full historical backlog. */
+const SELF_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Reconcile the two states that have NO provider webhook to announce them:
  *  - comp sources past `expiresAt` (access codes just lapse — no callback), and
@@ -52,6 +57,43 @@ export class BillingCronService {
         rec.rc?.status === 'grace' &&
         rec.rc.graceUntil &&
         rec.rc.graceUntil < nowIso
+      ) {
+        await this.ent.expireGraceSource(rec.id, 'rc');
+      }
+    }
+  }
+
+  /**
+   * Self-heal for LOST provider webhooks: a paid source whose stored
+   * `expiresAt` lapsed while its status still reads live (active / trialing /
+   * canceled / rc paused) means either the renewal webhook was missed (the
+   * payer is still paying — refresh them) or the terminal webhook was missed
+   * (the sub really ended — close it). `expireGraceSource` already does
+   * exactly that arbitration: reconcile-via-GET under the per-user apply lock,
+   * write a genuinely-live remote state, otherwise expire. The read path
+   * treats a lapsed source as inactive immediately, so this only heals the
+   * STORED record (and un-revokes a still-paying customer) — hourly is plenty.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async selfHealLapsedPaid(): Promise<void> {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const cutoffIso = new Date(now.getTime() - SELF_HEAL_WINDOW_MS)
+      .toISOString();
+    const live = ['active', 'trialing', 'canceled'];
+    for (const rec of await this.subs.findLapsedPaid(nowIso, cutoffIso)) {
+      if (!rec.id) continue;
+      const lapsed = (s?: { status?: string; expiresAt?: string }): boolean =>
+        !!s?.status &&
+        !!s.expiresAt &&
+        s.expiresAt < nowIso &&
+        s.expiresAt > cutoffIso;
+      if (lapsed(rec.dodo) && live.includes(rec.dodo?.status ?? '')) {
+        await this.ent.expireGraceSource(rec.id, 'dodo');
+      }
+      if (
+        lapsed(rec.rc) &&
+        [...live, 'paused'].includes(rec.rc?.status ?? '')
       ) {
         await this.ent.expireGraceSource(rec.id, 'rc');
       }
