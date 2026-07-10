@@ -19,7 +19,7 @@ IapBridge (@pendi/app-core/iap-bridge.ts — web-safe contract)
         ▼
 tauri-plugin-purchases  (~/Projects/tauri-plugin-purchases — own repo)
         ▼
-StoreKit 2 (iOS 15+; Android rejects until Play Billing, #99)
+StoreKit 2 (iOS 15+; Android = Google Play Billing, see ANDROID_IAP.md)
 ```
 
 - **Crate/npm**: `tauri-plugin-purchases` / `@spicavi/tauri-plugin-purchases`
