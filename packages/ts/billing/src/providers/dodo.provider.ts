@@ -240,7 +240,11 @@ export class DodoBillingProvider implements BillingProvider {
       currentPeriodEnd: nextBilling,
       expiresAt: nextBilling,
       graceUntil,
-      trialEndsAt: status === "trialing" ? nextBilling : undefined,
+      // `trialActive` (has trial days AND never charged), not the derived
+      // status: cancelling auto-renew mid-trial yields status `canceled`, and
+      // the one-trial-window verdict in writeFromEvent must still see the
+      // uncharged trial or a cancel-during-trial bypasses noFreeTrial.
+      trialEndsAt: trialActive ? nextBilling : undefined,
       cancelAtPeriodEnd: !!s.cancel_at_next_billing_date,
       customerId: s.customer?.customer_id ?? s.customer_id,
       subId: s.subscription_id ?? undefined,

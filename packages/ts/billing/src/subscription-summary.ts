@@ -32,14 +32,18 @@ export interface SubscriptionSummary {
  *  (a returning identity resumes the original window, never a fresh one). This
  *  is THE shared trial-aware gate — `EntitlementService` delegates to it, so
  *  the summary/tier and the real entitlement decision can never disagree (the
- *  `{tier:trial, aiEntitled:false}` contradiction the specs forbid). Guarded on
- *  `status==="trialing"` so comp/active/rc are unaffected. */
+ *  `{tier:trial, aiEntitled:false}` contradiction the specs forbid). The gates
+ *  apply to `trialing` AND `canceled`: cancelling auto-renew mid-trial rewrites
+ *  the source to `canceled` with expiry = trial end, which would otherwise
+ *  bypass the one-trial window entirely (repeatable free access). The flags are
+ *  only ever stamped on trial-minted sources, so a paid-then-canceled source
+ *  (flags absent) keeps its paid period untouched. */
 export function paidSourceGrants(
   s: DodoSource | RcSource | undefined,
   nowMs: number,
 ): boolean {
   if (!s) return false;
-  if (s.status === "trialing") {
+  if (s.status === "trialing" || s.status === "canceled") {
     if ((s as { noFreeTrial?: boolean }).noFreeTrial) return false;
     const cut = (s as { trialAccessUntil?: string }).trialAccessUntil;
     if (cut && nowMs >= Date.parse(cut)) return false; // cumulative time spent

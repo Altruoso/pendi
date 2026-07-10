@@ -175,6 +175,20 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     expect(evt?.expiresAt).toBe(FUTURE);
   });
 
+  it('keeps the trial signal on a CANCELED-during-trial state (one-window verdict input)', async () => {
+    // Auto-renew turned off mid-trial: status is canceled, but the period is
+    // still an uncharged trial — trialEndsAt must survive so writeFromEvent
+    // can run the one-trial-window verdict on the rewrite.
+    const evt = await getState(
+      subscriberBody({
+        period_type: 'trial',
+        unsubscribe_detected_at: PAST,
+      }),
+    );
+    expect(evt?.status).toBe('canceled');
+    expect(evt?.trialEndsAt).toBe(FUTURE);
+  });
+
   it('maps refunded_at to refunded even with a future expiry', async () => {
     const evt = await getState(subscriberBody({ refunded_at: PAST }));
     expect(evt?.status).toBe('refunded');
@@ -340,6 +354,25 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     expect(renewal.freshPurchase).toBeUndefined();
     // …and a fresh purchase is not a reversal (it never clears the abuse flag).
     expect(initial.reversal).toBeUndefined();
+  });
+
+  it('keeps the trial signal on a CANCELLATION webhook inside the trial period', () => {
+    const until = Date.now() + 3 * 86_400_000;
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'CANCELLATION',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        period_type: 'TRIAL',
+        cancellation_reason: 'UNSUBSCRIBE',
+        expiration_at_ms: until,
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.status).toBe('canceled');
+    // The uncharged-trial signal survives the canceled status, so the server's
+    // one-trial-window verdict still runs on the rewrite.
+    expect(evt.trialEndsAt).toBe(new Date(until).toISOString());
   });
 
   it('maps TEMPORARY_ENTITLEMENT_GRANT to a time-bounded active', () => {

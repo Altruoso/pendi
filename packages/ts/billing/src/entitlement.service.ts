@@ -1274,7 +1274,16 @@ export class EntitlementService implements OnApplicationBootstrap {
     // fresh grace entry from a non-grace status, still gets a new window).
     const prior = (
       rec as Partial<
-        Record<SourceKey, { status?: SubStatus; graceUntil?: string }>
+        Record<
+          SourceKey,
+          {
+            status?: SubStatus;
+            subId?: string;
+            graceUntil?: string;
+            noFreeTrial?: boolean;
+            trialAccessUntil?: string;
+          }
+        >
       >
     )[key];
     if (
@@ -1285,13 +1294,45 @@ export class EntitlementService implements OnApplicationBootstrap {
       (source as { graceUntil?: string }).graceUntil = prior.graceUntil;
     }
 
+    // Carry the trial-window verdict across a same-sub status rewrite (like the
+    // grace anchor above): eventToSource rebuilds the source from the event
+    // alone, so a trialing→canceled rewrite (auto-renew turned off mid-trial)
+    // would drop noFreeTrial/trialAccessUntil and hand a spent identity free
+    // access until the trial's end. Explicit — never rely on the DB's MERGE
+    // semantics to keep the flags. Scoped to trial-context statuses on BOTH
+    // sides so a PAID sub's cancel can never inherit a stale withholding flag;
+    // the verdict block below re-derives (and overwrites) whenever it runs.
+    const trialCtx = (s?: SubStatus): boolean =>
+      s === "trialing" || s === "canceled";
+    if (
+      trialCtx(source.status) &&
+      trialCtx(prior?.status) &&
+      !!prior?.subId &&
+      prior.subId === (source as { subId?: string }).subId
+    ) {
+      if (prior.noFreeTrial !== undefined) {
+        (source as { noFreeTrial?: boolean }).noFreeTrial = prior.noFreeTrial;
+      }
+      if (prior.trialAccessUntil !== undefined) {
+        (source as { trialAccessUntil?: string }).trialAccessUntil =
+          prior.trialAccessUntil;
+      }
+    }
+
     // One 7-day trial window per canonical identity — decided BEFORE persist so
     // the source carries the verdict. The FIRST trial activation stamps the
     // window set-once; it is valid until `trialStartedAt + trialDays` regardless
     // of deletes/tombstones (a returning identity within the window resumes the
     // ORIGINAL end — never a fresh 7 days); after the window, no free trial
     // ever (the user can still pay — `noFreeTrial` withholds only the freebie).
-    if (evt.status === "trialing") {
+    // Runs for `trialing` AND for a `canceled` event still inside an uncharged
+    // trial (evt.trialEndsAt set): cancelling auto-renew mid-trial must not
+    // skip the verdict, or the withheld/one-window state is lost and the
+    // identity's window is never even stamped.
+    if (
+      evt.status === "trialing" ||
+      (evt.status === "canceled" && evt.trialEndsAt)
+    ) {
       const email = await this.users.emailById(userId);
       if (!email && !this.trialReuseAllowed) {
         // Fail CLOSED: without the identity we cannot check the one-window
@@ -1299,6 +1340,7 @@ export class EntitlementService implements OnApplicationBootstrap {
         // (the user can still pay). Self-heals — a later webhook that resolves the
         // email re-grants the trial if the identity is genuinely eligible.
         (source as { noFreeTrial?: boolean }).noFreeTrial = true;
+        (source as { trialAccessUntil?: string }).trialAccessUntil = undefined;
         this.log.warn(
           `Trialing event for ${userId} with UNRESOLVED email: withholding free trial (cannot verify the trial window).`,
         );
@@ -1312,6 +1354,8 @@ export class EntitlementService implements OnApplicationBootstrap {
         const spent = w.hasHistory && w.remainingMs <= 0;
         if ((w.abuseFlag || spent) && !this.trialReuseAllowed) {
           (source as { noFreeTrial?: boolean }).noFreeTrial = true;
+          (source as { trialAccessUntil?: string }).trialAccessUntil =
+            undefined;
           this.log.warn(
             `Repeat/exhausted trial for ${userId}: free-trial access withheld until first charge.`,
           );
@@ -1321,11 +1365,15 @@ export class EntitlementService implements OnApplicationBootstrap {
           // a returning identity resumes its ORIGINAL window end; a first-ever
           // activation opens a fresh full window and stamps it set-once. Under
           // the dev reuse flag, grant the full window and record nothing.
+          // Eligible ⇒ explicitly CLEAR any carried/stale withholding flag —
+          // the verdict owns both keys whenever it runs (e.g. after an admin
+          // trial reset, the old noFreeTrial must not deny the fresh window).
           const until =
             w.hasHistory && w.endsAt && !this.trialReuseAllowed
               ? w.endsAt
               : new Date(now + totalMs).toISOString();
           (source as { trialAccessUntil?: string }).trialAccessUntil = until;
+          (source as { noFreeTrial?: boolean }).noFreeTrial = undefined;
           if (!w.hasHistory && !this.trialReuseAllowed) {
             await this.ledger.markTrialStarted({
               identity: email,

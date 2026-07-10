@@ -53,6 +53,34 @@ describe('DodoBillingProvider.buildEvent status mapping', () => {
     expect(typeof evt?.expiresAt).toBe('string');
   });
 
+  it('keeps the trial signal when a still-running trial is CANCELED (auto-renew off)', async () => {
+    const p = makeProvider();
+    // cancel_at_next_billing_date mid-trial → status canceled, but the period
+    // is still an uncharged trial: trialEndsAt must survive so the server's
+    // one-trial-window verdict runs on the rewrite (cancel-during-trial must
+    // not bypass noFreeTrial/trialAccessUntil).
+    const evt = await p.buildEvent(
+      {
+        type: 'subscription.updated',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        data: {
+          subscription_id: 'sub_3',
+          status: 'active',
+          cancel_at_next_billing_date: true,
+          trial_period_days: 7,
+          previous_billing_date: null,
+          next_billing_date: '2026-01-08T00:00:00.000Z',
+          customer: { customer_id: 'cus_3' },
+          metadata: { userId: 'u3' },
+        },
+      } as never,
+      'active',
+    );
+    expect(evt?.status).toBe('canceled');
+    expect(typeof evt?.trialEndsAt).toBe('string');
+    expect(evt?.cancelAtPeriodEnd).toBe(true);
+  });
+
   it('still maps a genuine trial (trial period, never charged) to trialing', async () => {
     const p = makeProvider();
     const evt = await p.buildEvent(

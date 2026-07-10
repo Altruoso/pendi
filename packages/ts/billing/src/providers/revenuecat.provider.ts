@@ -161,7 +161,11 @@ export class RevenueCatBillingProvider implements BillingProvider {
       status,
       expiresAt,
       graceUntil: status === "grace" ? graceUntil : undefined,
-      trialEndsAt: status === "trialing" ? expiresAt : undefined,
+      // Keyed on the PERIOD TYPE, not the derived status: an auto-renew-off
+      // trial reconciles to `canceled`, and writeFromEvent needs the trial
+      // signal on that event too or the one-trial-window verdict never runs
+      // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
+      trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
       store: ent.store ?? sub?.store,
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
@@ -271,6 +275,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
       status: trialing && status === "active" ? "trialing" : status,
       expiresAt,
       graceUntil,
+      // Keep the trial signal on NON-active statuses too: a CANCELLATION mid-
+      // trial maps to `canceled`, and the one-trial-window verdict only runs
+      // when the event still says "this is an uncharged trial period".
+      trialEndsAt: trialing ? expiresAt : undefined,
       store: evt.store,
       subId: evt.product_id,
       eventId:

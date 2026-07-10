@@ -632,6 +632,110 @@ describe('EntitlementService one-window trial enforcement', () => {
     expect(patch.rc.noFreeTrial).toBeUndefined();
   });
 
+  it('withholds across a CANCEL-DURING-TRIAL rewrite (canceled + trialEndsAt runs the verdict)', async () => {
+    const m = makeMocks();
+    // The spent identity's withheld trial source is already stored; the user
+    // turns auto-renew off mid-trial → the provider rewrites the source to
+    // `canceled` with expiry = trial end. That rewrite must NOT mint free
+    // access until the trial end (the exact one-window bypass).
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-cancel-trial',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('carries the withheld verdict onto a canceled rewrite that LOST the trial signal', async () => {
+    const m = makeMocks();
+    // Defense in depth: even when the canceled event carries no trialEndsAt
+    // (verdict cannot run), the prior same-sub flags travel with the rewrite
+    // instead of silently dropping.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        trialEndsAt: undefined,
+        eventId: 'evt-cancel-nosignal',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('stamps the one window even when the FIRST observed state is already canceled', async () => {
+    const m = makeMocks();
+    // User cancels before the activation webhook lands: the first event we see
+    // is canceled + an uncharged trial. The identity's single window must still
+    // be stamped (or they could trial again later), and an eligible first-timer
+    // keeps the free window they are entitled to.
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({ status: 'canceled', eventId: 'evt-cancel-first' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.aiEntitled).toBe(true); // first-timer keeps their one window
+    expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
+      expect.objectContaining({ identity: 'user@example.com', userId: 'u1' }),
+    );
+  });
+
+  it('never lets a PAID cancel inherit withholding flags (paid period untouched)', async () => {
+    const m = makeMocks();
+    // A charged subscriber cancels at period end: no trial signal, no flags on
+    // the prior ACTIVE source — access is kept until expiry, exactly as before.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-paid-cancel',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.aiEntitled).toBe(true);
+  });
+
   it('keeps a returning Free user inside the window trial-ELIGIBLE with the original end', async () => {
     const m = makeMocks();
     const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
