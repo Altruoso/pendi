@@ -124,14 +124,37 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const env: NormalizedSubEvent["environment"] = isSandbox
       ? "sandbox"
       : "production";
-    const expiresAt = ent.expires_date ?? undefined;
-    const active = !expiresAt || Date.parse(expiresAt) > Date.now();
+    // Full subscriber-state fidelity: derive the SAME lifecycle statuses the
+    // webhook path produces from the subscription object backing the
+    // entitlement, so a reconcile can never flatten trialing/grace/canceled/
+    // refunded down to a bare active/expired (which would erase graceUntil,
+    // mislabel a trial as paid, or resurrect a store refund). Ladder (most
+    // decisive first): refunded → grace (billing issue + a still-open grace
+    // window) → lapsed → canceled (auto-renew off; access until expiry) →
+    // trialing → active.
+    const now = Date.now();
+    const expiresAt = ent.expires_date ?? sub?.expires_date ?? undefined;
+    const graceUntil = sub?.grace_period_expires_date ?? undefined;
+    const inGrace =
+      !!sub?.billing_issues_detected_at &&
+      !!graceUntil &&
+      Date.parse(graceUntil) > now;
+    const lapsed = !!expiresAt && Date.parse(expiresAt) <= now;
+    let status: SubStatus;
+    if (sub?.refunded_at) status = "refunded";
+    else if (inGrace) status = "grace";
+    else if (lapsed) status = "expired";
+    else if (sub?.unsubscribe_detected_at) status = "canceled";
+    else if (sub?.period_type === "trial") status = "trialing";
+    else status = "active";
     return {
       provider: "rc",
       userId,
-      status: active ? "active" : "expired",
+      status,
       expiresAt,
-      store: ent.store,
+      graceUntil: status === "grace" ? graceUntil : undefined,
+      trialEndsAt: status === "trialing" ? expiresAt : undefined,
+      store: ent.store ?? sub?.store,
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
@@ -238,8 +261,22 @@ interface RcEntitlement {
   product_identifier?: string;
   store?: string;
 }
+/** The slice of RC's `GET /v1/subscribers` subscription object we read — the
+ *  lifecycle signals that let reconcile mirror the webhook statuses. */
 interface RcSubscription {
   is_sandbox?: boolean;
+  expires_date?: string | null;
+  /** `normal` | `trial` | `intro`. */
+  period_type?: string;
+  /** Set once the user turned auto-renew OFF (cancellation scheduled). */
+  unsubscribe_detected_at?: string | null;
+  /** Set while the store is retrying a failed renewal charge. */
+  billing_issues_detected_at?: string | null;
+  /** End of the store's billing-retry grace window, when one is granted. */
+  grace_period_expires_date?: string | null;
+  /** Set when the store refunded the purchase (immediate revoke). */
+  refunded_at?: string | null;
+  store?: string;
 }
 interface RcSubscriberResponse {
   subscriber?: {

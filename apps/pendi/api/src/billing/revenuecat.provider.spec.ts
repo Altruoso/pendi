@@ -100,3 +100,117 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Subscriber-state fidelity (reconcile-via-GET): the pull path must derive the
+ * SAME lifecycle statuses the webhook path produces — trialing / grace /
+ * canceled / refunded — instead of flattening everything to active/expired
+ * (which erased graceUntil, mislabeled trials as paid, and could resurrect a
+ * store refund through the reconcile override).
+ */
+describe('RevenueCatBillingProvider.getRemoteState', () => {
+  const FUTURE = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  const PAST = new Date(Date.now() - 5 * 86_400_000).toISOString();
+
+  type RcSub = Record<string, unknown>;
+  const subscriberBody = (sub?: RcSub, entOver: RcSub = {}) => ({
+    subscriber: {
+      entitlements: {
+        pendi_ai: {
+          expires_date: FUTURE,
+          product_identifier: 'app.pendi.ai.monthly',
+          store: 'app_store',
+          ...entOver,
+        },
+      },
+      subscriptions: sub ? { 'app.pendi.ai.monthly': sub } : {},
+    },
+  });
+
+  const getState = (body: unknown, status = 200) => {
+    mockFetch({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    } as Partial<Response>);
+    return makeProvider('sk_test').getRemoteState('u1');
+  };
+
+  it('returns null on a 404 (unknown subscriber)', async () => {
+    await expect(getState(undefined, 404)).resolves.toBeNull();
+  });
+
+  it('maps a missing entitlement to expired', async () => {
+    const evt = await getState({ subscriber: { entitlements: {} } });
+    expect(evt?.status).toBe('expired');
+  });
+
+  it('maps a trial-period subscription to trialing with trialEndsAt', async () => {
+    const evt = await getState(subscriberBody({ period_type: 'trial' }));
+    expect(evt?.status).toBe('trialing');
+    expect(evt?.trialEndsAt).toBe(FUTURE);
+    expect(evt?.expiresAt).toBe(FUTURE);
+  });
+
+  it('maps a billing issue with an OPEN grace window to grace + graceUntil', async () => {
+    const evt = await getState(
+      subscriberBody(
+        {
+          billing_issues_detected_at: PAST,
+          grace_period_expires_date: FUTURE,
+        },
+        // Grace often outlives the original expiry — grace must still win.
+        { expires_date: PAST },
+      ),
+    );
+    expect(evt?.status).toBe('grace');
+    expect(evt?.graceUntil).toBe(FUTURE);
+  });
+
+  it('maps auto-renew OFF (unsubscribe_detected_at) to canceled with access kept', async () => {
+    const evt = await getState(
+      subscriberBody({ unsubscribe_detected_at: PAST }),
+    );
+    expect(evt?.status).toBe('canceled');
+    expect(evt?.expiresAt).toBe(FUTURE);
+  });
+
+  it('maps refunded_at to refunded even with a future expiry', async () => {
+    const evt = await getState(subscriberBody({ refunded_at: PAST }));
+    expect(evt?.status).toBe('refunded');
+  });
+
+  it('maps a lapsed expiry (no open grace) to expired — even if unsubscribed or trial', async () => {
+    const evt = await getState(
+      subscriberBody(
+        {
+          period_type: 'trial',
+          unsubscribe_detected_at: PAST,
+          // Grace window that ALSO lapsed must not keep granting.
+          billing_issues_detected_at: PAST,
+          grace_period_expires_date: PAST,
+        },
+        { expires_date: PAST },
+      ),
+    );
+    expect(evt?.status).toBe('expired');
+  });
+
+  it('maps a plain live subscription to active', async () => {
+    const evt = await getState(subscriberBody({ period_type: 'normal' }));
+    expect(evt?.status).toBe('active');
+    expect(evt?.subId).toBe('app.pendi.ai.monthly');
+    expect(evt?.store).toBe('app_store');
+  });
+
+  it('reports sandbox from the backing subscription (env isolation)', async () => {
+    const evt = await getState(subscriberBody({ is_sandbox: true }));
+    expect(evt?.environment).toBe('sandbox');
+    const prod = await getState(subscriberBody({ is_sandbox: false }));
+    expect(prod?.environment).toBe('production');
+  });
+
+  it('throws on a transient API failure (applyEvent releases → provider retries)', async () => {
+    await expect(getState(undefined, 503)).rejects.toThrow('503');
+  });
+});
