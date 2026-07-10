@@ -84,6 +84,8 @@ jobs:
           # .env). PROD_URL must be HTTPS — release builds disable cleartext.
           PROD_ENABLED: "true"
           PROD_URL: ${{ vars.PROD_URL }}
+          # On-device/local mode OFF for distribution (also the `build` default).
+          PENDI_LOCAL_MODE: "false"
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         # app-store-connect export = a TestFlight/App Store-signed IPA. Use
         # `ad-hoc` instead for direct-install test builds.

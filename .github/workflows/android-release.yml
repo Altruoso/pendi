@@ -92,6 +92,10 @@ jobs:
           # release builds disable cleartext traffic, so it MUST be https.
           PROD_ENABLED: "true"
           PROD_URL: ${{ vars.PROD_URL }}
+          # On-device/local mode OFF for distribution: drops embedded SurrealDB
+          # (~60MB/ABI) and hides the flow. (Also the default for `build`, set
+          # explicitly here.)
+          PENDI_LOCAL_MODE: "false"
         # No --target: Tauri builds all four ABIs (arm64-v8a, armeabi-v7a,
         # x86, x86_64) into a universal bundle. Play splits it per device, so
         # extra ABIs cost testers no download size — only CI build time.

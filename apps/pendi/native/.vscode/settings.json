@@ -1,5 +1,7 @@
 {
 	"files.associations": {
 		"*.css": "tailwindcss"
-	}
+	},
+	"//": "local-mode is a default-OFF Cargo feature; analyze src-tauri/src/db.rs as if it's on.",
+	"rust-analyzer.cargo.features": ["local-mode"]
 }
