@@ -4351,6 +4351,10 @@ export const RcSource = z.object({
   subId: z.string().optional(),
   /** RC `store` field: app_store | play_store | mac_app_store | … */
   store: z.string().optional(),
+  /** Set at reconcile when RC reports MORE THAN ONE live store subscription
+   *  for this user (family sharing / cross-store races) — duplicate billing
+   *  the admin should resolve. Refreshed on every reconcile. */
+  multiStore: z.boolean().optional(),
 });
 export type RcSource = z.infer<typeof RcSource>;
 
@@ -4407,6 +4411,10 @@ export const NormalizedSubEvent = z.object({
    *  clears the abuse flag — a routine active/renewal (or a bare reconcile-GET)
    *  never does. */
   reversal: z.boolean().optional(),
+  /** RC reconcile only: MORE THAN ONE live store subscription backs this user
+   *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
+   *  so the duplicate-billing alert can fire. */
+  multiStore: z.boolean().optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
 
@@ -4421,9 +4429,16 @@ export function isSourceActive(
 ): boolean {
   if (!s) return false;
   if (s.status === "refunded" || s.status === "disputed") return false;
+  // `paused` (Android): the pause takes effect when the PAID period ends, so
+  // access is retained until `graceUntil ?? expiresAt` — the user paid for it.
+  // A boundless pause (no known end) fails CLOSED: unlike `active`, a paused
+  // sub is not being billed, so an unbounded grant would never expire.
+  if (s.status === "paused") {
+    const until = s.graceUntil ?? s.expiresAt;
+    return !!until && nowMs < Date.parse(until);
+  }
   // `canceled` = cancellation SCHEDULED — access is retained until the paid
-  // period ends (the `now < until` check below gates it). `paused` is NOT here:
-  // an Android pause revokes access until it auto-resumes.
+  // period ends (the `now < until` check below gates it).
   if (
     !(
       s.status === "active" ||

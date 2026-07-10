@@ -534,16 +534,28 @@ export class EntitlementService implements OnApplicationBootstrap {
       expiresAt: active?.source.expiresAt,
       // Read the trial/cancel dates from the source ACTUALLY granting access, not
       // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
-      // newer comp/rc source is live. A Free user still inside their one trial
-      // window sees that window's ORIGINAL end instead.
-      trialEndsAt:
-        active?.key === "dodo"
-          ? (active.source as DodoSource).trialEndsAt
-          : freeWindowEndsAt,
+      // newer comp/rc source is live. Provider-agnostic: a currently-trialing
+      // source (dodo OR rc) surfaces the earlier of the provider's own end
+      // (trialEndsAt ?? expiresAt) and the server-owned one-window cutoff
+      // (trialAccessUntil); a Free user still inside their one trial window
+      // sees that window's ORIGINAL end instead.
+      trialEndsAt: active
+        ? active.source.status === "trialing"
+          ? earliestIso(
+              (active.source as { trialEndsAt?: string }).trialEndsAt ??
+                active.source.expiresAt,
+              (active.source as { trialAccessUntil?: string }).trialAccessUntil,
+            )
+          : undefined
+        : freeWindowEndsAt,
+      // "Set to end at period close" is a lifecycle fact, not a Dodo-ism: any
+      // provider's `canceled` status means it, and Dodo additionally carries an
+      // explicit flag while the status still reads active/trialing.
       cancelAtPeriodEnd:
-        active?.key === "dodo"
-          ? (active.source as DodoSource).cancelAtPeriodEnd
-          : undefined,
+        active?.source.status === "canceled" ||
+        (active?.source as { cancelAtPeriodEnd?: boolean } | undefined)
+          ?.cancelAtPeriodEnd === true ||
+        undefined,
       trialEligible,
       billingWarning: this.billingWarning(rec, now),
       duplicateBilling: this.isDuplicate(rec, now),
@@ -1122,6 +1134,8 @@ export class EntitlementService implements OnApplicationBootstrap {
         store: evt.store,
         expiresAt,
         graceUntil: evt.graceUntil,
+        // Reconcile-detected duplicate store billing (refreshed every pull).
+        multiStore: evt.multiStore,
         updatedAt: nowIso,
       };
     }
@@ -1369,11 +1383,21 @@ export class EntitlementService implements OnApplicationBootstrap {
     now: number,
   ): string | undefined {
     if (!rec) return undefined;
-    const grace =
-      (rec.dodo?.status === "grace" && rec.dodo) ||
-      (rec.rc?.status === "grace" && rec.rc);
-    if (grace)
+    // Source-aware dunning copy: a Dodo card failure is fixable in OUR portal,
+    // but a store billing issue can only be fixed in the store's own payment
+    // settings — telling a store subscriber to "update your card" points them
+    // at a portal that cannot help.
+    if (rec.dodo?.status === "grace")
       return "Your last payment failed. Update your card to keep Pendi AI.";
+    if (rec.rc?.status === "grace") {
+      const store = rec.rc.store ?? "";
+      const name = store.includes("play")
+        ? "Google Play"
+        : store.includes("app_store") || store.includes("mac")
+          ? "App Store"
+          : "app store";
+      return `There is a payment issue with your ${name} subscription. Update your payment method there to keep Pendi AI.`;
+    }
     // Only warn about an end-of-period cancel when Dodo is the source CURRENTLY
     // granting access — a stale expired Dodo `cancelAtPeriodEnd` must not shadow a
     // newer active comp/rc source with a phantom "set to end" notice.
@@ -1386,9 +1410,24 @@ export class EntitlementService implements OnApplicationBootstrap {
     return undefined;
   }
 
-  /** True when both a Dodo sub and a store sub are simultaneously active. */
+  /** Duplicate billing: a Dodo sub AND a store sub simultaneously active, OR
+   *  the LIVE rc source itself carrying reconcile-detected multi-store billing
+   *  (more than one live store sub — family sharing / cross-store races). The
+   *  live-gate keeps a stale flag on a long-expired source from warning forever. */
   private isDuplicate(rec: SubscriptionRecord | null, now: number): boolean {
     if (!rec) return false;
-    return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+    if (isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now))
+      return true;
+    return isSourceActive(rec.rc, now) && rec.rc?.multiStore === true;
   }
+}
+
+/** The earlier of two ISO datetimes (either may be absent). */
+function earliestIso(
+  a: string | undefined,
+  b: string | undefined,
+): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
 }

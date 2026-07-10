@@ -614,6 +614,112 @@ describe('EntitlementService one-window trial enforcement', () => {
   });
 });
 
+describe('EntitlementService provider-agnostic lifecycle semantics', () => {
+  const FUTURE = '2999-01-01T00:00:00.000Z';
+
+  it('derives cancelAtPeriodEnd from a CANCELED store source (any provider)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: { status: 'canceled', subId: 'p1', expiresAt: FUTURE },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.aiEntitled).toBe(true); // access kept until period end
+    expect(dto.cancelAtPeriodEnd).toBe(true);
+  });
+
+  it('surfaces trialEndsAt for a STORE trial (earliest of provider end and window cutoff)', async () => {
+    const m = makeMocks();
+    const providerEnd = new Date(Date.now() + 6 * 86_400_000).toISOString();
+    const windowEnd = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'trial',
+      aiEntitled: true,
+      rc: {
+        status: 'trialing',
+        subId: 'p1',
+        expiresAt: providerEnd,
+        trialAccessUntil: windowEnd,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    // The tighter server-owned one-window cutoff wins over the store's end.
+    expect(dto.trialEndsAt).toBe(windowEnd);
+  });
+
+  it('points a STORE grace warning at the store, not the Dodo card portal', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'grace',
+        subId: 'p1',
+        store: 'play_store',
+        graceUntil: FUTURE,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.billingWarning).toContain('Google Play');
+    expect(dto.billingWarning).not.toContain('card');
+  });
+
+  it('keeps the card copy for a DODO grace', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: { status: 'grace', subId: 's1', graceUntil: FUTURE },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.billingWarning).toContain('card');
+  });
+
+  it('flags duplicateBilling from a live rc source with reconcile-detected multiStore', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        expiresAt: FUTURE,
+        multiStore: true,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.duplicateBilling).toBe(true);
+  });
+
+  it('does NOT flag duplicateBilling off a stale multiStore on a dead source', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'expired', subId: 'p1', multiStore: true },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.duplicateBilling).toBe(false);
+  });
+
+  it('persists the reconcile-detected multiStore flag onto the rc source', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({ multiStore: true, eventId: 'evt-multi' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.multiStore).toBe(true);
+  });
+});
+
 describe('EntitlementService.expireGraceSource', () => {
   const dodoProvider = (svc: EntitlementService, getRemoteState: jest.Mock) => {
     (svc as unknown as { providers: unknown }).providers = {

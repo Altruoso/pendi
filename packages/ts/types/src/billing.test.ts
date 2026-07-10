@@ -62,10 +62,29 @@ describe("isSourceActive", () => {
     );
   });
 
-  it("revokes a paused (Android) source and an expired one", () => {
+  it("retains a paused (Android) source until the PAID period ends", () => {
+    // The pause takes effect when the current billing period lapses — the
+    // user paid through expiresAt, so access is kept until then.
     expect(isSourceActive(src("paused", { expiresAt: future }), NOW)).toBe(
+      true,
+    );
+    expect(isSourceActive(src("paused", { expiresAt: past }), NOW)).toBe(
       false,
     );
+    // graceUntil takes the usual precedence over expiresAt.
+    expect(
+      isSourceActive(
+        src("paused", { graceUntil: future, expiresAt: past }),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("fails CLOSED on a BOUNDLESS pause (no known end → no unexpiring grant)", () => {
+    expect(isSourceActive(src("paused"), NOW)).toBe(false);
+  });
+
+  it("revokes an expired source", () => {
     expect(isSourceActive(src("expired"), NOW)).toBe(false);
   });
 });

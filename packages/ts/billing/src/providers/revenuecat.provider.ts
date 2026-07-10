@@ -147,6 +147,14 @@ export class RevenueCatBillingProvider implements BillingProvider {
     else if (sub?.unsubscribe_detected_at) status = "canceled";
     else if (sub?.period_type === "trial") status = "trialing";
     else status = "active";
+    // Duplicate-store detection: more than one LIVE subscription on the
+    // subscriber (family sharing, cross-store races) means the user is being
+    // billed twice for one entitlement. Surfaced as `multiStore` so persist()
+    // can raise the duplicate-billing admin alert; refreshed every reconcile,
+    // so it clears on its own once one sub ends.
+    const liveSubs = Object.values(body.subscriber?.subscriptions ?? {}).filter(
+      (s) => !!s?.expires_date && Date.parse(s.expires_date) > now,
+    ).length;
     return {
       provider: "rc",
       userId,
@@ -158,6 +166,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
+      multiStore: liveSubs > 1 || undefined,
     };
   }
 
@@ -294,6 +303,11 @@ const RC_STATUS: Record<string, SubStatus | undefined> = {
   BILLING_ISSUE: "grace",
   SUBSCRIPTION_PAUSED: "paused",
   REFUND_REVERSED: "active",
+  // RC grants these during store outages / support remediation; the event
+  // carries expiration_at_ms, so the grant is TIME-BOUNDED via expiresAt —
+  // never an unexpiring freebie. Dropping it (the old behavior) revoked users
+  // RC had explicitly granted.
+  TEMPORARY_ENTITLEMENT_GRANT: "active",
 };
 
 interface RcEntitlement {

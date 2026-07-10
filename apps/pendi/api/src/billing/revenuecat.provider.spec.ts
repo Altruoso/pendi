@@ -213,6 +213,24 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
   it('throws on a transient API failure (applyEvent releases → provider retries)', async () => {
     await expect(getState(undefined, 503)).rejects.toThrow('503');
   });
+
+  it('flags multiStore when MORE THAN ONE live subscription backs the user', async () => {
+    const body = subscriberBody({
+      period_type: 'normal',
+      expires_date: FUTURE,
+    });
+    (
+      body.subscriber.subscriptions as Record<string, unknown>
+    )['app.pendi.other'] = { expires_date: FUTURE };
+    const evt = await getState(body);
+    expect(evt?.multiStore).toBe(true);
+    // A single live sub (the other one lapsed) reads clean.
+    (
+      body.subscriber.subscriptions as Record<string, unknown>
+    )['app.pendi.other'] = { expires_date: PAST };
+    const clean = await getState(body);
+    expect(clean?.multiStore).toBeUndefined();
+  });
 });
 
 /**
@@ -294,5 +312,22 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
       },
     });
     expect(evt).toMatchObject({ userId: 'u1', status: 'active' });
+  });
+
+  it('maps TEMPORARY_ENTITLEMENT_GRANT to a time-bounded active', () => {
+    const until = Date.now() + 86_400_000;
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'TEMPORARY_ENTITLEMENT_GRANT',
+        app_user_id: 'u1',
+        expiration_at_ms: until,
+        environment: 'PRODUCTION',
+      },
+    });
+    expect(evt).toMatchObject({
+      userId: 'u1',
+      status: 'active',
+      expiresAt: new Date(until).toISOString(),
+    });
   });
 });
