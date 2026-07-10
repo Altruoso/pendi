@@ -18,6 +18,7 @@
 		ShieldAlert,
 		ShieldCheck
 	} from '@lucide/svelte';
+	import { isSourceActive } from '@pendi/types';
 	import { adminApi, AdminApiError, type UserBillingView } from '$lib/admin-client';
 	import { fmtDate } from '$lib/format';
 	import ConfirmDialog from './confirm-dialog.svelte';
@@ -37,6 +38,11 @@
 
 	const errMsg = (e: unknown) =>
 		e instanceof AdminApiError || e instanceof Error ? e.message : 'Something went wrong';
+
+	/** Whether the STORE (RevenueCat) source is still live right now — store
+	 *  billing only the user can stop, so the panel must never imply otherwise. */
+	const rcActive = (v: UserBillingView | null) =>
+		!!v && isSourceActive(v.subscription?.rc ?? null, Date.now());
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
@@ -175,6 +181,27 @@
 		}
 	}
 
+	// Cancel-only variant: on a live STORE sub the server changes what it can
+	// (immediate mode still cuts local access) and then throws an honest
+	// "store subscriptions cancel only in the store" BadRequest — state DID
+	// change, so surface it as info and reload rather than as a failure.
+	async function runCancelAction(fn: () => Promise<UserBillingView>, ok: string) {
+		acting = true;
+		try {
+			view = await fn();
+			toast.success(ok);
+		} catch (e) {
+			if (e instanceof AdminApiError && e.status === 400) {
+				toast.message(e.message);
+				await reload();
+			} else {
+				toast.error(errMsg(e));
+			}
+		} finally {
+			acting = false;
+		}
+	}
+
 	function askDisableAi() {
 		if (!view) return;
 		const id = view.user.id;
@@ -190,13 +217,17 @@
 		if (!view) return;
 		const id = view.user.id;
 		const mode = cancelMode;
+		const storeNote = rcActive(view)
+			? ' This account has a live STORE subscription – we cannot cancel a store subscription for them; the user keeps being billed until they cancel it in the App Store / Google Play.'
+			: '';
 		ask(
 			mode === 'immediate' ? 'Cancel subscription now' : 'Cancel at period end',
-			mode === 'immediate'
-				? 'Cancels at the provider AND ends AI access immediately.'
-				: 'Cancels at the provider; AI access stays until the current period ends.',
+			(mode === 'immediate'
+				? 'Cancels any web (Dodo) subscription at the provider AND ends AI access immediately.'
+				: 'Cancels any web (Dodo) subscription at the provider; AI access stays until the current period ends.') +
+				storeNote,
 			'Cancel subscription',
-			() => runAction(() => adminApi.cancelSub(id, mode), 'Subscription cancelled')
+			() => runCancelAction(() => adminApi.cancelSub(id, mode), 'Subscription cancelled')
 		);
 	}
 
@@ -358,6 +389,10 @@
 					<Badge variant="secondary" class="text-destructive">
 						tombstoned{v.flags.tombstoneStatus ? ` (${v.flags.tombstoneStatus})` : ''}
 					</Badge>
+				{/if}
+				{#if v.flags.tombstoned && rcActive(v)}
+					<!-- Blocked, but the store keeps charging: only the USER can stop it. -->
+					<Badge variant="destructive">store still billing</Badge>
 				{/if}
 			</div>
 		{/if}
