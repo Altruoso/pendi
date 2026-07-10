@@ -293,27 +293,73 @@ export function initStorePurchaseSync(): void {
 }
 
 /**
- * Deliver any buffered store receipts to the server. Called after a login /
- * session restore completes its `subscription.hydrate()` (auth wires this via
- * dynamic import — auth ⇄ store-purchase would otherwise be a module cycle).
- * Drains the buffer and validates the FRESHEST receipt (they all describe the
- * same subscription; RevenueCat pulls the full history from the store
- * server-side), re-buffering everything on failure so a later flush retries.
- * Safe to call any time: no-ops signed out, empty, or without a bridge.
+ * Deliver any buffered store receipts to the server, then run the
+ * once-per-launch lost-purchase heal. Called after a login / session restore
+ * completes its `subscription.hydrate()` (auth wires this via dynamic import —
+ * auth ⇄ store-purchase would otherwise be a module cycle). Drains the buffer
+ * and validates the FRESHEST receipt (they all describe the same subscription;
+ * RevenueCat pulls the full history from the store server-side), re-buffering
+ * everything on failure so a later flush retries. Safe to call any time:
+ * no-ops signed out, empty, or without a bridge.
  */
 export async function flushStorePurchases(): Promise<void> {
 	if (!auth.isLoggedIn) return;
-	if (pendingPurchases.size === 0) return;
-	const drained = [...pendingPurchases.values()];
-	pendingPurchases.clear();
-	const freshest = pickFreshest(drained.map((d) => d.purchase));
-	if (!freshest) return; // only revoked/tokenless receipts — nothing to grant
-	const platform = drained.find((d) => d.purchase === freshest)?.platform ?? drained[0].platform;
-	try {
-		await syncPurchase(freshest, platform);
-	} catch {
-		// Server/network blip: put everything back for the next flush.
-		for (const d of drained) bufferPurchase(d.purchase, d.platform);
+	if (pendingPurchases.size) {
+		const drained = [...pendingPurchases.values()];
+		pendingPurchases.clear();
+		const freshest = pickFreshest(drained.map((d) => d.purchase));
+		if (freshest) {
+			const platform =
+				drained.find((d) => d.purchase === freshest)?.platform ?? drained[0].platform;
+			try {
+				await syncPurchase(freshest, platform);
+			} catch {
+				// Server/network blip: put everything back for the next flush.
+				for (const d of drained) bufferPurchase(d.purchase, d.platform);
+			}
+		}
+	}
+	await healLostPurchases();
+}
+
+// The heal runs at most once per app launch — flagged BEFORE any awaiting so
+// overlapping flushes (login + retry timers) can't run it twice.
+let healAttempted = false;
+
+/**
+ * Heal a LOST store purchase: a charge whose validate call never landed (app
+ * killed mid-sync, network drop after the sheet, missed webhook). After the
+ * first authenticated hydrate, if this is a WORKING store client and the
+ * server still shows neither entitlement nor a store source, read the store's
+ * own current entitlements and hand the freshest to the server — retrying on
+ * a 2s/8s backoff for a flaky first launch. Xcode/StoreKit-config
+ * transactions are skipped (the server rejects that env in prod anyway);
+ * an account-mismatch rejection stops the heal for good (it is definitive).
+ */
+async function healLostPurchases(): Promise<void> {
+	if (healAttempted) return;
+	healAttempted = true;
+	const iap = runtime.iap();
+	if (!iap) return;
+	if ((await storeAvailability()) !== 'ready') return;
+	if (subscription.aiEntitled) return;
+	if (subscription.current?.source === 'rc') return; // server already knows the store sub
+	const platform = await storeDevicePlatform();
+	if (!platform) return;
+	const purchases = await iap.getEntitlements().catch(() => [] as IapPurchase[]);
+	const fresh = pickFreshest(purchases.filter((p) => p.environment !== 'xcode'));
+	if (!fresh) return;
+	const delays = [2_000, 8_000];
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await syncPurchase(fresh, platform);
+			return;
+		} catch (e) {
+			if (isIapAccountMismatch(e)) return;
+			const delay = delays[attempt];
+			if (delay == null) return; // out of retries — the next launch tries again
+			await new Promise((resolve) => setTimeout(resolve, delay));
+		}
 	}
 }
 
