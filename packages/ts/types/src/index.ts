@@ -4505,11 +4505,15 @@ export const BillingConfig = z.object({
 });
 export type BillingConfig = z.infer<typeof BillingConfig>;
 
-/** `GET /config/billing` — the public slice the checkout UI needs. */
+/** `GET /config/billing` — the public slice the checkout UI needs. The store
+ *  product ids let a mobile client (IAP bridge present) query StoreKit / Play
+ *  for the product instead of hardcoding the id. */
 export const PublicBillingConfig = z.object({
   trialDays: z.number(),
   price: BillingPrice,
   enabled: z.boolean(),
+  appstoreProductId: z.string().optional(),
+  playstoreProductId: z.string().optional(),
 });
 export type PublicBillingConfig = z.infer<typeof PublicBillingConfig>;
 
@@ -4568,6 +4572,11 @@ export type RedeemCodeRequest = z.infer<typeof RedeemCodeRequest>;
 export const IapValidateRequest = z.object({
   platform: z.enum(["ios", "android", "macos"]),
   productId: z.string().optional(),
+  /** The store receipt to register with RevenueCat before reconciling: the
+   *  StoreKit 2 signed transaction (JWS) on Apple, the purchase token on Play.
+   *  There is no client RC SDK, so a FRESH purchase must carry it — without it
+   *  the endpoint only re-reads state RC already knows. */
+  fetchToken: z.string().optional(),
 });
 export type IapValidateRequest = z.infer<typeof IapValidateRequest>;
 

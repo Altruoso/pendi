@@ -30,6 +30,16 @@ export {
 	billingIntervalLabel,
 	billingIntervalShort
 } from './subscription.svelte';
+// Store-IAP purchase flow (mobile clients with an IapBridge — #99/#100). The
+// shell calls initStorePurchaseSync() once after wiring the runtime.
+export {
+	isStoreClient,
+	loadStoreOffer,
+	purchaseFromStore,
+	restoreFromStore,
+	initStorePurchaseSync,
+	type StoreOffer
+} from './store-purchase.js';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 // Live SSE control — the shells open ONE app-wide stream for the signed-in

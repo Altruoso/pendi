@@ -1142,6 +1142,10 @@ export class EntitlementService implements OnApplicationBootstrap {
       trialDays: cfg.trialDays,
       price,
       enabled: this.paymentsConfigured && cfg.enabled,
+      // Store product ids so a mobile client (IAP bridge present) can query
+      // StoreKit / Play for the real product instead of hardcoding the id.
+      appstoreProductId: cfg.providerRefs.appstore?.productId,
+      playstoreProductId: cfg.providerRefs.playstore?.productId,
     };
   }
 

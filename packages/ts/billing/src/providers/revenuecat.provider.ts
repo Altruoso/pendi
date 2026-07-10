@@ -33,6 +33,53 @@ export class RevenueCatBillingProvider implements BillingProvider {
     return !!this.apiKey;
   }
 
+  /**
+   * Register a store receipt with RevenueCat (`POST /v1/receipts`). There is no
+   * client RC SDK — the Tauri plugin talks StoreKit/Play directly — so this is
+   * the ONE place RC learns a purchase exists; after it, RC tracks the
+   * subscription against the store itself (renewals/refunds arrive as webhooks).
+   * `fetchToken` is the StoreKit 2 JWS on Apple, the purchase token on Play
+   * (where `productId` is also required by RC).
+   *
+   * Throws `RcReceiptRejectedError` when RC deems the receipt itself invalid
+   * (4xx — the caller should surface a 400, not retry) and a plain Error on
+   * transient failures (5xx/network — safe to retry).
+   */
+  async submitReceipt(
+    userId: string,
+    opts: {
+      fetchToken: string;
+      platform: "ios" | "android" | "macos";
+      productId?: string;
+    },
+  ): Promise<void> {
+    if (!this.apiKey) return; // unconfigured → reconcile alone decides
+    const res = await fetch("https://api.revenuecat.com/v1/receipts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+        // RC keys receipt parsing off this header; macOS receipts are App
+        // Store receipts, so they validate through the ios pipeline.
+        "X-Platform": opts.platform === "android" ? "android" : "ios",
+      },
+      body: JSON.stringify({
+        app_user_id: userId,
+        fetch_token: opts.fetchToken,
+        ...(opts.productId ? { product_id: opts.productId } : {}),
+      }),
+    });
+    if (res.ok) return;
+    const detail = await res.text().catch(() => "");
+    if (res.status >= 400 && res.status < 500) {
+      this.log.warn(
+        `RC rejected a ${opts.platform} receipt for ${userId}: ${res.status} ${detail}`,
+      );
+      throw new RcReceiptRejectedError(res.status);
+    }
+    throw new Error(`RevenueCat POST receipts ${res.status}`);
+  }
+
   /** Authoritative remote state for a user. Null when RC is unconfigured or the
    *  subscriber has no relevant entitlement. Throws on a transient API failure
    *  so `applyEvent` releases its claim and RC retries. */
@@ -159,6 +206,15 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // does, even though both map to `active`).
       reversal: evt.type === "REFUND_REVERSED" || undefined,
     };
+  }
+}
+
+/** RC answered 4xx to a receipt: the receipt is bad (spoofed/garbled/expired),
+ *  not a transient failure — the client gets a 400, the provider won't retry. */
+export class RcReceiptRejectedError extends Error {
+  constructor(readonly status: number) {
+    super(`RevenueCat rejected the receipt (${status})`);
+    this.name = "RcReceiptRejectedError";
   }
 }
 

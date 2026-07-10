@@ -23,11 +23,25 @@
 		formatBillingPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
+	import {
+		isStoreClient,
+		loadStoreOffer,
+		purchaseFromStore,
+		restoreFromStore,
+		type StoreOffer
+	} from '$lib/store-purchase.js';
 
 	// The onboarding Payment step (new signups only). Offers Pendi AI's free trial
-	// via Dodo hosted checkout, with the legally-required charge disclosure, plus an
-	// access-code bypass (reviewers/testers) and a "Maybe later" that continues on
-	// Free. AI is a feature, never a gate: skipping loses no core capability.
+	// with the legally-required charge disclosure, plus an access-code bypass
+	// (reviewers/testers) and a "Maybe later" that continues on Free. AI is a
+	// feature, never a gate: skipping loses no core capability.
+	//
+	// TWO checkout paths, split by capability (#97): a mobile client with an IAP
+	// bridge purchases through ITS STORE (StoreKit / Play payment sheet, store
+	// price, no card form, no external checkout — Apple 3.1.1 / Play parity);
+	// everything else goes to Dodo hosted checkout. A store client NEVER falls
+	// back to Dodo, even when the store is unreachable — that would be a
+	// guideline violation, so it retries instead.
 	let {
 		onDone,
 		onBeforeCheckout,
@@ -52,10 +66,24 @@
 	let code = $state('');
 	let redeeming = $state(false);
 	let skipping = $state(false);
+	let restoring = $state(false);
+
+	// Store path (mobile IAP bridge). The offer carries the STORE's localized
+	// price + intro-offer eligibility — on this path the store, not our config,
+	// is the source of truth for what the user sees and is charged.
+	const storeClient = isStoreClient();
+	let offer = $state<StoreOffer | null>(null);
+	let offerFailed = $state(false);
 
 	const df = new DateFormatter('en', { month: 'long', day: 'numeric', year: 'numeric' });
 
-	const price = $derived(config ? formatBillingPrice(config.price) : '');
+	const price = $derived(
+		storeClient
+			? (offer?.product.displayPrice ?? '')
+			: config
+				? formatBillingPrice(config.price)
+				: ''
+	);
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
 	const fullTrialDays = $derived(config?.trialDays ?? 7);
 
@@ -63,11 +91,15 @@
 	// cumulative, so we never promise a fresh window. `exhausted` → no free trial
 	// left (subscribe to turn AI back on); otherwise shorten the window to what
 	// actually remains, so the copy + the charge disclosure stay honest.
+	//
+	// On the STORE path the store enforces its own rule instead (one intro offer
+	// per Apple ID / Google account) and we can neither shorten nor re-grant it,
+	// so `introEligible` alone decides the trial copy there.
 	const prior = $derived(subscription.priorTrial);
-	const exhausted = $derived(!!prior?.exhausted);
-	const returning = $derived(!!prior);
+	const exhausted = $derived(storeClient ? !(offer?.introEligible ?? false) : !!prior?.exhausted);
+	const returning = $derived(!storeClient && !!prior);
 	const trialDays = $derived.by(() => {
-		if (!prior || prior.exhausted) return fullTrialDays;
+		if (storeClient || !prior || prior.exhausted) return fullTrialDays;
 		return Math.min(fullTrialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
 	});
 	const reminderInDays = $derived(Math.max(1, trialDays - 3));
@@ -96,8 +128,12 @@
 		}
 	];
 
+	const storeName = $derived(offer?.platform === 'android' ? 'Google Play' : 'the App Store');
+
 	// The trial timeline, doubling as the required charge disclosure: what unlocks
 	// now, the reminder before any charge, and exactly when/what you're charged.
+	// Store path: billing runs through the store (no card on file with us), and
+	// the store owns the trial-ending reminder cadence.
 	const milestones = $derived([
 		{
 			icon: Unlock,
@@ -107,12 +143,16 @@
 		{
 			icon: Bell,
 			title: `In ${reminderInDays} ${reminderInDays === 1 ? 'day' : 'days'}`,
-			sub: "We'll remind you the trial is ending, then daily until the last day."
+			sub: storeClient
+				? `${storeName} reminds you before the trial ends.`
+				: "We'll remind you the trial is ending, then daily until the last day."
 		},
 		{
 			icon: Star,
 			title: `On ${chargeDate}`,
-			sub: `Your card is charged ${price}/${interval} unless you cancel first. Cancel anytime in Settings.`
+			sub: storeClient
+				? `You're billed ${price}/${interval} through ${storeName} unless you cancel first. Cancel anytime in your ${storeName} subscriptions.`
+				: `Your card is charged ${price}/${interval} unless you cancel first. Cancel anytime in Settings.`
 		}
 	]);
 
@@ -127,18 +167,49 @@
 			]);
 			config = cfg;
 			// Nothing to sell → continue past the step: paywall disabled (self-hosted /
-			// off), or the user is already entitled (resumed after checkout, or redeemed
-			// a code earlier).
-			if (!config.enabled || subscription.aiEntitled) onDone();
+			// off), or the user is already entitled (subscribed on ANY platform, or
+			// redeemed a code earlier) — per #97 §C an entitled user is never shown a
+			// paywall or a second purchase.
+			if (!config.enabled || subscription.aiEntitled) {
+				onDone();
+				return;
+			}
+			if (storeClient) await loadOffer();
 		} catch {
 			// If we can't resolve pricing, don't trap onboarding — let them through.
 			onDone();
 		}
 	});
 
+	async function loadOffer() {
+		offerFailed = false;
+		try {
+			offer = config ? await loadStoreOffer(config) : null;
+			offerFailed = !offer;
+		} catch {
+			offerFailed = true;
+		}
+	}
+
 	async function trial() {
 		starting = true;
 		try {
+			if (storeClient) {
+				// Store payment sheet, in place — no navigation, no card form.
+				if (!offer) return;
+				const outcome = await purchaseFromStore(offer);
+				if (outcome === 'purchased') {
+					toast.success('You’re all set. Pendi AI is on.');
+					onDone();
+				} else if (outcome === 'pending') {
+					// Ask to Buy: the approval lands later via the purchase-updated
+					// listener; onboarding continues on Free in the meantime.
+					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
+					onDone();
+				}
+				// 'cancelled' — the user closed the sheet; stay right here.
+				return;
+			}
 			// Persist the in-progress wizard BEFORE the redirect wipes the page, so the
 			// return lands the user back at step 2 with their identity intact.
 			onBeforeCheckout?.();
@@ -151,6 +222,25 @@
 			toast.error((e as Error).message || "Couldn't start the trial just now.");
 		} finally {
 			starting = false;
+		}
+	}
+
+	/** Mandatory store affordance: reattach a sub this store account already has
+	 *  (reinstall, new device) — never a fresh charge. */
+	async function restore() {
+		restoring = true;
+		try {
+			const entitled = await restoreFromStore(offer?.platform);
+			if (entitled) {
+				toast.success('Subscription restored. Pendi AI is on.');
+				onDone();
+			} else {
+				toast.message('No purchases to restore on this store account.');
+			}
+		} catch {
+			toast.error("Couldn't reach the store to restore just now.");
+		} finally {
+			restoring = false;
 		}
 	}
 
@@ -214,8 +304,9 @@
 			</h1>
 			<p class="text-muted-foreground">
 				{#if exhausted}
-					You've already used your free trial on this account. Subscribe to keep Pendi AI shaping
-					your days, and the rest of Pendi works either way.
+					{storeClient
+						? 'This store account has already used its free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way.'
+						: "You've already used your free trial on this account. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
 				{:else if returning}
 					Your free trial picks up where it left off. Pendi AI shapes your days around you, and the
 					rest of Pendi works either way.
@@ -252,8 +343,14 @@
 			{#if exhausted}
 				<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
 				<p class="mt-2 text-sm text-muted-foreground">
-					No free trial this time, it's already been used on this account. Subscribe to turn Pendi
-					AI back on. Your card is charged {price}/{interval} and you can cancel anytime in Settings.
+					{#if storeClient}
+						A free trial isn't available on this store account (it's one per account, and it's been
+						used). Subscribe to turn Pendi AI on — you're billed {price}/{interval} through
+						{storeName} and can cancel anytime in your {storeName} subscriptions.
+					{:else}
+						No free trial this time, it's already been used on this account. Subscribe to turn Pendi
+						AI back on. Your card is charged {price}/{interval} and you can cancel anytime in Settings.
+					{/if}
 				</p>
 			{:else}
 				<p class="text-sm font-medium">
@@ -296,9 +393,21 @@
 		</div>
 
 		<div class="space-y-2.5">
-			<Button class="w-full" onclick={trial} disabled={starting || !config}>
+			{#if storeClient && offerFailed}
+				<!-- A store client NEVER falls back to web checkout (anti-steering) —
+				     the store being unreachable gets a retry, and skip/code remain. -->
+				<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
+					<p class="text-sm">We couldn't reach {storeName} just now.</p>
+					<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
+				</div>
+			{/if}
+			<Button
+				class="w-full"
+				onclick={trial}
+				disabled={starting || !config || (storeClient && !offer)}
+			>
 				{#if starting}
-					Opening checkout…
+					{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
 				{:else if exhausted}
 					Subscribe for {price}/{interval}
 				{:else}
@@ -306,8 +415,24 @@
 				{/if}
 			</Button>
 			<p class="text-center text-xs text-muted-foreground">
-				{exhausted ? 'Cancel anytime in Settings.' : 'No charge today. Cancel anytime.'}
+				{#if exhausted}
+					{storeClient
+						? `Cancel anytime in your ${storeName} subscriptions.`
+						: 'Cancel anytime in Settings.'}
+				{:else}
+					No charge today. Cancel anytime.
+				{/if}
 			</p>
+			{#if storeClient}
+				<button
+					type="button"
+					class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+					onclick={restore}
+					disabled={restoring}
+				>
+					{restoring ? 'Restoring…' : 'Restore Purchases'}
+				</button>
+			{/if}
 
 			<Collapsible.Root bind:open={codeOpen} class="pt-1">
 				<Collapsible.Trigger

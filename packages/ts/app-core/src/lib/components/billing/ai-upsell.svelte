@@ -13,12 +13,24 @@
 		formatBillingPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
+	import {
+		isStoreClient,
+		loadStoreOffer,
+		purchaseFromStore,
+		restoreFromStore,
+		type StoreOffer
+	} from '$lib/store-purchase.js';
 
 	// A warm upsell for the hosted-AI paywall — never a raw "unavailable". Shown
 	// where an AI surface needs a subscription the user doesn't have. Offers the
-	// free trial (Dodo hosted checkout) and an access-code path (reviewer/tester).
-	// AI is a feature, never a gate: the deterministic app already works — this
-	// only turns the AI accelerator on.
+	// free trial and an access-code path (reviewer/tester). AI is a feature,
+	// never a gate: the deterministic app already works — this only turns the AI
+	// accelerator on.
+	//
+	// Checkout splits by capability (#97): a mobile client with an IAP bridge
+	// buys through ITS STORE (payment sheet, store price, Restore Purchases);
+	// everyone else opens Dodo hosted checkout. A store client never falls back
+	// to a web checkout (anti-steering).
 	let {
 		onRedeemed,
 		title = 'Turn on Pendi AI',
@@ -34,23 +46,40 @@
 	let codeOpen = $state(false);
 	let code = $state('');
 	let redeeming = $state(false);
+	let restoring = $state(false);
+
+	// Store path (mobile IAP bridge): the store's localized price + its own
+	// intro-offer eligibility drive the copy, and the CTA runs the payment sheet.
+	const storeClient = isStoreClient();
+	let offer = $state<StoreOffer | null>(null);
 
 	// Trial framing adapts to the identity's cumulative budget so we never over- or
 	// under-promise: a first-timer gets the full free trial; a returning user with
 	// budget left gets their REMAINING window; an exhausted/abuse identity is shown
-	// a plain subscribe (the server would deny a fresh trial anyway).
+	// a plain subscribe (the server would deny a fresh trial anyway). On the store
+	// path the store enforces its own one-intro-per-account rule instead.
 	const eligible = $derived(subscription.trialEligible);
 	const prior = $derived(subscription.priorTrial);
 	const partialDays = $derived.by(() => {
-		if (!prior || prior.exhausted || !config) return 0;
+		if (storeClient || !prior || prior.exhausted || !config) return 0;
 		return Math.min(config.trialDays, Math.max(1, Math.round(prior.remainingMs / 86_400_000)));
 	});
 	// Can still start a (possibly shortened) free trial: a first-timer, or a
 	// returning user whose cumulative window isn't spent yet.
-	const canTrial = $derived(eligible || partialDays > 0);
+	const canTrial = $derived(
+		storeClient ? (offer?.introEligible ?? false) : eligible || partialDays > 0
+	);
 	const ctaLabel = $derived(canTrial ? 'Start free trial' : 'Subscribe');
 	const priceLine = $derived.by(() => {
 		if (!config?.enabled) return '';
+		if (storeClient) {
+			if (!offer) return '';
+			const p = offer.product.displayPrice;
+			const per = billingIntervalShort(config.price);
+			return canTrial
+				? `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`
+				: `${p}/${per}. Cancel anytime.`;
+		}
 		const p = formatBillingPrice(config.price);
 		const per = billingIntervalShort(config.price);
 		if (eligible) return `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`;
@@ -62,6 +91,7 @@
 	onMount(async () => {
 		try {
 			config = await api.getPublicBillingConfig();
+			if (storeClient && config) offer = await loadStoreOffer(config);
 		} catch {
 			// The price line just stays hidden; the trial button still works.
 		}
@@ -70,12 +100,42 @@
 	async function trial() {
 		starting = true;
 		try {
+			if (storeClient) {
+				// Store payment sheet, in place. When the offer didn't load (store
+				// unreachable) retry the load — never fall back to web checkout.
+				if (!offer) {
+					offer = config ? await loadStoreOffer(config) : null;
+					if (!offer) {
+						toast.error("Couldn't reach the store just now. Try again in a moment.");
+						return;
+					}
+				}
+				const outcome = await purchaseFromStore(offer);
+				if (outcome === 'purchased') toast.success('You’re all set. Pendi AI is on.');
+				else if (outcome === 'pending')
+					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
+				return;
+			}
 			await startCheckout('pendi');
 			// startCheckout navigates away on success; if it returns, nothing opened.
 		} catch (e) {
 			toast.error((e as Error).message || "Couldn't start the trial just now.");
 		} finally {
 			starting = false;
+		}
+	}
+
+	/** Mandatory store affordance: reattach an existing store sub — never a charge. */
+	async function restore() {
+		restoring = true;
+		try {
+			const entitled = await restoreFromStore(offer?.platform);
+			if (entitled) toast.success('Subscription restored. Pendi AI is on.');
+			else toast.message('No purchases to restore on this store account.');
+		} catch {
+			toast.error("Couldn't reach the store to restore just now.");
+		} finally {
+			restoring = false;
 		}
 	}
 
@@ -110,8 +170,19 @@
 	{/if}
 
 	<Button class="mt-5" onclick={trial} disabled={starting}>
-		{starting ? 'Opening…' : ctaLabel}
+		{starting ? (storeClient ? 'Waiting for the store…' : 'Opening…') : ctaLabel}
 	</Button>
+
+	{#if storeClient}
+		<button
+			type="button"
+			class="mt-3 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+			onclick={restore}
+			disabled={restoring}
+		>
+			{restoring ? 'Restoring…' : 'Restore Purchases'}
+		</button>
+	{/if}
 
 	<Collapsible.Root bind:open={codeOpen} class="mt-4 w-full max-w-xs">
 		<Collapsible.Trigger

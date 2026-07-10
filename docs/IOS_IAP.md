@@ -100,11 +100,30 @@ every bridge call. Verified end to end: product fetch with intro offer +
 entitlements/status, the manage sheet, and live `purchaseUpdated` revocation
 events from Xcode's Debug → StoreKit → Manage Transactions → Refund.
 
-## What remains blocked on #97
+## Client wiring (shipped — shared with #99 Android)
 
-- The `subscription.svelte.ts` store, `GET /subscription` hydration and the
-  `subscription.changed` SSE — prerequisites for paywall-suppression
-  ("already entitled ⇒ no Subscribe CTA") and the onboarding fork UI.
-- `POST /billing/iap/validate` — the bridge's purchase/restore results are
-  ready to feed it.
-- Reminder-cron exclusion for store subs, webhook lifecycle, comp codes.
+All of it lives in `@pendi/app-core` `store-purchase.ts`, platform-neutral
+behind the `IapBridge` (the Android bridge drops into the same paths):
+
+- **Capability split (#97):** `isStoreClient()` (bridge present) forks
+  `onboarding-payment.svelte` + `ai-upsell.svelte` onto the store payment
+  sheet — store-localized price, trial copy gated on `introEligible`, no card
+  form, no external checkout, and NO Dodo fallback even when the store is
+  unreachable (retry instead — anti-steering).
+- **Purchase → server:** `purchaseFromStore` runs the sheet with a
+  deterministic UUIDv5 `appAccountToken` derived from the userId, then hands
+  the JWS to `POST /billing/iap/validate {platform, fetchToken, productId}`.
+  The server (`RevenueCatBillingProvider.submitReceipt`) POSTs it to RC's
+  `/v1/receipts` — the ONE place RC learns a purchase exists (no client RC
+  SDK) — then reconciles-via-GET and applies. A 4xx from RC = bad receipt →
+  400; a 5xx skips to the reconcile (transient, converges via webhook).
+- **Background transactions:** `initStorePurchaseSync()` (called once by the
+  native shell) revalidates everything arriving via `onPurchaseUpdated` —
+  renewals, Ask to Buy approvals, store offer-code redemptions, refunds.
+- **Restore Purchases:** `restoreFromStore` behind the mandatory button on
+  both purchase surfaces.
+- **Manage:** the settings subscription page opens `manageSubscriptions()`
+  (the StoreKit sheet) when the sub is owned by THIS device's store; a sub
+  owned elsewhere stays text-only guidance + the emailed management link.
+- **Product id** comes from `GET /config/billing` (`appstoreProductId` /
+  `playstoreProductId`, fed by `config:billing.providerRefs` in admin).

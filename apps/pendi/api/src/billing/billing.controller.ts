@@ -18,7 +18,11 @@ import {
   BillingManagementService,
   type ManagementAction,
 } from './billing-management.service';
-import { EntitlementService } from '@pendi/billing';
+import {
+  EntitlementService,
+  RcReceiptRejectedError,
+  RevenueCatBillingProvider,
+} from '@pendi/billing';
 
 /**
  * The authenticated entitlement surface. Entitlement is GLOBAL — one record per
@@ -29,9 +33,11 @@ import { EntitlementService } from '@pendi/billing';
 @Controller()
 @UseGuards(AuthGuard)
 export class BillingController {
+  private readonly log = new Logger(BillingController.name);
   constructor(
     private readonly ent: EntitlementService,
     private readonly mgmt: BillingManagementService,
+    private readonly rc: RevenueCatBillingProvider,
   ) {}
 
   /** The client's authoritative entitlement view. Refetched on every
@@ -53,17 +59,37 @@ export class BillingController {
   }
 
   /**
-   * Reconcile a store purchase (iOS/Android/macOS all validate through
-   * RevenueCat). The server never trusts the client receipt — it pulls the
-   * authoritative state via RC's REST API and applies it.
+   * Register + reconcile a store purchase (iOS/Android/macOS all validate
+   * through RevenueCat). The client has no RC SDK, so a fresh purchase carries
+   * its receipt (`fetchToken`) and the server hands it to RC first — then the
+   * reconcile pulls the authoritative state back and applies it. The server
+   * never trusts the receipt itself; RC's verdict is what grants.
    */
   @Post('billing/iap/validate')
-  validate(
+  async validate(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<EntitlementDTO> {
     const parsed = IapValidateRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { fetchToken, platform, productId } = parsed.data;
+    if (fetchToken) {
+      try {
+        await this.rc.submitReceipt(userId, {
+          fetchToken,
+          platform,
+          productId,
+        });
+      } catch (e) {
+        // A rejected receipt is the CLIENT's problem (spoofed/garbled) → 400.
+        // A transient RC failure must NOT eat the purchase: fall through to the
+        // reconcile (RC may already know the sub), and the client's next
+        // validate / RC's own webhook will converge it.
+        if (e instanceof RcReceiptRejectedError)
+          throw new BadRequestException('The store receipt was rejected.');
+        this.log.warn(`RC receipt submit failed for ${userId}: ${String(e)}`);
+      }
+    }
     return this.ent.reconcile(userId, 'rc');
   }
 

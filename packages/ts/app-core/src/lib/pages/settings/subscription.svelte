@@ -23,9 +23,23 @@
 	let config = $state<PublicBillingConfig | null>(null);
 	let emailing = $state(false);
 	let opening = $state(false);
+	let managing = $state(false);
+
+	// Which store THIS device buys through (undefined off mobile). When it matches
+	// `manageOn`, the store's own manage sheet is the one in-app management
+	// affordance allowed under anti-steering — a sub owned by the OTHER platform
+	// stays text-only guidance.
+	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
 
 	onMount(() => {
 		void subscription.hydrate();
+		void runtime
+			.iap()
+			?.isSupported()
+			.then((s) => {
+				if (s.supported && s.platform !== 'unsupported') devicePlatform = s.platform;
+			})
+			.catch(() => undefined);
 		if (!local)
 			api
 				.getPublicBillingConfig()
@@ -84,6 +98,9 @@
 	const storeManaged = $derived(
 		subscription.manageOn === 'ios' || subscription.manageOn === 'android'
 	);
+	// The sub belongs to THIS device's store → the bridge can open the store's
+	// own manage/cancel sheet right here (the sole allowed in-app affordance).
+	const storeManageable = $derived(storeManaged && devicePlatform === subscription.manageOn);
 	const storeText = $derived(
 		subscription.manageOn === 'ios'
 			? 'Manage or cancel in the App Store: open Settings, tap your name, then Subscriptions.'
@@ -111,6 +128,18 @@
 			toast.error('We could not send a management link right now.');
 		} finally {
 			emailing = false;
+		}
+	}
+
+	/** Open the store's own manage/cancel surface (StoreKit sheet / Play). */
+	async function manageInStore() {
+		managing = true;
+		try {
+			await runtime.iap()?.manageSubscriptions();
+		} catch {
+			toast.error('Could not open the store subscription settings.');
+		} finally {
+			managing = false;
 		}
 	}
 </script>
@@ -190,6 +219,26 @@
 						{emailing ? 'Sending…' : 'Email me a management link'}
 					</Button>
 				</div>
+			</div>
+		{:else if storeManageable}
+			<div class="space-y-3 rounded-xl border p-4">
+				<div>
+					<p class="font-medium">Manage your subscription</p>
+					<p class="text-sm text-muted-foreground">
+						Your subscription is billed through {subscription.manageOn === 'ios'
+							? 'the App Store'
+							: 'Google Play'}. Manage or cancel it there — cancelling keeps Pendi AI until the end
+						of your current period.
+					</p>
+				</div>
+				<Button variant="outline" size="sm" onclick={manageInStore} disabled={managing}>
+					<CreditCard class="size-4" />
+					{managing
+						? 'Opening…'
+						: subscription.manageOn === 'ios'
+							? 'Manage in the App Store'
+							: 'Manage in Google Play'}
+				</Button>
 			</div>
 		{:else if storeManaged}
 			<div class="rounded-xl border p-4">

@@ -1802,13 +1802,18 @@ export class PendiClient {
     };
   }
 
-  /** Ask the server to reconcile a store purchase (via RevenueCat). The server
-   *  never trusts the client receipt — it pulls the authoritative state itself. */
+  /** Register a store purchase with the server (which hands the receipt to
+   *  RevenueCat) and reconcile entitlement. `fetchToken` — the StoreKit 2 JWS
+   *  on Apple, the Play purchase token on Android — is required for a FRESH
+   *  purchase (there is no client RC SDK to upload it); omit it to merely
+   *  re-read state RC already knows (e.g. after a restore). The server never
+   *  trusts the receipt — RC's verdict is what grants. */
   async validateIap(
     platform: "ios" | "android" | "macos",
+    opts?: { fetchToken?: string; productId?: string },
   ): Promise<EntitlementDTO> {
     return EntitlementDTO.parse(
-      await this.post(`/billing/iap/validate`, { platform }),
+      await this.post(`/billing/iap/validate`, { platform, ...opts }),
     );
   }
 

@@ -1,0 +1,190 @@
+import type { PublicBillingConfig } from '@pendi/types';
+import type { IapProduct, IapPurchase } from './iap-bridge.js';
+import { api } from './api.js';
+import { auth } from './auth.svelte.js';
+import { runtime } from './runtime.js';
+import { subscription } from './subscription.svelte.js';
+
+/**
+ * Store-IAP purchase flow (#100 iOS / #99 Android) — the client half of the
+ * capability rule from #97: an IAP bridge PRESENT means this client subscribes
+ * through its store; Dodo checkout is for everyone else. Platform-neutral by
+ * construction: everything store-specific lives behind the IapBridge, so the
+ * Android bridge drops into these exact paths.
+ *
+ * Nothing here grants entitlement. Every purchase/restore hands its receipt
+ * (StoreKit 2 JWS / Play purchase token) to `POST /billing/iap/validate`, the
+ * server registers it with RevenueCat and reconciles, and the client re-derives
+ * from the refetched `GET /subscription` — the #97 single-writer model.
+ */
+
+/** True when this client subscribes through a store (mobile IAP bridge wired). */
+export function isStoreClient(): boolean {
+	return !!runtime.iap();
+}
+
+export interface StoreOffer {
+	platform: 'ios' | 'android';
+	product: IapProduct;
+	/** Whether THIS store account may still redeem the intro offer — gates any
+	 *  "free trial" copy (one per Apple ID / Google account, store-enforced). */
+	introEligible: boolean;
+}
+
+/**
+ * Resolve the store's own view of our subscription product: real localized
+ * price, intro offer, eligibility. Null when this client has no store path
+ * (no bridge / unsupported) or no product id is configured for the platform —
+ * callers fall back to the web (Dodo) checkout ONLY when `isStoreClient()` is
+ * also false; a store client with a missing offer shows a retry, never Dodo.
+ */
+export async function loadStoreOffer(config: PublicBillingConfig): Promise<StoreOffer | null> {
+	const iap = runtime.iap();
+	if (!iap) return null;
+	const support = await iap.isSupported();
+	if (!support.supported || support.platform === 'unsupported') return null;
+	const productId =
+		support.platform === 'ios' ? config.appstoreProductId : config.playstoreProductId;
+	if (!productId) return null;
+	const [product] = await iap.getProducts([productId]);
+	if (!product) return null;
+	return {
+		platform: support.platform,
+		product,
+		introEligible: product.subscription?.introEligible ?? false
+	};
+}
+
+/**
+ * Run the store payment sheet for the offer and, on success, validate the
+ * receipt server-side + refresh the subscription store. Returns the outcome so
+ * the caller drives its own copy ('cancelled' is a normal outcome, not an
+ * error; 'pending' is Ask to Buy — the transaction lands later through the
+ * purchase-updated listener).
+ */
+export async function purchaseFromStore(
+	offer: StoreOffer
+): Promise<'purchased' | 'pending' | 'cancelled'> {
+	const iap = runtime.iap();
+	if (!iap) throw new Error('Store purchases are not available here.');
+	const result = await iap.purchase(offer.product.id, {
+		appAccountToken: await iapAccountToken()
+	});
+	if (result.outcome === 'purchased' && result.purchase) {
+		await syncPurchase(result.purchase, offer.platform);
+	}
+	return result.outcome;
+}
+
+/**
+ * User-initiated "Restore Purchases" (store account sync — the mandatory
+ * button). Validates the freshest restored receipt server-side and refreshes;
+ * with nothing to restore it still reconciles, so an RC-known sub reattaches.
+ * Returns whether the user ended up entitled.
+ */
+export async function restoreFromStore(platform?: 'ios' | 'android'): Promise<boolean> {
+	const iap = runtime.iap();
+	if (!iap) return false;
+	if (!platform) {
+		const support = await iap.isSupported();
+		if (!support.supported || support.platform === 'unsupported') return false;
+		platform = support.platform;
+	}
+	const purchases = await iap.restorePurchases();
+	const active = pickFreshest(purchases);
+	if (active) {
+		await syncPurchase(active, platform);
+	} else {
+		await api.validateIap(platform);
+		await subscription.hydrate();
+	}
+	return subscription.aiEntitled;
+}
+
+let purchaseSyncRegistered = false;
+
+/**
+ * Register the app-lifetime purchase-updated listener ONCE (call from the
+ * shell after the runtime is wired). Renewals, Ask to Buy approvals, offer-code
+ * redemptions made in the store app, and refunds/revocations all arrive here —
+ * each gets its receipt revalidated server-side, exactly like a foreground
+ * purchase. No-op without a bridge (web/desktop) so shells can call it blindly.
+ */
+export function initStorePurchaseSync(): void {
+	const iap = runtime.iap();
+	if (!iap || purchaseSyncRegistered) return;
+	purchaseSyncRegistered = true;
+	void iap
+		.isSupported()
+		.then((support) => {
+			if (!support.supported || support.platform === 'unsupported') return;
+			return iap.onPurchaseUpdated((purchase) => {
+				// Signed-out / local profiles have no hosted entitlement to update;
+				// the receipt is re-synced by restore/validate after the next login.
+				if (!auth.isLoggedIn) return;
+				void syncPurchase(purchase, support.platform as 'ios' | 'android').catch(() => {
+					// Transient server/network failure: RC's own webhook (or the next
+					// launch's reconcile) converges the record — never crash the app
+					// over a background transaction.
+				});
+			});
+		})
+		.catch(() => {
+			purchaseSyncRegistered = false; // bridge probe failed — allow a retry
+		});
+}
+
+/** Hand one verified store transaction to the server, then refresh. */
+async function syncPurchase(purchase: IapPurchase, platform: 'ios' | 'android'): Promise<void> {
+	await api.validateIap(platform, {
+		fetchToken: purchase.jws,
+		productId: purchase.productId
+	});
+	await subscription.hydrate();
+}
+
+/** The transaction most likely to represent the live sub: latest expiry wins. */
+function pickFreshest(purchases: IapPurchase[]): IapPurchase | undefined {
+	return purchases
+		.filter((p) => p.state === 'purchased' && !!p.jws)
+		.sort((a, b) => (b.expiresAt ?? b.purchasedAt) - (a.expiresAt ?? a.purchasedAt))[0];
+}
+
+// ── appAccountToken (StoreKit) / obfuscated account id (Play) ─────────────────
+// StoreKit only accepts a UUID, so derive one DETERMINISTICALLY from the Pendi
+// userId (UUIDv5) — the same user always attributes to the same token, letting
+// the server correlate a bare store transaction back to the account even before
+// RC's app_user_id mapping exists.
+
+const PENDI_IAP_NAMESPACE = '9f2c1af4-52fd-4f6b-9a83-6c5c5d9f6c21';
+
+async function iapAccountToken(): Promise<string | undefined> {
+	const userId = auth.user?.id;
+	if (!userId) return undefined;
+	try {
+		return await uuidV5(userId, PENDI_IAP_NAMESPACE);
+	} catch {
+		// No WebCrypto (ancient webview): a random UUID still satisfies StoreKit;
+		// attribution then rests on app_user_id alone, which is the primary path.
+		return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+			? crypto.randomUUID()
+			: undefined;
+	}
+}
+
+/** RFC 4122 v5 (SHA-1, name-based) UUID. */
+async function uuidV5(name: string, namespace: string): Promise<string> {
+	const ns = namespace.replace(/-/g, '');
+	const nsBytes = new Uint8Array(16);
+	for (let i = 0; i < 16; i++) nsBytes[i] = parseInt(ns.slice(i * 2, i * 2 + 2), 16);
+	const nameBytes = new TextEncoder().encode(name);
+	const data = new Uint8Array(nsBytes.length + nameBytes.length);
+	data.set(nsBytes);
+	data.set(nameBytes, nsBytes.length);
+	const hash = new Uint8Array(await crypto.subtle.digest('SHA-1', data));
+	const b = hash.slice(0, 16);
+	b[6] = (b[6] & 0x0f) | 0x50; // version 5
+	b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+	const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
