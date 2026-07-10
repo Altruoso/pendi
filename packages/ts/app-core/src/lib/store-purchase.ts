@@ -184,6 +184,16 @@ export async function purchaseFromStore(offer: StoreOffer): Promise<StorePurchas
 	const iap = runtime.iap();
 	if (!iap) throw new Error('Store purchases are not available here.');
 	await subscription.hydrate();
+	// Fail CLOSED when the fresh read never succeeded: hydrate() swallows fetch
+	// errors, so on a FIRST failed fetch `current` stays null and the guard below
+	// would pass with zero server knowledge — opening a payment sheet over an
+	// existing live sub the server can't refuse post-charge. A genuinely free
+	// hosted user always has a DTO (the server returns a free view) and local
+	// mode's `current` is the non-null LOCAL_ENTITLED, so null here uniquely
+	// means "couldn't verify" — a retryable error, never a sheet.
+	if (auth.isLoggedIn && !subscription.current) {
+		throw new Error("Couldn't verify your subscription just now – please try again.");
+	}
 	if (subscription.hasActivePaidSource) {
 		if (subscription.manageOn === offer.platform) {
 			return { outcome: 'already-subscribed', entitled: subscription.aiEntitled, synced: false };
@@ -258,6 +268,20 @@ function bufferPurchase(purchase: IapPurchase, platform: 'ios' | 'android'): voi
 }
 
 /**
+ * Drop every buffered receipt. Called on logout/account deletion so a receipt
+ * buffered under user A can never flush under user B's session after an
+ * account switch on the same device — the server's token guard is null-pass
+ * for tokenless receipts (Play purchase tokens, store-app offer redemptions),
+ * so an A-receipt validated under B would TRANSFER A's paid sub to B via
+ * RevenueCat. Pending retry timers become harmless no-ops once the buffer is
+ * empty. The rightful owner loses nothing: RC webhooks, Restore Purchases,
+ * and the next launch's heal all reconverge the sub on their own account.
+ */
+export function resetStorePurchases(): void {
+	pendingPurchases.clear();
+}
+
+/**
  * Register the app-lifetime purchase-updated listener ONCE (call from the
  * shell after the runtime is wired). Renewals, Ask to Buy approvals, offer-code
  * redemptions made in the store app, and refunds/revocations all arrive here —
@@ -283,12 +307,14 @@ export function initStorePurchaseSync(): void {
 					bufferPurchase(purchase, platform);
 					return;
 				}
-				void syncPurchase(purchase, platform).catch(() => {
+				void syncPurchase(purchase, platform).catch((e) => {
 					// Transient server/network failure: keep the receipt so a later
 					// flush retries it — and RC's own webhook (or the next launch's
 					// reconcile) converges the record regardless. Never crash the
-					// app over a background transaction.
-					bufferPurchase(purchase, platform);
+					// app over a background transaction. The 409 account mismatch is
+					// DEFINITIVE (the server compares tokens deterministically), so
+					// re-buffering it would just retry the same rejection forever.
+					if (!isIapAccountMismatch(e)) bufferPurchase(purchase, platform);
 				});
 			});
 		})
@@ -310,21 +336,61 @@ export function initStorePurchaseSync(): void {
 export async function flushStorePurchases(): Promise<void> {
 	if (!auth.isLoggedIn) return;
 	if (pendingPurchases.size) {
-		const drained = [...pendingPurchases.values()];
+		let drained = [...pendingPurchases.values()];
 		pendingPurchases.clear();
+		// Client-side mirror of the server's verifyIapAccountToken: drop any
+		// receipt whose appAccountToken names a DIFFERENT user than the session
+		// flushing it (a shared-device receipt buffered while signed out). Unlike
+		// the server — which can't extract a token from an opaque Play purchase
+		// token — this works on Android too, because the plugin surfaces the
+		// buyer's obfuscatedAccountId as appAccountToken on the buffered purchase.
+		const sessionToken = await sessionIapToken();
+		if (sessionToken) {
+			drained = drained.filter(
+				(d) =>
+					!d.purchase.appAccountToken ||
+					d.purchase.appAccountToken.toLowerCase() === sessionToken.toLowerCase()
+			);
+		}
 		const freshest = pickFreshest(drained.map((d) => d.purchase));
 		if (freshest) {
 			const platform =
 				drained.find((d) => d.purchase === freshest)?.platform ?? drained[0].platform;
 			try {
 				await syncPurchase(freshest, platform);
-			} catch {
-				// Server/network blip: put everything back for the next flush.
-				for (const d of drained) bufferPurchase(d.purchase, d.platform);
+			} catch (e) {
+				if (isIapAccountMismatch(e)) {
+					// Definitive 409: this receipt belongs to another Pendi account and
+					// will 409 identically forever — drop IT for good, keep the rest so
+					// the next flush tries the next-freshest instead of starving a
+					// legitimate receipt behind the poisoned one. The rightful owner
+					// keeps the sub via RC attribution / webhooks / their own restore.
+					for (const d of drained) {
+						if (d.purchase !== freshest) bufferPurchase(d.purchase, d.platform);
+					}
+				} else {
+					// Server/network blip: put everything back for the next flush.
+					for (const d of drained) bufferPurchase(d.purchase, d.platform);
+				}
 			}
 		}
 	}
 	await healLostPurchases();
+}
+
+/** The signed-in session's deterministic store-attribution token (UUIDv5 of
+ *  the userId), or null when unavailable — mirrors iapAccountToken() but never
+ *  falls back to a random UUID (a comparison key must be deterministic). */
+async function sessionIapToken(): Promise<string | null> {
+	const userId = auth.user?.id;
+	if (!userId) return null;
+	try {
+		return await uuidV5(userId, PENDI_IAP_NAMESPACE);
+	} catch {
+		// No WebCrypto: can't derive the comparison key — skip the client-side
+		// filter rather than dropping receipts on a guess.
+		return null;
+	}
 }
 
 // The heal runs at most once per app launch — flagged BEFORE any awaiting so

@@ -77,11 +77,24 @@
 		if (s.tier === 'comp') {
 			// Comp + a still-live paid method can coexist (a promo/reviewer code on
 			// top of a real sub) — say so, or the user forgets they are still billed.
-			return s.hasActivePaidSource
+			// Detected via manageOn: comp PRECEDENCE masks the paid source in the
+			// DTO (source: 'comp' → hasActivePaidSource is provably false here),
+			// while deriveMgmt reads dodo/rc unmasked — the same signal the manage
+			// sections below key off, so "manage or cancel it below" stays true.
+			return s.manageOn !== 'none'
 				? 'Pendi AI is on, on the house. Your paid subscription still bills separately – manage or cancel it below.'
 				: 'Pendi AI is on, on the house.';
 		}
-		if (s.status === 'grace') return 'There is a payment issue. Update your card to keep Pendi AI.';
+		// Source-aware grace copy: a store subscriber has no card on file with
+		// Pendi — pointing them at "your card" contradicts the amber
+		// billingWarning right below, which correctly routes to the store.
+		if (s.status === 'grace') {
+			return s.manageOn === 'ios'
+				? 'There is a payment issue with your App Store subscription.'
+				: s.manageOn === 'android'
+					? 'There is a payment issue with your Google Play subscription.'
+					: 'There is a payment issue. Update your card to keep Pendi AI.';
+		}
 		// A scheduled cancellation outranks the trial/renews lines: any provider's
 		// `canceled` status (or Dodo's explicit flag) means "ends at period close".
 		if (s.status === 'canceled' || s.cancelAtPeriodEnd)

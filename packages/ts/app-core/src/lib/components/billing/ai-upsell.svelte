@@ -160,6 +160,19 @@
 							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
 						);
 					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
+					else if (
+						res.synced &&
+						!subscription.trialEligible &&
+						subscription.hasActivePaidSource
+					)
+						// The WITHHELD-TRIAL state, not sync lag: the store ran its own
+						// free period, but this identity's one trial is spent, so the
+						// server deterministically withholds AI until the store's free
+						// period ends and billing starts. "Unlocks in a moment" would be
+						// false for the whole week — say what actually happens.
+						toast.info(
+							`Subscription confirmed. Your one free trial was already used, so Pendi AI turns on when the store's free period ends and billing starts. Cancel before then in your ${storeName} subscriptions if you don't want that.`
+						);
 					else
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 				} else if (res.outcome === 'pending')

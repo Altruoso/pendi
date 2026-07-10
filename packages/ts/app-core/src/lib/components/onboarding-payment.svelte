@@ -115,11 +115,19 @@
 	// Apple/Google would happily run their own "free" period, but a spent
 	// identity gets no free access from us during it, so the copy must never
 	// promise one. `exhausted` → a plain subscribe disclosure, decided BEFORE
-	// any payment sheet ever opens.
+	// any payment sheet ever opens — and only asserted once the verdict is
+	// actually KNOWN (offer loaded on the store path, entitlement hydrated on
+	// web), mirroring ai-upsell's trialSpent guard: a loading offer must never
+	// flash "your trial's been used" at a genuine first-timer.
 	const eligible = $derived(subscription.trialEligible);
 	const exhausted = $derived(
-		storeClient ? !((offer?.introEligible ?? false) && eligible) : !eligible
+		storeClient ? !!offer && !(offer.introEligible && eligible) : subscription.loaded && !eligible
 	);
+	// Store path, verdict still unknown (offer not loaded, store not ruled out):
+	// render a neutral state — no "back on"/"been used" claim, no trial-day
+	// promise, no empty "/mo" price — until the store answers (or fails, which
+	// shows the retry card alone).
+	const offerPending = $derived(storeClient && !offer && !storeUnavailable && !blocked);
 	// A returning identity still inside its window resumes the ORIGINAL end —
 	// every date/day below derives from it: "runs until {date}", never a fresh
 	// 7 days.
@@ -252,6 +260,18 @@
 							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
 						);
 					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
+					else if (
+						res.synced &&
+						!subscription.trialEligible &&
+						subscription.hasActivePaidSource
+					)
+						// The WITHHELD-TRIAL state, not sync lag: the store ran its own
+						// free period, but this identity's one trial is spent — the server
+						// withholds AI until the store's free period ends and billing
+						// starts, so never promise "in a moment" for a week-long wait.
+						toast.info(
+							`Subscription confirmed. Your one free trial was already used, so Pendi AI turns on when the store's free period ends and billing starts. Cancel before then in your ${storeName} subscriptions if you don't want that.`
+						);
 					else
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 					onDone();
@@ -360,7 +380,7 @@
 			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
 				<Sparkles class="size-6 text-primary" />
 			</div>
-			{#if resuming}
+			{#if resuming && !offerPending}
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
@@ -368,6 +388,8 @@
 					You already have a subscription
 				{:else if storeUnavailable}
 					Pendi AI is coming here soon
+				{:else if offerPending}
+					Pendi AI
 				{:else if exhausted}
 					Turn Pendi AI back on
 				{:else if resuming}
@@ -383,6 +405,8 @@
 				{:else if storeUnavailable}
 					Subscriptions aren't available in this version of the app yet. Keep going on Free –
 					everything else in Pendi works, and this step will light up when they arrive.
+				{:else if offerPending}
+					Pendi AI shapes your days around you, and the rest of Pendi works either way.
 				{:else if exhausted}
 					{storeClient
 						? "A free trial isn't available here – it's one per person, and it's been used. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."
@@ -424,6 +448,21 @@
 		     single-biller block card with its one compliant manage affordance. -->
 		{#if blocked && clientKind}
 			<SubscriptionBlock client={clientKind} />
+		{:else if offerPending}
+			<!-- Verdict unknown while the store answers: a neutral placeholder, never
+			     the exhausted claim or an empty "/mo" price. On a failed load the
+			     retry card below stands alone. -->
+			{#if !offerFailed}
+				<div
+					class="flex min-h-24 items-center justify-center rounded-xl border p-4 sm:p-5"
+					aria-live="polite"
+				>
+					<div
+						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary"
+						aria-label="Loading the store offer"
+					></div>
+				</div>
+			{/if}
 		{:else if !storeUnavailable}
 			<div class="rounded-xl border p-4 sm:p-5">
 				{#if exhausted}
@@ -508,6 +547,8 @@
 				>
 					{#if starting}
 						{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
+					{:else if offerPending}
+						Checking the store…
 					{:else if exhausted}
 						Subscribe for {price}/{interval}
 					{:else if resuming}
@@ -516,15 +557,17 @@
 						Start {trialDays}-day free trial
 					{/if}
 				</Button>
-				<p class="text-center text-xs text-muted-foreground">
-					{#if exhausted}
-						{storeClient
-							? `Cancel anytime in your ${storeName} subscriptions.`
-							: 'Cancel anytime in Settings.'}
-					{:else}
-						No charge today. Cancel anytime.
-					{/if}
-				</p>
+				{#if !offerPending}
+					<p class="text-center text-xs text-muted-foreground">
+						{#if exhausted}
+							{storeClient
+								? `Cancel anytime in your ${storeName} subscriptions.`
+								: 'Cancel anytime in Settings.'}
+						{:else}
+							No charge today. Cancel anytime.
+						{/if}
+					</p>
+				{/if}
 				{#if storeClient}
 					<button
 						type="button"

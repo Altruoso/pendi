@@ -208,6 +208,13 @@ class AuthStore {
 			this.emailVerified = null;
 			// Drop the entitlement so the next account starts fail-closed.
 			subscription.reset();
+			// Drop any buffered store receipts too — the buffer is module-level and
+			// logout navigates via SPA goto (no reload), so a receipt buffered under
+			// THIS user would otherwise flush under the NEXT login and transfer the
+			// sub cross-account. Dynamic import (module-cycle rationale as adopt()).
+			void import('./store-purchase.js')
+				.then((m) => m.resetStorePurchases())
+				.catch(() => {});
 		}
 	}
 
@@ -218,6 +225,11 @@ class AuthStore {
 		if (error) throw new Error(error.message ?? 'Could not delete account');
 		clearToken();
 		this.user = null;
+		// Same cross-account hazard as logout: never leave this account's store
+		// receipts buffered for the next session to flush.
+		void import('./store-purchase.js')
+			.then((m) => m.resetStorePurchases())
+			.catch(() => {});
 	}
 
 	/**
@@ -250,6 +262,11 @@ class AuthStore {
 		}
 		clearToken();
 		this.user = null;
+		// Same cross-account hazard as logout: never leave this account's store
+		// receipts buffered for the next session to flush.
+		void import('./store-purchase.js')
+			.then((m) => m.resetStorePurchases())
+			.catch(() => {});
 	}
 
 	/** Send a password-reset email (link lands on /reset with a token). */
