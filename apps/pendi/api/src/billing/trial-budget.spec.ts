@@ -1,126 +1,111 @@
-import { computeTrialBudget } from '@pendi/billing';
+import { trialWindow } from '@pendi/billing';
 import { canonicalizeEmail } from '@pendi/data';
 
 const WEEK = 7 * 86_400_000;
-const opts = (nowMs: number) => ({
-  totalMs: WEEK,
-  tokenBudget: 2_000_000,
-  nowMs,
-});
+const opts = (nowMs: number) => ({ totalMs: WEEK, nowMs });
+const daysAgo = (now: number, d: number) =>
+  new Date(now - d * 86_400_000).toISOString();
 
-describe('computeTrialBudget', () => {
+describe('trialWindow (one 7-day window per identity)', () => {
   const now = Date.parse('2026-07-07T00:00:00.000Z');
 
-  it('grants the full budget to a first-ever identity (no row)', () => {
-    const b = computeTrialBudget(null, opts(now));
-    expect(b.hasHistory).toBe(false);
-    expect(b.usedMs).toBe(0);
-    expect(b.remainingMs).toBe(WEEK);
-    expect(b.remainingTokens).toBe(2_000_000);
-    expect(b.abuseFlag).toBe(false);
+  it('grants the full window to a first-ever identity (no row)', () => {
+    const w = trialWindow(null, opts(now));
+    expect(w.hasHistory).toBe(false);
+    expect(w.startedAt).toBeUndefined();
+    expect(w.endsAt).toBeUndefined();
+    expect(w.remainingMs).toBe(WEEK);
+    expect(w.abuseFlag).toBe(false);
   });
 
-  it('treats a legacy consumed row (no incarnations) as the FULL window used', () => {
-    const b = computeTrialBudget(
+  it('anchors the window at trialStartedAt and counts down to startedAt + 7d', () => {
+    const started = daysAgo(now, 3);
+    const w = trialWindow(
+      { trialStartedAt: started, incarnations: [], abuseFlag: false },
+      opts(now),
+    );
+    expect(w.hasHistory).toBe(true);
+    expect(w.startedAt).toBe(started);
+    expect(w.endsAt).toBe(new Date(Date.parse(started) + WEEK).toISOString());
+    expect(w.remainingMs).toBe(4 * 86_400_000);
+  });
+
+  it('is spent once startedAt + 7d has passed (no trial ever again)', () => {
+    const w = trialWindow(
+      { trialStartedAt: daysAgo(now, 30), incarnations: [], abuseFlag: false },
+      opts(now),
+    );
+    expect(w.hasHistory).toBe(true);
+    expect(w.remainingMs).toBe(0);
+  });
+
+  it('treats a legacy consumed row (bare consumedAt) as the window start — long spent', () => {
+    const w = trialWindow(
       {
         incarnations: [],
-        trialTokensUsed: 0,
         abuseFlag: false,
         consumedAt: '2020-01-01T00:00:00.000Z',
       },
       opts(now),
     );
-    expect(b.hasHistory).toBe(true);
-    expect(b.remainingMs).toBe(0);
+    expect(w.hasHistory).toBe(true);
+    expect(w.startedAt).toBe('2020-01-01T00:00:00.000Z');
+    expect(w.remainingMs).toBe(0);
   });
 
-  it('counts an OPEN incarnation up to now (not past it)', () => {
-    const start = new Date(now - 3 * 86_400_000).toISOString();
-    const b = computeTrialBudget(
-      {
-        incarnations: [{ trialStart: start, trialEnd: null }],
-        trialTokensUsed: 0,
-        abuseFlag: false,
-      },
-      opts(now),
-    );
-    expect(b.usedMs).toBe(3 * 86_400_000);
-    expect(b.remainingMs).toBe(WEEK - 3 * 86_400_000);
-  });
-
-  it('counts a CLOSED incarnation by its real window and SUMS across incarnations', () => {
-    const b = computeTrialBudget(
+  it('falls back to the EARLIEST legacy incarnation start (zero backfill)', () => {
+    const w = trialWindow(
       {
         incarnations: [
-          {
-            trialStart: new Date(now - 10 * 86_400_000).toISOString(),
-            trialEnd: new Date(now - 8 * 86_400_000).toISOString(), // 2 days
-          },
-          {
-            trialStart: new Date(now - 5 * 86_400_000).toISOString(),
-            trialEnd: new Date(now - 2 * 86_400_000).toISOString(), // 3 days
-          },
+          { trialStart: daysAgo(now, 2), trialEnd: null },
+          { trialStart: daysAgo(now, 5), trialEnd: daysAgo(now, 4) },
         ],
-        trialTokensUsed: 500_000,
         abuseFlag: false,
       },
       opts(now),
     );
-    expect(b.usedMs).toBe(5 * 86_400_000);
-    expect(b.remainingMs).toBe(2 * 86_400_000);
-    expect(b.remainingTokens).toBe(1_500_000);
+    expect(w.hasHistory).toBe(true);
+    expect(w.startedAt).toBe(daysAgo(now, 5));
+    expect(w.remainingMs).toBe(2 * 86_400_000);
   });
 
-  it('exhausts on tokens even when time remains', () => {
-    const b = computeTrialBudget(
+  it('prefers trialStartedAt over consumedAt and incarnations', () => {
+    const started = daysAgo(now, 1);
+    const w = trialWindow(
       {
-        incarnations: [
-          {
-            trialStart: new Date(now - 86_400_000).toISOString(),
-            trialEnd: new Date(now).toISOString(),
-          },
-        ],
-        trialTokensUsed: 2_000_000,
+        trialStartedAt: started,
+        incarnations: [{ trialStart: daysAgo(now, 6), trialEnd: null }],
         abuseFlag: false,
+        consumedAt: daysAgo(now, 6),
       },
       opts(now),
     );
-    expect(b.remainingMs).toBeGreaterThan(0);
-    expect(b.remainingTokens).toBe(0);
+    expect(w.startedAt).toBe(started);
+    expect(w.remainingMs).toBe(6 * 86_400_000);
   });
 
-  it('clamps a malformed / future-start incarnation to zero (never negative)', () => {
-    const b = computeTrialBudget(
+  it('fails CLOSED on a row whose only dates are unparsable (history, nothing left)', () => {
+    const w = trialWindow(
       {
-        incarnations: [
-          {
-            trialStart: new Date(now + 86_400_000).toISOString(),
-            trialEnd: null,
-          }, // starts in the future
-          { trialStart: 'not-a-date', trialEnd: null },
-        ],
-        trialTokensUsed: 0,
+        incarnations: [{ trialStart: 'not-a-date', trialEnd: null }],
         abuseFlag: false,
+        consumedAt: 'garbage',
       },
       opts(now),
     );
-    expect(b.usedMs).toBe(0);
-    expect(b.remainingMs).toBe(WEEK);
+    expect(w.hasHistory).toBe(true);
+    expect(w.remainingMs).toBe(0);
   });
 
-  it('passes the abuse flag through', () => {
-    const b = computeTrialBudget(
-      {
-        incarnations: [],
-        trialTokensUsed: 0,
-        abuseFlag: true,
-        consumedAt: undefined,
-      },
+  it('passes the abuse flag through (with and without history)', () => {
+    const flagged = trialWindow(
+      { incarnations: [], abuseFlag: true },
       opts(now),
     );
-    expect(b.abuseFlag).toBe(true);
-    // abuse alone (no history) doesn't consume time
-    expect(b.hasHistory).toBe(false);
+    expect(flagged.abuseFlag).toBe(true);
+    // abuse alone (no stamp) is not history — the flag is what withholds.
+    expect(flagged.hasHistory).toBe(false);
+    expect(flagged.remainingMs).toBe(WEEK);
   });
 });
 

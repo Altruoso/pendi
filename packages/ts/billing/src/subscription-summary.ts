@@ -26,13 +26,14 @@ export interface SubscriptionSummary {
 }
 
 /** Whether a PAYING (Dodo / RevenueCat) source currently GRANTS access: active
- *  AND its (possibly shortened) trial window hasn't lapsed. A `trialing` source
- *  flagged `noFreeTrial` grants nothing until the first real charge; a returning
- *  user's `trialAccessUntil` cuts the free window off early once their cumulative
- *  budget is spent. This is THE shared trial-aware gate — `EntitlementService`
- *  delegates to it, so the summary/tier and the real entitlement decision can
- *  never disagree (the `{tier:trial, aiEntitled:false}` contradiction the specs
- *  forbid). Guarded on `status==="trialing"` so comp/active/rc are unaffected. */
+ *  AND its trial window hasn't lapsed. A `trialing` source flagged `noFreeTrial`
+ *  grants nothing until the first real charge; `trialAccessUntil` — the end of
+ *  the identity's ONE trial window — cuts the free window off once it lapses
+ *  (a returning identity resumes the original window, never a fresh one). This
+ *  is THE shared trial-aware gate — `EntitlementService` delegates to it, so
+ *  the summary/tier and the real entitlement decision can never disagree (the
+ *  `{tier:trial, aiEntitled:false}` contradiction the specs forbid). Guarded on
+ *  `status==="trialing"` so comp/active/rc are unaffected. */
 export function paidSourceGrants(
   s: DodoSource | RcSource | undefined,
   nowMs: number,

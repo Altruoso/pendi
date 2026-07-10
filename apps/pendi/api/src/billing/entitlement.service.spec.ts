@@ -26,11 +26,7 @@ function makeMocks() {
     },
     ledger: {
       read: jest.fn().mockResolvedValue(null),
-      appendIncarnation: jest.fn().mockResolvedValue(undefined),
-      closeIncarnation: jest.fn().mockResolvedValue(undefined),
-      addTrialTokens: jest.fn().mockResolvedValue(undefined),
-      getTrialTokens: jest.fn().mockResolvedValue(0),
-      reconcileTokens: jest.fn().mockResolvedValue(undefined),
+      markTrialStarted: jest.fn().mockResolvedValue(undefined),
       reset: jest.fn().mockResolvedValue(undefined),
       flagAbuse: jest.fn().mockResolvedValue(undefined),
       unflagAbuse: jest.fn().mockResolvedValue(undefined),
@@ -467,17 +463,19 @@ const trialEvent = (
   ...over,
 });
 
-describe('EntitlementService cumulative trial budget enforcement', () => {
-  it('grants a genuine FIRST trial and records an incarnation', async () => {
+describe('EntitlementService one-window trial enforcement', () => {
+  it('grants a genuine FIRST trial: full window + set-once window stamp', async () => {
     const m = makeMocks();
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
     expect(patch.rc.noFreeTrial).toBeUndefined();
-    // The full window is granted, with a server-owned cutoff stamped on the source.
-    expect(typeof patch.rc.trialAccessUntil).toBe('string');
-    expect(m.ledger.appendIncarnation).toHaveBeenCalledWith(
+    // The full 7-day window is granted, with the server-owned cutoff on the source.
+    const remainingMs = Date.parse(patch.rc.trialAccessUntil) - Date.now();
+    expect(remainingMs).toBeGreaterThan(6.5 * 86_400_000);
+    expect(remainingMs).toBeLessThanOrEqual(7 * 86_400_000);
+    expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
       expect.objectContaining({
         identity: 'user@example.com',
         userId: 'u1',
@@ -486,13 +484,11 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     );
   });
 
-  it('withholds free access once the cumulative trial budget is spent', async () => {
+  it('withholds free access on a legacy consumedAt row (window long spent)', async () => {
     const m = makeMocks();
-    // A legacy consumed row (a `consumedAt` with no incarnations) reads as the
-    // FULL window used → remainingMs 0 → exhausted → withheld.
+    // A legacy boolean row anchors the one window at its old consumedAt → spent.
     m.ledger.read.mockResolvedValue({
       incarnations: [],
-      trialTokensUsed: 0,
       abuseFlag: false,
       consumedAt: '2020-01-01T00:00:00.000Z',
     });
@@ -504,41 +500,53 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.rc.trialAccessUntil).toBeUndefined();
     expect(patch.aiEntitled).toBe(false);
-    // A withheld repeat trial must NOT append a new incarnation.
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    // A spent identity must NOT move the set-once window stamp.
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
-  it('grants only the REMAINING window to a returning user with partial budget', async () => {
+  it('returning WITHIN the window resumes the ORIGINAL end (never a fresh 7 days)', async () => {
     const m = makeMocks();
-    // A prior incarnation that used 5 of the 7 days, then closed → ~2 days left.
-    const sixDaysAgo = new Date(Date.now() - 6 * 86_400_000).toISOString();
-    const oneDayAgo = new Date(Date.now() - 1 * 86_400_000).toISOString();
+    // The identity's one window opened 5 days ago → 2 days left, whoever returns.
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
     m.ledger.read.mockResolvedValue({
-      incarnations: [
-        { userId: 'old', trialStart: sixDaysAgo, trialEnd: oneDayAgo },
-      ],
-      trialTokensUsed: 0,
+      trialStartedAt: fiveDaysAgo,
+      incarnations: [],
       abuseFlag: false,
-      consumedAt: sixDaysAgo,
+      consumedAt: fiveDaysAgo,
     });
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    // Still granted (not exhausted), but the cutoff is ~2 days out, not a fresh 7.
     expect(patch.rc.noFreeTrial).toBeUndefined();
     expect(patch.aiEntitled).toBe(true);
-    const remainingMs = Date.parse(patch.rc.trialAccessUntil) - Date.now();
-    expect(remainingMs).toBeGreaterThan(1.5 * 86_400_000);
-    expect(remainingMs).toBeLessThan(2.5 * 86_400_000);
-    // A fresh incarnation is recorded for this signup.
-    expect(m.ledger.appendIncarnation).toHaveBeenCalled();
+    // The cutoff is EXACTLY the original window end: startedAt + 7d.
+    expect(patch.rc.trialAccessUntil).toBe(
+      new Date(Date.parse(fiveDaysAgo) + 7 * 86_400_000).toISOString(),
+    );
+    // The stamp is set-once — a resume never re-stamps.
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
+  });
+
+  it('withholds free access AFTER the window (no trial ever again)', async () => {
+    const m = makeMocks();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    await svc.applyEvent(trialEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.rc.trialAccessUntil).toBeUndefined();
+    expect(patch.aiEntitled).toBe(false);
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('withholds free access on an abuse-flagged identity', async () => {
     const m = makeMocks();
     m.ledger.read.mockResolvedValue({
       incarnations: [],
-      trialTokensUsed: 0,
       abuseFlag: true,
     });
     const svc = build(m);
@@ -546,7 +554,7 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('withholds free access when the identity email cannot be resolved (fail closed)', async () => {
@@ -555,10 +563,10 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    // Cannot verify the cumulative budget without the identity → no free trial.
+    // Cannot verify the one-window ledger without the identity → no free trial.
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('grants access once the repeat trialer is actually CHARGED (active)', async () => {
@@ -571,6 +579,38 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
     expect(patch.rc.noFreeTrial).toBeUndefined();
+  });
+
+  it('keeps a returning Free user inside the window trial-ELIGIBLE with the original end', async () => {
+    const m = makeMocks();
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: fiveDaysAgo,
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.tier).toBe('free');
+    // Still inside the one window → may resume the trial…
+    expect(dto.trialEligible).toBe(true);
+    // …and the surfaced end is the ORIGINAL window end, not now + 7d.
+    expect(dto.trialEndsAt).toBe(
+      new Date(Date.parse(fiveDaysAgo) + 7 * 86_400_000).toISOString(),
+    );
+  });
+
+  it('reports a spent-window Free identity as NOT trial-eligible', async () => {
+    const m = makeMocks();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.trialEligible).toBe(false);
+    expect(dto.trialEndsAt).toBeUndefined();
   });
 });
 

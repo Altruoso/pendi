@@ -34,7 +34,7 @@ export {
   type SubscriptionSummary,
   summarizeSubscription,
 } from "./subscription-summary";
-export { computeTrialBudget, type TrialBudget } from "./trial-budget";
+export { trialWindow, type TrialWindow } from "./trial-budget";
 export { CompCodeProvider } from "./providers/comp-code.provider";
 export { DodoBillingProvider } from "./providers/dodo.provider";
 export {

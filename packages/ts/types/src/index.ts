@@ -4302,11 +4302,12 @@ const SubSourceBase = {
  *  customer able to subscribe and pay, without handing out a second freebie. */
 const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
 
-/** Server-owned TIGHTER bound on a trialing source's FREE access (ISO). A
- *  returning identity with a partially-spent cumulative trial budget is granted
- *  `now + remainingMs` here, never more than the provider's `trialEndsAt`; absent
- *  on a first-ever full trial. Once the first charge posts (status → active) it
- *  stops mattering. Distinct from `noFreeTrial`, which withholds ALL free access. */
+/** Server-owned bound on a trialing source's FREE access (ISO): the end of the
+ *  identity's ONE trial window (`trialStartedAt + trialDays`). A first-ever
+ *  activation stamps a fresh full window; a returning identity inside its
+ *  window resumes the ORIGINAL end (never a fresh 7 days). Once the first
+ *  charge posts (status → active) it stops mattering. Distinct from
+ *  `noFreeTrial`, which withholds ALL free access. */
 const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
 /** Dodo (web/desktop) source on the subscription record. */
@@ -4446,24 +4447,12 @@ export const EntitlementDTO = z.object({
   expiresAt: z.iso.datetime().optional(),
   trialEndsAt: z.iso.datetime().optional(),
   cancelAtPeriodEnd: z.boolean().optional(),
-  /** Whether this identity may still start a free trial (one per email, ever;
-   *  false once trialed or refund/dispute-flagged). Lets the client hide the
-   *  trial CTA for repeat/abusive signups. Only set while the user is Free. */
+  /** Whether this identity may still start (or resume) its ONE free trial:
+   *  never trialed, or still inside the single 7-day window its first
+   *  activation opened. False once the window is spent or the identity is
+   *  refund/dispute-flagged. Only set while the user is Free; a returning
+   *  Free user inside the window sees `trialEndsAt` = the ORIGINAL window end. */
   trialEligible: z.boolean().optional(),
-  /** For a currently-trialing user: the server-owned cutoff at which the FREE
-   *  window ends (a returning user's shortened cumulative window; dodo OR rc). */
-  trialAccessUntil: z.iso.datetime().optional(),
-  /** Present when this identity has prior-incarnation trial history (a
-   *  delete → re-signup): what's LEFT of the cumulative 7-day / token budget, so
-   *  the client can say "welcome back, X left" instead of promising a fresh
-   *  trial. Distinct from `trialEligible` (= never trialed at all). */
-  priorTrial: z
-    .object({
-      remainingMs: z.number(),
-      remainingTokens: z.number(),
-      exhausted: z.boolean(),
-    })
-    .optional(),
   /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
   billingWarning: z.string().optional(),
   /** True when both a Dodo and a store sub are active (double-billing). */

@@ -53,7 +53,7 @@ import {
   paidSourceGrants,
   summarizeSubscription,
 } from "./subscription-summary";
-import { computeTrialBudget } from "./trial-budget";
+import { trialWindow } from "./trial-budget";
 
 type SourceKey = "dodo" | "rc" | "comp";
 
@@ -501,35 +501,25 @@ export class EntitlementService implements OnApplicationBootstrap {
     const active = rec ? this.activeSource(rec, now) : null;
     const mgmt: ManagementPlatform = rec ? this.deriveMgmt(rec, now) : "none";
     const usage = await this.usageSummary(userId, tier);
-    // Trial eligibility + returning-user budget only matter while the user could
-    // still start a trial — i.e. Free. One ledger read yields BOTH: `trialEligible`
-    // (never trialed + not abuse-flagged → the client shows "Start free trial"),
-    // and `priorTrial` (a delete→re-signup identity with a partly-spent cumulative
-    // budget → the client says "welcome back, X left" instead of promising a fresh
-    // 7 days).
+    // Trial eligibility only matters while the user could still start (or
+    // resume) a trial — i.e. Free. One trial window per identity: eligible when
+    // never trialed OR still inside the one window the first activation opened
+    // (a returning delete→re-signup identity resumes the ORIGINAL window, whose
+    // end is surfaced as `trialEndsAt` so the client can say "until {date}").
     let trialEligible: boolean | undefined;
-    let priorTrial: EntitlementDTO["priorTrial"];
+    let freeWindowEndsAt: string | undefined;
     if (tier === "free") {
       const email = await this.users.emailById(userId);
       if (email) {
         const totalMs =
           ((await this.resolvedBilling()).trialDays ?? 7) * 86_400_000;
-        const tokenBudget =
-          (await this.cachedLimits()).trial.tokenBudget ??
-          Number.MAX_SAFE_INTEGER;
-        const budget = computeTrialBudget(await this.ledger.read(email), {
+        const w = trialWindow(await this.ledger.read(email), {
           totalMs,
-          tokenBudget,
           nowMs: now,
         });
-        trialEligible = !budget.hasHistory && !budget.abuseFlag;
-        if (budget.hasHistory) {
-          priorTrial = {
-            remainingMs: budget.remainingMs,
-            remainingTokens: budget.remainingTokens,
-            exhausted: budget.remainingMs <= 0 || budget.remainingTokens <= 0,
-          };
-        }
+        trialEligible =
+          !w.abuseFlag && (!w.hasHistory || w.remainingMs > 0);
+        if (w.hasHistory && w.remainingMs > 0) freeWindowEndsAt = w.endsAt;
       } else {
         trialEligible = true;
       }
@@ -544,24 +534,17 @@ export class EntitlementService implements OnApplicationBootstrap {
       expiresAt: active?.source.expiresAt,
       // Read the trial/cancel dates from the source ACTUALLY granting access, not
       // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
-      // newer comp/rc source is live. Only Dodo carries these fields.
+      // newer comp/rc source is live. A Free user still inside their one trial
+      // window sees that window's ORIGINAL end instead.
       trialEndsAt:
         active?.key === "dodo"
           ? (active.source as DodoSource).trialEndsAt
-          : undefined,
+          : freeWindowEndsAt,
       cancelAtPeriodEnd:
         active?.key === "dodo"
           ? (active.source as DodoSource).cancelAtPeriodEnd
           : undefined,
       trialEligible,
-      // The server-owned free-window cutoff for a currently-trialing user — dodo
-      // OR rc (a returning user's shortened cumulative window). Only present while
-      // the granting source is trialing.
-      trialAccessUntil:
-        active?.source.status === "trialing"
-          ? (active.source as { trialAccessUntil?: string }).trialAccessUntil
-          : undefined,
-      priorTrial,
       billingWarning: this.billingWarning(rec, now),
       duplicateBilling: this.isDuplicate(rec, now),
       usage,
@@ -964,21 +947,10 @@ export class EntitlementService implements OnApplicationBootstrap {
   async recordTokens(userId: string, tokens: number): Promise<void> {
     // Open-access: no limits, so nothing to meter.
     if (!this.paymentsConfigured || tokens <= 0) return;
+    // The userId-keyed rolling window is the ONLY token accounting — the trial
+    // is bounded purely by its one 7-day window (time, not tokens), so there is
+    // no identity-keyed cumulative counter to accrue anymore.
     await this.usage.increment(userId, utcDay(Date.now()), tokens);
-    // Also accrue against the identity's CUMULATIVE trial token budget, which —
-    // unlike the userId-keyed rolling window above — survives delete→re-signup,
-    // so a returning user can't reset it by burning tokens and re-registering.
-    // Only trial tier counts (a withheld `noFreeTrial` derives to `free`, so it
-    // is correctly excluded). Best-effort: never fail the LLM call over this.
-    try {
-      const rec = await this.subs.get(userId);
-      if (rec && this.deriveTier(rec, Date.now()) === "trial") {
-        const email = await this.users.emailById(userId);
-        if (email) await this.ledger.addTrialTokens(email, tokens);
-      }
-    } catch {
-      /* metering is best-effort — a ledger blip must not break chat */
-    }
   }
 
   /**
@@ -1038,28 +1010,6 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
 
     const summary = await this.usageSummary(userId, tier, limits);
-
-    // The CUMULATIVE trial token cap — distinct from `summary` (a userId-keyed
-    // rolling window that resets over time and purges on deletion, so it can't be
-    // the lifetime cap). This one is identity-keyed and deletion-surviving, so a
-    // returning trialer can't refill by re-registering. Only trial tier, and
-    // skipped under the dev reuse flag.
-    if (tier === "trial" && !this.trialReuseAllowed) {
-      const cap = limits.trial.tokenBudget ?? 0;
-      if (cap > 0) {
-        const email = await this.users.emailById(userId);
-        if (email && (await this.ledger.getTrialTokens(email)) >= cap) {
-          throw new HttpException(
-            {
-              code: AI_QUOTA_EXCEEDED,
-              message: "You have reached your Pendi AI limit for now.",
-              usage: summary,
-            },
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
-        }
-      }
-    }
 
     if (summary.exhausted) {
       throw new HttpException(
@@ -1256,79 +1206,56 @@ export class EntitlementService implements OnApplicationBootstrap {
       (source as { graceUntil?: string }).graceUntil = prior.graceUntil;
     }
 
-    // Cumulative one-trial-per-identity accounting — decided BEFORE persist so
-    // the source carries the verdict. The trial budget (7 days + a token cap) is
-    // measured across EVERY incarnation of the same canonical identity, so
-    // delete→re-signup keeps burning down the SAME budget instead of resetting
-    // it. Two transitions matter, both needing the identity's email (resolved
-    // lazily — most events are routine renewals that touch neither):
-    //   • entering `trialing`  → grant the REMAINING window (or withhold it via
-    //     `noFreeTrial` once the cumulative budget/abuse is spent),
-    //   • leaving  `trialing`  → stamp the open incarnation so its counted time
-    //     stops growing (trial converted to paid / canceled / expired).
-    const wasTrialing = prior?.status === "trialing";
-    if (evt.status === "trialing" || wasTrialing) {
+    // One 7-day trial window per canonical identity — decided BEFORE persist so
+    // the source carries the verdict. The FIRST trial activation stamps the
+    // window set-once; it is valid until `trialStartedAt + trialDays` regardless
+    // of deletes/tombstones (a returning identity within the window resumes the
+    // ORIGINAL end — never a fresh 7 days); after the window, no free trial
+    // ever (the user can still pay — `noFreeTrial` withholds only the freebie).
+    if (evt.status === "trialing") {
       const email = await this.users.emailById(userId);
-      if (evt.status === "trialing" && !email && !this.trialReuseAllowed) {
-        // Fail CLOSED: without the identity we cannot check the cumulative trial
-        // budget, so we must not hand out an unverifiable free trial. Withhold
+      if (!email && !this.trialReuseAllowed) {
+        // Fail CLOSED: without the identity we cannot check the one-window
+        // ledger, so we must not hand out an unverifiable free trial. Withhold
         // (the user can still pay). Self-heals — a later webhook that resolves the
         // email re-grants the trial if the identity is genuinely eligible.
         (source as { noFreeTrial?: boolean }).noFreeTrial = true;
         this.log.warn(
-          `Trialing event for ${userId} with UNRESOLVED email: withholding free trial (cannot verify cumulative budget).`,
+          `Trialing event for ${userId} with UNRESOLVED email: withholding free trial (cannot verify the trial window).`,
         );
-      } else if (email && evt.status === "trialing") {
-        const row = await this.ledger.read(email);
+      } else if (email) {
         const totalMs =
           ((await this.resolvedBilling()).trialDays ?? 7) * 86_400_000;
-        const tokenBudget =
-          (await this.cachedLimits()).trial.tokenBudget ??
-          Number.MAX_SAFE_INTEGER;
-        const budget = computeTrialBudget(row, {
+        const w = trialWindow(await this.ledger.read(email), {
           totalMs,
-          tokenBudget,
           nowMs: now,
         });
-        const exhausted =
-          budget.remainingMs <= 0 || budget.remainingTokens <= 0;
-        if ((budget.abuseFlag || exhausted) && !this.trialReuseAllowed) {
+        const spent = w.hasHistory && w.remainingMs <= 0;
+        if ((w.abuseFlag || spent) && !this.trialReuseAllowed) {
           (source as { noFreeTrial?: boolean }).noFreeTrial = true;
           this.log.warn(
             `Repeat/exhausted trial for ${userId}: free-trial access withheld until first charge.`,
           );
         } else {
-          // A TIGHTER bound than the provider's own trialEndsAt (which is also
-          // honored via `expiresAt`): access ends at the earlier of the two, so
-          // this can only shorten a returning user, never extend past first charge.
-          const grantMs = this.trialReuseAllowed ? totalMs : budget.remainingMs;
-          (source as { trialAccessUntil?: string }).trialAccessUntil = new Date(
-            now + grantMs,
-          ).toISOString();
-          // Dedupe by userId: a RE-observed `trialing` webhook must not append a
-          // second open incarnation (that would double-count used time). Skip the
-          // append entirely under the dev reuse flag so local test signups don't
-          // pollute the ledger.
-          const alreadyTracked = (row?.incarnations ?? []).some(
-            (i) => i.userId === userId,
-          );
-          if (!alreadyTracked && !this.trialReuseAllowed) {
-            await this.ledger.appendIncarnation({
+          // The server-owned FREE-access cutoff (a tighter bound than the
+          // provider's own trialEndsAt, which is also honored via `expiresAt`):
+          // a returning identity resumes its ORIGINAL window end; a first-ever
+          // activation opens a fresh full window and stamps it set-once. Under
+          // the dev reuse flag, grant the full window and record nothing.
+          const until =
+            w.hasHistory && w.endsAt && !this.trialReuseAllowed
+              ? w.endsAt
+              : new Date(now + totalMs).toISOString();
+          (source as { trialAccessUntil?: string }).trialAccessUntil = until;
+          if (!w.hasHistory && !this.trialReuseAllowed) {
+            await this.ledger.markTrialStarted({
               identity: email,
               userId,
               customerId: evt.customerId,
-              trialStart: new Date(now).toISOString(),
+              startedAt: new Date(now).toISOString(),
             });
           }
         }
-      } else if (email) {
-        // Left `trialing` (converted / canceled / expired): bound this user's open
-        // incarnation so its counted trial time stops at the real conversion moment.
-        await this.ledger.closeIncarnation({
-          identity: email,
-          userId,
-          trialEnd: new Date(now).toISOString(),
-        });
       }
     }
 
@@ -1382,8 +1309,8 @@ export class EntitlementService implements OnApplicationBootstrap {
    * A PAYING source's entitlement. Delegates to the shared `paidSourceGrants`
    * (subscription-summary.ts) so this real gate and `deriveTier`/`activeSubSource`
    * apply the IDENTICAL trial rules — a `trialing` source marked `noFreeTrial`
-   * (repeat/abuse identity) grants nothing, and a returning user's shortened
-   * `trialAccessUntil` cuts free access off once their cumulative budget is spent.
+   * (repeat/abuse identity) grants nothing, and `trialAccessUntil` (the end of
+   * the identity's one trial window) cuts free access off once it lapses.
    * Keeping one helper is what prevents the `{tier:trial, aiEntitled:false}`
    * contradiction the specs forbid.
    */
