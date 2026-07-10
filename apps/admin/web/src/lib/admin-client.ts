@@ -117,6 +117,58 @@ export interface UserBillingView {
 	} | null;
 }
 
+/** The operator-attention billing dashboard (mirrors the admin API's
+ *  BillingAlertsView — derived at read time except `orphaned`). */
+export interface BillingAlertsView {
+	generatedAt: string;
+	duplicates: Array<{
+		userId: string;
+		email: string;
+		name: string;
+		dodoStatus: SubStatus | null;
+		rcStatus: SubStatus | null;
+		store: string | null;
+		multiStore: boolean;
+		webCancelable: boolean;
+		updatedAt: string | null;
+	}>;
+	storeSubOnBlock: Array<{
+		userId: string;
+		email: string;
+		name: string;
+		tombstoneStatus: string;
+		rcStatus: SubStatus;
+		store: string | null;
+		expiresAt: string | null;
+	}>;
+	stuckTombstones: Array<{
+		userId: string;
+		status: string;
+		provider: string | null;
+		attempts: number;
+		lastError: string | null;
+		hadDodo: boolean;
+		hadRc: boolean;
+		createdAt: string | null;
+		updatedAt: string | null;
+	}>;
+	orphaned: Array<{
+		id: string;
+		kind: string;
+		provider: string | null;
+		eventId: string | null;
+		detail: string | null;
+		at: string | null;
+		acknowledgedAt: string | null;
+		acknowledgedBy: string | null;
+	}>;
+	config: {
+		rcWebhookAuth: boolean;
+		appstoreProductId: boolean;
+		playstoreProductId: boolean;
+	};
+}
+
 /** Body for issuing a new access/discount code. */
 export interface CreateCodeInput {
 	code?: string;
@@ -416,5 +468,10 @@ export const adminApi = {
 	resetTrial: (id: string) =>
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/reset-trial`, {
 			method: 'POST'
-		})
+		}),
+	// Operator-attention billing alerts (duplicates / store-on-block / stuck
+	// tombstones / orphaned revocations / config health)
+	billingAlerts: () => request<BillingAlertsView>('/billing/alerts'),
+	ackBillingAlert: (id: string) =>
+		request<{ ok: true }>(`/billing/alerts/${encodeURIComponent(id)}/ack`, { method: 'POST' })
 };

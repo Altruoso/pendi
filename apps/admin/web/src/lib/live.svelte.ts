@@ -1,7 +1,7 @@
 import type { AdminEvent } from '@pendi/types';
 import { subscribeAdminEvents } from './admin-client';
 
-type Topic = 'subscribers' | 'codes' | 'users' | 'moderation';
+type Topic = 'subscribers' | 'codes' | 'users' | 'moderation' | 'alerts';
 
 /**
  * The admin dashboard's live-updates client. Holds one long-lived SSE connection
@@ -18,6 +18,7 @@ class AdminLive {
 	codes = $state(0);
 	users = $state(0);
 	moderation = $state(0);
+	alerts = $state(0);
 
 	#running = false;
 	#abort: AbortController | null = null;
@@ -88,6 +89,12 @@ class AdminLive {
 				break;
 			case 'moderation.changed':
 				this.#bump('moderation');
+				break;
+			case 'billing.alert':
+				// An operator-attention signal: refresh the alerts dashboard AND the
+				// roster (duplicate/transfer cues usually moved a subscription too).
+				this.#bump('alerts');
+				this.#bump('subscribers');
 				break;
 			// 'ready' (handshake) and any unknown type: ignore.
 		}
