@@ -4457,6 +4457,45 @@ export function isSourceActive(
   return nowMs < Date.parse(until);
 }
 
+/**
+ * Whether the entitlement view shows a PAID billing method (Dodo or a store
+ * via RevenueCat) that hasn't fully ENDED — the client-side single-biller
+ * exclusivity gate: while this is true, no OTHER billing method may open a
+ * checkout/payment sheet. Deliberately WIDER than access-oriented activeness:
+ * a scheduled cancellation (`canceled`) still owns billing until its period
+ * truly lapses, and a `paused` store sub (Android) counts as UNENDED even with
+ * no known expiry — a pause can resume billing, so starting a second method
+ * would double-bill (the exact opposite fail-direction from `isSourceActive`,
+ * which fails closed on granting access). Comp never counts: a promo/reviewer
+ * grant must not stop a real paid signup.
+ */
+export function entitlementHasActivePaidSource(
+  dto:
+    | Pick<EntitlementDTO, "source" | "status" | "expiresAt">
+    | undefined
+    | null,
+  nowMs: number,
+): boolean {
+  if (!dto) return false;
+  if (dto.source !== "dodo" && dto.source !== "rc") return false;
+  const s = dto.status;
+  if (
+    !(
+      s === "trialing" ||
+      s === "active" ||
+      s === "grace" ||
+      s === "canceled" ||
+      s === "paused"
+    )
+  )
+    return false;
+  // Paused = billing suspended but the method still owns the subscription —
+  // unended regardless of (or without) an expiry.
+  if (s === "paused") return true;
+  if (!dto.expiresAt) return true; // live with no known end → still owns billing
+  return nowMs < Date.parse(dto.expiresAt);
+}
+
 /** Rolling token-usage summary surfaced to the client (for the warm
  *  "limit reached" state, never an upgrade paywall). The budget is a SLIDING
  *  `periodDays` window, not a counter that zeroes on a date: usage ages out

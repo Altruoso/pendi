@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isSourceActive, type SubStatus } from "./index.js";
+import {
+  entitlementHasActivePaidSource,
+  isSourceActive,
+  type BillingProviderKind,
+  type SubStatus,
+} from "./index.js";
 
 // A fixed "now" so assertions don't drift with the wall clock.
 const NOW = Date.parse("2026-07-04T00:00:00.000Z");
@@ -68,9 +73,7 @@ describe("isSourceActive", () => {
     expect(isSourceActive(src("paused", { expiresAt: future }), NOW)).toBe(
       true,
     );
-    expect(isSourceActive(src("paused", { expiresAt: past }), NOW)).toBe(
-      false,
-    );
+    expect(isSourceActive(src("paused", { expiresAt: past }), NOW)).toBe(false);
     // graceUntil takes the usual precedence over expiresAt.
     expect(
       isSourceActive(
@@ -86,5 +89,87 @@ describe("isSourceActive", () => {
 
   it("revokes an expired source", () => {
     expect(isSourceActive(src("expired"), NOW)).toBe(false);
+  });
+});
+
+describe("entitlementHasActivePaidSource", () => {
+  const dto = (
+    source: BillingProviderKind | undefined,
+    status: SubStatus | undefined,
+    expiresAt?: string,
+  ) => ({ source, status, expiresAt });
+
+  it("is false for a missing view", () => {
+    expect(entitlementHasActivePaidSource(undefined, NOW)).toBe(false);
+    expect(entitlementHasActivePaidSource(null, NOW)).toBe(false);
+  });
+
+  it("is false without a PAID source (no source / comp)", () => {
+    // A bare Free record and a comp (promo/reviewer) grant must never block a
+    // real paid signup — comp is not a billing method.
+    expect(entitlementHasActivePaidSource(dto(undefined, undefined), NOW)).toBe(
+      false,
+    );
+    expect(entitlementHasActivePaidSource(dto("comp", "active"), NOW)).toBe(
+      false,
+    );
+    expect(
+      entitlementHasActivePaidSource(dto("comp", "active", future), NOW),
+    ).toBe(false);
+  });
+
+  it("counts every live status of a paid source, for BOTH providers", () => {
+    for (const source of ["dodo", "rc"] as const) {
+      for (const status of [
+        "trialing",
+        "active",
+        "grace",
+        "canceled",
+        "paused",
+      ] as const) {
+        expect(
+          entitlementHasActivePaidSource(dto(source, status, future), NOW),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("a scheduled cancellation still OWNS billing until the period lapses", () => {
+    expect(
+      entitlementHasActivePaidSource(dto("dodo", "canceled", future), NOW),
+    ).toBe(true);
+    expect(
+      entitlementHasActivePaidSource(dto("dodo", "canceled", past), NOW),
+    ).toBe(false);
+  });
+
+  it("paused counts as UNENDED even with a lapsed or absent expiry", () => {
+    // The exclusivity gate fails the OPPOSITE way from isSourceActive: a pause
+    // can resume billing, so a second method may not start meanwhile.
+    expect(entitlementHasActivePaidSource(dto("rc", "paused"), NOW)).toBe(true);
+    expect(entitlementHasActivePaidSource(dto("rc", "paused", past), NOW)).toBe(
+      true,
+    );
+  });
+
+  it("gates live statuses by expiry, treating no known end as unended", () => {
+    expect(entitlementHasActivePaidSource(dto("rc", "active", past), NOW)).toBe(
+      false,
+    );
+    expect(entitlementHasActivePaidSource(dto("rc", "active"), NOW)).toBe(true);
+    expect(entitlementHasActivePaidSource(dto("dodo", "trialing"), NOW)).toBe(
+      true,
+    );
+  });
+
+  it("is false once the source truly ENDED (expired / refunded / disputed)", () => {
+    for (const status of ["expired", "refunded", "disputed"] as const) {
+      expect(
+        entitlementHasActivePaidSource(dto("dodo", status, future), NOW),
+      ).toBe(false);
+      expect(entitlementHasActivePaidSource(dto("rc", status), NOW)).toBe(
+        false,
+      );
+    }
   });
 });
