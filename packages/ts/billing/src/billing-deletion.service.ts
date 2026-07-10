@@ -6,7 +6,17 @@ import {
   TrialLedgerRepository,
   UserRepository,
 } from "@pendi/data";
+import { isSourceActive } from "@pendi/types";
 import type { BillingProviderMap, BillingRef } from "./billing-provider";
+
+/** What the caller should do AFTER the purge completes. `storeSubFarewell` is
+ *  present when the deleted account still had a LIVE store subscription we
+ *  cannot cancel: send the "your account is deleted — your store subscription
+ *  is NOT" email, or the user keeps paying invisibly. Captured here because
+ *  once the purge runs, the email and the rc source are gone. */
+export interface DeletionFollowUp {
+  storeSubFarewell?: { email: string; store?: string };
+}
 
 /** The default free-trial length in days, mirrored from `DEFAULT_BILLING.trialDays`
  *  in `entitlement.service.ts`. Only used to synthesize a SPENT trial window for
@@ -44,8 +54,11 @@ export class BillingDeletionService {
    * `userId → customerId` mapping — is purged), cancel what we control, and only
    * THEN touch the trial ledger. A failure in a later step can never strand the
    * earlier, more-critical ones.
+   *
+   * Returns the {@link DeletionFollowUp} the caller acts on AFTER the purge
+   * (still never throws — a follow-up is advice, not a gate on deletion).
    */
-  async onBeforeDelete(userId: string): Promise<void> {
+  async onBeforeDelete(userId: string): Promise<DeletionFollowUp> {
     // Tolerate a transient read failure — we must still write a tombstone so the
     // retry cron has something to drain, even if we couldn't read the ids.
     const rec = await this.subs.get(userId).catch((e) => {
@@ -125,6 +138,15 @@ export class BillingDeletionService {
         );
       }
     }
+
+    // Farewell follow-up: a LIVE store sub outlives the account — we can only
+    // delete the RC subscriber (stops OUR re-grant), the STORE keeps charging
+    // until the user cancels there. Hand the caller what it needs to warn them
+    // by email AFTER the purge (both the email and the source are erased then).
+    if (email && rec?.rc && isSourceActive(rec.rc, Date.now())) {
+      return { storeSubFarewell: { email, store: rec.rc.store } };
+    }
+    return {};
   }
 
   /** Retry-cron entry: re-attempt a pending/failed tombstone via its captured ids. */

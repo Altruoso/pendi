@@ -27,7 +27,10 @@ export { BILLING_CACHE, BILLING_REALTIME, ValkeyBillingCache } from "./ports";
 export type { BillingCache, BillingRealtime } from "./ports";
 
 export { DEFAULT_LIMITS, EntitlementService } from "./entitlement.service";
-export { BillingDeletionService } from "./billing-deletion.service";
+export {
+  BillingDeletionService,
+  type DeletionFollowUp,
+} from "./billing-deletion.service";
 export {
   activeSubSource,
   paidSourceGrants,
