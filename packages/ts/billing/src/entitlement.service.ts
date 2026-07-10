@@ -721,6 +721,13 @@ export class EntitlementService implements OnApplicationBootstrap {
    * expires the local source (no-AI now); `period_end` leaves access until the
    * period closes (the provider's cancel webhook expires it then). Mirrors
    * `BillingDeletionService.runCancel` but without deleting the customer.
+   *
+   * STORE subs (rc) cannot be cancelled server-side — only the user can, in
+   * the App Store / Google Play. Be honest instead of silently no-opping (the
+   * old rc branch was dead code behind a `cancel` method the provider doesn't
+   * have): `immediate` still cuts LOCAL access now (reversible by reconcile),
+   * then BOTH modes throw the adminRefund-style message so the admin UI shows
+   * what actually happened — billing continues until the user cancels there.
    */
   async adminCancel(userId: string, mode: CancelMode): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
@@ -731,9 +738,13 @@ export class EntitlementService implements OnApplicationBootstrap {
       );
       if (mode === "immediate") await this.expireSource(userId, "dodo");
     }
-    if (rec?.rc?.subId && this.providers.rc?.cancel) {
-      await this.providers.rc.cancel({ userId, subId: rec.rc.subId }, mode);
+    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
       if (mode === "immediate") await this.expireSource(userId, "rc");
+      throw new BadRequestException(
+        mode === "immediate"
+          ? "Pendi AI access was disabled, but store subscriptions cancel only in the App Store / Google Play — the user keeps being billed until they cancel it there."
+          : "Store subscriptions cancel only in the App Store / Google Play — Pendi cannot schedule a store cancellation. Ask the user to cancel it there.",
+      );
     }
     return this.getEntitlement(userId);
   }
@@ -804,6 +815,25 @@ export class EntitlementService implements OnApplicationBootstrap {
     _opts?: { reason?: string },
   ): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
+    // A LIVE store sub cannot be cancelled by us: the block cuts access below,
+    // but the STORE KEEPS CHARGING the user until they cancel it themselves —
+    // a paying-but-blocked customer. Flag it loudly (log + admin alert) so an
+    // operator follows up (store refund / user contact) instead of silently
+    // pocketing the money.
+    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
+      this.log.error(
+        `adminBlock(${userId}): LIVE store subscription (${rec.rc.store ?? "store"}) ` +
+          `cannot be cancelled server-side — the user keeps being CHARGED while blocked. ` +
+          `They must cancel in the store; consider a store refund.`,
+      );
+      this.realtime.emitToAdmins?.({
+        type: "billing.alert",
+        kind: "store_sub_blocked",
+        userId,
+        message:
+          "User was blocked while their store subscription is still live — the store keeps charging them until they cancel it there.",
+      });
+    }
     // Stop billing on anything we control (never let a failed cancel abort the
     // block — the deny-list + expire below still cut off access).
     if (rec?.dodo?.subId && this.providers.dodo?.cancel) {

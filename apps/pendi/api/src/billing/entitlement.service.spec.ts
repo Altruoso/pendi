@@ -1167,6 +1167,86 @@ describe('EntitlementService admin actions', () => {
     expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
   });
 
+  it('adminCancel(immediate) on a STORE sub cuts local access then throws honestly', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'app_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    // Local access is cut NOW (reversible by reconcile)…
+    await expect(svc.adminCancel('u1', 'immediate')).rejects.toThrow(
+      /App Store \/ Google Play/,
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('adminCancel(period_end) on a STORE sub throws without touching the record', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await expect(svc.adminCancel('u1', 'period_end')).rejects.toThrow(
+      /cancel it there/,
+    );
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('adminCancel leaves a DEAD store source alone (no phantom throw)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'expired', subId: 'p1' },
+    });
+    const svc = build(m);
+    await expect(svc.adminCancel('u1', 'period_end')).resolves.toBeDefined();
+  });
+
+  it('adminBlock on a LIVE store sub alerts store_sub_blocked and still blocks', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'play_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.adminBlock('u1');
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_blocked',
+        userId: 'u1',
+      }),
+    );
+    // The block itself still lands: expire + deny-list + abuse flag.
+    expect(m.tombstones.write).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ abuseFlag: true }),
+    );
+    expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
+  });
+
   it('adminUnblock restores a still-valid comp grant (no provider to reconcile)', async () => {
     const m = makeMocks();
     // The block force-expired a free_forever comp; unblock must bring it back —
