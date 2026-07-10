@@ -388,7 +388,12 @@ export class BillingService {
    *  status / source, searchable by the holder's email/name/exact id. Rows
    *  carry a point-in-time summary + a `drift` flag when the stored
    *  tier/aiEntitled disagree with it (records go stale between reconcile
-   *  crons — surfaced, never written back from here). */
+   *  crons — surfaced, never written back from here).
+   *
+   *  `flag=duplicate` narrows to accounts carrying BOTH billing methods, then
+   *  post-filters the page to rows where both are live right now (SurrealQL
+   *  can't evaluate the status/expiry semantics, so `total` counts the
+   *  both-present candidates while the page shows only true duplicates). */
   async listSubscriptions(query: {
     page?: string;
     pageSize?: string;
@@ -396,6 +401,7 @@ export class BillingService {
     tier?: string;
     status?: string;
     source?: string;
+    flag?: string;
     sort?: string;
     dir?: string;
   }): Promise<ListResult & { sortable: string[] }> {
@@ -418,6 +424,10 @@ export class BillingService {
     if (SOURCES.includes(query.source as (typeof SOURCES)[number])) {
       // Interpolated from the allowlist above, never from user input.
       clauses.push(`${query.source} != NONE`);
+    }
+    const duplicateFlag = query.flag === 'duplicate';
+    if (duplicateFlag) {
+      clauses.push('(dodo != NONE AND rc != NONE)');
     }
     if (query.q) {
       const qraw = query.q.trim();
@@ -448,9 +458,18 @@ export class BillingService {
       pageSize,
     });
 
+    const now = Date.now();
+    if (duplicateFlag) {
+      // Both methods must be LIVE, not merely present (a lapsed store source
+      // next to an active web one is history, not duplicate billing).
+      base.rows = base.rows.filter((r) => {
+        const rec = r as unknown as SubscriptionRecord;
+        return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+      });
+    }
+
     const ids = base.rows.map((r) => String(r._key));
     const resolved = await this.users.resolve(ids);
-    const now = Date.now();
     base.rows = base.rows.map((r) => {
       const id = String(r._key);
       const summary: SubscriptionSummary = summarizeSubscription(

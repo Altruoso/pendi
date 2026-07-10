@@ -94,6 +94,7 @@ export class BillingController {
     @Query('tier') tier?: string,
     @Query('status') status?: string,
     @Query('source') source?: string,
+    @Query('flag') flag?: string,
     @Query('sort') sort?: string,
     @Query('dir') dir?: string,
   ) {
@@ -104,6 +105,7 @@ export class BillingController {
       tier,
       status,
       source,
+      flag,
       sort,
       dir,
     });

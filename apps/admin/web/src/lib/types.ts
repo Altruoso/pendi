@@ -199,6 +199,8 @@ export interface SubscriptionListParams {
 	tier?: SubTier | '';
 	status?: SubStatus | '';
 	source?: SubSource | '';
+	/** 'duplicate' narrows to accounts where BOTH billing methods are live. */
+	flag?: 'duplicate' | '';
 	sort?: string;
 	dir?: 'asc' | 'desc';
 }

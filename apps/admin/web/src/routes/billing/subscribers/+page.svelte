@@ -38,6 +38,9 @@
 	let tier = $state((page.url.searchParams.get('tier') ?? '') as SubTier | '');
 	let status = $state((page.url.searchParams.get('status') ?? '') as SubStatus | '');
 	let source = $state((page.url.searchParams.get('source') ?? '') as SubSource | '');
+	let flag = $state(
+		(page.url.searchParams.get('flag') === 'duplicate' ? 'duplicate' : '') as 'duplicate' | ''
+	);
 	// Re-read on filter-driven remounts so the typed query survives via the URL.
 	const initialQ = $derived(page.url.searchParams.get('q') ?? '');
 
@@ -47,11 +50,12 @@
 		set('tier', tier);
 		set('status', status);
 		set('source', source);
+		set('flag', flag);
 		if (q !== undefined) set('q', q);
 		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
 	}
 
-	const reloadKey = $derived(`${tier}|${status}|${source}`);
+	const reloadKey = $derived(`${tier}|${status}|${source}|${flag}`);
 
 	const columns: ColumnDef[] = [
 		{ key: 'holderId', label: 'User', type: 'user', sortable: false },
@@ -88,7 +92,8 @@
 			dir: p.dir,
 			tier,
 			status,
-			source
+			source,
+			flag
 		});
 		return {
 			...res,
@@ -208,6 +213,25 @@
 					<Select.Item value="dodo" label="dodo (web)" />
 					<Select.Item value="rc" label="rc (stores)" />
 					<Select.Item value="comp" label="comp" />
+				</Select.Content>
+			</Select.Root>
+		</div>
+		<div class="space-y-1">
+			<Label class="text-xs text-muted-foreground">Flag</Label>
+			<Select.Root
+				type="single"
+				value={flag || 'all'}
+				onValueChange={(v) => {
+					flag = v === 'duplicate' ? 'duplicate' : '';
+					syncUrl();
+				}}
+			>
+				<Select.Trigger class="h-9 w-40">
+					{flag === 'duplicate' ? 'Duplicate billing' : 'All'}
+				</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="all" label="All" />
+					<Select.Item value="duplicate" label="Duplicate billing" />
 				</Select.Content>
 			</Select.Root>
 		</div>
