@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { isSourceActive, type SubscriptionRecord } from '@pendi/types';
 import { DbService } from '../db/db.service';
 
 const DAY_MS = 86_400_000;
@@ -280,6 +281,30 @@ export class OverviewService {
       this.safe(() => this.circleHistogram(), []),
     ]);
 
+    const iso24h = new Date(now.getTime() - DAY_MS).toISOString();
+    const [billing, tombstonesStuck] = await Promise.all([
+      this.safe(() => this.billingStats(), {
+        activeWeb: 0,
+        activeStore: 0,
+        activeComp: 0,
+        inGrace: 0,
+        duplicates: 0,
+      }),
+      // Mirrors the /billing/alerts stuck-tombstone rule: not terminal and no
+      // longer making progress (abandoned / attempts piling up / >24h old).
+      this.safe(
+        () =>
+          this.count(
+            `SELECT count() FROM billing_cancel_tombstone
+               WHERE status IN ['pending','failed','abandoned']
+                 AND (status = 'abandoned' OR attempts >= 3 OR createdAt < $cutoff)
+               GROUP ALL;`,
+            { cutoff: iso24h },
+          ),
+        0,
+      ),
+    ]);
+
     const [feedsErroring, erroringFeeds, stuckInvites, remindersOverdue] =
       await Promise.all([
         this.safe(
@@ -350,6 +375,7 @@ export class OverviewService {
         inviteByStatus,
         circleMembership,
       },
+      billing,
       signals: {
         unverifiedUsers: Math.max(0, totalUsers - verifiedUsers),
         noProfileUsers: Math.max(0, totalUsers - onboarded),
@@ -358,8 +384,56 @@ export class OverviewService {
         stuckInvites,
         remindersOverdue,
         erroringFeeds,
+        duplicateBilling: billing.duplicates,
+        tombstonesStuck,
       },
     };
+  }
+
+  /**
+   * Point-in-time billing rollup: fold every subscription row through the
+   * SHARED `isSourceActive` (the same semantics the entitlement gate applies),
+   * so the KPIs can never disagree with what the paywall actually grants.
+   * Duplicates = both billing methods live at once, or RC flagged multi-store.
+   */
+  private async billingStats(): Promise<{
+    activeWeb: number;
+    activeStore: number;
+    activeComp: number;
+    inGrace: number;
+    duplicates: number;
+  }> {
+    const res = await this.db
+      .getDb()
+      .query(`SELECT dodo, rc, comp FROM subscription;`);
+    const rows = (res[0] ?? []) as Array<
+      Pick<SubscriptionRecord, 'dodo' | 'rc' | 'comp'>
+    >;
+    const now = Date.now();
+    const out = {
+      activeWeb: 0,
+      activeStore: 0,
+      activeComp: 0,
+      inGrace: 0,
+      duplicates: 0,
+    };
+    for (const r of rows) {
+      const dodoActive = isSourceActive(r.dodo, now);
+      const rcActive = isSourceActive(r.rc, now);
+      if (dodoActive) out.activeWeb += 1;
+      if (rcActive) out.activeStore += 1;
+      if (isSourceActive(r.comp, now)) out.activeComp += 1;
+      if (
+        (dodoActive && r.dodo?.status === 'grace') ||
+        (rcActive && r.rc?.status === 'grace')
+      ) {
+        out.inGrace += 1;
+      }
+      if ((dodoActive && rcActive) || (rcActive && r.rc?.multiStore)) {
+        out.duplicates += 1;
+      }
+    }
+    return out;
   }
 
   /** Histogram of circle memberships per user, bucketed for a bar chart. */
