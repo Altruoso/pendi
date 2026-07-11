@@ -78,6 +78,7 @@ const DEFAULT_BILLING: BillingConfig = {
   regions: {},
   providerRefs: {},
   enabled: true,
+  sandboxUserIds: [],
 };
 
 /**
@@ -1024,11 +1025,15 @@ export class EntitlementService implements OnApplicationBootstrap {
             prior?.status !== "grace"))
       ) {
         // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
-        // must NEVER resurrect a stored refunded/disputed source or write past a
-        // deletion tombstone. Only a genuinely NEW subscription (different subId)
-        // may move it off a revoked state.
+        // must NEVER resurrect a stored refunded/disputed source, write past a
+        // deletion tombstone, or grant from a SANDBOX remote in production
+        // (same env isolation as every other write path).
         const denied = await this.tombstones.isDenied(userId);
-        if (!denied && this.mayWriteOverRevocation(prior, remote)) {
+        if (
+          !denied &&
+          (await this.sandboxAllowed(remote)) &&
+          this.mayWriteOverRevocation(prior, remote)
+        ) {
           await this.writeFromEvent(userId, remote);
           await this.bustEntitlement(userId);
           this.realtime.emitToUser(userId, { type: "subscription.changed" });

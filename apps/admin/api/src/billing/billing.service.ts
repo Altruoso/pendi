@@ -244,8 +244,13 @@ export class BillingService {
     }
     const before = await this.getBilling();
     // `updatedAt` is stamped by the repository; don't let a client set it.
-    const { updatedAt: _drop, ...data } = parsed.data;
+    // `sandboxUserIds` is managed EXCLUSIVELY by setSandboxAllowance — strip it
+    // here so a pricing save (possibly from a stale tab) can neither wipe the
+    // allowlist nor silently re-add a revoked tester; MERGE leaves absent keys
+    // untouched.
+    const { updatedAt: _drop, sandboxUserIds: _managed, ...data } = parsed.data;
     void _drop;
+    void _managed;
     await this.config.setBilling(data);
     const after = await this.getBilling();
     await this.audit.record({
@@ -1075,28 +1080,37 @@ export class BillingService {
     allowed: boolean,
     admin: AdminContext,
   ): Promise<UserBillingView> {
+    // The id lands verbatim in a security-sensitive allowlist: only accept a
+    // user that actually exists (also rejects record-id forms and typos).
+    const [rows] = await this.db
+      .getDb()
+      .query<[Array<{ id: string }>]>(
+        `SELECT meta::id(id) AS id FROM type::record('user', $uid);`,
+        { uid: userId },
+      );
+    if (!rows?.[0]?.id) throw new NotFoundException('No such user.');
+
     const before = await this.getBilling();
     const current = before.sandboxUserIds ?? [];
     if (current.includes(userId) !== allowed) {
-      const next = allowed
-        ? [...current, userId]
-        : current.filter((id) => id !== userId);
-      // Partial merge is safe: SurrealDB MERGE replaces arrays wholesale.
-      await this.config.setBilling({ sandboxUserIds: next });
+      // Atomic single-statement ops — no read-modify-write window for a
+      // concurrent toggle to clobber.
+      if (allowed) await this.config.addSandboxUser(userId);
+      else await this.config.removeSandboxUser(userId);
+      const after = await this.getBilling();
+      await this.audit.record({
+        admin,
+        action: 'update',
+        entity: 'config',
+        recordId: 'config:billing',
+        before: { sandboxUserIds: current, userId },
+        after: {
+          sandboxUserIds: after.sandboxUserIds,
+          userId,
+          _action: allowed ? 'sandbox_allow' : 'sandbox_revoke',
+        },
+      });
     }
-    const after = await this.getBilling();
-    await this.audit.record({
-      admin,
-      action: 'update',
-      entity: 'config',
-      recordId: 'config:billing',
-      before: { sandboxUserIds: current, userId },
-      after: {
-        sandboxUserIds: after.sandboxUserIds,
-        userId,
-        _action: allowed ? 'sandbox_allow' : 'sandbox_revoke',
-      },
-    });
     return this.userBilling(userId);
   }
 

@@ -418,7 +418,9 @@ export const adminApi = {
 
 	// Billing — pricing, per-tier token limits, access codes, per-user support
 	getPricing: () => request<BillingConfig>('/billing/pricing'),
-	setPricing: (body: BillingConfig) =>
+	// The pricing PUT never carries sandboxUserIds — that field is managed
+	// exclusively by setSandboxTester (the server strips it defensively too).
+	setPricing: (body: Omit<BillingConfig, 'sandboxUserIds'>) =>
 		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
 	getLimits: () => request<LimitsConfig>('/billing/limits'),
 	setLimits: (body: LimitsConfig) =>

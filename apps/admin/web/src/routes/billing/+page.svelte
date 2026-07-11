@@ -42,9 +42,6 @@
 		appstoreProductId: '',
 		playstoreProductId: '',
 		dodoPriceIds: [] as Array<{ region: string; priceId: string }>,
-		// Round-tripped, not edited here: the runtime sandbox allowlist is managed
-		// from the user billing panel; dropping it on save would wipe it.
-		sandboxUserIds: [] as string[],
 		updatedAt: '' as string | undefined
 	});
 
@@ -81,7 +78,6 @@
 				priceId: String(priceId)
 			})
 		);
-		p.sandboxUserIds = c.sandboxUserIds ?? [];
 		p.updatedAt = c.updatedAt;
 	}
 
@@ -113,7 +109,7 @@
 		return v === 'year' ? 'year' : 'month';
 	}
 
-	function buildPricing(): BillingConfig | null {
+	function buildPricing(): Omit<BillingConfig, 'sandboxUserIds'> | null {
 		const amount = Number(p.amount);
 		const trialDays = Number(p.trialDays);
 		if (!Number.isFinite(amount) || amount < 0) {
@@ -179,8 +175,7 @@
 			},
 			regions,
 			providerRefs,
-			enabled: p.enabled,
-			sandboxUserIds: p.sandboxUserIds
+			enabled: p.enabled
 		};
 	}
 

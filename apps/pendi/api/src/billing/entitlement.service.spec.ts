@@ -176,6 +176,19 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.subs.upsert).toHaveBeenCalled();
   });
 
+  it('the runtime allowlist is PER USER — a listed config never opens the gate for others', async () => {
+    const m = makeMocks();
+    m.billingCfg.getBilling.mockResolvedValue({ sandboxUserIds: ['u1'] });
+    const svc = build(m, { NODE_ENV: 'production' });
+    // u2 is not listed: their sandbox event must still be dropped even though
+    // the allowlist is non-empty (pins exact-id matching, not mere presence).
+    await svc.applyEvent(
+      activeEvent({ environment: 'sandbox', userId: 'u2', eventId: 'evt-u2' }),
+    );
+    expect(m.events.claim).not.toHaveBeenCalled();
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
   it('the env seed BILLING_SANDBOX_USER_IDS still allowlists without config', async () => {
     const m = makeMocks();
     const svc = build(m, {

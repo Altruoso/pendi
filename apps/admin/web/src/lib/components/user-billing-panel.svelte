@@ -295,7 +295,7 @@
 		ask(
 			allowing ? 'Allow sandbox purchases' : 'Remove sandbox tester',
 			allowing
-				? 'Lets SANDBOX store receipts (license testers, TestFlight) grant real entitlement in production for THIS user only. QA escape hatch - takes effect immediately, no redeploy. Remove it when testing wraps.'
+				? 'Lets SANDBOX store receipts (license testers, TestFlight) grant real entitlement in production for THIS user only. QA escape hatch – takes effect immediately, no redeploy. Remove it when testing wraps.'
 				: 'Sandbox store receipts for this user go back to being dropped in production (the default isolation).',
 			allowing ? 'Allow sandbox' : 'Remove',
 			() =>
@@ -303,7 +303,9 @@
 					() => adminApi.setSandboxTester(id, allowing),
 					allowing ? 'Sandbox purchases allowed' : 'Sandbox allowance removed'
 				),
-			!allowing
+			// Danger styling tracks RISK: allowing weakens prod isolation;
+			// removing restores the safe default.
+			allowing
 		);
 	}
 
@@ -611,14 +613,15 @@
 							</p>
 							<p class="text-xs text-muted-foreground">
 								While allowed, this user's SANDBOX store purchases (license testers, TestFlight)
-								grant real entitlement in production. Takes effect immediately - no redeploy.
-								Remove when testing wraps.
+								grant real entitlement in production. Takes effect immediately – no redeploy.
+								Remove when testing wraps. Deploy-time env testers (BILLING_SANDBOX_USER_IDS)
+								are not reflected here.
 							</p>
 						</div>
 					</div>
 					<div class="flex items-end sm:justify-end">
 						<Button
-							variant={v.flags.sandboxTester ? 'destructive' : 'outline'}
+							variant={v.flags.sandboxTester ? 'outline' : 'destructive'}
 							size="sm"
 							onclick={askSandboxToggle}
 							disabled={acting}
