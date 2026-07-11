@@ -800,9 +800,9 @@
 		app.pendi.io. A day actually worth living.
 	</p>
 	<p class="mt-10 max-w-xl px-5 text-center text-xs leading-relaxed" style="color: var(--ink-soft)">
-		*Everyday planning is fully algorithmic and runs with your data on your device. For
-		adjustments like the rainy-day swap, Pendi can ask an AI model (local or online, your
-		choice), and it only ever does so with your approval. Recommendations and replacements
+		*Everyday planning is fully algorithmic, built only from the schedule and signals you've
+		shared, with no AI in the loop. For adjustments like the rainy-day swap, Pendi can ask an
+		AI model, and it only ever does so with your approval. Recommendations and replacements
 		draw only on what you've chosen to share with Pendi, never anything else.
 	</p>
 </section>

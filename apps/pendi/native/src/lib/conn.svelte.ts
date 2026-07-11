@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { Store } from '@tauri-apps/plugin-store';
+import { LOCAL_MODE_ENABLED } from './local-mode';
 
 export type ConnMode = 'hosted' | 'custom' | 'local';
 
@@ -63,6 +64,12 @@ class ConnStore {
 				// Corrupt dev state — start fresh.
 			}
 		}
+		// Local mode is feature-gated off in this build: don't restore a stale
+		// on-device profile (that would boot into the now-absent db_* IPC). Drop
+		// to /welcome for a hosted sign-in instead. In-memory only — the local db
+		// + profile markers stay on disk, dormant, so re-enabling the feature in
+		// a dev build resumes them untouched.
+		if (this.mode === 'local' && !LOCAL_MODE_ENABLED) this.mode = null;
 		// Cloudflare quick tunnels are single-session: a persisted
 		// *.trycloudflare.com URL from a previous `tauri dev` run is dead by
 		// definition. Re-point at this build's PUBLIC_API_URL (the live
@@ -106,6 +113,9 @@ class ConnStore {
 	}
 
 	async useLocal(): Promise<void> {
+		// Local mode is compiled out of this build — refuse to enter it (the UI
+		// entry points are hidden too; this guards the programmatic path).
+		if (!LOCAL_MODE_ENABLED) return;
 		this.mode = 'local';
 		this.token = undefined;
 		await this.#persist();

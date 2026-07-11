@@ -3,6 +3,7 @@
 	// disclaimer (data lives and dies on this device). AI is bring-your-own-key,
 	// and every key is optional — added here or later in Settings › Advanced;
 	// they only unlock the AI extras on top of the deterministic planner.
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
@@ -10,6 +11,13 @@
 	import { conn } from '$lib/conn.svelte';
 	import { byok } from '$lib/byok.svelte';
 	import { reconfigureApi } from '$lib/runtime';
+	import { LOCAL_MODE_ENABLED } from '$lib/local-mode';
+
+	// Local mode is feature-gated off in this build — this route shouldn't be
+	// reachable, but bounce anyone who hand-enters the URL back to sign-in.
+	onMount(() => {
+		if (!LOCAL_MODE_ENABLED) void goto('/welcome');
+	});
 
 	let anthropicKey = $state('');
 	let busy = $state(false);

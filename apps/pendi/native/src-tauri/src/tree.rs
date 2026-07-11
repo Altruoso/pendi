@@ -1,8 +1,11 @@
-//! Native FloraSynth engine for the Tree Studio.
+//! Native FloraSynth engine for the Tree Studio — desktop only.
 //!
-//! macOS/iOS run a WKWebView whose SharedArrayBuffer + nested-worker support is
-//! too weak for the studio's pthreads wasm engine, so on native we drive the
-//! vendored FloraSynth dynamic library directly. It loads once via `libloading`
+//! Desktop webviews' SharedArrayBuffer + nested-worker support is too weak for
+//! the studio's pthreads wasm engine, so on desktop we drive the vendored
+//! FloraSynth dynamic library directly. Mobile (iOS/Android) ships no
+//! arch-specific dylib and grows trees in the hosted web studio (wasm) instead,
+//! so this module is `#[cfg(desktop)]` and `tree_bake` is not registered there.
+//! It loads once via `libloading`
 //! on a dedicated thread (the FFI tree is single-threaded, like the wasm worker)
 //! and reuses ONE tree + simulation, resetting it before every grow — the same
 //! session model the wasm path needs to dodge a second-grow deadlock. The native
@@ -191,10 +194,10 @@ fn engine_loop(dylib: PathBuf, rx: Receiver<Job>) {
 fn resolve_dylib(app: &AppHandle) -> Result<PathBuf, String> {
     let name = if cfg!(target_os = "windows") {
         "florasynth.dll"
-    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+    } else if cfg!(target_os = "macos") {
         "florasynth.dylib"
     } else {
-        "florasynth.so"
+        "florasynth.so" // linux
     };
     app.path()
         .resolve(name, BaseDirectory::Resource)

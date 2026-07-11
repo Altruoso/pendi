@@ -4,6 +4,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { buttonVariants } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
+	import { tick } from 'svelte';
 	import { Sticker, Smile, Bookmark, Search, LoaderCircle, ImageOff } from '@lucide/svelte';
 	import type { ClipFeedEntry, ClipItem, ClipKind, LibraryItem } from '@pendi/types';
 	import { clips } from '$lib/clips-store.svelte.js';
@@ -52,6 +53,7 @@
 	let loadedOnce = $state(false);
 	let categories = $state<{ label: string; query: string; previewUrl?: string }[]>([]);
 	let gridW = $state(0);
+	let scroller = $state<HTMLElement | null>(null);
 	let reqSeq = 0;
 
 	// Library-backed tabs (custom emoji + saved gifs) sit alongside the Klipy
@@ -143,6 +145,26 @@
 		entries = res.entries;
 		page = res.page;
 		hasNext = res.hasNext;
+		void ensureFilled(mine);
+	}
+
+	// Bootstrap the infinite scroll: `onScroll` → `more()` can only ever fire once
+	// the results container overflows, but a first page of wide/short trending
+	// tiles frequently doesn't fill the tall 46vh box on desktop — leaving the
+	// feed frozen at page 1 with no way to load more (the reported "scroll doesn't
+	// work until you search" bug). Keep paging until the container is actually
+	// scrollable, there's nothing more, or the request was superseded. Capped so a
+	// feed that never overflows can't loop forever. On phones the first page
+	// already overflows, so this is a no-op (no wasted fetches).
+	async function ensureFilled(mine: number) {
+		for (let i = 0; i < 8; i++) {
+			await tick();
+			const el = scroller;
+			if (!el || mine !== reqSeq || !hasNext) return;
+			if (el.scrollHeight > el.clientHeight + 1) return;
+			await more();
+			if (mine !== reqSeq) return;
+		}
 	}
 
 	async function more() {
@@ -229,14 +251,19 @@
 	>
 		<Sticker class="size-5" />
 	</Popover.Trigger>
+	<!-- Cap to the space floating-ui has above the trigger so the on-screen
+	     keyboard can't shove the popover (and its search field) off the top of the
+	     screen on mobile. The results area is the only part that flex-shrinks (all
+	     the chrome below is `shrink-0`), so the search bar stays pinned + visible
+	     and the gifs simply scroll in whatever height remains. -->
 	<Popover.Content
-		class="w-[min(92vw,420px)] overflow-hidden p-0"
+		class="flex max-h-[var(--bits-popover-content-available-height)] w-[min(92vw,420px)] flex-col overflow-hidden p-0"
 		align="start"
 		side="top"
 		sideOffset={8}
 	>
 		<!-- Tabs: Klipy kinds + the library-backed Emoji & Saved tabs -->
-		<div class="scrollbar-subtle flex gap-1 overflow-x-auto border-b p-2">
+		<div class="scrollbar-subtle flex shrink-0 gap-1 overflow-x-auto border-b p-2">
 			{#each visibleKinds as t (t.kind)}
 				<button
 					type="button"
@@ -279,7 +306,7 @@
 
 		{#if isClipTab}
 			<!-- Search -->
-			<div class="relative p-2">
+			<div class="relative shrink-0 p-2">
 				<Search
 					class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
 				/>
@@ -290,7 +317,7 @@
 
 			<!-- Category chips (browse) -->
 			{#if !q && categories.length}
-				<div class="flex gap-1.5 overflow-x-auto px-2 pb-2">
+				<div class="flex shrink-0 gap-1.5 overflow-x-auto px-2 pb-2">
 					{#each categories.slice(0, 14) as c (c.query)}
 						<button
 							type="button"
@@ -305,6 +332,7 @@
 
 			<!-- Results -->
 			<div
+				bind:this={scroller}
 				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
 				onscroll={onScroll}
 			>
@@ -414,12 +442,14 @@
 			<!-- KLIPY brand guideline: the official "Powered by KLIPY" lockup, kept
 			     visible while the picker is open. The wordmark rides currentColor so it
 			     reads on any theme; the chicken keeps KLIPY's brand colors. -->
-			<div class="flex items-center justify-center border-t px-3 py-2 text-muted-foreground">
+			<div
+				class="flex shrink-0 items-center justify-center border-t px-3 py-2 text-muted-foreground"
+			>
 				<span class="inline-flex [&_svg]:h-4 [&_svg]:w-auto">{@html KLIPY_POWERED_BY}</span>
 			</div>
 		{:else if activeTab === 'emoji'}
 			<!-- Custom emoji / sticker library -->
-			<div class="p-2">
+			<div class="shrink-0 p-2">
 				<div class="relative">
 					<Search
 						class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"

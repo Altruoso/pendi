@@ -64,7 +64,7 @@
 		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
 		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped. The timeline stays honest and the day’s energy curve re-predicts from what actually happened.' },
 		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast. Warm by default, yours by choice.' },
-		{ icon: '🏠', title: 'Hosted, self-hosted, on-device', body: 'Run our server, your server, or nothing but your machine, the AI model included.' }
+		{ icon: '🏠', title: 'Hosted or self-hosted', body: 'Run our server, or stand up your own. Your data lives where you choose.' }
 	];
 
 	// The receipts — every placement rule traces to one of these.
@@ -354,8 +354,8 @@
 					makes real, visible edits</span> (“my class ran late” and the blocks actually move,
 					every action shown), <span class="text-foreground">one-tap idea sparks</span> for
 					goals, gear and feeds, and a <span class="text-foreground">quiet post-edit review</span>
-					that offers a re-tune instead of forcing one. Use our hosted model, bring your own
-					key, or run one locally. Every AI touch is opt-in, every change is visible, and
+					that offers a re-tune instead of forcing one. Use our hosted model, or bring your own
+					key. Every AI touch is opt-in, every change is visible, and
 					nothing leaves your device without your say.
 				</p>
 			</div>
@@ -460,7 +460,7 @@
 		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
 	>
 		<p><span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth.</p>
-		<p>Hosted, self-hosted, or fully on-device. Your day, your data.</p>
+		<p>Hosted or self-hosted. Your day, your data.</p>
 	</div>
 	<div
 		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-border px-5 py-6 text-sm text-muted-foreground sm:flex-row sm:px-8"
