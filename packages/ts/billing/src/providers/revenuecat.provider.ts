@@ -20,10 +20,22 @@ export class RevenueCatBillingProvider implements BillingProvider {
   readonly kind = "rc" as const;
   private readonly log = new Logger(RevenueCatBillingProvider.name);
   private readonly apiKey?: string;
+  private readonly appstorePublicKey?: string;
+  private readonly playstorePublicKey?: string;
   private readonly entitlementId: string;
 
   constructor(private readonly config: ConfigService) {
     this.apiKey = this.config.get<string>("REVENUECAT_API_KEY");
+    // Per-platform PUBLIC (SDK) keys: RC's POST /v1/receipts identifies the
+    // store app by the public key and REJECTS secret keys (403 code 7243,
+    // "Secret API keys should not be used in your app"). The secret key stays
+    // for the subscriber read/delete endpoints below.
+    this.appstorePublicKey = this.config.get<string>(
+      "REVENUECAT_APPSTORE_PUBLIC_KEY",
+    );
+    this.playstorePublicKey = this.config.get<string>(
+      "REVENUECAT_PLAYSTORE_PUBLIC_KEY",
+    );
     this.entitlementId =
       this.config.get<string>("REVENUECAT_ENTITLEMENT_ID") ?? "pendi_ai";
   }
@@ -54,10 +66,27 @@ export class RevenueCatBillingProvider implements BillingProvider {
     },
   ): Promise<void> {
     if (!this.apiKey) return; // unconfigured → reconcile alone decides
+    // The receipts endpoint requires the PLATFORM app's public SDK key — the
+    // secret key is rejected. A missing platform key is an ops misconfig, not
+    // a bad receipt: throw the transient (retryable) error shape so the
+    // client's buffer/retry keeps the purchase alive until the env is fixed.
+    const publicKey =
+      opts.platform === "android"
+        ? this.playstorePublicKey
+        : this.appstorePublicKey;
+    if (!publicKey) {
+      this.log.error(
+        `Cannot submit a ${opts.platform} receipt: ` +
+          `${opts.platform === "android" ? "REVENUECAT_PLAYSTORE_PUBLIC_KEY" : "REVENUECAT_APPSTORE_PUBLIC_KEY"} ` +
+          `is not set (RC rejects secret keys on POST /v1/receipts). ` +
+          `Copy the app's public SDK key from the RC dashboard (API keys → SDK API keys).`,
+      );
+      throw new Error("RevenueCat receipts: platform public key missing");
+    }
     const res = await fetch("https://api.revenuecat.com/v1/receipts", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${this.apiKey}`,
+        Authorization: `Bearer ${publicKey}`,
         "Content-Type": "application/json",
         // RC keys receipt parsing off this header; macOS receipts are App
         // Store receipts, so they validate through the ios pipeline.

@@ -136,7 +136,13 @@ services:
       DODO_PRODUCT_ID: ${DODO_PRODUCT_ID:-}
       DODO_ENV: ${DODO_ENV:-test}
       # RevenueCat (iOS/Android stores). Absent → mobile IAP validation is inert.
+      # API_KEY = v1 SECRET key (subscriber reads). The per-platform PUBLIC SDK
+      # keys are required for receipt submission — RC rejects secret keys on
+      # POST /v1/receipts, so a missing platform key means purchases on that
+      # platform cannot validate (the client buffers and retries).
       REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
+      REVENUECAT_APPSTORE_PUBLIC_KEY: ${REVENUECAT_APPSTORE_PUBLIC_KEY:-}
+      REVENUECAT_PLAYSTORE_PUBLIC_KEY: ${REVENUECAT_PLAYSTORE_PUBLIC_KEY:-}
       REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
       REVENUECAT_ENTITLEMENT_ID: ${REVENUECAT_ENTITLEMENT_ID:-pendi_ai}
       # Comma-separated userIds allowed to grant entitlement from SANDBOX events
