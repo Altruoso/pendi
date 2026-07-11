@@ -159,22 +159,26 @@
 						toast.error(
 							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
 						);
-					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
-					else if (
-						res.synced &&
-						!subscription.trialEligible &&
-						subscription.hasActivePaidSource
-					)
+					else if (res.entitled) {
+						toast.success('You’re all set. Pendi AI is on.');
+						subscription.celebrateOnEntitlement();
+					} else if (res.synced && !subscription.trialEligible && subscription.hasActivePaidSource)
 						// The WITHHELD-TRIAL state, not sync lag: the store ran its own
 						// free period, but this identity's one trial is spent, so the
 						// server deterministically withholds AI until the store's free
 						// period ends and billing starts. "Unlocks in a moment" would be
-						// false for the whole week — say what actually happens.
+						// false for the whole week — say what actually happens. No
+						// celebration: AI stays off for the whole free period.
 						toast.info(
 							`Subscription confirmed. Your one free trial was already used, so Pendi AI turns on when the store's free period ends and billing starts. Cancel before then in your ${storeName} subscriptions if you don't want that.`
 						);
-					else
+					else {
+						// Paid but the grant hasn't landed yet — arm the celebration so
+						// it fires the instant the server-side subscription.changed
+						// re-hydrates entitlement.
+						subscription.celebrateOnEntitlement();
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
+					}
 				} else if (res.outcome === 'pending')
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
 				else if (res.outcome === 'already-subscribed') {
@@ -205,9 +209,19 @@
 	async function restore() {
 		restoring = true;
 		try {
-			const entitled = await restoreFromStore(offer?.platform);
-			if (entitled) toast.success('Subscription restored. Pendi AI is on.');
-			else toast.message('No purchases to restore on this store account.');
+			const res = await restoreFromStore(offer?.platform);
+			if (res.entitled) {
+				toast.success('Subscription restored. Pendi AI is on.');
+				subscription.celebrateOnEntitlement();
+			} else if (res.found) {
+				// The store DOES have a purchase, the server just hasn't confirmed it
+				// yet (a transient validation issue) — say so honestly and arm the
+				// celebration for when it lands, never the misleading "nothing here".
+				subscription.celebrateOnEntitlement();
+				toast.info(
+					"We found your subscription but couldn't confirm it just now. Give it a moment, then tap Restore again."
+				);
+			} else toast.message('No purchases to restore on this store account.');
 		} catch (e) {
 			if (isIapAccountMismatch(e))
 				toast.error(

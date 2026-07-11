@@ -12,6 +12,7 @@ import { runtime } from './runtime.js';
 import { onLive, onLiveReconnect } from './live.js';
 import { auth } from './auth.svelte.js';
 import { getAuthClient } from './auth-client.js';
+import { celebrate } from './confetti.js';
 
 /**
  * Reactive entitlement state for the hosted-AI paywall. ONE source of truth the
@@ -34,6 +35,11 @@ const LOCAL_ENTITLED: EntitlementDTO = {
 	manageOn: 'none'
 };
 
+/** How long a store grant may lag its charge — the confetti stays armed this
+ *  long AND won't re-fire within it, so one grant yields exactly one burst even
+ *  when the SSE hydrate and a follow-up Restore tap both see it. */
+const CELEBRATE_WINDOW_MS = 5 * 60_000;
+
 class SubscriptionStore {
 	/** The last authoritative view fetched from the server (hosted mode only). */
 	private dto = $state<EntitlementDTO | null>(null);
@@ -46,6 +52,17 @@ class SubscriptionStore {
 	 *  started under an older epoch discards its result, so a slow fetch for the
 	 *  previous account can never write its entitlement over the new one. */
 	private epoch = 0;
+	/** While `> Date.now()`, the next false→true `aiEntitled` transition fires
+	 *  the AI-unlocked confetti exactly once. Armed by the store purchase/restore
+	 *  surfaces (see {@link celebrateOnEntitlement}) because a store grant can lag
+	 *  the charge — the server-side `subscription.changed` SSE re-hydrates and the
+	 *  celebration lands then. Default 0 → NEVER fires unless a purchase armed it,
+	 *  so an ordinary cold-start hydrate of an already-entitled user is silent. */
+	private celebrateArmedUntil = 0;
+	/** When the last confetti burst fired. The arm path, the immediate path, and
+	 *  a following "tap Restore again" can all observe the SAME grant, so a shared
+	 *  cooldown collapses them to one burst per {@link CELEBRATE_WINDOW_MS}. */
+	private lastCelebratedAt = 0;
 
 	/** Standalone (BYOK / on-device) — never paywalled, no hosted server to ask.
 	 *  The paywall gates ONLY Pendi-hosted AI. */
@@ -152,13 +169,23 @@ class SubscriptionStore {
 		}
 		if (this.inflight) return this.inflight;
 		const startedEpoch = this.epoch;
+		const wasEntitled = this.aiEntitled;
 		this.inflight = (async () => {
 			try {
 				const dto = await api.getEntitlement();
 				// A reset (logout/account switch) during the fetch bumped the epoch —
 				// drop this now-stale result so it can't grant the OLD account's
 				// entitlement to whoever is signed in now.
-				if (startedEpoch === this.epoch) this.dto = dto;
+				if (startedEpoch === this.epoch) {
+					this.dto = dto;
+					// AI just turned on and a purchase armed a celebration → rain
+					// confetti once (the server-agreed moment, not the charge). Guarded
+					// on the false→true edge so re-hydrates on an already-entitled user
+					// never re-fire it.
+					if (this.celebrateArmedUntil > Date.now() && !wasEntitled && this.aiEntitled) {
+						this.fireCelebration();
+					}
+				}
 			} catch {
 				// Keep the last-known DTO on a blip; only an explicit signed-out clears.
 			} finally {
@@ -180,6 +207,38 @@ class SubscriptionStore {
 		this.inflight = null;
 		this.dto = null;
 		this.loaded = false;
+		this.celebrateArmedUntil = 0;
+		this.lastCelebratedAt = 0;
+	}
+
+	/**
+	 * Celebrate the moment Pendi AI turns on. Fires the confetti NOW when the
+	 * server already agrees the user is entitled; otherwise ARMS it so the next
+	 * entitlement gain (via the `subscription.changed` SSE re-hydrate) celebrates
+	 * exactly once, within a 5-minute window. Called by the store purchase/restore
+	 * surfaces — a store grant can trail the charge, so we celebrate when the
+	 * server confirms, never on the raw receipt. Do NOT call it for the
+	 * withheld-repeat-trial state (AI stays off for the store's whole free period,
+	 * so there is nothing imminent to celebrate).
+	 */
+	celebrateOnEntitlement(): void {
+		if (this.aiEntitled) {
+			this.fireCelebration();
+			return;
+		}
+		this.celebrateArmedUntil = Date.now() + CELEBRATE_WINDOW_MS;
+	}
+
+	/** Rain the confetti, at most once per {@link CELEBRATE_WINDOW_MS}. Both the
+	 *  immediate path and the armed hydrate-transition path route through here, so
+	 *  a single grant seen by several code paths (SSE hydrate, then a Restore tap)
+	 *  yields exactly one burst. Also disarms — the grant has been celebrated. */
+	private fireCelebration(): void {
+		const now = Date.now();
+		this.celebrateArmedUntil = 0;
+		if (now - this.lastCelebratedAt < CELEBRATE_WINDOW_MS) return;
+		this.lastCelebratedAt = now;
+		celebrate();
 	}
 }
 
