@@ -59,6 +59,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS billing_event SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS trial_ledger SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS billing_cancel_tombstone SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS billing_alert SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS ai_usage SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS access_code SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
