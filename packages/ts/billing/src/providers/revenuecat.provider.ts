@@ -46,6 +46,25 @@ export class RevenueCatBillingProvider implements BillingProvider {
   }
 
   /**
+   * The platform PUBLIC (SDK) key env names required by `POST /v1/receipts`
+   * that are NOT set (empty counts as unset). Empty list when RC is
+   * unconfigured or both keys are present. A store purchase on a platform
+   * whose key is missing can NEVER grant: {@link submitReceipt} throws, and
+   * `validate` falls through to a reconcile RC cannot answer (it never learned
+   * the token → user mapping), leaving the buyer Expired forever. Surfaced
+   * loudly at boot so this ops gap screams instead of hiding in a per-request
+   * warn.
+   */
+  get missingReceiptKeys(): string[] {
+    if (!this.apiKey) return [];
+    const missing: string[] = [];
+    if (!this.appstorePublicKey) missing.push("REVENUECAT_APPSTORE_PUBLIC_KEY");
+    if (!this.playstorePublicKey)
+      missing.push("REVENUECAT_PLAYSTORE_PUBLIC_KEY");
+    return missing;
+  }
+
+  /**
    * Register a store receipt with RevenueCat (`POST /v1/receipts`). There is no
    * client RC SDK — the Tauri plugin talks StoreKit/Play directly — so this is
    * the ONE place RC learns a purchase exists; after it, RC tracks the
@@ -238,7 +257,9 @@ export class RevenueCatBillingProvider implements BillingProvider {
 
   /** Map an RC webhook body to normalized event(s). TRANSFER fans out to one
    *  event per affected user; everything else stays a single event. */
-  parseWebhook(payload: unknown): NormalizedSubEvent | NormalizedSubEvent[] | null {
+  parseWebhook(
+    payload: unknown,
+  ): NormalizedSubEvent | NormalizedSubEvent[] | null {
     const evt = (payload as { event?: RcWebhookEvent })?.event;
     if (!evt?.type) return null;
     // A TRANSFER moves a store subscription between app_user_ids (restore on a
@@ -249,8 +270,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // each user's enriched authoritative state, so the events only need to name
     // who moved. Anonymous RC ids are not Pendi users → filtered.
     if (evt.type === "TRANSFER") {
-      const base =
-        evt.id ?? `TRANSFER-${evt.event_timestamp_ms ?? ""}`;
+      const base = evt.id ?? `TRANSFER-${evt.event_timestamp_ms ?? ""}`;
       const environment: NormalizedSubEvent["environment"] =
         evt.environment === "SANDBOX" ? "sandbox" : "production";
       const real = (ids?: string[]): string[] =>
