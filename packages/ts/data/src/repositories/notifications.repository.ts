@@ -21,9 +21,12 @@ export type RegisterDeviceInput = Pick<
 > &
   Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId">>;
 
-/** Per-user device push tokens. The `token` column is UNIQUE, so registration
- *  is delete-then-create: a re-registered token replaces its prior row (which
- *  also re-homes a token that moved to a different account). */
+/** Per-user device push tokens. The `token` column is UNIQUE; registration is
+ *  a single atomic UPSERT keyed on it — updating (and re-homing to a new
+ *  account) an existing row, or creating one when the token is new. The app
+ *  registers on launch AND on login, so the same token races itself routinely;
+ *  the old delete-then-create pattern lost that race as either a transaction
+ *  conflict or a unique-index violation. */
 export class DeviceTokenRepository extends BaseRepository {
   protected tableName = "device_token";
 
@@ -34,26 +37,53 @@ export class DeviceTokenRepository extends BaseRepository {
 
   async register(userId: string, input: RegisterDeviceInput): Promise<void> {
     const now = new Date().toISOString();
-    await this.db.query(
-      // `$token` is a SurrealDB-protected variable (the session auth token), so
-      // the bind param is `$tok`; the `token` column itself is fine.
-      `DELETE device_token WHERE token = $tok;
-       CREATE device_token CONTENT $data;`,
-      {
-        tok: input.token,
-        data: {
-          user: userId,
-          transport: input.transport,
-          platform: input.platform,
-          token: input.token,
-          ...(input.p256dh ? { p256dh: input.p256dh } : {}),
-          ...(input.auth ? { auth: input.auth } : {}),
-          ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-          createdAt: now,
-          lastSeenAt: now,
-        },
-      },
-    );
+    // `$token` AND `$auth` are SurrealDB-protected variables (session auth),
+    // so those bind params are `$tok`/`$authKey`; the COLUMNS keep their names.
+    // `createdAt` survives re-registration; everything else reflects the
+    // latest register. Optional webpush/device fields are cleared (NONE) when
+    // absent so a row re-homed from webpush to FCM can't keep stale keys.
+    const query = `UPSERT device_token SET
+        user = $user,
+        transport = $transport,
+        platform = $platform,
+        token = $tok,
+        p256dh = $p256 ?? NONE,
+        auth = $authKey ?? NONE,
+        deviceId = $devId ?? NONE,
+        createdAt = createdAt ?? $now,
+        lastSeenAt = $now
+      WHERE token = $tok;`;
+    const params = {
+      user: userId,
+      transport: input.transport,
+      platform: input.platform,
+      tok: input.token,
+      p256: input.p256dh ?? null,
+      authKey: input.auth ?? null,
+      devId: input.deviceId ?? null,
+      now,
+    };
+    // Concurrent same-token registrations can still trip SurrealDB's optimistic
+    // engine ("Transaction conflict … can be retried") or, in the create case,
+    // the unique index. Both mean "someone else just wrote this row" — a short
+    // retry lands the UPSERT on the winner's row.
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, 40 * attempt + Math.random() * 60));
+      }
+      try {
+        await this.db.query(query, params);
+        return;
+      } catch (e) {
+        lastErr = e;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/can be retried|Transaction conflict|already contains/i.test(msg)) {
+          throw e;
+        }
+      }
+    }
+    throw lastErr;
   }
 
   /** All registered targets for a set of users (the broadcast fan-out). */
