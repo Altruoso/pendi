@@ -108,6 +108,9 @@ export interface UserBillingView {
 		abuse: boolean;
 		tombstoned: boolean;
 		tombstoneStatus: string | null;
+		/** On the runtime sandbox allowlist — sandbox store receipts may grant
+		 *  entitlement in production for this user (QA escape hatch). */
+		sandboxTester: boolean;
 	};
 	/** The identity's ONE free-trial window (one trial per canonical email, ever). */
 	trial: {
@@ -415,7 +418,9 @@ export const adminApi = {
 
 	// Billing — pricing, per-tier token limits, access codes, per-user support
 	getPricing: () => request<BillingConfig>('/billing/pricing'),
-	setPricing: (body: BillingConfig) =>
+	// The pricing PUT never carries sandboxUserIds — that field is managed
+	// exclusively by setSandboxTester (the server strips it defensively too).
+	setPricing: (body: Omit<BillingConfig, 'sandboxUserIds'>) =>
 		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
 	getLimits: () => request<LimitsConfig>('/billing/limits'),
 	setLimits: (body: LimitsConfig) =>
@@ -482,6 +487,11 @@ export const adminApi = {
 	resetTrial: (id: string) =>
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/reset-trial`, {
 			method: 'POST'
+		}),
+	setSandboxTester: (id: string, allowed: boolean) =>
+		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/sandbox`, {
+			method: 'POST',
+			body: JSON.stringify({ allowed })
 		}),
 	// Operator-attention billing alerts (duplicates / store-on-block / stuck
 	// tombstones / orphaned revocations / config health)

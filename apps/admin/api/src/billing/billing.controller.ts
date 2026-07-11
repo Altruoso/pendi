@@ -251,4 +251,16 @@ export class BillingController {
   ): Promise<UserBillingView> {
     return this.billing.resetTrial(id, admin);
   }
+
+  /** Toggle the runtime sandbox allowlist: while allowed, this user's SANDBOX
+   *  store receipts (license testers / TestFlight) grant entitlement in
+   *  production. QA escape hatch — replaces the env-var + redeploy dance. */
+  @Post('users/:id/sandbox')
+  setSandboxAllowance(
+    @Param('id') id: string,
+    @Body() body: { allowed?: boolean },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<UserBillingView> {
+    return this.billing.setSandboxAllowance(id, !!body?.allowed, admin);
+  }
 }

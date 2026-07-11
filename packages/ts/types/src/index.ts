@@ -4582,6 +4582,11 @@ export const BillingConfig = z.object({
     })
     .default({}),
   enabled: z.boolean().default(true),
+  /** QA escape hatch: userIds allowed to gain entitlement from SANDBOX store
+   *  receipts in PRODUCTION (license-tester purchases are always sandbox).
+   *  Admin-managed at runtime — unioned with the BILLING_SANDBOX_USER_IDS env
+   *  seed. Never exposed through PublicBillingConfig. */
+  sandboxUserIds: z.array(z.string()).default([]),
   updatedAt: z.iso.datetime().optional(),
 });
 export type BillingConfig = z.infer<typeof BillingConfig>;

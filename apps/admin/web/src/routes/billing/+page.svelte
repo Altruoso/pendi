@@ -109,7 +109,7 @@
 		return v === 'year' ? 'year' : 'month';
 	}
 
-	function buildPricing(): BillingConfig | null {
+	function buildPricing(): Omit<BillingConfig, 'sandboxUserIds'> | null {
 		const amount = Number(p.amount);
 		const trialDays = Number(p.trialDays);
 		if (!Number.isFinite(amount) || amount < 0) {

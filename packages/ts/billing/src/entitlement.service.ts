@@ -78,6 +78,7 @@ const DEFAULT_BILLING: BillingConfig = {
   regions: {},
   providerRefs: {},
   enabled: true,
+  sandboxUserIds: [],
 };
 
 /**
@@ -199,7 +200,7 @@ export class EntitlementService implements OnApplicationBootstrap {
   async applyEvent(evt: NormalizedSubEvent): Promise<void> {
     // Environment isolation — prod grants only from production events (or an
     // allowlisted QA user), blocking spoofed/replayed sandbox receipts.
-    if (!this.sandboxAllowed(evt)) {
+    if (!(await this.sandboxAllowed(evt))) {
       this.log.warn(
         `Dropping ${evt.environment} event ${evt.eventId} for ${evt.userId} (prod isolation).`,
       );
@@ -475,10 +476,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
   }
 
-  private sandboxAllowed(evt: NormalizedSubEvent): boolean {
+  private async sandboxAllowed(evt: NormalizedSubEvent): Promise<boolean> {
     if (evt.environment === "production") return true;
     if (!this.isProd) return true; // dev/staging accept sandbox freely
-    return this.sandboxUserIds.has(evt.userId);
+    if (this.sandboxUserIds.has(evt.userId)) return true; // env seed
+    // Admin-managed runtime allowlist (config:billing.sandboxUserIds) — lets
+    // QA allow a tester WITHOUT an env change + redeploy. Read at event time:
+    // billing events are rare, and staleness here would defeat the point.
+    const cfg = await this.resolvedBilling().catch(() => null);
+    return !!cfg?.sandboxUserIds?.includes(evt.userId);
   }
 
   // ── Reads (fail-closed) ────────────────────────────────────────────────────
@@ -601,7 +607,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       : null;
     if (
       remote &&
-      this.sandboxAllowed(remote) &&
+      (await this.sandboxAllowed(remote)) &&
       !(await this.tombstones.isDenied(userId))
     ) {
       // The prior-read → decide → write is a read-modify-write on the same source
@@ -1019,11 +1025,15 @@ export class EntitlementService implements OnApplicationBootstrap {
             prior?.status !== "grace"))
       ) {
         // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
-        // must NEVER resurrect a stored refunded/disputed source or write past a
-        // deletion tombstone. Only a genuinely NEW subscription (different subId)
-        // may move it off a revoked state.
+        // must NEVER resurrect a stored refunded/disputed source, write past a
+        // deletion tombstone, or grant from a SANDBOX remote in production
+        // (same env isolation as every other write path).
         const denied = await this.tombstones.isDenied(userId);
-        if (!denied && this.mayWriteOverRevocation(prior, remote)) {
+        if (
+          !denied &&
+          (await this.sandboxAllowed(remote)) &&
+          this.mayWriteOverRevocation(prior, remote)
+        ) {
           await this.writeFromEvent(userId, remote);
           await this.bustEntitlement(userId);
           this.realtime.emitToUser(userId, { type: "subscription.changed" });

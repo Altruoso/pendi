@@ -99,6 +99,10 @@ export interface UserBillingView {
     abuse: boolean;
     tombstoned: boolean;
     tombstoneStatus: string | null;
+    /** On the runtime sandbox allowlist (config:billing.sandboxUserIds) —
+     *  SANDBOX store receipts may grant entitlement in production for this
+     *  user (QA / license-tester escape hatch). */
+    sandboxTester: boolean;
   };
   /** The identity's ONE free-trial window (one trial per canonical email,
    *  ever), so support can see WHY a trial is or isn't available. Null when
@@ -240,8 +244,13 @@ export class BillingService {
     }
     const before = await this.getBilling();
     // `updatedAt` is stamped by the repository; don't let a client set it.
-    const { updatedAt: _drop, ...data } = parsed.data;
+    // `sandboxUserIds` is managed EXCLUSIVELY by setSandboxAllowance — strip it
+    // here so a pricing save (possibly from a stale tab) can neither wipe the
+    // allowlist nor silently re-add a revoked tester; MERGE leaves absent keys
+    // untouched.
+    const { updatedAt: _drop, sandboxUserIds: _managed, ...data } = parsed.data;
     void _drop;
+    void _managed;
     await this.config.setBilling(data);
     const after = await this.getBilling();
     await this.audit.record({
@@ -828,6 +837,7 @@ export class BillingService {
         abuse,
         tombstoned: !!tomb,
         tombstoneStatus: tomb?.status ?? null,
+        sandboxTester: !!billing.sandboxUserIds?.includes(userId),
       },
       trial: u?.email
         ? {
@@ -1056,6 +1066,51 @@ export class BillingService {
     const before = await this.subs.get(userId);
     await this.trial.reset(email);
     await this.recordAction(userId, admin, before, 'reset_trial');
+    return this.userBilling(userId);
+  }
+
+  /**
+   * Toggle the runtime sandbox allowlist (config:billing.sandboxUserIds):
+   * while on it, this user's SANDBOX store receipts (license-tester / TestFlight
+   * purchases) may grant entitlement in PRODUCTION. QA escape hatch — the env
+   * seed BILLING_SANDBOX_USER_IDS still works, but this needs no redeploy.
+   */
+  async setSandboxAllowance(
+    userId: string,
+    allowed: boolean,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    // The id lands verbatim in a security-sensitive allowlist: only accept a
+    // user that actually exists (also rejects record-id forms and typos).
+    const [rows] = await this.db
+      .getDb()
+      .query<[Array<{ id: string }>]>(
+        `SELECT meta::id(id) AS id FROM type::record('user', $uid);`,
+        { uid: userId },
+      );
+    if (!rows?.[0]?.id) throw new NotFoundException('No such user.');
+
+    const before = await this.getBilling();
+    const current = before.sandboxUserIds ?? [];
+    if (current.includes(userId) !== allowed) {
+      // Atomic single-statement ops — no read-modify-write window for a
+      // concurrent toggle to clobber.
+      if (allowed) await this.config.addSandboxUser(userId);
+      else await this.config.removeSandboxUser(userId);
+      const after = await this.getBilling();
+      await this.audit.record({
+        admin,
+        action: 'update',
+        entity: 'config',
+        recordId: 'config:billing',
+        before: { sandboxUserIds: current, userId },
+        after: {
+          sandboxUserIds: after.sandboxUserIds,
+          userId,
+          _action: allowed ? 'sandbox_allow' : 'sandbox_revoke',
+        },
+      });
+    }
     return this.userBilling(userId);
   }
 

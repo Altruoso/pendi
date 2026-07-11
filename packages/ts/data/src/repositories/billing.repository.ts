@@ -808,6 +808,25 @@ export class BillingConfigRepository extends BaseRepository {
   setBilling(data: Partial<BillingConfig>): Promise<void> {
     return this.setKey("billing", data as Record<string, unknown>);
   }
+  /** Atomic single-statement add to the runtime sandbox allowlist — no
+   *  read-modify-write window for a concurrent toggle/save to clobber. */
+  async addSandboxUser(userId: string): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('config', 'billing') SET
+         sandboxUserIds = array::distinct((sandboxUserIds ?? []) + [$id]),
+         updatedAt = $now;`,
+      { id: userId, now: new Date().toISOString() },
+    );
+  }
+  /** Atomic single-statement remove (see addSandboxUser). */
+  async removeSandboxUser(userId: string): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('config', 'billing') SET
+         sandboxUserIds = array::complement(sandboxUserIds ?? [], [$id]),
+         updatedAt = $now;`,
+      { id: userId, now: new Date().toISOString() },
+    );
+  }
   getLimits(): Promise<Record<string, unknown> | null> {
     return this.getKey("limits");
   }
