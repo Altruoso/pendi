@@ -546,8 +546,7 @@ export class EntitlementService implements OnApplicationBootstrap {
           totalMs,
           nowMs: now,
         });
-        trialEligible =
-          !w.abuseFlag && (!w.hasHistory || w.remainingMs > 0);
+        trialEligible = !w.abuseFlag && (!w.hasHistory || w.remainingMs > 0);
         if (w.hasHistory && w.remainingMs > 0) freeWindowEndsAt = w.endsAt;
       } else {
         trialEligible = true;
@@ -1494,29 +1493,95 @@ export class EntitlementService implements OnApplicationBootstrap {
     // one choke-point every entitlement change funnels through, so this covers
     // charges, refunds, disputes, comp grants, grace, cancels — all of it.
     this.realtime.emitToAdmins?.({ type: "billing.changed", userId });
-    // Duplicate billing (a Dodo sub AND a store sub live at once, or a
+    // Duplicate billing (a Dodo web sub AND a store sub live at once, or a
     // multi-store rc source): the server ACCEPTS the state — never strand a
-    // charged user — but flags it loudly for the admin, whose one-click
-    // resolution is the existing adminCancel(userId, 'period_end') on the web
-    // sub. Deduped to one alert per user per 24h via a cache lock; if the
-    // cache is down, skip rather than spam (best-effort, like all realtime).
+    // charged user — and resolves it automatically where it safely can. A
+    // web→store switch is the common auto-resolvable shape, but ONLY once the
+    // store sub is a CONFIRMED charging sub (status 'active'): a store sub that
+    // is trialing (may not convert), in grace (dunning), canceled (ending),
+    // paused, or a withheld repeat-identity trial (grants nothing) must NEVER
+    // justify cancelling a paying web sub — that would strand the paying
+    // customer. When the store sub is genuinely active, we retire OUR redundant
+    // web (Dodo) sub at period end — we control Dodo, and cancelling our own web
+    // billing is compliant (we never touch the Apple/Google sub, which we cannot
+    // cancel server-side anyway). Access stays continuous via the UNION of
+    // sources; the Dodo cancel webhook converges the local source.
     if (this.isDuplicate(merged, now)) {
-      const lock = await this.cache
-        .tryAcquireLock(`billing:dupalert:${userId}`, 24 * 3600)
-        .catch(() => "unavailable" as const);
-      if (lock === "acquired") {
-        this.log.warn(
-          `Duplicate billing for ${userId}: two live billing methods at once.`,
-        );
-        this.realtime.emitToAdmins?.({
-          type: "billing.alert",
-          kind: "duplicate_billing",
+      const dodo = merged.dodo as DodoSource | undefined;
+      // A CONFIRMED, granting store sub — not a trial that may not convert, a
+      // dunning/ending/paused sub, or a withheld repeat trial.
+      const storeGranting =
+        isSourceActive(merged.rc, now) && merged.rc?.status === "active";
+      if (
+        isSourceActive(merged.dodo, now) &&
+        storeGranting &&
+        dodo?.subId &&
+        !dodo.cancelAtPeriodEnd &&
+        this.providers.dodo?.cancel
+      ) {
+        // Short lock: the period-end cancel is idempotent, deduped so a burst of
+        // persists can't hammer Dodo — but 1h, not 24h, so a transient failure
+        // retries on the next change rather than being stranded for a day.
+        const lock = await this.cache
+          .tryAcquireLock(`billing:dupcancel:${userId}`, 3600)
+          .catch(() => "unavailable" as const);
+        if (lock === "acquired") {
+          // A sandbox-allowlisted TESTER's live store sub may be a TEST purchase.
+          // In prod, sandbox events are dropped for everyone NOT allowlisted, so
+          // a non-tester's live rc source is always a real production grant.
+          // Never retire a tester's real web sub off a test store purchase.
+          const isTester =
+            this.sandboxUserIds.has(userId) ||
+            !!(
+              await this.resolvedBilling().catch(() => null)
+            )?.sandboxUserIds?.includes(userId);
+          if (!isTester) {
+            try {
+              await this.providers.dodo.cancel(
+                { userId, customerId: dodo.customerId, subId: dodo.subId },
+                "period_end",
+              );
+              this.log.warn(
+                `web→store switch for ${userId}: auto-cancelled the redundant web (Dodo) sub at period end; the store sub now bills.`,
+              );
+            } catch (e) {
+              this.log.error(
+                `web→store auto-cancel failed for ${userId} (retries on the next change): ${String(e)}`,
+              );
+              await this.emitDupAlert(
+                userId,
+                "A store subscription is active but auto-cancelling this user's redundant web (Dodo) subscription failed. Cancel the web sub at period end to stop the double charge.",
+              );
+            }
+          }
+        }
+      }
+      // Two live STORE subs (family sharing / cross-store race): uncancellable by
+      // us — only the user can cancel a store sub — so it ALWAYS needs a human,
+      // independent of any web auto-cancel above (never masked by it).
+      if (isSourceActive(merged.rc, now) && merged.rc?.multiStore === true) {
+        await this.emitDupAlert(
           userId,
-          message:
-            "This user is being billed by two methods at once. Resolve by cancelling the web subscription at period end.",
-        });
+          "This user has two live store subscriptions at once (e.g. family sharing / cross-store). Only the user can cancel a store subscription, in the App Store / Google Play.",
+        );
       }
     }
+  }
+
+  /** Emit a duplicate-billing admin alert, deduped to one per user per 24h (cache
+   *  down → skip, best-effort like all realtime). */
+  private async emitDupAlert(userId: string, message: string): Promise<void> {
+    const lock = await this.cache
+      .tryAcquireLock(`billing:dupalert:${userId}`, 24 * 3600)
+      .catch(() => "unavailable" as const);
+    if (lock !== "acquired") return;
+    this.log.warn(`Duplicate billing for ${userId}: ${message}`);
+    this.realtime.emitToAdmins?.({
+      type: "billing.alert",
+      kind: "duplicate_billing",
+      userId,
+      message,
+    });
   }
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {

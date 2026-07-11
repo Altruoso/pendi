@@ -1,5 +1,9 @@
 # Android in-app subscriptions (Google Play Billing + RevenueCat)
 
+> For how a user moves **between web (Dodo) and store billing** in either
+> direction (and how overlaps auto-resolve), see
+> [BILLING_TRANSITIONS.md](BILLING_TRANSITIONS.md).
+
 The Android leg of store IAP (#99), mirroring [IOS_IAP.md](IOS_IAP.md). Same
 entitlement core, same client rules, different store.
 

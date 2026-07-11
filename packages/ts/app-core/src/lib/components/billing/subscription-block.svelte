@@ -23,19 +23,28 @@
 	const affordance = $derived(manageAffordance(client, subscription.manageOn));
 	let busy = $state(false);
 
+	// Switch-aware copy: two billing methods can never run at once, so to move
+	// (e.g. web → this store) the current one must be cancelled first, and a new
+	// subscription can only start once it fully ends. This surface renders ONLY
+	// while the user is NOT currently entitled (a withheld repeat trial, or a sub
+	// that bills but grants nothing right now), so the copy makes a BILLING
+	// statement — never a false "you still have access" promise.
 	const explainer = $derived.by(() => {
 		const a = affordance;
 		if (a.kind === 'portal')
-			return "It's billed on the web. Manage or cancel it in the billing portal – a new subscription can only start after this one fully ends.";
-		if (a.kind === 'email')
-			return subscription.manageOn === 'web'
-				? "It's billed on the web. To avoid double billing, it can only be managed there – we can email you a secure management link."
-				: 'To avoid double billing, a new subscription can only start after the current one fully ends. We can email you a secure link to manage it.';
+			return "It's billed on the web. Manage or cancel it in the billing portal. A new subscription can only start after this one fully ends.";
+		if (a.kind === 'email') {
+			if (subscription.manageOn === 'web' && client !== 'web')
+				return `It's billed on the web. To switch to ${storeDisplayName(client)} billing, cancel your web subscription first; a new subscription can start once it fully ends. We can email you a secure link to manage it.`;
+			if (subscription.manageOn === 'web')
+				return "It's billed on the web. To avoid double billing it can only be managed there. We can email you a secure management link.";
+			return 'To avoid double billing, a new subscription can only start after the current one fully ends. We can email you a secure link to manage it.';
+		}
 		if (a.kind === 'store-sheet')
-			return `It's billed through ${storeDisplayName(a.store)}. Manage or cancel it there – a new subscription can only start after it fully ends.`;
+			return `It's billed through ${storeDisplayName(a.store)}. To switch billing, cancel it there first; a new subscription can start once it fully ends.`;
 		if (a.kind === 'store-link')
-			return `It's billed through ${storeDisplayName(a.store)}. Manage or cancel it in your ${storeDisplayName(a.store)} subscriptions – a new subscription can only start after it fully ends.`;
-		return `It's billed through ${storeDisplayName(a.store)}. Manage or cancel it on the device you subscribed with – a new subscription can only start after it fully ends.`;
+			return `It's billed through ${storeDisplayName(a.store)}. Manage or cancel it in your ${storeDisplayName(a.store)} subscriptions; a new subscription can only start after it fully ends.`;
+		return `It's billed through ${storeDisplayName(a.store)}. Manage or cancel it on the device you subscribed with; a new subscription can only start after it fully ends.`;
 	});
 
 	async function portal() {
