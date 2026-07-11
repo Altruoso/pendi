@@ -4,11 +4,19 @@ import {
   Controller,
   Headers,
   HttpCode,
+  Inject,
+  Logger,
+  type OnApplicationBootstrap,
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EntitlementService, RevenueCatBillingProvider } from '@pendi/billing';
+import {
+  BILLING_REALTIME,
+  type BillingRealtime,
+  EntitlementService,
+  RevenueCatBillingProvider,
+} from '@pendi/billing';
 
 /**
  * PUBLIC provider webhooks (no `AuthGuard`). The Dodo webhook is handled
@@ -19,12 +27,34 @@ import { EntitlementService, RevenueCatBillingProvider } from '@pendi/billing';
  * 5xx so RevenueCat RETRIES — never swallow (that would drop the event).
  */
 @Controller('billing')
-export class BillingWebhookController {
+export class BillingWebhookController implements OnApplicationBootstrap {
+  private readonly log = new Logger(BillingWebhookController.name);
+
   constructor(
     private readonly ent: EntitlementService,
     private readonly rc: RevenueCatBillingProvider,
     private readonly config: ConfigService,
+    @Inject(BILLING_REALTIME) private readonly realtime: BillingRealtime,
   ) {}
+
+  /** Loud misconfiguration warning, app-local (this controller only exists in
+   *  the product API, so the admin API can never false-fire it): RevenueCat
+   *  credentials WITHOUT the webhook auth secret means every RC webhook is
+   *  rejected 401 — store lifecycle changes then land only via reconcile
+   *  pulls, silently degraded. */
+  onApplicationBootstrap(): void {
+    if (
+      this.rc.configured &&
+      !this.config.get<string>('REVENUECAT_WEBHOOK_AUTH')
+    ) {
+      this.log.error(
+        'REVENUECAT_WEBHOOK_AUTH is not set while RevenueCat is configured: ' +
+          'every RevenueCat webhook will be REJECTED (401), so store renewals/' +
+          'cancellations/refunds only land via reconcile. Set it to the same ' +
+          'Authorization header value configured in the RC dashboard webhook.',
+      );
+    }
+  }
 
   @Post('revenuecat/webhook')
   @HttpCode(200)
@@ -36,7 +66,23 @@ export class BillingWebhookController {
     if (!secret || !safeEqual(auth ?? '', secret)) {
       throw new UnauthorizedException();
     }
-    await this.ent.applyEvents(this.rc.parseWebhook(body));
+    const events = this.rc.parseWebhook(body);
+    await this.ent.applyEvents(events);
+    // A TRANSFER silently re-homes a paying store sub between accounts — apply
+    // handles the entitlement, but an operator should still see it happened
+    // (support tickets about "my subscription vanished" start here). Emit AFTER
+    // apply so the dashboard's refetch sees the moved state. Best-effort.
+    const type = (body as { event?: { type?: string } } | null)?.event?.type;
+    if (type === 'TRANSFER' && events) {
+      const list = Array.isArray(events) ? events : [events];
+      this.realtime.emitToAdmins?.({
+        type: 'billing.alert',
+        kind: 'rc_transfer',
+        userIds: list.map((e) => e.userId),
+        message:
+          'RevenueCat transferred a store subscription between accounts.',
+      });
+    }
     return { ok: true };
   }
 }

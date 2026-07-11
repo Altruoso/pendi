@@ -4,9 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
 import {
   AccessCodeRepository,
   AiUsageRepository,
+  BillingAlertRepository,
   BillingConfigRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
@@ -16,6 +18,7 @@ import {
   type AccessCode,
   AccessCodeKind,
   BillingConfig,
+  isSourceActive,
   LimitsConfig,
   type SubStatus,
   type SubscriptionRecord,
@@ -23,14 +26,15 @@ import {
 } from '@pendi/types';
 import {
   type CancelMode,
-  computeTrialBudget,
   DEFAULT_LIMITS,
   EntitlementService,
   type SubscriptionSummary,
   summarizeSubscription,
+  trialWindow,
 } from '@pendi/billing';
 import { AuditService } from '../audit/audit.service';
 import { DbService } from '../db/db.service';
+import { plainify } from '../db/plain';
 import { UsersService } from '../users/users.service';
 import type { AdminContext } from '../common/admin-request';
 import {
@@ -96,16 +100,94 @@ export interface UserBillingView {
     tombstoned: boolean;
     tombstoneStatus: string | null;
   };
-  /** Cumulative FREE-trial budget for this identity (across every incarnation),
-   *  so support can see WHY a trial is consumed and how much is left. Null when
+  /** The identity's ONE free-trial window (one trial per canonical email,
+   *  ever), so support can see WHY a trial is or isn't available. Null when
    *  there is no email to key the ledger by. */
   trial: {
-    incarnations: number;
-    usedDays: number;
-    remainingDays: number;
-    tokensUsed: number;
-    exhausted: boolean;
+    /** Any trial history — the window was opened at some point. */
+    used: boolean;
+    /** ISO timestamp the window opened (null when never trialed). */
+    consumedAt: string | null;
+    /** Whether a (new or resumed) free trial would still be granted. */
+    eligible: boolean;
   } | null;
+}
+
+/**
+ * The operator-attention billing dashboard: every condition no automated path
+ * can fully resolve, in one derived-at-read view. Nothing here is persisted
+ * except `orphaned` (the `billing_alert` rows the webhook path writes when a
+ * refund/dispute's user cannot be resolved) — the rest is recomputed from the
+ * live subscription/tombstone tables on every GET, so it can never go stale.
+ */
+export interface BillingAlertsView {
+  generatedAt: string;
+  /** Two billing methods live at once (web + store), or RC reported more than
+   *  one live store subscription. Resolution: cancel the WEB sub at period
+   *  end (never strand a charged user; the store sub becomes the one biller). */
+  duplicates: Array<{
+    userId: string;
+    email: string;
+    name: string;
+    dodoStatus: SubStatus | null;
+    rcStatus: SubStatus | null;
+    store: string | null;
+    /** RC saw >1 live store subscription (family sharing / cross-store race). */
+    multiStore: boolean;
+    /** An active Dodo sub exists, so the one-click web cancel applies. */
+    webCancelable: boolean;
+    updatedAt: string | null;
+  }>;
+  /** Tombstoned (blocked / deleted) accounts whose store subscription is still
+   *  live — Pendi cannot cancel it; the user must, in the store. */
+  storeSubOnBlock: Array<{
+    userId: string;
+    email: string;
+    name: string;
+    tombstoneStatus: string;
+    rcStatus: SubStatus;
+    store: string | null;
+    expiresAt: string | null;
+  }>;
+  /** Deletion cancel-tombstones that stopped making progress — the deleted
+   *  user may still be billed until an operator cancels at the provider. */
+  stuckTombstones: Array<{
+    userId: string;
+    status: string;
+    provider: string | null;
+    attempts: number;
+    lastError: string | null;
+    hadDodo: boolean;
+    hadRc: boolean;
+    createdAt: string | null;
+    updatedAt: string | null;
+  }>;
+  /** Persisted `billing_alert` rows (orphaned revocations: money moved but no
+   *  entitlement was revoked). Ack'able — the row keeps its audit trail. */
+  orphaned: Array<{
+    id: string;
+    kind: string;
+    provider: string | null;
+    eventId: string | null;
+    detail: string | null;
+    at: string | null;
+    acknowledgedAt: string | null;
+    acknowledgedBy: string | null;
+  }>;
+  /** Wiring health — an unset piece here silently breaks store billing. */
+  config: {
+    rcWebhookAuth: boolean;
+    appstoreProductId: boolean;
+    playstoreProductId: boolean;
+  };
+  /** True when a section's bounded scan hit its LIMIT: the list may be
+   *  incomplete (the sets grow monotonically), so the page must say
+   *  "showing the first N" instead of implying completeness. */
+  truncated: {
+    duplicates: boolean;
+    storeSubOnBlock: boolean;
+    stuckTombstones: boolean;
+  };
 }
 
 /**
@@ -125,8 +207,10 @@ export class BillingService {
     private readonly usage: AiUsageRepository,
     private readonly trial: TrialLedgerRepository,
     private readonly tombstones: BillingTombstoneRepository,
+    private readonly alerts: BillingAlertRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
+    private readonly env: ConfigService,
     // The SHARED entitlement writer, wired in-process (see billingCoreProviders)
     // — comp grants + the subscription actions run through it so the product
     // API's entitlement cache is busted (immediate effect) and SSE fires.
@@ -312,7 +396,12 @@ export class BillingService {
    *  status / source, searchable by the holder's email/name/exact id. Rows
    *  carry a point-in-time summary + a `drift` flag when the stored
    *  tier/aiEntitled disagree with it (records go stale between reconcile
-   *  crons — surfaced, never written back from here). */
+   *  crons — surfaced, never written back from here).
+   *
+   *  `flag=duplicate` narrows to accounts carrying BOTH billing methods, then
+   *  post-filters the page to rows where both are live right now (SurrealQL
+   *  can't evaluate the status/expiry semantics, so `total` counts the
+   *  both-present candidates while the page shows only true duplicates). */
   async listSubscriptions(query: {
     page?: string;
     pageSize?: string;
@@ -320,6 +409,7 @@ export class BillingService {
     tier?: string;
     status?: string;
     source?: string;
+    flag?: string;
     sort?: string;
     dir?: string;
   }): Promise<ListResult & { sortable: string[] }> {
@@ -342,6 +432,10 @@ export class BillingService {
     if (SOURCES.includes(query.source as (typeof SOURCES)[number])) {
       // Interpolated from the allowlist above, never from user input.
       clauses.push(`${query.source} != NONE`);
+    }
+    const duplicateFlag = query.flag === 'duplicate';
+    if (duplicateFlag) {
+      clauses.push('(dodo != NONE AND rc != NONE)');
     }
     if (query.q) {
       const qraw = query.q.trim();
@@ -372,9 +466,18 @@ export class BillingService {
       pageSize,
     });
 
+    const now = Date.now();
+    if (duplicateFlag) {
+      // Both methods must be LIVE, not merely present (a lapsed store source
+      // next to an active web one is history, not duplicate billing).
+      base.rows = base.rows.filter((r) => {
+        const rec = r as unknown as SubscriptionRecord;
+        return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+      });
+    }
+
     const ids = base.rows.map((r) => String(r._key));
     const resolved = await this.users.resolve(ids);
-    const now = Date.now();
     base.rows = base.rows.map((r) => {
       const id = String(r._key);
       const summary: SubscriptionSummary = summarizeSubscription(
@@ -432,6 +535,218 @@ export class BillingService {
     };
   }
 
+  // ── Operator-attention alerts ───────────────────────────────────────────────
+
+  /**
+   * Everything that needs a human: duplicate billing, store subs still charging
+   * blocked accounts, stuck deletion cancels, orphaned revocations, and unset
+   * wiring. Derived at read time (except the persisted `billing_alert` rows) so
+   * the view is always current — see {@link BillingAlertsView}.
+   */
+  async billingAlerts(): Promise<BillingAlertsView> {
+    const db = this.db.getDb();
+    const now = Date.now();
+    const cutoff = new Date(now - DAY_MS).toISOString();
+
+    // Every scan below is bounded AND deterministically ordered (updatedAt
+    // DESC): both underlying sets grow monotonically (expired sources are kept
+    // on the record; tombstones are a permanent deny-list), so once a table
+    // outgrows its LIMIT an unordered scan returns an arbitrary subset and
+    // real live alerts silently vanish while the overview's unbounded counts
+    // still see them. Recency-ordering biases truncation toward live records,
+    // and each section reports `truncated` so the page never implies
+    // completeness.
+
+    // 1) Duplicate billing: both sources present (or RC flagged multi-store),
+    //    then a JS isSourceActive filter — SurrealQL can't evaluate the
+    //    status/expiry semantics, so the WHERE only narrows the candidates.
+    const [dupRaw] = await db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS _key FROM subscription
+         WHERE (dodo != NONE AND rc != NONE) OR rc.multiStore = true
+         ORDER BY updatedAt DESC LIMIT 500;`,
+    );
+    const dupRows = ((plainify(dupRaw ?? []) as Record<string, unknown>[]) ??
+      []) as Array<SubscriptionRecord & { _key: string }>;
+    const dupLive = dupRows.filter((r) => {
+      const dodoActive = isSourceActive(r.dodo, now);
+      const rcActive = isSourceActive(r.rc, now);
+      return (dodoActive && rcActive) || (!!r.rc?.multiStore && rcActive);
+    });
+
+    // 2) Store sub on a blocked/deleted account: live rc × tombstones, joined
+    //    FROM the subscription side (bounded at 500 by construction — feeding
+    //    up to 1000 tombstone ids into a 500-row subscription query silently
+    //    dropped rows). Only accounts whose subscription row still exists can
+    //    show here (a purge erases the record) — fully-deleted stragglers
+    //    surface via the tombstone queue below instead.
+    const [rcSubRaw] = await db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS _key FROM subscription
+         WHERE rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+    );
+    const rcSubRows = ((plainify(rcSubRaw ?? []) as Record<
+      string,
+      unknown
+    >[]) ?? []) as Array<SubscriptionRecord & { _key: string }>;
+    const rcLiveRows = rcSubRows.filter((r) => isSourceActive(r.rc, now));
+    let storeSubOnBlock: BillingAlertsView['storeSubOnBlock'] = [];
+    if (rcLiveRows.length > 0) {
+      const [tombForRaw] = await db.query<[Record<string, unknown>[]]>(
+        `SELECT status, meta::id(id) AS _key FROM billing_cancel_tombstone
+           WHERE meta::id(id) IN $uids;`,
+        { uids: rcLiveRows.map((r) => String(r._key)) },
+      );
+      const tombByUser = new Map(
+        (
+          ((plainify(tombForRaw ?? []) as Record<string, unknown>[]) ??
+            []) as Array<{ _key: string; status?: string }>
+        ).map((t) => [String(t._key), t]),
+      );
+      storeSubOnBlock = rcLiveRows.flatMap((r) => {
+        const tomb = tombByUser.get(String(r._key));
+        const rc = r.rc;
+        if (!tomb || !rc) return [];
+        return [
+          {
+            userId: String(r._key),
+            email: '',
+            name: '',
+            tombstoneStatus: tomb.status ?? '',
+            rcStatus: rc.status,
+            store: rc.store ?? null,
+            expiresAt: rc.graceUntil ?? rc.expiresAt ?? null,
+          },
+        ];
+      });
+    }
+
+    // 3) Stuck tombstones: not terminal ('cancelled'/'rc_deleted' are done) and
+    //    no longer making progress — retries exhausted ('abandoned'), attempts
+    //    piling up, or simply sitting unfinished for over a day. The STUCK
+    //    predicate lives in the query (like the overview's count does), so the
+    //    LIMIT bounds the stuck set itself — a blind 1000-row scan let stuck
+    //    rows past the window vanish while the overview still counted them.
+    const [stuckRaw] = await db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS _key FROM billing_cancel_tombstone
+         WHERE status NOT IN ['cancelled','rc_deleted']
+           AND (status = 'abandoned' OR attempts >= 3 OR createdAt < $cutoff)
+         ORDER BY updatedAt DESC LIMIT 1000;`,
+      { cutoff },
+    );
+    const stuckRows = ((plainify(stuckRaw ?? []) as Record<
+      string,
+      unknown
+    >[]) ?? []) as Array<{
+      _key: string;
+      status?: string;
+      provider?: string;
+      attempts?: number;
+      lastError?: string;
+      hadDodo?: boolean;
+      hadRc?: boolean;
+      createdAt?: string;
+      updatedAt?: string;
+    }>;
+    const stuckTombstones: BillingAlertsView['stuckTombstones'] = stuckRows.map(
+      (t) => ({
+        userId: String(t._key),
+        status: t.status ?? '',
+        provider: t.provider ?? null,
+        attempts: t.attempts ?? 0,
+        lastError: t.lastError ?? null,
+        hadDodo: !!t.hadDodo,
+        hadRc: !!t.hadRc,
+        createdAt: t.createdAt ?? null,
+        updatedAt: t.updatedAt ?? null,
+      }),
+    );
+
+    // 4) Persisted orphaned-revocation alerts + 5) config health.
+    const [orphanedRows, billing] = await Promise.all([
+      this.alerts.list(200),
+      this.getBilling(),
+    ]);
+
+    // Resolve holder identities for the user-keyed sections in one round-trip.
+    const resolved = await this.users.resolve([
+      ...dupLive.map((r) => String(r._key)),
+      ...storeSubOnBlock.map((r) => r.userId),
+    ]);
+    const holderOf = (id: string) => resolved[id] ?? { email: '', name: '' };
+
+    return {
+      generatedAt: new Date(now).toISOString(),
+      duplicates: dupLive.map((r) => {
+        const id = String(r._key);
+        return {
+          userId: id,
+          email: holderOf(id).email,
+          name: holderOf(id).name,
+          dodoStatus: r.dodo?.status ?? null,
+          rcStatus: r.rc?.status ?? null,
+          store: r.rc?.store ?? null,
+          multiStore: !!r.rc?.multiStore,
+          webCancelable: isSourceActive(r.dodo, now),
+          updatedAt: r.updatedAt ?? null,
+        };
+      }),
+      storeSubOnBlock: storeSubOnBlock.map((r) => ({
+        ...r,
+        email: holderOf(r.userId).email,
+        name: holderOf(r.userId).name,
+      })),
+      stuckTombstones,
+      orphaned: orphanedRows.map((a) => ({
+        id: String(a.id ?? a.eventId ?? ''),
+        kind: a.kind,
+        provider: a.provider ?? null,
+        eventId: a.eventId ?? null,
+        detail: a.detail ?? null,
+        at: a.at ?? null,
+        acknowledgedAt: a.acknowledgedAt ?? null,
+        acknowledgedBy: a.acknowledgedBy ?? null,
+      })),
+      config: {
+        rcWebhookAuth: !!this.env
+          .get<string>('REVENUECAT_WEBHOOK_AUTH')
+          ?.trim(),
+        appstoreProductId: !!billing.providerRefs?.appstore?.productId?.trim(),
+        playstoreProductId:
+          !!billing.providerRefs?.playstore?.productId?.trim(),
+      },
+      truncated: {
+        duplicates: dupRows.length >= 500,
+        storeSubOnBlock: rcSubRows.length >= 500,
+        stuckTombstones: stuckRows.length >= 1000,
+      },
+    };
+  }
+
+  /** Acknowledge a persisted billing alert (set-once) — audit-logged. */
+  async ackAlert(id: string, admin: AdminContext): Promise<{ ok: true }> {
+    const read = async () => {
+      const [rows] = await this.db.getDb().query<[Record<string, unknown>[]]>(
+        `SELECT meta::id(id) AS id, kind, provider, eventId, detail, at,
+                acknowledgedAt, acknowledgedBy
+           FROM type::record('billing_alert', $id);`,
+        { id },
+      );
+      return rows?.[0] ?? null;
+    };
+    const before = await read();
+    if (!before) throw new NotFoundException('No such billing alert.');
+    await this.alerts.acknowledge(id, admin.email);
+    const after = await read();
+    await this.audit.record({
+      admin,
+      action: 'update',
+      entity: 'billing_alert',
+      recordId: `billing_alert:${id}`,
+      before,
+      after,
+    });
+    return { ok: true };
+  }
+
   // ── Per-user support view (read-only, non-invasive) ─────────────────────────
 
   /** The read endpoint accepts an email as well as a user id (support agents
@@ -478,18 +793,13 @@ export class BillingService {
         this.tombstones.get(userId),
       ]);
 
-    // Fold the cumulative trial ledger once — it yields both the consumed/abuse
-    // flags AND the used/remaining budget (a single read replaces the old
-    // hasConsumed + hasAbuse pair).
+    // Fold the trial ledger once into the identity's ONE trial window — it
+    // yields the consumed/abuse flags AND whether a free trial is still on the
+    // table (a single read replaces the old hasConsumed + hasAbuse pair).
     const totalMs = (billing.trialDays ?? 7) * DAY_MS;
-    const trialTokenCap = limits.trial.tokenBudget ?? Number.MAX_SAFE_INTEGER;
-    const budget = computeTrialBudget(trialRow, {
-      totalMs,
-      tokenBudget: trialTokenCap,
-      nowMs: Date.now(),
-    });
-    const trialConsumed = budget.hasHistory;
-    const abuse = budget.abuseFlag;
+    const window = trialWindow(trialRow, { totalMs, nowMs: Date.now() });
+    const trialConsumed = window.hasHistory;
+    const abuse = window.abuseFlag;
 
     const status: SubStatus | null =
       sub?.dodo?.status ?? sub?.rc?.status ?? sub?.comp?.status ?? null;
@@ -521,11 +831,12 @@ export class BillingService {
       },
       trial: u?.email
         ? {
-            incarnations: trialRow?.incarnations.length ?? 0,
-            usedDays: Math.round((budget.usedMs / DAY_MS) * 10) / 10,
-            remainingDays: Math.round((budget.remainingMs / DAY_MS) * 10) / 10,
-            tokensUsed: trialRow?.trialTokensUsed ?? 0,
-            exhausted: budget.remainingMs <= 0 || budget.remainingTokens <= 0,
+            used: window.hasHistory,
+            consumedAt: window.startedAt ?? trialRow?.consumedAt ?? null,
+            // Returning-within-window stays eligible (resumes the ORIGINAL end).
+            eligible:
+              !window.abuseFlag &&
+              (!window.hasHistory || window.remainingMs > 0),
           }
         : null,
     };
@@ -616,8 +927,30 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<UserBillingView> {
     const before = await this.subs.get(userId);
-    await this.entitlement.adminCancel(userId, mode);
-    await this.recordAction(userId, admin, before, `cancel_${mode}`);
+    const rcLive = !!before?.rc && isSourceActive(before.rc, Date.now());
+    try {
+      await this.entitlement.adminCancel(userId, mode);
+    } catch (e) {
+      // adminCancel now throws ONLY when nothing was provider-cancelable (a
+      // store-only sub) — but `immediate` mode still expired local access
+      // first, and that mutation must reach the audit trail before the honest
+      // 400 surfaces (every mutation is audit-logged; a throw must not skip it).
+      if (e instanceof BadRequestException && mode === 'immediate') {
+        await this.recordAction(userId, admin, before, 'cancel_immediate', {
+          storeResidue: true,
+        });
+      }
+      throw e;
+    }
+    // A true duplicate (web cancelled, store remains) is a PARTIAL success:
+    // annotate the audit record so the store residue is visible in the trail.
+    await this.recordAction(
+      userId,
+      admin,
+      before,
+      `cancel_${mode}`,
+      rcLive ? { storeResidue: true } : undefined,
+    );
     return this.userBilling(userId);
   }
 
@@ -701,10 +1034,10 @@ export class BillingService {
   }
 
   /**
-   * Wipe this identity's cumulative trial ledger so a fresh free trial can start
-   * (support goodwill, or a budget consumed by mistake). Deliberately distinct
-   * from `unblock`, which only lifts the abuse tombstone and leaves the consumed
-   * trial history in place. Keyed by the canonical email like every ledger op.
+   * Wipe this identity's one-trial window so a fresh free trial can start
+   * (support goodwill, or a window opened by mistake). Deliberately distinct
+   * from `unblock`, which only lifts the abuse tombstone and leaves the trial
+   * history in place. Keyed by the canonical email like every ledger op.
    */
   async resetTrial(
     userId: string,

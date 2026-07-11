@@ -87,6 +87,14 @@ export interface Overview {
 		inviteByStatus: Slice[];
 		circleMembership: Slice[];
 	};
+	/** Point-in-time billing rollup (isSourceActive fold over every record). */
+	billing: {
+		activeWeb: number;
+		activeStore: number;
+		activeComp: number;
+		inGrace: number;
+		duplicates: number;
+	};
 	signals: {
 		unverifiedUsers: number;
 		noProfileUsers: number;
@@ -95,6 +103,8 @@ export interface Overview {
 		stuckInvites: number;
 		remindersOverdue: number;
 		erroringFeeds: Array<{ id: string; title: string; url: string; lastError: string }>;
+		duplicateBilling: number;
+		tombstonesStuck: number;
 	};
 }
 
@@ -189,6 +199,8 @@ export interface SubscriptionListParams {
 	tier?: SubTier | '';
 	status?: SubStatus | '';
 	source?: SubSource | '';
+	/** 'duplicate' narrows to accounts where BOTH billing methods are live. */
+	flag?: 'duplicate' | '';
 	sort?: string;
 	dir?: 'asc' | 'desc';
 }

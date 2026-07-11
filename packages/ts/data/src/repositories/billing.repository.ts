@@ -127,6 +127,35 @@ export class SubscriptionRepository extends BaseRepository {
     });
   }
 
+  /**
+   * Paid sources whose stored `expiresAt` LAPSED without any terminal webhook
+   * arriving (lost EXPIRATION/cancel event, missed renewal) — the self-heal
+   * cron reconciles each against the provider and either refreshes a renewed
+   * payer or closes the lapse. Bounded to lapses within `[cutoff, now)` so one
+   * cron tick never trawls the full historical backlog (older rows have long
+   * been treated as inactive by the read path). `paused` is rc-only: an
+   * Android pause keeps a bounded grant that must also close when it lapses.
+   */
+  async findLapsedPaid(
+    nowIso: string,
+    cutoffIso: string,
+  ): Promise<SubscriptionRecord[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id FROM subscription
+         WHERE (dodo.status IN ['active','trialing','canceled']
+                 AND dodo.expiresAt != NONE
+                 AND dodo.expiresAt < $now AND dodo.expiresAt > $cutoff)
+            OR (rc.status IN ['active','trialing','canceled','paused']
+                 AND rc.expiresAt != NONE
+                 AND rc.expiresAt < $now AND rc.expiresAt > $cutoff);`,
+      { now: nowIso, cutoff: cutoffIso },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as SubscriptionRecord] : [];
+    });
+  }
+
   /** Dodo subs currently WITHIN a dunning window (grace, not yet lapsed) — the
    *  reminders cron nudges these to update their card so a fixable payment
    *  failure doesn't silently churn them. Dodo only (a store sub self-manages
@@ -207,11 +236,10 @@ export class BillingEventRepository extends BaseRepository {
   }
 }
 
-/** One incarnation of an identity's trial: the window a real (card-on-file)
- *  trial was open for one account. `trialEnd` is null while ongoing, stamped on
- *  deletion / conversion / expiry. The array survives account deletion, so
- *  cumulative trial time is measured across every delete → re-signup of the same
- *  identity. */
+/** One incarnation of an identity's trial under the RETIRED cumulative-budget
+ *  model. Kept ONLY as a read-time fallback: a legacy row with incarnations but
+ *  no `trialStartedAt` derives its one-window start from the EARLIEST
+ *  `trialStart` (zero backfill). Never written anymore. */
 export interface TrialIncarnation {
   userId?: string;
   customerId?: string;
@@ -223,20 +251,25 @@ export interface TrialIncarnation {
 
 /** The deletion-surviving trial ledger row for one canonical identity. */
 export interface TrialLedgerRow {
+  /** ISO timestamp the identity's ONE trial window opened (set-once). The
+   *  window is valid until `trialStartedAt + trialDays` regardless of
+   *  deletes/tombstones; after it, no free trial ever. */
+  trialStartedAt?: string;
+  /** Legacy cumulative-model intervals — read-only `startedAt` fallback. */
   incarnations: TrialIncarnation[];
-  /** Cumulative tokens spent while on a FREE trial, across all incarnations. */
-  trialTokensUsed: number;
   abuseFlag: boolean;
   /** Set on the first-ever trial; also present on legacy boolean rows. */
   consumedAt?: string;
 }
 
 /**
- * A deletion-surviving record of an identity's cumulative FREE-TRIAL usage —
- * time (via {@link TrialIncarnation} intervals) and tokens — keyed by a CANONICAL
- * identity ({@link canonicalizeEmail}) so `delete → re-signup` (even via a Gmail
- * dot / +tag alias) can't reset the 7-day / token budget. Kept out of the purge
- * DELETE set, so the history outlives the account.
+ * A deletion-surviving record of an identity's ONE free-trial window, keyed by
+ * a CANONICAL identity ({@link canonicalizeEmail}) so `delete → re-signup`
+ * (even via a Gmail dot / +tag alias) can't mint a second trial. Activation
+ * stamps `trialStartedAt` set-once; the window runs to `trialStartedAt +
+ * trialDays` and is RECOVERABLE within it (a returning identity resumes the
+ * original window). Kept out of the purge DELETE set, so the stamp outlives
+ * the account.
  */
 export class TrialLedgerRepository extends BaseRepository {
   protected tableName = "trial_ledger";
@@ -248,7 +281,7 @@ export class TrialLedgerRepository extends BaseRepository {
   /** Point-read the ledger row (null when this identity has no history). */
   async read(identity: string): Promise<TrialLedgerRow | null> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
-      `SELECT incarnations, trialTokensUsed, abuseFlag, consumedAt,
+      `SELECT trialStartedAt, incarnations, abuseFlag, consumedAt,
               meta::id(id) AS id
          FROM type::record('trial_ledger', $k);`,
       { k: this.key(identity) },
@@ -256,112 +289,68 @@ export class TrialLedgerRepository extends BaseRepository {
     const r = rows?.[0];
     if (!r?.id) return null;
     return {
+      trialStartedAt:
+        typeof r.trialStartedAt === "string" ? r.trialStartedAt : undefined,
       incarnations: Array.isArray(r.incarnations)
         ? (r.incarnations as TrialIncarnation[])
         : [],
-      trialTokensUsed: Number(r.trialTokensUsed ?? 0),
       abuseFlag: r.abuseFlag === true,
       consumedAt: typeof r.consumedAt === "string" ? r.consumedAt : undefined,
     };
   }
 
-  /** Append a new trial incarnation (an account's real trial started). SET-append
-   *  — never MERGE, which REPLACES the array. Also refreshes the legacy scalar
-   *  fields + set-once `consumedAt` so `hasConsumed` + the admin view stay
-   *  coherent with the old boolean model. */
-  async appendIncarnation(params: {
+  /** Open the identity's ONE trial window — SET-ONCE (`trialStartedAt ??
+   *  $start`), so a re-observed activation, a returning identity, or a
+   *  conservative deletion-time synthesis can never move an existing window.
+   *  Also stamps the legacy set-once `consumedAt` so `hasConsumed` + the admin
+   *  view stay coherent with the old boolean model. */
+  async markTrialStarted(params: {
     identity: string;
     userId?: string;
     customerId?: string;
-    trialStart: string;
+    startedAt: string;
   }): Promise<void> {
     const k = this.key(params.identity);
     await this.db.query(
       `UPSERT type::record('trial_ledger', $k)
          SET key = $k,
-             incarnations = (incarnations ?? []) + [$inc],
-             consumedAt = consumedAt ?? $now,
+             trialStartedAt = trialStartedAt ?? $start,
+             consumedAt = consumedAt ?? $start,
              userId = $uid,
              customerId = $cid;`,
       {
         k,
-        now: new Date().toISOString(),
+        start: params.startedAt,
         uid: params.userId,
         cid: params.customerId,
-        inc: {
-          userId: params.userId,
-          customerId: params.customerId,
-          trialStart: params.trialStart,
-          trialEnd: null,
-        },
       },
     );
   }
 
-  /** Stamp `trialEnd` on the still-open incarnation for this user (deletion /
-   *  trial → paid conversion / expiry), so its counted trial time stops growing. */
-  async closeIncarnation(params: {
-    identity: string;
-    userId?: string;
-    trialEnd: string;
-  }): Promise<void> {
-    const cur = await this.read(params.identity);
-    if (!cur) return;
-    const incs = cur.incarnations.map((i) =>
-      i.trialEnd == null &&
-      (params.userId == null || i.userId === params.userId)
-        ? { ...i, trialEnd: params.trialEnd }
-        : i,
-    );
-    await this.db.query(
-      `UPDATE type::record('trial_ledger', $k) SET incarnations = $incs;`,
-      { k: this.key(params.identity), incs },
-    );
-  }
-
-  /** Atomically add to the cumulative trial-token counter (single UPSERT SET, so
-   *  it is race-safe — mirrors `AiUsageRepository.increment`). */
-  async addTrialTokens(identity: string, delta: number): Promise<void> {
-    if (!(delta > 0)) return;
-    const k = this.key(identity);
-    await this.db.query(
-      `UPSERT type::record('trial_ledger', $k)
-         SET key = $k, trialTokensUsed = (trialTokensUsed ?? 0) + $d;`,
-      { k, d: delta },
-    );
-  }
-
-  /** Raise the cumulative counter to at least `floor` (a MAX, never a +=, so the
-   *  deletion floor can't double-count tokens already added by live metering). */
-  async reconcileTokens(identity: string, floor: number): Promise<void> {
-    if (!(floor > 0)) return;
-    await this.db.query(
-      `UPDATE type::record('trial_ledger', $k)
-         SET trialTokensUsed = math::max([trialTokensUsed ?? 0, $floor]);`,
-      { k: this.key(identity), floor },
-    );
-  }
-
-  async getTrialTokens(identity: string): Promise<number> {
-    const [rows] = await this.db.query<[{ trialTokensUsed?: number }[]]>(
-      `SELECT trialTokensUsed FROM type::record('trial_ledger', $k);`,
-      { k: this.key(identity) },
-    );
-    return Number(rows?.[0]?.trialTokensUsed ?? 0);
-  }
-
-  /** Whether this identity has ANY trial history — a new incarnation OR a legacy
-   *  boolean `consumedAt` row (so pre-migration consumed identities stay blocked). */
+  /** Whether this identity has ANY trial history — a window stamp, a legacy
+   *  incarnation, OR a legacy boolean `consumedAt` row (so pre-migration
+   *  consumed identities stay blocked). */
   async hasConsumed(identity: string): Promise<boolean> {
     const [rows] = await this.db.query<
-      [{ n?: number; consumedAt?: unknown; id?: unknown }[]]
+      [
+        {
+          n?: number;
+          trialStartedAt?: unknown;
+          consumedAt?: unknown;
+          id?: unknown;
+        }[],
+      ]
     >(
-      `SELECT array::len(incarnations ?? []) AS n, consumedAt, meta::id(id) AS id
+      `SELECT trialStartedAt, array::len(incarnations ?? []) AS n, consumedAt,
+              meta::id(id) AS id
          FROM type::record('trial_ledger', $k);`,
       { k: this.key(identity) },
     );
     const r = rows?.[0];
-    return !!r?.id && ((r.n ?? 0) > 0 || r.consumedAt != null);
+    return (
+      !!r?.id &&
+      (r.trialStartedAt != null || (r.n ?? 0) > 0 || r.consumedAt != null)
+    );
   }
 
   /** Admin/support (and dev) reset: wipe an identity's trial history so it may
@@ -421,8 +410,8 @@ export class TrialLedgerRepository extends BaseRepository {
         .join("\n");
       // ATOMIC: fold the aliases into the canonical row AND delete them in one
       // transaction, so an interrupted/retried pass can never observe a "merged
-      // but alias survived" state and re-fold (which would double-count tokens /
-      // duplicate incarnations). This is what makes the migration truly idempotent
+      // but alias survived" state and re-fold (which would duplicate legacy
+      // incarnations). This is what makes the migration truly idempotent
       // — a re-run finds only the canonical row and skips it. Two racing runners
       // both compute from the SAME pre-merge snapshot, so they converge.
       await this.db.query(
@@ -471,17 +460,19 @@ export class TrialLedgerRepository extends BaseRepository {
 }
 
 /** Merge two-or-more trial ledger rows that collapse to one canonical identity
- *  (used by the rekey migration): UNION their incarnations, OR the abuse flag,
- *  SUM the token counters, and keep the EARLIEST `consumedAt`. */
+ *  (used by the rekey migration): keep the EARLIEST `trialStartedAt` (the one
+ *  window opened at the identity's FIRST trial — an alias can't restart it),
+ *  UNION their legacy incarnations, OR the abuse flag, and keep the EARLIEST
+ *  `consumedAt`. */
 function mergeTrialLedgerRows(rows: Record<string, unknown>[]): {
+  trialStartedAt?: string;
   incarnations: TrialIncarnation[];
-  trialTokensUsed: number;
   abuseFlag: boolean;
   consumedAt?: string;
 } {
   const incarnations: TrialIncarnation[] = [];
   const seen = new Set<string>(); // dedupe identical incarnations (idempotency guard)
-  let trialTokensUsed = 0;
+  let trialStartedAt: string | undefined;
   let abuseFlag = false;
   let consumedAt: string | undefined;
   for (const r of rows) {
@@ -493,12 +484,14 @@ function mergeTrialLedgerRows(rows: Record<string, unknown>[]): {
         incarnations.push(inc);
       }
     }
-    trialTokensUsed += Number(r.trialTokensUsed ?? 0);
+    const t =
+      typeof r.trialStartedAt === "string" ? r.trialStartedAt : undefined;
+    if (t && (!trialStartedAt || t < trialStartedAt)) trialStartedAt = t;
     if (r.abuseFlag === true) abuseFlag = true;
     const c = typeof r.consumedAt === "string" ? r.consumedAt : undefined;
     if (c && (!consumedAt || c < consumedAt)) consumedAt = c;
   }
-  return { incarnations, trialTokensUsed, abuseFlag, consumedAt };
+  return { trialStartedAt, incarnations, abuseFlag, consumedAt };
 }
 
 export type TombstoneStatus =
@@ -591,6 +584,71 @@ export class BillingTombstoneRepository extends BaseRepository {
       const p = this.plain(r);
       return p ? [p as unknown as TombstoneRow] : [];
     });
+  }
+}
+
+/** An operator-attention billing alert persisted for the admin dashboard —
+ *  currently the orphaned-revocation path (a Dodo refund/dispute whose user
+ *  cannot be resolved: the money moved but no entitlement was revoked). */
+export interface BillingAlertRow {
+  id?: string;
+  kind: string;
+  provider?: string;
+  eventId?: string;
+  detail?: string;
+  at?: string;
+  /** Stamped by the admin's ack action (admin API owns that write). */
+  acknowledgedAt?: string;
+  /** Email of the admin who acknowledged (audit convenience). */
+  acknowledgedBy?: string;
+}
+
+/**
+ * Schemaless `billing_alert` rows the admin alerts view reads. `record()` keys
+ * the row by the provider eventId, so a webhook the provider RETRIES (it gets
+ * a non-2xx while the condition persists) upserts ONE row instead of spamming
+ * a new alert per retry.
+ */
+export class BillingAlertRepository extends BaseRepository {
+  protected tableName = "billing_alert";
+
+  async record(alert: {
+    kind: string;
+    provider?: string;
+    eventId?: string;
+    detail?: string;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    if (alert.eventId) {
+      // Set-once `at` (mirrors the tombstone write) so retries keep the
+      // original first-seen timestamp.
+      await this.db.query(
+        `UPSERT type::record('billing_alert', $eid) MERGE $data;
+         UPDATE type::record('billing_alert', $eid) SET at = $now WHERE at = NONE;`,
+        { eid: alert.eventId, now, data: { ...alert } },
+      );
+      return;
+    }
+    await this.create({ ...alert, at: now });
+  }
+
+  async list(limit = 200): Promise<BillingAlertRow[]> {
+    const rows = await this.findMany(
+      {},
+      { sort: { field: "at", order: "desc" }, limit },
+    );
+    return rows as unknown as BillingAlertRow[];
+  }
+
+  /** Admin ack: stamp who looked at it and when (set-once — the first ack
+   *  wins, so a double-click or a second admin never rewrites the trail). */
+  async acknowledge(id: string, by: string): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('billing_alert', $id)
+         SET acknowledgedAt = acknowledgedAt ?? $now,
+             acknowledgedBy = acknowledgedBy ?? $by;`,
+      { id, now: new Date().toISOString(), by },
+    );
   }
 }
 

@@ -56,12 +56,18 @@ The `@dodopayments/better-auth` plugin is mounted under the Better Auth base
 5. **Webhook** — Developer → Webhooks → Add endpoint:
    - URL: `<PUBLIC_API_BASE>/api/auth/dodopayments/webhooks`
      (see §4 for the local tunnel; prod = `https://app.pendi.io/api/auth/dodopayments/webhooks`).
-   - Subscribe to (at least): `subscription.active`, `subscription.renewed`,
-     `subscription.on_hold`, `subscription.plan_changed`, `subscription.cancelled`,
-     `subscription.cancellation_scheduled`, `subscription.expired`,
-     `subscription.failed`, `payment.succeeded`, `payment.failed`,
-     `refund.succeeded`, and the `dispute.*` / `dunning.*` events. (Subscribing to
-     "all" is fine — unmapped events are ignored.)
+   - Subscribe to EXACTLY the handled event set (an unhandled event type is a
+     silent no-op at the endpoint, so subscribing to more adds noise, and
+     subscribing to less silently drops lifecycle changes):
+     `subscription.active`, `subscription.renewed`, `subscription.plan_changed`,
+     `subscription.updated`, `subscription.on_hold`,
+     `subscription.cancellation_scheduled`, `subscription.cancelled`,
+     `subscription.expired`, `subscription.failed`,
+     `dunning.started`, `dunning.recovered`,
+     `payment.succeeded`, `payment.failed`,
+     `refund.succeeded`, `refund.failed`,
+     `dispute.opened`, `dispute.won`, `dispute.cancelled`, `dispute.lost`,
+     `dispute.accepted`, `dispute.expired`.
    - Copy the **signing secret** → `DODO_PAYMENTS_WEBHOOK_SECRET`. If this doesn't
      match, every webhook fails HMAC and is rejected, so entitlement never flips.
 

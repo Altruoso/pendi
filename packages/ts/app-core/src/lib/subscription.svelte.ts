@@ -1,14 +1,15 @@
-import type {
-	BillingPrice,
-	EntitlementDTO,
-	ManagementPlatform,
-	SubStatus,
-	SubTier,
-	UsageSummary
+import {
+	entitlementHasActivePaidSource,
+	type BillingPrice,
+	type EntitlementDTO,
+	type ManagementPlatform,
+	type SubStatus,
+	type SubTier,
+	type UsageSummary
 } from '@pendi/types';
 import { api } from './api.js';
 import { runtime } from './runtime.js';
-import { onLive } from './live.js';
+import { onLive, onLiveReconnect } from './live.js';
 import { auth } from './auth.svelte.js';
 import { getAuthClient } from './auth-client.js';
 
@@ -83,6 +84,9 @@ class SubscriptionStore {
 	get billingWarning(): string | undefined {
 		return this.current?.billingWarning;
 	}
+	/** While trialing: when the free window ends (provider-agnostic). For a FREE
+	 *  user still inside their one identity window (a returning delete →
+	 *  re-signup), the ORIGINAL window end. */
 	get trialEndsAt(): string | undefined {
 		return this.current?.trialEndsAt;
 	}
@@ -95,29 +99,39 @@ class SubscriptionStore {
 	get duplicateBilling(): boolean {
 		return this.current?.duplicateBilling ?? false;
 	}
-	/** Whether the user could still START a free trial (one per identity, barred
-	 *  for repeat/abuse signups). Drives the upsell CTA copy so a repeat signup is
-	 *  not promised a free trial it cannot get. Only meaningful while unentitled;
-	 *  defaults true when unknown (local, or a first-time signup). */
+	/** Whether this identity may still START — or resume — its ONE free trial:
+	 *  never trialed, or still inside the single 7-day window its first
+	 *  activation opened (one trial per identity, EVER; no cumulative budget).
+	 *  Drives the upsell CTA copy so a spent identity is never promised a trial.
+	 *  Only meaningful while unentitled; defaults true when unknown (local, or
+	 *  pre-hydrate). A returning eligible user's window end arrives as
+	 *  `trialEndsAt` — render "runs until {date}", never a fresh 7 days. */
 	get trialEligible(): boolean {
 		return this.local ? true : (this.dto?.trialEligible ?? true);
-	}
-	/** For a currently-trialing user: when the FREE window ends (a returning user's
-	 *  shortened cumulative window). Undefined when not trialing or in local mode. */
-	get trialAccessUntil(): string | undefined {
-		return this.current?.trialAccessUntil;
-	}
-	/** Present when this identity has PRIOR trial history (a delete → re-signup):
-	 *  what's left of the cumulative 7-day / token budget. Lets the upsell say
-	 *  "welcome back, X left" (or "already used") instead of promising a fresh
-	 *  trial. Undefined for a first-ever signup or in local mode. */
-	get priorTrial(): EntitlementDTO['priorTrial'] {
-		return this.local ? undefined : this.dto?.priorTrial;
 	}
 
 	/** True while the user has AI, but a card/dunning issue needs attention. */
 	get hasBillingWarning(): boolean {
 		return !!this.billingWarning;
+	}
+
+	/**
+	 * Single-biller exclusivity: whether ANY paid billing method (web Dodo or a
+	 * store) still OWNS this account's subscription — even one granting no
+	 * access right now. Two shapes count: the DTO's live paid source (see
+	 * `entitlementHasActivePaidSource`), and the withheld repeat-identity trial —
+	 * a `noFreeTrial` source bills but grants nothing, so the server surfaces NO
+	 * source/status for it, yet still routes management to it (`manageOn` stays
+	 * non-'none' while unentitled). While true, every OTHER method's purchase
+	 * surface must refuse up front; only after the old method fully ends may a
+	 * new one start.
+	 */
+	get hasActivePaidSource(): boolean {
+		if (this.local) return false;
+		const dto = this.dto;
+		if (!dto) return false;
+		if (entitlementHasActivePaidSource(dto, Date.now())) return true;
+		return !dto.aiEntitled && dto.manageOn !== 'none';
 	}
 
 	/**
@@ -176,6 +190,31 @@ export const subscription = new SubscriptionStore();
 // authoritative `GET /subscription` rather than trust anything in the event.
 onLive('subscription.changed', () => void subscription.hydrate());
 
+// A dropped SSE stream can silently miss a `subscription.changed` (a checkout
+// finishing in another tab, a store purchase confirming from another device,
+// an admin grant). Two safety nets keep the view fresh — they are what make
+// openBillingUrl's "returning to the app flips entitlement" promise true:
+//  1. re-hydrate when the live stream RECONNECTS after a drop;
+//  2. re-hydrate when the app regains focus/visibility, throttled to one per
+//     5s and guarded to a visible, signed-in, server-backed session.
+onLiveReconnect(() => void subscription.hydrate());
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+	let lastFocusHydrate = 0;
+	const rehydrate = (): void => {
+		if (document.visibilityState !== 'visible') return;
+		if (!auth.isLoggedIn) return;
+		const mode = runtime.mode();
+		if (mode === 'on-device' || mode === 'byok') return;
+		const now = Date.now();
+		if (now - lastFocusHydrate < 5_000) return;
+		lastFocusHydrate = now;
+		void subscription.hydrate();
+	};
+	document.addEventListener('visibilitychange', rehydrate);
+	window.addEventListener('focus', rehydrate);
+}
+
 // ── Dodo hosted checkout / portal (better-auth dodopaymentsClient plugin) ──────
 // The published client plugin only infers server endpoints (`$InferServerPlugin`),
 // so the `dodopayments.*` actions aren't in the auth client's static type. We
@@ -208,7 +247,8 @@ function dodo(): DodoAuthActions {
  * no browser chrome (no address bar to verify, no back), and store anti-steering
  * aside, card entry belongs in a real browser. Web just redirects the tab. After
  * paying/cancelling the user returns to the app and the `subscription.changed`
- * SSE + focus re-hydrate flips their entitlement — no deep-link needed.
+ * SSE, the reconnect re-hydrate, and the throttled focus/visibility re-hydrate
+ * (all wired above) flip their entitlement — no deep-link needed.
  */
 async function openBillingUrl(url: string): Promise<void> {
 	if (typeof window === 'undefined') return;
@@ -230,11 +270,14 @@ export async function startCheckout(
 	slug = 'pendi',
 	origin: 'onboarding' | 'resub' = 'resub'
 ): Promise<void> {
-	// One subscription per user: if the caller is already entitled, never open a
-	// second checkout (a stale tab or double-tap would otherwise mint a duplicate
-	// the server then has to cancel). Route a web/Dodo-managed subscriber to
-	// self-manage instead; others just no-op — their upsell is already hidden.
-	if (subscription.aiEntitled) {
+	// One subscription per user — and ONE BILLING METHOD at a time: if the
+	// caller is already entitled, or ANY paid method still owns the sub (even
+	// one granting no access yet — a withheld repeat-identity trial, a paused
+	// store sub), never open a second checkout (that would mint the duplicate
+	// the server then has to cancel). A web/Dodo-managed subscriber goes to the
+	// portal to self-manage; a store-managed sub is handled on its own platform
+	// (the purchase surfaces render the compliant affordance), so just no-op.
+	if (subscription.aiEntitled || subscription.hasActivePaidSource) {
 		if (subscription.manageOn === 'web') await openBillingPortal();
 		return;
 	}
@@ -256,10 +299,14 @@ export async function startCheckout(
 	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
 	if (res?.error) {
 		// The server 409s when an active paid source already exists — e.g. a repeat
-		// signup still inside a `noFreeTrial` trial (active sub, but no AI access yet).
-		// Route them to the portal to manage/pay instead of a dead-end error toast.
+		// signup still inside a `noFreeTrial` trial (active sub, but no AI access
+		// yet) this client's view had missed. Re-read the truth, then only a
+		// WEB-managed sub may open the Dodo portal from here — a store-managed sub
+		// is managed on its own platform, and the refreshed DTO flips the purchase
+		// surfaces into their block state with the compliant affordance.
 		if (res.error.status === 409 || res.error.code === 'ALREADY_SUBSCRIBED') {
-			await openBillingPortal();
+			await subscription.hydrate();
+			if (subscription.manageOn === 'web') await openBillingPortal();
 			return;
 		}
 		throw new Error(res.error.message ?? 'Could not start checkout.');

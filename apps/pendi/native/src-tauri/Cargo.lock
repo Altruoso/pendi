@@ -7080,9 +7080,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-purchases"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "987c2c9f882f6e7cf76632498afb55094ccee5fdc3e032182c9ef2a4f0ac91a6"
+checksum = "3f8a8c6bd4ca21a6afb1802c55a77b76125fb8729485d56ac6679bbb9f434782"
 dependencies = [
  "serde",
  "tauri",

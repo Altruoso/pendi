@@ -49,6 +49,18 @@
 				count: data.signals.remindersOverdue,
 				href: '/data/reminder',
 				severity: 'warning' as const
+			},
+			{
+				label: 'Duplicate billing',
+				count: data.signals.duplicateBilling,
+				href: '/billing/alerts',
+				severity: 'warning' as const
+			},
+			{
+				label: 'Deletion cancels stuck',
+				count: data.signals.tombstonesStuck,
+				href: '/billing/alerts',
+				severity: 'warning' as const
 			}
 		];
 	}
@@ -81,6 +93,31 @@
 			<KpiCard label="Feeds" value={data.kpis.totalFeeds} />
 			<KpiCard label="Pursuits" value={data.kpis.totalPursuits} />
 			<KpiCard label="Chat messages" value={data.kpis.totalChat} />
+		</div>
+
+		<!-- Billing KPIs (isSourceActive fold — matches what the paywall grants) -->
+		<div class="grid grid-cols-2 gap-3 md:grid-cols-5">
+			<KpiCard
+				label="Web subs"
+				value={data.billing.activeWeb}
+				href="/billing/subscribers?source=dodo"
+			/>
+			<KpiCard
+				label="Store subs"
+				value={data.billing.activeStore}
+				href="/billing/subscribers?source=rc"
+			/>
+			<KpiCard
+				label="Comp grants"
+				value={data.billing.activeComp}
+				href="/billing/subscribers?source=comp"
+			/>
+			<KpiCard
+				label="In grace"
+				value={data.billing.inGrace}
+				href="/billing/subscribers?status=grace"
+			/>
+			<KpiCard label="Duplicate billing" value={data.billing.duplicates} href="/billing/alerts" />
 		</div>
 
 		<!-- Trends -->

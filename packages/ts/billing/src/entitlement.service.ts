@@ -53,7 +53,7 @@ import {
   paidSourceGrants,
   summarizeSubscription,
 } from "./subscription-summary";
-import { computeTrialBudget } from "./trial-budget";
+import { trialWindow } from "./trial-budget";
 
 type SourceKey = "dodo" | "rc" | "comp";
 
@@ -286,6 +286,24 @@ export class EntitlementService implements OnApplicationBootstrap {
         this.log.warn(
           `Sticky revocation: ignoring ${evt.status} event ${evt.eventId} for ${evt.userId} (source is ${priorStatus}).`,
         );
+        // A LIVE store event dropped here means the store may still be CHARGING
+        // a user we keep revoked (e.g. an RC RENEWAL after a partial refund) —
+        // the store cannot be cancelled server-side, so an operator must see it
+        // and unstick the account, not just a log line.
+        if (
+          evt.provider === "rc" &&
+          (evt.status === "active" ||
+            evt.status === "trialing" ||
+            evt.status === "grace")
+        ) {
+          this.realtime.emitToAdmins?.({
+            type: "billing.alert",
+            kind: "store_sub_kept_revoked",
+            userId: evt.userId,
+            message:
+              "A live store-subscription event was dropped by sticky revocation — the store may still be charging this user while their access stays revoked. Review and unstick the account.",
+          });
+        }
         await this.events.commit(evt.eventId);
         return;
       }
@@ -499,37 +517,32 @@ export class EntitlementService implements OnApplicationBootstrap {
     const now = Date.now();
     const tier: SubTier = rec ? this.deriveTier(rec, now) : "free";
     const active = rec ? this.activeSource(rec, now) : null;
+    // A PAUSED store sub past its period end grants no access (isSourceActive
+    // fails closed) but still OWNS billing — surface it through the DTO so the
+    // client-side exclusivity gate (entitlementHasActivePaidSource's paused
+    // branch) can refuse a second billing method, without granting aiEntitled.
+    const pausedRc = !active && rec?.rc?.status === "paused" ? rec.rc : null;
     const mgmt: ManagementPlatform = rec ? this.deriveMgmt(rec, now) : "none";
     const usage = await this.usageSummary(userId, tier);
-    // Trial eligibility + returning-user budget only matter while the user could
-    // still start a trial — i.e. Free. One ledger read yields BOTH: `trialEligible`
-    // (never trialed + not abuse-flagged → the client shows "Start free trial"),
-    // and `priorTrial` (a delete→re-signup identity with a partly-spent cumulative
-    // budget → the client says "welcome back, X left" instead of promising a fresh
-    // 7 days).
+    // Trial eligibility only matters while the user could still start (or
+    // resume) a trial — i.e. Free. One trial window per identity: eligible when
+    // never trialed OR still inside the one window the first activation opened
+    // (a returning delete→re-signup identity resumes the ORIGINAL window, whose
+    // end is surfaced as `trialEndsAt` so the client can say "until {date}").
     let trialEligible: boolean | undefined;
-    let priorTrial: EntitlementDTO["priorTrial"];
+    let freeWindowEndsAt: string | undefined;
     if (tier === "free") {
       const email = await this.users.emailById(userId);
       if (email) {
         const totalMs =
           ((await this.resolvedBilling()).trialDays ?? 7) * 86_400_000;
-        const tokenBudget =
-          (await this.cachedLimits()).trial.tokenBudget ??
-          Number.MAX_SAFE_INTEGER;
-        const budget = computeTrialBudget(await this.ledger.read(email), {
+        const w = trialWindow(await this.ledger.read(email), {
           totalMs,
-          tokenBudget,
           nowMs: now,
         });
-        trialEligible = !budget.hasHistory && !budget.abuseFlag;
-        if (budget.hasHistory) {
-          priorTrial = {
-            remainingMs: budget.remainingMs,
-            remainingTokens: budget.remainingTokens,
-            exhausted: budget.remainingMs <= 0 || budget.remainingTokens <= 0,
-          };
-        }
+        trialEligible =
+          !w.abuseFlag && (!w.hasHistory || w.remainingMs > 0);
+        if (w.hasHistory && w.remainingMs > 0) freeWindowEndsAt = w.endsAt;
       } else {
         trialEligible = true;
       }
@@ -537,31 +550,36 @@ export class EntitlementService implements OnApplicationBootstrap {
     return {
       aiEntitled: rec ? this.recEntitled(rec, now) : false,
       tier,
-      status: active?.source.status,
-      source: active?.key,
+      status: active?.source.status ?? pausedRc?.status,
+      source: active?.key ?? (pausedRc ? "rc" : undefined),
       managementPlatform: mgmt,
       manageOn: mgmt,
-      expiresAt: active?.source.expiresAt,
+      expiresAt: active?.source.expiresAt ?? pausedRc?.expiresAt,
       // Read the trial/cancel dates from the source ACTUALLY granting access, not
       // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
-      // newer comp/rc source is live. Only Dodo carries these fields.
-      trialEndsAt:
-        active?.key === "dodo"
-          ? (active.source as DodoSource).trialEndsAt
-          : undefined,
+      // newer comp/rc source is live. Provider-agnostic: a currently-trialing
+      // source (dodo OR rc) surfaces the earlier of the provider's own end
+      // (trialEndsAt ?? expiresAt) and the server-owned one-window cutoff
+      // (trialAccessUntil); a Free user still inside their one trial window
+      // sees that window's ORIGINAL end instead.
+      trialEndsAt: active
+        ? active.source.status === "trialing"
+          ? earliestIso(
+              (active.source as { trialEndsAt?: string }).trialEndsAt ??
+                active.source.expiresAt,
+              (active.source as { trialAccessUntil?: string }).trialAccessUntil,
+            )
+          : undefined
+        : freeWindowEndsAt,
+      // "Set to end at period close" is a lifecycle fact, not a Dodo-ism: any
+      // provider's `canceled` status means it, and Dodo additionally carries an
+      // explicit flag while the status still reads active/trialing.
       cancelAtPeriodEnd:
-        active?.key === "dodo"
-          ? (active.source as DodoSource).cancelAtPeriodEnd
-          : undefined,
+        active?.source.status === "canceled" ||
+        (active?.source as { cancelAtPeriodEnd?: boolean } | undefined)
+          ?.cancelAtPeriodEnd === true ||
+        undefined,
       trialEligible,
-      // The server-owned free-window cutoff for a currently-trialing user — dodo
-      // OR rc (a returning user's shortened cumulative window). Only present while
-      // the granting source is trialing.
-      trialAccessUntil:
-        active?.source.status === "trialing"
-          ? (active.source as { trialAccessUntil?: string }).trialAccessUntil
-          : undefined,
-      priorTrial,
       billingWarning: this.billingWarning(rec, now),
       duplicateBilling: this.isDuplicate(rec, now),
       usage,
@@ -726,19 +744,54 @@ export class EntitlementService implements OnApplicationBootstrap {
    * expires the local source (no-AI now); `period_end` leaves access until the
    * period closes (the provider's cancel webhook expires it then). Mirrors
    * `BillingDeletionService.runCancel` but without deleting the customer.
+   *
+   * STORE subs (rc) cannot be cancelled server-side — only the user can, in
+   * the App Store / Google Play. Two honest outcomes:
+   *  - a TRUE DUPLICATE (web sub cancelled here + a live store sub remains):
+   *    PARTIAL SUCCESS, not an error — the provider mutation must reach the
+   *    admin caller's audit log, so this RETURNS normally and surfaces the
+   *    store residue as a `store_sub_remains` admin alert (the adminBlock
+   *    pattern). Throwing after mutating Dodo skipped the audit record and
+   *    told the operator the OPPOSITE of the duplicate resolution.
+   *  - a STORE-ONLY sub (nothing was provider-cancelable): `immediate` still
+   *    cuts LOCAL access now (reversible by reconcile), then BOTH modes throw
+   *    the adminRefund-style message with a machine-readable
+   *    `STORE_CANCEL_UNAVAILABLE` code so the admin UI can tell this apart
+   *    from a real failure — billing continues until the user cancels there.
    */
   async adminCancel(userId: string, mode: CancelMode): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
+    let dodoCancelled = false;
     if (rec?.dodo?.subId && this.providers.dodo?.cancel) {
       await this.providers.dodo.cancel(
         { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
         mode,
       );
+      dodoCancelled = true;
       if (mode === "immediate") await this.expireSource(userId, "dodo");
     }
-    if (rec?.rc?.subId && this.providers.rc?.cancel) {
-      await this.providers.rc.cancel({ userId, subId: rec.rc.subId }, mode);
+    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
       if (mode === "immediate") await this.expireSource(userId, "rc");
+      if (dodoCancelled) {
+        this.log.warn(
+          `adminCancel(${userId}): web sub cancelled (${mode}), but a LIVE store subscription remains — only the user can cancel it in the store.`,
+        );
+        this.realtime.emitToAdmins?.({
+          type: "billing.alert",
+          kind: "store_sub_remains",
+          userId,
+          message:
+            "The web subscription was cancelled, but the store subscription remains live — only the user can cancel it in the App Store / Google Play.",
+        });
+      } else {
+        throw new BadRequestException({
+          message:
+            mode === "immediate"
+              ? "Pendi AI access was disabled, but store subscriptions cancel only in the App Store / Google Play — the user keeps being billed until they cancel it there."
+              : "Store subscriptions cancel only in the App Store / Google Play — Pendi cannot schedule a store cancellation. Ask the user to cancel it there.",
+          code: "STORE_CANCEL_UNAVAILABLE",
+        });
+      }
     }
     return this.getEntitlement(userId);
   }
@@ -809,6 +862,25 @@ export class EntitlementService implements OnApplicationBootstrap {
     _opts?: { reason?: string },
   ): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
+    // A LIVE store sub cannot be cancelled by us: the block cuts access below,
+    // but the STORE KEEPS CHARGING the user until they cancel it themselves —
+    // a paying-but-blocked customer. Flag it loudly (log + admin alert) so an
+    // operator follows up (store refund / user contact) instead of silently
+    // pocketing the money.
+    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
+      this.log.error(
+        `adminBlock(${userId}): LIVE store subscription (${rec.rc.store ?? "store"}) ` +
+          `cannot be cancelled server-side — the user keeps being CHARGED while blocked. ` +
+          `They must cancel in the store; consider a store refund.`,
+      );
+      this.realtime.emitToAdmins?.({
+        type: "billing.alert",
+        kind: "store_sub_blocked",
+        userId,
+        message:
+          "User was blocked while their store subscription is still live — the store keeps charging them until they cancel it there.",
+      });
+    }
     // Stop billing on anything we control (never let a failed cancel abort the
     // block — the deny-list + expire below still cut off access).
     if (rec?.dodo?.subId && this.providers.dodo?.cancel) {
@@ -908,22 +980,48 @@ export class EntitlementService implements OnApplicationBootstrap {
       if (lock === "held") return;
       locked = lock === "acquired";
 
-      const remote = provider?.getRemoteState
-        ? await provider.getRemoteState(userId).catch(() => null)
-        : null;
+      // Distinguish "provider said dead" (null → expire) from "provider
+      // UNREACHABLE" (throw → leave the source and retry next tick): a
+      // transient GET hiccup must not force-expire a still-paying user — the
+      // expired row would drop out of the self-heal scan set for good, turning
+      // one blip into a revocation that only the next renewal webhook heals.
+      let remote: NormalizedSubEvent | null = null;
+      if (provider?.getRemoteState) {
+        try {
+          remote = await provider.getRemoteState(userId);
+        } catch (e) {
+          this.log.warn(
+            `expireGraceSource: ${key} unreachable for ${userId}; leaving the source for the next tick (${String(e)}).`,
+          );
+          return;
+        }
+      }
+      const prior = (await this.subs.get(userId))?.[key] as
+        | { status?: SubStatus; subId?: string; graceUntil?: string }
+        | undefined;
+      // `paused` counts as recoverable state to WRITE (isSourceActive grants it
+      // only until its bound and fails closed on a boundless pause), so an
+      // Android pause observed at reconcile isn't force-expired prematurely.
+      // A remote GRACE with a still-open window is written honestly too — the
+      // store is granting billing-retry access, so we must not cut it early.
+      // Guarded on the prior NOT already being grace: Dodo mints a fresh
+      // now+window graceUntil on every GET, so writing grace over grace from
+      // the lapsed-grace cron would re-select the row hourly forever.
       if (
         remote &&
         (remote.status === "active" ||
           remote.status === "trialing" ||
-          remote.status === "canceled")
+          remote.status === "canceled" ||
+          remote.status === "paused" ||
+          (remote.status === "grace" &&
+            !!remote.graceUntil &&
+            Date.parse(remote.graceUntil) > Date.now() &&
+            prior?.status !== "grace"))
       ) {
         // Same guards as applyEvent/reconcile (shared helper): a bare reconcile-GET
         // must NEVER resurrect a stored refunded/disputed source or write past a
         // deletion tombstone. Only a genuinely NEW subscription (different subId)
         // may move it off a revoked state.
-        const prior = (await this.subs.get(userId))?.[key] as
-          | { status?: SubStatus; subId?: string }
-          | undefined;
         const denied = await this.tombstones.isDenied(userId);
         if (!denied && this.mayWriteOverRevocation(prior, remote)) {
           await this.writeFromEvent(userId, remote);
@@ -964,21 +1062,10 @@ export class EntitlementService implements OnApplicationBootstrap {
   async recordTokens(userId: string, tokens: number): Promise<void> {
     // Open-access: no limits, so nothing to meter.
     if (!this.paymentsConfigured || tokens <= 0) return;
+    // The userId-keyed rolling window is the ONLY token accounting — the trial
+    // is bounded purely by its one 7-day window (time, not tokens), so there is
+    // no identity-keyed cumulative counter to accrue anymore.
     await this.usage.increment(userId, utcDay(Date.now()), tokens);
-    // Also accrue against the identity's CUMULATIVE trial token budget, which —
-    // unlike the userId-keyed rolling window above — survives delete→re-signup,
-    // so a returning user can't reset it by burning tokens and re-registering.
-    // Only trial tier counts (a withheld `noFreeTrial` derives to `free`, so it
-    // is correctly excluded). Best-effort: never fail the LLM call over this.
-    try {
-      const rec = await this.subs.get(userId);
-      if (rec && this.deriveTier(rec, Date.now()) === "trial") {
-        const email = await this.users.emailById(userId);
-        if (email) await this.ledger.addTrialTokens(email, tokens);
-      }
-    } catch {
-      /* metering is best-effort — a ledger blip must not break chat */
-    }
   }
 
   /**
@@ -1038,28 +1125,6 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
 
     const summary = await this.usageSummary(userId, tier, limits);
-
-    // The CUMULATIVE trial token cap — distinct from `summary` (a userId-keyed
-    // rolling window that resets over time and purges on deletion, so it can't be
-    // the lifetime cap). This one is identity-keyed and deletion-surviving, so a
-    // returning trialer can't refill by re-registering. Only trial tier, and
-    // skipped under the dev reuse flag.
-    if (tier === "trial" && !this.trialReuseAllowed) {
-      const cap = limits.trial.tokenBudget ?? 0;
-      if (cap > 0) {
-        const email = await this.users.emailById(userId);
-        if (email && (await this.ledger.getTrialTokens(email)) >= cap) {
-          throw new HttpException(
-            {
-              code: AI_QUOTA_EXCEEDED,
-              message: "You have reached your Pendi AI limit for now.",
-              usage: summary,
-            },
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
-        }
-      }
-    }
 
     if (summary.exhausted) {
       throw new HttpException(
@@ -1142,6 +1207,10 @@ export class EntitlementService implements OnApplicationBootstrap {
       trialDays: cfg.trialDays,
       price,
       enabled: this.paymentsConfigured && cfg.enabled,
+      // Store product ids so a mobile client (IAP bridge present) can query
+      // StoreKit / Play for the real product instead of hardcoding the id.
+      appstoreProductId: cfg.providerRefs.appstore?.productId,
+      playstoreProductId: cfg.providerRefs.playstore?.productId,
     };
   }
 
@@ -1168,6 +1237,15 @@ export class EntitlementService implements OnApplicationBootstrap {
         store: evt.store,
         expiresAt,
         graceUntil: evt.graceUntil,
+        // Reconcile-detected duplicate store billing (refreshed every pull).
+        multiStore: evt.multiStore,
+        // ALWAYS enumerate the trial-verdict keys: persistence is a deep MERGE,
+        // so an omitted key survives forever — a stale noFreeTrial would keep
+        // denying a re-trial even after an admin trial reset. Explicit
+        // undefined encodes as NONE and deletes the stale key; the verdict
+        // block in writeFromEvent overwrites these whenever it runs.
+        noFreeTrial: undefined,
+        trialAccessUntil: undefined,
         updatedAt: nowIso,
       };
     }
@@ -1190,6 +1268,10 @@ export class EntitlementService implements OnApplicationBootstrap {
       cancelAtPeriodEnd: evt.cancelAtPeriodEnd,
       expiresAt,
       graceUntil: evt.graceUntil,
+      // Enumerated so MERGE persistence can't keep a stale verdict (see the
+      // rc literal above); the writeFromEvent verdict overwrites when it runs.
+      noFreeTrial: undefined,
+      trialAccessUntil: undefined,
       updatedAt: nowIso,
     };
   }
@@ -1204,14 +1286,22 @@ export class EntitlementService implements OnApplicationBootstrap {
    * The ONE sticky-revocation decision, shared by `applyEvent`, `reconcile`, and
    * `expireGraceSource` so the carve-outs can never drift apart again. A stored
    * refunded/disputed source is STICKY: only an explicit provider reversal
-   * (dispute won / refund reversed), a fresh payment-level revocation, or a
-   * genuinely NEW subscription (a different subId) may write over it. Anything
-   * else — a routine active/renewal webhook, or a bare reconcile-GET that still
-   * reads `active` after a payment-level revocation — leaves the source revoked.
+   * (dispute won / refund reversed), a fresh payment-level revocation, a
+   * genuinely NEW subscription (a different subId), or a `freshPurchase` event
+   * (RC INITIAL_PURCHASE / TRANSFER-to — the store took a new charge or moved a
+   * live sub, but RC's subId is the product id so it can never differ) may
+   * write over it. Anything else — a routine active/renewal webhook, or a bare
+   * reconcile-GET that still reads `active` after a payment-level revocation —
+   * leaves the source revoked.
    */
   private mayWriteOverRevocation(
     prior: { status?: SubStatus; subId?: string } | undefined,
-    evt: { status: SubStatus; subId?: string; reversal?: boolean },
+    evt: {
+      status: SubStatus;
+      subId?: string;
+      reversal?: boolean;
+      freshPurchase?: boolean;
+    },
   ): boolean {
     const wasRevoked =
       prior?.status === "refunded" || prior?.status === "disputed";
@@ -1221,7 +1311,12 @@ export class EntitlementService implements OnApplicationBootstrap {
       evt.status === "refunded" || evt.status === "disputed";
     const newSubscription =
       !!evt.subId && !!prior?.subId && evt.subId !== prior.subId;
-    return isReversal || paymentRevocation || newSubscription;
+    // A fresh store purchase re-grants (never strand a charged user) but —
+    // unlike `reversal` — does NOT clear the abuse flag in applyEvent.
+    const freshPurchase =
+      evt.freshPurchase === true &&
+      (evt.status === "active" || evt.status === "trialing");
+    return isReversal || paymentRevocation || newSubscription || freshPurchase;
   }
 
   private async writeFromEvent(
@@ -1241,7 +1336,16 @@ export class EntitlementService implements OnApplicationBootstrap {
     // fresh grace entry from a non-grace status, still gets a new window).
     const prior = (
       rec as Partial<
-        Record<SourceKey, { status?: SubStatus; graceUntil?: string }>
+        Record<
+          SourceKey,
+          {
+            status?: SubStatus;
+            subId?: string;
+            graceUntil?: string;
+            noFreeTrial?: boolean;
+            trialAccessUntil?: string;
+          }
+        >
       >
     )[key];
     if (
@@ -1252,79 +1356,95 @@ export class EntitlementService implements OnApplicationBootstrap {
       (source as { graceUntil?: string }).graceUntil = prior.graceUntil;
     }
 
-    // Cumulative one-trial-per-identity accounting — decided BEFORE persist so
-    // the source carries the verdict. The trial budget (7 days + a token cap) is
-    // measured across EVERY incarnation of the same canonical identity, so
-    // delete→re-signup keeps burning down the SAME budget instead of resetting
-    // it. Two transitions matter, both needing the identity's email (resolved
-    // lazily — most events are routine renewals that touch neither):
-    //   • entering `trialing`  → grant the REMAINING window (or withhold it via
-    //     `noFreeTrial` once the cumulative budget/abuse is spent),
-    //   • leaving  `trialing`  → stamp the open incarnation so its counted time
-    //     stops growing (trial converted to paid / canceled / expired).
-    const wasTrialing = prior?.status === "trialing";
-    if (evt.status === "trialing" || wasTrialing) {
+    // Carry the trial-window verdict across a same-sub status rewrite (like the
+    // grace anchor above): eventToSource rebuilds the source from the event
+    // alone, so a trialing→canceled rewrite (auto-renew turned off mid-trial)
+    // would drop noFreeTrial/trialAccessUntil and hand a spent identity free
+    // access until the trial's end. Explicit — never rely on the DB's MERGE
+    // semantics to keep the flags. Scoped to trial-context statuses on BOTH
+    // sides so a PAID sub's cancel can never inherit a stale withholding flag;
+    // the verdict block below re-derives (and overwrites) whenever it runs.
+    const trialCtx = (s?: SubStatus): boolean =>
+      s === "trialing" || s === "canceled";
+    if (
+      trialCtx(source.status) &&
+      trialCtx(prior?.status) &&
+      !!prior?.subId &&
+      prior.subId === (source as { subId?: string }).subId
+    ) {
+      if (prior.noFreeTrial !== undefined) {
+        (source as { noFreeTrial?: boolean }).noFreeTrial = prior.noFreeTrial;
+      }
+      if (prior.trialAccessUntil !== undefined) {
+        (source as { trialAccessUntil?: string }).trialAccessUntil =
+          prior.trialAccessUntil;
+      }
+    }
+
+    // One 7-day trial window per canonical identity — decided BEFORE persist so
+    // the source carries the verdict. The FIRST trial activation stamps the
+    // window set-once; it is valid until `trialStartedAt + trialDays` regardless
+    // of deletes/tombstones (a returning identity within the window resumes the
+    // ORIGINAL end — never a fresh 7 days); after the window, no free trial
+    // ever (the user can still pay — `noFreeTrial` withholds only the freebie).
+    // Runs for `trialing` AND for a `canceled` event still inside an uncharged
+    // trial (evt.trialEndsAt set): cancelling auto-renew mid-trial must not
+    // skip the verdict, or the withheld/one-window state is lost and the
+    // identity's window is never even stamped.
+    if (
+      evt.status === "trialing" ||
+      (evt.status === "canceled" && evt.trialEndsAt)
+    ) {
       const email = await this.users.emailById(userId);
-      if (evt.status === "trialing" && !email && !this.trialReuseAllowed) {
-        // Fail CLOSED: without the identity we cannot check the cumulative trial
-        // budget, so we must not hand out an unverifiable free trial. Withhold
+      if (!email && !this.trialReuseAllowed) {
+        // Fail CLOSED: without the identity we cannot check the one-window
+        // ledger, so we must not hand out an unverifiable free trial. Withhold
         // (the user can still pay). Self-heals — a later webhook that resolves the
         // email re-grants the trial if the identity is genuinely eligible.
         (source as { noFreeTrial?: boolean }).noFreeTrial = true;
+        (source as { trialAccessUntil?: string }).trialAccessUntil = undefined;
         this.log.warn(
-          `Trialing event for ${userId} with UNRESOLVED email: withholding free trial (cannot verify cumulative budget).`,
+          `Trialing event for ${userId} with UNRESOLVED email: withholding free trial (cannot verify the trial window).`,
         );
-      } else if (email && evt.status === "trialing") {
-        const row = await this.ledger.read(email);
+      } else if (email) {
         const totalMs =
           ((await this.resolvedBilling()).trialDays ?? 7) * 86_400_000;
-        const tokenBudget =
-          (await this.cachedLimits()).trial.tokenBudget ??
-          Number.MAX_SAFE_INTEGER;
-        const budget = computeTrialBudget(row, {
+        const w = trialWindow(await this.ledger.read(email), {
           totalMs,
-          tokenBudget,
           nowMs: now,
         });
-        const exhausted =
-          budget.remainingMs <= 0 || budget.remainingTokens <= 0;
-        if ((budget.abuseFlag || exhausted) && !this.trialReuseAllowed) {
+        const spent = w.hasHistory && w.remainingMs <= 0;
+        if ((w.abuseFlag || spent) && !this.trialReuseAllowed) {
           (source as { noFreeTrial?: boolean }).noFreeTrial = true;
+          (source as { trialAccessUntil?: string }).trialAccessUntil =
+            undefined;
           this.log.warn(
             `Repeat/exhausted trial for ${userId}: free-trial access withheld until first charge.`,
           );
         } else {
-          // A TIGHTER bound than the provider's own trialEndsAt (which is also
-          // honored via `expiresAt`): access ends at the earlier of the two, so
-          // this can only shorten a returning user, never extend past first charge.
-          const grantMs = this.trialReuseAllowed ? totalMs : budget.remainingMs;
-          (source as { trialAccessUntil?: string }).trialAccessUntil = new Date(
-            now + grantMs,
-          ).toISOString();
-          // Dedupe by userId: a RE-observed `trialing` webhook must not append a
-          // second open incarnation (that would double-count used time). Skip the
-          // append entirely under the dev reuse flag so local test signups don't
-          // pollute the ledger.
-          const alreadyTracked = (row?.incarnations ?? []).some(
-            (i) => i.userId === userId,
-          );
-          if (!alreadyTracked && !this.trialReuseAllowed) {
-            await this.ledger.appendIncarnation({
+          // The server-owned FREE-access cutoff (a tighter bound than the
+          // provider's own trialEndsAt, which is also honored via `expiresAt`):
+          // a returning identity resumes its ORIGINAL window end; a first-ever
+          // activation opens a fresh full window and stamps it set-once. Under
+          // the dev reuse flag, grant the full window and record nothing.
+          // Eligible ⇒ explicitly CLEAR any carried/stale withholding flag —
+          // the verdict owns both keys whenever it runs (e.g. after an admin
+          // trial reset, the old noFreeTrial must not deny the fresh window).
+          const until =
+            w.hasHistory && w.endsAt && !this.trialReuseAllowed
+              ? w.endsAt
+              : new Date(now + totalMs).toISOString();
+          (source as { trialAccessUntil?: string }).trialAccessUntil = until;
+          (source as { noFreeTrial?: boolean }).noFreeTrial = undefined;
+          if (!w.hasHistory && !this.trialReuseAllowed) {
+            await this.ledger.markTrialStarted({
               identity: email,
               userId,
               customerId: evt.customerId,
-              trialStart: new Date(now).toISOString(),
+              startedAt: new Date(now).toISOString(),
             });
           }
         }
-      } else if (email) {
-        // Left `trialing` (converted / canceled / expired): bound this user's open
-        // incarnation so its counted trial time stops at the real conversion moment.
-        await this.ledger.closeIncarnation({
-          identity: email,
-          userId,
-          trialEnd: new Date(now).toISOString(),
-        });
       }
     }
 
@@ -1364,6 +1484,29 @@ export class EntitlementService implements OnApplicationBootstrap {
     // one choke-point every entitlement change funnels through, so this covers
     // charges, refunds, disputes, comp grants, grace, cancels — all of it.
     this.realtime.emitToAdmins?.({ type: "billing.changed", userId });
+    // Duplicate billing (a Dodo sub AND a store sub live at once, or a
+    // multi-store rc source): the server ACCEPTS the state — never strand a
+    // charged user — but flags it loudly for the admin, whose one-click
+    // resolution is the existing adminCancel(userId, 'period_end') on the web
+    // sub. Deduped to one alert per user per 24h via a cache lock; if the
+    // cache is down, skip rather than spam (best-effort, like all realtime).
+    if (this.isDuplicate(merged, now)) {
+      const lock = await this.cache
+        .tryAcquireLock(`billing:dupalert:${userId}`, 24 * 3600)
+        .catch(() => "unavailable" as const);
+      if (lock === "acquired") {
+        this.log.warn(
+          `Duplicate billing for ${userId}: two live billing methods at once.`,
+        );
+        this.realtime.emitToAdmins?.({
+          type: "billing.alert",
+          kind: "duplicate_billing",
+          userId,
+          message:
+            "This user is being billed by two methods at once. Resolve by cancelling the web subscription at period end.",
+        });
+      }
+    }
   }
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {
@@ -1378,8 +1521,8 @@ export class EntitlementService implements OnApplicationBootstrap {
    * A PAYING source's entitlement. Delegates to the shared `paidSourceGrants`
    * (subscription-summary.ts) so this real gate and `deriveTier`/`activeSubSource`
    * apply the IDENTICAL trial rules — a `trialing` source marked `noFreeTrial`
-   * (repeat/abuse identity) grants nothing, and a returning user's shortened
-   * `trialAccessUntil` cuts free access off once their cumulative budget is spent.
+   * (repeat/abuse identity) grants nothing, and `trialAccessUntil` (the end of
+   * the identity's one trial window) cuts free access off once it lapses.
    * Keeping one helper is what prevents the `{tier:trial, aiEntitled:false}`
    * contradiction the specs forbid.
    */
@@ -1402,7 +1545,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     const rec = await this.subs.get(userId);
     if (!rec) return false;
     const now = Date.now();
-    return isSourceActive(rec.dodo, now) || isSourceActive(rec.rc, now);
+    // A PAUSED store sub past its period end grants no access, but it still
+    // OWNS billing — a Play pause auto-resumes charging, so letting a second
+    // method start meanwhile is the double-billing this guard exists to stop
+    // (mirrors entitlementHasActivePaidSource's paused rule client-side).
+    return (
+      isSourceActive(rec.dodo, now) ||
+      isSourceActive(rec.rc, now) ||
+      rec.rc?.status === "paused"
+    );
   }
 
   private activeSource(
@@ -1424,13 +1575,21 @@ export class EntitlementService implements OnApplicationBootstrap {
   private deriveMgmt(rec: SubscriptionRecord, now: number): ManagementPlatform {
     // Management routes to where the paying sub lives (comp is not manageable).
     if (isSourceActive(rec.dodo, now)) return "web";
-    if (isSourceActive(rec.rc, now)) {
-      const store = rec.rc?.store ?? "";
-      if (store.includes("play")) return "android";
-      if (store.includes("app_store") || store.includes("mac")) return "ios";
-      return "web";
-    }
+    if (isSourceActive(rec.rc, now)) return this.rcStorePlatform(rec);
+    // A paused store sub past its period end still OWNS billing (the pause can
+    // resume charging): route management to its store so the client's
+    // exclusivity fallback (manageOn !== 'none' while unentitled) blocks a
+    // second billing method with the right affordance.
+    if (rec.rc?.status === "paused") return this.rcStorePlatform(rec);
     return "none";
+  }
+
+  /** The store platform an rc source is managed on (RC `store` → platform). */
+  private rcStorePlatform(rec: SubscriptionRecord): ManagementPlatform {
+    const store = rec.rc?.store ?? "";
+    if (store.includes("play")) return "android";
+    if (store.includes("app_store") || store.includes("mac")) return "ios";
+    return "web";
   }
 
   private billingWarning(
@@ -1438,11 +1597,21 @@ export class EntitlementService implements OnApplicationBootstrap {
     now: number,
   ): string | undefined {
     if (!rec) return undefined;
-    const grace =
-      (rec.dodo?.status === "grace" && rec.dodo) ||
-      (rec.rc?.status === "grace" && rec.rc);
-    if (grace)
+    // Source-aware dunning copy: a Dodo card failure is fixable in OUR portal,
+    // but a store billing issue can only be fixed in the store's own payment
+    // settings — telling a store subscriber to "update your card" points them
+    // at a portal that cannot help.
+    if (rec.dodo?.status === "grace")
       return "Your last payment failed. Update your card to keep Pendi AI.";
+    if (rec.rc?.status === "grace") {
+      const store = rec.rc.store ?? "";
+      const name = store.includes("play")
+        ? "Google Play"
+        : store.includes("app_store") || store.includes("mac")
+          ? "App Store"
+          : "app store";
+      return `There is a payment issue with your ${name} subscription. Update your payment method there to keep Pendi AI.`;
+    }
     // Only warn about an end-of-period cancel when Dodo is the source CURRENTLY
     // granting access — a stale expired Dodo `cancelAtPeriodEnd` must not shadow a
     // newer active comp/rc source with a phantom "set to end" notice.
@@ -1455,9 +1624,24 @@ export class EntitlementService implements OnApplicationBootstrap {
     return undefined;
   }
 
-  /** True when both a Dodo sub and a store sub are simultaneously active. */
+  /** Duplicate billing: a Dodo sub AND a store sub simultaneously active, OR
+   *  the LIVE rc source itself carrying reconcile-detected multi-store billing
+   *  (more than one live store sub — family sharing / cross-store races). The
+   *  live-gate keeps a stale flag on a long-expired source from warning forever. */
   private isDuplicate(rec: SubscriptionRecord | null, now: number): boolean {
     if (!rec) return false;
-    return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+    if (isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now))
+      return true;
+    return isSourceActive(rec.rc, now) && rec.rc?.multiStore === true;
   }
+}
+
+/** The earlier of two ISO datetimes (either may be absent). */
+function earliestIso(
+  a: string | undefined,
+  b: string | undefined,
+): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
 }

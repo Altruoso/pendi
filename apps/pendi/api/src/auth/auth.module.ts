@@ -2,11 +2,13 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { defineSchema } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
-import { connectSurreal } from '@pendi/data';
+import { BillingAlertRepository, connectSurreal } from '@pendi/data';
 import { PurgeService } from '../db/purge.service';
 import { CacheService } from '../cache/cache.service';
 import {
+  BILLING_REALTIME,
   BillingDeletionService,
+  type BillingRealtime,
   DodoBillingProvider,
   EntitlementService,
 } from '@pendi/billing';
@@ -58,6 +60,8 @@ const AUTH_DB = Symbol('AUTH_DB');
         DodoBillingProvider,
         EntitlementService,
         EventsPublisher,
+        BillingAlertRepository,
+        BILLING_REALTIME,
       ],
       useFactory: (
         db: Surreal,
@@ -69,8 +73,13 @@ const AUTH_DB = Symbol('AUTH_DB');
         dodo: DodoBillingProvider,
         entitlement: EntitlementService,
         events: EventsPublisher,
+        billingAlerts: BillingAlertRepository,
+        billingRealtime: BillingRealtime,
       ): AuthInstance => {
-        const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement);
+        const dodoPlugin = buildDodoAuthPlugin(dodo, entitlement, {
+          alerts: billingAlerts,
+          realtime: billingRealtime,
+        });
         return createAuth({
           db,
           mail,
@@ -81,8 +90,47 @@ const AUTH_DB = Symbol('AUTH_DB');
           // blocks deletion — `onBeforeDelete` swallows failures and defers them
           // to the cancel-retry cron (which works off the tombstone's ids).
           onDeleteUser: async (userId) => {
-            await billingDeletion.onBeforeDelete(userId);
+            const followUp = await billingDeletion.onBeforeDelete(userId);
             await purge.deleteAllUserData(userId);
+            // Farewell AFTER the purge, best-effort: the account is gone but a
+            // live STORE subscription is not — Pendi cannot cancel it, so tell
+            // the (ex-)user or the store keeps charging them invisibly.
+            const farewell = followUp?.storeSubFarewell;
+            if (farewell) {
+              const s = farewell.store ?? '';
+              const storeName = s.includes('play')
+                ? 'Google Play'
+                : s.includes('app_store') || s.includes('mac')
+                  ? 'the App Store'
+                  : 'your app store';
+              const manageHint = s.includes('play')
+                ? 'Google Play: Menu > Payments & subscriptions > Subscriptions'
+                : 'App Store: Settings > your name > Subscriptions';
+              await mail
+                .send({
+                  to: farewell.email,
+                  subject:
+                    'Your Pendi account is deleted - your store subscription is NOT',
+                  text:
+                    `Your Pendi account and its data have been deleted.\n\n` +
+                    `One important thing remains: your Pendi AI subscription is billed by ${storeName}, ` +
+                    `and only you can cancel it - deleting the account does not stop the charges.\n\n` +
+                    `Cancel it here: ${manageHint}.\n\n` +
+                    `If you meant to keep it, nothing else is needed - but without an account it grants nothing, ` +
+                    `so we recommend cancelling. Take care.`,
+                  html:
+                    `<p>Your Pendi account and its data have been deleted.</p>` +
+                    `<p><strong>One important thing remains:</strong> your Pendi AI subscription is billed by ${storeName}, ` +
+                    `and only you can cancel it — deleting the account does not stop the charges.</p>` +
+                    `<p>Cancel it here: ${manageHint}.</p>` +
+                    `<p>Without an account the subscription grants nothing, so we recommend cancelling. Take care.</p>`,
+                })
+                .catch((e) =>
+                  new Logger('AuthModule').warn(
+                    `store-sub farewell email failed for ${farewell.email}: ${String(e)}`,
+                  ),
+                );
+            }
           },
           // Nudge the admin dashboard's Users view when someone signs up.
           onUserCreated: (userId) =>

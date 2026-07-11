@@ -109,13 +109,71 @@ export interface UserBillingView {
 		tombstoned: boolean;
 		tombstoneStatus: string | null;
 	};
+	/** The identity's ONE free-trial window (one trial per canonical email, ever). */
 	trial: {
-		incarnations: number;
-		usedDays: number;
-		remainingDays: number;
-		tokensUsed: number;
-		exhausted: boolean;
+		used: boolean;
+		consumedAt: string | null;
+		eligible: boolean;
 	} | null;
+}
+
+/** The operator-attention billing dashboard (mirrors the admin API's
+ *  BillingAlertsView — derived at read time except `orphaned`). */
+export interface BillingAlertsView {
+	generatedAt: string;
+	duplicates: Array<{
+		userId: string;
+		email: string;
+		name: string;
+		dodoStatus: SubStatus | null;
+		rcStatus: SubStatus | null;
+		store: string | null;
+		multiStore: boolean;
+		webCancelable: boolean;
+		updatedAt: string | null;
+	}>;
+	storeSubOnBlock: Array<{
+		userId: string;
+		email: string;
+		name: string;
+		tombstoneStatus: string;
+		rcStatus: SubStatus;
+		store: string | null;
+		expiresAt: string | null;
+	}>;
+	stuckTombstones: Array<{
+		userId: string;
+		status: string;
+		provider: string | null;
+		attempts: number;
+		lastError: string | null;
+		hadDodo: boolean;
+		hadRc: boolean;
+		createdAt: string | null;
+		updatedAt: string | null;
+	}>;
+	orphaned: Array<{
+		id: string;
+		kind: string;
+		provider: string | null;
+		eventId: string | null;
+		detail: string | null;
+		at: string | null;
+		acknowledgedAt: string | null;
+		acknowledgedBy: string | null;
+	}>;
+	config: {
+		rcWebhookAuth: boolean;
+		appstoreProductId: boolean;
+		playstoreProductId: boolean;
+	};
+	/** True when a section's bounded scan hit its LIMIT — the list may be
+	 *  incomplete, so the page says "showing the first N". */
+	truncated: {
+		duplicates: boolean;
+		storeSubOnBlock: boolean;
+		stuckTombstones: boolean;
+	};
 }
 
 /** Body for issuing a new access/discount code. */
@@ -130,9 +188,13 @@ export interface CreateCodeInput {
 
 export class AdminApiError extends Error {
 	status: number;
-	constructor(status: number, message: string) {
+	/** Machine-readable error code from the JSON body (e.g.
+	 *  STORE_CANCEL_UNAVAILABLE) — match on THIS, never on a bare status. */
+	code?: string;
+	constructor(status: number, message: string, code?: string) {
 		super(message);
 		this.status = status;
+		this.code = code;
 		this.name = 'AdminApiError';
 	}
 }
@@ -167,15 +229,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 	}
 	if (!res.ok) {
 		let msg = `Request failed (${res.status})`;
+		let code: string | undefined;
 		try {
 			const body = await res.json();
 			const m = (body as { message?: unknown })?.message;
 			if (Array.isArray(m)) msg = m.join(', ');
 			else if (typeof m === 'string') msg = m;
+			const c = (body as { code?: unknown })?.code;
+			if (typeof c === 'string') code = c;
 		} catch {
 			/* non-JSON error body */
 		}
-		throw new AdminApiError(res.status, msg);
+		throw new AdminApiError(res.status, msg, code);
 	}
 	if (res.status === 204) return undefined as T;
 	// A NestJS controller that returns null/undefined (e.g. an unset config
@@ -417,5 +482,10 @@ export const adminApi = {
 	resetTrial: (id: string) =>
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(id)}/reset-trial`, {
 			method: 'POST'
-		})
+		}),
+	// Operator-attention billing alerts (duplicates / store-on-block / stuck
+	// tombstones / orphaned revocations / config health)
+	billingAlerts: () => request<BillingAlertsView>('/billing/alerts'),
+	ackBillingAlert: (id: string) =>
+		request<{ ok: true }>(`/billing/alerts/${encodeURIComponent(id)}/ack`, { method: 'POST' })
 };

@@ -11,21 +11,24 @@ import type {
   RefundOpts,
 } from "../billing-provider";
 
-/** The Dodo subscription fields we read (a structural subset of the SDK type). */
+/** The Dodo webhook `data` fields we read — a structural subset across the
+ *  payload families the handlers receive. Subscription payloads carry the
+ *  subscription fields; Payment/Refund/Dispute payloads carry flat
+ *  `payment_id`/`refund_id`/`dispute_id` (+ a nested `customer`); DunningAttempt
+ *  payloads carry a FLAT `customer_id` (+ `subscription_id`) and no dates. */
 interface DodoSubscription {
-  subscription_id?: string;
-  status?:
-    | "pending"
-    | "active"
-    | "on_hold"
-    | "cancelled"
-    | "failed"
-    | "expired";
+  subscription_id?: string | null;
+  status?: string;
   cancel_at_next_billing_date?: boolean | null;
   next_billing_date?: string | null;
   previous_billing_date?: string | null;
   trial_period_days?: number | null;
   customer?: { customer_id?: string };
+  /** DunningAttempt payloads: the customer id arrives FLAT, not nested. */
+  customer_id?: string;
+  payment_id?: string | null;
+  refund_id?: string | null;
+  dispute_id?: string | null;
   metadata?: Record<string, string> | null;
 }
 
@@ -118,24 +121,70 @@ export class DodoBillingProvider implements BillingProvider {
   ): Promise<NormalizedSubEvent | null> {
     const sub = payload.data;
     if (!sub) return null;
-    const userId = await this.resolveUserId(sub);
-    if (!userId) {
-      this.log.warn(`Dodo webhook ${payload.type}: no user for customer.`);
-      return null;
-    }
     // `timestamp` arrives as a Date from the better-auth transform; stringify it
-    // consistently so the same event never mints two different eventIds.
+    // consistently so the same event never mints two different eventIds. The id
+    // anchor falls back across the payload families (subscription → payment →
+    // refund → dispute), so a payment/refund/dispute event — which carries no
+    // subscription_id — still gets a stable, non-colliding id.
     const ts = payload.timestamp
       ? new Date(payload.timestamp).toISOString()
       : "";
-    const eventId = `dodo:${payload.type ?? statusHint}:${sub.subscription_id ?? "na"}:${ts}`;
+    const anchor =
+      sub.subscription_id ??
+      sub.payment_id ??
+      sub.refund_id ??
+      sub.dispute_id ??
+      "na";
+    const eventId = `dodo:${payload.type ?? statusHint}:${anchor}:${ts}`;
+    const userId = await this.resolveUserId(sub);
+    if (!userId) {
+      // A REVOCATION we cannot attribute is money moving with no entitlement
+      // change — the one failure that must NOT be quietly dropped. Throw so the
+      // webhook returns non-2xx and Dodo keeps retrying (a later retry may
+      // resolve once the customer mapping lands); the caller also persists a
+      // billing_alert row so an admin sees it while the retries run.
+      if (statusHint === "refunded" || statusHint === "disputed") {
+        throw new DodoOrphanedRevocationError(
+          payload.type ?? statusHint,
+          eventId,
+          `customer=${sub.customer?.customer_id ?? sub.customer_id ?? "unknown"}`,
+        );
+      }
+      this.log.warn(`Dodo webhook ${payload.type}: no user for customer.`);
+      return null;
+    }
+    // First-charge decline guard: a payment.failed for a user with NO stored
+    // Dodo source is checkout noise — `subscription.failed` owns that outcome.
+    // Applying it would write a phantom grace source for a user who never had
+    // a subscription. Once a source exists, payment.failed maps to dunning.
+    if (payload.type === "payment.failed" && !(await this.hasStoredSource(userId))) {
+      this.log.debug(
+        `Dodo payment.failed for ${userId} with no stored source — first-charge decline, ignored.`,
+      );
+      return null;
+    }
     return this.mapSubscription(sub, userId, eventId, statusHint, reversal);
+  }
+
+  /** Whether this user already has a stored Dodo source (any status). */
+  async hasStoredSource(userId: string): Promise<boolean> {
+    const rec = await this.subs.get(userId);
+    return !!rec?.dodo;
+  }
+
+  /** Resolve OUR userId from any webhook payload (dedicated handlers that never
+   *  build a normalized event, e.g. refund.failed, still need the user). */
+  async resolveWebhookUser(payload: DodoWebhookPayload): Promise<string | null> {
+    return payload.data ? this.resolveUserId(payload.data) : null;
   }
 
   private async resolveUserId(sub: DodoSubscription): Promise<string | null> {
     const fromMeta = sub.metadata?.userId ?? sub.metadata?.referenceId;
     if (fromMeta) return fromMeta;
-    const cid = sub.customer?.customer_id;
+    // Subscription/Payment/Refund/Dispute payloads nest the customer;
+    // DunningAttempt payloads carry a flat customer_id — read both, or the
+    // dunning handlers can never resolve a user.
+    const cid = sub.customer?.customer_id ?? sub.customer_id;
     return cid ? this.users.byDodoCustomerId(cid) : null;
   }
 
@@ -191,10 +240,14 @@ export class DodoBillingProvider implements BillingProvider {
       currentPeriodEnd: nextBilling,
       expiresAt: nextBilling,
       graceUntil,
-      trialEndsAt: status === "trialing" ? nextBilling : undefined,
+      // `trialActive` (has trial days AND never charged), not the derived
+      // status: cancelling auto-renew mid-trial yields status `canceled`, and
+      // the one-trial-window verdict in writeFromEvent must still see the
+      // uncharged trial or a cancel-during-trial bypasses noFreeTrial.
+      trialEndsAt: trialActive ? nextBilling : undefined,
       cancelAtPeriodEnd: !!s.cancel_at_next_billing_date,
-      customerId: s.customer?.customer_id,
-      subId: s.subscription_id,
+      customerId: s.customer?.customer_id ?? s.customer_id,
+      subId: s.subscription_id ?? undefined,
       eventId,
       // Dodo test/live is a server-config split, not a per-event flag; the key
       // itself is scoped to one mode, so treat every event as production.
@@ -346,5 +399,23 @@ export class DodoBillingProvider implements BillingProvider {
       customerId,
     )) as { link?: string; url?: string };
     return { url: session.link ?? session.url ?? "" };
+  }
+}
+
+/** A Dodo refund/dispute whose user could not be resolved: money moved with NO
+ *  entitlement revoked. Thrown from `buildEvent` so the webhook returns non-2xx
+ *  (Dodo retries; a later retry may resolve); the webhook plugin also persists
+ *  a `billing_alert` row so an admin sees it while the retries run. */
+export class DodoOrphanedRevocationError extends Error {
+  constructor(
+    readonly eventType: string,
+    readonly eventId: string,
+    readonly detail: string,
+  ) {
+    super(
+      `Dodo ${eventType}: cannot resolve the refunded/disputed user (${detail}) — ` +
+        `no entitlement was revoked. Failing non-2xx so Dodo retries; needs admin attention.`,
+    );
+    this.name = "DodoOrphanedRevocationError";
   }
 }

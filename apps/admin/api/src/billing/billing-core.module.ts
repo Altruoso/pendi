@@ -1,6 +1,5 @@
 import { Global, Module } from '@nestjs/common';
 import {
-  AiUsageRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -32,7 +31,6 @@ import { billingCoreProviders } from './billing-core.providers';
         SubscriptionRepository,
         BillingTombstoneRepository,
         TrialLedgerRepository,
-        AiUsageRepository,
         UserRepository,
         BILLING_PROVIDERS,
       ],
@@ -40,18 +38,10 @@ import { billingCoreProviders } from './billing-core.providers';
         subs: SubscriptionRepository,
         tombstones: BillingTombstoneRepository,
         ledger: TrialLedgerRepository,
-        usage: AiUsageRepository,
         users: UserRepository,
         providers: BillingProviderMap,
       ) =>
-        new BillingDeletionService(
-          subs,
-          tombstones,
-          ledger,
-          usage,
-          users,
-          providers,
-        ),
+        new BillingDeletionService(subs, tombstones, ledger, users, providers),
     },
   ],
   exports: [EntitlementService, BillingDeletionService],

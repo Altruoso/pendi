@@ -27,15 +27,29 @@ export { BILLING_CACHE, BILLING_REALTIME, ValkeyBillingCache } from "./ports";
 export type { BillingCache, BillingRealtime } from "./ports";
 
 export { DEFAULT_LIMITS, EntitlementService } from "./entitlement.service";
-export { BillingDeletionService } from "./billing-deletion.service";
+export {
+  BillingDeletionService,
+  type DeletionFollowUp,
+} from "./billing-deletion.service";
 export {
   activeSubSource,
   paidSourceGrants,
   type SubscriptionSummary,
   summarizeSubscription,
 } from "./subscription-summary";
-export { computeTrialBudget, type TrialBudget } from "./trial-budget";
+export { trialWindow, type TrialWindow } from "./trial-budget";
+export {
+  extractAppAccountToken,
+  IAP_ACCOUNT_MISMATCH,
+  verifyIapAccountToken,
+} from "./storekit";
 export { CompCodeProvider } from "./providers/comp-code.provider";
-export { DodoBillingProvider } from "./providers/dodo.provider";
-export { RevenueCatBillingProvider } from "./providers/revenuecat.provider";
+export {
+  DodoBillingProvider,
+  DodoOrphanedRevocationError,
+} from "./providers/dodo.provider";
+export {
+  RevenueCatBillingProvider,
+  RcReceiptRejectedError,
+} from "./providers/revenuecat.provider";
 export { billingCoreProviders } from "./nest-providers";

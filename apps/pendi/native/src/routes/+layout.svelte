@@ -19,7 +19,8 @@
 		connectLive,
 		disconnectLive,
 		ensureOnboarded,
-		resetOnboardingStatus
+		resetOnboardingStatus,
+		initStorePurchaseSync
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
@@ -52,9 +53,17 @@
 			// set and the funnel/pages can surface the error.
 			console.error('native runtime init failed', e);
 		}
-		// On-screen IAP smoke-test panel (#100 QA): the iOS-sim Web Inspector
-		// can't evaluate console input, so testing happens in-app. Dev builds
-		// only, dormant unless opted in — run once in the webview console:
+		// Store transactions that land OUTSIDE a foreground purchase — renewals,
+		// Ask to Buy approvals, store offer-code redemptions, refunds — each get
+		// revalidated server-side. Registering BEFORE auth.restore() (below) is
+		// correct by design: anything arriving pre-login buffers in app-core and
+		// flushes right after the session's entitlement hydrates, so an early
+		// event is never dropped. No-op off mobile (no IAP bridge).
+		initStorePurchaseSync();
+		// On-screen IAP smoke-test panel (raw bridge QA — kept for the #99 Play
+		// Billing bring-up): the mobile-sim Web Inspector can't evaluate console
+		// input, so testing happens in-app. Dev builds only, dormant unless opted
+		// in — run once in the webview console:
 		//   localStorage.setItem('pendi:iap-test', '1')
 		if (import.meta.env.DEV && IS_MOBILE && localStorage.getItem('pendi:iap-test')) {
 			void import('$lib/iap-smoke-test').then((m) => m.mountIapSmokeTest());

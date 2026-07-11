@@ -1,18 +1,26 @@
 import { Logger } from "@nestjs/common";
 import {
-  AiUsageRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   type TombstoneRow,
   TrialLedgerRepository,
   UserRepository,
 } from "@pendi/data";
-import { utcDay } from "./billing.constants";
+import { isSourceActive } from "@pendi/types";
 import type { BillingProviderMap, BillingRef } from "./billing-provider";
 
+/** What the caller should do AFTER the purge completes. `storeSubFarewell` is
+ *  present when the deleted account still had a LIVE store subscription we
+ *  cannot cancel: send the "your account is deleted — your store subscription
+ *  is NOT" email, or the user keeps paying invisibly. Captured here because
+ *  once the purge runs, the email and the rc source are gone. */
+export interface DeletionFollowUp {
+  storeSubFarewell?: { email: string; store?: string };
+}
+
 /** The default free-trial length in days, mirrored from `DEFAULT_BILLING.trialDays`
- *  in `entitlement.service.ts`. Only used to synthesize a consumed window for a
- *  paying account with no recorded trial incarnation (legacy / immediate-paid). */
+ *  in `entitlement.service.ts`. Only used to synthesize a SPENT trial window for
+ *  a paying account with no recorded window (legacy / immediate-paid). */
 const DEFAULT_TRIAL_DAYS = 7;
 
 /**
@@ -34,7 +42,6 @@ export class BillingDeletionService {
     private readonly subs: SubscriptionRepository,
     private readonly tombstones: BillingTombstoneRepository,
     private readonly ledger: TrialLedgerRepository,
-    private readonly usage: AiUsageRepository,
     private readonly users: UserRepository,
     private readonly providers: BillingProviderMap,
   ) {}
@@ -47,8 +54,11 @@ export class BillingDeletionService {
    * `userId → customerId` mapping — is purged), cancel what we control, and only
    * THEN touch the trial ledger. A failure in a later step can never strand the
    * earlier, more-critical ones.
+   *
+   * Returns the {@link DeletionFollowUp} the caller acts on AFTER the purge
+   * (still never throws — a follow-up is advice, not a gate on deletion).
    */
-  async onBeforeDelete(userId: string): Promise<void> {
+  async onBeforeDelete(userId: string): Promise<DeletionFollowUp> {
     // Tolerate a transient read failure — we must still write a tombstone so the
     // retry cron has something to drain, even if we couldn't read the ids.
     const rec = await this.subs.get(userId).catch((e) => {
@@ -97,57 +107,27 @@ export class BillingDeletionService {
 
     // (3) Trial ledger, LAST and separately guarded so a ledger blip can never
     // prevent the tombstone/cancel above. Only touched when the user ACTUALLY had
-    // a paying source/trial — a never-subscribed account that deletes and later
-    // returns keeps its first free trial. This is the ONE chance to persist the
-    // trial's final token floor before PurgeService erases `ai_usage`, and to
-    // stamp the open incarnation's `trialEnd` so its counted time stops here.
+    // a paying source — a never-subscribed account that deletes and later returns
+    // keeps its first free trial. One-window model: `markTrialStarted` is
+    // SET-ONCE, so a mid-trial deleter (window already stamped at activation) is
+    // untouched and stays recoverable within their window; only a paying account
+    // with NO recorded window (legacy / immediate-paid) gets a CONSERVATIVE
+    // synthesized stamp — anchored so the window ends at the recorded trial end
+    // (or now), i.e. already spent — so re-signup can't mint a fresh trial.
     // Carry the abuse flag onto the tombstone when we can read it.
     if (email && (hadDodo || hadRc)) {
       try {
         const abuse = await this.ledger.hasAbuse(email);
-        const led = await this.ledger.read(email);
-        const mine = (led?.incarnations ?? []).filter(
-          (i) => i.userId === userId,
-        );
-        const open = mine.find((i) => i.trialEnd == null);
-        const closedAt = new Date().toISOString();
-        if (open) {
-          // Deleted mid-trial: floor the cumulative token counter with this
-          // incarnation's real spend (day-granular) BEFORE ai_usage is purged,
-          // then bound the window. `reconcileTokens` is a MAX, so it never
-          // double-counts tokens live metering already added.
-          const finalTokens = await this.usage
-            .usageSince(userId, utcDay(Date.parse(open.trialStart)))
-            .catch(() => 0);
-          await this.ledger.reconcileTokens(email, finalTokens);
-          await this.ledger.closeIncarnation({
-            identity: email,
-            userId,
-            trialEnd: closedAt,
-          });
-        } else if (mine.length === 0) {
-          // Had a paying source but NO recorded trial incarnation (a legacy row,
-          // or an immediate-paid signup): synthesize a fully-used trial window so
-          // re-signup still can't mint a fresh trial (preserves one-per-identity).
-          const trialEndsAt = rec?.dodo?.trialEndsAt;
-          const end = trialEndsAt ?? closedAt;
-          const start = new Date(
-            Date.parse(end) - DEFAULT_TRIAL_DAYS * 86_400_000,
-          ).toISOString();
-          await this.ledger.appendIncarnation({
-            identity: email,
-            userId,
-            customerId: rec?.dodo?.customerId,
-            trialStart: start,
-          });
-          await this.ledger.closeIncarnation({
-            identity: email,
-            userId,
-            trialEnd: end,
-          });
-        }
-        // else: this user has only CLOSED incarnations (trial already converted /
-        // ended) — already recorded, so nothing more to do.
+        const end = rec?.dodo?.trialEndsAt ?? new Date().toISOString();
+        const startedAt = new Date(
+          Date.parse(end) - DEFAULT_TRIAL_DAYS * 86_400_000,
+        ).toISOString();
+        await this.ledger.markTrialStarted({
+          identity: email,
+          userId,
+          customerId: rec?.dodo?.customerId,
+          startedAt,
+        });
         if (abuse)
           await this.tombstones
             .write(userId, { abuseFlag: true })
@@ -158,6 +138,15 @@ export class BillingDeletionService {
         );
       }
     }
+
+    // Farewell follow-up: a LIVE store sub outlives the account — we can only
+    // delete the RC subscriber (stops OUR re-grant), the STORE keeps charging
+    // until the user cancels there. Hand the caller what it needs to warn them
+    // by email AFTER the purge (both the email and the source are erased then).
+    if (email && rec?.rc && isSourceActive(rec.rc, Date.now())) {
+      return { storeSubFarewell: { email, store: rec.rc.store } };
+    }
+    return {};
   }
 
   /** Retry-cron entry: re-attempt a pending/failed tombstone via its captured ids. */

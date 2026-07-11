@@ -33,6 +33,53 @@ export class RevenueCatBillingProvider implements BillingProvider {
     return !!this.apiKey;
   }
 
+  /**
+   * Register a store receipt with RevenueCat (`POST /v1/receipts`). There is no
+   * client RC SDK — the Tauri plugin talks StoreKit/Play directly — so this is
+   * the ONE place RC learns a purchase exists; after it, RC tracks the
+   * subscription against the store itself (renewals/refunds arrive as webhooks).
+   * `fetchToken` is the StoreKit 2 JWS on Apple, the purchase token on Play
+   * (where `productId` is also required by RC).
+   *
+   * Throws `RcReceiptRejectedError` when RC deems the receipt itself invalid
+   * (4xx — the caller should surface a 400, not retry) and a plain Error on
+   * transient failures (5xx/network — safe to retry).
+   */
+  async submitReceipt(
+    userId: string,
+    opts: {
+      fetchToken: string;
+      platform: "ios" | "android" | "macos";
+      productId?: string;
+    },
+  ): Promise<void> {
+    if (!this.apiKey) return; // unconfigured → reconcile alone decides
+    const res = await fetch("https://api.revenuecat.com/v1/receipts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+        // RC keys receipt parsing off this header; macOS receipts are App
+        // Store receipts, so they validate through the ios pipeline.
+        "X-Platform": opts.platform === "android" ? "android" : "ios",
+      },
+      body: JSON.stringify({
+        app_user_id: userId,
+        fetch_token: opts.fetchToken,
+        ...(opts.productId ? { product_id: opts.productId } : {}),
+      }),
+    });
+    if (res.ok) return;
+    const detail = await res.text().catch(() => "");
+    if (res.status >= 400 && res.status < 500) {
+      this.log.warn(
+        `RC rejected a ${opts.platform} receipt for ${userId}: ${res.status} ${detail}`,
+      );
+      throw new RcReceiptRejectedError(res.status);
+    }
+    throw new Error(`RevenueCat POST receipts ${res.status}`);
+  }
+
   /** Authoritative remote state for a user. Null when RC is unconfigured or the
    *  subscriber has no relevant entitlement. Throws on a transient API failure
    *  so `applyEvent` releases its claim and RC retries. */
@@ -77,17 +124,59 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const env: NormalizedSubEvent["environment"] = isSandbox
       ? "sandbox"
       : "production";
-    const expiresAt = ent.expires_date ?? undefined;
-    const active = !expiresAt || Date.parse(expiresAt) > Date.now();
+    // Full subscriber-state fidelity: derive the SAME lifecycle statuses the
+    // webhook path produces from the subscription object backing the
+    // entitlement, so a reconcile can never flatten trialing/grace/canceled/
+    // refunded down to a bare active/expired (which would erase graceUntil,
+    // mislabel a trial as paid, or resurrect a store refund). Ladder (most
+    // decisive first): refunded → grace (billing issue + a still-open grace
+    // window) → lapsed → canceled (auto-renew off; access until expiry) →
+    // trialing → active.
+    const now = Date.now();
+    const expiresAt = ent.expires_date ?? sub?.expires_date ?? undefined;
+    const graceUntil = sub?.grace_period_expires_date ?? undefined;
+    const inGrace =
+      !!sub?.billing_issues_detected_at &&
+      !!graceUntil &&
+      Date.parse(graceUntil) > now;
+    const lapsed = !!expiresAt && Date.parse(expiresAt) <= now;
+    let status: SubStatus;
+    if (sub?.refunded_at) status = "refunded";
+    else if (inGrace) status = "grace";
+    // A Play pause takes effect at period end, so DURING the pause the sub
+    // reads lapsed + auto_resume_date. Detect it BEFORE the lapsed→expired
+    // mapping, or the first reconcile during a pause flattens the stored
+    // 'paused' to 'expired' and blinds every single-biller gate (the pause
+    // later auto-RESUMES billing — exactly the double-billing hazard).
+    else if (lapsed && sub?.auto_resume_date) status = "paused";
+    else if (lapsed) status = "expired";
+    else if (sub?.unsubscribe_detected_at) status = "canceled";
+    else if (sub?.period_type === "trial") status = "trialing";
+    else status = "active";
+    // Duplicate-store detection: more than one LIVE subscription on the
+    // subscriber (family sharing, cross-store races) means the user is being
+    // billed twice for one entitlement. Surfaced as `multiStore` so persist()
+    // can raise the duplicate-billing admin alert; refreshed every reconcile,
+    // so it clears on its own once one sub ends.
+    const liveSubs = Object.values(body.subscriber?.subscriptions ?? {}).filter(
+      (s) => !!s?.expires_date && Date.parse(s.expires_date) > now,
+    ).length;
     return {
       provider: "rc",
       userId,
-      status: active ? "active" : "expired",
+      status,
       expiresAt,
-      store: ent.store,
+      graceUntil: status === "grace" ? graceUntil : undefined,
+      // Keyed on the PERIOD TYPE, not the derived status: an auto-renew-off
+      // trial reconciles to `canceled`, and writeFromEvent needs the trial
+      // signal on that event too or the one-trial-window verdict never runs
+      // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
+      trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
+      store: ent.store ?? sub?.store,
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
+      multiStore: liveSubs > 1 || undefined,
     };
   }
 
@@ -118,10 +207,54 @@ export class RevenueCatBillingProvider implements BillingProvider {
     );
   }
 
-  /** Map an RC webhook body to normalized event(s). */
-  parseWebhook(payload: unknown): NormalizedSubEvent | null {
+  /** Map an RC webhook body to normalized event(s). TRANSFER fans out to one
+   *  event per affected user; everything else stays a single event. */
+  parseWebhook(payload: unknown): NormalizedSubEvent | NormalizedSubEvent[] | null {
     const evt = (payload as { event?: RcWebhookEvent })?.event;
-    if (!evt?.app_user_id || !evt.type) return null;
+    if (!evt?.type) return null;
+    // A TRANSFER moves a store subscription between app_user_ids (restore on a
+    // device signed into another account). It carries user ARRAYS instead of an
+    // app_user_id, so handle it BEFORE the single-user guard: every
+    // transferred_from user loses the source, every transferred_to user gains
+    // it. Deliberately date-/subId-free — applyEvent's reconcile-via-GET pulls
+    // each user's enriched authoritative state, so the events only need to name
+    // who moved. Anonymous RC ids are not Pendi users → filtered.
+    if (evt.type === "TRANSFER") {
+      const base =
+        evt.id ?? `TRANSFER-${evt.event_timestamp_ms ?? ""}`;
+      const environment: NormalizedSubEvent["environment"] =
+        evt.environment === "SANDBOX" ? "sandbox" : "production";
+      const real = (ids?: string[]): string[] =>
+        (ids ?? []).filter((u) => !!u && !u.startsWith("$RCAnonymousID:"));
+      const events: NormalizedSubEvent[] = [
+        ...real(evt.transferred_from).map(
+          (uid): NormalizedSubEvent => ({
+            provider: "rc",
+            userId: uid,
+            status: "expired",
+            store: evt.store,
+            eventId: `${base}:from:${uid}`,
+            environment,
+          }),
+        ),
+        ...real(evt.transferred_to).map(
+          (uid): NormalizedSubEvent => ({
+            provider: "rc",
+            userId: uid,
+            status: "active",
+            store: evt.store,
+            eventId: `${base}:to:${uid}`,
+            environment,
+            // A TRANSFER-to moves a LIVE store sub onto this account — proof of
+            // real store billing, so it may lift a sticky refunded/disputed
+            // source (see NormalizedSubEvent.freshPurchase).
+            freshPurchase: true,
+          }),
+        ),
+      ];
+      return events.length ? events : null;
+    }
+    if (!evt.app_user_id) return null;
     // A store refund surfaces as a CANCELLATION whose cancellation_reason is
     // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
     // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
@@ -148,6 +281,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
       status: trialing && status === "active" ? "trialing" : status,
       expiresAt,
       graceUntil,
+      // Keep the trial signal on NON-active statuses too: a CANCELLATION mid-
+      // trial maps to `canceled`, and the one-trial-window verdict only runs
+      // when the event still says "this is an uncharged trial period".
+      trialEndsAt: trialing ? expiresAt : undefined,
       store: evt.store,
       subId: evt.product_id,
       eventId:
@@ -158,7 +295,24 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
       // does, even though both map to `active`).
       reversal: evt.type === "REFUND_REVERSED" || undefined,
+      // INITIAL_PURCHASE proves the store took a genuinely NEW charge. RC's
+      // subId is the product id — the same string for every purchase this user
+      // ever makes — so without this flag a support-refunded user who later
+      // legitimately re-subscribes in the store would be stuck behind the
+      // sticky-revocation guard: charged by Apple/Google with no access,
+      // forever. Never set on RENEWAL/UNCANCELLATION (those continue the SAME
+      // sub the refund revoked) and never clears the abuse flag.
+      freshPurchase: evt.type === "INITIAL_PURCHASE" || undefined,
     };
+  }
+}
+
+/** RC answered 4xx to a receipt: the receipt is bad (spoofed/garbled/expired),
+ *  not a transient failure — the client gets a 400, the provider won't retry. */
+export class RcReceiptRejectedError extends Error {
+  constructor(readonly status: number) {
+    super(`RevenueCat rejected the receipt (${status})`);
+    this.name = "RcReceiptRejectedError";
   }
 }
 
@@ -175,6 +329,11 @@ const RC_STATUS: Record<string, SubStatus | undefined> = {
   BILLING_ISSUE: "grace",
   SUBSCRIPTION_PAUSED: "paused",
   REFUND_REVERSED: "active",
+  // RC grants these during store outages / support remediation; the event
+  // carries expiration_at_ms, so the grant is TIME-BOUNDED via expiresAt —
+  // never an unexpiring freebie. Dropping it (the old behavior) revoked users
+  // RC had explicitly granted.
+  TEMPORARY_ENTITLEMENT_GRANT: "active",
 };
 
 interface RcEntitlement {
@@ -182,8 +341,25 @@ interface RcEntitlement {
   product_identifier?: string;
   store?: string;
 }
+/** The slice of RC's `GET /v1/subscribers` subscription object we read — the
+ *  lifecycle signals that let reconcile mirror the webhook statuses. */
 interface RcSubscription {
   is_sandbox?: boolean;
+  expires_date?: string | null;
+  /** `normal` | `trial` | `intro`. */
+  period_type?: string;
+  /** Set once the user turned auto-renew OFF (cancellation scheduled). */
+  unsubscribe_detected_at?: string | null;
+  /** Set while the store is retrying a failed renewal charge. */
+  billing_issues_detected_at?: string | null;
+  /** End of the store's billing-retry grace window, when one is granted. */
+  grace_period_expires_date?: string | null;
+  /** Play pause: when the store will auto-resume billing. Present (with a
+   *  lapsed expiry) exactly while a pause is in effect. */
+  auto_resume_date?: string | null;
+  /** Set when the store refunded the purchase (immediate revoke). */
+  refunded_at?: string | null;
+  store?: string;
 }
 interface RcSubscriberResponse {
   subscriber?: {
@@ -196,7 +372,10 @@ interface RcSubscriberResponse {
 interface RcWebhookEvent {
   id?: string;
   type: string;
-  app_user_id: string;
+  app_user_id?: string;
+  /** TRANSFER only: every app_user_id that LOST / GAINED the subscription. */
+  transferred_from?: string[];
+  transferred_to?: string[];
   store?: string;
   product_id?: string;
   period_type?: string;

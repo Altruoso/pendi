@@ -1,63 +1,64 @@
 import type { TrialLedgerRow } from "@pendi/data";
 
-/** What's left of an identity's cumulative FREE-trial budget (time + tokens),
- *  computed across every incarnation of the same canonical identity. */
-export interface TrialBudget {
-  /** True when this identity has any prior trial history (incarnations or a
-   *  legacy consumed row) — i.e. a returning user, not a first-ever trial. */
+/** An identity's ONE free-trial window: opened set-once at the first trial
+ *  activation, valid until `startedAt + totalMs` regardless of deletes or
+ *  tombstones (recoverable within it), and never reopened after. */
+export interface TrialWindow {
+  /** True when this identity has ANY trial history — a window stamp, a legacy
+   *  incarnation, or a legacy boolean `consumedAt` row. */
   hasHistory: boolean;
-  /** Milliseconds of free-trial time already spent across all incarnations. */
-  usedMs: number;
-  /** Milliseconds of free-trial time still available (0 once exhausted). */
+  /** ISO start of the one window (absent when never trialed). */
+  startedAt?: string;
+  /** ISO end of the one window (`startedAt + totalMs`; absent when never trialed). */
+  endsAt?: string;
+  /** Milliseconds of the window still ahead of `nowMs` (the FULL `totalMs` for a
+   *  first-ever identity; 0 once the window is spent). */
   remainingMs: number;
-  /** Trial tokens still available (0 once the cumulative cap is hit). */
-  remainingTokens: number;
   /** A carried refund/dispute abuse flag on this identity. */
   abuseFlag: boolean;
 }
 
 /**
- * Pure: fold a trial-ledger row into the remaining cumulative budget. Time used
- * is the sum of each incarnation's real trialing window
- * (`min(trialEnd ?? now, now) - trialStart`, clamped ≥ 0), NOT account lifetime,
- * so Free-tier time never counts against the trial. A LEGACY boolean row (a
- * `consumedAt` with no `incarnations`, written before this model) counts as the
- * FULL window used, preserving the prior one-trial-per-identity guarantee with
- * zero backfill.
+ * Pure: fold a trial-ledger row into the identity's one-window trial state.
+ * `startedAt = row.trialStartedAt ?? row.consumedAt ?? earliest
+ * incarnations[].trialStart` — legacy-safe with zero backfill: a pre-migration
+ * boolean row (a bare `consumedAt`) or a cumulative-model row (incarnations)
+ * anchors the window at its first recorded trial, which for any old row is
+ * long past → spent. A row that EXISTS but carries only unparsable dates is
+ * treated as history-with-nothing-left (fail closed — never re-mint a free
+ * trial off garbage data; the user can still pay, and an admin can reset).
  */
-export function computeTrialBudget(
+export function trialWindow(
   row: TrialLedgerRow | null,
-  opts: { totalMs: number; tokenBudget: number; nowMs: number },
-): TrialBudget {
-  const { totalMs, tokenBudget, nowMs } = opts;
-  if (!row) {
-    return {
-      hasHistory: false,
-      usedMs: 0,
-      remainingMs: totalMs,
-      remainingTokens: tokenBudget,
-      abuseFlag: false,
-    };
+  opts: { totalMs: number; nowMs: number },
+): TrialWindow {
+  const { totalMs, nowMs } = opts;
+  const abuseFlag = row?.abuseFlag === true;
+  const raw =
+    row &&
+    (row.trialStartedAt ?? row.consumedAt ?? earliestIncarnationStart(row));
+  if (!raw) return { hasHistory: false, remainingMs: totalMs, abuseFlag };
+  const startMs = Date.parse(raw);
+  if (!Number.isFinite(startMs)) {
+    return { hasHistory: true, remainingMs: 0, abuseFlag };
   }
-  const incs = row.incarnations ?? [];
-  // Legacy = a consumed row from the boolean model: no incarnations but a
-  // consumedAt stamp. (New writes always set consumedAt AND an incarnation, so a
-  // genuine new row is never misread as legacy.)
-  const legacyConsumed = incs.length === 0 && row.consumedAt != null;
-  const usedMs = legacyConsumed
-    ? totalMs
-    : incs.reduce((sum, i) => {
-        const start = Date.parse(i.trialStart);
-        if (!Number.isFinite(start)) return sum;
-        const end = i.trialEnd ? Date.parse(i.trialEnd) : nowMs;
-        return sum + Math.max(0, Math.min(end, nowMs) - start);
-      }, 0);
-  const usedTokens = row.trialTokensUsed ?? 0;
+  const endMs = startMs + totalMs;
   return {
-    hasHistory: legacyConsumed || incs.length > 0,
-    usedMs,
-    remainingMs: Math.max(0, totalMs - usedMs),
-    remainingTokens: Math.max(0, tokenBudget - usedTokens),
-    abuseFlag: row.abuseFlag === true,
+    hasHistory: true,
+    startedAt: new Date(startMs).toISOString(),
+    endsAt: new Date(endMs).toISOString(),
+    remainingMs: Math.max(0, endMs - nowMs),
+    abuseFlag,
   };
+}
+
+/** Earliest parsable `trialStart` across legacy incarnations, or undefined. */
+function earliestIncarnationStart(row: TrialLedgerRow): string | undefined {
+  let best: string | undefined;
+  for (const inc of row.incarnations ?? []) {
+    if (!inc?.trialStart || !Number.isFinite(Date.parse(inc.trialStart)))
+      continue;
+    if (!best || inc.trialStart < best) best = inc.trialStart;
+  }
+  return best;
 }

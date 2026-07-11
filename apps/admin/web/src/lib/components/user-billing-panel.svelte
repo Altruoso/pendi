@@ -18,7 +18,9 @@
 		ShieldAlert,
 		ShieldCheck
 	} from '@lucide/svelte';
+	import { isSourceActive } from '@pendi/types';
 	import { adminApi, AdminApiError, type UserBillingView } from '$lib/admin-client';
+	import { fmtDate } from '$lib/format';
 	import ConfirmDialog from './confirm-dialog.svelte';
 
 	let {
@@ -36,6 +38,11 @@
 
 	const errMsg = (e: unknown) =>
 		e instanceof AdminApiError || e instanceof Error ? e.message : 'Something went wrong';
+
+	/** Whether the STORE (RevenueCat) source is still live right now — store
+	 *  billing only the user can stop, so the panel must never imply otherwise. */
+	const rcActive = (v: UserBillingView | null) =>
+		!!v && isSourceActive(v.subscription?.rc ?? null, Date.now());
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
@@ -174,6 +181,30 @@
 		}
 	}
 
+	// Cancel-only variant: on a STORE-ONLY live sub the server changes what it
+	// can (immediate mode still cuts local access, and audits it) and then
+	// throws an honest "store subscriptions cancel only in the store"
+	// BadRequest with a machine-readable code — state MAY have changed, so
+	// surface it as info and reload rather than as a failure. Matched on the
+	// code, never a blanket 400: any other 400 is a real error. (A true
+	// duplicate no longer throws — the web cancel succeeds and is audited.)
+	async function runCancelAction(fn: () => Promise<UserBillingView>, ok: string) {
+		acting = true;
+		try {
+			view = await fn();
+			toast.success(ok);
+		} catch (e) {
+			if (e instanceof AdminApiError && e.code === 'STORE_CANCEL_UNAVAILABLE') {
+				toast.message(e.message);
+				await reload();
+			} else {
+				toast.error(errMsg(e));
+			}
+		} finally {
+			acting = false;
+		}
+	}
+
 	function askDisableAi() {
 		if (!view) return;
 		const id = view.user.id;
@@ -189,13 +220,17 @@
 		if (!view) return;
 		const id = view.user.id;
 		const mode = cancelMode;
+		const storeNote = rcActive(view)
+			? ' This account has a live STORE subscription – we cannot cancel a store subscription for them; the user keeps being billed until they cancel it in the App Store / Google Play.'
+			: '';
 		ask(
 			mode === 'immediate' ? 'Cancel subscription now' : 'Cancel at period end',
-			mode === 'immediate'
-				? 'Cancels at the provider AND ends AI access immediately.'
-				: 'Cancels at the provider; AI access stays until the current period ends.',
+			(mode === 'immediate'
+				? 'Cancels any web (Dodo) subscription at the provider AND ends AI access immediately.'
+				: 'Cancels any web (Dodo) subscription at the provider; AI access stays until the current period ends.') +
+				storeNote,
 			'Cancel subscription',
-			() => runAction(() => adminApi.cancelSub(id, mode), 'Subscription cancelled')
+			() => runCancelAction(() => adminApi.cancelSub(id, mode), 'Subscription cancelled')
 		);
 	}
 
@@ -245,7 +280,7 @@
 		const id = view.user.id;
 		ask(
 			'Reset trial',
-			"Wipes this identity's cumulative trial ledger so it can start a fresh free trial. Use for support goodwill or a budget consumed by mistake. Does not touch any active subscription.",
+			"Wipes this identity's one-trial window so it can start a fresh free trial. Use for support goodwill or a window opened by mistake. Does not touch any active subscription.",
 			'Reset trial',
 			() => runAction(() => adminApi.resetTrial(id), 'Trial reset'),
 			false
@@ -358,16 +393,22 @@
 						tombstoned{v.flags.tombstoneStatus ? ` (${v.flags.tombstoneStatus})` : ''}
 					</Badge>
 				{/if}
+				{#if v.flags.tombstoned && rcActive(v)}
+					<!-- Blocked, but the store keeps charging: only the USER can stop it. -->
+					<Badge variant="destructive">store still billing</Badge>
+				{/if}
 			</div>
 		{/if}
 
-		{#if v.trial && (v.trial.incarnations > 0 || v.flags.trialConsumed)}
+		{#if v.trial}
 			<p class="text-xs text-muted-foreground">
-				Cumulative trial: <span class="font-medium text-foreground">{v.trial.usedDays}d</span> used,
-				<span class="font-medium text-foreground">{v.trial.remainingDays}d</span> left ·
-				{v.trial.tokensUsed.toLocaleString()} tokens ·
-				{v.trial.incarnations}
-				{v.trial.incarnations === 1 ? 'signup' : 'signups'}{v.trial.exhausted ? ' · exhausted' : ''}
+				{#if v.trial.used}
+					Free trial: <span class="font-medium text-foreground"
+						>used {fmtDate(v.trial.consumedAt)}</span
+					>{v.trial.eligible ? ' · window still open' : ''}
+				{:else}
+					Free trial: <span class="font-medium text-foreground">available</span>
+				{/if}
 			</p>
 		{/if}
 
@@ -502,7 +543,7 @@
 				</div>
 			</div>
 
-			<!-- Reset trial (clears the cumulative trial ledger for this identity) -->
+			<!-- Reset trial (clears the identity's one-trial window) -->
 			<div class="rounded-lg border p-4">
 				<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 					<div class="flex items-start gap-3">
@@ -514,9 +555,8 @@
 						<div class="space-y-0.5">
 							<p class="text-sm leading-none font-medium">Reset trial</p>
 							<p class="text-xs text-muted-foreground">
-								Clears this identity's cumulative trial ledger so it can start a fresh free trial.
-								Support goodwill or a budget consumed by mistake. Leaves any active subscription
-								untouched.
+								Clears this identity's one-trial window so it can start a fresh free trial. Support
+								goodwill or a window opened by mistake. Leaves any active subscription untouched.
 							</p>
 						</div>
 					</div>

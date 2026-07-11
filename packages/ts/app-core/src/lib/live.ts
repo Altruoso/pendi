@@ -19,6 +19,30 @@ let abort: AbortController | null = null;
 let running = false;
 let attempt = 0;
 
+// Reconnect notifications: fired when the stream comes back (the server's
+// 'ready' handshake arrives) AFTER a drop — never on a session's first
+// connect. Consumers refetch state whose change events may have been missed
+// while the pipe was down (e.g. the entitlement view).
+const reconnectListeners = new Set<() => void>();
+let sawReady = false;
+
+function fireReconnect(): void {
+	for (const handler of reconnectListeners) {
+		try {
+			handler();
+		} catch (err) {
+			console.error('[live] reconnect listener threw:', err);
+		}
+	}
+}
+
+/** Subscribe to stream RECONNECTS (a 'ready' after a drop) — the moment to
+ *  refetch anything that changes via live events. Returns an unsubscribe fn. */
+export function onLiveReconnect(handler: () => void): () => void {
+	reconnectListeners.add(handler);
+	return () => void reconnectListeners.delete(handler);
+}
+
 function serverBacked(): boolean {
 	const mode = runtime.mode();
 	return mode === 'hosted' || mode === 'self-hosted';
@@ -44,6 +68,13 @@ async function loop(): Promise<void> {
 		try {
 			abort = new AbortController();
 			for await (const ev of api.subscribeUpdates(abort.signal)) {
+				if (ev.type === 'ready') {
+					// The connect handshake: the second (and every later) 'ready' of a
+					// session means we RECONNECTED after a drop — events may have been
+					// missed meanwhile, so let the reconnect listeners refetch.
+					if (sawReady) fireReconnect();
+					sawReady = true;
+				}
 				attempt = 0; // a delivered event means the connection is healthy
 				dispatch(ev);
 			}
@@ -63,6 +94,7 @@ export function connectLive(): void {
 	if (running || !serverBacked()) return;
 	running = true;
 	attempt = 0;
+	sawReady = false; // a fresh session's first 'ready' is a connect, not a reconnect
 	void loop();
 }
 

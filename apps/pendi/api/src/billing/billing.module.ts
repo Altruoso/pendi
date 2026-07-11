@@ -1,7 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  AiUsageRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -92,7 +91,6 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         SubscriptionRepository,
         BillingTombstoneRepository,
         TrialLedgerRepository,
-        AiUsageRepository,
         UserRepository,
         BILLING_PROVIDERS,
       ],
@@ -100,18 +98,10 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         subs: SubscriptionRepository,
         tombstones: BillingTombstoneRepository,
         ledger: TrialLedgerRepository,
-        usage: AiUsageRepository,
         users: UserRepository,
         providers: BillingProviderMap,
       ) =>
-        new BillingDeletionService(
-          subs,
-          tombstones,
-          ledger,
-          usage,
-          users,
-          providers,
-        ),
+        new BillingDeletionService(subs, tombstones, ledger, users, providers),
     },
   ],
   exports: [
@@ -120,6 +110,10 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
     DodoBillingProvider,
     AiEntitledGuard,
     AiRateLimitGuard,
+    // The realtime seam, exported so AuthModule's Dodo webhook plugin can emit
+    // operator billing.alert cues through the SAME binding (bus with local
+    // fallback) instead of re-deriving it.
+    BILLING_REALTIME,
   ],
 })
 export class BillingModule {}

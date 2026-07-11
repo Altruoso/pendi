@@ -267,32 +267,37 @@ export class UsersService {
   async resolve(
     ids: string[],
   ): Promise<Record<string, { email: string; name: string; image?: string }>> {
-    const clean = ids
-      .filter((s) => typeof s === 'string' && s.length)
-      .slice(0, 500);
+    // Deduped + CHUNKED (500 per query), never sliced: callers legitimately
+    // pass more than 500 ids (the alerts view feeds two sections in one call),
+    // and a silent slice blanked email/name on every overflow row.
+    const clean = [
+      ...new Set(ids.filter((s) => typeof s === 'string' && s.length)),
+    ];
     if (!clean.length) return {};
-    const rows = await this.db
-      .getDb()
-      .query<
-        [Array<{ id: string; email?: string; name?: string; image?: string }>]
-      >(
-        `SELECT meta::id(id) AS id, email, name, image FROM user WHERE meta::id(id) IN $ids;`,
-        { ids: clean },
-      );
     const out: Record<string, { email: string; name: string; image?: string }> =
       {};
-    for (const r of rows[0] ?? []) {
-      const image =
-        typeof r.image === 'string' &&
-        /^https?:\/\//.test(r.image) &&
-        r.image.length <= 2048
-          ? r.image
-          : undefined;
-      out[r.id] = {
-        email: r.email ?? '',
-        name: r.name ?? '',
-        ...(image ? { image } : {}),
-      };
+    for (let i = 0; i < clean.length; i += 500) {
+      const rows = await this.db
+        .getDb()
+        .query<
+          [Array<{ id: string; email?: string; name?: string; image?: string }>]
+        >(
+          `SELECT meta::id(id) AS id, email, name, image FROM user WHERE meta::id(id) IN $ids;`,
+          { ids: clean.slice(i, i + 500) },
+        );
+      for (const r of rows[0] ?? []) {
+        const image =
+          typeof r.image === 'string' &&
+          /^https?:\/\//.test(r.image) &&
+          r.image.length <= 2048
+            ? r.image
+            : undefined;
+        out[r.id] = {
+          email: r.email ?? '',
+          name: r.name ?? '',
+          ...(image ? { image } : {}),
+        };
+      }
     }
     return out;
   }

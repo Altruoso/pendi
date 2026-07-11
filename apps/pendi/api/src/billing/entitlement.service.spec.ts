@@ -1,4 +1,7 @@
-import type { NormalizedSubEvent } from '@pendi/types';
+import {
+  entitlementHasActivePaidSource,
+  type NormalizedSubEvent,
+} from '@pendi/types';
 import { EntitlementService } from '@pendi/billing';
 
 /**
@@ -26,11 +29,7 @@ function makeMocks() {
     },
     ledger: {
       read: jest.fn().mockResolvedValue(null),
-      appendIncarnation: jest.fn().mockResolvedValue(undefined),
-      closeIncarnation: jest.fn().mockResolvedValue(undefined),
-      addTrialTokens: jest.fn().mockResolvedValue(undefined),
-      getTrialTokens: jest.fn().mockResolvedValue(0),
-      reconcileTokens: jest.fn().mockResolvedValue(undefined),
+      markTrialStarted: jest.fn().mockResolvedValue(undefined),
       reset: jest.fn().mockResolvedValue(undefined),
       flagAbuse: jest.fn().mockResolvedValue(undefined),
       unflagAbuse: jest.fn().mockResolvedValue(undefined),
@@ -60,7 +59,7 @@ function makeMocks() {
       // Per-user apply lock: acquired by default so the paid-path specs proceed.
       tryAcquireLock: jest.fn().mockResolvedValue('acquired'),
     },
-    realtime: { emitToUser: jest.fn() },
+    realtime: { emitToUser: jest.fn(), emitToAdmins: jest.fn() },
   };
 }
 
@@ -272,6 +271,57 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
   });
 
+  it('grants a FRESH store purchase over sticky revocation with the SAME product subId (rc), WITHOUT unflagging abuse', async () => {
+    const m = makeMocks();
+    // RC's subId is the PRODUCT id — identical for every purchase the user ever
+    // makes — so the different-subId escape can never fire for a store
+    // re-purchase. The freshPurchase flag (INITIAL_PURCHASE / TRANSFER-to) is
+    // what proves the store took a new charge.
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        freshPurchase: true,
+        eventId: 'evt-fresh',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(patch.rc.status).toBe('active');
+    // A fresh purchase is NOT a reversal — the abuse flag must persist.
+    expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
+  });
+
+  it('still drops a routine same-subId RENEWAL over sticky revocation, but alerts the admin (paying store user kept revoked)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-renew-revoked',
+      }),
+    );
+    // Sticky revocation holds: nothing written, event committed (no retry loop)…
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.events.commit).toHaveBeenCalledWith('evt-renew-revoked');
+    // …but an operator is told the store may still be charging this user.
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_kept_revoked',
+        userId: 'u1',
+      }),
+    );
+  });
+
   it('does NOT reconcile a re-subscription against the stored (old) subId', async () => {
     const m = makeMocks();
     // Prior dodo source is the OLD, now-expired sub.
@@ -467,17 +517,19 @@ const trialEvent = (
   ...over,
 });
 
-describe('EntitlementService cumulative trial budget enforcement', () => {
-  it('grants a genuine FIRST trial and records an incarnation', async () => {
+describe('EntitlementService one-window trial enforcement', () => {
+  it('grants a genuine FIRST trial: full window + set-once window stamp', async () => {
     const m = makeMocks();
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
     expect(patch.rc.noFreeTrial).toBeUndefined();
-    // The full window is granted, with a server-owned cutoff stamped on the source.
-    expect(typeof patch.rc.trialAccessUntil).toBe('string');
-    expect(m.ledger.appendIncarnation).toHaveBeenCalledWith(
+    // The full 7-day window is granted, with the server-owned cutoff on the source.
+    const remainingMs = Date.parse(patch.rc.trialAccessUntil) - Date.now();
+    expect(remainingMs).toBeGreaterThan(6.5 * 86_400_000);
+    expect(remainingMs).toBeLessThanOrEqual(7 * 86_400_000);
+    expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
       expect.objectContaining({
         identity: 'user@example.com',
         userId: 'u1',
@@ -486,13 +538,11 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     );
   });
 
-  it('withholds free access once the cumulative trial budget is spent', async () => {
+  it('withholds free access on a legacy consumedAt row (window long spent)', async () => {
     const m = makeMocks();
-    // A legacy consumed row (a `consumedAt` with no incarnations) reads as the
-    // FULL window used → remainingMs 0 → exhausted → withheld.
+    // A legacy boolean row anchors the one window at its old consumedAt → spent.
     m.ledger.read.mockResolvedValue({
       incarnations: [],
-      trialTokensUsed: 0,
       abuseFlag: false,
       consumedAt: '2020-01-01T00:00:00.000Z',
     });
@@ -504,41 +554,53 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.rc.trialAccessUntil).toBeUndefined();
     expect(patch.aiEntitled).toBe(false);
-    // A withheld repeat trial must NOT append a new incarnation.
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    // A spent identity must NOT move the set-once window stamp.
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
-  it('grants only the REMAINING window to a returning user with partial budget', async () => {
+  it('returning WITHIN the window resumes the ORIGINAL end (never a fresh 7 days)', async () => {
     const m = makeMocks();
-    // A prior incarnation that used 5 of the 7 days, then closed → ~2 days left.
-    const sixDaysAgo = new Date(Date.now() - 6 * 86_400_000).toISOString();
-    const oneDayAgo = new Date(Date.now() - 1 * 86_400_000).toISOString();
+    // The identity's one window opened 5 days ago → 2 days left, whoever returns.
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
     m.ledger.read.mockResolvedValue({
-      incarnations: [
-        { userId: 'old', trialStart: sixDaysAgo, trialEnd: oneDayAgo },
-      ],
-      trialTokensUsed: 0,
+      trialStartedAt: fiveDaysAgo,
+      incarnations: [],
       abuseFlag: false,
-      consumedAt: sixDaysAgo,
+      consumedAt: fiveDaysAgo,
     });
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    // Still granted (not exhausted), but the cutoff is ~2 days out, not a fresh 7.
     expect(patch.rc.noFreeTrial).toBeUndefined();
     expect(patch.aiEntitled).toBe(true);
-    const remainingMs = Date.parse(patch.rc.trialAccessUntil) - Date.now();
-    expect(remainingMs).toBeGreaterThan(1.5 * 86_400_000);
-    expect(remainingMs).toBeLessThan(2.5 * 86_400_000);
-    // A fresh incarnation is recorded for this signup.
-    expect(m.ledger.appendIncarnation).toHaveBeenCalled();
+    // The cutoff is EXACTLY the original window end: startedAt + 7d.
+    expect(patch.rc.trialAccessUntil).toBe(
+      new Date(Date.parse(fiveDaysAgo) + 7 * 86_400_000).toISOString(),
+    );
+    // The stamp is set-once — a resume never re-stamps.
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
+  });
+
+  it('withholds free access AFTER the window (no trial ever again)', async () => {
+    const m = makeMocks();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    await svc.applyEvent(trialEvent());
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.rc.trialAccessUntil).toBeUndefined();
+    expect(patch.aiEntitled).toBe(false);
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('withholds free access on an abuse-flagged identity', async () => {
     const m = makeMocks();
     m.ledger.read.mockResolvedValue({
       incarnations: [],
-      trialTokensUsed: 0,
       abuseFlag: true,
     });
     const svc = build(m);
@@ -546,7 +608,7 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('withholds free access when the identity email cannot be resolved (fail closed)', async () => {
@@ -555,10 +617,10 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    // Cannot verify the cumulative budget without the identity → no free trial.
+    // Cannot verify the one-window ledger without the identity → no free trial.
     expect(patch.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
-    expect(m.ledger.appendIncarnation).not.toHaveBeenCalled();
+    expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
 
   it('grants access once the repeat trialer is actually CHARGED (active)', async () => {
@@ -571,6 +633,390 @@ describe('EntitlementService cumulative trial budget enforcement', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
     expect(patch.rc.noFreeTrial).toBeUndefined();
+  });
+
+  it('ALWAYS enumerates the trial-verdict keys so MERGE persistence clears stale flags', async () => {
+    const m = makeMocks();
+    // Persistence is a deep MERGE: a key OMITTED from the patch survives
+    // forever. The first charge must therefore write noFreeTrial /
+    // trialAccessUntil as explicit undefined (encoded NONE → deleted), or a
+    // stale withheld verdict poisons the source for good.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-first-charge',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(true);
+    expect(Object.keys(patch.rc)).toEqual(
+      expect.arrayContaining(['noFreeTrial', 'trialAccessUntil']),
+    );
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.rc.trialAccessUntil).toBeUndefined();
+  });
+
+  it('lets an admin trial reset actually work: an eligible re-trial clears the stale noFreeTrial', async () => {
+    const m = makeMocks();
+    // The stored source still carries the withheld verdict from a repeat trial;
+    // support then wiped the ledger (admin "Reset trial"). The fresh trialing
+    // event must re-run the verdict AND clear the stale flag — not leave a
+    // poisoned trialing+noFreeTrial that denies the whole granted window.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    m.ledger.read.mockResolvedValue(null); // ledger reset → eligible again
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({ subId: 'app.pendi.ai.monthly', eventId: 'evt-retrial' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.aiEntitled).toBe(true);
+    expect(m.ledger.markTrialStarted).toHaveBeenCalled();
+  });
+
+  it('withholds across a CANCEL-DURING-TRIAL rewrite (canceled + trialEndsAt runs the verdict)', async () => {
+    const m = makeMocks();
+    // The spent identity's withheld trial source is already stored; the user
+    // turns auto-renew off mid-trial → the provider rewrites the source to
+    // `canceled` with expiry = trial end. That rewrite must NOT mint free
+    // access until the trial end (the exact one-window bypass).
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-cancel-trial',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('carries the withheld verdict onto a canceled rewrite that LOST the trial signal', async () => {
+    const m = makeMocks();
+    // Defense in depth: even when the canceled event carries no trialEndsAt
+    // (verdict cannot run), the prior same-sub flags travel with the rewrite
+    // instead of silently dropping.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'trialing',
+        subId: 'app.pendi.ai.monthly',
+        noFreeTrial: true,
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        trialEndsAt: undefined,
+        eventId: 'evt-cancel-nosignal',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('stamps the one window even when the FIRST observed state is already canceled', async () => {
+    const m = makeMocks();
+    // User cancels before the activation webhook lands: the first event we see
+    // is canceled + an uncharged trial. The identity's single window must still
+    // be stamped (or they could trial again later), and an eligible first-timer
+    // keeps the free window they are entitled to.
+    const svc = build(m);
+    await svc.applyEvent(
+      trialEvent({ status: 'canceled', eventId: 'evt-cancel-first' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.aiEntitled).toBe(true); // first-timer keeps their one window
+    expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
+      expect.objectContaining({ identity: 'user@example.com', userId: 'u1' }),
+    );
+  });
+
+  it('never lets a PAID cancel inherit withholding flags (paid period untouched)', async () => {
+    const m = makeMocks();
+    // A charged subscriber cancels at period end: no trial signal, no flags on
+    // the prior ACTIVE source — access is kept until expiry, exactly as before.
+    m.subs.get.mockResolvedValue({
+      rc: {
+        status: 'active',
+        subId: 'app.pendi.ai.monthly',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-paid-cancel',
+      }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('canceled');
+    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.aiEntitled).toBe(true);
+  });
+
+  it('keeps a returning Free user inside the window trial-ELIGIBLE with the original end', async () => {
+    const m = makeMocks();
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: fiveDaysAgo,
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.tier).toBe('free');
+    // Still inside the one window → may resume the trial…
+    expect(dto.trialEligible).toBe(true);
+    // …and the surfaced end is the ORIGINAL window end, not now + 7d.
+    expect(dto.trialEndsAt).toBe(
+      new Date(Date.parse(fiveDaysAgo) + 7 * 86_400_000).toISOString(),
+    );
+  });
+
+  it('reports a spent-window Free identity as NOT trial-eligible', async () => {
+    const m = makeMocks();
+    m.ledger.read.mockResolvedValue({
+      trialStartedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      incarnations: [],
+      abuseFlag: false,
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.trialEligible).toBe(false);
+    expect(dto.trialEndsAt).toBeUndefined();
+  });
+});
+
+describe('EntitlementService provider-agnostic lifecycle semantics', () => {
+  const FUTURE = '2999-01-01T00:00:00.000Z';
+
+  it('derives cancelAtPeriodEnd from a CANCELED store source (any provider)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: { status: 'canceled', subId: 'p1', expiresAt: FUTURE },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.aiEntitled).toBe(true); // access kept until period end
+    expect(dto.cancelAtPeriodEnd).toBe(true);
+  });
+
+  it('surfaces trialEndsAt for a STORE trial (earliest of provider end and window cutoff)', async () => {
+    const m = makeMocks();
+    const providerEnd = new Date(Date.now() + 6 * 86_400_000).toISOString();
+    const windowEnd = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'trial',
+      aiEntitled: true,
+      rc: {
+        status: 'trialing',
+        subId: 'p1',
+        expiresAt: providerEnd,
+        trialAccessUntil: windowEnd,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    // The tighter server-owned one-window cutoff wins over the store's end.
+    expect(dto.trialEndsAt).toBe(windowEnd);
+  });
+
+  it('points a STORE grace warning at the store, not the Dodo card portal', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'grace',
+        subId: 'p1',
+        store: 'play_store',
+        graceUntil: FUTURE,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.billingWarning).toContain('Google Play');
+    expect(dto.billingWarning).not.toContain('card');
+  });
+
+  it('keeps the card copy for a DODO grace', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: { status: 'grace', subId: 's1', graceUntil: FUTURE },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.billingWarning).toContain('card');
+  });
+
+  it('surfaces a PAST-period paused store sub through the DTO (owns billing, grants nothing)', async () => {
+    const m = makeMocks();
+    // A Play pause takes effect at period end, so during the pause the stored
+    // rc source is paused with a LAPSED expiry — no access, but the method
+    // still owns billing (the pause auto-resumes charging). The DTO must say
+    // so, or every single-biller gate goes blind and a second method can open
+    // a payment sheet.
+    const past = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.aiEntitled).toBe(false);
+    expect(dto.source).toBe('rc');
+    expect(dto.status).toBe('paused');
+    expect(dto.manageOn).toBe('android');
+    // The shared client gate now fires on the real server-produced DTO — the
+    // exact state billing.test.ts pins for entitlementHasActivePaidSource.
+    expect(entitlementHasActivePaidSource(dto, Date.now())).toBe(true);
+  });
+
+  it('treats a PAST-period paused store sub as owning billing (server checkout 409 guard)', async () => {
+    const m = makeMocks();
+    const past = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+    });
+    const svc = build(m);
+    await expect(svc.hasActivePaidSource('u1')).resolves.toBe(true);
+  });
+
+  it('flags duplicateBilling from a live rc source with reconcile-detected multiStore', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        expiresAt: FUTURE,
+        multiStore: true,
+      },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.duplicateBilling).toBe(true);
+  });
+
+  it('does NOT flag duplicateBilling off a stale multiStore on a dead source', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'expired', subId: 'p1', multiStore: true },
+    });
+    const svc = build(m);
+    const dto = await svc.getEntitlement('u1');
+    expect(dto.duplicateBilling).toBe(false);
+  });
+
+  it('persists the reconcile-detected multiStore flag onto the rc source', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({ multiStore: true, eventId: 'evt-multi' }),
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.multiStore).toBe(true);
+  });
+
+  it('emits a duplicate_billing admin alert when a second live method lands', async () => {
+    const m = makeMocks();
+    // Already paying via Dodo; a live store sub now arrives (accepted — never
+    // strand a charged user — but the admin must see it).
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 's1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill' }));
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'duplicate_billing',
+        userId: 'u1',
+      }),
+    );
+  });
+
+  it('dedupes the duplicate_billing alert while the 24h lock is held', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 's1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    // The apply lock acquires; the dupalert dedupe lock is already held.
+    m.cache.tryAcquireLock.mockImplementation((key: string) =>
+      Promise.resolve(key.startsWith('billing:dupalert:') ? 'held' : 'acquired'),
+    );
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill2' }));
+    const alertCalls = m.realtime.emitToAdmins.mock.calls.filter(
+      (c) => c[0]?.type === 'billing.alert',
+    );
+    expect(alertCalls).toHaveLength(0);
+    // The routine refresh cue still fires.
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'billing.changed' }),
+    );
   });
 });
 
@@ -620,6 +1066,107 @@ describe('EntitlementService.expireGraceSource', () => {
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.dodo.status).toBe('active');
     expect(patch.aiEntitled).toBe(true);
+  });
+
+  it('writes a PAUSED remote honestly instead of force-expiring it (self-heal)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    // The lapsed local sub is actually PAUSED remotely with a future bound —
+    // the honest state to store (isSourceActive grants it until the bound and
+    // fails closed on a boundless pause), not a forced 'expired'.
+    const until = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'paused',
+          subId: 'sub-1',
+          expiresAt: until,
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('paused');
+    expect(patch.aiEntitled).toBe(true); // bounded pause: paid through `until`
+  });
+
+  it('leaves the source alone when the provider is UNREACHABLE (retry next tick, never false-expire)', async () => {
+    const m = makeMocks();
+    // A transient GET failure is NOT "provider says dead": expiring here would
+    // drop the row out of the self-heal scan set for good, revoking a payer
+    // over one hiccup. Leave it — the hourly cron retries.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'grace', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    dodoProvider(svc, jest.fn().mockRejectedValue(new Error('provider down')));
+    await expect(svc.expireGraceSource('u1', 'dodo')).resolves.toBeUndefined();
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('writes a remote GRACE window honestly over a lapsed live source (lost BILLING_ISSUE webhook)', async () => {
+    const m = makeMocks();
+    // The stored sub lapsed active (renewal webhook lost); the provider says
+    // the store granted a billing-retry GRACE window that is still open. Write
+    // that state — the store is granting access until graceUntil — instead of
+    // force-expiring a user the store still serves.
+    m.subs.get.mockResolvedValue({
+      dodo: { status: 'active', subId: 'sub-1' },
+    });
+    const svc = build(m);
+    const graceUntil = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'grace',
+          subId: 'sub-1',
+          expiresAt: undefined,
+          graceUntil,
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('grace');
+    expect(patch.aiEntitled).toBe(true); // granted until graceUntil
+  });
+
+  it('still closes a LAPSED grace window (grace-over-grace never rewrites)', async () => {
+    const m = makeMocks();
+    // The stored source is ALREADY grace and its window lapsed: a remote that
+    // still reads grace (Dodo mints a fresh now+window graceUntil every GET)
+    // must not roll the window forward forever — the cron closes it.
+    m.subs.get.mockResolvedValue({
+      dodo: {
+        status: 'grace',
+        subId: 'sub-1',
+        graceUntil: new Date(Date.now() - 86_400_000).toISOString(),
+      },
+    });
+    const svc = build(m);
+    dodoProvider(
+      svc,
+      jest.fn().mockResolvedValue(
+        activeEvent({
+          provider: 'dodo',
+          status: 'grace',
+          subId: 'sub-1',
+          expiresAt: undefined,
+          graceUntil: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+        }),
+      ),
+    );
+    await svc.expireGraceSource('u1', 'dodo');
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.dodo.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
   });
 
   it('expires (never resurrects) a deny-listed user even if the sub reads active', async () => {
@@ -941,6 +1488,128 @@ describe('EntitlementService admin actions', () => {
     expect(m.tombstones.clear).toHaveBeenCalledWith('u1');
     expect(m.ledger.unflagAbuse).toHaveBeenCalledWith('user@example.com');
     expect(m.cache.del).toHaveBeenCalledWith('entitlement:u1');
+  });
+
+  it('adminCancel on a TRUE DUPLICATE cancels the web sub, returns (no throw), and alerts the residue', async () => {
+    const m = makeMocks();
+    // Live Dodo AND live store sub — the alerts tab's one-click duplicate
+    // resolution. The web cancel is a provider mutation, so this must RETURN
+    // (the admin caller audits it), never mutate-then-throw; the store residue
+    // surfaces as an admin alert instead of an inverted "cancel it there" 400.
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      dodo: {
+        status: 'active',
+        subId: 'sub_1',
+        customerId: 'cus_1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'app_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await expect(svc.adminCancel('u1', 'period_end')).resolves.toBeDefined();
+    expect(dodoOf(svc).cancel).toHaveBeenCalledWith(
+      { userId: 'u1', customerId: 'cus_1', subId: 'sub_1' },
+      'period_end',
+    );
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_remains',
+        userId: 'u1',
+      }),
+    );
+  });
+
+  it('adminCancel(immediate) on a STORE sub cuts local access then throws honestly', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'app_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    // Local access is cut NOW (reversible by reconcile)…
+    await expect(svc.adminCancel('u1', 'immediate')).rejects.toThrow(
+      /App Store \/ Google Play/,
+    );
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.rc.status).toBe('expired');
+    expect(patch.aiEntitled).toBe(false);
+  });
+
+  it('adminCancel(period_end) on a STORE sub throws without touching the record', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    const err = (await svc.adminCancel('u1', 'period_end').catch(
+      (e: unknown) => e,
+    )) as { message: string; getResponse: () => unknown };
+    expect(err.message).toMatch(/cancel it there/);
+    // Machine-readable so the admin UI matches the code, never a blanket 400.
+    expect(err.getResponse()).toMatchObject({
+      code: 'STORE_CANCEL_UNAVAILABLE',
+    });
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+  });
+
+  it('adminCancel leaves a DEAD store source alone (no phantom throw)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      rc: { status: 'expired', subId: 'p1' },
+    });
+    const svc = build(m);
+    await expect(svc.adminCancel('u1', 'period_end')).resolves.toBeDefined();
+  });
+
+  it('adminBlock on a LIVE store sub alerts store_sub_blocked and still blocks', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      rc: {
+        status: 'active',
+        subId: 'p1',
+        store: 'play_store',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+      },
+    });
+    const svc = build(m);
+    await svc.adminBlock('u1');
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_sub_blocked',
+        userId: 'u1',
+      }),
+    );
+    // The block itself still lands: expire + deny-list + abuse flag.
+    expect(m.tombstones.write).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ abuseFlag: true }),
+    );
+    expect(m.ledger.flagAbuse).toHaveBeenCalledWith('user@example.com');
   });
 
   it('adminUnblock restores a still-valid comp grant (no provider to reconcile)', async () => {

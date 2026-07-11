@@ -8,7 +8,11 @@ import type {
 } from '@pendi/types';
 import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
-import { BillingService, type UserBillingView } from './billing.service';
+import {
+  type BillingAlertsView,
+  BillingService,
+  type UserBillingView,
+} from './billing.service';
 
 /**
  * Paywall admin: pricing, per-tier token limits, access codes, and a per-user
@@ -90,6 +94,7 @@ export class BillingController {
     @Query('tier') tier?: string,
     @Query('status') status?: string,
     @Query('source') source?: string,
+    @Query('flag') flag?: string,
     @Query('sort') sort?: string,
     @Query('dir') dir?: string,
   ) {
@@ -100,6 +105,7 @@ export class BillingController {
       tier,
       status,
       source,
+      flag,
       sort,
       dir,
     });
@@ -108,6 +114,25 @@ export class BillingController {
   @Get('usage')
   usage(@Query('days') days?: string, @Query('top') top?: string) {
     return this.billing.usageOverview(days, top);
+  }
+
+  // ── Operator-attention alerts ───────────────────────────────────────────────
+
+  /** Everything needing a human: duplicate billing, store subs still charging
+   *  blocked accounts, stuck deletion cancels, orphaned revocations, config
+   *  health. Derived at read time — see the service for the exact rules. */
+  @Get('alerts')
+  billingAlerts(): Promise<BillingAlertsView> {
+    return this.billing.billingAlerts();
+  }
+
+  /** Acknowledge a persisted (orphaned-revocation) alert. Audit-logged. */
+  @Post('alerts/:id/ack')
+  ackAlert(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<{ ok: true }> {
+    return this.billing.ackAlert(id, admin);
   }
 
   // ── Per-user support ────────────────────────────────────────────────────────
@@ -216,9 +241,9 @@ export class BillingController {
     return this.billing.resync(id, body?.provider ?? '', admin);
   }
 
-  /** Wipe this identity's cumulative trial ledger so it may start a fresh free
-   *  trial (support goodwill / a mistakenly-consumed budget). Unlike unblock,
-   *  which only clears the abuse tombstone, this clears the consumed history. */
+  /** Wipe this identity's one-trial window so it may start a fresh free trial
+   *  (support goodwill / a mistakenly-opened window). Unlike unblock, which
+   *  only clears the abuse tombstone, this clears the trial history. */
   @Post('users/:id/reset-trial')
   resetTrial(
     @Param('id') id: string,
