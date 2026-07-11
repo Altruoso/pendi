@@ -1,5 +1,9 @@
 # iOS In-App Subscriptions (StoreKit 2) — issue #100
 
+> For how a user moves **between web (Dodo) and store billing** in either
+> direction (and how overlaps auto-resolve), see
+> [BILLING_TRANSITIONS.md](BILLING_TRANSITIONS.md).
+
 How Pendi's iOS subscription client is wired, what App Store Connect needs,
 and where the seams to the shared billing core (#97) are. The RevenueCat
 backend, `EntitlementService`, `POST /billing/iap/validate` and

@@ -54,6 +54,22 @@ export class BillingWebhookController implements OnApplicationBootstrap {
           'Authorization header value configured in the RC dashboard webhook.',
       );
     }
+
+    // A configured RC with a missing platform PUBLIC key is the silent killer:
+    // every store purchase on that platform charges the user, then fails to
+    // grant (submitReceipt throws → validate reconciles against a mapping RC
+    // never learned), so the buyer stays Expired no matter how often they
+    // restore. Make it impossible to miss.
+    const missingKeys = this.rc.missingReceiptKeys;
+    if (missingKeys.length) {
+      this.log.error(
+        `RevenueCat is configured but ${missingKeys.join(' and ')} ` +
+          `${missingKeys.length > 1 ? 'are' : 'is'} not set: store purchases ` +
+          'on the affected platform can NEVER grant entitlement — the buyer is ' +
+          'charged, then left Expired. Copy each app’s PUBLIC SDK key from ' +
+          'the RC dashboard (API keys → SDK API keys) into the environment.',
+      );
+    }
   }
 
   @Post('revenuecat/webhook')

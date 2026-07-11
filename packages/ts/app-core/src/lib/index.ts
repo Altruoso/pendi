@@ -45,7 +45,8 @@ export {
 	StorePurchaseBlockedError,
 	type StoreAvailability,
 	type StoreOffer,
-	type StorePurchaseOutcome
+	type StorePurchaseOutcome,
+	type StoreRestoreResult
 } from './store-purchase.js';
 // The single-biller compliance matrix (Apple 3.1.1 / Play parity): one pure
 // function decides the ONE manage affordance a client may offer for a sub.

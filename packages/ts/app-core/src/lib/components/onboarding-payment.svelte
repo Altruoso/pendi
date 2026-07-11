@@ -259,21 +259,24 @@
 						toast.error(
 							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
 						);
-					else if (res.entitled) toast.success('You’re all set. Pendi AI is on.');
-					else if (
-						res.synced &&
-						!subscription.trialEligible &&
-						subscription.hasActivePaidSource
-					)
+					else if (res.entitled) {
+						toast.success('You’re all set. Pendi AI is on.');
+						subscription.celebrateOnEntitlement();
+					} else if (res.synced && !subscription.trialEligible && subscription.hasActivePaidSource)
 						// The WITHHELD-TRIAL state, not sync lag: the store ran its own
 						// free period, but this identity's one trial is spent — the server
 						// withholds AI until the store's free period ends and billing
-						// starts, so never promise "in a moment" for a week-long wait.
+						// starts, so never promise "in a moment" for a week-long wait. No
+						// celebration: AI stays off for the whole free period.
 						toast.info(
 							`Subscription confirmed. Your one free trial was already used, so Pendi AI turns on when the store's free period ends and billing starts. Cancel before then in your ${storeName} subscriptions if you don't want that.`
 						);
-					else
+					else {
+						// Paid but the grant trails the charge — arm the celebration so it
+						// fires when the subscription.changed SSE re-hydrates entitlement.
+						subscription.celebrateOnEntitlement();
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
+					}
 					onDone();
 				} else if (res.outcome === 'pending') {
 					// Ask to Buy: the approval lands later via the purchase-updated
@@ -316,9 +319,19 @@
 	async function restore() {
 		restoring = true;
 		try {
-			const entitled = await restoreFromStore(offer?.platform);
-			if (entitled) {
+			const res = await restoreFromStore(offer?.platform);
+			if (res.entitled) {
 				toast.success('Subscription restored. Pendi AI is on.');
+				subscription.celebrateOnEntitlement();
+				onDone();
+			} else if (res.found) {
+				// The store has a purchase the server couldn't confirm just now —
+				// honest copy + arm the celebration for when it lands, rather than the
+				// misleading "nothing to restore". The wizard still moves on.
+				subscription.celebrateOnEntitlement();
+				toast.info(
+					"We found your subscription but couldn't confirm it just now. Give it a moment, then tap Restore again."
+				);
 				onDone();
 			} else {
 				toast.message('No purchases to restore on this store account.');

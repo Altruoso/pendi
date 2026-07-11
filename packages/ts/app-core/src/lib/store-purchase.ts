@@ -229,18 +229,30 @@ export async function purchaseFromStore(offer: StoreOffer): Promise<StorePurchas
 	return { outcome: result.outcome, entitled: subscription.aiEntitled, synced: false };
 }
 
+/** Outcome of a "Restore Purchases" tap. `found` distinguishes "the store had a
+ *  purchase we submitted" from "this store account owns nothing" — so a receipt
+ *  that submitted but hasn't granted yet (transient server/RC issue) is never
+ *  mislabelled "nothing to restore". */
+export interface StoreRestoreResult {
+	entitled: boolean;
+	found: boolean;
+}
+
 /**
  * User-initiated "Restore Purchases" (store account sync — the mandatory
  * button). Validates the freshest restored receipt server-side and refreshes;
  * with nothing to restore it still reconciles, so an RC-known sub reattaches.
- * Returns whether the user ended up entitled.
+ * Returns whether the user ended up entitled AND whether the store actually had
+ * a purchase to submit (so the caller can tell "not entitled yet" from "nothing
+ * here").
  */
-export async function restoreFromStore(platform?: 'ios' | 'android'): Promise<boolean> {
+export async function restoreFromStore(platform?: 'ios' | 'android'): Promise<StoreRestoreResult> {
 	const iap = runtime.iap();
-	if (!iap) return false;
+	if (!iap) return { entitled: false, found: false };
 	if (!platform) {
 		const support = await iap.isSupported();
-		if (!support.supported || support.platform === 'unsupported') return false;
+		if (!support.supported || support.platform === 'unsupported')
+			return { entitled: false, found: false };
 		platform = support.platform;
 	}
 	const purchases = await iap.restorePurchases();
@@ -248,10 +260,12 @@ export async function restoreFromStore(platform?: 'ios' | 'android'): Promise<bo
 	if (active) {
 		await syncPurchase(active, platform);
 	} else {
+		// Nothing owned on this store account — reconcile once anyway so an
+		// RC-known sub (its webhook already landed) reattaches to this account.
 		await api.validateIap(platform);
 		await subscription.hydrate();
 	}
-	return subscription.aiEntitled;
+	return { entitled: subscription.aiEntitled, found: active != null };
 }
 
 let purchaseSyncRegistered = false;
