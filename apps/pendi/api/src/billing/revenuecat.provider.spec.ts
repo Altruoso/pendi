@@ -10,10 +10,19 @@ import {
  * separate "bad receipt" (4xx → client's 400, never retried) from "RC is down"
  * (5xx → transient, reconcile still runs), and stay a no-op when unconfigured.
  */
-function makeProvider(apiKey?: string) {
-  const config = {
-    get: (k: string) => (k === 'REVENUECAT_API_KEY' ? apiKey : undefined),
-  } as never;
+function makeProvider(
+  apiKey?: string,
+  publicKeys: { appstore?: string; playstore?: string } = {
+    appstore: 'appl_pub',
+    playstore: 'goog_pub',
+  },
+) {
+  const env: Record<string, string | undefined> = {
+    REVENUECAT_API_KEY: apiKey,
+    REVENUECAT_APPSTORE_PUBLIC_KEY: publicKeys.appstore,
+    REVENUECAT_PLAYSTORE_PUBLIC_KEY: publicKeys.playstore,
+  };
+  const config = { get: (k: string) => env[k] } as never;
   return new RevenueCatBillingProvider(config);
 }
 
@@ -37,6 +46,11 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.revenuecat.com/v1/receipts');
     expect(init.method).toBe('POST');
+    // Receipts authenticate with the PLATFORM app's public SDK key — RC
+    // rejects secret keys on this endpoint (403 code 7243).
+    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+      'Bearer appl_pub',
+    );
     expect((init.headers as Record<string, string>)['X-Platform']).toBe('ios');
     expect(JSON.parse(init.body as string)).toEqual({
       app_user_id: 'u1',
@@ -55,6 +69,9 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     expect((init.headers as Record<string, string>)['X-Platform']).toBe(
       'android',
     );
+    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+      'Bearer goog_pub',
+    );
     // Play token without a product id: the field is simply omitted.
     expect(JSON.parse(init.body as string)).toEqual({
       app_user_id: 'u2',
@@ -70,6 +87,22 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect((init.headers as Record<string, string>)['X-Platform']).toBe('ios');
+    // macOS receipts are App Store receipts — App Store public key.
+    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+      'Bearer appl_pub',
+    );
+  });
+
+  it('throws a transient (retryable) error when the platform public key is missing', async () => {
+    const fetchMock = mockFetch({ ok: true });
+    const err = await makeProvider('sk_test', { appstore: 'appl_pub' })
+      .submitReceipt('u7', { fetchToken: 'play-token', platform: 'android' })
+      .catch((e: unknown) => e);
+    // Ops misconfig, not a bad receipt: plain Error (client keeps retrying),
+    // never RcReceiptRejectedError (which would 400 and drop the purchase).
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(RcReceiptRejectedError);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('throws RcReceiptRejectedError on a 4xx (bad receipt — surfaces a 400, no retry)', async () => {
