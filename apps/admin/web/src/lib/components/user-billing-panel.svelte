@@ -73,14 +73,12 @@
 		void reload();
 	});
 
-	// Keep the resync provider pointed at a slot the user actually has.
-	$effect(() => {
-		if (!view) return;
-		const hasDodo = !!view.subscription?.dodo?.subId;
-		const hasRc = !!view.subscription?.rc?.subId;
-		if (resyncProvider === 'dodo' && !hasDodo && hasRc) resyncProvider = 'rc';
-		else if (resyncProvider === 'rc' && !hasRc && hasDodo) resyncProvider = 'dodo';
-	});
+	// Resync is available for EITHER provider regardless of stored sources —
+	// reconcile pulls live provider state by userId, so it can heal a first store
+	// purchase that never wrote a source yet (the exact case a recycled account
+	// hits). So we do NOT repoint the selector to an existing slot: that would
+	// fight an operator picking RevenueCat when only an (expired) Dodo subId
+	// lingers. Default stays 'dodo'; the operator chooses.
 
 	async function reload() {
 		if (!userId) return;
@@ -539,7 +537,8 @@
 							<p class="text-sm leading-none font-medium">Resync from provider</p>
 							<p class="text-xs text-muted-foreground">
 								Re-pull the live provider state and reconcile, to heal a record that drifted from a
-								missed webhook. Never re-grants a refunded account.
+								missed webhook, or a first store purchase that never landed. Never re-grants a
+								refunded account. Available for either provider even with no stored source yet.
 							</p>
 						</div>
 					</div>
@@ -549,16 +548,11 @@
 								{resyncProvider === 'dodo' ? 'Dodo' : 'RevenueCat'}
 							</Select.Trigger>
 							<Select.Content>
-								{#if hasDodo}<Select.Item value="dodo" label="Dodo" />{/if}
-								{#if hasRc}<Select.Item value="rc" label="RevenueCat" />{/if}
+								<Select.Item value="dodo" label="Dodo" />
+								<Select.Item value="rc" label="RevenueCat" />
 							</Select.Content>
 						</Select.Root>
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={askResync}
-							disabled={acting || !(hasDodo || hasRc)}
-						>
+						<Button variant="outline" size="sm" onclick={askResync} disabled={acting}>
 							Resync
 						</Button>
 					</div>
@@ -613,9 +607,9 @@
 							</p>
 							<p class="text-xs text-muted-foreground">
 								While allowed, this user's SANDBOX store purchases (license testers, TestFlight)
-								grant real entitlement in production. Takes effect immediately – no redeploy.
-								Remove when testing wraps. Deploy-time env testers (BILLING_SANDBOX_USER_IDS)
-								are not reflected here.
+								grant real entitlement in production. Takes effect immediately – no redeploy. Remove
+								when testing wraps. Deploy-time env testers (BILLING_SANDBOX_USER_IDS) are not
+								reflected here.
 							</p>
 						</div>
 					</div>
