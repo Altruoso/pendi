@@ -16,7 +16,8 @@
 		RefreshCw,
 		RotateCcw,
 		ShieldAlert,
-		ShieldCheck
+		ShieldCheck,
+		FlaskConical
 	} from '@lucide/svelte';
 	import { isSourceActive } from '@pendi/types';
 	import { adminApi, AdminApiError, type UserBillingView } from '$lib/admin-client';
@@ -284,6 +285,25 @@
 			'Reset trial',
 			() => runAction(() => adminApi.resetTrial(id), 'Trial reset'),
 			false
+		);
+	}
+
+	function askSandboxToggle() {
+		if (!view) return;
+		const id = view.user.id;
+		const allowing = !view.flags.sandboxTester;
+		ask(
+			allowing ? 'Allow sandbox purchases' : 'Remove sandbox tester',
+			allowing
+				? 'Lets SANDBOX store receipts (license testers, TestFlight) grant real entitlement in production for THIS user only. QA escape hatch - takes effect immediately, no redeploy. Remove it when testing wraps.'
+				: 'Sandbox store receipts for this user go back to being dropped in production (the default isolation).',
+			allowing ? 'Allow sandbox' : 'Remove',
+			() =>
+				runAction(
+					() => adminApi.setSandboxTester(id, allowing),
+					allowing ? 'Sandbox purchases allowed' : 'Sandbox allowance removed'
+				),
+			!allowing
 		);
 	}
 
@@ -568,6 +588,42 @@
 							disabled={acting || !v.flags.trialConsumed}
 						>
 							Reset trial
+						</Button>
+					</div>
+				</div>
+			</div>
+
+			<!-- Sandbox tester (runtime allowlist for prod sandbox receipts) -->
+			<div class="rounded-lg border p-4">
+				<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+					<div class="flex items-start gap-3">
+						<div
+							class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border bg-muted/40"
+						>
+							<FlaskConical class="size-4 text-muted-foreground" />
+						</div>
+						<div class="space-y-0.5">
+							<p class="text-sm leading-none font-medium">
+								Sandbox testing
+								{#if v.flags.sandboxTester}
+									<Badge variant="secondary" class="ml-1 align-middle">allowed</Badge>
+								{/if}
+							</p>
+							<p class="text-xs text-muted-foreground">
+								While allowed, this user's SANDBOX store purchases (license testers, TestFlight)
+								grant real entitlement in production. Takes effect immediately - no redeploy.
+								Remove when testing wraps.
+							</p>
+						</div>
+					</div>
+					<div class="flex items-end sm:justify-end">
+						<Button
+							variant={v.flags.sandboxTester ? 'destructive' : 'outline'}
+							size="sm"
+							onclick={askSandboxToggle}
+							disabled={acting}
+						>
+							{v.flags.sandboxTester ? 'Remove' : 'Allow sandbox'}
 						</Button>
 					</div>
 				</div>

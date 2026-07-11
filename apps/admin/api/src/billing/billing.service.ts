@@ -99,6 +99,10 @@ export interface UserBillingView {
     abuse: boolean;
     tombstoned: boolean;
     tombstoneStatus: string | null;
+    /** On the runtime sandbox allowlist (config:billing.sandboxUserIds) —
+     *  SANDBOX store receipts may grant entitlement in production for this
+     *  user (QA / license-tester escape hatch). */
+    sandboxTester: boolean;
   };
   /** The identity's ONE free-trial window (one trial per canonical email,
    *  ever), so support can see WHY a trial is or isn't available. Null when
@@ -828,6 +832,7 @@ export class BillingService {
         abuse,
         tombstoned: !!tomb,
         tombstoneStatus: tomb?.status ?? null,
+        sandboxTester: !!billing.sandboxUserIds?.includes(userId),
       },
       trial: u?.email
         ? {
@@ -1056,6 +1061,42 @@ export class BillingService {
     const before = await this.subs.get(userId);
     await this.trial.reset(email);
     await this.recordAction(userId, admin, before, 'reset_trial');
+    return this.userBilling(userId);
+  }
+
+  /**
+   * Toggle the runtime sandbox allowlist (config:billing.sandboxUserIds):
+   * while on it, this user's SANDBOX store receipts (license-tester / TestFlight
+   * purchases) may grant entitlement in PRODUCTION. QA escape hatch — the env
+   * seed BILLING_SANDBOX_USER_IDS still works, but this needs no redeploy.
+   */
+  async setSandboxAllowance(
+    userId: string,
+    allowed: boolean,
+    admin: AdminContext,
+  ): Promise<UserBillingView> {
+    const before = await this.getBilling();
+    const current = before.sandboxUserIds ?? [];
+    if (current.includes(userId) !== allowed) {
+      const next = allowed
+        ? [...current, userId]
+        : current.filter((id) => id !== userId);
+      // Partial merge is safe: SurrealDB MERGE replaces arrays wholesale.
+      await this.config.setBilling({ sandboxUserIds: next });
+    }
+    const after = await this.getBilling();
+    await this.audit.record({
+      admin,
+      action: 'update',
+      entity: 'config',
+      recordId: 'config:billing',
+      before: { sandboxUserIds: current, userId },
+      after: {
+        sandboxUserIds: after.sandboxUserIds,
+        userId,
+        _action: allowed ? 'sandbox_allow' : 'sandbox_revoke',
+      },
+    });
     return this.userBilling(userId);
   }
 

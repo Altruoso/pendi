@@ -199,7 +199,7 @@ export class EntitlementService implements OnApplicationBootstrap {
   async applyEvent(evt: NormalizedSubEvent): Promise<void> {
     // Environment isolation — prod grants only from production events (or an
     // allowlisted QA user), blocking spoofed/replayed sandbox receipts.
-    if (!this.sandboxAllowed(evt)) {
+    if (!(await this.sandboxAllowed(evt))) {
       this.log.warn(
         `Dropping ${evt.environment} event ${evt.eventId} for ${evt.userId} (prod isolation).`,
       );
@@ -475,10 +475,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
   }
 
-  private sandboxAllowed(evt: NormalizedSubEvent): boolean {
+  private async sandboxAllowed(evt: NormalizedSubEvent): Promise<boolean> {
     if (evt.environment === "production") return true;
     if (!this.isProd) return true; // dev/staging accept sandbox freely
-    return this.sandboxUserIds.has(evt.userId);
+    if (this.sandboxUserIds.has(evt.userId)) return true; // env seed
+    // Admin-managed runtime allowlist (config:billing.sandboxUserIds) — lets
+    // QA allow a tester WITHOUT an env change + redeploy. Read at event time:
+    // billing events are rare, and staleness here would defeat the point.
+    const cfg = await this.resolvedBilling().catch(() => null);
+    return !!cfg?.sandboxUserIds?.includes(evt.userId);
   }
 
   // ── Reads (fail-closed) ────────────────────────────────────────────────────
@@ -601,7 +606,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       : null;
     if (
       remote &&
-      this.sandboxAllowed(remote) &&
+      (await this.sandboxAllowed(remote)) &&
       !(await this.tombstones.isDenied(userId))
     ) {
       // The prior-read → decide → write is a read-modify-write on the same source
