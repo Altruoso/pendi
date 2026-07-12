@@ -13,6 +13,7 @@ import {
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
+  WebhookHealthRepository,
 } from '@pendi/data';
 import {
   type AccessCode,
@@ -183,6 +184,18 @@ export interface BillingAlertsView {
     rcWebhookAuth: boolean;
     appstoreProductId: boolean;
     playstoreProductId: boolean;
+    /** ISO of the most recent RC / Dodo webhook the product API received
+     *  (even an ignored TEST), or null if none ever. The primary "is the
+     *  delivery pipe alive" signal — a dashboard mis-config (e.g. RC not
+     *  delivering sandbox events) shows here as a stale/absent timestamp. */
+    lastRcWebhookAt: string | null;
+    lastDodoWebhookAt: string | null;
+    /** True when that provider has at least one live paid subscription but its
+     *  webhook has been silent past the staleness window (or never arrived) —
+     *  a healthy monthly sub renews well within it, so silence means the
+     *  dashboard webhook is likely broken/mis-configured. */
+    rcWebhookStale: boolean;
+    dodoWebhookStale: boolean;
   };
   /** True when a section's bounded scan hit its LIMIT: the list may be
    *  incomplete (the sets grow monotonically), so the page must say
@@ -212,6 +225,7 @@ export class BillingService {
     private readonly trial: TrialLedgerRepository,
     private readonly tombstones: BillingTombstoneRepository,
     private readonly alerts: BillingAlertRepository,
+    private readonly webhookHealth: WebhookHealthRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
     private readonly env: ConfigService,
@@ -669,11 +683,40 @@ export class BillingService {
       }),
     );
 
-    // 4) Persisted orphaned-revocation alerts + 5) config health.
-    const [orphanedRows, billing] = await Promise.all([
-      this.alerts.list(200),
-      this.getBilling(),
-    ]);
+    // 4) Persisted orphaned-revocation alerts + 5) config health + 6) webhook
+    //    heartbeats. The dodo-active scan mirrors the rc one above so the
+    //    silence signal is symmetric across providers.
+    const [orphanedRows, billing, webhookHealthRows, dodoActiveRaw] =
+      await Promise.all([
+        this.alerts.list(200),
+        this.getBilling(),
+        this.webhookHealth.all(),
+        db.query<[Record<string, unknown>[]]>(
+          `SELECT *, meta::id(id) AS _key FROM subscription
+             WHERE dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+        ),
+      ]);
+    const dodoLiveExists = (
+      ((plainify(
+        (dodoActiveRaw as [Record<string, unknown>[]])[0] ?? [],
+      ) as Record<string, unknown>[]) ?? []) as Array<
+        SubscriptionRecord & { _key: string }
+      >
+    ).some((r) => isSourceActive(r.dodo, now));
+
+    // Heartbeat → per-provider "last received" + a conservative staleness flag.
+    // The window comfortably exceeds a monthly renewal cycle, so an active paid
+    // sub with NO webhook inside it means the dashboard webhook is broken (the
+    // sandbox-delivery incident); a deployment with no live subs never alarms.
+    const STALE_MS = 32 * DAY_MS;
+    const lastReceived = (p: string) =>
+      webhookHealthRows.find((h) => h.provider === p)?.lastReceivedAt ?? null;
+    const lastRcWebhookAt = lastReceived('rc');
+    const lastDodoWebhookAt = lastReceived('dodo');
+    const isStale = (last: string | null) =>
+      !last || now - Date.parse(last) > STALE_MS;
+    const rcWebhookStale = rcLiveRows.length > 0 && isStale(lastRcWebhookAt);
+    const dodoWebhookStale = dodoLiveExists && isStale(lastDodoWebhookAt);
 
     // Resolve holder identities for the user-keyed sections in one round-trip.
     const resolved = await this.users.resolve([
@@ -721,6 +764,10 @@ export class BillingService {
         appstoreProductId: !!billing.providerRefs?.appstore?.productId?.trim(),
         playstoreProductId:
           !!billing.providerRefs?.playstore?.productId?.trim(),
+        lastRcWebhookAt,
+        lastDodoWebhookAt,
+        rcWebhookStale,
+        dodoWebhookStale,
       },
       truncated: {
         duplicates: dupRows.length >= 500,

@@ -11,6 +11,7 @@ import {
   SubscriptionRepository,
   TrialLedgerRepository,
   UserRepository,
+  WebhookHealthRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 
@@ -34,6 +35,9 @@ const sharedRepos = [
   // BillingModule for the admin subscription actions (disable/cancel/refund/…).
   BillingEventRepository,
   UserRepository,
+  // Per-provider webhook heartbeat — the admin billing view reads it to show
+  // "last webhook received" + a silence warning.
+  WebhookHealthRepository,
 ] as const;
 const repoProviders: Provider[] = sharedRepos.map((Repo) => ({
   provide: Repo,

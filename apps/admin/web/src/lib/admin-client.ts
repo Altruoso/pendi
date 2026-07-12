@@ -169,6 +169,14 @@ export interface BillingAlertsView {
 		rcWebhookAuth: boolean;
 		appstoreProductId: boolean;
 		playstoreProductId: boolean;
+		/** ISO of the most recent RC / Dodo webhook received (even a TEST), or
+		 *  null if none ever — the "is the delivery pipe alive" signal. */
+		lastRcWebhookAt: string | null;
+		lastDodoWebhookAt: string | null;
+		/** Provider has live paid subs but its webhook has been silent past the
+		 *  staleness window (or never arrived) — likely a broken dashboard hook. */
+		rcWebhookStale: boolean;
+		dodoWebhookStale: boolean;
 	};
 	/** True when a section's bounded scan hit its LIMIT — the list may be
 	 *  incomplete, so the page says "showing the first N". */
