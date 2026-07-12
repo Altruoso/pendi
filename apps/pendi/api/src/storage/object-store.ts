@@ -444,7 +444,6 @@ export function createObjectStore(config: S3Config): ObjectStore {
       return new AwsStore(config);
     case 'seaweedfs':
       return new SeaweedFsStore(config);
-    case 'minio':
     default:
       return new MinioStore(config);
   }

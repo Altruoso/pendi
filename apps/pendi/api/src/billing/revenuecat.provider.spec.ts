@@ -48,7 +48,7 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     expect(init.method).toBe('POST');
     // Receipts authenticate with the PLATFORM app's public SDK key — RC
     // rejects secret keys on this endpoint (403 code 7243).
-    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+    expect((init.headers as Record<string, string>).Authorization).toBe(
       'Bearer appl_pub',
     );
     expect((init.headers as Record<string, string>)['X-Platform']).toBe('ios');
@@ -69,7 +69,7 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     expect((init.headers as Record<string, string>)['X-Platform']).toBe(
       'android',
     );
-    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+    expect((init.headers as Record<string, string>).Authorization).toBe(
       'Bearer goog_pub',
     );
     // Play token without a product id: the field is simply omitted.
@@ -88,7 +88,7 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect((init.headers as Record<string, string>)['X-Platform']).toBe('ios');
     // macOS receipts are App Store receipts — App Store public key.
-    expect((init.headers as Record<string, string>)['Authorization']).toBe(
+    expect((init.headers as Record<string, string>).Authorization).toBe(
       'Bearer appl_pub',
     );
   });
