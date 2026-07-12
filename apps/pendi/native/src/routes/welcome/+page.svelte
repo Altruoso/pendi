@@ -23,6 +23,7 @@
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
 	import GithubButton from '@pendi/app-core/components/auth/github-button';
+	import AppleButton from '@pendi/app-core/components/auth/apple-button';
 	import { auth } from '@pendi/app-core';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
 	import { reconfigureApi } from '$lib/runtime';
@@ -32,6 +33,7 @@
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
+	let appleBusy = $state(false);
 
 	// Social sign-in opens the system browser; the pendi:// deep link finishes it
 	// (handled in the root layout), so there's nothing to await back here.
@@ -73,9 +75,24 @@
 		}
 	}
 
+	async function signInApple() {
+		error = '';
+		appleBusy = true;
+		try {
+			await auth.signInWithApple();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Apple sign-in.';
+		} finally {
+			appleBusy = false;
+		}
+	}
+
 	// Only show the social buttons the server can actually complete.
 	const showSocial = $derived(
-		auth.socialProviders.google || auth.socialProviders.discord || auth.socialProviders.github
+		auth.socialProviders.google ||
+			auth.socialProviders.discord ||
+			auth.socialProviders.github ||
+			auth.socialProviders.apple
 	);
 	onMount(() => void auth.ensureSocialProviders());
 
@@ -307,6 +324,11 @@
 						</div>
 
 						<div class="space-y-3">
+							<!-- Apple first: its review guidelines ask that Sign in with Apple
+							     is never less prominent than the other sign-in options. -->
+							{#if auth.socialProviders.apple}
+								<AppleButton loading={appleBusy} onclick={signInApple} />
+							{/if}
 							{#if auth.socialProviders.google}
 								<GoogleButton loading={googleBusy} onclick={signInGoogle} />
 							{/if}
