@@ -652,6 +652,53 @@ export class BillingAlertRepository extends BaseRepository {
   }
 }
 
+/** One heartbeat row per provider (`billing_webhook_health:rc` / `:dodo`). */
+export interface WebhookHealthRow {
+  provider: string;
+  /** ISO of the most recent RECEIVED webhook (even an ignored TEST). */
+  lastReceivedAt?: string;
+  lastEventType?: string;
+  lastEventId?: string;
+}
+
+/**
+ * A tiny per-provider webhook heartbeat: two fixed rows keyed by provider
+ * (`billing_webhook_health:rc` / `:dodo`), stamped on every RECEIVED webhook —
+ * even an ignored `TEST` (proof the delivery pipe is alive). Read by the admin
+ * billing view to show "last webhook received" + a silence warning, so a
+ * mis-configured or dead provider webhook is visible instead of only surfacing
+ * when a user complains. Not user-keyed, so per-user purge never touches it.
+ */
+export class WebhookHealthRepository extends BaseRepository {
+  protected tableName = "billing_webhook_health";
+
+  /** Stamp receipt of a provider webhook. Best-effort: callers wrap this in a
+   *  try/catch so a heartbeat write can never fail the webhook itself. */
+  async stamp(
+    provider: "rc" | "dodo",
+    meta: { eventType?: string; eventId?: string } = {},
+  ): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('billing_webhook_health', $p) MERGE $data;`,
+      {
+        p: provider,
+        data: {
+          provider,
+          lastReceivedAt: new Date().toISOString(),
+          lastEventType: meta.eventType ?? null,
+          lastEventId: meta.eventId ?? null,
+        },
+      },
+    );
+  }
+
+  /** Both heartbeat rows (rc + dodo) for the admin health panel. */
+  async all(): Promise<WebhookHealthRow[]> {
+    const rows = await this.findMany();
+    return rows as unknown as WebhookHealthRow[];
+  }
+}
+
 /**
  * Per-user token metering, keyed by the composite id `ai_usage:[userId, day]`
  * (`day` = "YYYY-MM-DD", UTC). Distinct from the global `llm_metric` table,
