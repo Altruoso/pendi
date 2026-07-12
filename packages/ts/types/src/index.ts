@@ -2419,7 +2419,7 @@ export const AdminEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("moderation.changed") }),
   /**
    * An operator-attention billing signal — something no automated path can
-   * fully resolve: a store subscription moved between accounts (rc_transfer),
+   * fully resolve: a store subscription moved between accounts (store_transfer),
    * two billing methods active at once (duplicate_billing), a refund that
    * failed at the provider (refund_failed), an abuse block placed on a user
    * whose store sub keeps billing (store_sub_blocked), an admin web-cancel
@@ -2431,7 +2431,7 @@ export const AdminEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("billing.alert"),
     kind: z.enum([
-      "rc_transfer",
+      "store_transfer",
       "duplicate_billing",
       "refund_failed",
       "store_sub_blocked",
@@ -4311,6 +4311,19 @@ export type SubTier = z.infer<typeof SubTier>;
 export const BillingProviderKind = z.enum(["dodo", "rc", "comp", "stripe"]);
 export type BillingProviderKind = z.infer<typeof BillingProviderKind>;
 
+/** Providers that represent a PAID billing method (everything except `comp`, a
+ *  reviewer/promo grant). A source from one of these owns billing for the
+ *  single-biller exclusivity gate — key off this, never an inline
+ *  `!== 'dodo' && !== 'rc'` (which silently treats a new paid provider as free). */
+export const PAID_PROVIDERS: readonly BillingProviderKind[] = [
+  "dodo",
+  "rc",
+  "stripe",
+];
+export const isPaidProvider = (
+  k: BillingProviderKind | null | undefined,
+): boolean => !!k && PAID_PROVIDERS.includes(k);
+
 /** The platform a user can actively manage their subscription on. */
 export const ManagementPlatform = z.enum(["web", "ios", "android", "none"]);
 export type ManagementPlatform = z.infer<typeof ManagementPlatform>;
@@ -4486,7 +4499,7 @@ export function entitlementHasActivePaidSource(
   nowMs: number,
 ): boolean {
   if (!dto) return false;
-  if (dto.source !== "dodo" && dto.source !== "rc") return false;
+  if (!isPaidProvider(dto.source)) return false;
   const s = dto.status;
   if (
     !(
