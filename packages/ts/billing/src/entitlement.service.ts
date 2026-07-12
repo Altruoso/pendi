@@ -19,15 +19,13 @@ import {
 import {
   type BillingProviderKind,
   BillingConfig,
-  type CompSource,
-  type DodoSource,
   type EntitlementDTO,
   isSourceActive,
   LimitsConfig,
   type ManagementPlatform,
   type NormalizedSubEvent,
   type PublicBillingConfig,
-  type RcSource,
+  type SubSource,
   type SubStatus,
   type SubTier,
   type SubscriptionRecord,
@@ -55,7 +53,7 @@ import {
 } from "./subscription-summary";
 import { trialWindow } from "./trial-budget";
 
-type SourceKey = "dodo" | "rc" | "comp";
+type SourceKey = BillingProviderKind;
 
 /**
  * The ENFORCEMENT defaults for token/burst limits, applied whenever
@@ -269,7 +267,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       //     revocation moves it off that state.
       const paymentRevocation =
         evt.status === "refunded" || evt.status === "disputed";
-      const priorSource = (await this.subs.get(evt.userId))?.[
+      const priorSource = (await this.subs.get(evt.userId))?.sources?.[
         this.sourceKeyFor(evt)
       ];
       const priorStatus = priorSource?.status;
@@ -527,7 +525,8 @@ export class EntitlementService implements OnApplicationBootstrap {
     // fails closed) but still OWNS billing — surface it through the DTO so the
     // client-side exclusivity gate (entitlementHasActivePaidSource's paused
     // branch) can refuse a second billing method, without granting aiEntitled.
-    const pausedRc = !active && rec?.rc?.status === "paused" ? rec.rc : null;
+    const pausedRc =
+      !active && rec?.sources?.rc?.status === "paused" ? rec.sources?.rc : null;
     const mgmt: ManagementPlatform = rec ? this.deriveMgmt(rec, now) : "none";
     const usage = await this.usageSummary(userId, tier);
     // Trial eligibility only matters while the user could still start (or
@@ -561,7 +560,7 @@ export class EntitlementService implements OnApplicationBootstrap {
       manageOn: mgmt,
       expiresAt: active?.source.expiresAt ?? pausedRc?.expiresAt,
       // Read the trial/cancel dates from the source ACTUALLY granting access, not
-      // a stale `rec.dodo` — else a lapsed old Dodo trial leaks its date while a
+      // a stale `rec.sources?.dodo` — else a lapsed old Dodo trial leaks its date while a
       // newer comp/rc source is live. Provider-agnostic: a currently-trialing
       // source (dodo OR rc) surfaces the earlier of the provider's own end
       // (trialEndsAt ?? expiresAt) and the server-owned one-window cutoff
@@ -627,7 +626,7 @@ export class EntitlementService implements OnApplicationBootstrap {
           // reconcile-GET can NEVER lift a stored refunded/disputed source (the sub
           // GET still reads active) — only an explicit reversal or a genuinely NEW
           // subscription (different subId) may.
-          const prior = (await this.subs.get(userId))?.[
+          const prior = (await this.subs.get(userId))?.sources?.[
             this.sourceKeyFor(remote)
           ] as { status?: SubStatus; subId?: string } | undefined;
           if (this.mayWriteOverRevocation(prior, remote)) {
@@ -699,7 +698,7 @@ export class EntitlementService implements OnApplicationBootstrap {
   ): Promise<void> {
     if (await this.tombstones.isDenied(userId))
       throw new BadRequestException("This account is unavailable.");
-    const source: CompSource = {
+    const source: SubSource = {
       status: "active",
       code: opts.code,
       kind: opts.kind,
@@ -709,9 +708,13 @@ export class EntitlementService implements OnApplicationBootstrap {
     const rec = await this.subs.get(userId);
     const merged = {
       ...(rec ?? { tier: "free", aiEntitled: false }),
-      comp: source,
+      sources: { ...rec?.sources, comp: source },
     };
-    await this.persist(userId, { comp: source }, merged as SubscriptionRecord);
+    await this.persist(
+      userId,
+      { sources: { comp: source } },
+      merged as SubscriptionRecord,
+    );
   }
 
   /** Admin revoke of a comp source → downgrade live. */
@@ -737,8 +740,8 @@ export class EntitlementService implements OnApplicationBootstrap {
   async adminDisableAi(userId: string): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
     if (rec) {
-      for (const key of ["dodo", "rc", "comp"] as const) {
-        if (rec[key]) await this.expireSource(userId, key);
+      for (const key of Object.keys(rec.sources ?? {}) as SourceKey[]) {
+        await this.expireSource(userId, key);
       }
     }
     return this.getEntitlement(userId);
@@ -767,15 +770,19 @@ export class EntitlementService implements OnApplicationBootstrap {
   async adminCancel(userId: string, mode: CancelMode): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
     let dodoCancelled = false;
-    if (rec?.dodo?.subId && this.providers.dodo?.cancel) {
+    if (rec?.sources?.dodo?.subId && this.providers.dodo?.cancel) {
       await this.providers.dodo.cancel(
-        { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
+        {
+          userId,
+          customerId: rec.sources?.dodo.customerId,
+          subId: rec.sources?.dodo.subId,
+        },
         mode,
       );
       dodoCancelled = true;
       if (mode === "immediate") await this.expireSource(userId, "dodo");
     }
-    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
+    if (rec?.sources?.rc && isSourceActive(rec.sources?.rc, Date.now())) {
       if (mode === "immediate") await this.expireSource(userId, "rc");
       if (dodoCancelled) {
         this.log.warn(
@@ -814,7 +821,7 @@ export class EntitlementService implements OnApplicationBootstrap {
     opts?: RefundOpts,
   ): Promise<EntitlementDTO> {
     const rec = await this.subs.get(userId);
-    if (!rec?.dodo?.subId) {
+    if (!rec?.sources?.dodo?.subId) {
       throw new BadRequestException(
         "No Dodo subscription to refund for this user.",
       );
@@ -826,7 +833,11 @@ export class EntitlementService implements OnApplicationBootstrap {
       );
     }
     await provider.refund(
-      { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
+      {
+        userId,
+        customerId: rec.sources?.dodo.customerId,
+        subId: rec.sources?.dodo.subId,
+      },
       opts,
     );
     // A refund gives the money back AND must stop future billing: a sticky-
@@ -839,7 +850,11 @@ export class EntitlementService implements OnApplicationBootstrap {
     if (provider.cancel) {
       await provider
         .cancel(
-          { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
+          {
+            userId,
+            customerId: rec.sources?.dodo.customerId,
+            subId: rec.sources?.dodo.subId,
+          },
           "immediate",
         )
         .catch((e) =>
@@ -872,9 +887,9 @@ export class EntitlementService implements OnApplicationBootstrap {
     // a paying-but-blocked customer. Flag it loudly (log + admin alert) so an
     // operator follows up (store refund / user contact) instead of silently
     // pocketing the money.
-    if (rec?.rc && isSourceActive(rec.rc, Date.now())) {
+    if (rec?.sources?.rc && isSourceActive(rec.sources?.rc, Date.now())) {
       this.log.error(
-        `adminBlock(${userId}): LIVE store subscription (${rec.rc.store ?? "store"}) ` +
+        `adminBlock(${userId}): LIVE store subscription (${rec.sources?.rc.store ?? "store"}) ` +
           `cannot be cancelled server-side — the user keeps being CHARGED while blocked. ` +
           `They must cancel in the store; consider a store refund.`,
       );
@@ -888,10 +903,14 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
     // Stop billing on anything we control (never let a failed cancel abort the
     // block — the deny-list + expire below still cut off access).
-    if (rec?.dodo?.subId && this.providers.dodo?.cancel) {
+    if (rec?.sources?.dodo?.subId && this.providers.dodo?.cancel) {
       await this.providers.dodo
         .cancel(
-          { userId, customerId: rec.dodo.customerId, subId: rec.dodo.subId },
+          {
+            userId,
+            customerId: rec.sources?.dodo.customerId,
+            subId: rec.sources?.dodo.subId,
+          },
           "immediate",
         )
         .catch((e) =>
@@ -902,17 +921,21 @@ export class EntitlementService implements OnApplicationBootstrap {
     }
     // Expire all local sources → no-AI immediately.
     if (rec) {
-      for (const key of ["dodo", "rc", "comp"] as const) {
-        if (rec[key]) await this.expireSource(userId, key);
+      for (const key of Object.keys(rec.sources ?? {}) as SourceKey[]) {
+        await this.expireSource(userId, key);
       }
     }
     // Deny-list (survives deletion): blocks any future entitlement write + re-grant.
     await this.tombstones.write(userId, {
       status: "cancelled",
       abuseFlag: true,
-      provider: rec?.dodo ? "dodo" : rec?.rc ? "rc" : undefined,
-      customerId: rec?.dodo?.customerId,
-      subId: rec?.dodo?.subId ?? rec?.rc?.subId,
+      provider: rec?.sources?.dodo
+        ? "dodo"
+        : rec?.sources?.rc
+          ? "rc"
+          : undefined,
+      customerId: rec?.sources?.dodo?.customerId,
+      subId: rec?.sources?.dodo?.subId ?? rec?.sources?.rc?.subId,
     });
     // Bar re-trial by email identity.
     const email = await this.users.emailById(userId).catch(() => null);
@@ -952,15 +975,15 @@ export class EntitlementService implements OnApplicationBootstrap {
    */
   private async restoreComp(userId: string): Promise<void> {
     const rec = await this.subs.get(userId);
-    const comp = rec?.comp;
+    const comp = rec?.sources?.comp;
     if (!rec || !comp || comp.status !== "expired") return;
     const stillValid =
       !comp.expiresAt || Date.parse(comp.expiresAt) > Date.now();
     if (!stillValid) return;
-    const restored: CompSource = { ...comp, status: "active" };
-    await this.persist(userId, { comp: restored }, {
+    const restored: SubSource = { ...comp, status: "active" };
+    await this.persist(userId, { sources: { comp: restored } }, {
       ...rec,
-      comp: restored,
+      sources: { ...rec.sources, comp: restored },
     } as SubscriptionRecord);
   }
 
@@ -1001,7 +1024,7 @@ export class EntitlementService implements OnApplicationBootstrap {
           return;
         }
       }
-      const prior = (await this.subs.get(userId))?.[key] as
+      const prior = (await this.subs.get(userId))?.sources?.[key] as
         | { status?: SubStatus; subId?: string; graceUntil?: string }
         | undefined;
       // `paused` counts as recoverable state to WRITE (isSourceActive grants it
@@ -1048,13 +1071,13 @@ export class EntitlementService implements OnApplicationBootstrap {
   /** Force a source to `expired` + recompute (grace/comp-expiry crons). */
   async expireSource(userId: string, key: SourceKey): Promise<void> {
     const rec = await this.subs.get(userId);
-    const src = rec?.[key];
+    const src = rec?.sources?.[key];
     if (!rec || !src) return;
     const expired = { ...src, status: "expired" as SubStatus };
-    const merged = { ...rec, [key]: expired };
+    const merged = { ...rec, sources: { ...rec.sources, [key]: expired } };
     await this.persist(
       userId,
-      { [key]: expired },
+      { sources: { [key]: expired } },
       merged as SubscriptionRecord,
     );
   }
@@ -1231,9 +1254,7 @@ export class EntitlementService implements OnApplicationBootstrap {
   // ── Internals ────────────────────────────────────────────────────────────────
 
   /** Map a normalized event onto its per-provider source shape. */
-  private eventToSource(
-    evt: NormalizedSubEvent,
-  ): DodoSource | RcSource | CompSource {
+  private eventToSource(evt: NormalizedSubEvent): SubSource {
     const nowIso = new Date().toISOString();
     const expiresAt =
       evt.expiresAt ??
@@ -1286,9 +1307,9 @@ export class EntitlementService implements OnApplicationBootstrap {
   }
 
   private sourceKeyFor(evt: NormalizedSubEvent): SourceKey {
-    if (evt.provider === "rc") return "rc";
-    if (evt.provider === "comp") return "comp";
-    return "dodo"; // dodo + future stripe share the dodo-shaped source slot
+    // Each provider owns its own source slot in the `sources` map — a new
+    // provider is a new key, never shoehorned into another's slot.
+    return evt.provider;
   }
 
   /**
@@ -1343,20 +1364,15 @@ export class EntitlementService implements OnApplicationBootstrap {
     // with a deadline, keep it so repeated dunning observations can't roll the
     // 14-day bound forward indefinitely (a genuine grace→active recovery, or a
     // fresh grace entry from a non-grace status, still gets a new window).
-    const prior = (
-      rec as Partial<
-        Record<
-          SourceKey,
-          {
-            status?: SubStatus;
-            subId?: string;
-            graceUntil?: string;
-            noFreeTrial?: boolean;
-            trialAccessUntil?: string;
-          }
-        >
-      >
-    )[key];
+    const prior = (rec as SubscriptionRecord).sources?.[key] as
+      | {
+          status?: SubStatus;
+          subId?: string;
+          graceUntil?: string;
+          noFreeTrial?: boolean;
+          trialAccessUntil?: string;
+        }
+      | undefined;
     if (
       source.status === "grace" &&
       prior?.status === "grace" &&
@@ -1457,8 +1473,11 @@ export class EntitlementService implements OnApplicationBootstrap {
       }
     }
 
-    const merged = { ...rec, [key]: source } as SubscriptionRecord;
-    await this.persist(userId, { [key]: source }, merged);
+    const merged = {
+      ...rec,
+      sources: { ...(rec as SubscriptionRecord).sources, [key]: source },
+    } as SubscriptionRecord;
+    await this.persist(userId, { sources: { [key]: source } }, merged);
   }
 
   /**
@@ -1507,13 +1526,14 @@ export class EntitlementService implements OnApplicationBootstrap {
     // cancel server-side anyway). Access stays continuous via the UNION of
     // sources; the Dodo cancel webhook converges the local source.
     if (this.isDuplicate(merged, now)) {
-      const dodo = merged.dodo as DodoSource | undefined;
+      const dodo = merged.sources?.dodo as SubSource | undefined;
       // A CONFIRMED, granting store sub — not a trial that may not convert, a
       // dunning/ending/paused sub, or a withheld repeat trial.
       const storeGranting =
-        isSourceActive(merged.rc, now) && merged.rc?.status === "active";
+        isSourceActive(merged.sources?.rc, now) &&
+        merged.sources?.rc?.status === "active";
       if (
-        isSourceActive(merged.dodo, now) &&
+        isSourceActive(merged.sources?.dodo, now) &&
         storeGranting &&
         dodo?.subId &&
         !dodo.cancelAtPeriodEnd &&
@@ -1559,7 +1579,10 @@ export class EntitlementService implements OnApplicationBootstrap {
       // Two live STORE subs (family sharing / cross-store race): uncancellable by
       // us — only the user can cancel a store sub — so it ALWAYS needs a human,
       // independent of any web auto-cancel above (never masked by it).
-      if (isSourceActive(merged.rc, now) && merged.rc?.multiStore === true) {
+      if (
+        isSourceActive(merged.sources?.rc, now) &&
+        merged.sources?.rc?.multiStore === true
+      ) {
         await this.emitDupAlert(
           userId,
           "This user has two live store subscriptions at once (e.g. family sharing / cross-store). Only the user can cancel a store subscription, in the App Store / Google Play.",
@@ -1586,9 +1609,9 @@ export class EntitlementService implements OnApplicationBootstrap {
 
   private recEntitled(rec: SubscriptionRecord, now: number): boolean {
     return (
-      this.paidSourceEntitled(rec.dodo, now) ||
-      this.paidSourceEntitled(rec.rc, now) ||
-      isSourceActive(rec.comp, now)
+      this.paidSourceEntitled(rec.sources?.dodo, now) ||
+      this.paidSourceEntitled(rec.sources?.rc, now) ||
+      isSourceActive(rec.sources?.comp, now)
     );
   }
 
@@ -1601,10 +1624,7 @@ export class EntitlementService implements OnApplicationBootstrap {
    * Keeping one helper is what prevents the `{tier:trial, aiEntitled:false}`
    * contradiction the specs forbid.
    */
-  private paidSourceEntitled(
-    s: DodoSource | RcSource | undefined,
-    now: number,
-  ): boolean {
+  private paidSourceEntitled(s: SubSource | undefined, now: number): boolean {
     return paidSourceGrants(s, now);
   }
 
@@ -1625,9 +1645,9 @@ export class EntitlementService implements OnApplicationBootstrap {
     // method start meanwhile is the double-billing this guard exists to stop
     // (mirrors entitlementHasActivePaidSource's paused rule client-side).
     return (
-      isSourceActive(rec.dodo, now) ||
-      isSourceActive(rec.rc, now) ||
-      rec.rc?.status === "paused"
+      isSourceActive(rec.sources?.dodo, now) ||
+      isSourceActive(rec.sources?.rc, now) ||
+      rec.sources?.rc?.status === "paused"
     );
   }
 
@@ -1635,8 +1655,8 @@ export class EntitlementService implements OnApplicationBootstrap {
     rec: SubscriptionRecord,
     now: number,
   ): {
-    key: "dodo" | "rc" | "comp";
-    source: DodoSource | RcSource | CompSource;
+    key: BillingProviderKind;
+    source: SubSource;
   } | null {
     // Comp wins (it's a deliberate grant), then a paying source — the shared
     // pure helper is the single source of truth for this precedence.
@@ -1649,19 +1669,19 @@ export class EntitlementService implements OnApplicationBootstrap {
 
   private deriveMgmt(rec: SubscriptionRecord, now: number): ManagementPlatform {
     // Management routes to where the paying sub lives (comp is not manageable).
-    if (isSourceActive(rec.dodo, now)) return "web";
-    if (isSourceActive(rec.rc, now)) return this.rcStorePlatform(rec);
+    if (isSourceActive(rec.sources?.dodo, now)) return "web";
+    if (isSourceActive(rec.sources?.rc, now)) return this.rcStorePlatform(rec);
     // A paused store sub past its period end still OWNS billing (the pause can
     // resume charging): route management to its store so the client's
     // exclusivity fallback (manageOn !== 'none' while unentitled) blocks a
     // second billing method with the right affordance.
-    if (rec.rc?.status === "paused") return this.rcStorePlatform(rec);
+    if (rec.sources?.rc?.status === "paused") return this.rcStorePlatform(rec);
     return "none";
   }
 
   /** The store platform an rc source is managed on (RC `store` → platform). */
   private rcStorePlatform(rec: SubscriptionRecord): ManagementPlatform {
-    const store = rec.rc?.store ?? "";
+    const store = rec.sources?.rc?.store ?? "";
     if (store.includes("play")) return "android";
     if (store.includes("app_store") || store.includes("mac")) return "ios";
     return "web";
@@ -1676,10 +1696,10 @@ export class EntitlementService implements OnApplicationBootstrap {
     // but a store billing issue can only be fixed in the store's own payment
     // settings — telling a store subscriber to "update your card" points them
     // at a portal that cannot help.
-    if (rec.dodo?.status === "grace")
+    if (rec.sources?.dodo?.status === "grace")
       return "Your last payment failed. Update your card to keep Pendi AI.";
-    if (rec.rc?.status === "grace") {
-      const store = rec.rc.store ?? "";
+    if (rec.sources?.rc?.status === "grace") {
+      const store = rec.sources?.rc.store ?? "";
       const name = store.includes("play")
         ? "Google Play"
         : store.includes("app_store") || store.includes("mac")
@@ -1693,7 +1713,7 @@ export class EntitlementService implements OnApplicationBootstrap {
     const active = this.activeSource(rec, now);
     if (
       active?.key === "dodo" &&
-      (active.source as DodoSource).cancelAtPeriodEnd
+      (active.source as SubSource).cancelAtPeriodEnd
     )
       return "Your subscription is set to end. Pendi AI stays available until then.";
     return undefined;
@@ -1705,9 +1725,15 @@ export class EntitlementService implements OnApplicationBootstrap {
    *  live-gate keeps a stale flag on a long-expired source from warning forever. */
   private isDuplicate(rec: SubscriptionRecord | null, now: number): boolean {
     if (!rec) return false;
-    if (isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now))
+    if (
+      isSourceActive(rec.sources?.dodo, now) &&
+      isSourceActive(rec.sources?.rc, now)
+    )
       return true;
-    return isSourceActive(rec.rc, now) && rec.rc?.multiStore === true;
+    return (
+      isSourceActive(rec.sources?.rc, now) &&
+      rec.sources?.rc?.multiStore === true
+    );
   }
 }
 

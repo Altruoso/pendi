@@ -100,7 +100,7 @@ export class DodoBillingProvider implements BillingProvider {
   async getRemoteState(userId: string): Promise<NormalizedSubEvent | null> {
     if (!this._client) return null;
     const rec = await this.subs.get(userId);
-    const subId = rec?.dodo?.subId;
+    const subId = rec?.sources?.dodo?.subId;
     if (!subId) return null;
     const s = (await this._client.subscriptions.retrieve(
       subId,
@@ -157,7 +157,10 @@ export class DodoBillingProvider implements BillingProvider {
     // Dodo source is checkout noise — `subscription.failed` owns that outcome.
     // Applying it would write a phantom grace source for a user who never had
     // a subscription. Once a source exists, payment.failed maps to dunning.
-    if (payload.type === "payment.failed" && !(await this.hasStoredSource(userId))) {
+    if (
+      payload.type === "payment.failed" &&
+      !(await this.hasStoredSource(userId))
+    ) {
       this.log.debug(
         `Dodo payment.failed for ${userId} with no stored source — first-charge decline, ignored.`,
       );
@@ -169,12 +172,14 @@ export class DodoBillingProvider implements BillingProvider {
   /** Whether this user already has a stored Dodo source (any status). */
   async hasStoredSource(userId: string): Promise<boolean> {
     const rec = await this.subs.get(userId);
-    return !!rec?.dodo;
+    return !!rec?.sources?.dodo;
   }
 
   /** Resolve OUR userId from any webhook payload (dedicated handlers that never
    *  build a normalized event, e.g. refund.failed, still need the user). */
-  async resolveWebhookUser(payload: DodoWebhookPayload): Promise<string | null> {
+  async resolveWebhookUser(
+    payload: DodoWebhookPayload,
+  ): Promise<string | null> {
     return payload.data ? this.resolveUserId(payload.data) : null;
   }
 
@@ -393,7 +398,7 @@ export class DodoBillingProvider implements BillingProvider {
   async openPortal(userId: string): Promise<PortalRef> {
     if (!this._client) throw new Error("Dodo is not configured.");
     const rec = await this.subs.get(userId);
-    const customerId = rec?.dodo?.customerId;
+    const customerId = rec?.sources?.dodo?.customerId;
     if (!customerId) throw new Error("No Dodo customer for this user.");
     const session = (await this._client.customers.customerPortal.create(
       customerId,

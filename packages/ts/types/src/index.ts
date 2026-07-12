@@ -4339,8 +4339,15 @@ const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
  *  `noFreeTrial`, which withholds ALL free access. */
 const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
-/** Dodo (web/desktop) source on the subscription record. */
-export const DodoSource = z.object({
+/**
+ * A single billing source on the subscription record — provider-agnostic. Every
+ * source shares `SubSourceBase`; provider-specific fields are optional and set
+ * only by the relevant adapter (web/desktop sets `customerId`/`currentPeriodEnd`/
+ * `cancelAtPeriodEnd`; a store sets `store`/`multiStore`; a comp sets `code`/
+ * `kind`). Keyed by `BillingProviderKind` in `SubscriptionRecord.sources`, so a
+ * NEW provider is a new key, never a new field on the record.
+ */
+export const SubSource = z.object({
   ...SubSourceBase,
   ...noFreeTrialField,
   ...trialAccessField,
@@ -4349,31 +4356,17 @@ export const DodoSource = z.object({
   trialEndsAt: z.iso.datetime().optional(),
   currentPeriodEnd: z.iso.datetime().optional(),
   cancelAtPeriodEnd: z.boolean().optional(),
-});
-export type DodoSource = z.infer<typeof DodoSource>;
-
-/** RevenueCat (iOS/Android store) source on the subscription record. */
-export const RcSource = z.object({
-  ...SubSourceBase,
-  ...noFreeTrialField,
-  ...trialAccessField,
-  subId: z.string().optional(),
-  /** RC `store` field: app_store | play_store | mac_app_store | … */
+  /** Store field (store sources): app_store | play_store | mac_app_store | … */
   store: z.string().optional(),
-  /** Set at reconcile when RC reports MORE THAN ONE live store subscription
-   *  for this user (family sharing / cross-store races) — duplicate billing
-   *  the admin should resolve. Refreshed on every reconcile. */
+  /** Set at reconcile when a store reports MORE THAN ONE live subscription for
+   *  this user (family sharing / cross-store races) — duplicate billing the
+   *  admin should resolve. Refreshed on every reconcile. */
   multiStore: z.boolean().optional(),
+  /** Comp (access-/discount-code) sources only: the redeemed code + its kind. */
+  code: z.string().optional(),
+  kind: z.enum(["free_forever", "free_days", "percent_off"]).optional(),
 });
-export type RcSource = z.infer<typeof RcSource>;
-
-/** Access-/discount-code (comp) source on the subscription record. */
-export const CompSource = z.object({
-  ...SubSourceBase,
-  code: z.string(),
-  kind: z.enum(["free_forever", "free_days", "percent_off"]),
-});
-export type CompSource = z.infer<typeof CompSource>;
+export type SubSource = z.infer<typeof SubSource>;
 
 /**
  * The single source of truth, keyed `subscription:<userId>`. `aiEntitled` is a
@@ -4384,9 +4377,11 @@ export const SubscriptionRecord = z.object({
   id: z.string().optional(), // meta::id(id) === userId
   tier: SubTier,
   aiEntitled: z.boolean(),
-  dodo: DodoSource.optional(),
-  rc: RcSource.optional(),
-  comp: CompSource.optional(),
+  /** Billing sources keyed by provider (`dodo`/`rc`/`comp`/`stripe`/…). A source
+   *  is present only when the user has (or had) that provider; a new provider is
+   *  a new KEY, not a new record field. Replaces the old named dodo/rc/comp
+   *  slots. */
+  sources: z.partialRecord(BillingProviderKind, SubSource).optional(),
   /** Which pre-charge reminder buckets already fired this trial. */
   remindersSent: z.array(z.enum(["d3", "d2", "d1", "d0"])).optional(),
   /** The platform the user actively subscribed on (management routing). */

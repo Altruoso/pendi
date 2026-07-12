@@ -12,10 +12,9 @@ import {
  * the flat-field payload families (dunning/payment/refund/dispute), eventId
  * synthesis, the first-charge-decline guard, and the orphaned-revocation throw.
  */
-function makeProvider(over: {
-  subsGet?: jest.Mock;
-  byDodoCustomerId?: jest.Mock;
-} = {}) {
+function makeProvider(
+  over: { subsGet?: jest.Mock; byDodoCustomerId?: jest.Mock } = {},
+) {
   // No API key → the SDK client is null; mapSubscription/buildEvent never use it.
   const config = { get: () => undefined } as never;
   const subs = {
@@ -258,9 +257,9 @@ describe('DodoBillingProvider.buildEvent payload families', () => {
   });
 
   it('maps payment.failed to grace once a Dodo source is stored (dunning)', async () => {
-    const subsGet = jest
-      .fn()
-      .mockResolvedValue({ dodo: { status: 'active', subId: 'sub_1' } });
+    const subsGet = jest.fn().mockResolvedValue({
+      sources: { dodo: { status: 'active', subId: 'sub_1' } },
+    });
     const p = makeProvider({
       subsGet,
       byDodoCustomerId: jest.fn().mockResolvedValue('u1'),

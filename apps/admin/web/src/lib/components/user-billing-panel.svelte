@@ -43,7 +43,7 @@
 	/** Whether the STORE (RevenueCat) source is still live right now — store
 	 *  billing only the user can stop, so the panel must never imply otherwise. */
 	const rcActive = (v: UserBillingView | null) =>
-		!!v && isSourceActive(v.subscription?.rc ?? null, Date.now());
+		!!v && isSourceActive(v.subscription?.sources?.rc ?? null, Date.now());
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
@@ -339,8 +339,8 @@
 	<p class="text-sm text-destructive">{loadError}</p>
 {:else if view}
 	{@const v = view}
-	{@const hasDodo = !!v.subscription?.dodo?.subId}
-	{@const hasRc = !!v.subscription?.rc?.subId}
+	{@const hasDodo = !!v.subscription?.sources?.dodo?.subId}
+	{@const hasRc = !!v.subscription?.sources?.rc?.subId}
 	<div class="space-y-4 rounded-lg border bg-background p-4">
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			{#if showIdentity}
@@ -474,7 +474,7 @@
 							</div>
 						{/if}
 						<Button size="sm" onclick={grantComp} disabled={acting}>Grant</Button>
-						{#if v.subscription?.comp}
+						{#if v.subscription?.sources?.comp}
 							<Button variant="outline" size="sm" onclick={revokeComp} disabled={acting}>
 								Revoke
 							</Button>

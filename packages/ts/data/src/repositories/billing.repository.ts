@@ -52,13 +52,15 @@ export class SubscriptionRepository extends BaseRepository {
     );
   }
 
-  /** Remove a source (comp revoke / cleanup) without touching the others. */
+  /** Remove a source (comp revoke / cleanup) without touching the others.
+   *  `source` is a provider id from the typed `BillingProviderKind` enum, so the
+   *  interpolated nested path is safe (no user input). */
   async unsetSource(
     userId: string,
-    source: "dodo" | "rc" | "comp",
+    source: BillingProviderKind,
   ): Promise<void> {
     await this.db.query(
-      `UPDATE type::record('subscription', $uid) UNSET ${source};`,
+      `UPDATE type::record('subscription', $uid) UNSET sources.${source};`,
       { uid: userId },
     );
   }
@@ -92,7 +94,7 @@ export class SubscriptionRepository extends BaseRepository {
   async findDodoTrials(): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE dodo.status = 'trialing' AND dodo.trialEndsAt != NONE;`,
+         WHERE sources.dodo.status = 'trialing' AND sources.dodo.trialEndsAt != NONE;`,
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);
@@ -104,8 +106,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findExpiredComp(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE comp.status = 'active' AND comp.expiresAt != NONE
-           AND comp.expiresAt < $now;`,
+         WHERE sources.comp.status = 'active' AND sources.comp.expiresAt != NONE
+           AND sources.comp.expiresAt < $now;`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -118,8 +120,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findExpiredGrace(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE (dodo.status = 'grace' AND dodo.graceUntil < $now)
-            OR (rc.status = 'grace' AND rc.graceUntil < $now);`,
+         WHERE (sources.dodo.status = 'grace' AND sources.dodo.graceUntil < $now)
+            OR (sources.rc.status = 'grace' AND sources.rc.graceUntil < $now);`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -143,12 +145,12 @@ export class SubscriptionRepository extends BaseRepository {
   ): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE (dodo.status IN ['active','trialing','canceled']
-                 AND dodo.expiresAt != NONE
-                 AND dodo.expiresAt < $now AND dodo.expiresAt > $cutoff)
-            OR (rc.status IN ['active','trialing','canceled','paused']
-                 AND rc.expiresAt != NONE
-                 AND rc.expiresAt < $now AND rc.expiresAt > $cutoff);`,
+         WHERE (sources.dodo.status IN ['active','trialing','canceled']
+                 AND sources.dodo.expiresAt != NONE
+                 AND sources.dodo.expiresAt < $now AND sources.dodo.expiresAt > $cutoff)
+            OR (sources.rc.status IN ['active','trialing','canceled','paused']
+                 AND sources.rc.expiresAt != NONE
+                 AND sources.rc.expiresAt < $now AND sources.rc.expiresAt > $cutoff);`,
       { now: nowIso, cutoff: cutoffIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -164,8 +166,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findActiveDunning(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE dodo.status = 'grace' AND dodo.graceUntil != NONE
-           AND dodo.graceUntil > $now;`,
+         WHERE sources.dodo.status = 'grace' AND sources.dodo.graceUntil != NONE
+           AND sources.dodo.graceUntil > $now;`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {

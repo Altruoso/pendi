@@ -229,7 +229,7 @@ describe('EntitlementService.applyEvent', () => {
     // …so the refund stands: revoked, but NOT abuse-flagged.
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(false);
-    expect(patch.rc.status).toBe('refunded');
+    expect(patch.sources.rc.status).toBe('refunded');
     expect(m.ledger.flagAbuse).not.toHaveBeenCalled();
   });
 
@@ -248,7 +248,7 @@ describe('EntitlementService.applyEvent', () => {
   it('keeps a disputed source revoked on a routine active webhook (no resurrection)', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      rc: { status: 'disputed', subId: 'sub-1' },
+      sources: { rc: { status: 'disputed', subId: 'sub-1' } },
     });
     const svc = build(m);
     // A benign renewal/active webhook for the SAME sub must NOT restore access:
@@ -271,7 +271,7 @@ describe('EntitlementService.applyEvent', () => {
   it('clears the abuse flag ONLY on an explicit reversal (dispute won)', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      rc: { status: 'disputed', subId: 'sub-1' },
+      sources: { rc: { status: 'disputed', subId: 'sub-1' } },
     });
     const svc = build(m);
     await svc.applyEvent(
@@ -291,7 +291,7 @@ describe('EntitlementService.applyEvent', () => {
   it('grants a genuinely new subscription (new subId) after a prior refund', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      rc: { status: 'refunded', subId: 'sub-old' },
+      sources: { rc: { status: 'refunded', subId: 'sub-old' } },
     });
     const svc = build(m);
     await svc.applyEvent(
@@ -310,7 +310,7 @@ describe('EntitlementService.applyEvent', () => {
     // re-purchase. The freshPurchase flag (INITIAL_PURCHASE / TRANSFER-to) is
     // what proves the store took a new charge.
     m.subs.get.mockResolvedValue({
-      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+      sources: { rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' } },
     });
     const svc = build(m);
     await svc.applyEvent(
@@ -323,7 +323,7 @@ describe('EntitlementService.applyEvent', () => {
     );
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.rc.status).toBe('active');
+    expect(patch.sources.rc.status).toBe('active');
     // A fresh purchase is NOT a reversal — the abuse flag must persist.
     expect(m.ledger.unflagAbuse).not.toHaveBeenCalled();
   });
@@ -331,7 +331,7 @@ describe('EntitlementService.applyEvent', () => {
   it('still drops a routine same-subId RENEWAL over sticky revocation, but alerts the admin (paying store user kept revoked)', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' },
+      sources: { rc: { status: 'refunded', subId: 'app.pendi.ai.monthly' } },
     });
     const svc = build(m);
     await svc.applyEvent(
@@ -358,7 +358,7 @@ describe('EntitlementService.applyEvent', () => {
     const m = makeMocks();
     // Prior dodo source is the OLD, now-expired sub.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'expired', subId: 'sub-old' },
+      sources: { dodo: { status: 'expired', subId: 'sub-old' } },
     });
     const svc = build(m);
     // getRemoteState pulls the STORED subId (the old sub) and would clobber the
@@ -382,14 +382,14 @@ describe('EntitlementService.applyEvent', () => {
     expect(getRemoteState).not.toHaveBeenCalled();
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.dodo.subId).toBe('sub-new');
+    expect(patch.sources.dodo.subId).toBe('sub-new');
   });
 
   it('cancels a DUPLICATE new sub and keeps the current one (money-safety)', async () => {
     const m = makeMocks();
     // The user already has a live current sub.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-A' },
+      sources: { dodo: { status: 'active', subId: 'sub-A' } },
     });
     const svc = build(m);
     const cancel = jest.fn().mockResolvedValue(undefined);
@@ -426,7 +426,7 @@ describe('EntitlementService.applyEvent', () => {
     // Current sub is sub-B (live). A late cancel for the OLD sub-A arrives — it
     // must NOT overwrite the live sub and revoke the user.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-B' },
+      sources: { dodo: { status: 'active', subId: 'sub-B' } },
     });
     const svc = build(m);
     const cancel = jest.fn();
@@ -453,7 +453,7 @@ describe('EntitlementService.applyEvent', () => {
     // Record says active, but the provider says that stored sub is actually gone
     // — so the incoming sub is a real re-subscription, not a duplicate.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-old' },
+      sources: { dodo: { status: 'active', subId: 'sub-old' } },
     });
     const svc = build(m);
     const cancel = jest.fn();
@@ -476,13 +476,15 @@ describe('EntitlementService.applyEvent', () => {
     expect(cancel).not.toHaveBeenCalled();
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.dodo.subId).toBe('sub-new');
+    expect(patch.sources.dodo.subId).toBe('sub-new');
   });
 
   it('cancels the OLD dunning (grace) sub when adopting a fresh one (no recover-and-double-charge)', async () => {
     const m = makeMocks();
     // Current sub is dunning; a fresh working sub arrives.
-    m.subs.get.mockResolvedValue({ dodo: { status: 'grace', subId: 'sub-A' } });
+    m.subs.get.mockResolvedValue({
+      sources: { dodo: { status: 'grace', subId: 'sub-A' } },
+    });
     const svc = build(m);
     const cancel = jest.fn().mockResolvedValue(undefined);
     const getRemoteState = jest.fn();
@@ -506,7 +508,7 @@ describe('EntitlementService.applyEvent', () => {
     // …and the new working sub is adopted as canonical.
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.dodo.subId).toBe('sub-B');
+    expect(patch.sources.dodo.subId).toBe('sub-B');
   });
 
   it('releases the claim and 5xx-retries when another event for the user is in-flight (per-user lock)', async () => {
@@ -556,9 +558,10 @@ describe('EntitlementService one-window trial enforcement', () => {
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
     // The full 7-day window is granted, with the server-owned cutoff on the source.
-    const remainingMs = Date.parse(patch.rc.trialAccessUntil) - Date.now();
+    const remainingMs =
+      Date.parse(patch.sources.rc.trialAccessUntil) - Date.now();
     expect(remainingMs).toBeGreaterThan(6.5 * 86_400_000);
     expect(remainingMs).toBeLessThanOrEqual(7 * 86_400_000);
     expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
@@ -582,9 +585,9 @@ describe('EntitlementService one-window trial enforcement', () => {
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
     // The trial source is written, but grants NO access until the first charge.
-    expect(patch.rc.status).toBe('trialing');
-    expect(patch.rc.noFreeTrial).toBe(true);
-    expect(patch.rc.trialAccessUntil).toBeUndefined();
+    expect(patch.sources.rc.status).toBe('trialing');
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.trialAccessUntil).toBeUndefined();
     expect(patch.aiEntitled).toBe(false);
     // A spent identity must NOT move the set-once window stamp.
     expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
@@ -603,10 +606,10 @@ describe('EntitlementService one-window trial enforcement', () => {
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
     expect(patch.aiEntitled).toBe(true);
     // The cutoff is EXACTLY the original window end: startedAt + 7d.
-    expect(patch.rc.trialAccessUntil).toBe(
+    expect(patch.sources.rc.trialAccessUntil).toBe(
       new Date(Date.parse(fiveDaysAgo) + 7 * 86_400_000).toISOString(),
     );
     // The stamp is set-once — a resume never re-stamps.
@@ -623,8 +626,8 @@ describe('EntitlementService one-window trial enforcement', () => {
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.noFreeTrial).toBe(true);
-    expect(patch.rc.trialAccessUntil).toBeUndefined();
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.trialAccessUntil).toBeUndefined();
     expect(patch.aiEntitled).toBe(false);
     expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
@@ -638,7 +641,7 @@ describe('EntitlementService one-window trial enforcement', () => {
     const svc = build(m);
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
     expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
@@ -650,7 +653,7 @@ describe('EntitlementService one-window trial enforcement', () => {
     await svc.applyEvent(trialEvent());
     const patch = m.subs.upsert.mock.calls[0][1];
     // Cannot verify the one-window ledger without the identity → no free trial.
-    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
     expect(m.ledger.markTrialStarted).not.toHaveBeenCalled();
   });
@@ -664,7 +667,7 @@ describe('EntitlementService one-window trial enforcement', () => {
     );
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
   });
 
   it('ALWAYS enumerates the trial-verdict keys so MERGE persistence clears stale flags', async () => {
@@ -674,10 +677,12 @@ describe('EntitlementService one-window trial enforcement', () => {
     // trialAccessUntil as explicit undefined (encoded NONE → deleted), or a
     // stale withheld verdict poisons the source for good.
     m.subs.get.mockResolvedValue({
-      rc: {
-        status: 'trialing',
-        subId: 'app.pendi.ai.monthly',
-        noFreeTrial: true,
+      sources: {
+        rc: {
+          status: 'trialing',
+          subId: 'app.pendi.ai.monthly',
+          noFreeTrial: true,
+        },
       },
     });
     const svc = build(m);
@@ -690,11 +695,11 @@ describe('EntitlementService one-window trial enforcement', () => {
     );
     const patch = m.subs.upsert.mock.calls[0][1];
     expect(patch.aiEntitled).toBe(true);
-    expect(Object.keys(patch.rc)).toEqual(
+    expect(Object.keys(patch.sources.rc)).toEqual(
       expect.arrayContaining(['noFreeTrial', 'trialAccessUntil']),
     );
-    expect(patch.rc.noFreeTrial).toBeUndefined();
-    expect(patch.rc.trialAccessUntil).toBeUndefined();
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
+    expect(patch.sources.rc.trialAccessUntil).toBeUndefined();
   });
 
   it('lets an admin trial reset actually work: an eligible re-trial clears the stale noFreeTrial', async () => {
@@ -704,10 +709,12 @@ describe('EntitlementService one-window trial enforcement', () => {
     // event must re-run the verdict AND clear the stale flag — not leave a
     // poisoned trialing+noFreeTrial that denies the whole granted window.
     m.subs.get.mockResolvedValue({
-      rc: {
-        status: 'trialing',
-        subId: 'app.pendi.ai.monthly',
-        noFreeTrial: true,
+      sources: {
+        rc: {
+          status: 'trialing',
+          subId: 'app.pendi.ai.monthly',
+          noFreeTrial: true,
+        },
       },
     });
     m.ledger.read.mockResolvedValue(null); // ledger reset → eligible again
@@ -716,8 +723,8 @@ describe('EntitlementService one-window trial enforcement', () => {
       trialEvent({ subId: 'app.pendi.ai.monthly', eventId: 'evt-retrial' }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.noFreeTrial).toBeUndefined();
-    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.sources.rc.trialAccessUntil).toBe('string');
     expect(patch.aiEntitled).toBe(true);
     expect(m.ledger.markTrialStarted).toHaveBeenCalled();
   });
@@ -729,10 +736,12 @@ describe('EntitlementService one-window trial enforcement', () => {
     // `canceled` with expiry = trial end. That rewrite must NOT mint free
     // access until the trial end (the exact one-window bypass).
     m.subs.get.mockResolvedValue({
-      rc: {
-        status: 'trialing',
-        subId: 'app.pendi.ai.monthly',
-        noFreeTrial: true,
+      sources: {
+        rc: {
+          status: 'trialing',
+          subId: 'app.pendi.ai.monthly',
+          noFreeTrial: true,
+        },
       },
     });
     m.ledger.read.mockResolvedValue({
@@ -749,8 +758,8 @@ describe('EntitlementService one-window trial enforcement', () => {
       }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.status).toBe('canceled');
-    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.status).toBe('canceled');
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
   });
 
@@ -760,10 +769,12 @@ describe('EntitlementService one-window trial enforcement', () => {
     // (verdict cannot run), the prior same-sub flags travel with the rewrite
     // instead of silently dropping.
     m.subs.get.mockResolvedValue({
-      rc: {
-        status: 'trialing',
-        subId: 'app.pendi.ai.monthly',
-        noFreeTrial: true,
+      sources: {
+        rc: {
+          status: 'trialing',
+          subId: 'app.pendi.ai.monthly',
+          noFreeTrial: true,
+        },
       },
     });
     const svc = build(m);
@@ -776,8 +787,8 @@ describe('EntitlementService one-window trial enforcement', () => {
       }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.status).toBe('canceled');
-    expect(patch.rc.noFreeTrial).toBe(true);
+    expect(patch.sources.rc.status).toBe('canceled');
+    expect(patch.sources.rc.noFreeTrial).toBe(true);
     expect(patch.aiEntitled).toBe(false);
   });
 
@@ -792,9 +803,9 @@ describe('EntitlementService one-window trial enforcement', () => {
       trialEvent({ status: 'canceled', eventId: 'evt-cancel-first' }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.status).toBe('canceled');
-    expect(patch.rc.noFreeTrial).toBeUndefined();
-    expect(typeof patch.rc.trialAccessUntil).toBe('string');
+    expect(patch.sources.rc.status).toBe('canceled');
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
+    expect(typeof patch.sources.rc.trialAccessUntil).toBe('string');
     expect(patch.aiEntitled).toBe(true); // first-timer keeps their one window
     expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
       expect.objectContaining({ identity: 'user@example.com', userId: 'u1' }),
@@ -806,10 +817,12 @@ describe('EntitlementService one-window trial enforcement', () => {
     // A charged subscriber cancels at period end: no trial signal, no flags on
     // the prior ACTIVE source — access is kept until expiry, exactly as before.
     m.subs.get.mockResolvedValue({
-      rc: {
-        status: 'active',
-        subId: 'app.pendi.ai.monthly',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'app.pendi.ai.monthly',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -821,8 +834,8 @@ describe('EntitlementService one-window trial enforcement', () => {
       }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.status).toBe('canceled');
-    expect(patch.rc.noFreeTrial).toBeUndefined();
+    expect(patch.sources.rc.status).toBe('canceled');
+    expect(patch.sources.rc.noFreeTrial).toBeUndefined();
     expect(patch.aiEntitled).toBe(true);
   });
 
@@ -867,7 +880,7 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: { status: 'canceled', subId: 'p1', expiresAt: FUTURE },
+      sources: { rc: { status: 'canceled', subId: 'p1', expiresAt: FUTURE } },
     });
     const svc = build(m);
     const dto = await svc.getEntitlement('u1');
@@ -882,11 +895,13 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'trial',
       aiEntitled: true,
-      rc: {
-        status: 'trialing',
-        subId: 'p1',
-        expiresAt: providerEnd,
-        trialAccessUntil: windowEnd,
+      sources: {
+        rc: {
+          status: 'trialing',
+          subId: 'p1',
+          expiresAt: providerEnd,
+          trialAccessUntil: windowEnd,
+        },
       },
     });
     const svc = build(m);
@@ -900,11 +915,13 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'grace',
-        subId: 'p1',
-        store: 'play_store',
-        graceUntil: FUTURE,
+      sources: {
+        rc: {
+          status: 'grace',
+          subId: 'p1',
+          store: 'play_store',
+          graceUntil: FUTURE,
+        },
       },
     });
     const svc = build(m);
@@ -918,7 +935,7 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: { status: 'grace', subId: 's1', graceUntil: FUTURE },
+      sources: { dodo: { status: 'grace', subId: 's1', graceUntil: FUTURE } },
     });
     const svc = build(m);
     const dto = await svc.getEntitlement('u1');
@@ -936,7 +953,14 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+      sources: {
+        rc: {
+          status: 'paused',
+          subId: 'p1',
+          store: 'play_store',
+          expiresAt: past,
+        },
+      },
     });
     const svc = build(m);
     const dto = await svc.getEntitlement('u1');
@@ -955,7 +979,14 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+      sources: {
+        rc: {
+          status: 'paused',
+          subId: 'p1',
+          store: 'play_store',
+          expiresAt: past,
+        },
+      },
     });
     const svc = build(m);
     await expect(svc.hasActivePaidSource('u1')).resolves.toBe(true);
@@ -966,11 +997,13 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        expiresAt: FUTURE,
-        multiStore: true,
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          expiresAt: FUTURE,
+          multiStore: true,
+        },
       },
     });
     const svc = build(m);
@@ -983,7 +1016,7 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'expired', subId: 'p1', multiStore: true },
+      sources: { rc: { status: 'expired', subId: 'p1', multiStore: true } },
     });
     const svc = build(m);
     const dto = await svc.getEntitlement('u1');
@@ -997,7 +1030,7 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
       activeEvent({ multiStore: true, eventId: 'evt-multi' }),
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.multiStore).toBe(true);
+    expect(patch.sources.rc.multiStore).toBe(true);
   });
 
   it('emits a duplicate_billing admin alert when a second live method lands', async () => {
@@ -1007,10 +1040,12 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: {
-        status: 'active',
-        subId: 's1',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        dodo: {
+          status: 'active',
+          subId: 's1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -1029,15 +1064,19 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: {
-        status: 'active',
-        subId: 's1',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        dodo: {
+          status: 'active',
+          subId: 's1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     // The apply lock acquires; the dupalert dedupe lock is already held.
     m.cache.tryAcquireLock.mockImplementation((key: string) =>
-      Promise.resolve(key.startsWith('billing:dupalert:') ? 'held' : 'acquired'),
+      Promise.resolve(
+        key.startsWith('billing:dupalert:') ? 'held' : 'acquired',
+      ),
     );
     const svc = build(m);
     await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill2' }));
@@ -1063,7 +1102,7 @@ describe('EntitlementService.expireGraceSource', () => {
     const m = makeMocks();
     // A refund landed on the SAME sub while grace was lapsing (the race).
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'refunded', subId: 'sub-1' },
+      sources: { dodo: { status: 'refunded', subId: 'sub-1' } },
     });
     const svc = build(m);
     dodoProvider(
@@ -1076,14 +1115,14 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('expired');
+    expect(patch.sources.dodo.status).toBe('expired');
     expect(patch.aiEntitled).toBe(false);
   });
 
   it('recovers a genuinely active (non-revoked) payer whose recovery webhook was lost', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'grace', subId: 'sub-1' },
+      sources: { dodo: { status: 'grace', subId: 'sub-1' } },
     });
     const svc = build(m);
     dodoProvider(
@@ -1096,14 +1135,14 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('active');
+    expect(patch.sources.dodo.status).toBe('active');
     expect(patch.aiEntitled).toBe(true);
   });
 
   it('writes a PAUSED remote honestly instead of force-expiring it (self-heal)', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-1' },
+      sources: { dodo: { status: 'active', subId: 'sub-1' } },
     });
     const svc = build(m);
     // The lapsed local sub is actually PAUSED remotely with a future bound —
@@ -1123,7 +1162,7 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('paused');
+    expect(patch.sources.dodo.status).toBe('paused');
     expect(patch.aiEntitled).toBe(true); // bounded pause: paid through `until`
   });
 
@@ -1133,7 +1172,7 @@ describe('EntitlementService.expireGraceSource', () => {
     // drop the row out of the self-heal scan set for good, revoking a payer
     // over one hiccup. Leave it — the hourly cron retries.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'grace', subId: 'sub-1' },
+      sources: { dodo: { status: 'grace', subId: 'sub-1' } },
     });
     const svc = build(m);
     dodoProvider(svc, jest.fn().mockRejectedValue(new Error('provider down')));
@@ -1148,7 +1187,7 @@ describe('EntitlementService.expireGraceSource', () => {
     // that state — the store is granting access until graceUntil — instead of
     // force-expiring a user the store still serves.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-1' },
+      sources: { dodo: { status: 'active', subId: 'sub-1' } },
     });
     const svc = build(m);
     const graceUntil = new Date(Date.now() + 5 * 86_400_000).toISOString();
@@ -1166,7 +1205,7 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('grace');
+    expect(patch.sources.dodo.status).toBe('grace');
     expect(patch.aiEntitled).toBe(true); // granted until graceUntil
   });
 
@@ -1176,10 +1215,12 @@ describe('EntitlementService.expireGraceSource', () => {
     // still reads grace (Dodo mints a fresh now+window graceUntil every GET)
     // must not roll the window forward forever — the cron closes it.
     m.subs.get.mockResolvedValue({
-      dodo: {
-        status: 'grace',
-        subId: 'sub-1',
-        graceUntil: new Date(Date.now() - 86_400_000).toISOString(),
+      sources: {
+        dodo: {
+          status: 'grace',
+          subId: 'sub-1',
+          graceUntil: new Date(Date.now() - 86_400_000).toISOString(),
+        },
       },
     });
     const svc = build(m);
@@ -1197,14 +1238,14 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('expired');
+    expect(patch.sources.dodo.status).toBe('expired');
     expect(patch.aiEntitled).toBe(false);
   });
 
   it('expires (never resurrects) a deny-listed user even if the sub reads active', async () => {
     const m = makeMocks();
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'grace', subId: 'sub-1' },
+      sources: { dodo: { status: 'grace', subId: 'sub-1' } },
     });
     m.tombstones.isDenied.mockResolvedValue(true);
     const svc = build(m);
@@ -1218,7 +1259,7 @@ describe('EntitlementService.expireGraceSource', () => {
     );
     await svc.expireGraceSource('u1', 'dodo');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('expired');
+    expect(patch.sources.dodo.status).toBe('expired');
     expect(patch.aiEntitled).toBe(false);
   });
 });
@@ -1259,7 +1300,7 @@ describe('EntitlementService.redeemCode', () => {
     const svc = build(m);
     await svc.redeemCode('u1', 'REVIEW');
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.comp).toBeDefined();
+    expect(patch.sources.comp).toBeDefined();
     expect(patch.aiEntitled).toBe(true);
     expect(m.codes.tryClaimRedemption).toHaveBeenCalledWith('c1');
   });
@@ -1291,7 +1332,9 @@ describe('EntitlementService PR #102 review fixes', () => {
     // A dashboard refund references a payment, not the subscription → no subId on
     // the event; the still-live sub must be cancelled via the stored canonical id.
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'active', subId: 'sub-1', customerId: 'cus-1' },
+      sources: {
+        dodo: { status: 'active', subId: 'sub-1', customerId: 'cus-1' },
+      },
     });
     const svc = build(m);
     const cancel = jest.fn().mockResolvedValue(undefined);
@@ -1310,7 +1353,7 @@ describe('EntitlementService PR #102 review fixes', () => {
       'immediate',
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.dodo.status).toBe('refunded');
+    expect(patch.sources.dodo.status).toBe('refunded');
     expect(patch.aiEntitled).toBe(false);
   });
 
@@ -1318,7 +1361,7 @@ describe('EntitlementService PR #102 review fixes', () => {
     const m = makeMocks();
     m.cache.tryAcquireLock.mockResolvedValue('held');
     m.subs.get.mockResolvedValue({
-      dodo: { status: 'refunded', subId: 'sub-1' },
+      sources: { dodo: { status: 'refunded', subId: 'sub-1' } },
     });
     const svc = build(m);
     const getRemoteState = jest
@@ -1340,11 +1383,13 @@ describe('EntitlementService PR #102 review fixes', () => {
     m.subs.get.mockResolvedValue({
       tier: 'trial',
       aiEntitled: false,
-      dodo: {
-        status: 'trialing',
-        subId: 'sub-1',
-        noFreeTrial: true,
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        dodo: {
+          status: 'trialing',
+          subId: 'sub-1',
+          noFreeTrial: true,
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -1401,12 +1446,14 @@ describe('EntitlementService open-access (payments unconfigured)', () => {
 const dodoRec = () => ({
   tier: 'paid',
   aiEntitled: true,
-  dodo: {
-    status: 'active',
-    subId: 'sub_1',
-    customerId: 'cus_1',
-    expiresAt: '2999-01-01T00:00:00.000Z',
-    updatedAt: '2020-01-01T00:00:00.000Z',
+  sources: {
+    dodo: {
+      status: 'active',
+      subId: 'sub_1',
+      customerId: 'cus_1',
+      expiresAt: '2999-01-01T00:00:00.000Z',
+      updatedAt: '2020-01-01T00:00:00.000Z',
+    },
   },
 });
 
@@ -1531,17 +1578,19 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: {
-        status: 'active',
-        subId: 'sub_1',
-        customerId: 'cus_1',
-        expiresAt: '2999-01-01T00:00:00.000Z',
-      },
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        store: 'app_store',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        dodo: {
+          status: 'active',
+          subId: 'sub_1',
+          customerId: 'cus_1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          store: 'app_store',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -1564,11 +1613,13 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        store: 'app_store',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          store: 'app_store',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -1577,7 +1628,7 @@ describe('EntitlementService admin actions', () => {
       /App Store \/ Google Play/,
     );
     const patch = m.subs.upsert.mock.calls[0][1];
-    expect(patch.rc.status).toBe('expired');
+    expect(patch.sources.rc.status).toBe('expired');
     expect(patch.aiEntitled).toBe(false);
   });
 
@@ -1586,16 +1637,21 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
-    const err = (await svc.adminCancel('u1', 'period_end').catch(
-      (e: unknown) => e,
-    )) as { message: string; getResponse: () => unknown };
+    const err = (await svc
+      .adminCancel('u1', 'period_end')
+      .catch((e: unknown) => e)) as {
+      message: string;
+      getResponse: () => unknown;
+    };
     expect(err.message).toMatch(/cancel it there/);
     // Machine-readable so the admin UI matches the code, never a blanket 400.
     expect(err.getResponse()).toMatchObject({
@@ -1609,7 +1665,7 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'expired', subId: 'p1' },
+      sources: { rc: { status: 'expired', subId: 'p1' } },
     });
     const svc = build(m);
     await expect(svc.adminCancel('u1', 'period_end')).resolves.toBeDefined();
@@ -1620,11 +1676,13 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        store: 'play_store',
-        expiresAt: '2999-01-01T00:00:00.000Z',
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          store: 'play_store',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
       },
     });
     const svc = build(m);
@@ -1651,12 +1709,14 @@ describe('EntitlementService admin actions', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      comp: { status: 'expired', code: 'REVIEW', kind: 'free_forever' },
+      sources: {
+        comp: { status: 'expired', code: 'REVIEW', kind: 'free_forever' },
+      },
     });
     const svc = build(m);
     await svc.adminUnblock('u1');
     const restore = m.subs.upsert.mock.calls.find(
-      (c) => c[1]?.comp?.status === 'active',
+      (c) => c[1]?.sources?.comp?.status === 'active',
     );
     expect(restore).toBeDefined();
     expect(restore?.[1].aiEntitled).toBe(true);

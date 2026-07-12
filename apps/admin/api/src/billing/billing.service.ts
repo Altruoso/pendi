@@ -451,17 +451,17 @@ export class BillingService {
     }
     if (query.status && STATUSES.includes(query.status as SubStatus)) {
       clauses.push(
-        '(dodo.status = $st OR rc.status = $st OR comp.status = $st)',
+        '(sources.dodo.status = $st OR sources.rc.status = $st OR sources.comp.status = $st)',
       );
       vars.st = query.status;
     }
     if (SOURCES.includes(query.source as (typeof SOURCES)[number])) {
       // Interpolated from the allowlist above, never from user input.
-      clauses.push(`${query.source} != NONE`);
+      clauses.push(`sources.${query.source} != NONE`);
     }
     const duplicateFlag = query.flag === 'duplicate';
     if (duplicateFlag) {
-      clauses.push('(dodo != NONE AND rc != NONE)');
+      clauses.push('(sources.dodo != NONE AND sources.rc != NONE)');
     }
     if (query.q) {
       const qraw = query.q.trim();
@@ -498,7 +498,10 @@ export class BillingService {
       // next to an active web one is history, not duplicate billing).
       base.rows = base.rows.filter((r) => {
         const rec = r as unknown as SubscriptionRecord;
-        return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+        return (
+          isSourceActive(rec.sources?.dodo, now) &&
+          isSourceActive(rec.sources?.rc, now)
+        );
       });
     }
 
@@ -588,15 +591,17 @@ export class BillingService {
     //    status/expiry semantics, so the WHERE only narrows the candidates.
     const [dupRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
-         WHERE (dodo != NONE AND rc != NONE) OR rc.multiStore = true
+         WHERE (sources.dodo != NONE AND sources.rc != NONE) OR sources.rc.multiStore = true
          ORDER BY updatedAt DESC LIMIT 500;`,
     );
     const dupRows = ((plainify(dupRaw ?? []) as Record<string, unknown>[]) ??
       []) as Array<SubscriptionRecord & { _key: string }>;
     const dupLive = dupRows.filter((r) => {
-      const dodoActive = isSourceActive(r.dodo, now);
-      const rcActive = isSourceActive(r.rc, now);
-      return (dodoActive && rcActive) || (!!r.rc?.multiStore && rcActive);
+      const dodoActive = isSourceActive(r.sources?.dodo, now);
+      const rcActive = isSourceActive(r.sources?.rc, now);
+      return (
+        (dodoActive && rcActive) || (!!r.sources?.rc?.multiStore && rcActive)
+      );
     });
 
     // 2) Store sub on a blocked/deleted account: live rc × tombstones, joined
@@ -607,13 +612,15 @@ export class BillingService {
     //    surface via the tombstone queue below instead.
     const [rcSubRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
-         WHERE rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+         WHERE sources.rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
     );
     const rcSubRows = ((plainify(rcSubRaw ?? []) as Record<
       string,
       unknown
     >[]) ?? []) as Array<SubscriptionRecord & { _key: string }>;
-    const rcLiveRows = rcSubRows.filter((r) => isSourceActive(r.rc, now));
+    const rcLiveRows = rcSubRows.filter((r) =>
+      isSourceActive(r.sources?.rc, now),
+    );
     let storeSubOnBlock: BillingAlertsView['storeSubOnBlock'] = [];
     if (rcLiveRows.length > 0) {
       const [tombForRaw] = await db.query<[Record<string, unknown>[]]>(
@@ -629,7 +636,7 @@ export class BillingService {
       );
       storeSubOnBlock = rcLiveRows.flatMap((r) => {
         const tomb = tombByUser.get(String(r._key));
-        const rc = r.rc;
+        const rc = r.sources?.rc;
         if (!tomb || !rc) return [];
         return [
           {
@@ -696,7 +703,7 @@ export class BillingService {
         this.webhookHealth.all(),
         db.query<[Record<string, unknown>[]]>(
           `SELECT *, meta::id(id) AS _key FROM subscription
-             WHERE dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+             WHERE sources.dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
         ),
       ]);
     const dodoLiveExists = (
@@ -705,7 +712,7 @@ export class BillingService {
       ) as Record<string, unknown>[]) ?? []) as Array<
         SubscriptionRecord & { _key: string }
       >
-    ).some((r) => isSourceActive(r.dodo, now));
+    ).some((r) => isSourceActive(r.sources?.dodo, now));
 
     // Heartbeat → per-provider webhook health, built by iterating the providers
     // that deliver webhooks rather than hard-coding a field each (a new provider
@@ -746,11 +753,11 @@ export class BillingService {
           userId: id,
           email: holderOf(id).email,
           name: holderOf(id).name,
-          dodoStatus: r.dodo?.status ?? null,
-          rcStatus: r.rc?.status ?? null,
-          store: r.rc?.store ?? null,
-          multiStore: !!r.rc?.multiStore,
-          webCancelable: isSourceActive(r.dodo, now),
+          dodoStatus: r.sources?.dodo?.status ?? null,
+          rcStatus: r.sources?.rc?.status ?? null,
+          store: r.sources?.rc?.store ?? null,
+          multiStore: !!r.sources?.rc?.multiStore,
+          webCancelable: isSourceActive(r.sources?.dodo, now),
           updatedAt: r.updatedAt ?? null,
         };
       }),
@@ -868,7 +875,10 @@ export class BillingService {
     const abuse = window.abuseFlag;
 
     const status: SubStatus | null =
-      sub?.dodo?.status ?? sub?.rc?.status ?? sub?.comp?.status ?? null;
+      sub?.sources?.dodo?.status ??
+      sub?.sources?.rc?.status ??
+      sub?.sources?.comp?.status ??
+      null;
 
     return {
       user: {
@@ -944,7 +954,7 @@ export class BillingService {
     const after = await this.subs.get(userId);
     await this.audit.record({
       admin,
-      action: before?.comp ? 'update' : 'create',
+      action: before?.sources?.comp ? 'update' : 'create',
       entity: 'subscription',
       recordId: `subscription:${userId}`,
       before,
@@ -958,7 +968,7 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<SubscriptionRecord | null> {
     const before = await this.subs.get(userId);
-    if (!before?.comp) {
+    if (!before?.sources?.comp) {
       throw new NotFoundException('This account has no comp grant to revoke.');
     }
     await this.entitlement.revokeComp(userId);
@@ -994,7 +1004,8 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<UserBillingView> {
     const before = await this.subs.get(userId);
-    const rcLive = !!before?.rc && isSourceActive(before.rc, Date.now());
+    const rcLive =
+      !!before?.sources?.rc && isSourceActive(before.sources?.rc, Date.now());
     try {
       await this.entitlement.adminCancel(userId, mode);
     } catch (e) {

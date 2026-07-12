@@ -1,8 +1,7 @@
 import {
-  type CompSource,
-  type DodoSource,
+  type BillingProviderKind,
   isSourceActive,
-  type RcSource,
+  type SubSource,
   type SubscriptionRecord,
   type SubStatus,
   type SubTier,
@@ -14,7 +13,7 @@ import {
  *  shared with `EntitlementService`'s own derivations. */
 export interface SubscriptionSummary {
   /** Which source currently grants access, or null when none is active. */
-  activeSource: "comp" | "dodo" | "rc" | null;
+  activeSource: BillingProviderKind | null;
   /** The active source's status; when nothing is active, the most informative
    *  dead status (sticky refunded/disputed first), or null for a bare record. */
   displayStatus: SubStatus | null;
@@ -39,7 +38,7 @@ export interface SubscriptionSummary {
  *  only ever stamped on trial-minted sources, so a paid-then-canceled source
  *  (flags absent) keeps its paid period untouched. */
 export function paidSourceGrants(
-  s: DodoSource | RcSource | undefined,
+  s: SubSource | undefined,
   nowMs: number,
 ): boolean {
   if (!s) return false;
@@ -59,15 +58,15 @@ export function activeSubSource(
   rec: SubscriptionRecord,
   nowMs: number,
 ): {
-  key: "comp" | "dodo" | "rc";
-  source: DodoSource | RcSource | CompSource;
+  key: BillingProviderKind;
+  source: SubSource;
 } | null {
-  if (isSourceActive(rec.comp, nowMs) && rec.comp)
-    return { key: "comp", source: rec.comp };
-  if (paidSourceGrants(rec.dodo, nowMs) && rec.dodo)
-    return { key: "dodo", source: rec.dodo };
-  if (paidSourceGrants(rec.rc, nowMs) && rec.rc)
-    return { key: "rc", source: rec.rc };
+  if (isSourceActive(rec.sources?.comp, nowMs) && rec.sources?.comp)
+    return { key: "comp", source: rec.sources?.comp };
+  if (paidSourceGrants(rec.sources?.dodo, nowMs) && rec.sources?.dodo)
+    return { key: "dodo", source: rec.sources?.dodo };
+  if (paidSourceGrants(rec.sources?.rc, nowMs) && rec.sources?.rc)
+    return { key: "rc", source: rec.sources?.rc };
   return null;
 }
 
@@ -99,9 +98,11 @@ export function summarizeSubscription(
   }
   // Nothing active: prefer the sticky revocation states (they explain WHY),
   // then whatever status the record still carries.
-  const statuses = [rec.dodo?.status, rec.rc?.status, rec.comp?.status].filter(
-    (s): s is SubStatus => !!s,
-  );
+  const statuses = [
+    rec.sources?.dodo?.status,
+    rec.sources?.rc?.status,
+    rec.sources?.comp?.status,
+  ].filter((s): s is SubStatus => !!s);
   const sticky = statuses.find((s) => s === "refunded" || s === "disputed");
   return {
     activeSource: null,

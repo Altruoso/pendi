@@ -68,8 +68,8 @@ export class BillingDeletionService {
       return null;
     });
     const email = await this.users.emailById(userId).catch(() => null);
-    const hadDodo = !!rec?.dodo;
-    const hadRc = !!rec?.rc;
+    const hadDodo = !!rec?.sources?.dodo;
+    const hadRc = !!rec?.sources?.rc;
 
     // (1) The deletion-surviving tombstone FIRST — captures the provider ids the
     // retry cron needs, and doubles as the anti-resurrection deny-list. It is the
@@ -78,8 +78,8 @@ export class BillingDeletionService {
       await this.tombstones.write(userId, {
         status: "pending",
         provider: hadDodo ? "dodo" : hadRc ? "rc" : undefined,
-        customerId: rec?.dodo?.customerId,
-        subId: rec?.dodo?.subId ?? rec?.rc?.subId,
+        customerId: rec?.sources?.dodo?.customerId,
+        subId: rec?.sources?.dodo?.subId ?? rec?.sources?.rc?.subId,
         hadDodo,
         hadRc,
         attempts: 0,
@@ -95,8 +95,8 @@ export class BillingDeletionService {
     await this.runCancel(
       {
         userId,
-        customerId: rec?.dodo?.customerId,
-        subId: rec?.dodo?.subId ?? rec?.rc?.subId,
+        customerId: rec?.sources?.dodo?.customerId,
+        subId: rec?.sources?.dodo?.subId ?? rec?.sources?.rc?.subId,
       },
       { dodo: hadDodo, rc: hadRc },
     ).catch((e) =>
@@ -118,14 +118,14 @@ export class BillingDeletionService {
     if (email && (hadDodo || hadRc)) {
       try {
         const abuse = await this.ledger.hasAbuse(email);
-        const end = rec?.dodo?.trialEndsAt ?? new Date().toISOString();
+        const end = rec?.sources?.dodo?.trialEndsAt ?? new Date().toISOString();
         const startedAt = new Date(
           Date.parse(end) - DEFAULT_TRIAL_DAYS * 86_400_000,
         ).toISOString();
         await this.ledger.markTrialStarted({
           identity: email,
           userId,
-          customerId: rec?.dodo?.customerId,
+          customerId: rec?.sources?.dodo?.customerId,
           startedAt,
         });
         if (abuse)
@@ -143,8 +143,12 @@ export class BillingDeletionService {
     // delete the RC subscriber (stops OUR re-grant), the STORE keeps charging
     // until the user cancels there. Hand the caller what it needs to warn them
     // by email AFTER the purge (both the email and the source are erased then).
-    if (email && rec?.rc && isSourceActive(rec.rc, Date.now())) {
-      return { storeSubFarewell: { email, store: rec.rc.store } };
+    if (
+      email &&
+      rec?.sources?.rc &&
+      isSourceActive(rec.sources?.rc, Date.now())
+    ) {
+      return { storeSubFarewell: { email, store: rec.sources?.rc.store } };
     }
     return {};
   }
