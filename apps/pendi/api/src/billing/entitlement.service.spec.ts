@@ -936,7 +936,12 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+      rc: {
+        status: 'paused',
+        subId: 'p1',
+        store: 'play_store',
+        expiresAt: past,
+      },
     });
     const svc = build(m);
     const dto = await svc.getEntitlement('u1');
@@ -955,7 +960,12 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'paused', subId: 'p1', store: 'play_store', expiresAt: past },
+      rc: {
+        status: 'paused',
+        subId: 'p1',
+        store: 'play_store',
+        expiresAt: past,
+      },
     });
     const svc = build(m);
     await expect(svc.hasActivePaidSource('u1')).resolves.toBe(true);
@@ -1037,7 +1047,9 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     });
     // The apply lock acquires; the dupalert dedupe lock is already held.
     m.cache.tryAcquireLock.mockImplementation((key: string) =>
-      Promise.resolve(key.startsWith('billing:dupalert:') ? 'held' : 'acquired'),
+      Promise.resolve(
+        key.startsWith('billing:dupalert:') ? 'held' : 'acquired',
+      ),
     );
     const svc = build(m);
     await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill2' }));
@@ -1593,9 +1605,12 @@ describe('EntitlementService admin actions', () => {
       },
     });
     const svc = build(m);
-    const err = (await svc.adminCancel('u1', 'period_end').catch(
-      (e: unknown) => e,
-    )) as { message: string; getResponse: () => unknown };
+    const err = (await svc
+      .adminCancel('u1', 'period_end')
+      .catch((e: unknown) => e)) as {
+      message: string;
+      getResponse: () => unknown;
+    };
     expect(err.message).toMatch(/cancel it there/);
     // Machine-readable so the admin UI matches the code, never a blanket 400.
     expect(err.getResponse()).toMatchObject({

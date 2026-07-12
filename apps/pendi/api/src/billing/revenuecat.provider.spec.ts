@@ -283,15 +283,15 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
       period_type: 'normal',
       expires_date: FUTURE,
     });
-    (
-      body.subscriber.subscriptions as Record<string, unknown>
-    )['app.pendi.other'] = { expires_date: FUTURE };
+    (body.subscriber.subscriptions as Record<string, unknown>)[
+      'app.pendi.other'
+    ] = { expires_date: FUTURE };
     const evt = await getState(body);
     expect(evt?.multiStore).toBe(true);
     // A single live sub (the other one lapsed) reads clean.
-    (
-      body.subscriber.subscriptions as Record<string, unknown>
-    )['app.pendi.other'] = { expires_date: PAST };
+    (body.subscriber.subscriptions as Record<string, unknown>)[
+      'app.pendi.other'
+    ] = { expires_date: PAST };
     const clean = await getState(body);
     expect(clean?.multiStore).toBeUndefined();
   });

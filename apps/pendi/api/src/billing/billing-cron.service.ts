@@ -78,8 +78,9 @@ export class BillingCronService {
   async selfHealLapsedPaid(): Promise<void> {
     const now = new Date();
     const nowIso = now.toISOString();
-    const cutoffIso = new Date(now.getTime() - SELF_HEAL_WINDOW_MS)
-      .toISOString();
+    const cutoffIso = new Date(
+      now.getTime() - SELF_HEAL_WINDOW_MS,
+    ).toISOString();
     const live = ['active', 'trialing', 'canceled'];
     for (const rec of await this.subs.findLapsedPaid(nowIso, cutoffIso)) {
       if (!rec.id) continue;

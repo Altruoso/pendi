@@ -157,7 +157,10 @@ export class DodoBillingProvider implements BillingProvider {
     // Dodo source is checkout noise — `subscription.failed` owns that outcome.
     // Applying it would write a phantom grace source for a user who never had
     // a subscription. Once a source exists, payment.failed maps to dunning.
-    if (payload.type === "payment.failed" && !(await this.hasStoredSource(userId))) {
+    if (
+      payload.type === "payment.failed" &&
+      !(await this.hasStoredSource(userId))
+    ) {
       this.log.debug(
         `Dodo payment.failed for ${userId} with no stored source — first-charge decline, ignored.`,
       );
@@ -174,7 +177,9 @@ export class DodoBillingProvider implements BillingProvider {
 
   /** Resolve OUR userId from any webhook payload (dedicated handlers that never
    *  build a normalized event, e.g. refund.failed, still need the user). */
-  async resolveWebhookUser(payload: DodoWebhookPayload): Promise<string | null> {
+  async resolveWebhookUser(
+    payload: DodoWebhookPayload,
+  ): Promise<string | null> {
     return payload.data ? this.resolveUserId(payload.data) : null;
   }
 
