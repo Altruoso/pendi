@@ -283,15 +283,15 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
       period_type: 'normal',
       expires_date: FUTURE,
     });
-    (
-      body.subscriber.subscriptions as Record<string, unknown>
-    )['app.pendi.other'] = { expires_date: FUTURE };
+    (body.subscriber.subscriptions as Record<string, unknown>)[
+      'app.pendi.other'
+    ] = { expires_date: FUTURE };
     const evt = await getState(body);
     expect(evt?.multiStore).toBe(true);
     // A single live sub (the other one lapsed) reads clean.
-    (
-      body.subscriber.subscriptions as Record<string, unknown>
-    )['app.pendi.other'] = { expires_date: PAST };
+    (body.subscriber.subscriptions as Record<string, unknown>)[
+      'app.pendi.other'
+    ] = { expires_date: PAST };
     const clean = await getState(body);
     expect(clean?.multiStore).toBeUndefined();
   });
@@ -414,7 +414,7 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
         app_user_id: 'u1',
         product_id: 'app.pendi.ai.monthly',
         period_type: 'TRIAL',
-        cancellation_reason: 'UNSUBSCRIBE',
+        cancel_reason: 'UNSUBSCRIBE',
         expiration_at_ms: until,
         environment: 'PRODUCTION',
       },
@@ -423,6 +423,36 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     // The uncharged-trial signal survives the canceled status, so the server's
     // one-trial-window verdict still runs on the rewrite.
     expect(evt.trialEndsAt).toBe(new Date(until).toISOString());
+  });
+
+  it('maps a CUSTOMER_SUPPORT store refund to an immediate-revoke `refunded`', () => {
+    // RevenueCat sends the reason as `cancel_reason` (NOT `cancellation_reason`),
+    // so a store refund must map to `refunded` (revoke now + flag abuse), never
+    // the graceful `canceled` a plain UNSUBSCRIBE gets. Regression guard for the
+    // silent field-name bug where refunded users kept access to period end.
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'CANCELLATION',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        cancel_reason: 'CUSTOMER_SUPPORT',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.status).toBe('refunded');
+  });
+
+  it('keeps a plain UNSUBSCRIBE cancellation as a graceful `canceled`', () => {
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'CANCELLATION',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        cancel_reason: 'UNSUBSCRIBE',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.status).toBe('canceled');
   });
 
   it('maps TEMPORARY_ENTITLEMENT_GRANT to a time-bounded active', () => {

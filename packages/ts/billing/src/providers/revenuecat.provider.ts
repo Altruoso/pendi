@@ -304,7 +304,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       return events.length ? events : null;
     }
     if (!evt.app_user_id) return null;
-    // A store refund surfaces as a CANCELLATION whose cancellation_reason is
+    // A store refund surfaces as a CANCELLATION whose cancel_reason is
     // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
     // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
     // a plain UNSUBSCRIBE gets) so access ends now and abuse is flagged. RC does
@@ -313,7 +313,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // (#99/#100).
     const refunded =
       (evt.type === "CANCELLATION" &&
-        evt.cancellation_reason === "CUSTOMER_SUPPORT") ||
+        evt.cancel_reason === "CUSTOMER_SUPPORT") ||
       (evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND");
     const status = refunded ? "refunded" : RC_STATUS[evt.type];
     if (!status) return null; // informational events (e.g. TEST) → ignore
@@ -432,8 +432,9 @@ interface RcWebhookEvent {
   expiration_reason?: string;
   /** On a CANCELLATION: UNSUBSCRIBE | BILLING_ERROR | DEVELOPER_INITIATED |
    *  PRICE_INCREASE | CUSTOMER_SUPPORT | SUBSCRIPTION_PAUSED | UNKNOWN. A
-   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). */
-  cancellation_reason?: string;
+   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). RevenueCat
+   *  sends this as `cancel_reason` (NOT `cancellation_reason`). */
+  cancel_reason?: string;
   expiration_at_ms?: number;
   grace_period_expiration_at_ms?: number;
   event_timestamp_ms?: number;
