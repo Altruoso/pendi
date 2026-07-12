@@ -23,6 +23,7 @@ import {
   isSourceActive,
   LimitsConfig,
   type StorePlatform,
+  type SubSource,
   type SubStatus,
   type SubscriptionRecord,
   type SubTier,
@@ -138,12 +139,15 @@ export interface BillingAlertsView {
     userId: string;
     email: string;
     name: string;
-    dodoStatus: SubStatus | null;
-    rcStatus: SubStatus | null;
-    store: string | null;
-    /** RC saw >1 live store subscription (family sharing / cross-store race). */
-    multiStore: boolean;
-    /** An active Dodo sub exists, so the one-click web cancel applies. */
+    /** Each live source keyed by provider (never per-provider status fields).
+     *  `store`/`multiStore` are set only by store sources. */
+    sources: Partial<
+      Record<
+        BillingProviderKind,
+        { status: SubStatus | null; store: string | null; multiStore: boolean }
+      >
+    >;
+    /** An active web (Dodo) sub exists, so the one-click web cancel applies. */
     webCancelable: boolean;
     updatedAt: string | null;
   }>;
@@ -748,14 +752,28 @@ export class BillingService {
       generatedAt: new Date(now).toISOString(),
       duplicates: dupLive.map((r) => {
         const id = String(r._key);
+        const sources: BillingAlertsView['duplicates'][number]['sources'] =
+          Object.fromEntries(
+            (
+              Object.entries(r.sources ?? {}) as Array<
+                [BillingProviderKind, SubSource]
+              >
+            )
+              .filter(([, s]) => !!s)
+              .map(([k, s]) => [
+                k,
+                {
+                  status: s.status ?? null,
+                  store: s.store ?? null,
+                  multiStore: !!s.multiStore,
+                },
+              ]),
+          );
         return {
           userId: id,
           email: holderOf(id).email,
           name: holderOf(id).name,
-          dodoStatus: r.sources?.dodo?.status ?? null,
-          rcStatus: r.sources?.rc?.status ?? null,
-          store: r.sources?.rc?.store ?? null,
-          multiStore: !!r.sources?.rc?.multiStore,
+          sources,
           webCancelable: isSourceActive(r.sources?.dodo, now),
           updatedAt: r.updatedAt ?? null,
         };

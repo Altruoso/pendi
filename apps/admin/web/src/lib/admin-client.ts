@@ -130,10 +130,12 @@ export interface BillingAlertsView {
 		userId: string;
 		email: string;
 		name: string;
-		dodoStatus: SubStatus | null;
-		rcStatus: SubStatus | null;
-		store: string | null;
-		multiStore: boolean;
+		sources: Partial<
+			Record<
+				BillingProviderKind,
+				{ status: SubStatus | null; store: string | null; multiStore: boolean }
+			>
+		>;
 		webCancelable: boolean;
 		updatedAt: string | null;
 	}>;

@@ -160,21 +160,21 @@
 											</a>
 										</Table.Cell>
 										<Table.Cell>
-											{#if d.dodoStatus}
-												<Badge variant="outline" class="capitalize">{d.dodoStatus}</Badge>
+											{#if d.sources.dodo?.status}
+												<Badge variant="outline" class="capitalize">{d.sources.dodo?.status}</Badge>
 											{:else}
 												<span class="text-xs text-muted-foreground">—</span>
 											{/if}
 										</Table.Cell>
 										<Table.Cell>
 											<span class="flex items-center gap-1.5">
-												{#if d.rcStatus}
-													<Badge variant="outline" class="capitalize">{d.rcStatus}</Badge>
+												{#if d.sources.rc?.status}
+													<Badge variant="outline" class="capitalize">{d.sources.rc?.status}</Badge>
 												{/if}
-												{#if d.store}
-													<span class="text-xs text-muted-foreground">{d.store}</span>
+												{#if d.sources.rc?.store}
+													<span class="text-xs text-muted-foreground">{d.sources.rc?.store}</span>
 												{/if}
-												{#if d.multiStore}
+												{#if d.sources.rc?.multiStore}
 													<Badge variant="destructive">multi-store</Badge>
 												{/if}
 											</span>
