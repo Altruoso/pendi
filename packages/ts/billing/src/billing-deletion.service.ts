@@ -6,7 +6,11 @@ import {
   TrialLedgerRepository,
   UserRepository,
 } from "@pendi/data";
-import { isSourceActive } from "@pendi/types";
+import {
+  type BillingProviderKind,
+  isSourceActive,
+  PAID_PROVIDERS,
+} from "@pendi/types";
 import type { BillingProviderMap, BillingRef } from "./billing-provider";
 
 /** What the caller should do AFTER the purge completes. `storeSubFarewell` is
@@ -68,8 +72,9 @@ export class BillingDeletionService {
       return null;
     });
     const email = await this.users.emailById(userId).catch(() => null);
-    const hadDodo = !!rec?.sources?.dodo;
-    const hadRc = !!rec?.sources?.rc;
+    const hadSources = PAID_PROVIDERS.filter((p) => !!rec?.sources?.[p]);
+    const hadDodo = hadSources.includes("dodo");
+    const hadRc = hadSources.includes("rc");
 
     // (1) The deletion-surviving tombstone FIRST — captures the provider ids the
     // retry cron needs, and doubles as the anti-resurrection deny-list. It is the
@@ -80,8 +85,7 @@ export class BillingDeletionService {
         provider: hadDodo ? "dodo" : hadRc ? "rc" : undefined,
         customerId: rec?.sources?.dodo?.customerId,
         subId: rec?.sources?.dodo?.subId ?? rec?.sources?.rc?.subId,
-        hadDodo,
-        hadRc,
+        hadSources,
         attempts: 0,
       });
     } catch (e) {
@@ -98,7 +102,7 @@ export class BillingDeletionService {
         customerId: rec?.sources?.dodo?.customerId,
         subId: rec?.sources?.dodo?.subId ?? rec?.sources?.rc?.subId,
       },
-      { dodo: hadDodo, rc: hadRc },
+      hadSources,
     ).catch((e) =>
       this.log.error(
         `Billing deletion: runCancel failed for ${userId}: ${String(e)}`,
@@ -158,30 +162,30 @@ export class BillingDeletionService {
     await this.tombstones.write(t.userId, { attempts: (t.attempts ?? 0) + 1 });
     await this.runCancel(
       { userId: t.userId, customerId: t.customerId, subId: t.subId },
-      { dodo: !!t.hadDodo, rc: !!t.hadRc },
+      t.hadSources ?? [],
     );
   }
 
   private async runCancel(
     ref: BillingRef,
-    which: { dodo: boolean; rc: boolean },
+    which: BillingProviderKind[],
   ): Promise<void> {
     try {
       // Dodo — we control billing: cancel immediately + delete the customer so
       // there is never a future charge.
-      if (which.dodo && this.providers.dodo) {
+      if (which.includes("dodo") && this.providers.dodo) {
         await this.providers.dodo.cancel?.(ref, "immediate");
         await this.providers.dodo.deleteCustomer?.(ref);
       }
       // Store sub (RC): we cannot cancel it server-side (only the store can),
       // but we delete the RC subscriber to stop any re-grant + satisfy GDPR.
-      if (which.rc && this.providers.rc) {
+      if (which.includes("rc") && this.providers.rc) {
         await this.providers.rc.deleteCustomer?.(ref);
       }
       await this.tombstones.write(ref.userId, {
-        status: which.dodo
+        status: which.includes("dodo")
           ? "cancelled"
-          : which.rc
+          : which.includes("rc")
             ? "rc_deleted"
             : "cancelled",
       });

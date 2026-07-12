@@ -319,8 +319,7 @@
 											</Badge>
 										</Table.Cell>
 										<Table.Cell class="text-sm">
-											{t.provider ??
-												([t.hadDodo && 'dodo', t.hadRc && 'rc'].filter(Boolean).join(' + ') || '—')}
+											{t.provider ?? (t.hadProviders.join(' + ') || '—')}
 										</Table.Cell>
 										<Table.Cell class="text-right tabular-nums">{t.attempts}</Table.Cell>
 										<Table.Cell class="max-w-64 truncate text-xs text-muted-foreground">

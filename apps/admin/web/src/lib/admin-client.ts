@@ -151,8 +151,7 @@ export interface BillingAlertsView {
 		provider: string | null;
 		attempts: number;
 		lastError: string | null;
-		hadDodo: boolean;
-		hadRc: boolean;
+		hadProviders: BillingProviderKind[];
 		createdAt: string | null;
 		updatedAt: string | null;
 	}>;

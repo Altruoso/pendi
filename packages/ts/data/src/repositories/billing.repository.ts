@@ -511,9 +511,9 @@ export interface TombstoneRow {
   customerId?: string;
   subId?: string;
   /** Which providers were active at deletion (the retry cron can't re-read the
-   *  now-erased subscription record, so it works off these captured flags). */
-  hadDodo?: boolean;
-  hadRc?: boolean;
+   *  now-erased subscription record, so it works off this captured list). Keyed
+   *  by provider id, never per-provider flags. */
+  hadSources?: BillingProviderKind[];
   /** Set when a refund/dispute flagged abuse — survives deletion, blocks re-grant. */
   abuseFlag?: boolean;
   attempts?: number;

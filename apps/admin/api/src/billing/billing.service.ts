@@ -165,8 +165,7 @@ export interface BillingAlertsView {
     provider: string | null;
     attempts: number;
     lastError: string | null;
-    hadDodo: boolean;
-    hadRc: boolean;
+    hadProviders: BillingProviderKind[];
     createdAt: string | null;
     updatedAt: string | null;
   }>;
@@ -674,8 +673,7 @@ export class BillingService {
       provider?: string;
       attempts?: number;
       lastError?: string;
-      hadDodo?: boolean;
-      hadRc?: boolean;
+      hadSources?: BillingProviderKind[];
       createdAt?: string;
       updatedAt?: string;
     }>;
@@ -686,8 +684,7 @@ export class BillingService {
         provider: t.provider ?? null,
         attempts: t.attempts ?? 0,
         lastError: t.lastError ?? null,
-        hadDodo: !!t.hadDodo,
-        hadRc: !!t.hadRc,
+        hadProviders: t.hadSources ?? [],
         createdAt: t.createdAt ?? null,
         updatedAt: t.updatedAt ?? null,
       }),
