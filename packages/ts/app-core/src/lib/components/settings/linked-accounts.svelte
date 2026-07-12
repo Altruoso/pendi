@@ -15,6 +15,8 @@
 	import GoogleMark from '$lib/components/auth/google-mark.svelte';
 	import GithubButton from '$lib/components/auth/github-button.svelte';
 	import GithubMark from '$lib/components/auth/github-mark.svelte';
+	import AppleButton from '$lib/components/auth/apple-button.svelte';
+	import AppleMark from '$lib/components/auth/apple-mark.svelte';
 	import { auth, type SocialConnection, type SocialProvider } from '$lib/auth.svelte.js';
 	import { syncProfileFromProvider } from '$lib/profile.js';
 
@@ -25,6 +27,7 @@
 		brandClass: string;
 	}
 	const PROVIDERS: ProviderMeta[] = [
+		{ id: 'apple', name: 'Apple', brandClass: 'bg-black text-white' },
 		{ id: 'discord', name: 'Discord', brandClass: 'bg-[#5865F2] text-white' },
 		{ id: 'google', name: 'Google', brandClass: 'bg-[#1a73e8] text-white' },
 		{ id: 'github', name: 'GitHub', brandClass: 'bg-[#1f2937] text-white' }
@@ -34,7 +37,8 @@
 	let profiles = $state<Record<SocialProvider, SocialConnection | null>>({
 		discord: null,
 		google: null,
-		github: null
+		github: null,
+		apple: null
 	});
 	let loading = $state(true);
 	/** Which provider, if any, has an in-flight connect/disconnect. */
@@ -60,7 +64,8 @@
 			const next: Record<SocialProvider, SocialConnection | null> = {
 				discord: null,
 				google: null,
-				github: null
+				github: null,
+				apple: null
 			};
 			for (const p of PROVIDERS) {
 				const a = linkedOf(p.id);
@@ -80,6 +85,7 @@
 			// Web navigates the tab to the provider and back; native opens the browser.
 			if (p.id === 'discord') await auth.linkDiscord();
 			else if (p.id === 'google') await auth.linkGoogle();
+			else if (p.id === 'apple') await auth.linkApple();
 			else await auth.linkGitHub();
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : `Could not connect ${p.name}`);
@@ -97,6 +103,7 @@
 		try {
 			if (p.id === 'discord') await auth.unlinkDiscord(a.accountId);
 			else if (p.id === 'google') await auth.unlinkGoogle(a.accountId);
+			else if (p.id === 'apple') await auth.unlinkApple(a.accountId);
 			else await auth.unlinkGitHub(a.accountId);
 			toast.success(`${p.name} disconnected.`);
 			await load();
@@ -173,6 +180,8 @@
 											<DiscordMark class="size-3.5 text-[#5865F2]" />
 										{:else if p.id === 'google'}
 											<GoogleMark class="size-3.5" />
+										{:else if p.id === 'apple'}
+											<AppleMark class="size-3.5" />
 										{:else}
 											<GithubMark class="size-3.5" />
 										{/if}
@@ -220,6 +229,12 @@
 						<GoogleButton
 							label="Connect Google"
 							loading={busy === 'google'}
+							onclick={() => connect(p)}
+						/>
+					{:else if p.id === 'apple'}
+						<AppleButton
+							label="Connect Apple"
+							loading={busy === 'apple'}
 							onclick={() => connect(p)}
 						/>
 					{:else}
