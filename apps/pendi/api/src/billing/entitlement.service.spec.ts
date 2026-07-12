@@ -1033,10 +1033,12 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     expect(patch.sources.rc.multiStore).toBe(true);
   });
 
-  it('emits a duplicate_billing admin alert when a second live method lands', async () => {
+  it('emits a duplicate_billing admin alert when a web+store overlap cannot be auto-resolved', async () => {
     const m = makeMocks();
-    // Already paying via Dodo; a live store sub now arrives (accepted — never
-    // strand a charged user — but the admin must see it).
+    // Already paying via Dodo; a live store sub now arrives. We try to retire the
+    // redundant web (Dodo) sub at period end — but the cancel FAILS, so the
+    // overlap now needs a human and an admin alert fires. (A cleanly cancellable
+    // overlap self-resolves silently — see the auto-cancel test above.)
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
@@ -1044,11 +1046,17 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
         dodo: {
           status: 'active',
           subId: 's1',
+          customerId: 'cus_1',
           expiresAt: '2999-01-01T00:00:00.000Z',
         },
       },
     });
     const svc = build(m);
+    (
+      svc as unknown as { providers: { dodo: { cancel: jest.Mock } } }
+    ).providers.dodo.cancel = jest
+      .fn()
+      .mockRejectedValue(new Error('dodo down'));
     await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill' }));
     expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1057,6 +1065,38 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
         userId: 'u1',
       }),
     );
+  });
+
+  it('auto-cancels the redundant web sub on a web→store overlap (self-resolves, no alert)', async () => {
+    const m = makeMocks();
+    // We control the web (Dodo) sub, so a web→store overlap is retired at period
+    // end automatically — never strand a charged user, and no admin alert (that
+    // is reserved for an overlap we CANNOT resolve).
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      sources: {
+        dodo: {
+          status: 'active',
+          subId: 's1',
+          customerId: 'cus_1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+        },
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-dupcancel' }));
+    expect(
+      (svc as unknown as { providers: { dodo: { cancel: jest.Mock } } })
+        .providers.dodo.cancel,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1' }),
+      'period_end',
+    );
+    const alertCalls = m.realtime.emitToAdmins.mock.calls.filter(
+      (c) => (c[0] as { type?: string })?.type === 'billing.alert',
+    );
+    expect(alertCalls).toHaveLength(0);
   });
 
   it('dedupes the duplicate_billing alert while the 24h lock is held', async () => {
@@ -1079,6 +1119,12 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
       ),
     );
     const svc = build(m);
+    // Make the web auto-cancel fail so the alert path is REACHED (then deduped).
+    (
+      svc as unknown as { providers: { dodo: { cancel: jest.Mock } } }
+    ).providers.dodo.cancel = jest
+      .fn()
+      .mockRejectedValue(new Error('dodo down'));
     await svc.applyEvent(activeEvent({ eventId: 'evt-dupbill2' }));
     const alertCalls = m.realtime.emitToAdmins.mock.calls.filter(
       (c) => c[0]?.type === 'billing.alert',
