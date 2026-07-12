@@ -25,6 +25,36 @@ shared TypeScript packages (`@pendi/*`). Rust crates live under `packages/rust/`
 pinned in the pnpm catalog (`pnpm-workspace.yaml`). Run `pnpm dev` / `pnpm build` /
 `pnpm check` from the root.
 
+## Provider-agnostic data shapes (required)
+
+**Never hard-code a third-party integration's name into a data shape.** Types,
+persisted rows, and API/DTO/client shapes must stay agnostic to which vendor
+(billing provider, OAuth provider, storage backend, LLM vendor, store platform,
+…) they carry, so a new provider is a **new value, not a schema change**. Pendi
+is built to scale to many providers; the shape is the contract, and a leaked
+brand name is debt every future provider pays.
+
+- **Key a collection by a provider enum; never write one field per provider.**
+  A single `provider` discriminant + a keyed map/list — `Partial<Record<Kind, T>>`
+  or `Array<{ provider: Kind; … }>` — not `lastRcWebhookAt` / `dodoStatus` /
+  `hadDodo`. Adding `stripe` should touch data, not the type. The canonical
+  billing enum is `BillingProviderKind` (`@pendi/types`); `NormalizedSubEvent`
+  and `WebhookHealthRow` are the reference-correct patterns.
+- **Model the axis, not the brand.** A store's `productId` keys off a platform
+  (`ios`/`android`), not `appstore`/`playstore`; a management route keys off
+  `ManagementPlatform` (`web`/`ios`/`android`). Don't conflate "which provider"
+  with "which platform".
+- **No brand token in a hardcoded branch, wire enum value, or SurrealQL column.**
+  Prefer `isPaidProvider(kind)` / a `PAID_PROVIDERS` set over
+  `source !== 'dodo' && source !== 'rc'`; name events for the concept
+  (`store_transfer`, not `rc_transfer`).
+- **Where a brand name IS legitimate:** the provider enum itself; the adapter
+  class / `*.provider.ts` internal payload types (they exist to speak one
+  vendor's dialect); env var names; and the registry keyed by the enum. The
+  brand lives at the edge (the adapter), never in the shared shape it normalizes
+  into. When in doubt, ask: "does adding a provider force a type change here?" If
+  yes, it's pollution — key it by the enum instead.
+
 ## Design & Product (required reading for any UI work)
 
 The visual and product direction lives in [`DESIGN.md`](DESIGN.md) and
