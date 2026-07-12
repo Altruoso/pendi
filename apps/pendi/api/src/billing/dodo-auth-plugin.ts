@@ -7,7 +7,10 @@ import {
 import type { BetterAuthPlugin } from 'better-auth';
 import { Logger } from '@nestjs/common';
 import type { SubStatus } from '@pendi/types';
-import type { BillingAlertRepository } from '@pendi/data';
+import type {
+  BillingAlertRepository,
+  WebhookHealthRepository,
+} from '@pendi/data';
 import {
   type BillingRealtime,
   type DodoBillingProvider,
@@ -39,11 +42,12 @@ export function buildDodoAuthPlugin(
   opts: {
     alerts?: BillingAlertRepository;
     realtime?: BillingRealtime;
+    health?: WebhookHealthRepository;
   } = {},
 ): BetterAuthPlugin | null {
   const client = dodo.client;
   if (!client || !dodo.webhookKey) return null;
-  const { alerts, realtime } = opts;
+  const { alerts, realtime, health } = opts;
 
   const apply =
     (statusHint: SubStatus, reversal = false) =>
@@ -126,6 +130,18 @@ export function buildDodoAuthPlugin(
       portal(),
       webhooks({
         webhookKey: dodo.webhookKey,
+        // Heartbeat: the catch-all fires for EVERY delivered event (handled or
+        // not), so the admin can see the Dodo webhook pipe is alive. Best-effort
+        // and swallowed — a heartbeat write must never 500 the webhook (which
+        // would make Dodo needlessly retry a perfectly-good delivery).
+        onPayload: async (payload: unknown): Promise<void> => {
+          const type = (payload as { type?: string } | null)?.type;
+          await health
+            ?.stamp('dodo', { eventType: type })
+            .catch((e) =>
+              log.warn(`Dodo webhook health stamp failed: ${String(e)}`),
+            );
+        },
         onSubscriptionActive: apply('trialing'),
         onSubscriptionRenewed: apply('active'),
         onSubscriptionPlanChanged: apply('active'),

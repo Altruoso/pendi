@@ -15,6 +15,7 @@ import type {
 	AccessCode,
 	AdminEvent,
 	BillingConfig,
+	BillingProviderKind,
 	LimitsConfig,
 	SubStatus,
 	SubscriptionRecord,
@@ -170,6 +171,15 @@ export interface BillingAlertsView {
 		appstoreProductId: boolean;
 		playstoreProductId: boolean;
 	};
+	/** Per-provider webhook delivery health, keyed by provider id (never
+	 *  per-provider fields). `lastWebhookAt` is the most recent webhook received
+	 *  (even a TEST) — the "is the delivery pipe alive" signal; `stale` is true
+	 *  when the provider has live paid subs but has gone silent past the window. */
+	webhooks: Array<{
+		provider: BillingProviderKind;
+		lastWebhookAt: string | null;
+		stale: boolean;
+	}>;
 	/** True when a section's bounded scan hit its LIMIT — the list may be
 	 *  incomplete, so the page says "showing the first N". */
 	truncated: {

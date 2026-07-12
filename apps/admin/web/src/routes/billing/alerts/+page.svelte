@@ -6,7 +6,7 @@
 	import { CircleAlert, CircleCheck, CircleSlash, Copy, ShieldAlert, Wrench } from '@lucide/svelte';
 	import { adminApi, AdminApiError, type BillingAlertsView } from '$lib/admin-client';
 	import { live } from '$lib/live.svelte';
-	import { fmtDate } from '$lib/format';
+	import { fmtDate, relTime } from '$lib/format';
 	import ConfirmDialog from '$lib/components/confirm-dialog.svelte';
 
 	const errMsg = (e: unknown) =>
@@ -82,6 +82,24 @@
 	}
 
 	const userHref = (id: string) => `/users/${encodeURIComponent(id)}?tab=billing`;
+
+	// Presentation-only: map the provider id from the agnostic webhook-health
+	// data to a human label + a fix-it hint. The domain data stays keyed by
+	// provider id; only this UI layer knows the display strings.
+	const WEBHOOK_LABELS: Record<string, { label: string; hint: string }> = {
+		rc: {
+			label: 'RevenueCat (App Store / Play)',
+			hint: 'No RevenueCat webhook received while store subscriptions are live — check the RC dashboard webhook URL, its Authorization header, and that Sandbox events are enabled.'
+		},
+		dodo: {
+			label: 'Dodo (web)',
+			hint: 'No Dodo webhook received while web subscriptions are live — check the Dodo dashboard webhook and its signing secret.'
+		}
+	};
+	const webhookLabel = (p: string) => WEBHOOK_LABELS[p]?.label ?? p;
+	const webhookHint = (p: string) =>
+		WEBHOOK_LABELS[p]?.hint ??
+		'This provider webhook has gone silent while subscriptions are live.';
 </script>
 
 <div class="space-y-5">
@@ -116,8 +134,8 @@
 				</p>
 				{#if v.truncated.duplicates}
 					<p class="text-xs font-medium text-amber-600 dark:text-amber-400">
-						Showing the first 500 candidates by most recent update – the list may be incomplete.
-						The Overview's duplicate count covers everything.
+						Showing the first 500 candidates by most recent update – the list may be incomplete. The
+						Overview's duplicate count covers everything.
 					</p>
 				{/if}
 				{#if v.duplicates.length === 0}
@@ -269,8 +287,8 @@
 				</p>
 				{#if v.truncated.stuckTombstones}
 					<p class="text-xs font-medium text-amber-600 dark:text-amber-400">
-						Showing the first 1000 stuck entries by most recent update – the list may be
-						incomplete. The Overview's stuck count covers everything.
+						Showing the first 1000 stuck entries by most recent update – the list may be incomplete.
+						The Overview's stuck count covers everything.
 					</p>
 				{/if}
 				{#if v.stuckTombstones.length === 0}
@@ -400,6 +418,39 @@
 							<span class="flex items-center gap-1.5 text-destructive">
 								<CircleAlert class="size-4" />
 								{c.missing}
+							</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+
+		<!-- Webhook health: is each provider's delivery pipe alive? A stale/absent
+		     timestamp while subs are live means a broken/mis-configured dashboard
+		     webhook (e.g. RC not delivering sandbox events). -->
+		<section class="rounded-xl bg-card ring-1 ring-border">
+			<div class="flex items-center gap-2 border-b px-4 py-3">
+				<Wrench class="size-4 text-muted-foreground" />
+				<h2 class="text-sm font-semibold">Webhook health</h2>
+			</div>
+			<ul class="divide-y">
+				{#each v.webhooks as w (w.provider)}
+					<li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+						<span>{webhookLabel(w.provider)}</span>
+						{#if w.stale}
+							<span
+								class="flex items-center gap-1.5 text-right text-destructive"
+								title={webhookHint(w.provider)}
+							>
+								<CircleAlert class="size-4 shrink-0" /> Last: {relTime(w.lastWebhookAt)} — check dashboard
+							</span>
+						{:else if w.lastWebhookAt}
+							<span class="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+								<CircleCheck class="size-4" /> Last: {relTime(w.lastWebhookAt)}
+							</span>
+						{:else}
+							<span class="flex items-center gap-1.5 text-muted-foreground">
+								<CircleSlash class="size-4" /> None received yet
 							</span>
 						{/if}
 					</li>

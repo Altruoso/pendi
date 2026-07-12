@@ -13,11 +13,13 @@ import {
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
+  WebhookHealthRepository,
 } from '@pendi/data';
 import {
   type AccessCode,
   AccessCodeKind,
   BillingConfig,
+  type BillingProviderKind,
   isSourceActive,
   LimitsConfig,
   type SubStatus,
@@ -59,6 +61,8 @@ const STATUSES: SubStatus[] = [
   'expired',
 ];
 const SOURCES = ['dodo', 'rc', 'comp'] as const;
+/** Providers that deliver webhooks (comp has none; stripe is future). */
+const WEBHOOK_PROVIDERS: BillingProviderKind[] = ['rc', 'dodo'];
 
 // Safe fallbacks shown in the editor before anything is configured. The main
 // API owns the runtime defaults; these are only what the console displays when
@@ -184,6 +188,18 @@ export interface BillingAlertsView {
     appstoreProductId: boolean;
     playstoreProductId: boolean;
   };
+  /** Per-provider webhook delivery health — one entry per provider that
+   *  delivers webhooks, keyed by provider id (never per-provider fields), so a
+   *  new provider adds a row, not a schema change. `lastWebhookAt` is the ISO of
+   *  the most recent RECEIVED webhook (even an ignored TEST) — the primary "is
+   *  the delivery pipe alive" signal; `stale` is true when that provider has a
+   *  live paid subscription but its webhook has been silent past the window (or
+   *  never arrived), i.e. the dashboard webhook is likely mis-configured. */
+  webhooks: Array<{
+    provider: BillingProviderKind;
+    lastWebhookAt: string | null;
+    stale: boolean;
+  }>;
   /** True when a section's bounded scan hit its LIMIT: the list may be
    *  incomplete (the sets grow monotonically), so the page must say
    *  "showing the first N" instead of implying completeness. */
@@ -212,6 +228,7 @@ export class BillingService {
     private readonly trial: TrialLedgerRepository,
     private readonly tombstones: BillingTombstoneRepository,
     private readonly alerts: BillingAlertRepository,
+    private readonly webhookHealth: WebhookHealthRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
     private readonly env: ConfigService,
@@ -669,11 +686,50 @@ export class BillingService {
       }),
     );
 
-    // 4) Persisted orphaned-revocation alerts + 5) config health.
-    const [orphanedRows, billing] = await Promise.all([
-      this.alerts.list(200),
-      this.getBilling(),
-    ]);
+    // 4) Persisted orphaned-revocation alerts + 5) config health + 6) webhook
+    //    heartbeats. The dodo-active scan mirrors the rc one above so the
+    //    silence signal is symmetric across providers.
+    const [orphanedRows, billing, webhookHealthRows, dodoActiveRaw] =
+      await Promise.all([
+        this.alerts.list(200),
+        this.getBilling(),
+        this.webhookHealth.all(),
+        db.query<[Record<string, unknown>[]]>(
+          `SELECT *, meta::id(id) AS _key FROM subscription
+             WHERE dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+        ),
+      ]);
+    const dodoLiveExists = (
+      ((plainify(
+        (dodoActiveRaw as [Record<string, unknown>[]])[0] ?? [],
+      ) as Record<string, unknown>[]) ?? []) as Array<
+        SubscriptionRecord & { _key: string }
+      >
+    ).some((r) => isSourceActive(r.dodo, now));
+
+    // Heartbeat → per-provider webhook health, built by iterating the providers
+    // that deliver webhooks rather than hard-coding a field each (a new provider
+    // adds a row, not a schema change). The staleness window comfortably exceeds
+    // a monthly renewal cycle, so an active paid sub with NO webhook inside it
+    // means the dashboard webhook is broken (the sandbox-delivery incident); a
+    // provider with no live subs never alarms.
+    const STALE_MS = 32 * DAY_MS;
+    const isStale = (last: string | null) =>
+      !last || now - Date.parse(last) > STALE_MS;
+    const providerHasLiveSub: Partial<Record<BillingProviderKind, boolean>> = {
+      rc: rcLiveRows.length > 0,
+      dodo: dodoLiveExists,
+    };
+    const webhooks = WEBHOOK_PROVIDERS.map((provider) => {
+      const lastWebhookAt =
+        webhookHealthRows.find((h) => h.provider === provider)
+          ?.lastReceivedAt ?? null;
+      return {
+        provider,
+        lastWebhookAt,
+        stale: !!providerHasLiveSub[provider] && isStale(lastWebhookAt),
+      };
+    });
 
     // Resolve holder identities for the user-keyed sections in one round-trip.
     const resolved = await this.users.resolve([
@@ -722,6 +778,7 @@ export class BillingService {
         playstoreProductId:
           !!billing.providerRefs?.playstore?.productId?.trim(),
       },
+      webhooks,
       truncated: {
         duplicates: dupRows.length >= 500,
         storeSubOnBlock: rcSubRows.length >= 500,

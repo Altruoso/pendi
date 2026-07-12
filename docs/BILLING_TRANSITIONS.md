@@ -105,7 +105,9 @@ Not auto-resolvable — neither store sub is ours to cancel. `persist()` emits a
 
 For a store purchase to grant **without any admin action**, the RevenueCat path
 must be fully configured. Missing pieces fail _silently_ (the buyer is charged and
-left Expired), so Pendi surfaces them:
+left Expired), so Pendi surfaces them. The exact dashboard event enable-list for
+both providers and a verification checklist live in
+[WEBHOOK_EVENTS.md](WEBHOOK_EVENTS.md):
 
 - **`REVENUECAT_API_KEY`** — the v1 secret key (subscriber reads/reconcile).
 - **`REVENUECAT_APPSTORE_PUBLIC_KEY` / `REVENUECAT_PLAYSTORE_PUBLIC_KEY`** — the

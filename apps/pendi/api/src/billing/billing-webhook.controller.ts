@@ -17,6 +17,7 @@ import {
   EntitlementService,
   RevenueCatBillingProvider,
 } from '@pendi/billing';
+import { WebhookHealthRepository } from '@pendi/data';
 
 /**
  * PUBLIC provider webhooks (no `AuthGuard`). The Dodo webhook is handled
@@ -35,6 +36,7 @@ export class BillingWebhookController implements OnApplicationBootstrap {
     private readonly rc: RevenueCatBillingProvider,
     private readonly config: ConfigService,
     @Inject(BILLING_REALTIME) private readonly realtime: BillingRealtime,
+    private readonly health: WebhookHealthRepository,
   ) {}
 
   /** Loud misconfiguration warning, app-local (this controller only exists in
@@ -82,6 +84,16 @@ export class BillingWebhookController implements OnApplicationBootstrap {
     if (!secret || !safeEqual(auth ?? '', secret)) {
       throw new UnauthorizedException();
     }
+    // Heartbeat: an authenticated RC webhook arrived — even an ignored TEST
+    // proves the delivery pipe is alive, so stamp BEFORE parse. Best-effort:
+    // a heartbeat write must never fail the webhook (RC would then retry).
+    const evtMeta = (body as { event?: { type?: string; id?: string } } | null)
+      ?.event;
+    void this.health
+      .stamp('rc', { eventType: evtMeta?.type, eventId: evtMeta?.id })
+      .catch((e) =>
+        this.log.warn(`RC webhook health stamp failed: ${String(e)}`),
+      );
     const events = this.rc.parseWebhook(body);
     await this.ent.applyEvents(events);
     // A TRANSFER silently re-homes a paying store sub between accounts — apply
