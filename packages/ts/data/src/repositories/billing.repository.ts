@@ -1,6 +1,7 @@
 import type {
   AccessCode,
   BillingConfig,
+  BillingProviderKind,
   LimitsConfig,
   SubscriptionRecord,
 } from "@pendi/types";
@@ -652,9 +653,9 @@ export class BillingAlertRepository extends BaseRepository {
   }
 }
 
-/** One heartbeat row per provider (`billing_webhook_health:rc` / `:dodo`). */
+/** One heartbeat row per provider (`billing_webhook_health:<provider>`). */
 export interface WebhookHealthRow {
-  provider: string;
+  provider: BillingProviderKind;
   /** ISO of the most recent RECEIVED webhook (even an ignored TEST). */
   lastReceivedAt?: string;
   lastEventType?: string;
@@ -675,7 +676,7 @@ export class WebhookHealthRepository extends BaseRepository {
   /** Stamp receipt of a provider webhook. Best-effort: callers wrap this in a
    *  try/catch so a heartbeat write can never fail the webhook itself. */
   async stamp(
-    provider: "rc" | "dodo",
+    provider: BillingProviderKind,
     meta: { eventType?: string; eventId?: string } = {},
   ): Promise<void> {
     await this.db.query(
