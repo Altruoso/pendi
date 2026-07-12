@@ -70,7 +70,9 @@ export class DeviceTokenRepository extends BaseRepository {
     let lastErr: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) {
-        await new Promise((r) => setTimeout(r, 40 * attempt + Math.random() * 60));
+        await new Promise((r) =>
+          setTimeout(r, 40 * attempt + Math.random() * 60),
+        );
       }
       try {
         await this.db.query(query, params);
@@ -78,7 +80,9 @@ export class DeviceTokenRepository extends BaseRepository {
       } catch (e) {
         lastErr = e;
         const msg = e instanceof Error ? e.message : String(e);
-        if (!/can be retried|Transaction conflict|already contains/i.test(msg)) {
+        if (
+          !/can be retried|Transaction conflict|already contains/i.test(msg)
+        ) {
           throw e;
         }
       }
