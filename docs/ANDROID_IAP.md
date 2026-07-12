@@ -86,6 +86,9 @@ POST /billing/iap/validate { platform:"android", fetchToken, productId }
    into Play Console → Monetization setup, so renewals/cancellations reach the
    RC webhook without polling.
 5. Pendi admin → Billing → set the Play Store product id.
+6. Enable the RC → Pendi webhook per [WEBHOOK_EVENTS.md](WEBHOOK_EVENTS.md)
+   (which events, the Authorization header, and — for license-tester QA — the
+   sandbox-delivery toggle).
 
 ## App review
 

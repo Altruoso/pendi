@@ -71,6 +71,11 @@ The `@dodopayments/better-auth` plugin is mounted under the Better Auth base
    - Copy the **signing secret** → `DODO_PAYMENTS_WEBHOOK_SECRET`. If this doesn't
      match, every webhook fails HMAC and is rejected, so entitlement never flips.
 
+   > The canonical cross-provider "which events to fire" reference (this list plus
+   > the RevenueCat set, with a verification checklist) is
+   > [WEBHOOK_EVENTS.md](WEBHOOK_EVENTS.md). `refund.succeeded` and `dispute.opened`
+   > are retry-critical — money has moved.
+
 ---
 
 ## 3. Wire the environment

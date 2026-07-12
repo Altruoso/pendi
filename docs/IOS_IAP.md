@@ -82,8 +82,14 @@ StoreKit 2 (iOS 15+; Android = Google Play Billing, see ANDROID_IAP.md)
    app never hard-locks).
 4. **RevenueCat**: app + entitlement `pendi_ai` attached to the product;
    server-side App Store Connect API key in RC. (All server wiring is #97.)
+   Configure **App Store Server Notifications** in App Store Connect pointed at
+   RevenueCat so renewals/cancellations/refunds reach RC, and enable the RC
+   webhook per [WEBHOOK_EVENTS.md](WEBHOOK_EVENTS.md) (which events + the
+   sandbox-delivery toggle).
 5. **Sandbox testers** (App Store Connect → Users) for device testing; during
-   development a StoreKit configuration file in Xcode also works.
+   development a StoreKit configuration file in Xcode also works. Sandbox
+   purchases only reach the backend if the RC webhook is set to deliver sandbox
+   events — see [WEBHOOK_EVENTS.md](WEBHOOK_EVENTS.md).
 
 ## Testing on the simulator (verified 2026-07-06, iPhone 17 Pro / iOS 26.5)
 
