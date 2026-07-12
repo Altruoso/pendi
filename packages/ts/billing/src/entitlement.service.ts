@@ -75,6 +75,7 @@ const DEFAULT_BILLING: BillingConfig = {
   default: { amount: 1000, currency: "USD", interval: "month" },
   regions: {},
   providerRefs: {},
+  storeRefs: {},
   enabled: true,
   sandboxUserIds: [],
 };
@@ -1239,10 +1240,17 @@ export class EntitlementService implements OnApplicationBootstrap {
       trialDays: cfg.trialDays,
       price,
       enabled: this.paymentsConfigured && cfg.enabled,
-      // Store product ids so a mobile client (IAP bridge present) can query
-      // StoreKit / Play for the real product instead of hardcoding the id.
-      appstoreProductId: cfg.providerRefs.appstore?.productId,
-      playstoreProductId: cfg.providerRefs.playstore?.productId,
+      // Store product ids keyed by platform so a mobile client (IAP bridge
+      // present) can query StoreKit / Play for the real product by its own
+      // platform, instead of hardcoding the id or branching on the store brand.
+      storeProductIds: {
+        ...(cfg.storeRefs.ios?.productId
+          ? { ios: cfg.storeRefs.ios.productId }
+          : {}),
+        ...(cfg.storeRefs.android?.productId
+          ? { android: cfg.storeRefs.android.productId }
+          : {}),
+      },
     };
   }
 

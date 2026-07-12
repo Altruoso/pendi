@@ -120,8 +120,8 @@ export async function loadStoreOffer(config: PublicBillingConfig): Promise<Store
 	if (!iap) return null;
 	const support = await iap.isSupported();
 	if (!support.supported || support.platform === 'unsupported') return null;
-	const productId =
-		support.platform === 'ios' ? config.appstoreProductId : config.playstoreProductId;
+	// Keyed by the client's own platform — no store-brand branch.
+	const productId = config.storeProductIds?.[support.platform];
 	if (!productId) return null;
 	const [product] = await iap.getProducts([productId]);
 	if (!product) return null;

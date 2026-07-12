@@ -17,6 +17,7 @@ import type {
 	BillingConfig,
 	BillingProviderKind,
 	LimitsConfig,
+	StorePlatform,
 	SubStatus,
 	SubscriptionRecord,
 	SubTier
@@ -167,8 +168,7 @@ export interface BillingAlertsView {
 	}>;
 	config: {
 		rcWebhookAuth: boolean;
-		appstoreProductId: boolean;
-		playstoreProductId: boolean;
+		storeProductIds: Partial<Record<StorePlatform, boolean>>;
 	};
 	/** Per-provider webhook delivery health, keyed by provider id (never
 	 *  per-provider fields). `lastWebhookAt` is the most recent webhook received

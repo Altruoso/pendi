@@ -406,7 +406,7 @@
 				<h2 class="text-sm font-semibold">Config health</h2>
 			</div>
 			<ul class="divide-y">
-				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – every RevenueCat webhook is rejected (401), so store renewals/cancellations/refunds only land via reconcile pulls.' }, { label: 'App Store product id', ok: v.config.appstoreProductId, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store product id', ok: v.config.playstoreProductId, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
+				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – every RevenueCat webhook is rejected (401), so store renewals/cancellations/refunds only land via reconcile pulls.' }, { label: 'App Store (iOS) product id', ok: !!v.config.storeProductIds?.ios, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store (Android) product id', ok: !!v.config.storeProductIds?.android, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
 					<li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
 						<span>{c.label}</span>
 						{#if c.ok}

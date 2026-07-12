@@ -4328,6 +4328,11 @@ export const isPaidProvider = (
 export const ManagementPlatform = z.enum(["web", "ios", "android", "none"]);
 export type ManagementPlatform = z.infer<typeof ManagementPlatform>;
 
+/** A store platform that sells the in-app subscription (the axis a store
+ *  product id is keyed by — NOT the store brand `appstore`/`playstore`). */
+export const StorePlatform = z.enum(["ios", "android"]);
+export type StorePlatform = z.infer<typeof StorePlatform>;
+
 /** Fields every provider source normalizes to, so `isSourceActive` is uniform. */
 const SubSourceBase = {
   status: SubStatus,
@@ -4585,9 +4590,17 @@ export const BillingConfig = z.object({
           priceIds: z.record(z.string(), z.string()).optional(),
         })
         .optional(),
-      appstore: z.object({ productId: z.string().optional() }).optional(),
-      playstore: z.object({ productId: z.string().optional() }).optional(),
     })
+    .default({}),
+  /** Store product ids keyed by STORE PLATFORM (ios/android), not the store
+   *  brand — a new store is a new key. Distinct from `providerRefs` (payment
+   *  providers): the platform is the axis a mobile client queries StoreKit/Play
+   *  with. */
+  storeRefs: z
+    .partialRecord(
+      StorePlatform,
+      z.object({ productId: z.string().optional() }),
+    )
     .default({}),
   enabled: z.boolean().default(true),
   /** QA escape hatch: userIds allowed to gain entitlement from SANDBOX store
@@ -4606,8 +4619,9 @@ export const PublicBillingConfig = z.object({
   trialDays: z.number(),
   price: BillingPrice,
   enabled: z.boolean(),
-  appstoreProductId: z.string().optional(),
-  playstoreProductId: z.string().optional(),
+  /** Store product ids keyed by platform (ios/android) — a mobile client reads
+   *  `storeProductIds[platform]` to query StoreKit/Play, no brand-named field. */
+  storeProductIds: z.partialRecord(StorePlatform, z.string()).optional(),
 });
 export type PublicBillingConfig = z.infer<typeof PublicBillingConfig>;
 

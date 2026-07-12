@@ -70,8 +70,8 @@
 			interval: pr.interval
 		}));
 		p.dodoProductId = c.providerRefs?.dodo?.productId ?? '';
-		p.appstoreProductId = c.providerRefs?.appstore?.productId ?? '';
-		p.playstoreProductId = c.providerRefs?.playstore?.productId ?? '';
+		p.appstoreProductId = c.storeRefs?.ios?.productId ?? '';
+		p.playstoreProductId = c.storeRefs?.android?.productId ?? '';
 		p.dodoPriceIds = Object.entries(c.providerRefs?.dodo?.priceIds ?? {}).map(
 			([region, priceId]) => ({
 				region,
@@ -156,12 +156,13 @@
 				: undefined;
 
 		const providerRefs: BillingConfig['providerRefs'] = {
-			...(dodo ? { dodo } : {}),
-			...(p.appstoreProductId.trim()
-				? { appstore: { productId: p.appstoreProductId.trim() } }
-				: {}),
+			...(dodo ? { dodo } : {})
+		};
+		// Store product ids keyed by platform (ios/android), not the store brand.
+		const storeRefs: BillingConfig['storeRefs'] = {
+			...(p.appstoreProductId.trim() ? { ios: { productId: p.appstoreProductId.trim() } } : {}),
 			...(p.playstoreProductId.trim()
-				? { playstore: { productId: p.playstoreProductId.trim() } }
+				? { android: { productId: p.playstoreProductId.trim() } }
 				: {})
 		};
 
@@ -175,6 +176,7 @@
 			},
 			regions,
 			providerRefs,
+			storeRefs,
 			enabled: p.enabled
 		};
 	}

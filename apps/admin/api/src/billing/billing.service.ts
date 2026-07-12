@@ -22,6 +22,7 @@ import {
   type BillingProviderKind,
   isSourceActive,
   LimitsConfig,
+  type StorePlatform,
   type SubStatus,
   type SubscriptionRecord,
   type SubTier,
@@ -184,8 +185,9 @@ export interface BillingAlertsView {
   /** Wiring health — an unset piece here silently breaks store billing. */
   config: {
     rcWebhookAuth: boolean;
-    appstoreProductId: boolean;
-    playstoreProductId: boolean;
+    /** Whether each store platform's product id is set (ios/android), keyed by
+     *  platform — never a per-store-brand field. */
+    storeProductIds: Partial<Record<StorePlatform, boolean>>;
   };
   /** Per-provider webhook delivery health — one entry per provider that
    *  delivers webhooks, keyed by provider id (never per-provider fields), so a
@@ -778,9 +780,10 @@ export class BillingService {
         rcWebhookAuth: !!this.env
           .get<string>('REVENUECAT_WEBHOOK_AUTH')
           ?.trim(),
-        appstoreProductId: !!billing.providerRefs?.appstore?.productId?.trim(),
-        playstoreProductId:
-          !!billing.providerRefs?.playstore?.productId?.trim(),
+        storeProductIds: {
+          ios: !!billing.storeRefs?.ios?.productId?.trim(),
+          android: !!billing.storeRefs?.android?.productId?.trim(),
+        },
       },
       webhooks,
       truncated: {
