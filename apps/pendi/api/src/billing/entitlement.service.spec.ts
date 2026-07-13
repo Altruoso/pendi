@@ -1821,8 +1821,45 @@ describe('EntitlementService timeline (#131)', () => {
       currency: 'usd',
       environment: 'production',
     });
-    // Composite idempotency id folds user+provider+eventId+status+expiry.
-    expect(row.id).toBe('u1:rc:evt-buy:active:2999-01-01T00:00:00.000Z');
+    // Idempotency id keys on the TRANSITION (provider + concept + status + sub +
+    // period), NOT the per-webhook eventId — so one cycle's several webhook
+    // deliveries collapse to a single row.
+    expect(row.id).toBe('u1:rc:purchase:active:na:2999-01-01T00:00:00.000Z');
+  });
+
+  it('collapses several webhook deliveries of ONE renewal cycle into a single timeline row', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    // A Dodo renewal fans out into distinct webhook events (subscription.renewed,
+    // then subscription.updated) — DIFFERENT eventIds, but the SAME normalized
+    // transition (active renewal of the same sub in the same billing period).
+    const base = {
+      provider: 'dodo' as const,
+      userId: 'u1',
+      status: 'active' as const,
+      subId: 'sub_1',
+      expiresAt: '2027-02-01T00:00:00.000Z',
+      environment: 'production' as const,
+      amount: 1000,
+      currency: 'usd',
+      timelineType: 'renewal' as const,
+    };
+    await svc.applyEvent({
+      ...base,
+      eventId: 'dodo:subscription.renewed:sub_1:t1',
+    });
+    await svc.applyEvent({
+      ...base,
+      eventId: 'dodo:subscription.updated:sub_1:t1',
+    });
+    // Both are applied (distinct eventIds → not a claim-level replay), but they
+    // resolve to the SAME timeline id, so the CREATE dedupe keeps just one row.
+    expect(m.timeline.append).toHaveBeenCalledTimes(2);
+    const [a, b] = m.timeline.append.mock.calls;
+    expect(a[0].id).toBe(b[0].id);
+    expect(a[0].id).toBe(
+      'u1:dodo:renewal:active:sub_1:2027-02-01T00:00:00.000Z',
+    );
   });
 
   it('does not append on a duplicate event id (replay dedupe at claim)', async () => {

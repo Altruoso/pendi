@@ -1732,13 +1732,14 @@ export class EntitlementService implements OnApplicationBootstrap {
     fromStatus: SubStatus | undefined,
     origin: BillingTimelineOrigin,
   ): Promise<void> {
+    const type = this.timelineTypeFor(evt, fromStatus);
     await this.timeline.append({
-      id: this.timelineId(userId, evt),
+      id: this.timelineId(userId, evt, type),
       userId,
       at: new Date().toISOString(),
       provider: evt.provider,
       store: evt.store,
-      type: this.timelineTypeFor(evt, fromStatus),
+      type,
       status: evt.status,
       fromStatus,
       environment: evt.environment,
@@ -1748,12 +1749,24 @@ export class EntitlementService implements OnApplicationBootstrap {
     });
   }
 
-  /** The timeline idempotency key. A real webhook eventId is globally unique,
-   *  but a reconcile eventId is weak (Dodo passes the constant "dodo-reconcile"
-   *  for every user), so fold in user + status + expiry: a repeated identical
-   *  reconcile dedupes, a real state change gets a fresh row. */
-  private timelineId(userId: string, evt: NormalizedSubEvent): string {
-    return `${userId}:${evt.provider}:${evt.eventId}:${evt.status}:${evt.expiresAt ?? "na"}`;
+  /** The timeline idempotency key. Keyed on the TRANSITION — provider + concept
+   *  + status + which subscription + billing period — NOT the per-webhook
+   *  eventId. One provider event (a Dodo renewal) fans out into several webhook
+   *  deliveries (`subscription.renewed` / `.updated` / `.active` /
+   *  `payment.succeeded`), each a distinct globally-unique eventId but all the
+   *  SAME normalized transition; keying on eventId logged one renewal three
+   *  times. The billing period (`expiresAt` = next_billing_date) is identical
+   *  across a cycle's events, so this collapses them into one row, while
+   *  DISTINCT cycles (new period), a new sub (`subId`), or a different concept
+   *  (renewal vs cancel) each still get their own. Also folds the weak reconcile
+   *  eventId (Dodo's constant "dodo-reconcile") into the same key, so a reconcile
+   *  of an already-recorded state dedupes instead of duplicating. */
+  private timelineId(
+    userId: string,
+    evt: NormalizedSubEvent,
+    type: BillingTimelineType,
+  ): string {
+    return `${userId}:${evt.provider}:${type}:${evt.status}:${evt.subId ?? "na"}:${evt.expiresAt ?? "na"}`;
   }
 
   /** Classify a normalized event for the timeline. Prefer the adapter's own
