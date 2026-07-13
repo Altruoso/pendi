@@ -38,6 +38,12 @@ export class BillingController {
     return this.billing.setBilling(body, admin);
   }
 
+  /** Env-seeded product-id defaults the pricing editor shows + resets to. */
+  @Get('pricing/defaults')
+  productDefaults(): { dodo?: string; ios?: string; android?: string } {
+    return this.billing.productIdDefaults();
+  }
+
   // ── Limits (config:limits) ──────────────────────────────────────────────────
 
   @Get('limits')

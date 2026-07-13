@@ -286,6 +286,14 @@ export class BillingService {
     return after;
   }
 
+  /** Env-seeded product-id defaults (read-only) for the pricing editor: it shows
+   *  these as the fallback and the per-field reset restores them. Sourced from
+   *  the shared entitlement writer so the env-default-then-override resolution
+   *  lives in ONE place (mirrored by the product API at consumption). */
+  productIdDefaults(): { dodo?: string; ios?: string; android?: string } {
+    return this.entitlement.productIdEnvDefaults();
+  }
+
   // ── Limits (config:limits) ──────────────────────────────────────────────────
 
   async getLimits(): Promise<LimitsConfig> {

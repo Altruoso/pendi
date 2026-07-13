@@ -122,6 +122,19 @@ export class EntitlementService implements OnApplicationBootstrap {
    * prod env typo must never disable the trial-abuse gate for real users.
    */
   private readonly trialReuseAllowed: boolean;
+  /**
+   * Env-seeded product-id defaults, keyed by the axis each consumer queries:
+   * `dodo` for the web checkout, `ios`/`android` for the store IAP (from
+   * DODO_PRODUCT_ID / APPSTORE_PRODUCT_ID / PLAYSTORE_PRODUCT_ID). The admin
+   * config (`providerRefs.dodo` / `storeRefs`) OVERRIDES these; an empty admin
+   * field falls back here, and the admin "reset" restores them. One source of
+   * truth so env-default-then-override stays coherent across all three platforms.
+   */
+  private readonly envProductIds: {
+    dodo?: string;
+    ios?: string;
+    android?: string;
+  };
 
   constructor(
     private readonly subs: SubscriptionRepository,
@@ -155,6 +168,29 @@ export class EntitlementService implements OnApplicationBootstrap {
     this.paymentsConfigured = Object.values(this.providers).some(
       (p) => p?.configured === true,
     );
+    const envId = (k: string): string | undefined =>
+      this.config.get<string>(k)?.trim() || undefined;
+    this.envProductIds = {
+      dodo: envId("DODO_PRODUCT_ID"),
+      ios: envId("APPSTORE_PRODUCT_ID"),
+      android: envId("PLAYSTORE_PRODUCT_ID"),
+    };
+  }
+
+  /** Env-seeded product-id defaults (read-only) for the admin pricing editor:
+   *  it shows these as the fallback and the per-field "reset" restores them. The
+   *  live values are resolved as `admin override || this default` at the point
+   *  each is consumed ({@link publicBillingConfig}, {@link resolveDodoProductId}). */
+  productIdEnvDefaults(): { dodo?: string; ios?: string; android?: string } {
+    return { ...this.envProductIds };
+  }
+
+  /** The effective Dodo checkout product id: the admin override
+   *  (`providerRefs.dodo.productId`) wins, else the DODO_PRODUCT_ID env seed.
+   *  Resolved at checkout time so an admin change takes effect without a redeploy. */
+  async resolveDodoProductId(): Promise<string | undefined> {
+    const cfg = await this.resolvedBilling();
+    return cfg.providerRefs?.dodo?.productId?.trim() || this.envProductIds.dodo;
   }
 
   /** Whether the subscription paywall is live (a payment provider is configured).
@@ -1235,21 +1271,22 @@ export class EntitlementService implements OnApplicationBootstrap {
   async publicBillingConfig(region?: string): Promise<PublicBillingConfig> {
     const cfg = await this.resolvedBilling();
     const price = (region && cfg.regions[region]) || cfg.default;
+    // Store product ids keyed by platform so a mobile client (IAP bridge
+    // present) can query StoreKit / Play for the real product by its own
+    // platform, instead of hardcoding the id or branching on the store brand.
+    // The admin override wins; an unset platform falls back to its env seed.
+    const iosProductId =
+      cfg.storeRefs.ios?.productId?.trim() || this.envProductIds.ios;
+    const androidProductId =
+      cfg.storeRefs.android?.productId?.trim() || this.envProductIds.android;
     // `enabled` gates the client checkout UI — off unless a provider is live.
     return {
       trialDays: cfg.trialDays,
       price,
       enabled: this.paymentsConfigured && cfg.enabled,
-      // Store product ids keyed by platform so a mobile client (IAP bridge
-      // present) can query StoreKit / Play for the real product by its own
-      // platform, instead of hardcoding the id or branching on the store brand.
       storeProductIds: {
-        ...(cfg.storeRefs.ios?.productId
-          ? { ios: cfg.storeRefs.ios.productId }
-          : {}),
-        ...(cfg.storeRefs.android?.productId
-          ? { android: cfg.storeRefs.android.productId }
-          : {}),
+        ...(iosProductId ? { ios: iosProductId } : {}),
+        ...(androidProductId ? { android: androidProductId } : {}),
       },
     };
   }

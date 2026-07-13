@@ -121,9 +121,15 @@ export function buildDodoAuthPlugin(
     createCustomerOnSignUp: true,
     use: [
       checkout({
-        products: dodo.productId
-          ? [{ productId: dodo.productId, slug: 'pendi' }]
-          : [],
+        // Resolve the product id at checkout time (not boot): the admin override
+        // in `providerRefs.dodo.productId` wins, else the DODO_PRODUCT_ID env
+        // seed — so changing the Dodo product in the admin dash takes effect
+        // without a redeploy. Same env-default-then-override model the store
+        // product ids use (storeRefs / storeProductIds).
+        products: async () => {
+          const productId = await ent.resolveDodoProductId();
+          return productId ? [{ productId, slug: 'pendi' }] : [];
+        },
         successUrl: dodo.successUrl,
         authenticatedUsersOnly: true,
       }),

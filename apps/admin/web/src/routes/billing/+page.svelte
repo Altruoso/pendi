@@ -9,7 +9,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import * as Table from '@pendi/ui/table';
 	import * as Select from '@pendi/ui/select';
-	import { Plus, X } from '@lucide/svelte';
+	import { Plus, RotateCcw, X } from '@lucide/svelte';
 	import {
 		adminApi,
 		AdminApiError,
@@ -44,6 +44,32 @@
 		dodoPriceIds: [] as Array<{ region: string; priceId: string }>,
 		updatedAt: '' as string | undefined
 	});
+
+	// Env-seeded product-id defaults (read-only). Each field falls back to these
+	// when left blank; the per-field reset restores them. Keyed by platform axis.
+	let productDefaults = $state<{ dodo?: string; ios?: string; android?: string }>({});
+	// The three product-id fields, each tied to its env-default key, so the
+	// input + reset button + hint render from one list (no per-field duplication).
+	const productFields = [
+		{ id: 'dodo-product', label: 'Dodo product id', key: 'dodoProductId', envKey: 'dodo' },
+		{
+			id: 'appstore-product',
+			label: 'App Store product id',
+			key: 'appstoreProductId',
+			envKey: 'ios'
+		},
+		{
+			id: 'playstore-product',
+			label: 'Play Store product id',
+			key: 'playstoreProductId',
+			envKey: 'android'
+		}
+	] as const;
+
+	/** Reset a product-id field to its env seed (the "safe rollback to env"). */
+	function resetToEnv(field: (typeof productFields)[number]) {
+		p[field.key] = productDefaults[field.envKey] ?? '';
+	}
 
 	// ── Per-tier limits ─────────────────────────────────────────────────────────
 	let lim = $state<
@@ -95,9 +121,14 @@
 	async function load() {
 		loading = true;
 		try {
-			const [pricing, limits] = await Promise.all([adminApi.getPricing(), adminApi.getLimits()]);
+			const [pricing, limits, defaults] = await Promise.all([
+				adminApi.getPricing(),
+				adminApi.getLimits(),
+				adminApi.getProductDefaults()
+			]);
 			loadPricing(pricing);
 			loadLimits(limits);
+			productDefaults = defaults;
 		} catch (e) {
 			toast.error(errMsg(e));
 		} finally {
@@ -385,27 +416,44 @@
 			<!-- Provider references -->
 			<div class="space-y-3 border-t pt-4">
 				<h3 class="text-sm font-medium">Provider references</h3>
+				<p class="text-xs text-muted-foreground">
+					The product id the checkout actually uses. Left blank, each falls back to its env default;
+					the reset button restores that default.
+				</p>
 				<div class="grid gap-4 sm:grid-cols-3">
-					<div class="space-y-1.5">
-						<Label for="dodo-product">Dodo product id</Label>
-						<Input id="dodo-product" bind:value={p.dodoProductId} disabled={savingPricing} />
-					</div>
-					<div class="space-y-1.5">
-						<Label for="appstore-product">App Store product id</Label>
-						<Input
-							id="appstore-product"
-							bind:value={p.appstoreProductId}
-							disabled={savingPricing}
-						/>
-					</div>
-					<div class="space-y-1.5">
-						<Label for="playstore-product">Play Store product id</Label>
-						<Input
-							id="playstore-product"
-							bind:value={p.playstoreProductId}
-							disabled={savingPricing}
-						/>
-					</div>
+					{#each productFields as f (f.id)}
+						{@const envDefault = productDefaults[f.envKey]}
+						{@const usingDefault = !p[f.key].trim()}
+						<div class="space-y-1.5">
+							<Label for={f.id}>{f.label}</Label>
+							<div class="flex items-center gap-1.5">
+								<Input
+									id={f.id}
+									class="flex-1"
+									placeholder={envDefault ?? 'not set'}
+									bind:value={p[f.key]}
+									disabled={savingPricing}
+								/>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									aria-label="Reset to env default"
+									title={envDefault ? `Reset to env default (${envDefault})` : 'No env default set'}
+									disabled={savingPricing || !envDefault || p[f.key] === envDefault}
+									onclick={() => resetToEnv(f)}
+								>
+									<RotateCcw />
+								</Button>
+							</div>
+							<p class="text-xs text-muted-foreground">
+								{#if envDefault}
+									Env default: <code>{envDefault}</code>{usingDefault ? ' (in use)' : ''}
+								{:else}
+									No env default
+								{/if}
+							</p>
+						</div>
+					{/each}
 				</div>
 
 				<div class="space-y-2">

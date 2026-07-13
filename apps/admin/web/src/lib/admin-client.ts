@@ -433,6 +433,10 @@ export const adminApi = {
 	// exclusively by setSandboxTester (the server strips it defensively too).
 	setPricing: (body: Omit<BillingConfig, 'sandboxUserIds'>) =>
 		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
+	// Env-seeded product-id defaults (read-only): the pricing editor shows these
+	// as the per-platform fallback and each field's reset restores them.
+	getProductDefaults: () =>
+		request<{ dodo?: string; ios?: string; android?: string }>('/billing/pricing/defaults'),
 	getLimits: () => request<LimitsConfig>('/billing/limits'),
 	setLimits: (body: LimitsConfig) =>
 		request<LimitsConfig>('/billing/limits', { method: 'PUT', body: JSON.stringify(body) }),
