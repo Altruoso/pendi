@@ -30,6 +30,7 @@ class ConnStore {
 	localProfileName = $state<string | undefined>(undefined);
 	loaded = $state(false);
 	#store: Store | null = null;
+	#defaultApiUrl = '';
 
 	/** Onboarded and usable: local mode, or a remote mode with a session. */
 	get configured(): boolean {
@@ -38,6 +39,7 @@ class ConnStore {
 
 	async init(defaultApiUrl: string): Promise<void> {
 		if (this.loaded) return;
+		this.#defaultApiUrl = defaultApiUrl;
 		if (isTauri()) {
 			const { load } = await import('@tauri-apps/plugin-store');
 			this.#store = await load(FILE, { autoSave: true, defaults: {} });
@@ -70,16 +72,13 @@ class ConnStore {
 		// + profile markers stay on disk, dormant, so re-enabling the feature in
 		// a dev build resumes them untouched.
 		if (this.mode === 'local' && !LOCAL_MODE_ENABLED) this.mode = null;
-		// Cloudflare quick tunnels are single-session: a persisted
-		// *.trycloudflare.com URL from a previous `tauri dev` run is dead by
-		// definition. Re-point at this build's PUBLIC_API_URL (the live
-		// tunnel) and heal the store — the token stays valid, since it's the
-		// same API behind a new hostname.
-		if (
-			/^https:\/\/[a-z0-9-]+\.trycloudflare\.com(\/api)?\/?$/i.test(this.apiUrl) &&
-			defaultApiUrl &&
-			this.apiUrl !== defaultApiUrl
-		) {
+		// The baked PUBLIC_API_URL is the ONLY backend for hosted mode; a custom
+		// URL applies solely in self-hosted ('custom') mode. Heal any persisted
+		// hosted / logged-out apiUrl back to THIS build's default, so a stale value
+		// — a prior prod build's URL, or a dead *.trycloudflare.com dev tunnel —
+		// can never override the baked one. The session token stays valid: it's the
+		// same official API, possibly behind a new hostname.
+		if (this.mode !== 'custom' && defaultApiUrl && this.apiUrl !== defaultApiUrl) {
 			this.apiUrl = defaultApiUrl;
 			await this.#persist();
 		}
@@ -136,11 +135,15 @@ class ConnStore {
 	}
 
 	async reset(): Promise<void> {
-		// Only the session is dropped — mode and token. `hasLocalProfile`/
-		// `localProfileName` stay so a logged-out device can still resume the
-		// embedded profile (the local db itself is never touched here).
+		// Drop the session (mode + token) AND re-point at the baked default URL: a
+		// logout must return to the official backend so the next hosted sign-in —
+		// including OAuth, which reads the runtime apiUrl — can't run against a
+		// stale custom / prior-prod URL. `hasLocalProfile`/`localProfileName` stay
+		// so a logged-out device can still resume the embedded profile (the local
+		// db itself is never touched here).
 		this.mode = null;
 		this.token = undefined;
+		this.apiUrl = this.#defaultApiUrl;
 		await this.#persist();
 	}
 

@@ -400,6 +400,15 @@
 		void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' }));
 	});
 
+	// Entitlement can arrive WHILE the upsell is showing — a store purchase, an
+	// access-code redeem, or a `subscription.changed` SSE re-hydrate all flip
+	// `aiEntitled` true. Re-resolve the view in place so the chat replaces the
+	// paywall without a page remount. loadChat sets view='ready', so the guard
+	// stops this re-firing once resolved.
+	$effect(() => {
+		if (subscription.aiEntitled && view === 'upsell') void loadChat();
+	});
+
 	onMount(async () => {
 		// Pick the dictation backend (native STT bridge → Web Speech → none).
 		dictation = createDictation(
