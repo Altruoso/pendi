@@ -175,7 +175,14 @@ export class DodoBillingProvider implements BillingProvider {
       );
       return null;
     }
-    return this.mapSubscription(sub, userId, eventId, statusHint, reversal);
+    return this.mapSubscription(
+      sub,
+      userId,
+      eventId,
+      statusHint,
+      reversal,
+      payload.type,
+    );
   }
 
   /** Whether this user already has a stored Dodo source (any status). */
@@ -208,6 +215,7 @@ export class DodoBillingProvider implements BillingProvider {
     eventId: string,
     statusHint?: SubStatus,
     reversal = false,
+    eventType?: string,
   ): NormalizedSubEvent {
     // `@dodopayments/better-auth` zod-transforms these into Date objects before
     // the handler runs, but our fields (and the stored source) are ISO strings —
@@ -247,32 +255,41 @@ export class DodoBillingProvider implements BillingProvider {
       status === "grace"
         ? new Date(Date.now() + DODO_GRACE_WINDOW_MS).toISOString()
         : undefined;
-    // Timeline classification (money-agnostic concept). purchase vs renewal keys
-    // off whether Dodo has billed this sub before; amount rides charge events only.
-    const timelineType: BillingTimelineType | undefined =
-      status === "refunded"
-        ? "refund"
-        : status === "disputed"
-          ? "dispute"
-          : status === "grace"
-            ? "grace"
-            : status === "canceled"
-              ? "cancel"
-              : status === "expired"
-                ? "expire"
-                : status === "active" || status === "trialing"
-                  ? reversal
-                    ? "uncancel"
-                    : s.previous_billing_date
-                      ? "renewal"
-                      : "purchase"
-                  : undefined;
+    // Timeline classification (money-agnostic concept). The non-active statuses
+    // read straight off `status`. For active/trialing, purchase-vs-renewal keys
+    // off the WEBHOOK TYPE — like RC's INITIAL_PURCHASE vs RENEWAL — NOT
+    // `previous_billing_date`: Dodo populates that even on a NEW subscription's
+    // first charge, so the old heuristic mislabeled every activation (incl. a
+    // rebuy after expiry) as a renewal. `subscription.active` = a subscription
+    // becoming active (new sub / rebuy) = purchase; `subscription.renewed` = a
+    // recurring renewal. The redundant re-affirmation deliveries that ride along
+    // with one charge (`payment.succeeded`, generic `subscription.updated`) don't
+    // assert either — suppress their timeline row so a single cycle can't split
+    // into purchase + renewal; the lifecycle event owns the row. Reconcile-via-
+    // GET (no webhook type) defers to the engine's prior-status classifier.
+    const chargeBearing = status === "active" || status === "trialing";
+    const isRedundantActive =
+      chargeBearing &&
+      (eventType === "payment.succeeded" ||
+        eventType === "subscription.updated");
+    let timelineType: BillingTimelineType | undefined;
+    if (status === "refunded") timelineType = "refund";
+    else if (status === "disputed") timelineType = "dispute";
+    else if (status === "grace") timelineType = "grace";
+    else if (status === "canceled") timelineType = "cancel";
+    else if (status === "expired") timelineType = "expire";
+    else if (chargeBearing) {
+      if (reversal) timelineType = "uncancel";
+      else if (eventType === "subscription.renewed") timelineType = "renewal";
+      else if (eventType === "subscription.active") timelineType = "purchase";
+      // payment.succeeded / subscription.updated → suppressed below; anything
+      // else (reconcile) stays undefined so the engine classifies by prior state.
+    }
     const rawAmount = s.total_amount ?? s.recurring_pre_tax_amount;
+    // Amount rides any charge-bearing event, not the derived timelineType (which
+    // may now be undefined/deferred for a rebuy the engine will call a purchase).
     const amount =
-      (timelineType === "purchase" || timelineType === "renewal") &&
-      typeof rawAmount === "number"
-        ? rawAmount
-        : undefined;
+      chargeBearing && typeof rawAmount === "number" ? rawAmount : undefined;
     return {
       provider: "dodo",
       userId,
@@ -295,6 +312,7 @@ export class DodoBillingProvider implements BillingProvider {
       amount,
       currency: amount != null ? (s.currency ?? undefined) : undefined,
       timelineType,
+      timelineSuppress: isRedundantActive || undefined,
       // Only the dispute-won handler passes reversal=true; it alone may lift a
       // sticky disputed source (a bare reconcile never sets this).
       reversal: reversal || undefined,

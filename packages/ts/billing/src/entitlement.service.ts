@@ -1732,6 +1732,10 @@ export class EntitlementService implements OnApplicationBootstrap {
     fromStatus: SubStatus | undefined,
     origin: BillingTimelineOrigin,
   ): Promise<void> {
+    // A redundant delivery (Dodo's payment.succeeded / generic
+    // subscription.updated re-affirming an activation the lifecycle event
+    // already recorded) applies to entitlement but must not add a timeline row.
+    if (evt.timelineSuppress) return;
     const type = this.timelineTypeFor(evt, fromStatus);
     await this.timeline.append({
       id: this.timelineId(userId, evt, type),

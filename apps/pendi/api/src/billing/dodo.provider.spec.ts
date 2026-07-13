@@ -284,10 +284,16 @@ describe('DodoBillingProvider.buildEvent payload families', () => {
 });
 
 describe('DodoBillingProvider.buildEvent timeline enrichment', () => {
-  const active = (data: Record<string, unknown>, hint = 'active') =>
+  // Build a webhook of a given TYPE — purchase-vs-renewal is decided by the
+  // webhook type, so the type is the interesting axis here.
+  const evtOf = (
+    type: string,
+    data: Record<string, unknown> = {},
+    hint = 'active',
+  ) =>
     makeProvider().buildEvent(
       {
-        type: 'subscription.active',
+        type,
         timestamp: '2026-01-01T00:00:00.000Z',
         data: {
           subscription_id: 'sub_1',
@@ -302,9 +308,13 @@ describe('DodoBillingProvider.buildEvent timeline enrichment', () => {
       hint as never,
     );
 
-  it('carries a first-charge amount (minor units, pass-through) + currency as a purchase', async () => {
-    const evt = await active({
-      previous_billing_date: null, // never billed → purchase
+  it('classifies subscription.active as a PURCHASE even when previous_billing_date is set (rebuy after expiry)', async () => {
+    // The reported bug: Dodo populates previous_billing_date on a new sub's
+    // first charge too, so the old heuristic called a fresh rebuy a "renewal".
+    // The webhook TYPE (subscription.active = a sub becoming active) is
+    // authoritative, like RC's INITIAL_PURCHASE.
+    const evt = await evtOf('subscription.active', {
+      previous_billing_date: '2026-01-01T00:00:00.000Z', // has prior billing, yet still a purchase
       total_amount: 1000,
       currency: 'usd',
     });
@@ -313,29 +323,46 @@ describe('DodoBillingProvider.buildEvent timeline enrichment', () => {
     expect(evt?.currency).toBe('usd');
   });
 
-  it('classifies an already-billed sub as a renewal and keeps the amount', async () => {
-    const evt = await active({
-      previous_billing_date: '2026-01-01T00:00:00.000Z', // billed before → renewal
-      total_amount: 1000,
-      currency: 'usd',
-    });
-    expect(evt?.timelineType).toBe('renewal');
-    expect(evt?.amount).toBe(1000);
-  });
-
-  it('falls back to recurring_pre_tax_amount when total_amount is absent', async () => {
-    const evt = await active({
+  it('classifies subscription.renewed as a RENEWAL and keeps the amount', async () => {
+    const evt = await evtOf('subscription.renewed', {
       previous_billing_date: '2026-01-01T00:00:00.000Z',
-      recurring_pre_tax_amount: 850,
+      recurring_pre_tax_amount: 850, // falls back when total_amount absent
       currency: 'eur',
     });
+    expect(evt?.timelineType).toBe('renewal');
     expect(evt?.amount).toBe(850);
     expect(evt?.currency).toBe('eur');
   });
 
-  it('omits amount + currency on a non-charge transition (cancel keeps no price)', async () => {
-    const evt = await active({
+  it('suppresses the timeline row for the redundant re-affirmation deliveries', async () => {
+    // payment.succeeded and the generic subscription.updated ride along with one
+    // charge and re-assert an active state the lifecycle event already recorded;
+    // they must not add a second (conflicting) timeline row.
+    const pay = await evtOf('payment.succeeded', { total_amount: 1000 });
+    expect(pay?.timelineSuppress).toBe(true);
+    const upd = await evtOf('subscription.updated', {
       previous_billing_date: '2026-01-01T00:00:00.000Z',
+    });
+    expect(upd?.timelineSuppress).toBe(true);
+    // Entitlement still applies them — only the timeline row is spared.
+    expect(pay?.status).toBe('active');
+  });
+
+  it('a subscription.updated that CANCELS still records its transition (not suppressed)', async () => {
+    // Dodo delivers a cancellation-scheduled as subscription.updated with the
+    // canceled hint; only the redundant ACTIVE re-affirmations are suppressed.
+    const evt = await evtOf(
+      'subscription.updated',
+      { cancel_at_next_billing_date: true },
+      'canceled',
+    );
+    expect(evt?.status).toBe('canceled');
+    expect(evt?.timelineType).toBe('cancel');
+    expect(evt?.timelineSuppress).toBeUndefined();
+  });
+
+  it('omits amount + currency on a non-charge transition (cancel keeps no price)', async () => {
+    const evt = await evtOf('subscription.cancellation_scheduled', {
       cancel_at_next_billing_date: true, // → canceled
       total_amount: 1000,
       currency: 'usd',

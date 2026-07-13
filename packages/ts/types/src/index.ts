@@ -4486,6 +4486,13 @@ export const NormalizedSubEvent = z.object({
    *  `INITIAL_PURCHASE` → `purchase`). The capture hook falls back to a
    *  status-transition heuristic when absent. */
   timelineType: BillingTimelineType.optional(),
+  /** Skip the per-user timeline row for this event — set by an adapter for a
+   *  REDUNDANT delivery that carries no distinct transition (e.g. Dodo's
+   *  `payment.succeeded` / generic `subscription.updated`, which re-affirm an
+   *  activation the `subscription.active`/`.renewed` event already recorded).
+   *  Entitlement still applies the event; only the timeline is spared a
+   *  duplicate/conflicting row. Never set for a real state change. */
+  timelineSuppress: z.boolean().optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
 
