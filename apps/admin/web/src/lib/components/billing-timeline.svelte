@@ -15,7 +15,8 @@
 		UserCog,
 		FlaskConical,
 		StickyNote,
-		CircleX
+		CircleX,
+		LoaderCircle
 	} from '@lucide/svelte';
 	import type { LucideIcon } from '@lucide/svelte';
 	import { tick } from 'svelte';
@@ -225,7 +226,10 @@
 
 <div class="space-y-3">
 	{#if loading && entries.length === 0}
-		<p class="text-xs text-muted-foreground">Loading history…</p>
+		<div class="flex items-center gap-2 text-xs text-muted-foreground">
+			<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
+			<span>Loading history…</span>
+		</div>
 	{:else if error && entries.length === 0}
 		<div
 			class="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs"
@@ -315,7 +319,12 @@
 			<!-- sentinel: pulls the next page as it approaches view -->
 			<div bind:this={sentinel} class="h-px" aria-hidden="true"></div>
 			{#if loadingMore}
-				<p class="py-2 text-center text-xs text-muted-foreground">Loading…</p>
+				<div
+					class="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground"
+				>
+					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
+					<span>Loading more…</span>
+				</div>
 			{/if}
 		</div>
 	{/if}
