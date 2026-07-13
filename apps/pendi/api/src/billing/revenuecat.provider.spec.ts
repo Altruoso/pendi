@@ -472,3 +472,70 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     });
   });
 });
+
+/**
+ * Timeline enrichment (#131): the webhook path carries a normalized charge
+ * amount (minor units) + currency + a faithful `timelineType`, so the per-user
+ * feed can show "Renewal · $9.99" without a second lookup. Amount is
+ * observability only — never read for entitlement.
+ */
+describe('RevenueCatBillingProvider.parseWebhook timeline enrichment', () => {
+  const parse = (event: Record<string, unknown>) =>
+    makeProvider('sk_test').parseWebhook({ event }) as Record<string, unknown>;
+
+  it('normalizes purchased price (major → minor units) + currency + type', () => {
+    const evt = parse({
+      type: 'INITIAL_PURCHASE',
+      app_user_id: 'u1',
+      product_id: 'app.pendi.ai.monthly',
+      price_in_purchased_currency: 9.99,
+      currency: 'USD',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBe(999);
+    expect(evt.currency).toBe('USD');
+    expect(evt.timelineType).toBe('purchase');
+  });
+
+  it('prefers purchased currency over the USD `price`, falling back when absent', () => {
+    const both = parse({
+      type: 'RENEWAL',
+      app_user_id: 'u1',
+      price: 10,
+      price_in_purchased_currency: 8.5,
+      currency: 'EUR',
+      environment: 'PRODUCTION',
+    });
+    expect(both.amount).toBe(850);
+    expect(both.timelineType).toBe('renewal');
+    const usdOnly = parse({
+      type: 'RENEWAL',
+      app_user_id: 'u1',
+      price: 12,
+      environment: 'PRODUCTION',
+    });
+    expect(usdOnly.amount).toBe(1200);
+  });
+
+  it('omits amount on a non-charge event but still classifies the type', () => {
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'UNSUBSCRIBE',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBeUndefined();
+    expect(evt.timelineType).toBe('cancel');
+  });
+
+  it('classifies a store refund as `refund` regardless of the RC event type', () => {
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'CUSTOMER_SUPPORT',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.status).toBe('refunded');
+    expect(evt.timelineType).toBe('refund');
+  });
+});

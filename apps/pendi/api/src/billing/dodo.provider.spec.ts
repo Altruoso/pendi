@@ -282,3 +282,66 @@ describe('DodoBillingProvider.buildEvent payload families', () => {
     expect(typeof evt?.graceUntil).toBe('string');
   });
 });
+
+describe('DodoBillingProvider.buildEvent timeline enrichment', () => {
+  const active = (data: Record<string, unknown>, hint = 'active') =>
+    makeProvider().buildEvent(
+      {
+        type: 'subscription.active',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        data: {
+          subscription_id: 'sub_1',
+          status: 'active',
+          trial_period_days: 0,
+          next_billing_date: '2026-02-01T00:00:00.000Z',
+          customer: { customer_id: 'cus_1' },
+          metadata: { userId: 'u1' },
+          ...data,
+        },
+      } as never,
+      hint as never,
+    );
+
+  it('carries a first-charge amount (minor units, pass-through) + currency as a purchase', async () => {
+    const evt = await active({
+      previous_billing_date: null, // never billed → purchase
+      total_amount: 1000,
+      currency: 'usd',
+    });
+    expect(evt?.timelineType).toBe('purchase');
+    expect(evt?.amount).toBe(1000); // Dodo is already minor units — no ×100
+    expect(evt?.currency).toBe('usd');
+  });
+
+  it('classifies an already-billed sub as a renewal and keeps the amount', async () => {
+    const evt = await active({
+      previous_billing_date: '2026-01-01T00:00:00.000Z', // billed before → renewal
+      total_amount: 1000,
+      currency: 'usd',
+    });
+    expect(evt?.timelineType).toBe('renewal');
+    expect(evt?.amount).toBe(1000);
+  });
+
+  it('falls back to recurring_pre_tax_amount when total_amount is absent', async () => {
+    const evt = await active({
+      previous_billing_date: '2026-01-01T00:00:00.000Z',
+      recurring_pre_tax_amount: 850,
+      currency: 'eur',
+    });
+    expect(evt?.amount).toBe(850);
+    expect(evt?.currency).toBe('eur');
+  });
+
+  it('omits amount + currency on a non-charge transition (cancel keeps no price)', async () => {
+    const evt = await active({
+      previous_billing_date: '2026-01-01T00:00:00.000Z',
+      cancel_at_next_billing_date: true, // → canceled
+      total_amount: 1000,
+      currency: 'usd',
+    });
+    expect(evt?.timelineType).toBe('cancel');
+    expect(evt?.amount).toBeUndefined();
+    expect(evt?.currency).toBeUndefined();
+  });
+});

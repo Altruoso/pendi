@@ -11,6 +11,7 @@ import {
   AiUsageRepository,
   BillingConfigRepository,
   BillingEventRepository,
+  BillingTimelineRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -19,6 +20,9 @@ import {
 import {
   type BillingProviderKind,
   BillingConfig,
+  type BillingTimelineEvent,
+  type BillingTimelineOrigin,
+  type BillingTimelineType,
   type EntitlementDTO,
   isSourceActive,
   LimitsConfig,
@@ -149,6 +153,11 @@ export class EntitlementService implements OnApplicationBootstrap {
     private readonly realtime: BillingRealtime,
     private readonly config: ConfigService,
     private readonly providers: BillingProviderMap,
+    // #131: append-only per-user event history. Injected LAST — every
+    // construction site (the shared nest-providers factory + the spec build())
+    // must pass it in this position; a transposed list type-checks but breaks
+    // money paths at runtime.
+    private readonly timeline: BillingTimelineRepository,
   ) {
     this.isProd = (this.config.get<string>("NODE_ENV") ?? "") === "production";
     this.trialReuseAllowed =
@@ -667,7 +676,7 @@ export class EntitlementService implements OnApplicationBootstrap {
             this.sourceKeyFor(remote)
           ] as { status?: SubStatus; subId?: string } | undefined;
           if (this.mayWriteOverRevocation(prior, remote)) {
-            await this.writeFromEvent(userId, remote);
+            await this.writeFromEvent(userId, remote, "reconcile");
             // Chargebacks flag abuse; plain refunds revoke without flagging (see applyEvent).
             if (remote.status === "disputed") {
               const email = await this.users.emailById(userId);
@@ -1093,7 +1102,7 @@ export class EntitlementService implements OnApplicationBootstrap {
           (await this.sandboxAllowed(remote)) &&
           this.mayWriteOverRevocation(prior, remote)
         ) {
-          await this.writeFromEvent(userId, remote);
+          await this.writeFromEvent(userId, remote, "cron");
           await this.bustEntitlement(userId);
           this.realtime.emitToUser(userId, { type: "subscription.changed" });
           return;
@@ -1397,6 +1406,7 @@ export class EntitlementService implements OnApplicationBootstrap {
   private async writeFromEvent(
     userId: string,
     evt: NormalizedSubEvent,
+    origin: BillingTimelineOrigin = "webhook",
   ): Promise<void> {
     const key = this.sourceKeyFor(evt);
     const source = this.eventToSource(evt);
@@ -1523,6 +1533,15 @@ export class EntitlementService implements OnApplicationBootstrap {
       sources: { ...(rec as SubscriptionRecord).sources, [key]: source },
     } as SubscriptionRecord;
     await this.persist(userId, { sources: { [key]: source } }, merged);
+    // #131: record the transition AFTER a successful persist, so a failed write
+    // never logs a phantom event (a provider retry re-runs writeFromEvent and
+    // the composite id dedupes). Strictly best-effort — a timeline write must
+    // never break, block, or fail the money path.
+    await this.captureTimeline(userId, evt, prior?.status, origin).catch((e) =>
+      this.log.warn(
+        `timeline capture failed for ${userId} ${evt.eventId}: ${String(e)}`,
+      ),
+    );
   }
 
   /**
@@ -1633,6 +1652,145 @@ export class EntitlementService implements OnApplicationBootstrap {
           "This user has two live store subscriptions at once (e.g. family sharing / cross-store). Only the user can cancel a store subscription, in the App Store / Google Play.",
         );
       }
+    }
+  }
+
+  /**
+   * LOCAL drift heal (#131): re-derive tier/aiEntitled from the record's OWN
+   * sources and persist ONLY when they disagree with what's stored — the local
+   * staleness the roster surfaces between reconcile crons (a lapsed grace
+   * window, an expired source whose cached flags were never recomputed), NOT a
+   * provider mismatch. Never calls a provider.
+   *
+   * Money-safe by construction: `summarizeSubscription` treats
+   * refunded/disputed/expired/lapsed as inactive, so this can only move stored
+   * flags TOWARD the safe derived value — never resurrect a revoked user or
+   * re-grant over a sticky revocation (that stays the province of `reconcile` +
+   * `mayWriteOverRevocation`).
+   *
+   * Loop-proof: `persist` writes exactly `deriveTier`/`recEntitled`, which are
+   * the SAME derivation `summarizeSubscription` uses here (deriveTier ===
+   * summary.effectiveTier; recEntitled === summary.aiEntitledNow), so once
+   * healed the next call finds no drift → no write → no SSE. Runs under the same
+   * per-user apply lock as a webhook, so a mid-flight event is never clobbered.
+   * Returns true when it corrected drift. Best-effort; never throws.
+   */
+  async reconcileLocal(
+    userId: string,
+    origin: BillingTimelineOrigin = "reconcile",
+  ): Promise<boolean> {
+    const lockKey = `billing:apply:${userId}`;
+    // Acquire FIRST so the read-modify-write is atomic vs a concurrent webhook.
+    // 'held' → an event is mid-flight and authoritative, skip. 'unavailable'
+    // (Valkey down) → proceed lock-free; the write is convergent and idempotent.
+    const lock = await this.cache
+      .tryAcquireLock(lockKey, APPLY_LOCK_TTL_SEC)
+      .catch(() => "unavailable" as const);
+    if (lock === "held") return false;
+    try {
+      const rec = await this.subs.get(userId);
+      if (!rec) return false;
+      const now = Date.now();
+      const s = summarizeSubscription(rec, now);
+      const drifted =
+        s.aiEntitledNow !== rec.aiEntitled ||
+        s.effectiveTier !== (rec.tier ?? "free");
+      if (!drifted) return false; // the loop-breaker: no write, no SSE
+      await this.persist(userId, {}, rec); // re-derives tier/aiEntitled/mgmt, busts, SSE
+      const prov: BillingProviderKind =
+        s.activeSource ??
+        (Object.keys(rec.sources ?? {})[0] as
+          | BillingProviderKind
+          | undefined) ??
+        "comp";
+      await this.timeline
+        .append({
+          id: `local:${userId}:${now}`,
+          userId,
+          at: new Date(now).toISOString(),
+          provider: prov,
+          type: "reconciled",
+          status: s.displayStatus ?? "expired",
+          environment: "production",
+          origin,
+          note: `local recompute: ${rec.tier ?? "free"}/${rec.aiEntitled} -> ${s.effectiveTier}/${s.aiEntitledNow}`,
+        })
+        .catch(() => undefined);
+      return true;
+    } finally {
+      if (lock === "acquired")
+        await this.cache.del(lockKey).catch(() => undefined);
+    }
+  }
+
+  /** Append one normalized timeline row for a just-applied transition (#131).
+   *  Best-effort, idempotent via the composite id — never throws into the
+   *  caller (the write already landed; the log is observability only). */
+  private async captureTimeline(
+    userId: string,
+    evt: NormalizedSubEvent,
+    fromStatus: SubStatus | undefined,
+    origin: BillingTimelineOrigin,
+  ): Promise<void> {
+    await this.timeline.append({
+      id: this.timelineId(userId, evt),
+      userId,
+      at: new Date().toISOString(),
+      provider: evt.provider,
+      store: evt.store,
+      type: this.timelineTypeFor(evt, fromStatus),
+      status: evt.status,
+      fromStatus,
+      environment: evt.environment,
+      amount: evt.amount,
+      currency: evt.currency,
+      origin,
+    });
+  }
+
+  /** The timeline idempotency key. A real webhook eventId is globally unique,
+   *  but a reconcile eventId is weak (Dodo passes the constant "dodo-reconcile"
+   *  for every user), so fold in user + status + expiry: a repeated identical
+   *  reconcile dedupes, a real state change gets a fresh row. */
+  private timelineId(userId: string, evt: NormalizedSubEvent): string {
+    return `${userId}:${evt.provider}:${evt.eventId}:${evt.status}:${evt.expiresAt ?? "na"}`;
+  }
+
+  /** Classify a normalized event for the timeline. Prefer the adapter's own
+   *  faithful `timelineType`; else derive from the status transition. */
+  private timelineTypeFor(
+    evt: NormalizedSubEvent,
+    prior: SubStatus | undefined,
+  ): BillingTimelineType {
+    if (evt.timelineType) return evt.timelineType;
+    switch (evt.status) {
+      case "refunded":
+        return "refund";
+      case "disputed":
+        return "dispute";
+      case "grace":
+      case "paused":
+        return "grace";
+      case "expired":
+        return "expire";
+      case "canceled":
+        return "cancel";
+      case "trialing":
+        return prior === "trialing" ? "renewal" : "purchase";
+      case "active":
+        if (evt.reversal) return "uncancel";
+        if (evt.freshPurchase) return "purchase";
+        if (prior === "canceled") return "uncancel";
+        if (
+          !prior ||
+          prior === "expired" ||
+          prior === "refunded" ||
+          prior === "disputed"
+        )
+          return "purchase";
+        return "renewal";
+      default:
+        return "reconciled";
     }
   }
 

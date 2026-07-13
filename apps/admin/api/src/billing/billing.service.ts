@@ -10,6 +10,7 @@ import {
   AiUsageRepository,
   BillingAlertRepository,
   BillingConfigRepository,
+  BillingTimelineRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -27,6 +28,8 @@ import {
   type SubStatus,
   type SubscriptionRecord,
   type SubTier,
+  type UserTimelineEntry,
+  type UserTimelineView,
 } from '@pendi/types';
 import {
   type CancelMode,
@@ -234,6 +237,7 @@ export class BillingService {
     private readonly tombstones: BillingTombstoneRepository,
     private readonly alerts: BillingAlertRepository,
     private readonly webhookHealth: WebhookHealthRepository,
+    private readonly timeline: BillingTimelineRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
     private readonly env: ConfigService,
@@ -520,22 +524,44 @@ export class BillingService {
 
     const ids = base.rows.map((r) => String(r._key));
     const resolved = await this.users.resolve(ids);
-    base.rows = base.rows.map((r) => {
-      const id = String(r._key);
-      const summary: SubscriptionSummary = summarizeSubscription(
-        r as unknown as SubscriptionRecord,
-        now,
-      );
-      return {
-        ...r,
-        id,
-        holder: resolved[id] ?? { email: '', name: '' },
-        summary,
-        drift:
-          summary.aiEntitledNow !== Boolean(r.aiEntitled) ||
-          summary.effectiveTier !== ((r.tier as SubTier) ?? 'free'),
-      };
-    });
+    base.rows = await Promise.all(
+      base.rows.map(async (r) => {
+        const id = String(r._key);
+        const summary: SubscriptionSummary = summarizeSubscription(
+          r as unknown as SubscriptionRecord,
+          now,
+        );
+        let aiEntitled = Boolean(r.aiEntitled);
+        let tier = (r.tier as SubTier) ?? 'free';
+        let drift =
+          summary.aiEntitledNow !== aiEntitled ||
+          summary.effectiveTier !== tier;
+        if (drift) {
+          // Auto-heal local staleness on read so the roster always shows fresh
+          // state ("if it drifted, just reconcile"). LOCAL recompute only, no
+          // provider call, bounded to this page and guarded by drift, so a
+          // steady-state page does zero writes. The per-user provider Resync
+          // stays for deep missed-webhook drift.
+          const healed = await this.entitlement
+            .reconcileLocal(id, 'reconcile')
+            .catch(() => false);
+          if (healed) {
+            aiEntitled = summary.aiEntitledNow;
+            tier = summary.effectiveTier;
+            drift = false;
+          }
+        }
+        return {
+          ...r,
+          id,
+          aiEntitled,
+          tier,
+          holder: resolved[id] ?? { email: '', name: '' },
+          summary,
+          drift,
+        };
+      }),
+    );
     return { ...base, sortable: ['updatedAt', 'tier'] };
   }
 
@@ -864,6 +890,12 @@ export class BillingService {
   }
 
   async userBilling(userId: string): Promise<UserBillingView> {
+    // Self-heal local staleness before building the panel so support always
+    // sees fresh state (no manual Resync for plain drift). LOCAL recompute only,
+    // guarded by drift inside reconcileLocal, so a steady-state account is a
+    // no-op. Best-effort: never block the view on a heal failure.
+    await this.entitlement.reconcileLocal(userId, 'reconcile').catch(() => {});
+
     const [idRows] = await this.db
       .getDb()
       .query<[Array<{ id: string; email?: string; name?: string }>]>(
@@ -943,6 +975,99 @@ export class BillingService {
           }
         : null,
     };
+  }
+
+  // ── Per-user timeline (#131) ────────────────────────────────────────────────
+
+  /**
+   * A RevenueCat-style normalized history for one user: the append-only
+   * `billing_timeline` (provider/engine events, `source:'event'`) MERGED with the
+   * `admin_audit` rows for this subscription (`source:'admin'`) into one
+   * reverse-chron page. Provider-agnostic — every event carries its `provider`
+   * value, nothing is switched on a brand. `before` is an ISO `at` cursor.
+   */
+  async userTimeline(
+    userId: string,
+    opts: { limit?: number; before?: string } = {},
+  ): Promise<UserTimelineView> {
+    const limit = Math.min(Math.max(1, Math.trunc(opts.limit ?? 30)), 100);
+    const before = opts.before;
+
+    // Over-fetch limit+1 from EACH source so the merged slice can tell whether an
+    // older page remains without a second round-trip.
+    const [events, auditRows] = await Promise.all([
+      this.timeline.listByUser(userId, { limit: limit + 1, before }),
+      this.db
+        .getDb()
+        .query<[Array<Record<string, unknown>>]>(
+          `SELECT meta::id(id) AS id, adminEmail, action, after, at
+             FROM admin_audit
+            WHERE recordId = $rid ${before ? 'AND at < type::datetime($before)' : ''}
+            ORDER BY at DESC LIMIT $lim;`,
+          {
+            rid: `subscription:${userId}`,
+            before: before ?? null,
+            lim: limit + 1,
+          },
+        )
+        .then(([rows]) => rows ?? []),
+    ]);
+
+    const eventEntries: UserTimelineEntry[] = events.map((e) => ({
+      id: e.id ?? `${userId}:${e.at}`,
+      at: e.at,
+      source: 'event',
+      type: e.type,
+      provider: e.provider,
+      store: e.store,
+      status: e.status,
+      fromStatus: e.fromStatus,
+      environment: e.environment,
+      amount: e.amount,
+      currency: e.currency,
+      origin: e.origin,
+      note: e.note,
+    }));
+
+    const adminEntries: UserTimelineEntry[] = auditRows.flatMap((raw) => {
+      const r = plainify(raw) as {
+        id?: string;
+        adminEmail?: string;
+        action?: string;
+        after?: Record<string, unknown> | null;
+        at?: string;
+      };
+      if (!r.at) return [];
+      const after = r.after ?? {};
+      const actionLabel =
+        (after._action as string | undefined) ??
+        (after.note != null ? 'note' : (r.action ?? 'admin_action'));
+      const note =
+        (after._note as string | undefined) ??
+        (after._reason as string | undefined) ??
+        (after.note as string | undefined) ??
+        undefined;
+      return [
+        {
+          id: r.id ?? `audit:${r.at}`,
+          at: r.at,
+          source: 'admin' as const,
+          type: actionLabel,
+          origin: 'admin' as const,
+          note,
+          adminEmail: r.adminEmail,
+        },
+      ];
+    });
+
+    const merged = [...eventEntries, ...adminEntries].sort((a, b) =>
+      a.at < b.at ? 1 : a.at > b.at ? -1 : 0,
+    );
+    const hasMore = merged.length > limit;
+    const entries = merged.slice(0, limit);
+    const nextBefore = hasMore ? entries[entries.length - 1]?.at : undefined;
+
+    return { userId, entries, nextBefore };
   }
 
   // ── Subscription actions (delegate to the shared EntitlementService) ────────

@@ -20,7 +20,9 @@ import type {
 	StorePlatform,
 	SubStatus,
 	SubscriptionRecord,
-	SubTier
+	SubTier,
+	UserTimelineEntry,
+	UserTimelineView
 } from '@pendi/types';
 
 /** The community/support Discord config singleton. */
@@ -87,7 +89,16 @@ export interface LlmOverview {
 
 // ── Billing / paywall (pricing, token limits, access codes, support) ─────────
 
-export type { AccessCode, BillingConfig, LimitsConfig, SubscriptionRecord, SubTier, SubStatus };
+export type {
+	AccessCode,
+	BillingConfig,
+	LimitsConfig,
+	SubscriptionRecord,
+	SubTier,
+	SubStatus,
+	UserTimelineEntry,
+	UserTimelineView
+};
 
 /** The per-user support view (subscription + usage rollup — no message content). */
 export interface UserBillingView {
@@ -455,6 +466,14 @@ export const adminApi = {
 	/** Read view — accepts a user id OR an email. */
 	userBilling: (idOrEmail: string) =>
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(idOrEmail)}`),
+	/** Normalized per-user event history (#131) — accepts a user id OR an email. */
+	userTimeline: (idOrEmail: string, opts: { limit?: number; before?: string } = {}) =>
+		request<UserTimelineView>(
+			`/billing/users/${encodeURIComponent(idOrEmail)}/timeline${qs({
+				limit: opts.limit,
+				before: opts.before
+			})}`
+		),
 	grantComp: (id: string, body: { kind?: string; days?: number; note?: string }) =>
 		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp`, {
 			method: 'POST',

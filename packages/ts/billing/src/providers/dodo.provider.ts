@@ -2,7 +2,11 @@ import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import DodoPayments from "dodopayments";
 import { SubscriptionRepository, UserRepository } from "@pendi/data";
-import type { NormalizedSubEvent, SubStatus } from "@pendi/types";
+import type {
+  BillingTimelineType,
+  NormalizedSubEvent,
+  SubStatus,
+} from "@pendi/types";
 import type {
   BillingProvider,
   BillingRef,
@@ -30,6 +34,11 @@ interface DodoSubscription {
   refund_id?: string | null;
   dispute_id?: string | null;
   metadata?: Record<string, string> | null;
+  /** Charge amount in MINOR units (Dodo already reports minor units, unlike RC).
+   *  Timeline/observability only — never read for entitlement. */
+  total_amount?: number | null;
+  recurring_pre_tax_amount?: number | null;
+  currency?: string | null;
 }
 
 /** A Dodo webhook envelope (Better Auth plugin hands the parsed payload to us). */
@@ -238,6 +247,32 @@ export class DodoBillingProvider implements BillingProvider {
       status === "grace"
         ? new Date(Date.now() + DODO_GRACE_WINDOW_MS).toISOString()
         : undefined;
+    // Timeline classification (money-agnostic concept). purchase vs renewal keys
+    // off whether Dodo has billed this sub before; amount rides charge events only.
+    const timelineType: BillingTimelineType | undefined =
+      status === "refunded"
+        ? "refund"
+        : status === "disputed"
+          ? "dispute"
+          : status === "grace"
+            ? "grace"
+            : status === "canceled"
+              ? "cancel"
+              : status === "expired"
+                ? "expire"
+                : status === "active" || status === "trialing"
+                  ? reversal
+                    ? "uncancel"
+                    : s.previous_billing_date
+                      ? "renewal"
+                      : "purchase"
+                  : undefined;
+    const rawAmount = s.total_amount ?? s.recurring_pre_tax_amount;
+    const amount =
+      (timelineType === "purchase" || timelineType === "renewal") &&
+      typeof rawAmount === "number"
+        ? rawAmount
+        : undefined;
     return {
       provider: "dodo",
       userId,
@@ -257,6 +292,9 @@ export class DodoBillingProvider implements BillingProvider {
       // Dodo test/live is a server-config split, not a per-event flag; the key
       // itself is scoped to one mode, so treat every event as production.
       environment: "production",
+      amount,
+      currency: amount != null ? (s.currency ?? undefined) : undefined,
+      timelineType,
       // Only the dispute-won handler passes reversal=true; it alone may lift a
       // sticky disputed source (a bare reconcile never sets this).
       reversal: reversal || undefined,

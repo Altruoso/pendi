@@ -4408,6 +4408,36 @@ export const SubscriptionRecord = z.object({
 });
 export type SubscriptionRecord = z.infer<typeof SubscriptionRecord>;
 
+/** The concept a billing timeline row represents — named for the lifecycle
+ *  event, never the provider (a `dodo`/`rc`/`stripe` refund is all `refund`).
+ *  `reconciled` is our own local drift-heal, not a provider event. */
+export const BillingTimelineType = z.enum([
+  "purchase",
+  "renewal",
+  "cancel",
+  "uncancel",
+  "refund",
+  "dispute",
+  "grace",
+  "expire",
+  "transfer",
+  "product_change",
+  "comp_grant",
+  "comp_revoke",
+  "reconciled",
+]);
+export type BillingTimelineType = z.infer<typeof BillingTimelineType>;
+
+/** Where a timeline row came from: a provider webhook, a reconcile (live GET or
+ *  local recompute), an admin action, or a cron. */
+export const BillingTimelineOrigin = z.enum([
+  "webhook",
+  "reconcile",
+  "admin",
+  "cron",
+]);
+export type BillingTimelineOrigin = z.infer<typeof BillingTimelineOrigin>;
+
 /**
  * The normalized event every provider adapter produces from a webhook or an
  * IAP validation. `EntitlementService.applyEvent` is the ONLY consumer.
@@ -4446,8 +4476,78 @@ export const NormalizedSubEvent = z.object({
    *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
    *  so the duplicate-billing alert can fire. */
   multiStore: z.boolean().optional(),
+  /** Charge amount in MINOR units (e.g. 1000 = $10.00), when the event carries
+   *  one. Timeline/observability only — the entitlement logic never reads it, so
+   *  the money paths are untouched. Normalized to minor units by the adapter. */
+  amount: z.number().int().optional(),
+  /** ISO 4217 currency for `amount`. */
+  currency: z.string().optional(),
+  /** The adapter's faithful timeline classification when it knows it (e.g. a RC
+   *  `INITIAL_PURCHASE` → `purchase`). The capture hook falls back to a
+   *  status-transition heuristic when absent. */
+  timelineType: BillingTimelineType.optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
+
+/**
+ * One append-only row in the per-user billing timeline (#131) — our own
+ * normalized history of what the entitlement engine did, so a web→store move
+ * reads as one continuous story. Keyed by `provider` (BillingProviderKind) +
+ * the `store` axis + `origin`; NEVER a per-provider column, so a new provider is
+ * a new enum value, not a schema change. Retained through account deletion for
+ * money-safety.
+ */
+export const BillingTimelineEvent = z.object({
+  id: z.string().optional(), // meta::id(id) — the composite idempotency key
+  userId: z.string(),
+  at: z.iso.datetime(),
+  provider: BillingProviderKind,
+  /** Store axis (app_store | play_store | web | …) when relevant; never a brand
+   *  branch — the value is carried, not switched on. */
+  store: z.string().optional(),
+  type: BillingTimelineType,
+  status: SubStatus,
+  /** The source's status BEFORE this transition, for feed fidelity. */
+  fromStatus: SubStatus.optional(),
+  environment: z.enum(["production", "sandbox"]),
+  /** Charge amount in MINOR units when carried (see NormalizedSubEvent.amount). */
+  amount: z.number().int().optional(),
+  currency: z.string().optional(),
+  origin: BillingTimelineOrigin,
+  note: z.string().optional(),
+});
+export type BillingTimelineEvent = z.infer<typeof BillingTimelineEvent>;
+
+/** One entry in the merged admin timeline feed: either a provider/engine event
+ *  (`source: 'event'`) or an admin action pulled from the audit log
+ *  (`source: 'admin'`). */
+export const UserTimelineEntry = z.object({
+  id: z.string(),
+  at: z.iso.datetime(),
+  source: z.enum(["event", "admin"]),
+  type: z.string(), // BillingTimelineType, or an admin action label
+  provider: BillingProviderKind.optional(),
+  store: z.string().optional(),
+  status: SubStatus.optional(),
+  fromStatus: SubStatus.optional(),
+  environment: z.enum(["production", "sandbox"]).optional(),
+  amount: z.number().int().optional(),
+  currency: z.string().optional(),
+  origin: BillingTimelineOrigin,
+  note: z.string().optional(),
+  /** Admin entries only: who performed the action. */
+  adminEmail: z.string().optional(),
+});
+export type UserTimelineEntry = z.infer<typeof UserTimelineEntry>;
+
+/** A page of the merged per-user timeline; `nextBefore` is the `at` cursor for
+ *  the next (older) page, present only when more rows remain. */
+export const UserTimelineView = z.object({
+  userId: z.string(),
+  entries: z.array(UserTimelineEntry),
+  nextBefore: z.iso.datetime().optional(),
+});
+export type UserTimelineView = z.infer<typeof UserTimelineView>;
 
 /** A source's active-ness. Pure + shared by client and server. Refund/dispute
  *  are an immediate-revoke override regardless of any remaining expiry. */

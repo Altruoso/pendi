@@ -5,6 +5,7 @@ import type {
   BillingConfig,
   LimitsConfig,
   SubscriptionRecord,
+  UserTimelineView,
 } from '@pendi/types';
 import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
@@ -147,6 +148,19 @@ export class BillingController {
   @Get('users/:id')
   async userBilling(@Param('id') id: string): Promise<UserBillingView> {
     return this.billing.userBilling(await this.billing.resolveUserId(id));
+  }
+
+  /** RevenueCat-style normalized event history for one user (#131). */
+  @Get('users/:id/timeline')
+  async userTimeline(
+    @Param('id') id: string,
+    @Query('limit') limit?: string,
+    @Query('before') before?: string,
+  ): Promise<UserTimelineView> {
+    return this.billing.userTimeline(await this.billing.resolveUserId(id), {
+      limit: limit ? Number(limit) : undefined,
+      before: before || undefined,
+    });
   }
 
   @Post('users/:id/comp')

@@ -2,6 +2,7 @@ import type {
   AccessCode,
   BillingConfig,
   BillingProviderKind,
+  BillingTimelineEvent,
   LimitsConfig,
   SubscriptionRecord,
 } from "@pendi/types";
@@ -699,6 +700,55 @@ export class WebhookHealthRepository extends BaseRepository {
   async all(): Promise<WebhookHealthRow[]> {
     const rows = await this.findMany();
     return rows as unknown as WebhookHealthRow[];
+  }
+}
+
+/**
+ * Append-only per-user billing timeline (#131) — our own normalized history of
+ * every entitlement transition, so a web -> store move reads as one continuous
+ * story. Keyed `billing_timeline:<composite>`; the composite id (built by the
+ * caller from userId+provider+eventId+status+expiry) makes replays idempotent —
+ * a retried webhook or a repeated reconcile CREATEs the same id and is
+ * swallowed. Retained through account deletion for money-safety, so it is NEVER
+ * in the per-user purge set (see `purge.ts` + the admin registry's
+ * `excludeFromPurge`).
+ */
+export class BillingTimelineRepository extends BaseRepository {
+  protected tableName = "billing_timeline";
+
+  /** Append one transition. Best-effort + idempotent: a duplicate composite id
+   *  throws on CREATE and is swallowed, so a caller can fire this after every
+   *  write with no dedup bookkeeping. Callers ALSO .catch() — a timeline write
+   *  must never break a money path. */
+  async append(row: BillingTimelineEvent): Promise<void> {
+    const { id, userId, ...rest } = row;
+    if (!id) return;
+    try {
+      await this.db.query(
+        `CREATE type::record('billing_timeline', $id) CONTENT $data;`,
+        { id, data: { ...rest, user: userId } },
+      );
+    } catch {
+      /* duplicate id — this transition is already recorded (replay) */
+    }
+  }
+
+  /** Reverse-chron page for one user. `before` is an ISO `at` cursor (exclusive);
+   *  fetches `limit + 1` so the caller can tell whether an older page remains. */
+  async listByUser(
+    userId: string,
+    opts: { limit: number; before?: string },
+  ): Promise<BillingTimelineEvent[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id, user AS userId FROM billing_timeline
+         WHERE user = $uid ${opts.before ? "AND at < $before" : ""}
+         ORDER BY at DESC LIMIT $lim;`,
+      { uid: userId, before: opts.before ?? null, lim: opts.limit + 1 },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as BillingTimelineEvent] : [];
+    });
   }
 }
 

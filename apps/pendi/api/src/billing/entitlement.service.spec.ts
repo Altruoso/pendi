@@ -60,6 +60,12 @@ function makeMocks() {
       tryAcquireLock: jest.fn().mockResolvedValue('acquired'),
     },
     realtime: { emitToUser: jest.fn(), emitToAdmins: jest.fn() },
+    // #131 append-only per-user event timeline. Best-effort — the money path
+    // never awaits it for correctness, only records after a successful persist.
+    timeline: {
+      append: jest.fn().mockResolvedValue(undefined),
+      listByUser: jest.fn().mockResolvedValue([]),
+    },
   };
 }
 
@@ -97,6 +103,7 @@ function build(
     m.realtime as never,
     config,
     providers,
+    m.timeline as never,
   );
 }
 
@@ -1766,5 +1773,91 @@ describe('EntitlementService admin actions', () => {
     );
     expect(restore).toBeDefined();
     expect(restore?.[1].aiEntitled).toBe(true);
+  });
+});
+
+describe('EntitlementService timeline (#131)', () => {
+  it('appends one normalized row after a webhook applies (type/origin/amount)', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({ eventId: 'evt-buy', amount: 999, currency: 'usd' }),
+    );
+    expect(m.timeline.append).toHaveBeenCalledTimes(1);
+    const row = m.timeline.append.mock.calls[0][0];
+    expect(row).toMatchObject({
+      userId: 'u1',
+      provider: 'rc',
+      type: 'purchase',
+      status: 'active',
+      origin: 'webhook',
+      amount: 999,
+      currency: 'usd',
+      environment: 'production',
+    });
+    // Composite idempotency id folds user+provider+eventId+status+expiry.
+    expect(row.id).toBe('u1:rc:evt-buy:active:2999-01-01T00:00:00.000Z');
+  });
+
+  it('does not append on a duplicate event id (replay dedupe at claim)', async () => {
+    const m = makeMocks();
+    m.events.claim.mockResolvedValue({ claimed: false, duplicate: true });
+    const svc = build(m);
+    await svc.applyEvent(activeEvent({ eventId: 'evt-buy' }));
+    expect(m.timeline.append).not.toHaveBeenCalled();
+  });
+
+  it('never lets a timeline write break the money path', async () => {
+    const m = makeMocks();
+    m.timeline.append.mockRejectedValue(new Error('surreal down'));
+    const svc = build(m);
+    await expect(svc.applyEvent(activeEvent())).resolves.toBeUndefined();
+    // The subscription still persisted and committed despite the capture failure.
+    expect(m.subs.upsert).toHaveBeenCalledTimes(1);
+    expect(m.events.commit).toHaveBeenCalledWith('evt-1');
+  });
+
+  it('reconcileLocal is a pure no-op when the record is not drifted', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'free',
+      aiEntitled: false,
+      sources: {},
+    });
+    const svc = build(m);
+    await expect(svc.reconcileLocal('u1')).resolves.toBe(false);
+    expect(m.subs.upsert).not.toHaveBeenCalled();
+    expect(m.timeline.append).not.toHaveBeenCalled();
+  });
+
+  it('reconcileLocal heals a stale record toward the safe derived value + logs it', async () => {
+    const m = makeMocks();
+    // Stored says paid+entitled, but the only source has lapsed → summary is
+    // free/not-entitled. A local recompute can only move flags toward safe.
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      sources: { rc: { status: 'expired', subId: 'p1' } },
+    });
+    const svc = build(m);
+    await expect(svc.reconcileLocal('u1')).resolves.toBe(true);
+    expect(m.subs.upsert).toHaveBeenCalledTimes(1);
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.aiEntitled).toBe(false);
+    expect(patch.tier).toBe('free');
+    expect(m.timeline.append).toHaveBeenCalledTimes(1);
+    expect(m.timeline.append.mock.calls[0][0]).toMatchObject({
+      type: 'reconciled',
+      origin: 'reconcile',
+    });
+  });
+
+  it('reconcileLocal skips when a webhook holds the apply lock', async () => {
+    const m = makeMocks();
+    m.cache.tryAcquireLock.mockResolvedValue('held');
+    const svc = build(m);
+    await expect(svc.reconcileLocal('u1')).resolves.toBe(false);
+    expect(m.subs.get).not.toHaveBeenCalled();
+    expect(m.subs.upsert).not.toHaveBeenCalled();
   });
 });

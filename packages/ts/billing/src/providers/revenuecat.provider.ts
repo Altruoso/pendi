@@ -1,6 +1,10 @@
 import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { NormalizedSubEvent, SubStatus } from "@pendi/types";
+import type {
+  BillingTimelineType,
+  NormalizedSubEvent,
+  SubStatus,
+} from "@pendi/types";
 import type {
   BillingProvider,
   BillingRef,
@@ -284,6 +288,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
             store: evt.store,
             eventId: `${base}:from:${uid}`,
             environment,
+            timelineType: "transfer",
           }),
         ),
         ...real(evt.transferred_to).map(
@@ -294,6 +299,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
             store: evt.store,
             eventId: `${base}:to:${uid}`,
             environment,
+            timelineType: "transfer",
             // A TRANSFER-to moves a LIVE store sub onto this account — proof of
             // real store billing, so it may lift a sticky refunded/disputed
             // source (see NormalizedSubEvent.freshPurchase).
@@ -324,6 +330,12 @@ export class RevenueCatBillingProvider implements BillingProvider {
       ? new Date(evt.grace_period_expiration_at_ms).toISOString()
       : undefined;
     const trialing = evt.period_type === "TRIAL";
+    // RC reports price in MAJOR units (e.g. 9.99) -> normalize to minor units.
+    // (Correct for 2-decimal currencies; a known limitation for zero-decimal
+    // ones like JPY.) Timeline/observability only — never read for entitlement.
+    const rawPrice = evt.price_in_purchased_currency ?? evt.price;
+    const amount =
+      typeof rawPrice === "number" ? Math.round(rawPrice * 100) : undefined;
     return {
       provider: "rc",
       userId: evt.app_user_id,
@@ -340,6 +352,11 @@ export class RevenueCatBillingProvider implements BillingProvider {
         evt.id ??
         `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ""}`,
       environment: evt.environment === "SANDBOX" ? "sandbox" : "production",
+      amount,
+      currency: evt.currency,
+      // The adapter's faithful timeline class; a CUSTOMER_SUPPORT cancellation is
+      // a refund, not a plain cancel. Absent types defer to the capture heuristic.
+      timelineType: refunded ? "refund" : RC_TIMELINE[evt.type],
       // REFUND_REVERSED is the explicit reversal that may lift a sticky
       // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
       // does, even though both map to `active`).
@@ -438,4 +455,25 @@ interface RcWebhookEvent {
   expiration_at_ms?: number;
   grace_period_expiration_at_ms?: number;
   event_timestamp_ms?: number;
+  /** Charge amount in the store's purchased currency (MAJOR units, e.g. 9.99);
+   *  RC also sends `price` in USD. Timeline/observability only. */
+  price?: number;
+  price_in_purchased_currency?: number;
+  currency?: string;
 }
+
+/** RC event type -> timeline classification (money-agnostic concept). Absent
+ *  types fall back to the capture hook's status-transition heuristic. */
+const RC_TIMELINE: Record<string, BillingTimelineType | undefined> = {
+  INITIAL_PURCHASE: "purchase",
+  RENEWAL: "renewal",
+  UNCANCELLATION: "uncancel",
+  PRODUCT_CHANGE: "product_change",
+  SUBSCRIPTION_EXTENDED: "renewal",
+  NON_RENEWING_PURCHASE: "purchase",
+  CANCELLATION: "cancel",
+  EXPIRATION: "expire",
+  BILLING_ISSUE: "grace",
+  SUBSCRIPTION_PAUSED: "grace",
+  REFUND_REVERSED: "uncancel",
+};

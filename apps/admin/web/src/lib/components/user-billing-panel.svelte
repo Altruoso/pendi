@@ -23,6 +23,7 @@
 	import { adminApi, AdminApiError, type UserBillingView } from '$lib/admin-client';
 	import { fmtDate } from '$lib/format';
 	import ConfirmDialog from './confirm-dialog.svelte';
+	import BillingTimeline from './billing-timeline.svelte';
 
 	let {
 		userId,
@@ -47,6 +48,9 @@
 
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
+	// Bumped after any load/mutation so the embedded timeline refetches its first
+	// page (in addition to its own live-billing subscription).
+	let timelineReload = $state(0);
 	let compKind = $state('free_forever');
 	let compDays = $state('30');
 	let noteText = $state('');
@@ -86,6 +90,7 @@
 		loadError = null;
 		try {
 			view = await adminApi.userBilling(userId);
+			timelineReload++;
 		} catch (e) {
 			view = null;
 			loadError = errMsg(e);
@@ -137,6 +142,7 @@
 		try {
 			await adminApi.addBillingNote(view.user.id, noteText.trim());
 			noteText = '';
+			timelineReload++;
 			toast.success('Note logged to the audit trail');
 		} catch (e) {
 			toast.error(errMsg(e));
@@ -172,6 +178,7 @@
 		acting = true;
 		try {
 			view = await fn();
+			timelineReload++;
 			toast.success(ok);
 		} catch (e) {
 			toast.error(errMsg(e));
@@ -191,6 +198,7 @@
 		acting = true;
 		try {
 			view = await fn();
+			timelineReload++;
 			toast.success(ok);
 		} catch (e) {
 			if (e instanceof AdminApiError && e.code === 'STORE_CANCEL_UNAVAILABLE') {
@@ -797,6 +805,18 @@
 					</div>
 				{/if}
 			</div>
+		</div>
+
+		<!-- Timeline (#131) — normalized event history (provider + admin actions) -->
+		<div class="space-y-2.5 border-t pt-4">
+			<h3 class="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
+				Timeline
+			</h3>
+			<p class="text-xs text-muted-foreground">
+				Normalized history of every purchase, renewal, cancellation, refund, and support action for
+				this account. Reconciles and updates live.
+			</p>
+			<BillingTimeline userId={v.user.id} reloadKey={timelineReload} />
 		</div>
 	</div>
 {/if}
