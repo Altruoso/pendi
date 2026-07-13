@@ -1924,3 +1924,125 @@ describe('EntitlementService timeline (#131)', () => {
     expect(m.subs.upsert).not.toHaveBeenCalled();
   });
 });
+
+describe('EntitlementService — Dodo partial events (money-safety)', () => {
+  const storedActiveDodo = () => ({
+    tier: 'paid' as const,
+    aiEntitled: true,
+    sources: {
+      dodo: {
+        status: 'active' as const,
+        subId: 'sub_1',
+        customerId: 'cus_1',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+        cancelAtPeriodEnd: true,
+      },
+    },
+  });
+
+  it('a partial payment.succeeded merges STATUS ONLY — never wipes the stored period-end or cancel', async () => {
+    // The confirmed corruption: a Payment payload run as a subscription wrote
+    // expiresAt=undefined, and SurrealDB MERGE turns an explicit undefined into
+    // NONE (deletes the field), leaving the sub active-with-no-expiry → granted
+    // forever + invisible to the lapse cron. A partial event must OMIT the dates
+    // it doesn't carry so MERGE keeps the stored ones.
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue(storedActiveDodo());
+    const svc = build(m);
+    await svc.applyEvent({
+      provider: 'dodo',
+      userId: 'u1',
+      status: 'active',
+      subId: 'sub_1',
+      eventId: 'dodo:payment.succeeded:pay_1:t1',
+      environment: 'production',
+      amount: 1000,
+      currency: 'usd',
+      partial: true,
+      timelineSuppress: true,
+    });
+    const source = m.subs.upsert.mock.calls[0][1].sources.dodo;
+    expect(source.status).toBe('active');
+    // The period-end and cancel flag are NOT in the patch → MERGE keeps them.
+    expect(Object.hasOwn(source, 'expiresAt')).toBe(false);
+    expect(Object.hasOwn(source, 'cancelAtPeriodEnd')).toBe(false);
+    expect(Object.hasOwn(source, 'trialEndsAt')).toBe(false);
+    // The redundant charge delivery adds no timeline row (the lifecycle event owns it).
+    expect(m.timeline.append).not.toHaveBeenCalled();
+  });
+
+  it('a partial dunning.recovered CLEARS a stale grace window (recovery ends grace)', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      sources: {
+        dodo: {
+          status: 'grace',
+          subId: 'sub_1',
+          expiresAt: '2999-01-01T00:00:00.000Z',
+          graceUntil: '2020-01-01T00:00:00.000Z', // a now-past window
+        },
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent({
+      provider: 'dodo',
+      userId: 'u1',
+      status: 'active',
+      subId: 'sub_1',
+      eventId: 'dodo:dunning.recovered:sub_1:t1',
+      environment: 'production',
+      timelineType: 'renewal',
+      partial: true,
+    });
+    const source = m.subs.upsert.mock.calls[0][1].sources.dodo;
+    expect(source.status).toBe('active');
+    // graceUntil is explicitly cleared (present as undefined → MERGE deletes it),
+    // so isSourceActive can't revoke via a stale graceUntil ?? expiresAt.
+    expect(source.graceUntil).toBeUndefined();
+    // …and the known period-end is left intact (not carried, so MERGE keeps it).
+    expect(Object.hasOwn(source, 'expiresAt')).toBe(false);
+  });
+
+  it('carries the webhook timeline class across a reconcile so a renewal logs one correctly-typed row', async () => {
+    // subscription.renewed reconciles to the authoritative sub; the reconcile
+    // carries no type, so without preserving the event's class the row would
+    // fall back to the heuristic and drop the amount. Same transition → keep it.
+    const m = makeMocks();
+    const svc = build(m);
+    (svc as unknown as { providers: Record<string, unknown> }).providers = {
+      dodo: {
+        configured: true,
+        getRemoteState: jest.fn().mockResolvedValue({
+          provider: 'dodo',
+          userId: 'u1',
+          status: 'active',
+          subId: 'sub_1',
+          expiresAt: '2027-03-01T00:00:00.000Z',
+          eventId: 'dodo-reconcile',
+          environment: 'production',
+        }),
+      },
+    };
+    await svc.applyEvent({
+      provider: 'dodo',
+      userId: 'u1',
+      status: 'active',
+      subId: 'sub_1',
+      expiresAt: '2027-03-01T00:00:00.000Z',
+      eventId: 'dodo:subscription.renewed:sub_1:t1',
+      environment: 'production',
+      amount: 1000,
+      currency: 'usd',
+      timelineType: 'renewal',
+    });
+    expect(m.timeline.append).toHaveBeenCalledTimes(1);
+    const row = m.timeline.append.mock.calls[0][0];
+    expect(row.type).toBe('renewal');
+    expect(row.amount).toBe(1000);
+    expect(row.id).toBe(
+      'u1:dodo:renewal:active:sub_1:2027-03-01T00:00:00.000Z',
+    );
+  });
+});

@@ -445,10 +445,32 @@ export class EntitlementService implements OnApplicationBootstrap {
       if (!paymentRevocation && !newSubscription && provider?.getRemoteState) {
         const remote = await provider.getRemoteState(evt.userId);
         if (remote) {
+          // The reconcile-GET is authoritative for STATE, but it carries no
+          // webhook type, so on its own it can't classify the timeline
+          // (renewal-vs-purchase) or the charge amount — it would silently fall
+          // back to the status heuristic and drop the amount. When the reconciled
+          // state MATCHES the transition the webhook reported, preserve the
+          // event's own faithful classification, amount, and redundant-delivery
+          // suppression, so a Dodo/RC renewal records ONE correctly-typed row
+          // whether or not reconcile ran (and a rebuy's trailing re-affirmation
+          // stays suppressed instead of adding a spurious renewal row). A state
+          // MISMATCH (the user changed something between webhook and GET) drops
+          // the now-stale class and lets the heuristic re-derive from `remote`.
+          const sameTransition = remote.status === evt.status;
           authoritative = {
             ...remote,
             eventId: evt.eventId,
             environment: evt.environment,
+            timelineType: sameTransition
+              ? (evt.timelineType ?? remote.timelineType)
+              : remote.timelineType,
+            timelineSuppress: sameTransition ? evt.timelineSuppress : undefined,
+            amount: sameTransition
+              ? (evt.amount ?? remote.amount)
+              : remote.amount,
+            currency: sameTransition
+              ? (evt.currency ?? remote.currency)
+              : remote.currency,
           };
         }
       }
@@ -1314,6 +1336,28 @@ export class EntitlementService implements OnApplicationBootstrap {
       evt.expiresAt ??
       evt.currentPeriodEnd ??
       (evt.status === "trialing" ? evt.trialEndsAt : undefined);
+    // A PARTIAL event (a Dodo payment/refund/dispute/dunning payload — NOT a
+    // subscription snapshot) asserts only a status. Build a minimal source so
+    // the deep MERGE folds it in WITHOUT the explicit-undefined delete markers a
+    // full source carries — it can never wipe the period-end / cancel / trial
+    // fields the payload didn't include (the confirmed corruption where a
+    // `payment.succeeded` deleted a live `expiresAt` and left the sub granting
+    // forever). A later subscription snapshot or a reconcile-via-GET restates the
+    // full source. The grace window is the one date it manages: set it (bounded)
+    // on grace, and CLEAR any stale one otherwise — a `dunning.recovered` → active
+    // must not inherit a past graceUntil, which `isSourceActive` (graceUntil ??
+    // expiresAt) would then treat as already lapsed.
+    if (evt.partial) {
+      return {
+        status: evt.status,
+        graceUntil: evt.status === "grace" ? evt.graceUntil : undefined,
+        // Merge a corrected subId/customerId when present (helps a later
+        // reconcile find the sub); OMIT when absent so MERGE keeps the stored ids.
+        ...(evt.subId ? { subId: evt.subId } : {}),
+        ...(evt.customerId ? { customerId: evt.customerId } : {}),
+        updatedAt: nowIso,
+      };
+    }
     if (evt.provider === "rc") {
       return {
         status: evt.status,

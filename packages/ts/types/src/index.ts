@@ -4493,6 +4493,16 @@ export const NormalizedSubEvent = z.object({
    *  Entitlement still applies the event; only the timeline is spared a
    *  duplicate/conflicting row. Never set for a real state change. */
   timelineSuppress: z.boolean().optional(),
+  /** A STATUS-ONLY assertion whose payload does NOT carry authoritative
+   *  subscription state (period-end, cancel-at-period-end, trial window) — e.g.
+   *  a Dodo `payment.succeeded` (a Payment object) or `dunning.recovered` (a
+   *  DunningAttempt object), neither of which is a subscription snapshot. The
+   *  writer merges ONLY the status (and the grace window) and MUST NOT touch the
+   *  fields the event can't speak to, so an incomplete delivery can never delete
+   *  a known `expiresAt` / un-schedule a cancel. A full subscription snapshot
+   *  (any webhook whose data is a Subscription, or a reconcile-via-GET) is never
+   *  partial and rewrites the whole source. */
+  partial: z.boolean().optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
 

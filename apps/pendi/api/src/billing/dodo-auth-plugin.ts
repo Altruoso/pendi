@@ -6,7 +6,6 @@ import {
 } from '@dodopayments/better-auth';
 import type { BetterAuthPlugin } from 'better-auth';
 import { Logger } from '@nestjs/common';
-import type { SubStatus } from '@pendi/types';
 import type {
   BillingAlertRepository,
   WebhookHealthRepository,
@@ -27,9 +26,11 @@ const log = new Logger('DodoAuthPlugin');
  * Returns null when Dodo isn't configured, so the app runs (Free-only) without
  * keys — and the checkout/portal endpoints simply don't exist.
  *
- * Each handler passes a `statusHint`; the provider's `buildEvent` refines
- * trial-vs-paid from the payload, so `onSubscriptionActive` correctly becomes
- * `trialing` (card-on-file trial) or `active` (immediate paid).
+ * Every lifecycle handler routes to the SAME `apply` — the provider's
+ * `buildEvent` reads the webhook TYPE (and the payload's `payload_type`
+ * discriminant) to derive status / timeline / reversal itself, so there is no
+ * per-handler status guessing to keep in sync with the provider. `onRefundFailed`
+ * is the one exception (it reconciles + alerts rather than writing an event).
  *
  * `alerts`/`realtime` are the operator-attention seams: an unresolvable
  * refund/dispute persists a `billing_alert` row (+ live SSE cue) so an admin
@@ -49,45 +50,41 @@ export function buildDodoAuthPlugin(
   if (!client || !dodo.webhookKey) return null;
   const { alerts, realtime, health } = opts;
 
-  const apply =
-    (statusHint: SubStatus, reversal = false) =>
-    async (payload: unknown): Promise<void> => {
-      try {
-        const evt = await dodo.buildEvent(
-          payload as Parameters<typeof dodo.buildEvent>[0],
-          statusHint,
-          reversal,
-        );
-        await ent.applyEvents(evt);
-      } catch (e) {
-        if (e instanceof DodoOrphanedRevocationError) {
-          // Money moved but nobody was revoked. Persist the alert NOW (keyed
-          // by eventId, so Dodo's retries upsert one row, not one per retry)
-          // and cue the dashboard — then still rethrow so Dodo keeps retrying
-          // (a later retry may resolve once the customer mapping lands).
-          log.error(e.message);
-          await alerts
-            ?.record({
-              kind: 'orphaned_revocation',
-              provider: 'dodo',
-              eventId: e.eventId,
-              detail: `${e.eventType}: ${e.detail}`,
-            })
-            .catch((pe) =>
-              log.warn(`billing_alert persist failed: ${String(pe)}`),
-            );
-          realtime?.emitToAdmins?.({
-            type: 'billing.alert',
+  const apply = async (payload: unknown): Promise<void> => {
+    try {
+      const evt = await dodo.buildEvent(
+        payload as Parameters<typeof dodo.buildEvent>[0],
+      );
+      await ent.applyEvents(evt);
+    } catch (e) {
+      if (e instanceof DodoOrphanedRevocationError) {
+        // Money moved but nobody was revoked. Persist the alert NOW (keyed
+        // by eventId, so Dodo's retries upsert one row, not one per retry)
+        // and cue the dashboard — then still rethrow so Dodo keeps retrying
+        // (a later retry may resolve once the customer mapping lands).
+        log.error(e.message);
+        await alerts
+          ?.record({
             kind: 'orphaned_revocation',
-            message: e.message,
-          });
-          throw e;
-        }
-        // Rethrow so the plugin returns non-2xx and Dodo retries (never drop).
-        log.warn(`Dodo webhook apply failed: ${String(e)}`);
+            provider: 'dodo',
+            eventId: e.eventId,
+            detail: `${e.eventType}: ${e.detail}`,
+          })
+          .catch((pe) =>
+            log.warn(`billing_alert persist failed: ${String(pe)}`),
+          );
+        realtime?.emitToAdmins?.({
+          type: 'billing.alert',
+          kind: 'orphaned_revocation',
+          message: e.message,
+        });
         throw e;
       }
-    };
+      // Rethrow so the plugin returns non-2xx and Dodo retries (never drop).
+      log.warn(`Dodo webhook apply failed: ${String(e)}`);
+      throw e;
+    }
+  };
 
   /**
    * A FAILED refund is the inverse of the optimistic admin-refund path: the
@@ -148,34 +145,32 @@ export function buildDodoAuthPlugin(
               log.warn(`Dodo webhook health stamp failed: ${String(e)}`),
             );
         },
-        onSubscriptionActive: apply('trialing'),
-        onSubscriptionRenewed: apply('active'),
-        onSubscriptionPlanChanged: apply('active'),
-        onSubscriptionUpdated: apply('active'),
-        onSubscriptionOnHold: apply('grace'),
-        onDunningStarted: apply('grace'),
-        onDunningRecovered: apply('active'),
-        onSubscriptionCancellationScheduled: apply('canceled'),
-        onSubscriptionCancelled: apply('expired'),
-        onSubscriptionExpired: apply('expired'),
-        onSubscriptionFailed: apply('expired'),
-        onPaymentSucceeded: apply('active'),
-        // First-charge declines are ignored inside buildEvent (no stored
-        // source → subscription.failed owns it); with a source this is dunning.
-        onPaymentFailed: apply('grace'),
-        onRefundSucceeded: apply('refunded'),
+        // Every lifecycle event routes to the SAME applier — the provider maps
+        // the webhook TYPE (via DODO_EVENT) to status / timeline / reversal, so
+        // there is no per-handler hint to drift from the provider. First-charge
+        // payment declines and unmapped/informational types are ignored inside
+        // buildEvent; the dispute-won/withdrawn reversal is encoded in the map.
+        onSubscriptionActive: apply,
+        onSubscriptionRenewed: apply,
+        onSubscriptionPlanChanged: apply,
+        onSubscriptionUpdated: apply,
+        onSubscriptionOnHold: apply,
+        onDunningStarted: apply,
+        onDunningRecovered: apply,
+        onSubscriptionCancellationScheduled: apply,
+        onSubscriptionCancelled: apply,
+        onSubscriptionExpired: apply,
+        onSubscriptionFailed: apply,
+        onPaymentSucceeded: apply,
+        onPaymentFailed: apply,
+        onRefundSucceeded: apply,
         onRefundFailed,
-        onDisputeOpened: apply('disputed'),
-        // reversal=true → the ONLY signals that lift a sticky disputed source
-        // and clear the abuse flag (a routine renewal→active must not):
-        // the merchant WON, or the customer WITHDREW the dispute.
-        onDisputeWon: apply('active', true),
-        onDisputeCancelled: apply('active', true),
-        onDisputeLost: apply('expired'),
-        onDisputeAccepted: apply('expired'),
-        // The dispute window lapsed without resolution in our favor — the
-        // funds stay reversed, so the sub ends.
-        onDisputeExpired: apply('expired'),
+        onDisputeOpened: apply,
+        onDisputeWon: apply,
+        onDisputeCancelled: apply,
+        onDisputeLost: apply,
+        onDisputeAccepted: apply,
+        onDisputeExpired: apply,
       }),
     ],
   }) as unknown as BetterAuthPlugin;
