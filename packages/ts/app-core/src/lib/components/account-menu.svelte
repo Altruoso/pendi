@@ -285,13 +285,21 @@
 		// end, so the sign-out request fails) — but its `finally` has already cleared
 		// the local token/session, which on native resets the connection. Navigate
 		// regardless, so logout always lands on the login funnel instead of leaving a
-		// signed-out screen with no nav (the "/" today page then routes to login).
+		// signed-out screen with no nav.
 		try {
 			await auth.logout();
 		} catch {
 			/* session already cleared in logout()'s finally; fall through to navigate */
 		}
-		void goto(resolve('/'));
+		// Go straight to the login root, NOT '/'. Clearing the session flips
+		// auth.isLoggedIn, and the Today page reacts to that by navigating to
+		// /login itself; a competing goto('/') here fired second and ABORTED that
+		// redirect, stranding logout on '/' with the today loader (view='auth') and
+		// no re-mount to retry. Targeting /login makes both navigations agree, so
+		// logout always lands on the login screen (native aliases /login → its
+		// /welcome funnel), from any page. replaceState so Back can't return to the
+		// signed-in view.
+		void goto(resolve('/login'), { replaceState: true });
 	}
 
 	async function recreate() {
