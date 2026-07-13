@@ -131,8 +131,13 @@ function appleClientSecretMinter(
   return async () => {
     if (cached && Date.now() < cached.expiresAtMs - 24 * 60 * 60 * 1000)
       return cached.secret;
-    // Env files often carry the PEM with literal `\n` — normalize either form.
-    const pem = apple.privateKey.replace(/\\n/g, '\n');
+    // Env plumbing mangles multi-line PEMs, so accept the key in any of three
+    // forms: raw PEM, PEM with literal `\n`, or the whole .p8 base64-encoded
+    // (`base64 -i AuthKey.p8 | tr -d '\n'`) — the deploy-safe single token.
+    let pem = apple.privateKey.trim();
+    if (!pem.includes('BEGIN'))
+      pem = Buffer.from(pem, 'base64').toString('utf8');
+    pem = pem.replace(/\\n/g, '\n');
     const key = await importPKCS8(pem, 'ES256');
     const now = Math.floor(Date.now() / 1000);
     const ttlSeconds = 30 * 24 * 60 * 60;
