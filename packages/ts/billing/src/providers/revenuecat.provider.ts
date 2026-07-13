@@ -12,6 +12,18 @@ import type {
 } from "../billing-provider";
 
 /**
+ * Canonicalize RC's `store` to the lowercase form the rest of the system keys
+ * on (management routing, timeline store chips). RC reports it UPPERCASE in
+ * webhooks (`APP_STORE` / `PLAY_STORE` / `MAC_APP_STORE`) but lowercase in the
+ * REST subscriber API, so without this a source reads differently depending on
+ * whether a webhook or a reconcile last wrote it — the bug where a store
+ * subscriber was told to use the emailed link instead of their store's own
+ * manage sheet. Normalize once, at this adapter edge (where the brand lives).
+ */
+const normalizeStore = (store: string | undefined): string | undefined =>
+  store?.toLowerCase();
+
+/**
  * The single RevenueCat adapter for BOTH stores (iOS + Android). Store
  * attribution comes from the RC event's own `store` field, so there is nothing
  * platform-specific here — the mobile issues (#99/#100) own only their client.
@@ -224,7 +236,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // signal on that event too or the one-trial-window verdict never runs
       // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
       trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
-      store: ent.store ?? sub?.store,
+      store: normalizeStore(ent.store ?? sub?.store),
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
@@ -285,7 +297,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
             provider: "rc",
             userId: uid,
             status: "expired",
-            store: evt.store,
+            store: normalizeStore(evt.store),
             eventId: `${base}:from:${uid}`,
             environment,
             timelineType: "transfer",
@@ -296,7 +308,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
             provider: "rc",
             userId: uid,
             status: "active",
-            store: evt.store,
+            store: normalizeStore(evt.store),
             eventId: `${base}:to:${uid}`,
             environment,
             timelineType: "transfer",
@@ -346,7 +358,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // trial maps to `canceled`, and the one-trial-window verdict only runs
       // when the event still says "this is an uncharged trial period".
       trialEndsAt: trialing ? expiresAt : undefined,
-      store: evt.store,
+      store: normalizeStore(evt.store),
       subId: evt.product_id,
       eventId:
         evt.id ??

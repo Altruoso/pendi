@@ -1882,12 +1882,27 @@ export class EntitlementService implements OnApplicationBootstrap {
     return "none";
   }
 
+  /** Categorize an RC `store` string case-INSENSITIVELY. RC reports it UPPERCASE
+   *  in webhooks (`APP_STORE` / `PLAY_STORE` / `MAC_APP_STORE`) but lowercase in
+   *  the REST subscriber API (`app_store` / …). Folding case here is what keeps a
+   *  source last written by a webhook from falling through to `web` — which would
+   *  route a store subscriber to the emailed management link instead of their
+   *  store's own manage sheet (the reported "email link instead of opening the
+   *  store" bug). Also heals already-persisted UPPERCASE values on read, no
+   *  migration. (The adapter now normalizes new writes to lowercase too.) */
+  private rcStoreCategory(
+    store: string | undefined,
+  ): "android" | "ios" | "other" {
+    const s = (store ?? "").toLowerCase();
+    if (s.includes("play")) return "android";
+    if (s.includes("app_store") || s.includes("mac")) return "ios";
+    return "other";
+  }
+
   /** The store platform an rc source is managed on (RC `store` → platform). */
   private rcStorePlatform(rec: SubscriptionRecord): ManagementPlatform {
-    const store = rec.sources?.rc?.store ?? "";
-    if (store.includes("play")) return "android";
-    if (store.includes("app_store") || store.includes("mac")) return "ios";
-    return "web";
+    const cat = this.rcStoreCategory(rec.sources?.rc?.store);
+    return cat === "other" ? "web" : cat;
   }
 
   private billingWarning(
@@ -1902,12 +1917,13 @@ export class EntitlementService implements OnApplicationBootstrap {
     if (rec.sources?.dodo?.status === "grace")
       return "Your last payment failed. Update your card to keep Pendi AI.";
     if (rec.sources?.rc?.status === "grace") {
-      const store = rec.sources?.rc.store ?? "";
-      const name = store.includes("play")
-        ? "Google Play"
-        : store.includes("app_store") || store.includes("mac")
-          ? "App Store"
-          : "app store";
+      const cat = this.rcStoreCategory(rec.sources.rc.store);
+      const name =
+        cat === "android"
+          ? "Google Play"
+          : cat === "ios"
+            ? "App Store"
+            : "app store";
       return `There is a payment issue with your ${name} subscription. Update your payment method there to keep Pendi AI.`;
     }
     // Only warn about an end-of-period cancel when Dodo is the source CURRENTLY

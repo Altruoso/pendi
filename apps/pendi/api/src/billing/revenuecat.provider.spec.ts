@@ -371,6 +371,32 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     expect(events[0].environment).toBe('sandbox');
   });
 
+  it('normalizes the store to lowercase (webhooks send UPPERCASE, REST lowercase)', () => {
+    // The persisted `store` drives management routing (store manage sheet vs the
+    // emailed link), which matches lowercase; a webhook's UPPERCASE value must
+    // be canonicalized here at the adapter edge, not leak through.
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'INITIAL_PURCHASE',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        store: 'PLAY_STORE',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.store).toBe('play_store');
+    // TRANSFER fan-out normalizes it too.
+    const moved = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'TRANSFER',
+        id: 'evt-x',
+        store: 'APP_STORE',
+        transferred_to: ['user-new'],
+      },
+    }) as Array<Record<string, unknown>>;
+    expect(moved[0].store).toBe('app_store');
+  });
+
   it('still parses ordinary single-user events (guard order intact)', () => {
     const evt = makeProvider('sk_test').parseWebhook({
       event: {

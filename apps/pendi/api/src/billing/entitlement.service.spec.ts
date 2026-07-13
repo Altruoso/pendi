@@ -980,6 +980,32 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
     expect(entitlementHasActivePaidSource(dto, Date.now())).toBe(true);
   });
 
+  it('routes management to the store when the rc store was written UPPERCASE by a webhook', async () => {
+    // RC webhooks report `store` UPPERCASE (PLAY_STORE / APP_STORE /
+    // MAC_APP_STORE) but the REST subscriber API reports it lowercase. A source
+    // last written by a webhook must still resolve manageOn to the store — NOT
+    // 'web', which would offer the emailed management link instead of the
+    // store's own manage sheet (the reported bug).
+    const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const manageOnFor = async (store: string) => {
+      const m = makeMocks();
+      m.subs.get.mockResolvedValue({
+        tier: 'paid',
+        aiEntitled: true,
+        sources: {
+          rc: { status: 'active', subId: 'p1', store, expiresAt: future },
+        },
+      });
+      return (await build(m).getEntitlement('u1')).manageOn;
+    };
+    expect(await manageOnFor('PLAY_STORE')).toBe('android');
+    expect(await manageOnFor('APP_STORE')).toBe('ios');
+    expect(await manageOnFor('MAC_APP_STORE')).toBe('ios');
+    // Sanity: the lowercase REST forms still work.
+    expect(await manageOnFor('play_store')).toBe('android');
+    expect(await manageOnFor('app_store')).toBe('ios');
+  });
+
   it('treats a PAST-period paused store sub as owning billing (server checkout 409 guard)', async () => {
     const m = makeMocks();
     const past = new Date(Date.now() - 3 * 86_400_000).toISOString();
