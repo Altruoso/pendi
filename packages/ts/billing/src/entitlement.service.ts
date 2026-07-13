@@ -20,7 +20,6 @@ import {
 import {
   type BillingProviderKind,
   BillingConfig,
-  type BillingTimelineEvent,
   type BillingTimelineOrigin,
   type BillingTimelineType,
   type EntitlementDTO,
