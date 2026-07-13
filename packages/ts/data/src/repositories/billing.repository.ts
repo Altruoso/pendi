@@ -2,6 +2,7 @@ import type {
   AccessCode,
   BillingConfig,
   BillingProviderKind,
+  BillingTimelineEvent,
   LimitsConfig,
   SubscriptionRecord,
 } from "@pendi/types";
@@ -52,13 +53,15 @@ export class SubscriptionRepository extends BaseRepository {
     );
   }
 
-  /** Remove a source (comp revoke / cleanup) without touching the others. */
+  /** Remove a source (comp revoke / cleanup) without touching the others.
+   *  `source` is a provider id from the typed `BillingProviderKind` enum, so the
+   *  interpolated nested path is safe (no user input). */
   async unsetSource(
     userId: string,
-    source: "dodo" | "rc" | "comp",
+    source: BillingProviderKind,
   ): Promise<void> {
     await this.db.query(
-      `UPDATE type::record('subscription', $uid) UNSET ${source};`,
+      `UPDATE type::record('subscription', $uid) UNSET sources.${source};`,
       { uid: userId },
     );
   }
@@ -92,7 +95,7 @@ export class SubscriptionRepository extends BaseRepository {
   async findDodoTrials(): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE dodo.status = 'trialing' AND dodo.trialEndsAt != NONE;`,
+         WHERE sources.dodo.status = 'trialing' AND sources.dodo.trialEndsAt != NONE;`,
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);
@@ -104,8 +107,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findExpiredComp(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE comp.status = 'active' AND comp.expiresAt != NONE
-           AND comp.expiresAt < $now;`,
+         WHERE sources.comp.status = 'active' AND sources.comp.expiresAt != NONE
+           AND sources.comp.expiresAt < $now;`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -118,8 +121,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findExpiredGrace(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE (dodo.status = 'grace' AND dodo.graceUntil < $now)
-            OR (rc.status = 'grace' AND rc.graceUntil < $now);`,
+         WHERE (sources.dodo.status = 'grace' AND sources.dodo.graceUntil < $now)
+            OR (sources.rc.status = 'grace' AND sources.rc.graceUntil < $now);`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -143,12 +146,12 @@ export class SubscriptionRepository extends BaseRepository {
   ): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE (dodo.status IN ['active','trialing','canceled']
-                 AND dodo.expiresAt != NONE
-                 AND dodo.expiresAt < $now AND dodo.expiresAt > $cutoff)
-            OR (rc.status IN ['active','trialing','canceled','paused']
-                 AND rc.expiresAt != NONE
-                 AND rc.expiresAt < $now AND rc.expiresAt > $cutoff);`,
+         WHERE (sources.dodo.status IN ['active','trialing','canceled']
+                 AND sources.dodo.expiresAt != NONE
+                 AND sources.dodo.expiresAt < $now AND sources.dodo.expiresAt > $cutoff)
+            OR (sources.rc.status IN ['active','trialing','canceled','paused']
+                 AND sources.rc.expiresAt != NONE
+                 AND sources.rc.expiresAt < $now AND sources.rc.expiresAt > $cutoff);`,
       { now: nowIso, cutoff: cutoffIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -164,8 +167,8 @@ export class SubscriptionRepository extends BaseRepository {
   async findActiveDunning(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
-         WHERE dodo.status = 'grace' AND dodo.graceUntil != NONE
-           AND dodo.graceUntil > $now;`,
+         WHERE sources.dodo.status = 'grace' AND sources.dodo.graceUntil != NONE
+           AND sources.dodo.graceUntil > $now;`,
       { now: nowIso },
     );
     return (rows ?? []).flatMap((r) => {
@@ -509,9 +512,9 @@ export interface TombstoneRow {
   customerId?: string;
   subId?: string;
   /** Which providers were active at deletion (the retry cron can't re-read the
-   *  now-erased subscription record, so it works off these captured flags). */
-  hadDodo?: boolean;
-  hadRc?: boolean;
+   *  now-erased subscription record, so it works off this captured list). Keyed
+   *  by provider id, never per-provider flags. */
+  hadSources?: BillingProviderKind[];
   /** Set when a refund/dispute flagged abuse — survives deletion, blocks re-grant. */
   abuseFlag?: boolean;
   attempts?: number;
@@ -697,6 +700,55 @@ export class WebhookHealthRepository extends BaseRepository {
   async all(): Promise<WebhookHealthRow[]> {
     const rows = await this.findMany();
     return rows as unknown as WebhookHealthRow[];
+  }
+}
+
+/**
+ * Append-only per-user billing timeline (#131) — our own normalized history of
+ * every entitlement transition, so a web -> store move reads as one continuous
+ * story. Keyed `billing_timeline:<composite>`; the composite id (built by the
+ * caller from userId+provider+eventId+status+expiry) makes replays idempotent —
+ * a retried webhook or a repeated reconcile CREATEs the same id and is
+ * swallowed. Retained through account deletion for money-safety, so it is NEVER
+ * in the per-user purge set (see `purge.ts` + the admin registry's
+ * `excludeFromPurge`).
+ */
+export class BillingTimelineRepository extends BaseRepository {
+  protected tableName = "billing_timeline";
+
+  /** Append one transition. Best-effort + idempotent: a duplicate composite id
+   *  throws on CREATE and is swallowed, so a caller can fire this after every
+   *  write with no dedup bookkeeping. Callers ALSO .catch() — a timeline write
+   *  must never break a money path. */
+  async append(row: BillingTimelineEvent): Promise<void> {
+    const { id, userId, ...rest } = row;
+    if (!id) return;
+    try {
+      await this.db.query(
+        `CREATE type::record('billing_timeline', $id) CONTENT $data;`,
+        { id, data: { ...rest, user: userId } },
+      );
+    } catch {
+      /* duplicate id — this transition is already recorded (replay) */
+    }
+  }
+
+  /** Reverse-chron page for one user. `before` is an ISO `at` cursor (exclusive);
+   *  fetches `limit + 1` so the caller can tell whether an older page remains. */
+  async listByUser(
+    userId: string,
+    opts: { limit: number; before?: string },
+  ): Promise<BillingTimelineEvent[]> {
+    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+      `SELECT *, meta::id(id) AS id, user AS userId FROM billing_timeline
+         WHERE user = $uid ${opts.before ? "AND at < $before" : ""}
+         ORDER BY at DESC LIMIT $lim;`,
+      { uid: userId, before: opts.before ?? null, lim: opts.limit + 1 },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const p = this.plain(r);
+      return p ? [p as unknown as BillingTimelineEvent] : [];
+    });
   }
 }
 

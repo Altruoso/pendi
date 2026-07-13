@@ -371,6 +371,32 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     expect(events[0].environment).toBe('sandbox');
   });
 
+  it('normalizes the store to lowercase (webhooks send UPPERCASE, REST lowercase)', () => {
+    // The persisted `store` drives management routing (store manage sheet vs the
+    // emailed link), which matches lowercase; a webhook's UPPERCASE value must
+    // be canonicalized here at the adapter edge, not leak through.
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'INITIAL_PURCHASE',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        store: 'PLAY_STORE',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.store).toBe('play_store');
+    // TRANSFER fan-out normalizes it too.
+    const moved = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'TRANSFER',
+        id: 'evt-x',
+        store: 'APP_STORE',
+        transferred_to: ['user-new'],
+      },
+    }) as Array<Record<string, unknown>>;
+    expect(moved[0].store).toBe('app_store');
+  });
+
   it('still parses ordinary single-user events (guard order intact)', () => {
     const evt = makeProvider('sk_test').parseWebhook({
       event: {
@@ -414,7 +440,7 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
         app_user_id: 'u1',
         product_id: 'app.pendi.ai.monthly',
         period_type: 'TRIAL',
-        cancellation_reason: 'UNSUBSCRIBE',
+        cancel_reason: 'UNSUBSCRIBE',
         expiration_at_ms: until,
         environment: 'PRODUCTION',
       },
@@ -423,6 +449,36 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     // The uncharged-trial signal survives the canceled status, so the server's
     // one-trial-window verdict still runs on the rewrite.
     expect(evt.trialEndsAt).toBe(new Date(until).toISOString());
+  });
+
+  it('maps a CUSTOMER_SUPPORT store refund to an immediate-revoke `refunded`', () => {
+    // RevenueCat sends the reason as `cancel_reason` (NOT `cancellation_reason`),
+    // so a store refund must map to `refunded` (revoke now + flag abuse), never
+    // the graceful `canceled` a plain UNSUBSCRIBE gets. Regression guard for the
+    // silent field-name bug where refunded users kept access to period end.
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'CANCELLATION',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        cancel_reason: 'CUSTOMER_SUPPORT',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.status).toBe('refunded');
+  });
+
+  it('keeps a plain UNSUBSCRIBE cancellation as a graceful `canceled`', () => {
+    const evt = makeProvider('sk_test').parseWebhook({
+      event: {
+        type: 'CANCELLATION',
+        app_user_id: 'u1',
+        product_id: 'app.pendi.ai.monthly',
+        cancel_reason: 'UNSUBSCRIBE',
+        environment: 'PRODUCTION',
+      },
+    }) as Record<string, unknown>;
+    expect(evt.status).toBe('canceled');
   });
 
   it('maps TEMPORARY_ENTITLEMENT_GRANT to a time-bounded active', () => {
@@ -440,5 +496,89 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
       status: 'active',
       expiresAt: new Date(until).toISOString(),
     });
+  });
+});
+
+/**
+ * Timeline enrichment (#131): the webhook path carries a normalized charge
+ * amount (minor units) + currency + a faithful `timelineType`, so the per-user
+ * feed can show "Renewal · $9.99" without a second lookup. Amount is
+ * observability only — never read for entitlement.
+ */
+describe('RevenueCatBillingProvider.parseWebhook timeline enrichment', () => {
+  const parse = (event: Record<string, unknown>) =>
+    makeProvider('sk_test').parseWebhook({ event }) as Record<string, unknown>;
+
+  it('normalizes purchased price (major → minor units) + currency + type', () => {
+    const evt = parse({
+      type: 'INITIAL_PURCHASE',
+      app_user_id: 'u1',
+      product_id: 'app.pendi.ai.monthly',
+      price_in_purchased_currency: 9.99,
+      currency: 'USD',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBe(999);
+    expect(evt.currency).toBe('USD');
+    expect(evt.timelineType).toBe('purchase');
+  });
+
+  it('prefers purchased currency over the USD `price`, falling back when absent', () => {
+    const both = parse({
+      type: 'RENEWAL',
+      app_user_id: 'u1',
+      price: 10,
+      price_in_purchased_currency: 8.5,
+      currency: 'EUR',
+      environment: 'PRODUCTION',
+    });
+    expect(both.amount).toBe(850);
+    expect(both.timelineType).toBe('renewal');
+    const usdOnly = parse({
+      type: 'RENEWAL',
+      app_user_id: 'u1',
+      price: 12,
+      environment: 'PRODUCTION',
+    });
+    expect(usdOnly.amount).toBe(1200);
+  });
+
+  it('omits amount on a non-charge event but still classifies the type', () => {
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'UNSUBSCRIBE',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBeUndefined();
+    expect(evt.timelineType).toBe('cancel');
+  });
+
+  it('gates amount+currency to charge-bearing rows even when a non-charge event echoes a price', () => {
+    // A CANCELLATION/EXPIRATION can echo the plan price/currency; amount rides a
+    // charge only (matching Dodo), and currency never appears without a figure —
+    // so the timeline row shape is identical across providers.
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'UNSUBSCRIBE',
+      price_in_purchased_currency: 9.99,
+      currency: 'USD',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBeUndefined();
+    expect(evt.currency).toBeUndefined();
+    expect(evt.timelineType).toBe('cancel');
+  });
+
+  it('classifies a store refund as `refund` regardless of the RC event type', () => {
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'CUSTOMER_SUPPORT',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.status).toBe('refunded');
+    expect(evt.timelineType).toBe('refund');
   });
 });

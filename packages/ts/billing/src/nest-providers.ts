@@ -5,6 +5,7 @@ import {
   AiUsageRepository,
   BillingConfigRepository,
   BillingEventRepository,
+  BillingTimelineRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -86,6 +87,7 @@ export function billingCoreProviders(opts: {
         BILLING_REALTIME,
         ConfigService,
         BILLING_PROVIDERS,
+        BillingTimelineRepository,
       ],
       useFactory: (
         subs: SubscriptionRepository,
@@ -100,6 +102,7 @@ export function billingCoreProviders(opts: {
         realtime: BillingRealtime,
         config: ConfigService,
         providers: BillingProviderMap,
+        timeline: BillingTimelineRepository,
       ) =>
         new EntitlementService(
           subs,
@@ -114,6 +117,7 @@ export function billingCoreProviders(opts: {
           realtime,
           config,
           providers,
+          timeline,
         ),
     },
   ];

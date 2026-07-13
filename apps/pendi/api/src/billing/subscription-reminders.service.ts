@@ -48,7 +48,7 @@ export class SubscriptionRemindersService {
     const nowIso = new Date().toISOString();
     const grace = await this.subs.findActiveDunning(nowIso).catch(() => []);
     for (const rec of grace) {
-      const until = rec.dodo?.graceUntil;
+      const until = rec.sources?.dodo?.graceUntil;
       if (!rec.id || !until) continue;
       // Durable per-window dedupe — written ONLY after a successful send (below),
       // so a mail/portal hiccup on the first tick can't silence a card-declined
@@ -80,7 +80,7 @@ export class SubscriptionRemindersService {
     if (!trials.length) return;
     const { price } = await this.ent.publicBillingConfig();
     for (const rec of trials) {
-      const endsAt = rec.dodo?.trialEndsAt;
+      const endsAt = rec.sources?.dodo?.trialEndsAt;
       if (!rec.id || !endsAt) continue;
       const daysLeft = Math.floor((Date.parse(endsAt) - Date.now()) / DAY_MS);
       if (daysLeft < 0 || daysLeft > 3) continue;

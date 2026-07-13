@@ -160,21 +160,21 @@
 											</a>
 										</Table.Cell>
 										<Table.Cell>
-											{#if d.dodoStatus}
-												<Badge variant="outline" class="capitalize">{d.dodoStatus}</Badge>
+											{#if d.sources.dodo?.status}
+												<Badge variant="outline" class="capitalize">{d.sources.dodo?.status}</Badge>
 											{:else}
 												<span class="text-xs text-muted-foreground">—</span>
 											{/if}
 										</Table.Cell>
 										<Table.Cell>
 											<span class="flex items-center gap-1.5">
-												{#if d.rcStatus}
-													<Badge variant="outline" class="capitalize">{d.rcStatus}</Badge>
+												{#if d.sources.rc?.status}
+													<Badge variant="outline" class="capitalize">{d.sources.rc?.status}</Badge>
 												{/if}
-												{#if d.store}
-													<span class="text-xs text-muted-foreground">{d.store}</span>
+												{#if d.sources.rc?.store}
+													<span class="text-xs text-muted-foreground">{d.sources.rc?.store}</span>
 												{/if}
-												{#if d.multiStore}
+												{#if d.sources.rc?.multiStore}
 													<Badge variant="destructive">multi-store</Badge>
 												{/if}
 											</span>
@@ -319,8 +319,7 @@
 											</Badge>
 										</Table.Cell>
 										<Table.Cell class="text-sm">
-											{t.provider ??
-												([t.hadDodo && 'dodo', t.hadRc && 'rc'].filter(Boolean).join(' + ') || '—')}
+											{t.provider ?? (t.hadProviders.join(' + ') || '—')}
 										</Table.Cell>
 										<Table.Cell class="text-right tabular-nums">{t.attempts}</Table.Cell>
 										<Table.Cell class="max-w-64 truncate text-xs text-muted-foreground">
@@ -407,7 +406,7 @@
 				<h2 class="text-sm font-semibold">Config health</h2>
 			</div>
 			<ul class="divide-y">
-				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – every RevenueCat webhook is rejected (401), so store renewals/cancellations/refunds only land via reconcile pulls.' }, { label: 'App Store product id', ok: v.config.appstoreProductId, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store product id', ok: v.config.playstoreProductId, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
+				{#each [{ label: 'RevenueCat webhook auth (REVENUECAT_WEBHOOK_AUTH)', ok: v.config.rcWebhookAuth, missing: 'Unset – every RevenueCat webhook is rejected (401), so store renewals/cancellations/refunds only land via reconcile pulls.' }, { label: 'App Store (iOS) product id', ok: !!v.config.storeProductIds?.ios, missing: 'Unset – iOS clients cannot load the product. Set it under Plans.' }, { label: 'Play Store (Android) product id', ok: !!v.config.storeProductIds?.android, missing: 'Unset – Android clients cannot load the product. Set it under Plans.' }] as c (c.label)}
 					<li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
 						<span>{c.label}</span>
 						{#if c.ok}

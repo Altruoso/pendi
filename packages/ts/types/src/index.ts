@@ -2420,7 +2420,7 @@ export const AdminEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("moderation.changed") }),
   /**
    * An operator-attention billing signal — something no automated path can
-   * fully resolve: a store subscription moved between accounts (rc_transfer),
+   * fully resolve: a store subscription moved between accounts (store_transfer),
    * two billing methods active at once (duplicate_billing), a refund that
    * failed at the provider (refund_failed), an abuse block placed on a user
    * whose store sub keeps billing (store_sub_blocked), an admin web-cancel
@@ -2432,7 +2432,7 @@ export const AdminEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("billing.alert"),
     kind: z.enum([
-      "rc_transfer",
+      "store_transfer",
       "duplicate_billing",
       "refund_failed",
       "store_sub_blocked",
@@ -4312,9 +4312,27 @@ export type SubTier = z.infer<typeof SubTier>;
 export const BillingProviderKind = z.enum(["dodo", "rc", "comp", "stripe"]);
 export type BillingProviderKind = z.infer<typeof BillingProviderKind>;
 
+/** Providers that represent a PAID billing method (everything except `comp`, a
+ *  reviewer/promo grant). A source from one of these owns billing for the
+ *  single-biller exclusivity gate — key off this, never an inline
+ *  `!== 'dodo' && !== 'rc'` (which silently treats a new paid provider as free). */
+export const PAID_PROVIDERS: readonly BillingProviderKind[] = [
+  "dodo",
+  "rc",
+  "stripe",
+];
+export const isPaidProvider = (
+  k: BillingProviderKind | null | undefined,
+): boolean => !!k && PAID_PROVIDERS.includes(k);
+
 /** The platform a user can actively manage their subscription on. */
 export const ManagementPlatform = z.enum(["web", "ios", "android", "none"]);
 export type ManagementPlatform = z.infer<typeof ManagementPlatform>;
+
+/** A store platform that sells the in-app subscription (the axis a store
+ *  product id is keyed by — NOT the store brand `appstore`/`playstore`). */
+export const StorePlatform = z.enum(["ios", "android"]);
+export type StorePlatform = z.infer<typeof StorePlatform>;
 
 /** Fields every provider source normalizes to, so `isSourceActive` is uniform. */
 const SubSourceBase = {
@@ -4340,8 +4358,15 @@ const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
  *  `noFreeTrial`, which withholds ALL free access. */
 const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
-/** Dodo (web/desktop) source on the subscription record. */
-export const DodoSource = z.object({
+/**
+ * A single billing source on the subscription record — provider-agnostic. Every
+ * source shares `SubSourceBase`; provider-specific fields are optional and set
+ * only by the relevant adapter (web/desktop sets `customerId`/`currentPeriodEnd`/
+ * `cancelAtPeriodEnd`; a store sets `store`/`multiStore`; a comp sets `code`/
+ * `kind`). Keyed by `BillingProviderKind` in `SubscriptionRecord.sources`, so a
+ * NEW provider is a new key, never a new field on the record.
+ */
+export const SubSource = z.object({
   ...SubSourceBase,
   ...noFreeTrialField,
   ...trialAccessField,
@@ -4350,31 +4375,17 @@ export const DodoSource = z.object({
   trialEndsAt: z.iso.datetime().optional(),
   currentPeriodEnd: z.iso.datetime().optional(),
   cancelAtPeriodEnd: z.boolean().optional(),
-});
-export type DodoSource = z.infer<typeof DodoSource>;
-
-/** RevenueCat (iOS/Android store) source on the subscription record. */
-export const RcSource = z.object({
-  ...SubSourceBase,
-  ...noFreeTrialField,
-  ...trialAccessField,
-  subId: z.string().optional(),
-  /** RC `store` field: app_store | play_store | mac_app_store | … */
+  /** Store field (store sources): app_store | play_store | mac_app_store | … */
   store: z.string().optional(),
-  /** Set at reconcile when RC reports MORE THAN ONE live store subscription
-   *  for this user (family sharing / cross-store races) — duplicate billing
-   *  the admin should resolve. Refreshed on every reconcile. */
+  /** Set at reconcile when a store reports MORE THAN ONE live subscription for
+   *  this user (family sharing / cross-store races) — duplicate billing the
+   *  admin should resolve. Refreshed on every reconcile. */
   multiStore: z.boolean().optional(),
+  /** Comp (access-/discount-code) sources only: the redeemed code + its kind. */
+  code: z.string().optional(),
+  kind: z.enum(["free_forever", "free_days", "percent_off"]).optional(),
 });
-export type RcSource = z.infer<typeof RcSource>;
-
-/** Access-/discount-code (comp) source on the subscription record. */
-export const CompSource = z.object({
-  ...SubSourceBase,
-  code: z.string(),
-  kind: z.enum(["free_forever", "free_days", "percent_off"]),
-});
-export type CompSource = z.infer<typeof CompSource>;
+export type SubSource = z.infer<typeof SubSource>;
 
 /**
  * The single source of truth, keyed `subscription:<userId>`. `aiEntitled` is a
@@ -4385,9 +4396,11 @@ export const SubscriptionRecord = z.object({
   id: z.string().optional(), // meta::id(id) === userId
   tier: SubTier,
   aiEntitled: z.boolean(),
-  dodo: DodoSource.optional(),
-  rc: RcSource.optional(),
-  comp: CompSource.optional(),
+  /** Billing sources keyed by provider (`dodo`/`rc`/`comp`/`stripe`/…). A source
+   *  is present only when the user has (or had) that provider; a new provider is
+   *  a new KEY, not a new record field. Replaces the old named dodo/rc/comp
+   *  slots. */
+  sources: z.partialRecord(BillingProviderKind, SubSource).optional(),
   /** Which pre-charge reminder buckets already fired this trial. */
   remindersSent: z.array(z.enum(["d3", "d2", "d1", "d0"])).optional(),
   /** The platform the user actively subscribed on (management routing). */
@@ -4395,6 +4408,36 @@ export const SubscriptionRecord = z.object({
   updatedAt: z.iso.datetime().optional(),
 });
 export type SubscriptionRecord = z.infer<typeof SubscriptionRecord>;
+
+/** The concept a billing timeline row represents — named for the lifecycle
+ *  event, never the provider (a `dodo`/`rc`/`stripe` refund is all `refund`).
+ *  `reconciled` is our own local drift-heal, not a provider event. */
+export const BillingTimelineType = z.enum([
+  "purchase",
+  "renewal",
+  "cancel",
+  "uncancel",
+  "refund",
+  "dispute",
+  "grace",
+  "expire",
+  "transfer",
+  "product_change",
+  "comp_grant",
+  "comp_revoke",
+  "reconciled",
+]);
+export type BillingTimelineType = z.infer<typeof BillingTimelineType>;
+
+/** Where a timeline row came from: a provider webhook, a reconcile (live GET or
+ *  local recompute), an admin action, or a cron. */
+export const BillingTimelineOrigin = z.enum([
+  "webhook",
+  "reconcile",
+  "admin",
+  "cron",
+]);
+export type BillingTimelineOrigin = z.infer<typeof BillingTimelineOrigin>;
 
 /**
  * The normalized event every provider adapter produces from a webhook or an
@@ -4434,8 +4477,95 @@ export const NormalizedSubEvent = z.object({
    *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
    *  so the duplicate-billing alert can fire. */
   multiStore: z.boolean().optional(),
+  /** Charge amount in MINOR units (e.g. 1000 = $10.00), when the event carries
+   *  one. Timeline/observability only — the entitlement logic never reads it, so
+   *  the money paths are untouched. Normalized to minor units by the adapter. */
+  amount: z.number().int().optional(),
+  /** ISO 4217 currency for `amount`. */
+  currency: z.string().optional(),
+  /** The adapter's faithful timeline classification when it knows it (e.g. a RC
+   *  `INITIAL_PURCHASE` → `purchase`). The capture hook falls back to a
+   *  status-transition heuristic when absent. */
+  timelineType: BillingTimelineType.optional(),
+  /** Skip the per-user timeline row for this event — set by an adapter for a
+   *  REDUNDANT delivery that carries no distinct transition (e.g. Dodo's
+   *  `payment.succeeded` / generic `subscription.updated`, which re-affirm an
+   *  activation the `subscription.active`/`.renewed` event already recorded).
+   *  Entitlement still applies the event; only the timeline is spared a
+   *  duplicate/conflicting row. Never set for a real state change. */
+  timelineSuppress: z.boolean().optional(),
+  /** A STATUS-ONLY assertion whose payload does NOT carry authoritative
+   *  subscription state (period-end, cancel-at-period-end, trial window) — e.g.
+   *  a Dodo `payment.succeeded` (a Payment object) or `dunning.recovered` (a
+   *  DunningAttempt object), neither of which is a subscription snapshot. The
+   *  writer merges ONLY the status (and the grace window) and MUST NOT touch the
+   *  fields the event can't speak to, so an incomplete delivery can never delete
+   *  a known `expiresAt` / un-schedule a cancel. A full subscription snapshot
+   *  (any webhook whose data is a Subscription, or a reconcile-via-GET) is never
+   *  partial and rewrites the whole source. */
+  partial: z.boolean().optional(),
 });
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
+
+/**
+ * One append-only row in the per-user billing timeline (#131) — our own
+ * normalized history of what the entitlement engine did, so a web→store move
+ * reads as one continuous story. Keyed by `provider` (BillingProviderKind) +
+ * the `store` axis + `origin`; NEVER a per-provider column, so a new provider is
+ * a new enum value, not a schema change. Retained through account deletion for
+ * money-safety.
+ */
+export const BillingTimelineEvent = z.object({
+  id: z.string().optional(), // meta::id(id) — the composite idempotency key
+  userId: z.string(),
+  at: z.iso.datetime(),
+  provider: BillingProviderKind,
+  /** Store axis (app_store | play_store | web | …) when relevant; never a brand
+   *  branch — the value is carried, not switched on. */
+  store: z.string().optional(),
+  type: BillingTimelineType,
+  status: SubStatus,
+  /** The source's status BEFORE this transition, for feed fidelity. */
+  fromStatus: SubStatus.optional(),
+  environment: z.enum(["production", "sandbox"]),
+  /** Charge amount in MINOR units when carried (see NormalizedSubEvent.amount). */
+  amount: z.number().int().optional(),
+  currency: z.string().optional(),
+  origin: BillingTimelineOrigin,
+  note: z.string().optional(),
+});
+export type BillingTimelineEvent = z.infer<typeof BillingTimelineEvent>;
+
+/** One entry in the merged admin timeline feed: either a provider/engine event
+ *  (`source: 'event'`) or an admin action pulled from the audit log
+ *  (`source: 'admin'`). */
+export const UserTimelineEntry = z.object({
+  id: z.string(),
+  at: z.iso.datetime(),
+  source: z.enum(["event", "admin"]),
+  type: z.string(), // BillingTimelineType, or an admin action label
+  provider: BillingProviderKind.optional(),
+  store: z.string().optional(),
+  status: SubStatus.optional(),
+  fromStatus: SubStatus.optional(),
+  environment: z.enum(["production", "sandbox"]).optional(),
+  amount: z.number().int().optional(),
+  currency: z.string().optional(),
+  origin: BillingTimelineOrigin,
+  note: z.string().optional(),
+  /** Admin entries only: who performed the action. */
+  adminEmail: z.string().optional(),
+});
+export type UserTimelineEntry = z.infer<typeof UserTimelineEntry>;
+
+/** A page of the merged per-user timeline; `nextBefore` is the `at` cursor for
+ *  the next (older) page, present only when more rows remain. */
+export const UserTimelineView = z.object({
+  userId: z.string(),
+  entries: z.array(UserTimelineEntry),
+  nextBefore: z.iso.datetime().optional(),
+});
+export type UserTimelineView = z.infer<typeof UserTimelineView>;
 
 /** A source's active-ness. Pure + shared by client and server. Refund/dispute
  *  are an immediate-revoke override regardless of any remaining expiry. */
@@ -4492,7 +4622,7 @@ export function entitlementHasActivePaidSource(
   nowMs: number,
 ): boolean {
   if (!dto) return false;
-  if (dto.source !== "dodo" && dto.source !== "rc") return false;
+  if (!isPaidProvider(dto.source)) return false;
   const s = dto.status;
   if (
     !(
@@ -4578,9 +4708,17 @@ export const BillingConfig = z.object({
           priceIds: z.record(z.string(), z.string()).optional(),
         })
         .optional(),
-      appstore: z.object({ productId: z.string().optional() }).optional(),
-      playstore: z.object({ productId: z.string().optional() }).optional(),
     })
+    .default({}),
+  /** Store product ids keyed by STORE PLATFORM (ios/android), not the store
+   *  brand — a new store is a new key. Distinct from `providerRefs` (payment
+   *  providers): the platform is the axis a mobile client queries StoreKit/Play
+   *  with. */
+  storeRefs: z
+    .partialRecord(
+      StorePlatform,
+      z.object({ productId: z.string().optional() }),
+    )
     .default({}),
   enabled: z.boolean().default(true),
   /** QA escape hatch: userIds allowed to gain entitlement from SANDBOX store
@@ -4599,8 +4737,9 @@ export const PublicBillingConfig = z.object({
   trialDays: z.number(),
   price: BillingPrice,
   enabled: z.boolean(),
-  appstoreProductId: z.string().optional(),
-  playstoreProductId: z.string().optional(),
+  /** Store product ids keyed by platform (ios/android) — a mobile client reads
+   *  `storeProductIds[platform]` to query StoreKit/Play, no brand-named field. */
+  storeProductIds: z.partialRecord(StorePlatform, z.string()).optional(),
 });
 export type PublicBillingConfig = z.infer<typeof PublicBillingConfig>;
 

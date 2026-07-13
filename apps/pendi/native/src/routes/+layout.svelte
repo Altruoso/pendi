@@ -4,7 +4,7 @@
 	// and the api layer all come from app-core — same as the web shell.
 	import './layout.css';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
 	import favicon from '$lib/assets/favicon.svg';
@@ -123,11 +123,20 @@
 	const onChat = $derived(
 		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
 	);
-	$effect(() => {
+	// Route any unconfigured state to /welcome. Run it BOTH reactively (a logout
+	// flips conn.configured without navigating) AND after every navigation: on
+	// logout the shared account menu also goto('/')s, which can abort the reactive
+	// goto('/welcome') mid-flight — the pathname never becomes /welcome, so the
+	// $effect's deps don't change and it won't re-fire, leaving the today page
+	// stuck loading against a dead session. afterNavigate re-checks once '/' lands
+	// and completes the funnel. Idempotent: on /welcome the guard is false.
+	function funnelToWelcome(): void {
 		if (ready && !conn.configured && !onWelcome && !onLink) {
 			void goto('/welcome', { replaceState: true });
 		}
-	});
+	}
+	$effect(funnelToWelcome);
+	afterNavigate(funnelToWelcome);
 
 	// Gate a signed-in REMOTE account that hasn't finished onboarding (no saved
 	// profile → never accepted Privacy/Terms) into the profile wizard. Local/BYOK

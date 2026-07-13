@@ -43,11 +43,13 @@ describe('BillingDeletionService.onBeforeDelete', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      rc: {
-        status: 'active',
-        subId: 'p1',
-        store: 'play_store',
-        expiresAt: FUTURE,
+      sources: {
+        rc: {
+          status: 'active',
+          subId: 'p1',
+          store: 'play_store',
+          expiresAt: FUTURE,
+        },
       },
     });
     const followUp = await build(m).onBeforeDelete('u1');
@@ -62,7 +64,7 @@ describe('BillingDeletionService.onBeforeDelete', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: { status: 'active', subId: 's1', expiresAt: FUTURE },
+      sources: { dodo: { status: 'active', subId: 's1', expiresAt: FUTURE } },
     });
     const followUp = await build(m).onBeforeDelete('u1');
     expect(followUp.storeSubFarewell).toBeUndefined();
@@ -74,7 +76,7 @@ describe('BillingDeletionService.onBeforeDelete', () => {
     m.subs.get.mockResolvedValue({
       tier: 'free',
       aiEntitled: false,
-      rc: { status: 'expired', subId: 'p1', store: 'app_store' },
+      sources: { rc: { status: 'expired', subId: 'p1', store: 'app_store' } },
     });
     const followUp = await build(m).onBeforeDelete('u1');
     expect(followUp.storeSubFarewell).toBeUndefined();
@@ -85,7 +87,7 @@ describe('BillingDeletionService.onBeforeDelete', () => {
     m.subs.get.mockResolvedValue({
       tier: 'paid',
       aiEntitled: true,
-      dodo: { status: 'active', subId: 's1', customerId: 'cus_1' },
+      sources: { dodo: { status: 'active', subId: 's1', customerId: 'cus_1' } },
     });
     await build(m).onBeforeDelete('u1');
     // markTrialStarted is set-once at the repo, so a mid-trial deleter's real

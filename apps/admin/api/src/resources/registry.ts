@@ -1100,6 +1100,34 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     defaultSort: { field: 'at', dir: 'desc' },
     caps: { create: false, update: false, delete: false },
   },
+  {
+    // Append-only per-user event history (#131) — the normalized story behind
+    // the per-user Timeline feed. Provider-agnostic: keyed by the `provider`
+    // value + `store` axis, never a brand column. Deletion-surviving BY DESIGN
+    // (money history must outlive the account); read-only here.
+    table: 'billing_timeline',
+    label: 'Billing timeline',
+    group: 'Billing',
+    owner: { kind: 'plain', fields: ['user'] },
+    excludeFromPurge: true,
+    searchFields: [],
+    columns: [
+      user(),
+      dt('at', 'At'),
+      { key: 'type', label: 'Type', type: 'badge' },
+      { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'provider', label: 'Provider', type: 'badge' },
+      { key: 'store', label: 'Store', type: 'badge' },
+      { key: 'environment', label: 'Env', type: 'badge' },
+      { key: 'amount', label: 'Amount', type: 'number' },
+      { key: 'currency', label: 'Currency' },
+      { key: 'origin', label: 'Origin', type: 'badge' },
+    ],
+    heavy: ['note'],
+    secret: [],
+    defaultSort: { field: 'at', dir: 'desc' },
+    caps: { create: false, update: false, delete: false },
+  },
 
   // ── Health ────────────────────────────────────────────────────────────────
   {
