@@ -1,11 +1,27 @@
 import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { NormalizedSubEvent, SubStatus } from "@pendi/types";
+import type {
+  BillingTimelineType,
+  NormalizedSubEvent,
+  SubStatus,
+} from "@pendi/types";
 import type {
   BillingProvider,
   BillingRef,
   RefundOpts,
 } from "../billing-provider";
+
+/**
+ * Canonicalize RC's `store` to the lowercase form the rest of the system keys
+ * on (management routing, timeline store chips). RC reports it UPPERCASE in
+ * webhooks (`APP_STORE` / `PLAY_STORE` / `MAC_APP_STORE`) but lowercase in the
+ * REST subscriber API, so without this a source reads differently depending on
+ * whether a webhook or a reconcile last wrote it — the bug where a store
+ * subscriber was told to use the emailed link instead of their store's own
+ * manage sheet. Normalize once, at this adapter edge (where the brand lives).
+ */
+const normalizeStore = (store: string | undefined): string | undefined =>
+  store?.toLowerCase();
 
 /**
  * The single RevenueCat adapter for BOTH stores (iOS + Android). Store
@@ -220,7 +236,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // signal on that event too or the one-trial-window verdict never runs
       // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
       trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
-      store: ent.store ?? sub?.store,
+      store: normalizeStore(ent.store ?? sub?.store),
       subId: ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
@@ -281,9 +297,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
             provider: "rc",
             userId: uid,
             status: "expired",
-            store: evt.store,
+            store: normalizeStore(evt.store),
             eventId: `${base}:from:${uid}`,
             environment,
+            timelineType: "transfer",
           }),
         ),
         ...real(evt.transferred_to).map(
@@ -291,9 +308,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
             provider: "rc",
             userId: uid,
             status: "active",
-            store: evt.store,
+            store: normalizeStore(evt.store),
             eventId: `${base}:to:${uid}`,
             environment,
+            timelineType: "transfer",
             // A TRANSFER-to moves a LIVE store sub onto this account — proof of
             // real store billing, so it may lift a sticky refunded/disputed
             // source (see NormalizedSubEvent.freshPurchase).
@@ -304,7 +322,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
       return events.length ? events : null;
     }
     if (!evt.app_user_id) return null;
-    // A store refund surfaces as a CANCELLATION whose cancellation_reason is
+    // A store refund surfaces as a CANCELLATION whose cancel_reason is
     // CUSTOMER_SUPPORT (Apple / Google / RevenueCat refunded the customer). Map
     // THAT to an immediate-revoke `refunded` (not the graceful cancel-at-period-end
     // a plain UNSUBSCRIBE gets) so access ends now and abuse is flagged. RC does
@@ -313,7 +331,7 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // (#99/#100).
     const refunded =
       (evt.type === "CANCELLATION" &&
-        evt.cancellation_reason === "CUSTOMER_SUPPORT") ||
+        evt.cancel_reason === "CUSTOMER_SUPPORT") ||
       (evt.type === "EXPIRATION" && evt.expiration_reason === "REFUND");
     const status = refunded ? "refunded" : RC_STATUS[evt.type];
     if (!status) return null; // informational events (e.g. TEST) → ignore
@@ -324,6 +342,19 @@ export class RevenueCatBillingProvider implements BillingProvider {
       ? new Date(evt.grace_period_expiration_at_ms).toISOString()
       : undefined;
     const trialing = evt.period_type === "TRIAL";
+    // Amount/currency ride a CHARGE-bearing event only, so the timeline logs the
+    // SAME normalized shape as Dodo (dodo.provider.ts normalizeEvent): a
+    // cancel/expire/refund/grace row carries no amount, and a currency never
+    // appears without a figure. RC reports price in MAJOR units (e.g. 9.99) ->
+    // normalize to minor units (correct for 2-decimal currencies; a known limit
+    // for zero-decimal ones like JPY). Observability only — never read for
+    // entitlement.
+    const chargeBearing = status === "active" || status === "trialing";
+    const rawPrice = evt.price_in_purchased_currency ?? evt.price;
+    const amount =
+      chargeBearing && typeof rawPrice === "number"
+        ? Math.round(rawPrice * 100)
+        : undefined;
     return {
       provider: "rc",
       userId: evt.app_user_id,
@@ -334,12 +365,19 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // trial maps to `canceled`, and the one-trial-window verdict only runs
       // when the event still says "this is an uncharged trial period".
       trialEndsAt: trialing ? expiresAt : undefined,
-      store: evt.store,
+      store: normalizeStore(evt.store),
       subId: evt.product_id,
       eventId:
         evt.id ??
         `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ""}`,
       environment: evt.environment === "SANDBOX" ? "sandbox" : "production",
+      amount,
+      // Coupled to `amount` (like Dodo) — a currency describes a figure, so it
+      // never rides a row that carries no amount.
+      currency: amount != null ? evt.currency : undefined,
+      // The adapter's faithful timeline class; a CUSTOMER_SUPPORT cancellation is
+      // a refund, not a plain cancel. Absent types defer to the capture heuristic.
+      timelineType: refunded ? "refund" : RC_TIMELINE[evt.type],
       // REFUND_REVERSED is the explicit reversal that may lift a sticky
       // refunded/disputed source + clear the abuse flag (a routine RENEWAL never
       // does, even though both map to `active`).
@@ -432,9 +470,31 @@ interface RcWebhookEvent {
   expiration_reason?: string;
   /** On a CANCELLATION: UNSUBSCRIBE | BILLING_ERROR | DEVELOPER_INITIATED |
    *  PRICE_INCREASE | CUSTOMER_SUPPORT | SUBSCRIPTION_PAUSED | UNKNOWN. A
-   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). */
-  cancellation_reason?: string;
+   *  CUSTOMER_SUPPORT cancellation is a refund (immediate revoke). RevenueCat
+   *  sends this as `cancel_reason` (NOT `cancellation_reason`). */
+  cancel_reason?: string;
   expiration_at_ms?: number;
   grace_period_expiration_at_ms?: number;
   event_timestamp_ms?: number;
+  /** Charge amount in the store's purchased currency (MAJOR units, e.g. 9.99);
+   *  RC also sends `price` in USD. Timeline/observability only. */
+  price?: number;
+  price_in_purchased_currency?: number;
+  currency?: string;
 }
+
+/** RC event type -> timeline classification (money-agnostic concept). Absent
+ *  types fall back to the capture hook's status-transition heuristic. */
+const RC_TIMELINE: Record<string, BillingTimelineType | undefined> = {
+  INITIAL_PURCHASE: "purchase",
+  RENEWAL: "renewal",
+  UNCANCELLATION: "uncancel",
+  PRODUCT_CHANGE: "product_change",
+  SUBSCRIPTION_EXTENDED: "renewal",
+  NON_RENEWING_PURCHASE: "purchase",
+  CANCELLATION: "cancel",
+  EXPIRATION: "expire",
+  BILLING_ISSUE: "grace",
+  SUBSCRIPTION_PAUSED: "grace",
+  REFUND_REVERSED: "uncancel",
+};

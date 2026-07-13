@@ -17,9 +17,12 @@ import type {
 	BillingConfig,
 	BillingProviderKind,
 	LimitsConfig,
+	StorePlatform,
 	SubStatus,
 	SubscriptionRecord,
-	SubTier
+	SubTier,
+	UserTimelineEntry,
+	UserTimelineView
 } from '@pendi/types';
 
 /** The community/support Discord config singleton. */
@@ -86,7 +89,16 @@ export interface LlmOverview {
 
 // ── Billing / paywall (pricing, token limits, access codes, support) ─────────
 
-export type { AccessCode, BillingConfig, LimitsConfig, SubscriptionRecord, SubTier, SubStatus };
+export type {
+	AccessCode,
+	BillingConfig,
+	LimitsConfig,
+	SubscriptionRecord,
+	SubTier,
+	SubStatus,
+	UserTimelineEntry,
+	UserTimelineView
+};
 
 /** The per-user support view (subscription + usage rollup — no message content). */
 export interface UserBillingView {
@@ -129,10 +141,12 @@ export interface BillingAlertsView {
 		userId: string;
 		email: string;
 		name: string;
-		dodoStatus: SubStatus | null;
-		rcStatus: SubStatus | null;
-		store: string | null;
-		multiStore: boolean;
+		sources: Partial<
+			Record<
+				BillingProviderKind,
+				{ status: SubStatus | null; store: string | null; multiStore: boolean }
+			>
+		>;
 		webCancelable: boolean;
 		updatedAt: string | null;
 	}>;
@@ -151,8 +165,7 @@ export interface BillingAlertsView {
 		provider: string | null;
 		attempts: number;
 		lastError: string | null;
-		hadDodo: boolean;
-		hadRc: boolean;
+		hadProviders: BillingProviderKind[];
 		createdAt: string | null;
 		updatedAt: string | null;
 	}>;
@@ -168,8 +181,7 @@ export interface BillingAlertsView {
 	}>;
 	config: {
 		rcWebhookAuth: boolean;
-		appstoreProductId: boolean;
-		playstoreProductId: boolean;
+		storeProductIds: Partial<Record<StorePlatform, boolean>>;
 	};
 	/** Per-provider webhook delivery health, keyed by provider id (never
 	 *  per-provider fields). `lastWebhookAt` is the most recent webhook received
@@ -432,6 +444,10 @@ export const adminApi = {
 	// exclusively by setSandboxTester (the server strips it defensively too).
 	setPricing: (body: Omit<BillingConfig, 'sandboxUserIds'>) =>
 		request<BillingConfig>('/billing/pricing', { method: 'PUT', body: JSON.stringify(body) }),
+	// Env-seeded product-id defaults (read-only): the pricing editor shows these
+	// as the per-platform fallback and each field's reset restores them.
+	getProductDefaults: () =>
+		request<{ dodo?: string; ios?: string; android?: string }>('/billing/pricing/defaults'),
 	getLimits: () => request<LimitsConfig>('/billing/limits'),
 	setLimits: (body: LimitsConfig) =>
 		request<LimitsConfig>('/billing/limits', { method: 'PUT', body: JSON.stringify(body) }),
@@ -450,6 +466,14 @@ export const adminApi = {
 	/** Read view — accepts a user id OR an email. */
 	userBilling: (idOrEmail: string) =>
 		request<UserBillingView>(`/billing/users/${encodeURIComponent(idOrEmail)}`),
+	/** Normalized per-user event history (#131) — accepts a user id OR an email. */
+	userTimeline: (idOrEmail: string, opts: { limit?: number; before?: string } = {}) =>
+		request<UserTimelineView>(
+			`/billing/users/${encodeURIComponent(idOrEmail)}/timeline${qs({
+				limit: opts.limit,
+				before: opts.before
+			})}`
+		),
 	grantComp: (id: string, body: { kind?: string; days?: number; note?: string }) =>
 		request<SubscriptionRecord | null>(`/billing/users/${encodeURIComponent(id)}/comp`, {
 			method: 'POST',

@@ -5,6 +5,7 @@ import {
   BillingAlertRepository,
   BillingConfigRepository,
   BillingEventRepository,
+  BillingTimelineRepository,
   BillingTombstoneRepository,
   ConfigRepository,
   LlmHubRepository,
@@ -34,6 +35,9 @@ const sharedRepos = [
   // Needed by the shared EntitlementService (@pendi/billing) wired in
   // BillingModule for the admin subscription actions (disable/cancel/refund/…).
   BillingEventRepository,
+  // Append-only per-user billing timeline (#131) — the shared EntitlementService
+  // writes it, and the admin billing view reads it for the per-user event feed.
+  BillingTimelineRepository,
   UserRepository,
   // Per-provider webhook heartbeat — the admin billing view reads it to show
   // "last webhook received" + a silence warning.

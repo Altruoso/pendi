@@ -105,10 +105,9 @@ export class BillingWebhookController implements OnApplicationBootstrap {
       const list = Array.isArray(events) ? events : [events];
       this.realtime.emitToAdmins?.({
         type: 'billing.alert',
-        kind: 'rc_transfer',
+        kind: 'store_transfer',
         userIds: list.map((e) => e.userId),
-        message:
-          'RevenueCat transferred a store subscription between accounts.',
+        message: 'A store subscription was transferred between accounts.',
       });
     }
     return { ok: true };

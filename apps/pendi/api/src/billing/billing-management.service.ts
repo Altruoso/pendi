@@ -31,7 +31,7 @@ export class BillingManagementService {
     const rec = await this.subs.get(userId);
     const dodo = this.providers.dodo;
     // Only a Dodo (web) sub has a portal we can link. Store subs manage in-store.
-    if (!rec?.dodo || !dodo?.openPortal) return { sent: false };
+    if (!rec?.sources?.dodo || !dodo?.openPortal) return { sent: false };
 
     const { url } = await dodo.openPortal(userId);
     if (!url) return { sent: false };
@@ -81,7 +81,11 @@ export class BillingManagementService {
   ): Promise<{ sent: boolean }> {
     const rec = await this.subs.get(userId);
     const dodo = this.providers.dodo;
-    if (!rec?.dodo || rec.dodo.status !== 'grace' || !dodo?.openPortal)
+    if (
+      !rec?.sources?.dodo ||
+      rec.sources?.dodo.status !== 'grace' ||
+      !dodo?.openPortal
+    )
       return { sent: false };
 
     const { url } = await dodo.openPortal(userId);

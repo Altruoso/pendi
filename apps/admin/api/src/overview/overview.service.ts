@@ -405,10 +405,8 @@ export class OverviewService {
   }> {
     const res = await this.db
       .getDb()
-      .query(`SELECT dodo, rc, comp FROM subscription;`);
-    const rows = (res[0] ?? []) as Array<
-      Pick<SubscriptionRecord, 'dodo' | 'rc' | 'comp'>
-    >;
+      .query(`SELECT sources FROM subscription;`);
+    const rows = (res[0] ?? []) as Array<Pick<SubscriptionRecord, 'sources'>>;
     const now = Date.now();
     const out = {
       activeWeb: 0,
@@ -418,18 +416,18 @@ export class OverviewService {
       duplicates: 0,
     };
     for (const r of rows) {
-      const dodoActive = isSourceActive(r.dodo, now);
-      const rcActive = isSourceActive(r.rc, now);
+      const dodoActive = isSourceActive(r.sources?.dodo, now);
+      const rcActive = isSourceActive(r.sources?.rc, now);
       if (dodoActive) out.activeWeb += 1;
       if (rcActive) out.activeStore += 1;
-      if (isSourceActive(r.comp, now)) out.activeComp += 1;
+      if (isSourceActive(r.sources?.comp, now)) out.activeComp += 1;
       if (
-        (dodoActive && r.dodo?.status === 'grace') ||
-        (rcActive && r.rc?.status === 'grace')
+        (dodoActive && r.sources?.dodo?.status === 'grace') ||
+        (rcActive && r.sources?.rc?.status === 'grace')
       ) {
         out.inGrace += 1;
       }
-      if ((dodoActive && rcActive) || (rcActive && r.rc?.multiStore)) {
+      if ((dodoActive && rcActive) || (rcActive && r.sources?.rc?.multiStore)) {
         out.duplicates += 1;
       }
     }

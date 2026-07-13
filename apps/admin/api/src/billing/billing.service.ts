@@ -10,6 +10,7 @@ import {
   AiUsageRepository,
   BillingAlertRepository,
   BillingConfigRepository,
+  BillingTimelineRepository,
   BillingTombstoneRepository,
   SubscriptionRepository,
   TrialLedgerRepository,
@@ -22,9 +23,13 @@ import {
   type BillingProviderKind,
   isSourceActive,
   LimitsConfig,
+  type StorePlatform,
+  type SubSource,
   type SubStatus,
   type SubscriptionRecord,
   type SubTier,
+  type UserTimelineEntry,
+  type UserTimelineView,
 } from '@pendi/types';
 import {
   type CancelMode,
@@ -137,12 +142,15 @@ export interface BillingAlertsView {
     userId: string;
     email: string;
     name: string;
-    dodoStatus: SubStatus | null;
-    rcStatus: SubStatus | null;
-    store: string | null;
-    /** RC saw >1 live store subscription (family sharing / cross-store race). */
-    multiStore: boolean;
-    /** An active Dodo sub exists, so the one-click web cancel applies. */
+    /** Each live source keyed by provider (never per-provider status fields).
+     *  `store`/`multiStore` are set only by store sources. */
+    sources: Partial<
+      Record<
+        BillingProviderKind,
+        { status: SubStatus | null; store: string | null; multiStore: boolean }
+      >
+    >;
+    /** An active web (Dodo) sub exists, so the one-click web cancel applies. */
     webCancelable: boolean;
     updatedAt: string | null;
   }>;
@@ -165,8 +173,7 @@ export interface BillingAlertsView {
     provider: string | null;
     attempts: number;
     lastError: string | null;
-    hadDodo: boolean;
-    hadRc: boolean;
+    hadProviders: BillingProviderKind[];
     createdAt: string | null;
     updatedAt: string | null;
   }>;
@@ -185,8 +192,9 @@ export interface BillingAlertsView {
   /** Wiring health — an unset piece here silently breaks store billing. */
   config: {
     rcWebhookAuth: boolean;
-    appstoreProductId: boolean;
-    playstoreProductId: boolean;
+    /** Whether each store platform's product id is set (ios/android), keyed by
+     *  platform — never a per-store-brand field. */
+    storeProductIds: Partial<Record<StorePlatform, boolean>>;
   };
   /** Per-provider webhook delivery health — one entry per provider that
    *  delivers webhooks, keyed by provider id (never per-provider fields), so a
@@ -229,6 +237,7 @@ export class BillingService {
     private readonly tombstones: BillingTombstoneRepository,
     private readonly alerts: BillingAlertRepository,
     private readonly webhookHealth: WebhookHealthRepository,
+    private readonly timeline: BillingTimelineRepository,
     private readonly audit: AuditService,
     private readonly db: DbService,
     private readonly env: ConfigService,
@@ -279,6 +288,14 @@ export class BillingService {
       after,
     });
     return after;
+  }
+
+  /** Env-seeded product-id defaults (read-only) for the pricing editor: it shows
+   *  these as the fallback and the per-field reset restores them. Sourced from
+   *  the shared entitlement writer so the env-default-then-override resolution
+   *  lives in ONE place (mirrored by the product API at consumption). */
+  productIdDefaults(): { dodo?: string; ios?: string; android?: string } {
+    return this.entitlement.productIdEnvDefaults();
   }
 
   // ── Limits (config:limits) ──────────────────────────────────────────────────
@@ -451,17 +468,17 @@ export class BillingService {
     }
     if (query.status && STATUSES.includes(query.status as SubStatus)) {
       clauses.push(
-        '(dodo.status = $st OR rc.status = $st OR comp.status = $st)',
+        '(sources.dodo.status = $st OR sources.rc.status = $st OR sources.comp.status = $st)',
       );
       vars.st = query.status;
     }
     if (SOURCES.includes(query.source as (typeof SOURCES)[number])) {
       // Interpolated from the allowlist above, never from user input.
-      clauses.push(`${query.source} != NONE`);
+      clauses.push(`sources.${query.source} != NONE`);
     }
     const duplicateFlag = query.flag === 'duplicate';
     if (duplicateFlag) {
-      clauses.push('(dodo != NONE AND rc != NONE)');
+      clauses.push('(sources.dodo != NONE AND sources.rc != NONE)');
     }
     if (query.q) {
       const qraw = query.q.trim();
@@ -498,28 +515,53 @@ export class BillingService {
       // next to an active web one is history, not duplicate billing).
       base.rows = base.rows.filter((r) => {
         const rec = r as unknown as SubscriptionRecord;
-        return isSourceActive(rec.dodo, now) && isSourceActive(rec.rc, now);
+        return (
+          isSourceActive(rec.sources?.dodo, now) &&
+          isSourceActive(rec.sources?.rc, now)
+        );
       });
     }
 
     const ids = base.rows.map((r) => String(r._key));
     const resolved = await this.users.resolve(ids);
-    base.rows = base.rows.map((r) => {
-      const id = String(r._key);
-      const summary: SubscriptionSummary = summarizeSubscription(
-        r as unknown as SubscriptionRecord,
-        now,
-      );
-      return {
-        ...r,
-        id,
-        holder: resolved[id] ?? { email: '', name: '' },
-        summary,
-        drift:
-          summary.aiEntitledNow !== Boolean(r.aiEntitled) ||
-          summary.effectiveTier !== ((r.tier as SubTier) ?? 'free'),
-      };
-    });
+    base.rows = await Promise.all(
+      base.rows.map(async (r) => {
+        const id = String(r._key);
+        const summary: SubscriptionSummary = summarizeSubscription(
+          r as unknown as SubscriptionRecord,
+          now,
+        );
+        let aiEntitled = Boolean(r.aiEntitled);
+        let tier = (r.tier as SubTier) ?? 'free';
+        let drift =
+          summary.aiEntitledNow !== aiEntitled ||
+          summary.effectiveTier !== tier;
+        if (drift) {
+          // Auto-heal local staleness on read so the roster always shows fresh
+          // state ("if it drifted, just reconcile"). LOCAL recompute only, no
+          // provider call, bounded to this page and guarded by drift, so a
+          // steady-state page does zero writes. The per-user provider Resync
+          // stays for deep missed-webhook drift.
+          const healed = await this.entitlement
+            .reconcileLocal(id, 'reconcile')
+            .catch(() => false);
+          if (healed) {
+            aiEntitled = summary.aiEntitledNow;
+            tier = summary.effectiveTier;
+            drift = false;
+          }
+        }
+        return {
+          ...r,
+          id,
+          aiEntitled,
+          tier,
+          holder: resolved[id] ?? { email: '', name: '' },
+          summary,
+          drift,
+        };
+      }),
+    );
     return { ...base, sortable: ['updatedAt', 'tier'] };
   }
 
@@ -588,15 +630,17 @@ export class BillingService {
     //    status/expiry semantics, so the WHERE only narrows the candidates.
     const [dupRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
-         WHERE (dodo != NONE AND rc != NONE) OR rc.multiStore = true
+         WHERE (sources.dodo != NONE AND sources.rc != NONE) OR sources.rc.multiStore = true
          ORDER BY updatedAt DESC LIMIT 500;`,
     );
     const dupRows = ((plainify(dupRaw ?? []) as Record<string, unknown>[]) ??
       []) as Array<SubscriptionRecord & { _key: string }>;
     const dupLive = dupRows.filter((r) => {
-      const dodoActive = isSourceActive(r.dodo, now);
-      const rcActive = isSourceActive(r.rc, now);
-      return (dodoActive && rcActive) || (!!r.rc?.multiStore && rcActive);
+      const dodoActive = isSourceActive(r.sources?.dodo, now);
+      const rcActive = isSourceActive(r.sources?.rc, now);
+      return (
+        (dodoActive && rcActive) || (!!r.sources?.rc?.multiStore && rcActive)
+      );
     });
 
     // 2) Store sub on a blocked/deleted account: live rc × tombstones, joined
@@ -607,13 +651,15 @@ export class BillingService {
     //    surface via the tombstone queue below instead.
     const [rcSubRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
-         WHERE rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+         WHERE sources.rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
     );
     const rcSubRows = ((plainify(rcSubRaw ?? []) as Record<
       string,
       unknown
     >[]) ?? []) as Array<SubscriptionRecord & { _key: string }>;
-    const rcLiveRows = rcSubRows.filter((r) => isSourceActive(r.rc, now));
+    const rcLiveRows = rcSubRows.filter((r) =>
+      isSourceActive(r.sources?.rc, now),
+    );
     let storeSubOnBlock: BillingAlertsView['storeSubOnBlock'] = [];
     if (rcLiveRows.length > 0) {
       const [tombForRaw] = await db.query<[Record<string, unknown>[]]>(
@@ -629,7 +675,7 @@ export class BillingService {
       );
       storeSubOnBlock = rcLiveRows.flatMap((r) => {
         const tomb = tombByUser.get(String(r._key));
-        const rc = r.rc;
+        const rc = r.sources?.rc;
         if (!tomb || !rc) return [];
         return [
           {
@@ -667,8 +713,7 @@ export class BillingService {
       provider?: string;
       attempts?: number;
       lastError?: string;
-      hadDodo?: boolean;
-      hadRc?: boolean;
+      hadSources?: BillingProviderKind[];
       createdAt?: string;
       updatedAt?: string;
     }>;
@@ -679,8 +724,7 @@ export class BillingService {
         provider: t.provider ?? null,
         attempts: t.attempts ?? 0,
         lastError: t.lastError ?? null,
-        hadDodo: !!t.hadDodo,
-        hadRc: !!t.hadRc,
+        hadProviders: t.hadSources ?? [],
         createdAt: t.createdAt ?? null,
         updatedAt: t.updatedAt ?? null,
       }),
@@ -696,7 +740,7 @@ export class BillingService {
         this.webhookHealth.all(),
         db.query<[Record<string, unknown>[]]>(
           `SELECT *, meta::id(id) AS _key FROM subscription
-             WHERE dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
+             WHERE sources.dodo != NONE ORDER BY updatedAt DESC LIMIT 500;`,
         ),
       ]);
     const dodoLiveExists = (
@@ -705,7 +749,7 @@ export class BillingService {
       ) as Record<string, unknown>[]) ?? []) as Array<
         SubscriptionRecord & { _key: string }
       >
-    ).some((r) => isSourceActive(r.dodo, now));
+    ).some((r) => isSourceActive(r.sources?.dodo, now));
 
     // Heartbeat → per-provider webhook health, built by iterating the providers
     // that deliver webhooks rather than hard-coding a field each (a new provider
@@ -742,15 +786,29 @@ export class BillingService {
       generatedAt: new Date(now).toISOString(),
       duplicates: dupLive.map((r) => {
         const id = String(r._key);
+        const sources: BillingAlertsView['duplicates'][number]['sources'] =
+          Object.fromEntries(
+            (
+              Object.entries(r.sources ?? {}) as Array<
+                [BillingProviderKind, SubSource]
+              >
+            )
+              .filter(([, s]) => !!s)
+              .map(([k, s]) => [
+                k,
+                {
+                  status: s.status ?? null,
+                  store: s.store ?? null,
+                  multiStore: !!s.multiStore,
+                },
+              ]),
+          );
         return {
           userId: id,
           email: holderOf(id).email,
           name: holderOf(id).name,
-          dodoStatus: r.dodo?.status ?? null,
-          rcStatus: r.rc?.status ?? null,
-          store: r.rc?.store ?? null,
-          multiStore: !!r.rc?.multiStore,
-          webCancelable: isSourceActive(r.dodo, now),
+          sources,
+          webCancelable: isSourceActive(r.sources?.dodo, now),
           updatedAt: r.updatedAt ?? null,
         };
       }),
@@ -774,9 +832,10 @@ export class BillingService {
         rcWebhookAuth: !!this.env
           .get<string>('REVENUECAT_WEBHOOK_AUTH')
           ?.trim(),
-        appstoreProductId: !!billing.providerRefs?.appstore?.productId?.trim(),
-        playstoreProductId:
-          !!billing.providerRefs?.playstore?.productId?.trim(),
+        storeProductIds: {
+          ios: !!billing.storeRefs?.ios?.productId?.trim(),
+          android: !!billing.storeRefs?.android?.productId?.trim(),
+        },
       },
       webhooks,
       truncated: {
@@ -831,6 +890,12 @@ export class BillingService {
   }
 
   async userBilling(userId: string): Promise<UserBillingView> {
+    // Self-heal local staleness before building the panel so support always
+    // sees fresh state (no manual Resync for plain drift). LOCAL recompute only,
+    // guarded by drift inside reconcileLocal, so a steady-state account is a
+    // no-op. Best-effort: never block the view on a heal failure.
+    await this.entitlement.reconcileLocal(userId, 'reconcile').catch(() => {});
+
     const [idRows] = await this.db
       .getDb()
       .query<[Array<{ id: string; email?: string; name?: string }>]>(
@@ -868,7 +933,10 @@ export class BillingService {
     const abuse = window.abuseFlag;
 
     const status: SubStatus | null =
-      sub?.dodo?.status ?? sub?.rc?.status ?? sub?.comp?.status ?? null;
+      sub?.sources?.dodo?.status ??
+      sub?.sources?.rc?.status ??
+      sub?.sources?.comp?.status ??
+      null;
 
     return {
       user: {
@@ -909,6 +977,99 @@ export class BillingService {
     };
   }
 
+  // ── Per-user timeline (#131) ────────────────────────────────────────────────
+
+  /**
+   * A RevenueCat-style normalized history for one user: the append-only
+   * `billing_timeline` (provider/engine events, `source:'event'`) MERGED with the
+   * `admin_audit` rows for this subscription (`source:'admin'`) into one
+   * reverse-chron page. Provider-agnostic — every event carries its `provider`
+   * value, nothing is switched on a brand. `before` is an ISO `at` cursor.
+   */
+  async userTimeline(
+    userId: string,
+    opts: { limit?: number; before?: string } = {},
+  ): Promise<UserTimelineView> {
+    const limit = Math.min(Math.max(1, Math.trunc(opts.limit ?? 30)), 100);
+    const before = opts.before;
+
+    // Over-fetch limit+1 from EACH source so the merged slice can tell whether an
+    // older page remains without a second round-trip.
+    const [events, auditRows] = await Promise.all([
+      this.timeline.listByUser(userId, { limit: limit + 1, before }),
+      this.db
+        .getDb()
+        .query<[Array<Record<string, unknown>>]>(
+          `SELECT meta::id(id) AS id, adminEmail, action, after, at
+             FROM admin_audit
+            WHERE recordId = $rid ${before ? 'AND at < type::datetime($before)' : ''}
+            ORDER BY at DESC LIMIT $lim;`,
+          {
+            rid: `subscription:${userId}`,
+            before: before ?? null,
+            lim: limit + 1,
+          },
+        )
+        .then(([rows]) => rows ?? []),
+    ]);
+
+    const eventEntries: UserTimelineEntry[] = events.map((e) => ({
+      id: e.id ?? `${userId}:${e.at}`,
+      at: e.at,
+      source: 'event',
+      type: e.type,
+      provider: e.provider,
+      store: e.store,
+      status: e.status,
+      fromStatus: e.fromStatus,
+      environment: e.environment,
+      amount: e.amount,
+      currency: e.currency,
+      origin: e.origin,
+      note: e.note,
+    }));
+
+    const adminEntries: UserTimelineEntry[] = auditRows.flatMap((raw) => {
+      const r = plainify(raw) as {
+        id?: string;
+        adminEmail?: string;
+        action?: string;
+        after?: Record<string, unknown> | null;
+        at?: string;
+      };
+      if (!r.at) return [];
+      const after = r.after ?? {};
+      const actionLabel =
+        (after._action as string | undefined) ??
+        (after.note != null ? 'note' : (r.action ?? 'admin_action'));
+      const note =
+        (after._note as string | undefined) ??
+        (after._reason as string | undefined) ??
+        (after.note as string | undefined) ??
+        undefined;
+      return [
+        {
+          id: r.id ?? `audit:${r.at}`,
+          at: r.at,
+          source: 'admin' as const,
+          type: actionLabel,
+          origin: 'admin' as const,
+          note,
+          adminEmail: r.adminEmail,
+        },
+      ];
+    });
+
+    const merged = [...eventEntries, ...adminEntries].sort((a, b) =>
+      a.at < b.at ? 1 : a.at > b.at ? -1 : 0,
+    );
+    const hasMore = merged.length > limit;
+    const entries = merged.slice(0, limit);
+    const nextBefore = hasMore ? entries[entries.length - 1]?.at : undefined;
+
+    return { userId, entries, nextBefore };
+  }
+
   // ── Subscription actions (delegate to the shared EntitlementService) ────────
   // Comp grants + the disable/cancel/refund/block actions all run through the
   // SAME hardened writer the product API uses — so `aiEntitled` never drifts, the
@@ -944,7 +1105,7 @@ export class BillingService {
     const after = await this.subs.get(userId);
     await this.audit.record({
       admin,
-      action: before?.comp ? 'update' : 'create',
+      action: before?.sources?.comp ? 'update' : 'create',
       entity: 'subscription',
       recordId: `subscription:${userId}`,
       before,
@@ -958,7 +1119,7 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<SubscriptionRecord | null> {
     const before = await this.subs.get(userId);
-    if (!before?.comp) {
+    if (!before?.sources?.comp) {
       throw new NotFoundException('This account has no comp grant to revoke.');
     }
     await this.entitlement.revokeComp(userId);
@@ -994,7 +1155,8 @@ export class BillingService {
     admin: AdminContext,
   ): Promise<UserBillingView> {
     const before = await this.subs.get(userId);
-    const rcLive = !!before?.rc && isSourceActive(before.rc, Date.now());
+    const rcLive =
+      !!before?.sources?.rc && isSourceActive(before.sources?.rc, Date.now());
     try {
       await this.entitlement.adminCancel(userId, mode);
     } catch (e) {

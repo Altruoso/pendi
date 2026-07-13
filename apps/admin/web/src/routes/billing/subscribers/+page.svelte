@@ -108,8 +108,10 @@
 	};
 
 	let drifted = $state<SubscriptionRow[]>([]);
-	// Surface drift rows above the table (stored tier/aiEntitled stale between
-	// reconcile crons) — informational, the crons converge them.
+	// Surface any rows still drifted after the server's on-read auto-heal. The
+	// list endpoint reconciles each drifted row (local recompute) as it builds
+	// the page, so this should normally be empty; a lingering row means the live
+	// provider state genuinely disagrees and wants a manual Resync.
 	async function checkDrift() {
 		try {
 			const res = await adminApi.listSubscriptions({ pageSize: 200 });
@@ -137,7 +139,8 @@
 			<TriangleAlert class="mt-0.5 size-3.5 shrink-0 text-amber-600" />
 			<div>
 				<p class="font-medium">
-					{drifted.length} record(s) drifted from their live state (stale between reconcile runs):
+					{drifted.length} record(s) still disagree with their live provider state after auto-reconcile.
+					Open the account and use Resync to pull the provider:
 				</p>
 				<div class="mt-1 flex flex-wrap gap-1.5">
 					{#each drifted.slice(0, 8) as d (d.id)}

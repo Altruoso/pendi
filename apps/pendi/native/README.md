@@ -101,6 +101,37 @@ which reconstructs the keystore from repo secrets and signs the bundle.
 > one universal bundle; Play splits it per device. Add `--split-per-abi` for
 > separate per-ABI artifacts.
 
+### 3b. AAB against your dev tunnel — for testing store billing
+
+To test **Play Billing against your LOCAL backend** (so the purchase → RevenueCat
+→ webhook → entitlement loop lands on your dev stack, not prod), the AAB must bake
+your dev **tunnel** URL. Point `.env` at the tunnel and run the **plain** command —
+do **not** prefix `PROD_ENABLED=true`:
+
+```bash
+# root .env:  PROD_ENABLED=false   +   PUBLIC_API_URL=https://<your-tunnel>/api
+#   (a stable https cloudflared tunnel to the dev nginx — see docs/DEV_TUNNEL.md)
+cd apps/pendi/native
+pnpm tauri android build --aab            # PLAIN — .env drives the baked URL
+
+# verify it baked the tunnel, NOT prod:
+grep -rhoE 'https?://[a-z0-9.-]+/api' build/ | sort -u   # → your tunnel, not app.pendi.io
+```
+
+- **The trap:** `PROD_ENABLED=true PROD_URL=… pnpm tauri android build --aab` (the
+  section-3 command) overrides `.env` and bakes **prod**. The app then reads _prod's_
+  billing config, which has none of the store product ids you set locally, so it
+  shows **"couldn't reach store."** A `build` never auto-tunnels (only `android dev`
+  does), so the URL comes straight from `.env`.
+- The tunnel's backend must actually serve the product id: set `PLAYSTORE_PRODUCT_ID`
+  / `APPSTORE_PRODUCT_ID` in `.env` (the env seed) or a per-platform override in the
+  admin dash, then confirm `curl https://<your-tunnel>/api/config/billing` shows
+  `storeProductIds`.
+- Install it **through Play** — upload to an internal-testing track (or Internal App
+  Sharing) and install from the Play link. Real Play Billing only authorizes a
+  Play-distributed, Google-signed build; a sideloaded/`bundletool` APK returns no
+  products. Bump `version` + `android.versionCode` in `tauri.conf.json` per upload.
+
 ### Release signing (needed for `--aab` and release `--apk`)
 
 `app/build.gradle.kts` reads `src-tauri/gen/android/keystore.properties`:

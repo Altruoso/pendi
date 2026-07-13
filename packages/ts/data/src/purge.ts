@@ -13,7 +13,8 @@
  * Better Auth rows (user/session/account), billing money-safety
  * (`BillingDeletionService.onBeforeDelete` must run BEFORE these statements),
  * and the deletion-surviving billing tables (`trial_ledger`,
- * `billing_cancel_tombstone`) which must NEVER be purged.
+ * `billing_cancel_tombstone`, `billing_timeline`) which must NEVER be purged
+ * (money-safety: the timeline is the durable record of what was charged/refunded).
  */
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;

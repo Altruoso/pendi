@@ -143,6 +143,7 @@ export {
   BillingTombstoneRepository,
   BillingAlertRepository,
   WebhookHealthRepository,
+  BillingTimelineRepository,
   AiUsageRepository,
   AccessCodeRepository,
   BillingConfigRepository,

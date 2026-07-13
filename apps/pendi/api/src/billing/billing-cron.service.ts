@@ -47,16 +47,16 @@ export class BillingCronService {
       // `expireGraceSource` reconciles-via-GET first, so a recovered payer whose
       // recovery webhook was lost is NOT falsely cut when the window lapses.
       if (
-        rec.dodo?.status === 'grace' &&
-        rec.dodo.graceUntil &&
-        rec.dodo.graceUntil < nowIso
+        rec.sources?.dodo?.status === 'grace' &&
+        rec.sources?.dodo.graceUntil &&
+        rec.sources?.dodo.graceUntil < nowIso
       ) {
         await this.ent.expireGraceSource(rec.id, 'dodo');
       }
       if (
-        rec.rc?.status === 'grace' &&
-        rec.rc.graceUntil &&
-        rec.rc.graceUntil < nowIso
+        rec.sources?.rc?.status === 'grace' &&
+        rec.sources?.rc.graceUntil &&
+        rec.sources?.rc.graceUntil < nowIso
       ) {
         await this.ent.expireGraceSource(rec.id, 'rc');
       }
@@ -78,8 +78,9 @@ export class BillingCronService {
   async selfHealLapsedPaid(): Promise<void> {
     const now = new Date();
     const nowIso = now.toISOString();
-    const cutoffIso = new Date(now.getTime() - SELF_HEAL_WINDOW_MS)
-      .toISOString();
+    const cutoffIso = new Date(
+      now.getTime() - SELF_HEAL_WINDOW_MS,
+    ).toISOString();
     const live = ['active', 'trialing', 'canceled'];
     for (const rec of await this.subs.findLapsedPaid(nowIso, cutoffIso)) {
       if (!rec.id) continue;
@@ -88,12 +89,15 @@ export class BillingCronService {
         !!s.expiresAt &&
         s.expiresAt < nowIso &&
         s.expiresAt > cutoffIso;
-      if (lapsed(rec.dodo) && live.includes(rec.dodo?.status ?? '')) {
+      if (
+        lapsed(rec.sources?.dodo) &&
+        live.includes(rec.sources?.dodo?.status ?? '')
+      ) {
         await this.ent.expireGraceSource(rec.id, 'dodo');
       }
       if (
-        lapsed(rec.rc) &&
-        [...live, 'paused'].includes(rec.rc?.status ?? '')
+        lapsed(rec.sources?.rc) &&
+        [...live, 'paused'].includes(rec.sources?.rc?.status ?? '')
       ) {
         await this.ent.expireGraceSource(rec.id, 'rc');
       }
