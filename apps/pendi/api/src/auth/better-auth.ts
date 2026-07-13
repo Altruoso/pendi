@@ -2,6 +2,7 @@ import { betterAuth, type BetterAuthPlugin } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { bearer, deviceAuthorization, oneTimeToken } from 'better-auth/plugins';
 import { surrealAdapter } from '@pendi/surreal-better-auth';
+import { importPKCS8, SignJWT } from 'jose';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
 
@@ -38,6 +39,22 @@ export interface AuthDeps {
    * "Continue with GitHub" hides; email/password is always available.
    */
   github?: { clientId: string; clientSecret: string };
+  /**
+   * Sign in with Apple (developer.apple.com → Certificates, Identifiers &
+   * Profiles). Apple has no static client secret — the server signs its own
+   * short-lived ES256 JWT from these, so all four are required. `clientId` is
+   * the *Services ID* (e.g. `io.pendi.app.si`), NOT the app bundle id;
+   * `appBundleIdentifier` is the bundle id, accepted as the identity-token
+   * audience for the native ASAuthorization flow. Absent → provider off and
+   * "Continue with Apple" hides, same as the others.
+   */
+  apple?: {
+    clientId: string;
+    teamId: string;
+    keyId: string;
+    privateKey: string;
+    appBundleIdentifier: string;
+  };
   /**
    * Custom-scheme deep link the native shell registers (e.g.
    * `pendi://auth/callback`). Added to trustedOrigins so Better Auth accepts it
@@ -100,6 +117,38 @@ function emailHtml(
   </div>`;
 }
 
+/**
+ * Apple issues no static client secret — the server signs its own ES256 JWT
+ * with the developer's `.p8` key. Apple caps its validity at 6 months; we mint
+ * a 30-day one and re-mint a day before it lapses, so a long-running process
+ * never presents an expired secret. Better Auth resolves provider config per
+ * use (`AwaitableFunction`), which is what makes the lazy re-mint possible.
+ */
+function appleClientSecretMinter(
+  apple: NonNullable<AuthDeps['apple']>,
+): () => Promise<string> {
+  let cached: { secret: string; expiresAtMs: number } | null = null;
+  return async () => {
+    if (cached && Date.now() < cached.expiresAtMs - 24 * 60 * 60 * 1000)
+      return cached.secret;
+    // Env files often carry the PEM with literal `\n` — normalize either form.
+    const pem = apple.privateKey.replace(/\\n/g, '\n');
+    const key = await importPKCS8(pem, 'ES256');
+    const now = Math.floor(Date.now() / 1000);
+    const ttlSeconds = 30 * 24 * 60 * 60;
+    const secret = await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256', kid: apple.keyId })
+      .setIssuer(apple.teamId)
+      .setSubject(apple.clientId)
+      .setAudience('https://appleid.apple.com')
+      .setIssuedAt(now)
+      .setExpirationTime(now + ttlSeconds)
+      .sign(key);
+    cached = { secret, expiresAtMs: (now + ttlSeconds) * 1000 };
+    return secret;
+  };
+}
+
 /** Build the Better Auth instance (email/password + verification + reset + bearer + device link). */
 export function createAuth(deps: AuthDeps) {
   return betterAuth({
@@ -113,12 +162,29 @@ export function createAuth(deps: AuthDeps) {
       ...(deps.nativeRedirectScheme
         ? [`${new URL(deps.nativeRedirectScheme).protocol}//`]
         : []),
+      // Apple finishes its flow with a cross-site form POST from its own
+      // origin (`response_mode=form_post`), so that origin must be trusted.
+      ...(deps.apple ? ['https://appleid.apple.com'] : []),
     ],
     // Social OAuth — each provider is wired only when its credentials are
     // present, so any combination (Discord, Google, both, or neither) is valid
     // and unconfigured providers stay dormant + hidden client-side.
     ...(() => {
+      const apple = deps.apple;
+      const mintAppleSecret = apple ? appleClientSecretMinter(apple) : null;
       const socialProviders = {
+        ...(apple && mintAppleSecret
+          ? {
+              apple: async () => ({
+                clientId: apple.clientId,
+                clientSecret: await mintAppleSecret(),
+                // Native Sign in with Apple mints identity tokens whose
+                // audience is the app's bundle id, not the Services ID —
+                // accept those for the idToken sign-in path too.
+                appBundleIdentifier: apple.appBundleIdentifier,
+              }),
+            }
+          : {}),
         ...(deps.discord
           ? {
               discord: {

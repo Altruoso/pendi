@@ -103,10 +103,18 @@ export class OAuthBridgeController {
   providers(): AuthProviders {
     const has = (idKey: string, secretKey: string): boolean =>
       !!this.config.get<string>(idKey) && !!this.config.get<string>(secretKey);
+    const all = (...keys: string[]): boolean =>
+      keys.every((k) => !!this.config.get<string>(k));
     return {
       discord: has('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET'),
       google: has('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'),
       github: has('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'),
+      apple: all(
+        'APPLE_CLIENT_ID',
+        'APPLE_TEAM_ID',
+        'APPLE_KEY_ID',
+        'APPLE_PRIVATE_KEY',
+      ),
       // Mirror the same expression AuthModule uses for requireEmailVerification,
       // so the client can show a verify-your-email nudge only when it applies.
       emailVerificationRequired:

@@ -319,9 +319,7 @@
 			<!-- sentinel: pulls the next page as it approaches view -->
 			<div bind:this={sentinel} class="h-px" aria-hidden="true"></div>
 			{#if loadingMore}
-				<div
-					class="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground"
-				>
+				<div class="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground">
 					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
 					<span>Loading more…</span>
 				</div>

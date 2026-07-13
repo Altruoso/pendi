@@ -18,7 +18,7 @@ export interface LoginInput {
 }
 
 /** A social login provider Pendi supports linking. */
-export type SocialProvider = 'discord' | 'google' | 'github';
+export type SocialProvider = 'discord' | 'google' | 'github' | 'apple';
 
 /** localStorage key holding the last-known social-provider availability, so the
  *  login screen can paint the right buttons on first render instead of flashing
@@ -30,7 +30,13 @@ const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
  *  ensureSocialProviders() always runs and reconciles any change. */
 function cachedProviders(): AuthProviders {
 	if (typeof localStorage === 'undefined')
-		return { discord: false, google: false, github: false, emailVerificationRequired: false };
+		return {
+			discord: false,
+			google: false,
+			github: false,
+			apple: false,
+			emailVerificationRequired: false
+		};
 	try {
 		const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
 		if (raw) {
@@ -39,13 +45,20 @@ function cachedProviders(): AuthProviders {
 				discord: !!data.discord,
 				google: !!data.google,
 				github: !!data.github,
+				apple: !!data.apple,
 				emailVerificationRequired: !!data.emailVerificationRequired
 			};
 		}
 	} catch {
 		// Corrupt or blocked storage — fall through to the hidden defaults.
 	}
-	return { discord: false, google: false, github: false, emailVerificationRequired: false };
+	return {
+		discord: false,
+		google: false,
+		github: false,
+		apple: false,
+		emailVerificationRequired: false
+	};
 }
 
 /** Display details for a linked social account (fetched from the provider on demand). */
@@ -92,6 +105,7 @@ class AuthStore {
 					discord: !!data.discord,
 					google: !!data.google,
 					github: !!data.github,
+					apple: !!data.apple,
 					emailVerificationRequired: !!data.emailVerificationRequired
 				};
 				this.providersLoaded = true;
@@ -212,9 +226,7 @@ class AuthStore {
 			// logout navigates via SPA goto (no reload), so a receipt buffered under
 			// THIS user would otherwise flush under the NEXT login and transfer the
 			// sub cross-account. Dynamic import (module-cycle rationale as adopt()).
-			void import('./store-purchase.js')
-				.then((m) => m.resetStorePurchases())
-				.catch(() => {});
+			void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 		}
 	}
 
@@ -227,9 +239,7 @@ class AuthStore {
 		this.user = null;
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
-		void import('./store-purchase.js')
-			.then((m) => m.resetStorePurchases())
-			.catch(() => {});
+		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 	}
 
 	/**
@@ -264,9 +274,7 @@ class AuthStore {
 		this.user = null;
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
-		void import('./store-purchase.js')
-			.then((m) => m.resetStorePurchases())
-			.catch(() => {});
+		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 	}
 
 	/** Send a password-reset email (link lands on /reset with a token). */
@@ -346,6 +354,11 @@ class AuthStore {
 		return this.signInSocial('github', 'GitHub');
 	}
 
+	/** Start "Continue with Apple". */
+	signInWithApple(): Promise<void> {
+		return this.signInSocial('apple', 'Apple');
+	}
+
 	/** Friendly copy for the common social sign-in failures. */
 	private socialError(friendly: string, error: { code?: string; message?: string }): string {
 		return error.code === 'PROVIDER_NOT_FOUND'
@@ -390,6 +403,11 @@ class AuthStore {
 	/** Link GitHub to the signed-in account. */
 	linkGitHub(): Promise<void> {
 		return this.linkSocial('github', 'GitHub');
+	}
+
+	/** Link Apple to the signed-in account. */
+	linkApple(): Promise<void> {
+		return this.linkSocial('apple', 'Apple');
 	}
 
 	/** Adopt a session from a bearer token captured after an OAuth redirect.
@@ -490,6 +508,12 @@ class AuthStore {
 		return this.socialAccountInfo('github', accountId);
 	}
 
+	/** Profile details for a linked Apple account (Apple exposes no profile
+	 *  endpoint, so this usually resolves null and the card shows "Connected"). */
+	appleAccountInfo(accountId: string): Promise<SocialConnection | null> {
+		return this.socialAccountInfo('apple', accountId);
+	}
+
 	/** Unlink a social login from the current account. */
 	private async unlinkSocial(
 		provider: SocialProvider,
@@ -516,6 +540,11 @@ class AuthStore {
 	/** Unlink the GitHub login from the current account. */
 	unlinkGitHub(accountId?: string): Promise<void> {
 		return this.unlinkSocial('github', 'GitHub', accountId);
+	}
+
+	/** Unlink the Apple login from the current account. */
+	unlinkApple(accountId?: string): Promise<void> {
+		return this.unlinkSocial('apple', 'Apple', accountId);
 	}
 
 	/**

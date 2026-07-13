@@ -12,15 +12,20 @@
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 	import GithubButton from '$lib/components/auth/github-button.svelte';
+	import AppleButton from '$lib/components/auth/apple-button.svelte';
 
 	let error = $state('');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
+	let appleBusy = $state(false);
 
 	// Only show the social buttons the server can actually complete.
 	const showSocial = $derived(
-		auth.socialProviders.google || auth.socialProviders.discord || auth.socialProviders.github
+		auth.socialProviders.google ||
+			auth.socialProviders.discord ||
+			auth.socialProviders.github ||
+			auth.socialProviders.apple
 	);
 	onMount(() => void auth.ensureSocialProviders());
 
@@ -61,6 +66,18 @@
 			error = e instanceof Error ? e.message : 'Could not start GitHub sign-in.';
 		} finally {
 			githubBusy = false;
+		}
+	}
+
+	async function signInApple() {
+		error = '';
+		appleBusy = true;
+		try {
+			await auth.signInWithApple();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Could not start Apple sign-in.';
+		} finally {
+			appleBusy = false;
 		}
 	}
 
@@ -159,6 +176,11 @@
 		</div>
 
 		<div class="space-y-3">
+			<!-- Apple first: its review guidelines ask that Sign in with Apple is
+			     never less prominent than the other sign-in options. -->
+			{#if auth.socialProviders.apple}
+				<AppleButton loading={appleBusy} onclick={signInApple} />
+			{/if}
 			{#if auth.socialProviders.google}
 				<GoogleButton loading={googleBusy} onclick={signInGoogle} />
 			{/if}

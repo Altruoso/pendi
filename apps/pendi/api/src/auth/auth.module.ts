@@ -211,6 +211,27 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
+          // Sign in with Apple: needs all four (the client secret is a JWT the
+          // server signs itself from the Team ID + Key ID + .p8 private key).
+          apple: (() => {
+            const clientId = config.get<string>('APPLE_CLIENT_ID');
+            const teamId = config.get<string>('APPLE_TEAM_ID');
+            const keyId = config.get<string>('APPLE_KEY_ID');
+            const privateKey = config.get<string>('APPLE_PRIVATE_KEY');
+            return clientId && teamId && keyId && privateKey
+              ? {
+                  clientId,
+                  teamId,
+                  keyId,
+                  privateKey,
+                  // The iOS bundle id — the audience native identity tokens
+                  // carry. Overridable, but it only ever ships as io.pendi.app.
+                  appBundleIdentifier:
+                    config.get<string>('APPLE_APP_BUNDLE_IDENTIFIER')?.trim() ||
+                    'io.pendi.app',
+                }
+              : undefined;
+          })(),
           // Trim + `||` (not `??`): prod compose forwards an unset var as `""`,
           // which is non-nullish — so `??` would pass an empty scheme through
           // and the native deep-link origin would never be trusted.

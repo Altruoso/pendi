@@ -54,6 +54,7 @@
     "firebase-admin": "^12.7.0",
     "ical.js": "^2.2.1",
     "ioredis": "^5.11.1",
+    "jose": "^6.2.3",
     "minio": "^8.0.7",
     "nestjs-zod": "^5.1.1",
     "nodemailer": "^8.0.10",
