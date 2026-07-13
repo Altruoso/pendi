@@ -130,8 +130,20 @@ export class DodoBillingProvider implements BillingProvider {
     // A reconcile pulls the authoritative Subscription snapshot (full state, no
     // webhook type). Timeline classification defers to the capture heuristic —
     // or, for a webhook that reconciled through here, to the class the original
-    // event carried (applyEvent preserves it across the reconcile).
-    return this.normalizeEvent(s, userId, "dodo-reconcile", "reconcile", {});
+    // event carried (applyEvent preserves it across the reconcile). The eventId
+    // mirrors RC's per-user/per-period reconcile id (`rc-reconcile-<user>-<exp>`)
+    // — never a global constant, so it can never collide across users if a
+    // reconcile is ever routed through the (globally-keyed) event-claim gate.
+    const period = s.next_billing_date
+      ? new Date(s.next_billing_date).toISOString()
+      : "na";
+    return this.normalizeEvent(
+      s,
+      userId,
+      `dodo-reconcile-${userId}-${period}`,
+      "reconcile",
+      {},
+    );
   }
 
   /**
@@ -285,11 +297,18 @@ export class DodoBillingProvider implements BillingProvider {
       chargeBearing &&
       (type === "payment.succeeded" || type === "subscription.updated");
 
-    // Amount rides any charge-bearing event; Dodo already reports MINOR units
-    // (unlike RC's major units). Observability only — never read for entitlement.
+    // Amount rides a charge-bearing WEBHOOK event; Dodo already reports MINOR
+    // units (unlike RC's major units). A reconcile-via-GET is a state sync, not a
+    // charge — its snapshot's `recurring_pre_tax_amount` is the recurring PLAN
+    // price, not a charge that just posted — so omit it there, matching RC's
+    // getRemoteState (which carries no amount); the real charge already rode the
+    // webhook, and applyEvent preserves it across the reconcile. Observability
+    // only — never read for entitlement.
     const rawAmount = s.total_amount ?? s.recurring_pre_tax_amount;
     const amount =
-      chargeBearing && typeof rawAmount === "number" ? rawAmount : undefined;
+      chargeBearing && type !== "reconcile" && typeof rawAmount === "number"
+        ? rawAmount
+        : undefined;
 
     return {
       provider: "dodo",

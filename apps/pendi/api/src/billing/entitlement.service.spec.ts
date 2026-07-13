@@ -2046,3 +2046,69 @@ describe('EntitlementService — Dodo partial events (money-safety)', () => {
     );
   });
 });
+
+describe('EntitlementService — timeline coherence with RevenueCat', () => {
+  it('logs an UNCANCEL row for a Dodo re-enable (suppressed subscription.updated, canceled→active) — matching RC UNCANCELLATION', async () => {
+    // Dodo signals "auto-renew re-enabled" as a suppress-flagged
+    // subscription.updated with an active snapshot; without the un-cancel
+    // carve-out the row would be swallowed while RC logs UNCANCELLATION.
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      sources: {
+        dodo: {
+          status: 'canceled',
+          subId: 'sub_1',
+          cancelAtPeriodEnd: true,
+          expiresAt: '2027-05-01T00:00:00.000Z',
+        },
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent({
+      provider: 'dodo',
+      userId: 'u1',
+      status: 'active',
+      subId: 'sub_1',
+      expiresAt: '2027-05-01T00:00:00.000Z',
+      cancelAtPeriodEnd: false,
+      eventId: 'dodo:subscription.updated:sub_1:t1',
+      environment: 'production',
+      timelineSuppress: true,
+    });
+    expect(m.timeline.append).toHaveBeenCalledTimes(1);
+    const row = m.timeline.append.mock.calls[0][0];
+    expect(row.type).toBe('uncancel');
+    expect(row.status).toBe('active');
+    expect(row.fromStatus).toBe('canceled');
+  });
+
+  it('still suppresses a true re-affirmation (prior already active) — no spurious row', async () => {
+    const m = makeMocks();
+    m.subs.get.mockResolvedValue({
+      tier: 'paid',
+      aiEntitled: true,
+      sources: {
+        dodo: {
+          status: 'active',
+          subId: 'sub_1',
+          expiresAt: '2027-05-01T00:00:00.000Z',
+        },
+      },
+    });
+    const svc = build(m);
+    await svc.applyEvent({
+      provider: 'dodo',
+      userId: 'u1',
+      status: 'active',
+      subId: 'sub_1',
+      expiresAt: '2027-05-01T00:00:00.000Z',
+      eventId: 'dodo:payment.succeeded:pay_1:t1',
+      environment: 'production',
+      partial: true,
+      timelineSuppress: true,
+    });
+    expect(m.timeline.append).not.toHaveBeenCalled();
+  });
+});

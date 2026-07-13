@@ -554,6 +554,23 @@ describe('RevenueCatBillingProvider.parseWebhook timeline enrichment', () => {
     expect(evt.timelineType).toBe('cancel');
   });
 
+  it('gates amount+currency to charge-bearing rows even when a non-charge event echoes a price', () => {
+    // A CANCELLATION/EXPIRATION can echo the plan price/currency; amount rides a
+    // charge only (matching Dodo), and currency never appears without a figure —
+    // so the timeline row shape is identical across providers.
+    const evt = parse({
+      type: 'CANCELLATION',
+      app_user_id: 'u1',
+      cancel_reason: 'UNSUBSCRIBE',
+      price_in_purchased_currency: 9.99,
+      currency: 'USD',
+      environment: 'PRODUCTION',
+    });
+    expect(evt.amount).toBeUndefined();
+    expect(evt.currency).toBeUndefined();
+    expect(evt.timelineType).toBe('cancel');
+  });
+
   it('classifies a store refund as `refund` regardless of the RC event type', () => {
     const evt = parse({
       type: 'CANCELLATION',

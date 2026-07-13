@@ -342,12 +342,19 @@ export class RevenueCatBillingProvider implements BillingProvider {
       ? new Date(evt.grace_period_expiration_at_ms).toISOString()
       : undefined;
     const trialing = evt.period_type === "TRIAL";
-    // RC reports price in MAJOR units (e.g. 9.99) -> normalize to minor units.
-    // (Correct for 2-decimal currencies; a known limitation for zero-decimal
-    // ones like JPY.) Timeline/observability only — never read for entitlement.
+    // Amount/currency ride a CHARGE-bearing event only, so the timeline logs the
+    // SAME normalized shape as Dodo (dodo.provider.ts normalizeEvent): a
+    // cancel/expire/refund/grace row carries no amount, and a currency never
+    // appears without a figure. RC reports price in MAJOR units (e.g. 9.99) ->
+    // normalize to minor units (correct for 2-decimal currencies; a known limit
+    // for zero-decimal ones like JPY). Observability only — never read for
+    // entitlement.
+    const chargeBearing = status === "active" || status === "trialing";
     const rawPrice = evt.price_in_purchased_currency ?? evt.price;
     const amount =
-      typeof rawPrice === "number" ? Math.round(rawPrice * 100) : undefined;
+      chargeBearing && typeof rawPrice === "number"
+        ? Math.round(rawPrice * 100)
+        : undefined;
     return {
       provider: "rc",
       userId: evt.app_user_id,
@@ -365,7 +372,9 @@ export class RevenueCatBillingProvider implements BillingProvider {
         `${evt.type}-${evt.app_user_id}-${evt.event_timestamp_ms ?? ""}`,
       environment: evt.environment === "SANDBOX" ? "sandbox" : "production",
       amount,
-      currency: evt.currency,
+      // Coupled to `amount` (like Dodo) — a currency describes a figure, so it
+      // never rides a row that carries no amount.
+      currency: amount != null ? evt.currency : undefined,
       // The adapter's faithful timeline class; a CUSTOMER_SUPPORT cancellation is
       // a refund, not a plain cancel. Absent types defer to the capture heuristic.
       timelineType: refunded ? "refund" : RC_TIMELINE[evt.type],
