@@ -158,14 +158,28 @@ export class RevenueCatBillingProvider implements BillingProvider {
       throw new Error(`RevenueCat GET subscriber ${res.status}`);
     }
     const body = (await res.json()) as RcSubscriberResponse;
+    const now = Date.now();
+    const subsMap = body.subscriber?.subscriptions ?? {};
+    // Live subs on the WHOLE subscriber (any product): feeds the multiStore
+    // duplicate-billing flag below, and — when the entitlement itself grants
+    // nothing — detects the silent killer where a store keeps charging a user
+    // whose product was never attached to the entitlement (unmappedLiveSub).
+    const liveSubs = Object.values(subsMap).filter(
+      (s) => !!s?.expires_date && Date.parse(s.expires_date) > now,
+    ).length;
     const ent = body.subscriber?.entitlements?.[this.entitlementId];
     if (!ent) {
+      // A live sub with NO entitlement at all is the same unmapped misconfig
+      // (or a wrong REVENUECAT_ENTITLEMENT_ID) — never let it stay a silent
+      // `expired`: the store is charging a user we grant nothing.
+      if (liveSubs > 0) this.warnUnmapped(userId, "no entitlement", subsMap);
       return {
         provider: "rc",
         userId,
         status: "expired",
         eventId: `rc-reconcile-${userId}-none`,
         environment: "production",
+        unmappedLiveSub: liveSubs > 0 || undefined,
       };
     }
     // Environment isolation: a sandbox / TestFlight receipt validated through
@@ -175,10 +189,24 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // product across both maps. Only genuinely-absent backing data falls back to
     // 'production' (so a real prod sub is never dropped). The webhook path
     // already reads the real environment from the event.
+    // Resolve the entitlement's BACKING subscription. RC v1 reports the Play
+    // base plan SEPARATELY (`product_identifier` = bare subscription id,
+    // `product_plan_identifier` = base plan) while the `subscriptions` map keys
+    // Play subs `subscriptionId:basePlanId` — and an iOS product often shares
+    // the bare id, sitting at the UN-suffixed key. A bare-id lookup therefore
+    // missed the Play sub entirely (losing trial/grace/sandbox signals) or —
+    // worse — read the OTHER store's subscription (the cross-store chimera:
+    // a Play entitlement stamped with the Apple sub's flags). Prefer the
+    // suffixed key when a plan id is present; fall back to the bare id for
+    // Apple and legacy (pre-base-plan) Play products.
     const productId = ent.product_identifier;
-    const sub = productId
-      ? body.subscriber?.subscriptions?.[productId]
-      : undefined;
+    const planKey =
+      productId && ent.product_plan_identifier
+        ? `${productId}:${ent.product_plan_identifier}`
+        : undefined;
+    const subKey =
+      planKey && subsMap[planKey] !== undefined ? planKey : productId;
+    const sub = subKey ? subsMap[subKey] : undefined;
     const nonSubs = productId
       ? body.subscriber?.non_subscriptions?.[productId]
       : undefined;
@@ -196,7 +224,6 @@ export class RevenueCatBillingProvider implements BillingProvider {
     // decisive first): refunded → grace (billing issue + a still-open grace
     // window) → lapsed → canceled (auto-renew off; access until expiry) →
     // trialing → active.
-    const now = Date.now();
     const expiresAt = ent.expires_date ?? sub?.expires_date ?? undefined;
     const graceUntil = sub?.grace_period_expires_date ?? undefined;
     const inGrace =
@@ -217,14 +244,13 @@ export class RevenueCatBillingProvider implements BillingProvider {
     else if (sub?.unsubscribe_detected_at) status = "canceled";
     else if (sub?.period_type === "trial") status = "trialing";
     else status = "active";
-    // Duplicate-store detection: more than one LIVE subscription on the
-    // subscriber (family sharing, cross-store races) means the user is being
-    // billed twice for one entitlement. Surfaced as `multiStore` so persist()
-    // can raise the duplicate-billing admin alert; refreshed every reconcile,
-    // so it clears on its own once one sub ends.
-    const liveSubs = Object.values(body.subscriber?.subscriptions ?? {}).filter(
-      (s) => !!s?.expires_date && Date.parse(s.expires_date) > now,
-    ).length;
+    // The entitlement resolved to NO ACCESS while a LIVE subscription exists
+    // elsewhere on the subscriber: the store is charging the user for a
+    // product that grants nothing — a product never attached to the
+    // entitlement in the RC dashboard. Refreshed every reconcile (clears once
+    // the dangling sub ends or the attachment is fixed).
+    const unmapped = status === "expired" && liveSubs > 0;
+    if (unmapped) this.warnUnmapped(userId, `entitlement expired`, subsMap);
     return {
       provider: "rc",
       userId,
@@ -237,11 +263,44 @@ export class RevenueCatBillingProvider implements BillingProvider {
       // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
       trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
       store: normalizeStore(ent.store ?? sub?.store),
-      subId: ent.product_identifier,
+      // The RESOLVED subscription key (`subscriptionId:basePlanId` for Play),
+      // matching the `product_id` RC webhooks carry — a bare id here made
+      // every Play webhook after a reconcile look like a DIFFERENT (new)
+      // subscription to applyEvent's one-sub-per-user guard.
+      subId: subKey ?? ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
+      // Duplicate-store detection: more than one LIVE subscription on the
+      // subscriber (family sharing, cross-store races) means the user is being
+      // billed twice for one entitlement. Surfaced as `multiStore` so persist()
+      // can raise the duplicate-billing admin alert; refreshed every reconcile,
+      // so it clears on its own once one sub ends.
       multiStore: liveSubs > 1 || undefined,
+      unmappedLiveSub: unmapped || undefined,
     };
+  }
+
+  /** A live store sub the entitlement does not reflect — the buyer keeps being
+   *  charged while reconcile writes `expired`. Ops misconfig (product not
+   *  attached to the entitlement / wrong REVENUECAT_ENTITLEMENT_ID), so scream
+   *  with the exact ids an operator needs to fix the RC dashboard. */
+  private warnUnmapped(
+    userId: string,
+    why: string,
+    subsMap: Record<string, RcSubscription | undefined>,
+  ): void {
+    const live = Object.entries(subsMap)
+      .filter(
+        ([, s]) => !!s?.expires_date && Date.parse(s.expires_date) > Date.now(),
+      )
+      .map(([k]) => k);
+    this.log.error(
+      `RevenueCat subscriber ${userId} has LIVE subscription(s) [${live.join(", ")}] ` +
+        `but the '${this.entitlementId}' entitlement grants nothing (${why}): ` +
+        `the store keeps charging while we grant no access. Attach the product(s) ` +
+        `to the entitlement in the RC dashboard (Product catalog → Entitlements) ` +
+        `or fix REVENUECAT_ENTITLEMENT_ID, then Resync.`,
+    );
   }
 
   /**
@@ -425,7 +484,11 @@ const RC_STATUS: Record<string, SubStatus | undefined> = {
 
 interface RcEntitlement {
   expires_date?: string | null;
+  /** The BARE subscription id — for Play, WITHOUT the base plan suffix the
+   *  `subscriptions` map keys carry (that lives in `product_plan_identifier`). */
   product_identifier?: string;
+  /** Play only: the base plan id (`subscriptions` key = `product_identifier:this`). */
+  product_plan_identifier?: string;
   store?: string;
 }
 /** The slice of RC's `GET /v1/subscribers` subscription object we read — the

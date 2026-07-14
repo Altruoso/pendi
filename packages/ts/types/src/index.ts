@@ -4477,6 +4477,12 @@ export const NormalizedSubEvent = z.object({
    *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
    *  so the duplicate-billing alert can fire. */
   multiStore: z.boolean().optional(),
+  /** RC reconcile only: the subscriber holds a LIVE store subscription while
+   *  the entitlement grants nothing — the product is not attached to the
+   *  entitlement (or the entitlement id is wrong), so the store keeps charging
+   *  a user reconcile writes as `expired`. Observability only (the write stays
+   *  honest to the entitlement); surfaces the `store_unmapped_sub` alert. */
+  unmappedLiveSub: z.boolean().optional(),
   /** Charge amount in MINOR units (e.g. 1000 = $10.00), when the event carries
    *  one. Timeline/observability only — the entitlement logic never reads it, so
    *  the money paths are untouched. Normalized to minor units by the adapter. */
