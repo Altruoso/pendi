@@ -30,8 +30,5 @@ catalog:
   eslint-plugin-svelte: 3.12.4
   typescript-eslint: 8.44.1
 onlyBuiltDependencies:
-  # Git dependency until its first npm release: `prepare` runs rollup to
-  # produce dist-js on install.
-  - "@spicavi/tauri-plugin-push-notifications"
   - "@tailwindcss/oxide"
   - "sharp"

@@ -594,8 +594,8 @@ importers:
         specifier: ^0.2.1
         version: 0.2.1
       "@spicavi/tauri-plugin-push-notifications":
-        specifier: github:spicavi/tauri-plugin-push-notifications#ef5f0955f6ae4931f5180eb7e0e8656bf253c448
-        version: https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448
+        specifier: ^0.1.0
+        version: 0.1.0
       "@tauri-apps/api":
         specifier: ^2.5.0
         version: 2.11.0
@@ -4318,12 +4318,11 @@ packages:
       }
     engines: { node: ">=18" }
 
-  "@spicavi/tauri-plugin-push-notifications@https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448":
+  "@spicavi/tauri-plugin-push-notifications@0.1.0":
     resolution:
       {
-        tarball: https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448,
+        integrity: sha512-rtlddyzR5f/1gs/kXezYJWRl9X/oGcyXUcskD9ZiUzF3UqheaQPjtHENHvK92pT3ZmuT8Nh8UoHPTLy2YVrspQ==,
       }
-    version: 0.1.0
     engines: { node: ">=18" }
 
   "@stablelib/base64@1.0.1":
@@ -14246,7 +14245,7 @@ snapshots:
     dependencies:
       "@tauri-apps/api": 2.11.0
 
-  "@spicavi/tauri-plugin-push-notifications@https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448":
+  "@spicavi/tauri-plugin-push-notifications@0.1.0":
     dependencies:
       "@tauri-apps/api": 2.11.0
 
