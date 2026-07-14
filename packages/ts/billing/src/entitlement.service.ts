@@ -1585,6 +1585,29 @@ export class EntitlementService implements OnApplicationBootstrap {
         `timeline capture failed for ${userId} ${evt.eventId}: ${String(e)}`,
       ),
     );
+    // A live store sub the entitlement does not reflect (product never attached
+    // to the RC entitlement / wrong entitlement id): the store keeps charging a
+    // user we just wrote as granting nothing. Only an operator can fix a
+    // dashboard misconfig — alert (deduped), never just a provider log line.
+    if (evt.unmappedLiveSub) {
+      await this.emitUnmappedAlert(userId).catch(() => undefined);
+    }
+  }
+
+  /** Emit the store_unmapped_sub admin alert, deduped to one per user per 24h
+   *  (reconciles re-detect it on every pull; the alert must not fire hourly). */
+  private async emitUnmappedAlert(userId: string): Promise<void> {
+    const lock = await this.cache
+      .tryAcquireLock(`billing:unmappedalert:${userId}`, 24 * 3600)
+      .catch(() => "unavailable" as const);
+    if (lock !== "acquired") return;
+    this.realtime.emitToAdmins?.({
+      type: "billing.alert",
+      kind: "store_unmapped_sub",
+      userId,
+      message:
+        "This user has a live store subscription that grants NO entitlement — the product is not attached to the entitlement in the RevenueCat dashboard (or the entitlement id is wrong). The store keeps charging them while access stays off. Fix the attachment, then Resync.",
+    });
   }
 
   /**

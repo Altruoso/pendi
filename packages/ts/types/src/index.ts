@@ -2442,6 +2442,11 @@ export const AdminEvent = z.discriminatedUnion("type", [
       // moved but no entitlement was revoked (persisted as a billing_alert
       // row while Dodo retries the webhook).
       "orphaned_revocation",
+      // A LIVE store subscription that grants NO entitlement: the store is
+      // charging the user while reconcile derives `expired` — a dashboard
+      // misconfig (product not attached to the entitlement / entitlement id
+      // mismatch) no automated path can fix (store_unmapped_sub).
+      "store_unmapped_sub",
     ]),
     userId: z.string().optional(),
     userIds: z.array(z.string()).optional(),

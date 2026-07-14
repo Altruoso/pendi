@@ -1168,6 +1168,51 @@ describe('EntitlementService provider-agnostic lifecycle semantics', () => {
       expect.objectContaining({ type: 'billing.changed' }),
     );
   });
+
+  it('raises store_unmapped_sub when a reconcile flags a live sub granting nothing', async () => {
+    // A live store sub whose product is not attached to the RC entitlement:
+    // reconcile writes expired (honest to the entitlement) but the store keeps
+    // charging — an operator must see it, never just a provider log line.
+    const m = makeMocks();
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        eventId: 'evt-unmapped',
+        status: 'expired',
+        expiresAt: undefined,
+        unmappedLiveSub: true,
+      }),
+    );
+    expect(m.realtime.emitToAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'billing.alert',
+        kind: 'store_unmapped_sub',
+        userId: 'u1',
+      }),
+    );
+  });
+
+  it('dedupes the store_unmapped_sub alert while the 24h lock is held', async () => {
+    const m = makeMocks();
+    m.cache.tryAcquireLock.mockImplementation((key: string) =>
+      Promise.resolve(
+        key.startsWith('billing:unmappedalert:') ? 'held' : 'acquired',
+      ),
+    );
+    const svc = build(m);
+    await svc.applyEvent(
+      activeEvent({
+        eventId: 'evt-unmapped-dedupe',
+        status: 'expired',
+        expiresAt: undefined,
+        unmappedLiveSub: true,
+      }),
+    );
+    const alertCalls = m.realtime.emitToAdmins.mock.calls.filter(
+      (c) => c[0]?.type === 'billing.alert',
+    );
+    expect(alertCalls).toHaveLength(0);
+  });
 });
 
 describe('EntitlementService.expireGraceSource', () => {
