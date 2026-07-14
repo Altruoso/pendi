@@ -3,56 +3,43 @@ import type { NotificationsBridge } from '@pendi/app-core';
 import { IS_MOBILE, TAURI_PLATFORM } from './platform';
 
 /**
- * The mobile implementation of app-core's NotificationsBridge over the
- * choochmeque notifications plugin (same as the metastate app):
- * `registerForPushNotifications` returns an FCM token on Android / an APNs token
- * on iOS, which the server sends via firebase-admin / apn respectively.
- * Resolves undefined off mobile so the plugin import is dead-code-eliminated.
+ * The mobile implementation of app-core's NotificationsBridge over our own
+ * push plugin (@spicavi/tauri-plugin-push-notifications): `registerForPush`
+ * returns an FCM token on Android / an APNs token on iOS, which the server
+ * sends via firebase-admin / apn respectively. Foreground receives and taps
+ * (including the cold-start tap — the plugin queues and replays it) arrive
+ * as plugin events. Resolves undefined off mobile so the plugin import is
+ * dead-code-eliminated.
  */
 export async function nativeNotificationsBridge(): Promise<NotificationsBridge | undefined> {
 	if (!IS_MOBILE || !isTauri()) return undefined;
-	const n = await import('@choochmeque/tauri-plugin-notifications-api');
+	const n = await import('@spicavi/tauri-plugin-push-notifications');
 	return {
 		requestPermission: async () => {
 			if (await n.isPermissionGranted()) return true;
-			return (await n.requestPermission()) === 'granted';
+			return n.requestPermission();
 		},
 		registerForPush: async () => {
-			const token = await n.registerForPushNotifications();
+			const token = await n.registerForPush();
 			if (!token) return null;
 			return { token, platform: TAURI_PLATFORM === 'ios' ? 'ios' : 'android' };
 		},
 		onForeground: async (handler) => {
+			// Only foreground PUSH deliveries route here — the plugin emits
+			// nothing for local notifications, so no source filtering needed.
 			const listener = await n.onNotificationReceived((evt) => {
-				// Only push-delivered notifications route here (not local ones).
-				const source = (evt as { source?: string }).source;
-				if (source && source !== 'push') return;
-				handler({
-					title: evt.title ?? undefined,
-					body: evt.body ?? undefined,
-					data: stringMap((evt as { extra?: unknown }).extra)
-				});
+				handler({ title: evt.title, body: evt.body, data: evt.data });
 			});
-			return () => listener.unregister();
+			return () => void listener.unregister();
 		},
 		onNotificationTapped: async (handler) => {
-			// Fires when the user taps a notification (push or local), and replays
-			// a cold-start tap (app launched from a notification) as soon as we
-			// subscribe. `data` carries the server's deep-link fields verbatim.
-			const listener = await n.onNotificationClicked((evt) => {
-				handler({ data: evt.data ?? undefined });
+			// Fires when the user taps a notification, and replays a cold-start
+			// tap (app launched from a notification) as soon as we subscribe.
+			// `data` carries the server's deep-link fields verbatim.
+			const listener = await n.onNotificationTapped((evt) => {
+				handler({ data: evt.data });
 			});
-			return () => listener.unregister();
+			return () => void listener.unregister();
 		}
 	};
-}
-
-/** Keep only string-valued entries from a loose payload bag. */
-function stringMap(extra: unknown): Record<string, string> | undefined {
-	if (!extra || typeof extra !== 'object') return undefined;
-	const out: Record<string, string> = {};
-	for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
-		if (typeof v === 'string') out[k] = v;
-	}
-	return Object.keys(out).length ? out : undefined;
 }

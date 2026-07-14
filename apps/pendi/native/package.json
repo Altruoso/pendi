@@ -19,7 +19,7 @@
 		"lint": "prettier --check . && eslint ."
 	},
 	"dependencies": {
-		"@choochmeque/tauri-plugin-notifications-api": "^0.4.3",
+		"@spicavi/tauri-plugin-push-notifications": "^0.1.0",
 		"@fontsource-variable/fraunces": "^5.2.5",
 		"@fontsource-variable/inter": "^5.2.5",
 		"@fontsource/atkinson-hyperlegible": "^5.2.8",

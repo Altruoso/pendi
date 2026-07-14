@@ -31,9 +31,10 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_http::init())
-        // Local + push notifications (FCM/APNs token registration). All-platform
-        // like metastate; push registration is mobile-only at the JS layer.
-        .plugin(tauri_plugin_notifications::init());
+        // Push notifications (FCM/APNs token registration + receive/tap
+        // events). All-platform init with an honest desktop stub; push
+        // registration is mobile-only at the JS layer.
+        .plugin(tauri_plugin_push_notifications::init());
 
     // Mobile-only plugins: QR scanning for device link, biometric unlock,
     // health data (HealthKit / Health Connect) for the energy model, and native
