@@ -3,6 +3,13 @@
 	// what you have). The account step lives in /welcome; this saves through the
 	// active backend: POST /profile on remote modes, the embedded database on local.
 	// The act orchestration is the shared <OnboardingWizard> (also used by web).
+	//
+	// Remote modes interleave the SAME trial step the web onboarding shows (the
+	// shared <OnboardingPayment>), right after act 1: on iOS/Android it runs the
+	// store payment sheet in place (StoreKit / Play — no card form, no external
+	// checkout), on desktop native it opens Dodo hosted checkout. Skippable, and
+	// it self-skips when billing is off or the user is already entitled. Local
+	// mode has no account and nothing to bill, so the step never appears there.
 	import { OnboardingProfile, type Amenity, type Sex } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -10,10 +17,34 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import OnboardingWizard from '@pendi/app-core/components/onboarding-wizard';
-	import { api, auth, markOnboarded, takePendingConsent } from '@pendi/app-core';
+	import OnboardingPayment from '@pendi/app-core/components/onboarding-payment';
+	import {
+		api,
+		auth,
+		markOnboarded,
+		takePendingConsent,
+		subscription,
+		saveOnboardingDraft,
+		peekOnboardingDraft,
+		clearOnboardingDraft
+	} from '@pendi/app-core';
 	import { conn } from '$lib/conn.svelte';
 
 	let saveError = $state('');
+
+	// Whether the trial step applies at all: only remote (billable) modes.
+	const billingApplies = conn.mode !== 'local';
+	// The trial interstitial shows after act 1 validates; `paymentDone` flips once
+	// the user has decided (subscribed, redeemed a code, or skipped) and re-mounts
+	// the wizard at act 2. Skippable — the deterministic app is free.
+	let showTrial = $state(false);
+	let paymentDone = $state(false);
+
+	// Progress labels: remote interleaves 'Your plan' (the trial step) after the
+	// identity act, exactly like the web onboarding; local has nothing to sell.
+	const steps = billingApplies
+		? ['Who you are', 'Your plan', 'What you do', 'What you have', 'Ready']
+		: ['Who you are', 'What you do', 'What you have', 'Ready'];
 
 	const initialData = {
 		name: '',
@@ -50,6 +81,8 @@
 				// otherwise the layout gate loops a fresh remote signup back into this
 				// wizard forever (ensureOnboarded stays cached false for the token).
 				markOnboarded();
+				// The trial step already happened mid-wizard — done with its draft.
+				clearOnboardingDraft();
 				// Remember a local profile now lives on this device, so a later logout
 				// can offer to resume it instead of walking through setup again.
 				if (conn.mode === 'local') await conn.markLocalProfile(f.data.name);
@@ -70,11 +103,50 @@
 		if (seeded) $formData.name = seeded;
 		try {
 			const existing = await api.getProfile();
-			if (existing) $formData = { ...$formData, ...existing };
+			if (existing) {
+				$formData = { ...$formData, ...existing };
+				// A remote profile row exists (a resumed setup) — their plan choice is
+				// made; don't re-run the trial step. Local has no trial step to skip.
+				if (billingApplies) {
+					paymentDone = true;
+					void subscription.hydrate();
+				}
+				return;
+			}
 		} catch {
 			// New profile — nothing to prefill.
 		}
+		if (!billingApplies) return;
+		// Returning after a desktop-native Dodo checkout hop (or an app relaunch
+		// mid-wizard): restore what they entered in act 1 and jump past the trial
+		// screen — their choice is made either way. Peeked, not consumed; cleared
+		// only when onboarding finishes or the user decides in place.
+		const draft = peekOnboardingDraft();
+		if (draft) {
+			$formData = { ...$formData, ...(draft as Partial<typeof $formData>) };
+			paymentDone = true;
+			void subscription.hydrate();
+		}
 	});
+
+	// After act 1 validates the wizard hands control here. Show the trial screen,
+	// unless the user is already entitled (restored / redeemed) — then just proceed.
+	function onReachTrial() {
+		if (subscription.aiEntitled) paymentDone = true;
+		else showTrial = true;
+	}
+	// The user decided on the trial screen (subscribed in place, redeemed a code,
+	// or skipped) → drop any draft and re-mount the wizard at act 2.
+	function resumeAfterTrial() {
+		clearOnboardingDraft();
+		showTrial = false;
+		paymentDone = true;
+	}
+	// Persist the in-progress form before a hosted-checkout hop (desktop native;
+	// the mobile store sheet runs in place and never needs it — cheap either way).
+	function saveDraftBeforeCheckout() {
+		saveOnboardingDraft($formData);
+	}
 
 	// Bail out of setup back to the account screen: sign out of a remote session
 	// (or drop the not-yet-saved local one) so the user can pick a different way in.
@@ -88,13 +160,34 @@
 <main
 	class="mx-auto max-w-2xl px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+3rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+7rem)]"
 >
-	<OnboardingWizard
-		{form}
-		loggedIn={auth.isLoggedIn}
-		localMode={conn.mode === 'local'}
-		stepLabels={['Who you are', 'What you do', 'What you have', 'Ready']}
-		{saveError}
-		onExit={exitOnboarding}
-		exitLabel={conn.mode === 'local' ? 'Start over' : 'Log in with a different account'}
-	/>
+	{#if showTrial}
+		<!-- The trial step: invest in Pendi AI (or continue on Free). Sits between
+		     act 1 and the rest of the wizard; skippable and self-skips when billing
+		     is off. On mobile it runs the store payment sheet in place. -->
+		<OnboardingPayment
+			stepLabels={steps}
+			stepIndex={1}
+			onDone={resumeAfterTrial}
+			onBeforeCheckout={saveDraftBeforeCheckout}
+		/>
+	{:else}
+		<!-- `paymentDone` re-keys the wizard so it re-mounts at act 2 after the
+		     trial step (props alone wouldn't reset the internal act state). -->
+		{#key paymentDone}
+			<OnboardingWizard
+				{form}
+				loggedIn={auth.isLoggedIn}
+				localMode={conn.mode === 'local'}
+				stepLabels={steps}
+				totalActs={4}
+				insertedStepAfterAct={billingApplies ? 1 : undefined}
+				initialAct={paymentDone ? 2 : 1}
+				pauseAfterAct={billingApplies && !paymentDone ? 1 : undefined}
+				onPause={onReachTrial}
+				{saveError}
+				onExit={exitOnboarding}
+				exitLabel={conn.mode === 'local' ? 'Start over' : 'Log in with a different account'}
+			/>
+		{/key}
+	{/if}
 </main>
