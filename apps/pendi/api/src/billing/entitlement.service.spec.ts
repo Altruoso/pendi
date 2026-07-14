@@ -240,6 +240,39 @@ describe('EntitlementService.applyEvent', () => {
     expect(m.ledger.flagAbuse).not.toHaveBeenCalled();
   });
 
+  it('honors a CANCELLATION webhook over a LAGGING reconcile-GET (same sub still healthy)', async () => {
+    const m = makeMocks();
+    const svc = build(m);
+    // RC emits CANCELLATION the instant auto-renew flips, but its subscriber
+    // GET can read the sub as trialing/active for a few seconds more. The
+    // stale remote must not swallow the cancel — the 200 means RC never
+    // redelivers it, so the record would sit trialing until expiry.
+    const getRemoteState = jest
+      .fn()
+      .mockResolvedValue(trialEvent({ subId: 'app.pendi.ai.monthly' }));
+    (svc as unknown as { providers: unknown }).providers = {
+      rc: { getRemoteState },
+    };
+    await svc.applyEvent(
+      trialEvent({
+        status: 'canceled',
+        subId: 'app.pendi.ai.monthly',
+        eventId: 'evt-cancel-lag',
+        timelineType: 'cancel',
+      }),
+    );
+    expect(getRemoteState).toHaveBeenCalled();
+    const patch = m.subs.upsert.mock.calls[0][1];
+    expect(patch.sources.rc.status).toBe('canceled');
+    // Canceled ≠ revoked: access is kept until the period/trial ends…
+    expect(patch.aiEntitled).toBe(true);
+    // …and the cancel is logged faithfully, not deduped away as a re-affirmed
+    // trialing row.
+    expect(m.timeline.append).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'cancel', status: 'canceled' }),
+    );
+  });
+
   it('DOES flag abuse on a chargeback (dispute), the hostile reversal', async () => {
     const m = makeMocks();
     const svc = build(m);
