@@ -527,9 +527,6 @@ importers:
 
   apps/pendi/native:
     dependencies:
-      "@choochmeque/tauri-plugin-notifications-api":
-        specifier: ^0.4.3
-        version: 0.4.6
       "@dodopayments/better-auth":
         specifier: ^1.6.3
         version: 1.6.3(better-auth@1.6.15(@opentelemetry/api@1.9.1)(@sveltejs/kit@2.64.0(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.1.2(svelte@5.56.3(@typescript-eslint/types@8.61.0))(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)))(svelte@5.56.3(@typescript-eslint/types@8.61.0))(typescript@6.0.3)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0)))(svelte@5.56.3(@typescript-eslint/types@8.61.0))(vitest@4.1.8(@opentelemetry/api@1.9.1)(@types/node@24.13.1)(happy-dom@20.10.2)(vite@8.0.16(@types/node@24.13.1)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))))(zod@4.3.6)
@@ -596,6 +593,9 @@ importers:
       "@spicavi/tauri-plugin-purchases":
         specifier: ^0.2.1
         version: 0.2.1
+      "@spicavi/tauri-plugin-push-notifications":
+        specifier: github:spicavi/tauri-plugin-push-notifications#ef5f0955f6ae4931f5180eb7e0e8656bf253c448
+        version: https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448
       "@tauri-apps/api":
         specifier: ^2.5.0
         version: 2.11.0
@@ -2380,12 +2380,6 @@ packages:
     resolution:
       {
         integrity: sha512-DDaRehssg1aNrH4+2hnj1B7vnUGEjU6OIlyRdkMd0aUdIUvKXrJfXsy8LVtXAy7DRvYVluWbMspsRhz2lcW0mQ==,
-      }
-
-  "@choochmeque/tauri-plugin-notifications-api@0.4.6":
-    resolution:
-      {
-        integrity: sha512-GMoym90j4kGJ9ygkW2DYZqg3i3UkgrDHX+najen2mxw+HBdF3DOLlbu1L2Z/QdTHb8PP9g3NP+BlowCY1ifNhw==,
       }
 
   "@colors/colors@1.5.0":
@@ -4322,6 +4316,14 @@ packages:
       {
         integrity: sha512-9IbBUNrK7sSJb4Dytg2QmNwbfU6rxd9eSuAFjGvjf6Y8NlsdTCogzb/uYDL1WzE62xij+RpanCQvd/Y2kABOww==,
       }
+    engines: { node: ">=18" }
+
+  "@spicavi/tauri-plugin-push-notifications@https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448":
+    resolution:
+      {
+        tarball: https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448,
+      }
+    version: 0.1.0
     engines: { node: ">=18" }
 
   "@stablelib/base64@1.0.1":
@@ -13032,10 +13034,6 @@ snapshots:
 
   "@borewit/text-codec@0.2.2": {}
 
-  "@choochmeque/tauri-plugin-notifications-api@0.4.6":
-    dependencies:
-      "@tauri-apps/api": 2.11.0
-
   "@colors/colors@1.5.0":
     optional: true
 
@@ -14245,6 +14243,10 @@ snapshots:
       "@tauri-apps/api": 2.11.0
 
   "@spicavi/tauri-plugin-purchases@0.2.1":
+    dependencies:
+      "@tauri-apps/api": 2.11.0
+
+  "@spicavi/tauri-plugin-push-notifications@https://codeload.github.com/spicavi/tauri-plugin-push-notifications/tar.gz/ef5f0955f6ae4931f5180eb7e0e8656bf253c448":
     dependencies:
       "@tauri-apps/api": 2.11.0
 
