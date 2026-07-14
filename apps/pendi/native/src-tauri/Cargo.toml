@@ -84,3 +84,12 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Android (sheets only — Android keeps the HTML pill).
 [target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
 tauri-plugin-system-components = "0.1.7"
+
+# Vendored-with-patch: upstream 0.4.6 declares a handful of SYNC commands
+# (set_click_listener_active & co.) that run on the iOS MAIN thread and then
+# block it inside run_mobile_plugin — deadlocking against WebKit work on the
+# serial `ipc` queue that needs the main run loop (watchdog 0x8BADF00D on every
+# logout). The vendored copy makes them async like the crate's other commands.
+# Drop this patch once the fix is upstreamed.
+[patch.crates-io]
+tauri-plugin-notifications = { path = "../../../../packages/tauri/tauri-plugin-notifications" }
