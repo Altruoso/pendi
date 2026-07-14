@@ -2442,6 +2442,11 @@ export const AdminEvent = z.discriminatedUnion("type", [
       // moved but no entitlement was revoked (persisted as a billing_alert
       // row while Dodo retries the webhook).
       "orphaned_revocation",
+      // A LIVE store subscription that grants NO entitlement: the store is
+      // charging the user while reconcile derives `expired` — a dashboard
+      // misconfig (product not attached to the entitlement / entitlement id
+      // mismatch) no automated path can fix (store_unmapped_sub).
+      "store_unmapped_sub",
     ]),
     userId: z.string().optional(),
     userIds: z.array(z.string()).optional(),
@@ -4477,6 +4482,12 @@ export const NormalizedSubEvent = z.object({
    *  (family sharing / cross-store races) — mirrored onto `RcSource.multiStore`
    *  so the duplicate-billing alert can fire. */
   multiStore: z.boolean().optional(),
+  /** RC reconcile only: the subscriber holds a LIVE store subscription while
+   *  the entitlement grants nothing — the product is not attached to the
+   *  entitlement (or the entitlement id is wrong), so the store keeps charging
+   *  a user reconcile writes as `expired`. Observability only (the write stays
+   *  honest to the entitlement); surfaces the `store_unmapped_sub` alert. */
+  unmappedLiveSub: z.boolean().optional(),
   /** Charge amount in MINOR units (e.g. 1000 = $10.00), when the event carries
    *  one. Timeline/observability only — the entitlement logic never reads it, so
    *  the money paths are untouched. Normalized to minor units by the adapter. */

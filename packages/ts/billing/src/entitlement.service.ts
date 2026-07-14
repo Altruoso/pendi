@@ -456,21 +456,52 @@ export class EntitlementService implements OnApplicationBootstrap {
           // MISMATCH (the user changed something between webhook and GET) drops
           // the now-stale class and lets the heuristic re-derive from `remote`.
           const sameTransition = remote.status === evt.status;
-          authoritative = {
-            ...remote,
-            eventId: evt.eventId,
-            environment: evt.environment,
-            timelineType: sameTransition
-              ? (evt.timelineType ?? remote.timelineType)
-              : remote.timelineType,
-            timelineSuppress: sameTransition ? evt.timelineSuppress : undefined,
-            amount: sameTransition
-              ? (evt.amount ?? remote.amount)
-              : remote.amount,
-            currency: sameTransition
-              ? (evt.currency ?? remote.currency)
-              : remote.currency,
-          };
+          // Remote-lag carve-out: a CANCELLATION webhook can beat the
+          // provider's own subscriber GET (RC emits the event the instant
+          // auto-renew flips, but its GET can read the sub as active/trialing
+          // for a few seconds more). The reconcile-wins rule exists to defeat
+          // STALE webhooks, yet here the EVENT is the fresher fact — deferring
+          // to the lagging GET swallowed real cancels: the sub stayed
+          // trialing, no cancel row logged, and the 200 means the provider
+          // never retries. Scope: same (or unknown) sub, remote still healthy,
+          // event says canceled → take the cancel, keep the GET's richer
+          // dates. A mistakenly-honored late cancel self-heals (canceled keeps
+          // access until period end; an uncancel/renewal event or any
+          // reconcile restores active) — a swallowed one is invisible until
+          // expiry.
+          const remoteLagCancel =
+            evt.status === "canceled" &&
+            (remote.status === "active" || remote.status === "trialing") &&
+            (!evt.subId || !remote.subId || evt.subId === remote.subId);
+          authoritative = remoteLagCancel
+            ? {
+                ...remote,
+                status: "canceled",
+                eventId: evt.eventId,
+                environment: evt.environment,
+                timelineType: evt.timelineType ?? "cancel",
+                // Keep the trial signal (webhook OR remote) so writeFromEvent
+                // still runs the one-trial-window verdict on a mid-trial cancel.
+                trialEndsAt: evt.trialEndsAt ?? remote.trialEndsAt,
+                cancelAtPeriodEnd: true,
+              }
+            : {
+                ...remote,
+                eventId: evt.eventId,
+                environment: evt.environment,
+                timelineType: sameTransition
+                  ? (evt.timelineType ?? remote.timelineType)
+                  : remote.timelineType,
+                timelineSuppress: sameTransition
+                  ? evt.timelineSuppress
+                  : undefined,
+                amount: sameTransition
+                  ? (evt.amount ?? remote.amount)
+                  : remote.amount,
+                currency: sameTransition
+                  ? (evt.currency ?? remote.currency)
+                  : remote.currency,
+              };
         }
       }
 
@@ -1585,6 +1616,29 @@ export class EntitlementService implements OnApplicationBootstrap {
         `timeline capture failed for ${userId} ${evt.eventId}: ${String(e)}`,
       ),
     );
+    // A live store sub the entitlement does not reflect (product never attached
+    // to the RC entitlement / wrong entitlement id): the store keeps charging a
+    // user we just wrote as granting nothing. Only an operator can fix a
+    // dashboard misconfig — alert (deduped), never just a provider log line.
+    if (evt.unmappedLiveSub) {
+      await this.emitUnmappedAlert(userId).catch(() => undefined);
+    }
+  }
+
+  /** Emit the store_unmapped_sub admin alert, deduped to one per user per 24h
+   *  (reconciles re-detect it on every pull; the alert must not fire hourly). */
+  private async emitUnmappedAlert(userId: string): Promise<void> {
+    const lock = await this.cache
+      .tryAcquireLock(`billing:unmappedalert:${userId}`, 24 * 3600)
+      .catch(() => "unavailable" as const);
+    if (lock !== "acquired") return;
+    this.realtime.emitToAdmins?.({
+      type: "billing.alert",
+      kind: "store_unmapped_sub",
+      userId,
+      message:
+        "This user has a live store subscription that grants NO entitlement — the product is not attached to the entitlement in the RevenueCat dashboard (or the entitlement id is wrong). The store keeps charging them while access stays off. Fix the attachment, then Resync.",
+    });
   }
 
   /**

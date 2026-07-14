@@ -278,6 +278,116 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     await expect(getState(undefined, 503)).rejects.toThrow('503');
   });
 
+  it('resolves a Play base-plan sub via product_plan_identifier (suffixed key)', async () => {
+    // RC v1 reports the Play base plan SEPARATELY on the entitlement while the
+    // subscriptions map keys Play subs `subscriptionId:basePlanId`. The bare-id
+    // lookup missed the Play sub — losing its trial/sandbox/grace signals.
+    const evt = await getState({
+      subscriber: {
+        entitlements: {
+          pendi_ai: {
+            expires_date: FUTURE,
+            product_identifier: 'app.pendi.ai.monthly',
+            product_plan_identifier: 'monthly',
+            store: 'play_store',
+          },
+        },
+        subscriptions: {
+          'app.pendi.ai.monthly:monthly': {
+            period_type: 'trial',
+            is_sandbox: true,
+            expires_date: FUTURE,
+          },
+        },
+      },
+    });
+    expect(evt?.status).toBe('trialing');
+    expect(evt?.environment).toBe('sandbox');
+    // subId is the RESOLVED key, matching the product_id RC webhooks carry —
+    // a bare id made every later Play webhook look like a NEW subscription.
+    expect(evt?.subId).toBe('app.pendi.ai.monthly:monthly');
+  });
+
+  it('never reads the OTHER store sub sharing the bare id (cross-store chimera)', async () => {
+    // An iOS product often shares the Play subscription's bare id: the Apple
+    // sub sits at the UN-suffixed key. With the entitlement backed by Play,
+    // the bare-id lookup read the APPLE sub's flags under the Play store label
+    // — a sandboxed Apple trial stamped onto an expired Play entitlement.
+    const evt = await getState({
+      subscriber: {
+        entitlements: {
+          pendi_ai: {
+            expires_date: PAST,
+            product_identifier: 'app.pendi.ai.monthly',
+            product_plan_identifier: 'monthly',
+            store: 'play_store',
+          },
+        },
+        subscriptions: {
+          // The live Apple trial at the bare key must NOT back the Play ent.
+          'app.pendi.ai.monthly': {
+            period_type: 'trial',
+            is_sandbox: true,
+            expires_date: FUTURE,
+          },
+          'app.pendi.ai.monthly:monthly': {
+            is_sandbox: false,
+            expires_date: PAST,
+          },
+        },
+      },
+    });
+    expect(evt?.status).toBe('expired');
+    expect(evt?.environment).toBe('production');
+    expect(evt?.subId).toBe('app.pendi.ai.monthly:monthly');
+    // …and the live-but-granting-nothing Apple sub is surfaced, not silent.
+    expect(evt?.unmappedLiveSub).toBe(true);
+  });
+
+  it('falls back to the bare id for legacy Play products (no suffixed key)', async () => {
+    const evt = await getState({
+      subscriber: {
+        entitlements: {
+          pendi_ai: {
+            expires_date: FUTURE,
+            product_identifier: 'legacy.monthly',
+            product_plan_identifier: 'monthly',
+            store: 'play_store',
+          },
+        },
+        // Pre-2023 Play products are keyed WITHOUT the base plan suffix.
+        subscriptions: { 'legacy.monthly': { is_sandbox: true } },
+      },
+    });
+    expect(evt?.environment).toBe('sandbox');
+    expect(evt?.subId).toBe('legacy.monthly');
+  });
+
+  it('flags unmappedLiveSub when a LIVE sub exists but the entitlement grants nothing', async () => {
+    // Product never attached to the entitlement in the RC dashboard: the store
+    // keeps charging while reconcile derives expired — must never be silent.
+    const noEnt = await getState({
+      subscriber: {
+        entitlements: {},
+        subscriptions: { 'app.pendi.ai.monthly': { expires_date: FUTURE } },
+      },
+    });
+    expect(noEnt?.status).toBe('expired');
+    expect(noEnt?.unmappedLiveSub).toBe(true);
+    // A genuinely dead subscriber (nothing live) stays clean.
+    const dead = await getState({
+      subscriber: {
+        entitlements: {},
+        subscriptions: { 'app.pendi.ai.monthly': { expires_date: PAST } },
+      },
+    });
+    expect(dead?.unmappedLiveSub).toBeUndefined();
+    // A live sub that DOES back the entitlement stays clean too.
+    const healthy = await getState(subscriberBody({ expires_date: FUTURE }));
+    expect(healthy?.status).toBe('active');
+    expect(healthy?.unmappedLiveSub).toBeUndefined();
+  });
+
   it('flags multiStore when MORE THAN ONE live subscription backs the user', async () => {
     const body = subscriberBody({
       period_type: 'normal',
