@@ -7,11 +7,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { withSearch } from '$lib/resolve.js';
 
 	onMount(() => {
 		const draft = page.url.searchParams.get('draft');
 		void goto(
-			draft ? `${resolve('/goals')}?draft=${encodeURIComponent(draft)}` : resolve('/goals'),
+			draft
+				? withSearch(resolve('/goals'), `?draft=${encodeURIComponent(draft)}`)
+				: resolve('/goals'),
 			{ replaceState: true }
 		);
 	});

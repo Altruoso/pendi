@@ -76,7 +76,6 @@
 >
 	{#each COLUMNS as col (col.v)}
 		{@const cards = byStatus(col.v)}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			role="group"
 			aria-label="{col.l} column"

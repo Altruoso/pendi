@@ -1,5 +1,5 @@
 import { resolve } from '$app/paths';
-import type { Pathname } from '$app/types';
+import type { Pathname, ResolvedPathname } from '$app/types';
 
 /**
  * `resolve()` for a dynamically chosen app route. TypeScript's tuple-union
@@ -12,4 +12,14 @@ import type { Pathname } from '$app/types';
  */
 export function resolvePath(p: Pathname): string {
 	return (resolve as unknown as (route: Pathname) => string)(p);
+}
+
+/**
+ * Append a query/hash suffix to an already-`resolve()`d path without losing
+ * the `ResolvedPathname` type the navigation lint trusts. `resolve()` itself
+ * has no query support, and a template literal around it widens back to
+ * `string` — the base path DID go through resolve(), so the brand is truthful.
+ */
+export function withSearch(path: ResolvedPathname, suffix: string): ResolvedPathname {
+	return `${path}${suffix}` as ResolvedPathname;
 }

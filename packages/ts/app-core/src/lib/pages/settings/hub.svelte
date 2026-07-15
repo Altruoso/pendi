@@ -22,10 +22,6 @@
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { health } from '$lib/health.svelte.js';
-	import { getSettingsCtx } from '$lib/components/settings/context.js';
-
-	const ctx = getSettingsCtx();
-
 	const sections: {
 		href: Pathname;
 		icon: Component;
