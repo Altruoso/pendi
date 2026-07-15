@@ -38,7 +38,7 @@
 			{@const on = $formData.focusStyle?.[p.key] === p.value}
 			<button
 				type="button"
-				class="rounded-full border px-3 py-1.5 text-sm transition-colors {on
+				class="rounded-2xl border px-3 py-1.5 text-left text-sm leading-snug transition-colors {on
 					? 'border-primary/50 bg-primary/10 font-medium'
 					: 'text-muted-foreground hover:bg-muted'}"
 				aria-pressed={on}

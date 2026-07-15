@@ -209,7 +209,9 @@
 				</div>
 				<div class="flex items-start gap-2.5">
 					<Checkbox bind:checked={acceptedLegal} id="ob-legal" class="mt-0.5" />
-					<Label for="ob-legal" class="font-normal">
+					<!-- `inline` overrides Label's default `flex`, which would otherwise
+					     break this sentence-with-links into misaligned columns. -->
+					<Label for="ob-legal" class="inline font-normal leading-snug">
 						I agree to the
 						<a
 							href={resolve('/privacy')}

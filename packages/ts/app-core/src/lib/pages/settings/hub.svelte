@@ -26,13 +26,13 @@
 		href: Pathname;
 		icon: Component;
 		title: string | (() => string);
-		desc: string | (() => string);
+		/** Optional trailing status hint (e.g. Health → "Connected"). */
+		value?: () => string | undefined;
 	}[] = [
 		{
 			href: '/settings/profile',
 			icon: User,
-			title: 'Personal details',
-			desc: 'Name, date of birth, sex, location, cycle tuning.'
+			title: 'Personal details'
 		},
 		// The day-shaping "you" now lives in Life > You: About you (wake/sleep/
 		// social battery/bio), How you focus, Essentials, and Pendi's read on you.
@@ -41,62 +41,46 @@
 		{
 			href: '/settings/appearance',
 			icon: Palette,
-			title: 'Appearance & accessibility',
-			desc: 'Theme, accent, typeface, bionic reading.'
+			title: 'Appearance & accessibility'
 		},
 		{
 			href: '/settings/notifications',
 			icon: Bell,
-			title: 'Notifications',
-			desc: () =>
-				runtime.mode() === 'on-device'
-					? 'How Pendi nudges you on this device.'
-					: 'What Pendi notifies you about, and on which devices.'
+			title: 'Notifications'
 		},
 		{
 			href: '/settings/library',
 			icon: Library,
-			title: 'Library',
-			desc: 'Emoji, stickers, gifs, Showcase media, and trees.'
+			title: 'Library'
 		},
 		{
 			// Native mobile only — filtered out below when no health bridge.
 			href: '/settings/health',
 			icon: HeartPulse,
 			title: 'Health',
-			desc: () =>
-				health.status === 'connected'
-					? 'Connected · sleep, workouts & heart shape your energy.'
-					: 'Use your sleep & activity to shape your day.'
+			value: () => (health.status === 'connected' ? 'Connected' : undefined)
 		},
 		{
 			href: '/settings/advanced',
 			icon: KeyRound,
-			title: 'Advanced',
-			desc: 'App lock and on-device keys.'
+			title: 'Advanced'
 		},
 		{
 			// Hosted only — standalone (on-device / BYOK) has nothing to bill, so
 			// it's filtered out below.
 			href: '/settings/subscription',
 			icon: CreditCard,
-			title: 'Subscription',
-			desc: 'Your Pendi AI plan, billing, and access codes.'
+			title: 'Subscription'
 		},
 		{
 			href: '/settings/about',
 			icon: Info,
-			title: 'About & credits',
-			desc: 'How Pendi plans, the science, and the data it stands on.'
+			title: 'About & credits'
 		},
 		{
 			href: '/settings/account',
 			icon: ShieldAlert,
-			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account'),
-			desc: () =>
-				runtime.mode() === 'on-device'
-					? 'Log out, or erase everything on this device.'
-					: 'Sign out, or permanently delete your account.'
+			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account')
 		}
 	];
 
@@ -132,21 +116,23 @@
 	<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
 </header>
 
-<div class="space-y-3">
+<!-- One grouped card of single-line rows — the destination pages explain
+     themselves, so no per-row description text. -->
+<div class="divide-y overflow-hidden rounded-xl border">
 	{#each visibleSections as s (s.href)}
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 		<button
 			type="button"
 			onclick={() => goto(resolvePath(s.href))}
-			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+			class="flex w-full items-center gap-3.5 p-3.5 text-left transition-colors hover:bg-muted/50"
 		>
-			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-				<s.icon class="size-5" />
+			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<s.icon class="size-[18px]" />
 			</span>
-			<div class="min-w-0 flex-1">
-				<p class="font-medium">{text(s.title)}</p>
-				<p class="line-clamp-2 text-sm leading-snug text-muted-foreground">{text(s.desc)}</p>
-			</div>
+			<p class="min-w-0 flex-1 truncate font-medium">{text(s.title)}</p>
+			{#if s.value?.()}
+				<span class="shrink-0 text-sm text-muted-foreground">{s.value()}</span>
+			{/if}
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -159,17 +145,12 @@
 		<a
 			href={api.calendarIcsUrl()}
 			rel="external"
-			class="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50"
+			class="flex w-full items-center gap-3.5 p-3.5 text-left transition-colors hover:bg-muted/50"
 		>
-			<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-				<CalendarDays class="size-5" />
+			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<CalendarDays class="size-[18px]" />
 			</span>
-			<div class="min-w-0 flex-1">
-				<p class="font-medium">Subscribe to your calendar</p>
-				<p class="truncate text-sm text-muted-foreground">
-					Your standing schedule as a live .ics feed.
-				</p>
-			</div>
+			<p class="min-w-0 flex-1 truncate font-medium">Subscribe to your calendar</p>
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</a>
 	{/if}

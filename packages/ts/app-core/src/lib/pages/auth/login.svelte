@@ -175,20 +175,24 @@
 			<span class="h-px flex-1 bg-border"></span>
 		</div>
 
-		<div class="space-y-3">
+		<!-- Phones get a crisp row of round provider logos; sm+ keeps the stacked
+		     full-width "Continue with …" buttons. -->
+		<div
+			class="flex flex-wrap items-center justify-center gap-4 sm:flex-col sm:items-stretch sm:gap-3"
+		>
 			<!-- Apple first: its review guidelines ask that Sign in with Apple is
 			     never less prominent than the other sign-in options. -->
 			{#if auth.socialProviders.apple}
-				<AppleButton loading={appleBusy} onclick={signInApple} />
+				<AppleButton iconOnMobile loading={appleBusy} onclick={signInApple} />
 			{/if}
 			{#if auth.socialProviders.google}
-				<GoogleButton loading={googleBusy} onclick={signInGoogle} />
+				<GoogleButton iconOnMobile loading={googleBusy} onclick={signInGoogle} />
 			{/if}
 			{#if auth.socialProviders.discord}
-				<DiscordButton loading={discordBusy} onclick={signInDiscord} />
+				<DiscordButton iconOnMobile loading={discordBusy} onclick={signInDiscord} />
 			{/if}
 			{#if auth.socialProviders.github}
-				<GithubButton loading={githubBusy} onclick={signInGithub} />
+				<GithubButton iconOnMobile loading={githubBusy} onclick={signInGithub} />
 			{/if}
 		</div>
 	{/if}
