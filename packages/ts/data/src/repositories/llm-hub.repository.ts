@@ -7,13 +7,17 @@ export interface LlmRouteOverride {
 }
 
 /**
- * Admin-set per-feature routing overrides for the model hub. Stored as one
- * singleton record (`llm_config:routes`); the pendi API reads it (cached) so an
- * admin can repoint a feature at a different provider/model without a redeploy.
- * A feature absent from `features` falls back to the env/code default.
+ * Admin-set routing overrides for the model hub. Stored as one singleton
+ * record (`llm_config:routes`); the pendi API reads it (cached) so an admin
+ * can repoint a feature at a different provider/model without a redeploy.
+ * A feature absent from `features` falls back to `defaultRoute` (when set and
+ * eligible for that feature), then the env/code default.
  */
 export interface LlmRoutesConfig {
   features: Record<string, LlmRouteOverride>;
+  /** Global default provider+model — serves every feature it is eligible for
+   *  that has no per-feature override. Null/absent = env defaults. */
+  defaultRoute?: LlmRouteOverride | null;
   updatedAt: string;
   updatedBy?: string;
 }
@@ -23,6 +27,9 @@ export interface LlmRoutesConfig {
 export interface LlmProviderStatus {
   configured: boolean;
   model: string;
+  /** Curated selectable models (first = the default). Optional for snapshots
+   *  written before catalogs existed. */
+  models?: string[];
 }
 
 /**
@@ -109,9 +116,15 @@ export class LlmHubRepository extends BaseRepository {
   async setRoutes(
     features: Record<string, LlmRouteOverride>,
     updatedBy?: string,
+    defaultRoute?: LlmRouteOverride | null,
   ): Promise<LlmRoutesConfig | null> {
     await this.db.query("UPSERT llm_config:routes CONTENT $__data", {
-      __data: { features, updatedBy, updatedAt: new Date().toISOString() },
+      __data: {
+        features,
+        defaultRoute: defaultRoute ?? null,
+        updatedBy,
+        updatedAt: new Date().toISOString(),
+      },
     });
     return this.getRoutes();
   }
