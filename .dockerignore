@@ -15,3 +15,14 @@ db/minio
 db/valkey
 *.log
 .DS_Store
+# Agent worktrees/state — a full second checkout of the repo (~1GB+).
+.claude
+# Generated native iOS/Android projects (~1.7GB) — the API images never
+# build the Tauri app; the native package.json itself still ships (pnpm
+# install needs every workspace manifest), only this heavy subtree is cut.
+apps/pendi/native/src-tauri/gen
+# Vendored Tauri plugins are consumed from npm/crates.io, not the workspace.
+packages/tauri
+# Docs and local db state aren't part of any image.
+docs
+db
