@@ -204,7 +204,21 @@ export async function runChatTurn(
         assistantText += delta;
         sink.emit({ type: "text", delta });
       });
-      const msg = await stream.finalMessage();
+      let msg: Anthropic.Message;
+      try {
+        msg = await stream.finalMessage();
+      } catch (err) {
+        // A failed model call still meters (ok:false, no usage) — otherwise
+        // the hub only ever records successes and the dashboard's chat error
+        // rate reads 100% healthy through a provider outage.
+        deps.onModelCall?.({
+          ok: false,
+          latencyMs: Date.now() - callStart,
+          inputTokens: 0,
+          outputTokens: 0,
+        });
+        throw err;
+      }
       deps.onModelCall?.({
         ok: true,
         latencyMs: Date.now() - callStart,
