@@ -152,11 +152,13 @@ export class LlmHubRepository extends BaseRepository {
 
   // ── usage metrics (llm_metric, one row per feature:provider:day) ───────────
 
-  /** Increment a day's bucket. Counters coalesce from NONE so the first call
-   *  of the day creates the row cleanly. */
+  /** Increment a day's bucket — one per (feature, provider, MODEL, day), so
+   *  switching a feature's model mid-day starts a fresh row instead of folding
+   *  both models' calls into one (which also overwrote which model ran).
+   *  Counters coalesce from NONE so the first call creates the row cleanly. */
   async record(m: LlmMetricSample): Promise<void> {
     await this.db.query(
-      `UPSERT type::record('llm_metric', [$feature, $provider, $day]) SET
+      `UPSERT type::record('llm_metric', [$feature, $provider, $model, $day]) SET
          feature = $feature, provider = $provider, model = $model, day = $day,
          calls = (calls ?? 0) + 1,
          ok = (ok ?? 0) + $okN,

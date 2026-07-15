@@ -309,7 +309,7 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each data.metrics.rows as r (r.feature + ':' + r.provider)}
+						{#each data.metrics.rows as r (r.feature + ':' + r.provider + ':' + r.model)}
 							<Table.Row>
 								<Table.Cell class="font-mono text-xs">{r.feature}</Table.Cell>
 								<Table.Cell class="capitalize">{r.provider}</Table.Cell>

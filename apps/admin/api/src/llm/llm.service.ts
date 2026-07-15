@@ -139,7 +139,9 @@ export class LlmService {
       totals.outTokens += r.outTokens;
       byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.calls);
 
-      const key = `${r.feature}:${r.provider}`;
+      // One summary row per (feature, provider, model) — a feature that
+      // switched models shows a distinct line per model, not a merged one.
+      const key = `${r.feature}:${r.provider}:${r.model}`;
       const agg = byKey.get(key) ?? {
         feature: r.feature,
         provider: r.provider,
@@ -158,7 +160,6 @@ export class LlmService {
       agg.inTokens += r.inTokens;
       agg.outTokens += r.outTokens;
       agg.latencyMsSum += r.latencyMsSum;
-      agg.model = r.model;
       byKey.set(key, agg);
     }
 
