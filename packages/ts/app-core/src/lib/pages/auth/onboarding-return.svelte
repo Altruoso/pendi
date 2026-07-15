@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { withSearch } from '$lib/resolve.js';
 	import { Sparkles, TriangleAlert, Copy, Check, PartyPopper } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import * as Collapsible from '@pendi/ui/collapsible';
@@ -101,7 +102,7 @@
 				} catch {
 					// The tab still lands; it just won't confetti.
 				}
-				await goto(`${resolve('/goals')}?tab=pendi`);
+				await goto(withSearch(resolve('/goals'), '?tab=pendi'));
 				return;
 			}
 			phase = 'celebrating';
@@ -143,7 +144,9 @@
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
 			// Onboarding resumes the wizard (draft restore); resub lands on the tab.
-			await goto(origin === 'resub' ? `${resolve('/goals')}?tab=pendi` : resolve('/onboarding'));
+			await goto(
+				origin === 'resub' ? withSearch(resolve('/goals'), '?tab=pendi') : resolve('/onboarding')
+			);
 			return;
 		}
 

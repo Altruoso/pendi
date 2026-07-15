@@ -110,9 +110,17 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       PENDI_CHAT_MODEL: ${PENDI_CHAT_MODEL}
       PENDI_SUGGEST_MODEL: ${PENDI_SUGGEST_MODEL}
-      # Lightweight classifier (natural language → structured input). Defaults to
-      # Sarvam; set PENDI_CLASSIFY_PROVIDER=anthropic to use Claude instead. All
-      # optional — without a key the deterministic paths still work.
+      # OpenRouter (aggregator: any OpenRouter model id on one key). Default
+      # provider for classification and chat when keyed. All optional.
+      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
+      PENDI_OPENROUTER_MODEL: ${PENDI_OPENROUTER_MODEL:-}
+      PENDI_OPENROUTER_CHAT_MODEL: ${PENDI_OPENROUTER_CHAT_MODEL:-}
+      PENDI_OPENROUTER_MODELS: ${PENDI_OPENROUTER_MODELS:-}
+      PENDI_OPENROUTER_BASE_URL: ${PENDI_OPENROUTER_BASE_URL:-}
+      PENDI_LLM_CHAT_PROVIDER: ${PENDI_LLM_CHAT_PROVIDER:-}
+      # Lightweight classifier (natural language → structured input). Defaults
+      # to OpenRouter; set PENDI_CLASSIFY_PROVIDER=sarvam|anthropic to switch.
+      # All optional — without a key the deterministic paths still work.
       PENDI_CLASSIFY_PROVIDER: ${PENDI_CLASSIFY_PROVIDER:-}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       PENDI_SARVAM_MODEL: ${PENDI_SARVAM_MODEL:-}

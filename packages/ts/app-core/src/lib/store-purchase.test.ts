@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
 		trialEligible: true,
 		hydrate: vi.fn(async () => {})
 	},
-	validateIap: vi.fn(async (_platform?: string, _body?: unknown) => ({})),
+	validateIap: vi.fn<(platform?: string, body?: unknown) => Promise<object>>(async () => ({})),
 	iap: undefined as Record<string, unknown> | undefined
 }));
 
