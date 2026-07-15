@@ -10,13 +10,14 @@ import type { AdminContext } from '../common/admin-request';
 const RECORD_ID = 'llm_config:routes';
 // Used only until the pendi API has published its capabilities snapshot.
 const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify', 'chat'];
-const FALLBACK_PROVIDERS = ['anthropic', 'sarvam'];
+const FALLBACK_PROVIDERS = ['anthropic', 'sarvam', 'openrouter'];
 // Hard per-feature provider constraints, honored even before the API publishes
 // status (the published `featureProviders` supersedes this once it lands). Only
-// features that can't accept every provider need an entry — chat is
-// Anthropic-only (its agent loop is bound to the Anthropic SDK).
+// features that can't accept every provider need an entry — chat's agent loop
+// speaks the Anthropic Messages API, which OpenRouter's compat endpoint and
+// Anthropic serve (Sarvam can't).
 const FALLBACK_FEATURE_PROVIDERS: Record<string, string[]> = {
-  chat: ['anthropic'],
+  chat: ['openrouter', 'anthropic'],
 };
 
 export interface LlmMetricSummary {
@@ -58,6 +59,8 @@ export interface LlmCapabilities {
 export interface LlmOverview extends LlmCapabilities {
   status: LlmHubStatus | null;
   overrides: Record<string, LlmRouteOverride>;
+  /** Admin-set global default route (null = env defaults). */
+  defaultRoute: LlmRouteOverride | null;
   metrics: LlmMetrics;
 }
 
@@ -102,6 +105,7 @@ export class LlmService {
       status,
       ...this.capsFrom(status),
       overrides: routes?.features ?? {},
+      defaultRoute: routes?.defaultRoute ?? null,
       metrics,
     };
   }
@@ -194,20 +198,29 @@ export class LlmService {
     };
   }
 
-  /** Replace the per-feature overrides (validated by the controller). */
+  /** Replace the per-feature overrides + global default route (validated by
+   *  the controller). */
   async setRoutes(
     features: Record<string, LlmRouteOverride>,
     admin: AdminContext,
+    defaultRoute: LlmRouteOverride | null = null,
   ): Promise<unknown> {
     const before = await this.hub.getRoutes();
-    const after = await this.hub.setRoutes(features, admin.email);
+    const after = await this.hub.setRoutes(features, admin.email, defaultRoute);
     await this.audit.record({
       admin,
       action: before ? 'update' : 'create',
       entity: 'config',
       recordId: RECORD_ID,
-      before: before ? { features: before.features } : null,
-      after: after ? { features: after.features } : null,
+      before: before
+        ? {
+            features: before.features,
+            defaultRoute: before.defaultRoute ?? null,
+          }
+        : null,
+      after: after
+        ? { features: after.features, defaultRoute: after.defaultRoute ?? null }
+        : null,
     });
     return after;
   }

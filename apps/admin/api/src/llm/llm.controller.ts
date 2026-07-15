@@ -26,14 +26,17 @@ export class LlmController {
   }
 
   /**
-   * Replace the per-feature routing overrides. Body:
-   * `{ features: { <feature>: { provider, model } } }`. Only features present
-   * become overrides; omit a feature to revert it to the env default.
-   * Validated against the hub's published feature + provider lists.
+   * Replace the routing overrides. Body:
+   * `{ features: { <feature>: { provider, model } }, defaultRoute?: { provider, model } | null }`.
+   * Only features present become overrides; omit a feature to revert it to the
+   * default. `defaultRoute` is the global default switch — it serves every
+   * eligible feature without a per-feature override; null/absent restores the
+   * env defaults. Validated against the hub's published feature + provider
+   * lists.
    */
   @Put('routes')
   async setRoutes(
-    @Body() body: { features?: unknown },
+    @Body() body: { features?: unknown; defaultRoute?: unknown },
     @CurrentAdmin() admin: AdminContext,
   ): Promise<unknown> {
     const raw = body?.features;
@@ -48,6 +51,25 @@ export class LlmController {
     } = await this.llm.capabilities();
     const featureSet = new Set(validFeatures);
 
+    const parseRoute = (
+      value: unknown,
+      label: string,
+      allowed: string[],
+    ): LlmRouteOverride => {
+      const v = value as { provider?: unknown; model?: unknown };
+      const provider = typeof v?.provider === 'string' ? v.provider : '';
+      const model = typeof v?.model === 'string' ? v.model.trim() : '';
+      if (!allowed.includes(provider)) {
+        throw new BadRequestException(
+          `Provider "${provider}" can't serve ${label}.`,
+        );
+      }
+      if (!model) {
+        throw new BadRequestException(`A model is required for ${label}.`);
+      }
+      return { provider, model };
+    };
+
     const features: Record<string, LlmRouteOverride> = {};
     for (const [feature, value] of Object.entries(
       raw as Record<string, unknown>,
@@ -55,23 +77,22 @@ export class LlmController {
       if (!featureSet.has(feature)) {
         throw new BadRequestException(`Unknown feature: ${feature}`);
       }
-      const v = value as { provider?: unknown; model?: unknown };
-      const provider = typeof v?.provider === 'string' ? v.provider : '';
-      const model = typeof v?.model === 'string' ? v.model.trim() : '';
-      // A provider must be eligible for THIS feature (e.g. chat is
-      // Anthropic-only), not merely a known provider.
-      const allowed = featureProviders[feature] ?? providers;
-      if (!allowed.includes(provider)) {
-        throw new BadRequestException(
-          `Provider "${provider}" can't serve "${feature}".`,
-        );
-      }
-      if (!model) {
-        throw new BadRequestException(`A model is required for "${feature}".`);
-      }
-      features[feature] = { provider, model };
+      // A provider must be eligible for THIS feature (e.g. chat needs an
+      // Anthropic-Messages-capable provider), not merely a known provider.
+      features[feature] = parseRoute(
+        value,
+        `"${feature}"`,
+        featureProviders[feature] ?? providers,
+      );
     }
 
-    return this.llm.setRoutes(features, admin);
+    // The global default may be any known provider — the hub applies it only
+    // to the features that provider is eligible for.
+    const defaultRoute =
+      body?.defaultRoute == null
+        ? null
+        : parseRoute(body.defaultRoute, 'the default route', providers);
+
+    return this.llm.setRoutes(features, admin, defaultRoute);
   }
 }
