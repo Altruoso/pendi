@@ -7,8 +7,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { LlmHubRepository, type LlmRouteOverride } from '@pendi/data';
 import { EntitlementService } from '@pendi/billing';
+import type Anthropic from '@anthropic-ai/sdk';
 import { AnthropicProvider } from './anthropic.provider';
 import { SarvamProvider } from './sarvam.provider';
+import { OpenRouterProvider } from './openrouter.provider';
 import type {
   LlmProvider,
   LlmRequest,
@@ -23,10 +25,10 @@ import type {
  * under per-feature provider control.
  *
  * The single-shot classification calls run THROUGH the hub (`complete()`). The
- * streaming chat agent runs its own Anthropic loop (`@pendi/agent`) but takes
- * its model/provider DECISION from the hub via `route()` — so it shows up in the
- * admin switch UI too. The free-form copy generators still call Anthropic
- * directly.
+ * streaming chat agent runs its own Anthropic-SDK loop (`@pendi/agent`) but
+ * takes its model/provider DECISION from the hub via `route()` and its client
+ * from `agentClient()` — so it shows up in the admin switch UI too. The
+ * free-form copy generators still call Anthropic directly.
  */
 export type LlmFeature = 'amenity-enrich' | 'game-classify' | 'chat';
 const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify', 'chat'];
@@ -36,7 +38,7 @@ interface Route {
   model: string;
 }
 
-const PROVIDERS = ['anthropic', 'sarvam'] as const;
+const PROVIDERS = ['anthropic', 'sarvam', 'openrouter'] as const;
 /** How long an admin route override is cached before re-reading the DB. */
 const OVERRIDES_TTL_MS = 15_000;
 
@@ -53,20 +55,26 @@ export class ModelHubService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ModelHubService.name);
   private readonly providers: Record<string, LlmProvider>;
   private readonly models: Record<string, string>;
+  /** Selectable models per provider (first = the default above) — published to
+   *  the admin console to feed its model pickers. Free text still wins there;
+   *  this is the curated menu, not a constraint. */
+  private readonly catalogs: Record<string, string[]>;
   private readonly routes: Record<LlmFeature, Route[]>;
   private overrides: Record<string, LlmRouteOverride> = {};
+  private defaultRoute: LlmRouteOverride | null = null;
   private overridesAt = 0;
 
   constructor(
     config: ConfigService,
     anthropic: AnthropicProvider,
     sarvam: SarvamProvider,
+    openrouter: OpenRouterProvider,
     private readonly hub: LlmHubRepository,
     // Optional so the pure-unit spec can construct the hub without the billing
     // graph; DI supplies it in the app (BillingModule is @Global).
     @Optional() private readonly entitlement?: EntitlementService,
   ) {
-    this.providers = { anthropic, sarvam };
+    this.providers = { anthropic, sarvam, openrouter };
 
     // Each provider's model for classification-style calls.
     // trim + `||` (not `??`): prod forwards these as `${VAR:-}`, i.e. an empty
@@ -76,11 +84,14 @@ export class ModelHubService implements OnApplicationBootstrap {
       anthropic:
         config.get<string>('PENDI_SUGGEST_MODEL')?.trim() || 'claude-haiku-4-5',
       sarvam: config.get<string>('PENDI_SARVAM_MODEL')?.trim() || 'sarvam-30b',
+      openrouter:
+        config.get<string>('PENDI_OPENROUTER_MODEL')?.trim() ||
+        'openai/gpt-oss-120b',
     };
 
     const groupDefault =
       config.get<string>('PENDI_CLASSIFY_PROVIDER')?.trim().toLowerCase() ||
-      'sarvam';
+      'openrouter';
 
     const routeFor = (feature: LlmFeature): Route[] => {
       const envKey = `PENDI_LLM_${feature.toUpperCase().replace(/-/g, '_')}_PROVIDER`;
@@ -93,18 +104,53 @@ export class ModelHubService implements OnApplicationBootstrap {
       return ranked.map((p) => ({ provider: p, model: this.models[p] }));
     };
 
-    // Chat is the agentic, streaming, tool-using loop in @pendi/agent — bound to
-    // the Anthropic SDK, so Sarvam can't drive it. Its route is Anthropic-only,
-    // with a stronger default model than the classification tier; an admin
-    // override can repoint the MODEL live, while a non-Anthropic override is
-    // ignored by ChatService (which always runs on Anthropic).
-    const chatModel =
-      config.get<string>('PENDI_CHAT_MODEL')?.trim() || 'claude-opus-4-8';
+    // Chat is the agentic, streaming, tool-using loop in @pendi/agent, driven
+    // through the Anthropic SDK — so its candidates are the providers that
+    // expose an Anthropic-Messages-compatible client (`agentClient`):
+    // OpenRouter (its /messages compat endpoint) and Anthropic itself. Each
+    // gets a stronger default model than the classification tier.
+    const chatModels: Record<string, string> = {
+      openrouter:
+        config.get<string>('PENDI_OPENROUTER_CHAT_MODEL')?.trim() ||
+        'openai/gpt-oss-120b',
+      anthropic:
+        config.get<string>('PENDI_CHAT_MODEL')?.trim() || 'claude-opus-4-8',
+    };
+    const chatPreferred = (
+      config.get<string>('PENDI_LLM_CHAT_PROVIDER')?.trim() || 'openrouter'
+    ).toLowerCase();
+    const chatCandidates = PROVIDERS.filter(
+      (p) => typeof this.providers[p].agentClient === 'function',
+    ).sort((a, b) => (a === chatPreferred ? -1 : b === chatPreferred ? 1 : 0));
 
     this.routes = {
       'amenity-enrich': routeFor('amenity-enrich'),
       'game-classify': routeFor('game-classify'),
-      chat: [{ provider: 'anthropic', model: chatModel }],
+      chat: chatCandidates.map((p) => ({
+        provider: p,
+        model: chatModels[p] ?? this.models[p],
+      })),
+    };
+
+    // Curated model menus. OpenRouter's is env-extendable (comma-separated) —
+    // any OpenRouter model id works there, this is just the picker's shortlist.
+    const orCatalog = (
+      config.get<string>('PENDI_OPENROUTER_MODELS')?.trim() ||
+      'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2'
+    )
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    this.catalogs = {
+      anthropic: [...new Set([this.models.anthropic, chatModels.anthropic])],
+      sarvam: [this.models.sarvam],
+      openrouter: [
+        ...new Set([
+          this.models.openrouter,
+          chatModels.openrouter,
+          ...orCatalog,
+        ]),
+      ],
     };
   }
 
@@ -118,12 +164,15 @@ export class ModelHubService implements OnApplicationBootstrap {
    * DbModule isn't guaranteed, and an early run threw "Pendi DB not connected".
    */
   async onApplicationBootstrap(): Promise<void> {
-    const providers: Record<string, { configured: boolean; model: string }> =
-      {};
+    const providers: Record<
+      string,
+      { configured: boolean; model: string; models: string[] }
+    > = {};
     for (const id of PROVIDERS) {
       providers[id] = {
         configured: this.providers[id].isConfigured(),
         model: this.models[id],
+        models: this.catalogs[id],
       };
     }
     const defaults: Record<string, LlmRouteOverride> = {};
@@ -149,6 +198,15 @@ export class ModelHubService implements OnApplicationBootstrap {
     }
   }
 
+  /** Whether a provider is among a feature's route candidates AND keyed —
+   *  e.g. Sarvam can never serve chat, however an override points. */
+  private eligible(feature: LlmFeature, providerId: string): boolean {
+    return (
+      this.routes[feature].some((r) => r.provider === providerId) &&
+      !!this.providers[providerId]?.isConfigured()
+    );
+  }
+
   /** Default env candidate chain → first configured provider. */
   private resolveDefault(
     feature: LlmFeature,
@@ -160,14 +218,23 @@ export class ModelHubService implements OnApplicationBootstrap {
     return null;
   }
 
-  /** Apply the admin override when its provider is keyed; else env default. */
+  /**
+   * Resolution order: the feature's admin override → the admin-set GLOBAL
+   * default route (the dashboard's "default provider/model" switch) → the env
+   * candidate chain. Each admin layer applies only while its provider is
+   * eligible for THIS feature and keyed, so a stale row can't strand a feature.
+   */
   private resolve(
     feature: LlmFeature,
     override?: LlmRouteOverride,
   ): { provider: LlmProvider; model: string } | null {
-    if (override) {
-      const provider = this.providers[override.provider];
-      if (provider?.isConfigured()) return { provider, model: override.model };
+    for (const candidate of [override, this.defaultRoute]) {
+      if (candidate && this.eligible(feature, candidate.provider)) {
+        return {
+          provider: this.providers[candidate.provider],
+          model: candidate.model,
+        };
+      }
     }
     return this.resolveDefault(feature);
   }
@@ -196,7 +263,8 @@ export class ModelHubService implements OnApplicationBootstrap {
       : null;
   }
 
-  /** Per-feature override map, refreshed from the DB at most every 15s. */
+  /** Per-feature override map (+ the global default route), refreshed from the
+   *  DB at most every 15s. */
   private async currentOverrides(): Promise<Record<string, LlmRouteOverride>> {
     const now = Date.now();
     if (now - this.overridesAt < OVERRIDES_TTL_MS) return this.overrides;
@@ -204,10 +272,20 @@ export class ModelHubService implements OnApplicationBootstrap {
     try {
       const cfg = await this.hub.getRoutes();
       this.overrides = cfg?.features ?? {};
+      this.defaultRoute = cfg?.defaultRoute ?? null;
     } catch {
       // Keep the last-known overrides on a transient read failure.
     }
     return this.overrides;
+  }
+
+  /**
+   * The Anthropic-Messages-compatible client for a provider the `chat` route
+   * resolved to (Anthropic natively; OpenRouter via its compat endpoint). Null
+   * for providers that can't drive the agent loop or aren't keyed.
+   */
+  agentClient(providerId: string): Anthropic | null {
+    return this.providers[providerId]?.agentClient?.() ?? null;
   }
 
   /**
