@@ -295,8 +295,9 @@
 				</label>
 
 				<div class="min-w-0 flex-1 space-y-3">
-					<!-- Kind toggle (emoji = small sticker, sticker = large emoji) -->
-					<div class="flex gap-1.5">
+					<!-- Kind toggle (emoji = small sticker, sticker = large emoji).
+					     Wraps on narrow phones so GIF never spills past the card edge. -->
+					<div class="flex flex-wrap gap-1.5">
 						{#each KINDS as k (k.value)}
 							<button
 								type="button"
