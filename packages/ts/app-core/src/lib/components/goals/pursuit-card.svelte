@@ -33,6 +33,7 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
 
 	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
 	// required pace), and the explicit one-tap log (Harkin — recording beats
@@ -438,6 +439,17 @@
 				total={pursuit.progress.total}
 				targetDate={pursuit.targetDate}
 				projectedDate={projected ?? undefined}
+			/>
+		{:else}
+			<!-- No cumulative pace chart (open-ended, or too few logs for a trajectory):
+			     the recent-activity sparkline from the ambient pursuit signal keeps
+			     momentum visible with zero setup. -->
+			<TrackerMiniView
+				system="pursuit"
+				metric="progress"
+				signalRef={pursuit.id}
+				unit={pursuit.progress.unit}
+				windowDays={30}
 			/>
 		{/if}
 

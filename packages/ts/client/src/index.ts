@@ -125,6 +125,16 @@ import {
   JournalEntry,
   type SaveJournalRequest,
   type UpdateJournalRequest,
+  Tracker,
+  TrackerGroup,
+  type CreateTrackerRequest,
+  type UpdateTrackerRequest,
+  type IngestTrackerRequest,
+  type CreateTrackerGroupRequest,
+  type UpdateTrackerGroupRequest,
+  type MarkActivityRequest,
+  type TrackerSignalDef,
+  type TrackerSystem,
   type PromotePursuitRequest,
   type ReorderPursuitsRequest,
   type ProposeMeetupRequest,
@@ -1210,6 +1220,144 @@ export class PendiClient {
 
   async deleteJournal(date: string): Promise<void> {
     await this.del(`/journal/${encodeURIComponent(date)}`);
+  }
+
+  // ── Trackers (a shared named metric + its dated series) ───────────────────
+
+  /** All of the user's trackers (each carries its full series blob). */
+  async listTrackers(): Promise<Tracker[]> {
+    return z.array(Tracker).parse(await this.json(`/tracker`));
+  }
+
+  /** One tracker with its series, or null when it doesn't exist. */
+  async getTracker(id: string): Promise<Tracker | null> {
+    const raw = await this.json(`/tracker/${encodeURIComponent(id)}`);
+    return raw ? Tracker.parse(raw) : null;
+  }
+
+  async createTracker(input: CreateTrackerRequest): Promise<Tracker> {
+    return Tracker.parse(await this.post(`/tracker`, input));
+  }
+
+  /** Patch meta and/or REPLACE the series (`data`) — the retroactive/future edit. */
+  async updateTracker(
+    id: string,
+    patch: UpdateTrackerRequest,
+  ): Promise<Tracker> {
+    return Tracker.parse(
+      await this.patch(`/tracker/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  async deleteTracker(id: string): Promise<void> {
+    await this.del(`/tracker/${encodeURIComponent(id)}`);
+  }
+
+  /** Merge/replace external dated readings (the "api" source's write path). */
+  async ingestTracker(
+    id: string,
+    input: IngestTrackerRequest,
+  ): Promise<Tracker> {
+    return Tracker.parse(
+      await this.post(`/tracker/${encodeURIComponent(id)}/ingest`, input),
+    );
+  }
+
+  /** The derived per-day series for a `derived` tracker over [from,to]. `tz` is
+   *  the client's `getTimezoneOffset()` (minutes) for local-day bucketing. */
+  async getTrackerSeries(
+    id: string,
+    from: string,
+    to: string,
+    tzOffsetMin: number,
+  ): Promise<Record<string, number>> {
+    const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&tz=${tzOffsetMin}`;
+    const raw = await this.json(
+      `/tracker/${encodeURIComponent(id)}/series?${q}`,
+    );
+    const out: Record<string, number> = {};
+    if (raw && typeof raw === "object") {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof v === "number") out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  /** Derive an AD-HOC single signal's per-day series over [from,to] — no saved
+   *  tracker needed. Powers the reverse mini-views embedded back into pursuits,
+   *  rhythms, chat: give a system + metric (+ optional ref) and get the series. */
+  async getSignalSeries(input: {
+    system: TrackerSystem;
+    metric: string;
+    ref?: string;
+    from: string;
+    to: string;
+    tz: number;
+  }): Promise<Record<string, number>> {
+    const q = new URLSearchParams({
+      system: input.system,
+      metric: input.metric,
+      from: input.from,
+      to: input.to,
+      tz: String(input.tz),
+    });
+    if (input.ref) q.set("ref", input.ref);
+    const raw = await this.json(`/tracker/signal-series?${q.toString()}`);
+    const out: Record<string, number> = {};
+    if (raw && typeof raw === "object") {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof v === "number") out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  /** The offered ambient-signal catalog (for the config picker). */
+  async listTrackerSignals(): Promise<TrackerSignalDef[]> {
+    const raw = await this.json(`/tracker/signals`);
+    return Array.isArray(raw) ? (raw as TrackerSignalDef[]) : [];
+  }
+
+  /** Selectable refs for a system's picker (which show / person / rhythm). */
+  async listSignalRefs(
+    system: TrackerSystem,
+  ): Promise<Array<{ id: string; label: string }>> {
+    const raw = await this.json(
+      `/tracker/refs?system=${encodeURIComponent(system)}`,
+    );
+    return Array.isArray(raw)
+      ? (raw as Array<{ id: string; label: string }>)
+      : [];
+  }
+
+  // ── Reusable tracker groups ("Family", "Anime") ──
+  async listTrackerGroups(): Promise<TrackerGroup[]> {
+    return z.array(TrackerGroup).parse(await this.json(`/tracker/groups`));
+  }
+
+  async createTrackerGroup(
+    input: CreateTrackerGroupRequest,
+  ): Promise<TrackerGroup> {
+    return TrackerGroup.parse(await this.post(`/tracker/groups`, input));
+  }
+
+  async updateTrackerGroup(
+    id: string,
+    patch: UpdateTrackerGroupRequest,
+  ): Promise<TrackerGroup> {
+    return TrackerGroup.parse(
+      await this.patch(`/tracker/groups/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  async deleteTrackerGroup(id: string): Promise<void> {
+    await this.del(`/tracker/groups/${encodeURIComponent(id)}`);
+  }
+
+  /** Record an explicit ambient mark (commitment attended / amenity used). */
+  async markActivity(input: MarkActivityRequest): Promise<void> {
+    await this.post(`/tracker/mark`, input);
   }
 
   /** Persist a drag-to-reorder: the shelf's ids in their new order. */

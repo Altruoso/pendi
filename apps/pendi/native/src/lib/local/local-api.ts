@@ -8,6 +8,15 @@ import type {
 	LogCycleActualsRequest,
 	SaveJournalRequest,
 	UpdateJournalRequest,
+	CreateTrackerRequest,
+	UpdateTrackerRequest,
+	IngestTrackerRequest,
+	CreateTrackerGroupRequest,
+	UpdateTrackerGroupRequest,
+	MarkActivityRequest,
+	TrackerSignalSpec,
+	TrackerSignal,
+	TrackerSystem,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
 	ProfileQuotas,
@@ -22,7 +31,12 @@ import type {
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
-import { LIBRARY_TREE_BLOB_MIME, journalPreview } from '@pendi/types';
+import {
+	LIBRARY_TREE_BLOB_MIME,
+	journalPreview,
+	trackerWithSignal,
+	TRACKER_SIGNALS
+} from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import type { Surreal } from 'surrealdb';
@@ -129,6 +143,170 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// No key → the deterministic floor (empty / null / keyword tags), never a gate.
 	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
+
+	// ── On-device tracker derivation (mirror of the server TrackerDeriveService) ──
+	// Single-user device: social signals (messages/reactions/stories) have no data,
+	// so they return {}. The plan branch recomputes balance per day (capped for
+	// responsiveness). Shares the @pendi/engine bucketing/fold helpers with the server.
+	const CAPTURED_SYSTEMS = new Set(['rhythm', 'commitment', 'amenity', 'media']);
+	const shiftDayUtc = (d: string, n: number): string => {
+		const [y, m, dd] = d.split('-').map(Number);
+		return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
+	};
+	async function localBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
+		const profile = await requireProfile();
+		const span = Math.round(
+			(Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000
+		);
+		if (Number.isNaN(span) || span < 0) return [];
+		const days = Math.min(span, 120) + 1; // on-device cap (recompute is the heavy branch)
+		const out: BalanceDay[] = [];
+		const actuals = await repos.cycleLogs.byRange(LOCAL_USER, from, to).catch(() => []);
+		const base = Date.parse(`${to}T00:00:00Z`);
+		for (let i = 0; i < days; i++) {
+			const date = new Date(base - i * 86400000).toISOString().slice(0, 10);
+			const plan = await planFor(profile, date);
+			const logged = actuals.find((a) => a.date === date);
+			if (plan.balance)
+				out.push({
+					date,
+					balance: plan.balance,
+					quota: plan.quota,
+					...(logged ? { actuals: logged } : {})
+				});
+		}
+		return out;
+	}
+	async function deriveOneLocal(
+		signal: TrackerSignal,
+		from: string,
+		to: string,
+		tz: number
+	): Promise<Record<string, number>> {
+		const fromTs = `${shiftDayUtc(from, -1)}T00:00:00.000Z`;
+		const toTs = `${shiftDayUtc(to, 1)}T23:59:59.999Z`;
+		switch (signal.system) {
+			case 'plan':
+				return engine.balanceToCounts(await localBalanceHistory(from, to), signal.metric);
+			case 'reader': {
+				const rows = await repos.itemReads.readBetween(LOCAL_USER, fromTs, toTs);
+				return engine.bucketByDay(
+					rows.map((r) => ({ at: r.readAt })),
+					tz
+				);
+			}
+			case 'library': {
+				const rows = await repos.library.createdBetween(
+					LOCAL_USER,
+					fromTs,
+					toTs,
+					signal.filter?.kind
+				);
+				return engine.bucketByDay(
+					rows.map((r) => ({ at: r.createdAt })),
+					tz
+				);
+			}
+			case 'pursuit': {
+				if (!signal.ref) return {};
+				const p = await repos.pursuits.get(LOCAL_USER, signal.ref);
+				if (!p) return {};
+				const entries =
+					signal.metric === 'sessions'
+						? p.log.filter((e) => e.delta > 0).map((e) => ({ at: e.at }))
+						: p.log.filter((e) => e.delta > 0).map((e) => ({ at: e.at, value: e.delta }));
+				return engine.bucketByDay(entries, tz);
+			}
+			case 'project': {
+				if (!signal.ref) return {};
+				const pr = await repos.projects.get(LOCAL_USER, signal.ref);
+				if (!pr) return {};
+				return engine.bucketByDay(
+					pr.log.filter((e) => e.deltaMin > 0).map((e) => ({ at: e.at, value: e.deltaMin })),
+					tz
+				);
+			}
+			default:
+				if (CAPTURED_SYSTEMS.has(signal.system))
+					return repos.activityCounters.seriesByRange(
+						LOCAL_USER,
+						signal.system,
+						signal.ref,
+						from,
+						to
+					);
+				return {}; // messages/reactions/stories: no social data on a single-user device
+		}
+	}
+	async function deriveLocalSpec(
+		spec: TrackerSignalSpec,
+		from: string,
+		to: string,
+		tz: number
+	): Promise<Record<string, number>> {
+		const raw: TrackerSignal[] = [];
+		if (spec.groupId) {
+			const g = await repos.trackerGroups.get(LOCAL_USER, spec.groupId);
+			if (g)
+				for (const m of g.members)
+					raw.push({ system: spec.system, metric: spec.metric, ref: m.ref, filter: m.filter });
+		}
+		for (const s of spec.sources ?? []) raw.push(s);
+		if (raw.length === 0) raw.push({ system: spec.system, metric: spec.metric });
+		const expanded: TrackerSignal[] = [];
+		for (const s of raw) {
+			if (s.system === 'media' && s.filter && !s.ref) {
+				const list = await repos.trackedMedia.listByUser(LOCAL_USER);
+				const kind = s.filter.kind;
+				for (const m of list)
+					if (!kind || m.kind === kind)
+						expanded.push({ system: s.system, metric: s.metric, ref: m.id });
+			} else expanded.push(s);
+		}
+		const subs = await Promise.all(
+			expanded.slice(0, 500).map((s) => deriveOneLocal(s, from, to, tz).catch(() => ({})))
+		);
+		const folded = engine.foldSeries(subs, spec.aggregate);
+		const out: Record<string, number> = {};
+		for (const [d, v] of Object.entries(folded)) if (d >= from && d <= to && v > 0) out[d] = v;
+		return out;
+	}
+	async function resolveLocalRefs(
+		system: TrackerSystem
+	): Promise<Array<{ id: string; label: string }>> {
+		switch (system) {
+			case 'pursuit':
+				return (await repos.pursuits.listByUser(LOCAL_USER)).map((p) => ({
+					id: p.id,
+					label: p.title
+				}));
+			case 'project':
+				return (await repos.projects.listByUser(LOCAL_USER)).map((p) => ({
+					id: p.id,
+					label: p.title
+				}));
+			case 'rhythm':
+				return (await repos.rhythms.listByUser(LOCAL_USER)).map((r) => ({
+					id: r.id,
+					label: r.label
+				}));
+			case 'media':
+				return (await repos.trackedMedia.listByUser(LOCAL_USER)).map((m) => ({
+					id: m.id,
+					label: m.title
+				}));
+			case 'commitment': {
+				const p = await repos.profiles.get(LOCAL_USER);
+				return (p?.commitments ?? []).map((c) => ({ id: c.id, label: c.label }));
+			}
+			case 'amenity': {
+				const p = await repos.profiles.get(LOCAL_USER);
+				return (p?.amenities ?? []).map((a) => ({ id: a.label, label: a.label }));
+			}
+			default:
+				return [];
+		}
+	}
 
 	// Standalone has no server (so no Google key) — the location picker uses
 	// Open-Meteo's keyless geocoding directly through the host fetch. Results
@@ -591,6 +769,119 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				updatedAt: nowIso()
 			}),
 		deleteJournal: (date: string) => repos.journals.deleteForDate(LOCAL_USER, date),
+
+		// ── Trackers (named metric + dated series, fully on-device) ─────────
+		listTrackers: async () => (await repos.trackers.listByUser(LOCAL_USER)).map(trackerWithSignal),
+		getTracker: async (id: string) => {
+			const t = await repos.trackers.get(LOCAL_USER, id);
+			return t ? trackerWithSignal(t) : null;
+		},
+		createTracker: (input: CreateTrackerRequest) =>
+			repos.trackers.createFor(LOCAL_USER, {
+				name: input.name,
+				unit: input.unit,
+				emoji: input.emoji,
+				color: input.color,
+				source: input.source ?? 'manual',
+				signal: input.signal,
+				activityMetric: input.activityMetric,
+				target: input.target,
+				aggregation: input.aggregation ?? 'sum',
+				createdAt: nowIso(),
+				updatedAt: nowIso(),
+				data: { counts: {} }
+			}),
+		updateTracker: async (id: string, patch: UpdateTrackerRequest) => {
+			const { data, signal, ...meta } = patch;
+			const now = nowIso();
+			let current = await repos.trackers.get(LOCAL_USER, id);
+			if (!current) throw new Error('Tracker not found');
+			if (Object.keys(meta).length)
+				current =
+					(await repos.trackers.patch(LOCAL_USER, id, { ...meta, updatedAt: now })) ?? current;
+			if (signal !== undefined)
+				current = (await repos.trackers.setSignal(LOCAL_USER, id, signal, now)) ?? current;
+			if (data) current = (await repos.trackers.setData(LOCAL_USER, id, data, now)) ?? current;
+			return trackerWithSignal(current);
+		},
+		deleteTracker: (id: string) => repos.trackers.remove(LOCAL_USER, id),
+		ingestTracker: async (id: string, input: IngestTrackerRequest) => {
+			const current = await repos.trackers.get(LOCAL_USER, id);
+			if (!current) throw new Error('Tracker not found');
+			const counts = input.mode === 'replace' ? {} : { ...current.data.counts };
+			for (const { date, value } of input.entries) {
+				if (value === 0) delete counts[date];
+				else counts[date] = value;
+			}
+			const updated = await repos.trackers.setData(
+				LOCAL_USER,
+				id,
+				{ counts, notes: current.data.notes },
+				nowIso()
+			);
+			if (!updated) throw new Error('Tracker not found');
+			return trackerWithSignal(updated);
+		},
+		getTrackerSeries: async (id: string, from: string, to: string, tz: number) => {
+			const t = await repos.trackers.get(LOCAL_USER, id);
+			if (!t || t.source !== 'derived') return {};
+			const withSig = trackerWithSignal(t);
+			if (!withSig.signal) return {};
+			return deriveLocalSpec(withSig.signal, from, to, tz);
+		},
+		getSignalSeries: async (input: {
+			system: TrackerSystem;
+			metric: string;
+			ref?: string;
+			from: string;
+			to: string;
+			tz: number;
+		}) =>
+			deriveLocalSpec(
+				{
+					system: input.system,
+					metric: input.metric,
+					sources: input.ref
+						? [{ system: input.system, metric: input.metric, ref: input.ref }]
+						: undefined,
+					aggregate: 'sum'
+				},
+				input.from,
+				input.to,
+				input.tz
+			),
+		listTrackerSignals: async () => TRACKER_SIGNALS.filter((s) => s.scope === 'both'),
+		listSignalRefs: async (system: TrackerSystem) => resolveLocalRefs(system),
+		markActivity: async (input: MarkActivityRequest) => {
+			const day = input.day ?? todayStr();
+			await repos.activityCounters.record(
+				LOCAL_USER,
+				input.system,
+				input.ref,
+				day,
+				input.delta ?? 1
+			);
+		},
+		listTrackerGroups: () => repos.trackerGroups.listByUser(LOCAL_USER),
+		createTrackerGroup: (input: CreateTrackerGroupRequest) =>
+			repos.trackerGroups.createFor(LOCAL_USER, {
+				name: input.name,
+				emoji: input.emoji,
+				color: input.color,
+				refKind: input.refKind,
+				members: input.members ?? [],
+				createdAt: nowIso(),
+				updatedAt: nowIso()
+			}),
+		updateTrackerGroup: async (id: string, patch: UpdateTrackerGroupRequest) => {
+			const updated = await repos.trackerGroups.patch(LOCAL_USER, id, {
+				...patch,
+				updatedAt: nowIso()
+			});
+			if (!updated) throw new Error('Group not found');
+			return updated;
+		},
+		deleteTrackerGroup: (id: string) => repos.trackerGroups.remove(LOCAL_USER, id),
 		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
 		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
 			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));

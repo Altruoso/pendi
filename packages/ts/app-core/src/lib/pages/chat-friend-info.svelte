@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
-	import type { FriendEdge, MutualFreeWindow } from '@pendi/types';
+	import { dmConversationId, type FriendEdge, type MutualFreeWindow } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
@@ -26,8 +26,14 @@
 	import { formatClock } from '$lib/time-format.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
+	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
 
 	let { id }: { id: string } = $props();
+
+	// The DM conversation id is DERIVED (dm:<sorted ids>), so the ambient "messages
+	// sent to this person" signal needs no setup — it reads the same message history
+	// the thread already holds.
+	const convId = $derived(auth.user ? dmConversationId(auth.user.id, id) : null);
 
 	let view = $state<'auth' | 'guest' | 'missing' | 'ready'>('auth');
 	let friend = $state<FriendEdge | null>(null);
@@ -225,6 +231,24 @@
 				<MessageCircle class="size-4" /> Message
 			</Button>
 		</section>
+
+		{#if convId}
+			<!-- Ambient social signal: messages you've sent to this person, per day.
+			     Derived from the existing thread — no tracker to set up. -->
+			<section class="mt-5 rounded-xl border p-3">
+				<p class="mb-1.5 text-xs font-medium text-muted-foreground">
+					Messages you've sent · last 30 days
+				</p>
+				<TrackerMiniView
+					system="messages"
+					metric="sent"
+					signalRef={convId}
+					colorKey="connection"
+					unit="messages"
+					windowDays={30}
+				/>
+			</section>
+		{/if}
 
 		<Separator class="my-6" />
 

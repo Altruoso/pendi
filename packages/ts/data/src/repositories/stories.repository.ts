@@ -165,6 +165,24 @@ export class StoryRepository extends BaseRepository {
     }
     return out;
   }
+
+  /** Stories the user PUBLISHED within a UTC-ISO window — per-day tracker
+   *  derivation ("uploads/day"). `publishedAt` is set at finalize (status done). */
+  async postedBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+  ): Promise<Array<{ publishedAt: string }>> {
+    const [rows] = await this.db.query<[Array<{ publishedAt?: string }>]>(
+      `SELECT publishedAt FROM story
+        WHERE user = $uid AND status = 'completed'
+          AND publishedAt >= $from AND publishedAt <= $to;`,
+      { uid: userId, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.publishedAt === "string")
+      .map((r) => ({ publishedAt: String(r.publishedAt) }));
+  }
 }
 
 /** A view receipt — composite NATURAL id `[storyId, viewerId]` (idempotent). */

@@ -133,4 +133,20 @@ export class MessageReactionRepository extends BaseRepository {
       uid: userId,
     });
   }
+
+  /** Reactions the user GAVE within a UTC-ISO window — per-day tracker derivation. */
+  async givenBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+  ): Promise<Array<{ createdAt: string }>> {
+    const [rows] = await this.db.query<[Array<{ createdAt?: string }>]>(
+      `SELECT createdAt FROM message_reaction
+        WHERE user = $uid AND createdAt >= $from AND createdAt <= $to;`,
+      { uid: userId, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.createdAt === "string")
+      .map((r) => ({ createdAt: String(r.createdAt) }));
+  }
 }

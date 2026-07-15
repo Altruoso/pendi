@@ -19,6 +19,7 @@
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import RhythmEditor from '$lib/components/rhythm-editor.svelte';
 	import PursuitEditor from './pursuit-editor.svelte';
+	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
 
 	// The Rhythms shelf: things you like coming back to, tracked by when you last
 	// did them. The "Suggest" button ranks what's gone quiet (deterministic —
@@ -112,11 +113,16 @@
 			: [...rhythms, r];
 	}
 
+	// Bumped after a "Did it" tick so each rhythm's done-streak mini refetches the
+	// freshly-captured day (the tick writes the ambient `rhythm` signal via the repo).
+	let miniRefresh = $state(0);
+
 	async function markDone(r: Rhythm) {
 		try {
 			const updated = await api.updateRhythm(r.id, { lastDoneAt: today() });
 			onSaved(updated);
 			suggestions = suggestions.filter((s) => s.rhythmId !== r.id);
+			miniRefresh++;
 			toast.success(`Nice, ${r.label} marked done.`);
 		} catch {
 			toast.error("Couldn't update that.");
@@ -283,6 +289,17 @@
 							<p class="text-xs text-muted-foreground">
 								{CATEGORY_LABEL[r.category]} · {lastDoneLabel(r)}
 							</p>
+							<div class="mt-1.5 max-w-[10rem]">
+								<TrackerMiniView
+									system="rhythm"
+									metric="done"
+									signalRef={r.id}
+									unit="times"
+									windowDays={30}
+									variant="streak"
+									refreshKey={miniRefresh}
+								/>
+							</div>
 						</div>
 						<Button
 							variant="ghost"

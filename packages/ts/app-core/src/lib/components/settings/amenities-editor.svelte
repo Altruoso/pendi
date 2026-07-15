@@ -15,6 +15,8 @@
 		Clock,
 		ChevronRight,
 		Trash2,
+		Check,
+		CheckCheck,
 		type Icon as LucideIcon
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -98,6 +100,27 @@
 	}
 	function remove(label: string) {
 		$formData.amenities = $formData.amenities.filter((a) => a.label !== label);
+	}
+
+	// Ambient capture, the SOLE explicit mark in the tracker system: an amenity has
+	// no interaction to derive use from, so "did I use this today" is a one-tap +1
+	// into the shared per-day counter (a Tracker over this amenity fills itself).
+	// Amenities have no id — keyed by `label` (renaming orphans history, acceptable).
+	// Only on the live Life tab (`title`), never onboarding. Additive by design.
+	let marking = $state<Set<string>>(new Set());
+	let markedToday = $state<Set<string>>(new Set());
+	async function markUsed(a: Amenity) {
+		if (marking.has(a.label)) return;
+		marking = new Set(marking).add(a.label);
+		try {
+			await api.markActivity({ system: 'amenity', ref: a.label });
+			markedToday = new Set(markedToday).add(a.label);
+			toast.success(`Marked ${a.label} used today`);
+		} catch {
+			toast.error("Couldn't log that just now.");
+		} finally {
+			marking = new Set([...marking].filter((x) => x !== a.label));
+		}
 	}
 
 	// ── Free-text add: optimistic, then capability tags arrive async ──────────
@@ -318,6 +341,21 @@
 							>
 						{/if}
 					</span>
+					{#if title}
+						{@const done = markedToday.has(a.label)}
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="shrink-0 {done ? 'text-primary' : 'text-muted-foreground hover:text-primary'}"
+							disabled={marking.has(a.label)}
+							aria-label={done ? `${a.label} marked used today` : `Mark ${a.label} used today`}
+							title={done ? 'Used today' : 'Used today?'}
+							onclick={() => markUsed(a)}
+						>
+							{#if done}<CheckCheck class="size-4" />{:else}<Check class="size-4" />{/if}
+						</Button>
+					{/if}
 					<Button
 						type="button"
 						variant="ghost"

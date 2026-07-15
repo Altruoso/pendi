@@ -11,4 +11,5 @@ export * from './registry.js';
 export { default as WidgetBoard } from './board.svelte';
 // The "This day" digest body + its pure filter, shared with the app's journal page.
 export { default as DayContext } from './impl/day-digest/day-context.svelte';
+export { default as TrackerMini } from './impl/heatmap/tracker-mini.svelte';
 export * from './impl/day-digest/digest-data.js';

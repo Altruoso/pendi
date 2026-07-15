@@ -7,7 +7,8 @@ import {
 	CloudSun,
 	Quote as QuoteIcon,
 	Sparkles,
-	NotebookPen
+	NotebookPen,
+	Grid3x3
 } from '@lucide/svelte';
 import type { WidgetType } from './types.js';
 import { ALL_SIZES } from './sizes.js';
@@ -22,6 +23,7 @@ import WeatherWidget from './impl/weather/weather.widget.svelte';
 import MotivatorWidget from './impl/motivator/motivator.widget.svelte';
 import MakeRoomWidget from './impl/make-room/make-room.widget.svelte';
 import DayDigestWidget from './impl/day-digest/day-digest.widget.svelte';
+import HeatmapWidget from './impl/heatmap/heatmap.widget.svelte';
 
 /**
  * The widget catalog. Adding a new widget type = one entry here + a component;
@@ -117,6 +119,16 @@ export const WIDGETS: Record<string, WidgetType> = {
 		allowedSizes: ALL_SIZES,
 		defaultSize: 'panel',
 		component: DayDigestWidget
+	},
+	heatmap: {
+		id: 'heatmap',
+		title: 'Tracker',
+		description: 'A heatmap of anything you log — episodes, hours, habits.',
+		icon: Grid3x3,
+		allowedSizes: ALL_SIZES,
+		defaultSize: 'block',
+		component: HeatmapWidget,
+		configurable: true
 	}
 };
 
