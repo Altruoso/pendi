@@ -61,12 +61,20 @@ export interface LlmResponse {
 }
 
 export interface LlmProvider {
-  /** Stable id used in routes and logs: 'anthropic' | 'sarvam'. */
+  /** Stable id used in routes and logs: 'anthropic' | 'sarvam' | 'openrouter'. */
   readonly id: string;
   /** True once an API key is configured for this provider. */
   isConfigured(): boolean;
   /** Run a single (non-streaming) completion. Throws on transport/API error. */
   complete(req: LlmRequest): Promise<LlmResponse>;
+  /**
+   * An Anthropic-Messages-compatible SDK client, when this provider can drive
+   * the streaming tool-use chat loop in `@pendi/agent` (Anthropic natively;
+   * OpenRouter via its `/messages` compat endpoint). Absent/null = the
+   * provider can't serve the `chat` feature — the hub scopes chat's route
+   * candidates to providers that implement this.
+   */
+  agentClient?(): import('@anthropic-ai/sdk').default | null;
 }
 
 /**
