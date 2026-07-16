@@ -9,6 +9,8 @@ import { z } from "zod";
 // Framework-agnostic clock/duration/date formatters, reachable by @pendi/ui
 // (which can't depend on app-core). See ./format.ts.
 export * from "./format.js";
+// Pure pasted-maps-link parsers (API resolve-url + on-device picker).
+export * from "./place-url.js";
 
 /**
  * Shared Zod schemas for Pendi.

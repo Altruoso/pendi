@@ -1,11 +1,18 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import type { PlaceDetails, PlacesAutocompleteResponse } from '@pendi/types';
+import {
+  type PlaceDetails,
+  type PlacesAutocompleteResponse,
+  ResolvePlaceUrlRequest,
+  type ResolvePlaceUrlResponse,
+} from '@pendi/types';
 import { AuthGuard } from '../auth/auth.guard';
 import { PlacesService } from './places.service';
 
@@ -20,19 +27,32 @@ import { PlacesService } from './places.service';
 export class PlacesController {
   constructor(private readonly places: PlacesService) {}
 
-  /** Type-ahead suggestions for a partial location string. */
+  /** Type-ahead suggestions for a partial location string. `kind=any` lifts
+   *  the city bias so businesses (gyms, cafés) surface — the known-places
+   *  picker; default stays city-biased for the profile home field. */
   @Get('autocomplete')
   autocomplete(
     @Query('q') q?: string,
     @Query('session') session?: string,
     @Query('region') region?: string,
     @Query('lang') lang?: string,
+    @Query('kind') kind?: string,
   ): Promise<PlacesAutocompleteResponse> {
     return this.places.autocomplete(q ?? '', {
       session,
       regionCode: region,
       language: lang,
+      kind: kind === 'any' ? 'any' : 'city',
     });
+  }
+
+  /** Resolve a pasted maps link (any vendor) into coordinates — the
+   *  known-places picker's paste path. Unresolvable → `{resolved:false}`. */
+  @Post('resolve-url')
+  resolveUrl(@Body() body: unknown): Promise<ResolvePlaceUrlResponse> {
+    const parsed = ResolvePlaceUrlRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.places.resolveUrl(parsed.data.url);
   }
 
   /** Resolve a picked candidate to coordinates (Google path only). */

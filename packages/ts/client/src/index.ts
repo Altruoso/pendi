@@ -86,9 +86,11 @@ import {
   MediaDetail,
   MediaRelease,
   MediaSearchResponse,
+  type KnownPlace,
   OnboardingProfile,
   PlacesAutocompleteResponse,
   PlaceDetails,
+  ResolvePlaceUrlResponse,
   PresignedUpload,
   Reminder,
   MyStory,
@@ -547,6 +549,23 @@ export class PendiClient {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
   }
 
+  /** Save known places (arrival check-ins). A focused PATCH like quotas — it
+   *  never appends a schedule version, so a places tweak can't shadow the
+   *  day's schedule edits. */
+  async savePlaces(places: KnownPlace[]): Promise<OnboardingProfile> {
+    const res = await this.request(`/profile/places`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(places),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Pendi API ${res.status} ${res.statusText} for /profile/places`,
+      );
+    }
+    return OnboardingProfile.parse(await res.json());
+  }
+
   // ── Home dashboards (the customizable widget board) ──────────────────────
 
   /** The signed-in user's synced dashboards, or null if none synced yet. */
@@ -598,14 +617,30 @@ export class PendiClient {
    *  `placeDetails` call for Google billing. */
   async placesAutocomplete(
     query: string,
-    opts: { session?: string; region?: string; language?: string } = {},
+    opts: {
+      session?: string;
+      region?: string;
+      language?: string;
+      /** `any` lifts the city bias so businesses (gyms, cafés) surface —
+       *  the known-places picker; omit for the profile home field. */
+      kind?: "city" | "any";
+    } = {},
   ): Promise<PlacesAutocompleteResponse> {
     const params = new URLSearchParams({ q: query });
     if (opts.session) params.set("session", opts.session);
     if (opts.region) params.set("region", opts.region);
     if (opts.language) params.set("lang", opts.language);
+    if (opts.kind) params.set("kind", opts.kind);
     return PlacesAutocompleteResponse.parse(
       await this.json(`/places/autocomplete?${params}`),
+    );
+  }
+
+  /** Resolve a pasted maps link (any vendor) into coordinates. Unresolvable
+   *  links come back `{resolved:false}` — the picker falls back to search. */
+  async resolvePlaceUrl(url: string): Promise<ResolvePlaceUrlResponse> {
+    return ResolvePlaceUrlResponse.parse(
+      await this.post(`/places/resolve-url`, { url }),
     );
   }
 

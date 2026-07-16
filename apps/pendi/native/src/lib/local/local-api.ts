@@ -3,6 +3,7 @@ import type {
 	CreatePursuitRequest,
 	FinishPushRequest,
 	HealthSnapshot,
+	KnownPlace,
 	LibraryItem,
 	LibraryItemKind,
 	LogCycleActualsRequest,
@@ -22,7 +23,12 @@ import type {
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
-import { LIBRARY_TREE_BLOB_MIME, journalPreview } from '@pendi/types';
+import {
+	LIBRARY_TREE_BLOB_MIME,
+	journalPreview,
+	isShortMapsLink,
+	parseLocationUrl
+} from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import type { Surreal } from 'surrealdb';
@@ -666,6 +672,47 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			const next = { ...profile, quotas };
 			await repos.profiles.save(LOCAL_USER, next);
 			return next;
+		},
+		// Known places (arrival check-ins): like quotas, a focused save that never
+		// rebuilds the schedule — places are consumed at match time.
+		savePlaces: async (places: KnownPlace[]) => {
+			const profile = await requireProfile();
+			const next = { ...profile, places };
+			await repos.profiles.save(LOCAL_USER, next);
+			return next;
+		},
+		// Pasted maps links, on-device: the pure parsers run right here; short
+		// links ride the host fetch (Tauri's HTTP is CORS-free) and we read the
+		// FINAL url after redirects rather than Location headers. Name-only links
+		// fall back through the keyless geocoder above. Best-effort — an
+		// unresolvable link is {resolved:false}, the picker's cue to search.
+		resolvePlaceUrl: async (url: string) => {
+			let target = url.trim();
+			try {
+				if (isShortMapsLink(target)) {
+					const res = await fetchImpl(target, { redirect: 'follow' });
+					if (res.url) target = res.url;
+				}
+			} catch {
+				// keep the original URL; the parser may still find coordinates
+			}
+			const parsed = parseLocationUrl(target);
+			if (parsed?.lat != null && parsed.lon != null) {
+				return { resolved: true, label: parsed.label, lat: parsed.lat, lon: parsed.lon };
+			}
+			if (parsed?.nameQuery) {
+				const { candidates } = await placesAutocomplete(parsed.nameQuery);
+				const first = candidates[0];
+				if (first?.lat != null && first.lon != null) {
+					return {
+						resolved: true,
+						label: parsed.label ?? first.label,
+						lat: first.lat,
+						lon: first.lon
+					};
+				}
+			}
+			return { resolved: false };
 		},
 		// Local reflections: the deterministic state line (no LLM on-device yet).
 		getBalanceReflection: async (date: string, clientToday?: string) => {

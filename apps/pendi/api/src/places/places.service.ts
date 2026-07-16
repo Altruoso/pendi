@@ -1,9 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type {
-  PlaceCandidate,
-  PlaceDetails,
-  PlacesAutocompleteResponse,
+import {
+  isShortMapsLink,
+  parseLocationUrl,
+  type PlaceCandidate,
+  type PlaceDetails,
+  type PlacesAutocompleteResponse,
+  type ResolvePlaceUrlResponse,
 } from '@pendi/types';
 
 /** Bounded fetch — a wedged upstream must not stall the picker. */
@@ -59,7 +62,15 @@ export class PlacesService {
 
   async autocomplete(
     query: string,
-    opts: { session?: string; regionCode?: string; language?: string } = {},
+    opts: {
+      session?: string;
+      regionCode?: string;
+      language?: string;
+      /** `city` (default) biases to populated places — the profile "where do
+       *  you live" field; `any` lifts the bias so businesses (gyms, cafés)
+       *  surface for the known-places picker. */
+      kind?: 'city' | 'any';
+    } = {},
   ): Promise<PlacesAutocompleteResponse> {
     const q = query.trim();
     if (q.length < 3) return { candidates: [], provider: this.provider() };
@@ -94,6 +105,66 @@ export class PlacesService {
     }
   }
 
+  /**
+   * Resolve a pasted maps link (any vendor) into a pin. Short links are
+   * expanded by following redirects manually — allowlisted hosts only, at most
+   * 3 hops, reading only the Location header (never a body) so a hostile URL
+   * can't turn this into a proxy. Name-only links fall back through the
+   * geocoder (`kind:'any'` so businesses resolve). Never throws: an
+   * unresolvable link is `{ resolved: false }`, the picker's cue to let the
+   * user search instead.
+   */
+  async resolveUrl(raw: string): Promise<ResolvePlaceUrlResponse> {
+    let target = raw.trim();
+    for (let hop = 0; hop < 3 && isShortMapsLink(target); hop++) {
+      try {
+        const res = await fetchBounded(target, { redirect: 'manual' });
+        const loc = res.headers.get('location');
+        if (!loc) break;
+        target = new URL(loc, target).toString();
+      } catch (err) {
+        this.logger.warn(
+          `Short-link expansion failed: ${(err as Error).message}`,
+        );
+        break;
+      }
+    }
+    const parsed = parseLocationUrl(target);
+    if (parsed?.lat != null && parsed.lon != null) {
+      return {
+        resolved: true,
+        label: parsed.label,
+        lat: parsed.lat,
+        lon: parsed.lon,
+      };
+    }
+    if (parsed?.nameQuery) {
+      try {
+        const { candidates } = await this.autocomplete(parsed.nameQuery, {
+          kind: 'any',
+        });
+        const first = candidates[0];
+        if (first) {
+          const details =
+            first.lat != null && first.lon != null
+              ? { lat: first.lat, lon: first.lon, label: first.label }
+              : await this.details(first.id);
+          if (details) {
+            return {
+              resolved: true,
+              label: parsed.label ?? details.label ?? first.label,
+              lat: details.lat,
+              lon: details.lon,
+            };
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Geocoder fallback failed: ${(err as Error).message}`);
+      }
+    }
+    return { resolved: false };
+  }
+
   private provider(): 'google' | 'open-meteo' {
     return this.googleKey ? 'google' : 'open-meteo';
   }
@@ -102,13 +173,19 @@ export class PlacesService {
 
   private async googleAutocomplete(
     q: string,
-    opts: { session?: string; regionCode?: string; language?: string },
+    opts: {
+      session?: string;
+      regionCode?: string;
+      language?: string;
+      kind?: 'city' | 'any';
+    },
   ): Promise<PlaceCandidate[]> {
     const body: Record<string, unknown> = {
       input: q,
       // Bias to populated places (cities/towns/regions), not businesses/addresses
-      // — this is a "where do you live" field, not a place search.
-      includedPrimaryTypes: ['(cities)'],
+      // — the "where do you live" field. The known-places picker passes
+      // kind:'any' so businesses (gyms, studios, cafés) surface too.
+      ...(opts.kind === 'any' ? {} : { includedPrimaryTypes: ['(cities)'] }),
     };
     if (opts.session) body.sessionToken = opts.session;
     if (opts.language) body.languageCode = opts.language;
