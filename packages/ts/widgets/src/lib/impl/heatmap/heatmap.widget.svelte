@@ -82,6 +82,7 @@
 		tracker?.signal ? trackerSignalDef(tracker.signal.system, tracker.signal.metric) : undefined
 	);
 	const unit = $derived(tracker?.unit ?? signalDef?.unit ?? '');
+	const target = $derived(tracker?.target);
 	const colorKey = $derived(tracker?.color);
 	const mo = $derived(tracker ? momentum(counts, end, windowDays) : null);
 	const todayVal = $derived(counts[end] ?? 0);
@@ -117,6 +118,7 @@
 		mode="weeks"
 		{weeks}
 		{unit}
+		{target}
 		{labels}
 		onPick={pick && editable
 			? (d: ISODate) => ((editorSeedDate = d), (editorOpen = true))

@@ -2,22 +2,25 @@
 	// A GitHub-style cell heatmap that FITS its measured box — cells are sized to
 	// the smaller of (width/cols, height/rows) so 7 weekday rows always fit, never
 	// overflow. Two layouts: `weeks` (weeks as columns, the year/quarter view) and
-	// `month` (a calendar month grid). Pure presentational: counts in, cells styled
-	// RELATIVE to their own distribution out (low outliers → outline, around-the-mean
-	// → colored, high outliers → colored + a circle); optional `onPick` makes each
-	// day tappable (retro-edit).
+	// `month` (a calendar month grid). Pure presentational: counts in, styled cells
+	// out. Two shading modes: with a `target` (the tracker's daily goal) each day is
+	// judged against it (met → colored + a circle, short → ramped by value ÷ target);
+	// with NO target, days are judged RELATIVE to their own distribution (low outliers
+	// → outline, around-the-mean → colored, high outliers → colored + a circle).
+	// Optional `onPick` makes each day tappable (retro-edit).
 	import {
 		weekColumns,
 		monthGrid,
 		stats,
 		classify,
+		classifyTarget,
 		midWeight,
 		fmtShort,
 		type ISODate,
 		MONTH_LABELS,
 		parseISO
 	} from './cells.js';
-	import { cellBorder, cellFill } from './palette.js';
+	import { cellBorder, cellFill, fracBg } from './palette.js';
 	import { createTip } from './tip.svelte.js';
 	import ChartTip from './chart-tip.svelte';
 
@@ -30,6 +33,7 @@
 		year,
 		month,
 		unit = '',
+		target,
 		weekStart = 0,
 		labels = false,
 		onPick
@@ -42,6 +46,8 @@
 		year?: number;
 		month?: number;
 		unit?: string;
+		/** The tracker's daily goal. When set (> 0), cells shade by fraction of it. */
+		target?: number;
 		weekStart?: number;
 		labels?: boolean;
 		onPick?: (date: ISODate) => void;
@@ -90,8 +96,10 @@
 		mode === 'weeks' && cols.length > fitCols ? cols.slice(cols.length - fitCols) : cols
 	);
 	const radius = $derived(Math.max(1, Math.round(cell * 0.22)));
-	// Cells are judged against their OWN distribution (see classify): low outliers get
-	// an outline, the middle band is colored, high outliers get a centered dot.
+	// With a daily goal, shade each day by how much of it was met; otherwise judge each
+	// day against its OWN distribution (low outliers → outline, middle band → colored,
+	// high outliers → centered dot). `dist` is only used in the no-target mode.
+	const hasTarget = $derived(typeof target === 'number' && target > 0);
 	const dist = $derived(stats(Object.values(counts)));
 	// Only draw the outlier dot when the cell is big enough to actually read it.
 	const dot = $derived(cell >= 7 ? Math.max(3, Math.round(cell * 0.42)) : 0);
@@ -146,8 +154,12 @@
 							<div style="width: {cell}px; height: {cell}px"></div>
 						{:else}
 							{@const v = counts[iso] ?? 0}
-							{@const tier = classify(v, dist)}
-							{@const bg = cellFill(tier, midWeight(v, dist), colorKey)}
+							{@const tier = hasTarget ? classifyTarget(v, target ?? 0) : classify(v, dist)}
+							{@const bg = hasTarget
+								? tier === 'empty'
+									? 'transparent'
+									: fracBg(v / (target ?? 1), colorKey)
+								: cellFill(tier, midWeight(v, dist), colorKey)}
 							{@const bd = cellBorder(tier, colorKey)}
 							{@const vlabel = `${v}${unit ? ` ${unit}` : ''}`}
 							{@const dlabel = fmtShort(iso)}

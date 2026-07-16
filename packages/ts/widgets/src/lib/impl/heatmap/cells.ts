@@ -179,6 +179,17 @@ export function midWeight(value: number, s: Stats, z = 1): number {
 	return Math.min(1, Math.max(0, (dev + z) / (2 * z)));
 }
 
+/** Classify a day against an explicit DAILY TARGET (the tracker's goal): nothing
+ *  logged → `empty`; reached or beat the target → `high` (marked "met"); short of
+ *  it → `mid` (its fill then ramps by how close, value ÷ target). This is what makes
+ *  the goal actually drive the shading — set target 60 on a 75-a-day habit and every
+ *  day reads as met; raise it to 80 and the same days drop just under full. Distinct
+ *  from `classify`, which shades relative to your own spread when there is no goal. */
+export function classifyTarget(value: number, target: number): CellTier {
+	if (!(value > 0)) return 'empty';
+	return value >= target ? 'high' : 'mid';
+}
+
 // ── Streaks & gaps: the "what I haven't done" signal ────────────────────────
 export interface Momentum {
 	/** Consecutive days with a positive log ending at `end` (0 if today is empty). */
