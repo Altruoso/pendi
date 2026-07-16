@@ -78,6 +78,9 @@ export {
 export { RhythmRepository } from "./repositories/rhythms.repository";
 export { CycleLogRepository } from "./repositories/cycle-log.repository";
 export { JournalRepository } from "./repositories/journal.repository";
+export { TrackerRepository } from "./repositories/tracker.repository";
+export { TrackerGroupRepository } from "./repositories/tracker-group.repository";
+export { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 export {
   DayCopyRepository,
   type DayCopy,

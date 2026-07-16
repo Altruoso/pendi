@@ -17,10 +17,10 @@
 	// svelte/no-navigation-without-resolve below.
 	const href = $derived(
 		summary.kind === 'ai'
-			? resolve('/goals')
+			? resolve('/life')
 			: summary.kind === 'dm'
-				? `/chat/f/${summary.peer?.id ?? ''}`
-				: `/chat/c/${summary.circleId ?? ''}`
+				? `/social/f/${summary.peer?.id ?? ''}`
+				: `/social/c/${summary.circleId ?? ''}`
 	);
 
 	function ago(iso?: string): string {

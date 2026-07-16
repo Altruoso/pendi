@@ -159,4 +159,29 @@ export class LibraryRepository extends BaseRepository {
     }
     return out;
   }
+
+  /** Items the user ADDED within a UTC-ISO window — per-day tracker derivation
+   *  ("uploads/day"), optionally filtered to one `kind`. */
+  async createdBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+    kind?: string,
+  ): Promise<Array<{ createdAt: string; kind: string }>> {
+    const kindClause = kind ? "AND kind = $kind" : "";
+    const [rows] = await this.db.query<
+      [Array<{ createdAt?: string; kind?: string }>]
+    >(
+      `SELECT createdAt, kind FROM library_item
+        WHERE user = $uid ${kindClause}
+          AND createdAt >= $from AND createdAt <= $to;`,
+      { uid: userId, kind, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.createdAt === "string")
+      .map((r) => ({
+        createdAt: String(r.createdAt),
+        kind: String(r.kind ?? ""),
+      }));
+  }
 }

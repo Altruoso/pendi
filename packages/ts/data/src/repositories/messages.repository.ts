@@ -195,6 +195,33 @@ export class MessageRepository extends BaseRepository {
   async purgeBySender(userId: string): Promise<void> {
     await this.db.query(`DELETE message WHERE sender = $uid;`, { uid: userId });
   }
+
+  /** Messages the user SENT within a UTC-ISO window — for per-day tracker
+   *  derivation (the caller buckets `createdAt` by local day). Optionally scoped
+   *  to one conversation (a specific DM/circle). Returns raw timestamps + the
+   *  conversation id so a "distinct people talked to" count is derivable. */
+  async sentBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+    conversation?: string,
+  ): Promise<Array<{ createdAt: string; conversation: string }>> {
+    const convClause = conversation ? "AND conversation = $conv" : "";
+    const [rows] = await this.db.query<
+      [Array<{ createdAt?: string; conversation?: string }>]
+    >(
+      `SELECT createdAt, conversation FROM message
+        WHERE sender = $uid ${convClause}
+          AND createdAt >= $from AND createdAt <= $to;`,
+      { uid: userId, conv: conversation, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.createdAt === "string")
+      .map((r) => ({
+        createdAt: String(r.createdAt),
+        conversation: String(r.conversation ?? ""),
+      }));
+  }
 }
 
 /**

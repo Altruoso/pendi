@@ -46,7 +46,7 @@
 			<p class="mt-2 text-sm text-muted-foreground">
 				The invite is accepted. Welcome to the circle.
 			</p>
-			<Button class="mt-6" onclick={() => goto(resolve('/chat'))}>Open your chats</Button>
+			<Button class="mt-6" onclick={() => goto(resolve('/social'))}>Open your chats</Button>
 		{/if}
 	{:catch e}
 		<div
@@ -58,7 +58,7 @@
 		<p class="mt-2 text-sm text-muted-foreground">
 			{e instanceof Error ? e.message : 'This invite could not be accepted.'}
 		</p>
-		<Button class="mt-6" variant="outline" onclick={() => goto(resolve('/chat'))}>
+		<Button class="mt-6" variant="outline" onclick={() => goto(resolve('/social'))}>
 			Go to your chats
 		</Button>
 	{/await}

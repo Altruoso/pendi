@@ -25,7 +25,7 @@
 	const title = $derived(kind === 'dm' ? (peer?.name ?? 'Chat') : (circle?.name ?? 'Circle'));
 	// Dynamic info route built by hand (this route-less package can't type-resolve
 	// params); the anchor opts out of svelte/no-navigation-without-resolve below.
-	const infoHref = $derived(kind === 'dm' ? `/chat/f/${id}/info` : `/chat/c/${id}/info`);
+	const infoHref = $derived(kind === 'dm' ? `/social/f/${id}/info` : `/social/c/${id}/info`);
 
 	onMount(async () => {
 		await auth.restore();
@@ -56,7 +56,7 @@
 	});
 </script>
 
-<!-- Links to dynamic /chat/{f,c}/[id]/info routes — this route-less package
+<!-- Links to dynamic /social/{f,c}/[id]/info routes — this route-less package
      can't type-resolve route params, so opt the markup out of the rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <!-- Fixed-height pane: the composer clears the bottom system bar via its own
@@ -67,7 +67,7 @@
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
 		<a
-			href={resolve('/chat')}
+			href={resolve('/social')}
 			aria-label="Back to chats"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>

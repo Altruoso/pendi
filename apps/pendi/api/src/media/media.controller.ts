@@ -20,6 +20,7 @@ import {
   type MediaSearchResponse,
   type TrackedMedia,
 } from '@pendi/types';
+import { resolveWatchedPatch } from '@pendi/engine';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   MediaReleaseRepository,
@@ -133,24 +134,12 @@ export class MediaController {
     );
     if (!row) throw new NotFoundException('Not tracking that');
 
-    const watched = parsed.data.watchedEpisodes ?? row.watchedEpisodes ?? [];
-    const epCount = row.meta?.episodes ?? undefined;
-    let completedAt: string | null;
-    if (parsed.data.completed === true) {
-      completedAt = row.completedAt ?? new Date().toISOString();
-    } else if (parsed.data.completed === false) {
-      completedAt = null;
-    } else if (epCount && watched.length >= epCount) {
-      completedAt = row.completedAt ?? new Date().toISOString();
-    } else if (epCount && row.completedAt) {
-      completedAt = null; // un-watching after auto-complete reopens it
-    } else {
-      completedAt = row.completedAt ?? null;
-    }
-    const updated = await this.trackedRepo.updateProgress(userId, id, {
-      watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
-      completedAt,
-    });
+    const updated = await this.trackedRepo.updateProgress(
+      userId,
+      id,
+      resolveWatchedPatch(row, parsed.data, new Date().toISOString()),
+      { captureDay: parsed.data.captureDay },
+    );
     if (!updated) throw new NotFoundException('Not tracking that');
     return updated;
   }

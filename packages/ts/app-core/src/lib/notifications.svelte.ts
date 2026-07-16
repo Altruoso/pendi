@@ -53,7 +53,7 @@ class Notifications {
 				// worker's notificationclick handler.
 				this.#tapUnsub = await native.onNotificationTapped((n) => {
 					const path = deepLinkForPush(n.data);
-					// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /chat/c|/f route, not in the typed route union
+					// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /social/c|/f route, not in the typed route union
 					if (path) void goto(path);
 				});
 			}
@@ -210,18 +210,18 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 function deepLinkForPush(data?: Record<string, string>): string | null {
 	if (!data) return null;
 	if (data.kind === 'message') {
-		if (data.circleId) return `/chat/c/${data.circleId}`;
+		if (data.circleId) return `/social/c/${data.circleId}`;
 		const convo = data.conversationId ?? '';
-		if (convo.startsWith('dm:')) return data.actorId ? `/chat/f/${data.actorId}` : '/chat';
-		if (convo.startsWith('ai:')) return '/goals';
-		return '/chat';
+		if (convo.startsWith('dm:')) return data.actorId ? `/social/f/${data.actorId}` : '/social';
+		if (convo.startsWith('ai:')) return '/life';
+		return '/social';
 	}
 	switch (data.kind) {
 		case 'friendRequest':
 		case 'friendAccepted':
 		case 'circleInvite':
 		case 'story':
-			return '/chat';
+			return '/social';
 		default:
 			return null;
 	}

@@ -28,8 +28,10 @@ const ACTIVE_KEY = 'pendi_dashboards_active';
 // a bumped default set (e.g. tablet/desktop finally get their own layouts) reaches
 // already-seeded devices exactly once.
 const SEED_KEY = 'pendi_dashboards_seeded';
-// Bump when defaultWidgets() changes so empty boards get one fresh top-up pass.
-const SEED_VERSION = '2';
+// Bump when defaultWidgets() changes so empty boards get one fresh top-up pass —
+// and boards still holding an UNTOUCHED older default get reflowed to it once
+// (see seedEmptyBoards). v3: dense desktop/tablet homes; v4: 7-column desktop.
+const SEED_VERSION = '4';
 // Every device factor gets its own Home board; the store always intends all three.
 const DEVICE_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
 const newId = () => crypto.randomUUID().slice(0, 8);
@@ -120,40 +122,123 @@ function resolveActiveId(dashboards: Dashboard[], pins: ActivePins): string {
 	return dashboards[0].id;
 }
 
-// A focused, useful-out-of-the-box home so a new user never faces an empty board
-// and has to know to "+ Add": the day itself, a warm line, the wellbeing balance,
-// and the "this day" digest. Everything else (weather, to-dos, tree, make-room …)
-// stays one "+ Add" away. Tuned PER TYPE so each fills its grid (a 2×1 looks full
-// on a 2-col phone but tiny on a 6-col desktop).
+const w = (
+	id: string,
+	size: WidgetSize,
+	x: number,
+	y: number,
+	ww: number,
+	hh: number
+): PlacedWidget => ({ uid: `w-${id}`, type: id, size, x, y, w: ww, h: hh });
+
+// A dense, useful-out-of-the-box home so a signed-in user lands on a real
+// dashboard — not two oversized cards — and never has to know to "+ Add". Tuned
+// PER TYPE to FILL its grid: the widest widget is 3 columns, so on the 7-col
+// desktop the OLD all-`panel`/`canvas` seed could only sit 2 across; these use
+// small tiles + a couple of 2×2 anchors so each grid reads as the multi-column
+// board it is (desktop fills 7 columns, tablet 4, phone a comfortable 2-up stack).
+// Every widget renders well at every size (registry: ALL_SIZES), so a 1×1 tile is
+// a real, legible card. Extra widgets (tree …) stay one "+ Add" away.
 function defaultWidgets(type: DashboardType): PlacedWidget[] {
-	const w = (
-		id: string,
-		size: WidgetSize,
-		x: number,
-		y: number,
-		ww: number,
-		hh: number
-	): PlacedWidget => ({ uid: `w-${id}`, type: id, size, x, y, w: ww, h: hh });
+	if (type === 'desktop')
+		// 7 cols: three 2×2 anchors + a tall to-dos fill the top band across all
+		// seven; a strip of three wides + a tile fills the next — so the grid reads
+		// as the wide 7-column board it is, never sitting half-empty.
+		return [
+			w('your-day', 'block', 0, 0, 2, 2),
+			w('wellbeing', 'block', 2, 0, 2, 2),
+			w('day-digest', 'block', 4, 0, 2, 2),
+			w('todos', 'tall', 6, 0, 1, 2),
+			w('weather', 'wide', 0, 2, 2, 1),
+			w('make-room', 'wide', 2, 2, 2, 1),
+			w('motivator', 'wide', 4, 2, 2, 1),
+			w('media', 'tile', 6, 2, 1, 1)
+		];
+	if (type === 'tablet')
+		// 4 cols: two 2×2 anchors, a 4-across tile strip, two more anchors.
+		return [
+			w('your-day', 'block', 0, 0, 2, 2),
+			w('wellbeing', 'block', 2, 0, 2, 2),
+			w('weather', 'tile', 0, 2, 1, 1),
+			w('todos', 'tile', 1, 2, 1, 1),
+			w('make-room', 'tile', 2, 2, 1, 1),
+			w('motivator', 'tile', 3, 2, 1, 1),
+			w('day-digest', 'block', 0, 3, 2, 2),
+			w('media', 'block', 2, 3, 2, 2)
+		];
+	// mobile — 2 cols: a comfortable stack with one glanceable tile pair.
+	return [
+		w('your-day', 'wide', 0, 0, 2, 1),
+		w('weather', 'tile', 0, 1, 1, 1),
+		w('todos', 'tile', 1, 1, 1, 1),
+		w('wellbeing', 'block', 0, 2, 2, 2),
+		w('motivator', 'wide', 0, 4, 2, 1),
+		w('day-digest', 'block', 0, 5, 2, 2)
+	];
+}
+
+// The exact seeds shipped BEFORE the v3 dense homes. A board whose widgets still
+// match one byte-for-byte was auto-seeded and never arranged, so it's safe to
+// reflow to the new layout; anything the user moved/resized/added to won't match
+// and is left alone. Add a new entry here (not a rewrite) on the next reflow.
+function legacyDefaultWidgets(type: DashboardType): PlacedWidget[][] {
 	if (type === 'desktop')
 		return [
-			w('your-day', 'panel', 0, 0, 3, 2),
-			w('wellbeing', 'canvas', 3, 0, 3, 3),
-			w('motivator', 'banner', 0, 2, 3, 1),
-			w('day-digest', 'panel', 0, 3, 3, 2)
+			// pre-v3: the original 2-across panel/canvas seed.
+			[
+				w('your-day', 'panel', 0, 0, 3, 2),
+				w('wellbeing', 'canvas', 3, 0, 3, 3),
+				w('motivator', 'banner', 0, 2, 3, 1),
+				w('day-digest', 'panel', 0, 3, 3, 2)
+			],
+			// v3: the dense 6-column home, superseded by the 7-column layout above.
+			[
+				w('your-day', 'block', 0, 0, 2, 2),
+				w('wellbeing', 'block', 2, 0, 2, 2),
+				w('day-digest', 'block', 4, 0, 2, 2),
+				w('weather', 'wide', 0, 2, 2, 1),
+				w('todos', 'tile', 2, 2, 1, 1),
+				w('make-room', 'tile', 3, 2, 1, 1),
+				w('motivator', 'tile', 4, 2, 1, 1),
+				w('media', 'tile', 5, 2, 1, 1)
+			]
 		];
 	if (type === 'tablet')
 		return [
-			w('your-day', 'wide', 0, 0, 2, 1),
-			w('wellbeing', 'block', 2, 0, 2, 2),
-			w('motivator', 'wide', 0, 1, 2, 1),
-			w('day-digest', 'block', 0, 2, 2, 2)
+			[
+				w('your-day', 'wide', 0, 0, 2, 1),
+				w('wellbeing', 'block', 2, 0, 2, 2),
+				w('motivator', 'wide', 0, 1, 2, 1),
+				w('day-digest', 'block', 0, 2, 2, 2)
+			]
 		];
 	return [
-		w('your-day', 'wide', 0, 0, 2, 1),
-		w('motivator', 'wide', 0, 1, 2, 1),
-		w('wellbeing', 'block', 0, 2, 2, 2),
-		w('day-digest', 'block', 0, 4, 2, 2)
+		[
+			w('your-day', 'wide', 0, 0, 2, 1),
+			w('motivator', 'wide', 0, 1, 2, 1),
+			w('wellbeing', 'block', 0, 2, 2, 2),
+			w('day-digest', 'block', 0, 4, 2, 2)
+		]
 	];
+}
+
+/** True when a board's widgets are byte-for-byte one of the older auto-seeds for
+ *  its type — i.e. it was never customized, so reflowing it to the new default
+ *  can't destroy any arrangement the user made. */
+function isUntouchedDefault(board: Dashboard): boolean {
+	const eq = (a: PlacedWidget, b: PlacedWidget) =>
+		a.uid === b.uid &&
+		a.type === b.type &&
+		a.size === b.size &&
+		a.x === b.x &&
+		a.y === b.y &&
+		a.w === b.w &&
+		a.h === b.h;
+	return legacyDefaultWidgets(board.type).some(
+		(seed) =>
+			seed.length === board.widgets.length &&
+			seed.every((sw) => board.widgets.some((cw) => eq(sw, cw)))
+	);
 }
 
 // A fresh user gets one Home board per device type, each laid out for its grid, so
@@ -425,14 +510,15 @@ class DashboardStore {
 	 *     build (or another device) can lack the tablet/desktop board entirely,
 	 *     which strands those widths on a blank or foreign board. This is always
 	 *     safe — the store always intends all three — so it isn't gated.
-	 *  2. TOP UP any board that has NO widgets with the current default essentials,
-	 *     so a legacy/empty board isn't a blank home a new user must know to
-	 *     populate. Gated by the default-set VERSION (per device): it runs once per
-	 *     new default set, so a board the user deliberately emptied is re-seeded at
-	 *     most once when the defaults improve — never on every load.
+	 *  2. TOP UP any EMPTY board, and REFLOW any board still holding an untouched
+	 *     older default, to the current default set. Gated by the default-set
+	 *     VERSION (per device): it runs once per new set, so a board the user
+	 *     deliberately emptied is re-seeded — and a stale default layout upgraded —
+	 *     at most once when the defaults improve, never on every load.
 	 *
 	 *  Runs after the server reconcile and pushes any change like a normal edit
-	 *  (queueSave gates on reconcile). A non-empty (customized) board is untouched. */
+	 *  (queueSave gates on reconcile). A board the user ACTUALLY arranged (moved,
+	 *  resized, or added to) matches no default signature and is left untouched. */
 	private seedEmptyBoards() {
 		let changed = false;
 		let boards = [...this.state.dashboards];
@@ -442,7 +528,10 @@ class DashboardStore {
 			boards.push({ id: `home-${type}`, name: 'Home', type, widgets: defaultWidgets(type) });
 			changed = true;
 		}
-		// 2) Version-gated top-up of empty boards.
+		// 2) Version-gated seed pass: top up an EMPTY board, and reflow one still
+		//    holding an UNTOUCHED older default to the current layout (so the dense v3
+		//    home reaches already-seeded devices exactly once). A board the user
+		//    actually arranged never matches isUntouchedDefault, so it stays put.
 		let canSeed = false;
 		try {
 			canSeed = localStorage.getItem(SEED_KEY) !== SEED_VERSION;
@@ -451,7 +540,7 @@ class DashboardStore {
 		}
 		if (canSeed) {
 			boards = boards.map((d) => {
-				if (d.widgets.length > 0) return d;
+				if (d.widgets.length > 0 && !isUntouchedDefault(d)) return d;
 				changed = true;
 				return { ...d, widgets: defaultWidgets(d.type) };
 			});

@@ -196,7 +196,7 @@
 						variant="ghost"
 						size="sm"
 						class="text-muted-foreground"
-						href="/goals?draft={encodeURIComponent(
+						href="/life?draft={encodeURIComponent(
 							'Set up exam prep for me: ask me what exam, the date if I know it, and when it usually sits.'
 						)}"
 					>

@@ -9,6 +9,7 @@ import type {
 	UpdateTrackedRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { trackerState } from './tracker-state.svelte.js';
 
 class MediaStore {
 	tracked = $state<TrackedMedia[]>([]);
@@ -61,6 +62,9 @@ class MediaStore {
 	async patch(id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> {
 		const updated = await api.updateTrackedMedia(id, input);
 		this.tracked = this.tracked.map((t) => (t.id === id ? updated : t));
+		// Marking episodes captures the "episodes watched" ambient signal; drop any
+		// derived media series so a tracker over it reflects the change.
+		trackerState.invalidateSignal('media', id);
 		return updated;
 	}
 }

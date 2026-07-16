@@ -102,7 +102,7 @@
 				} catch {
 					// The tab still lands; it just won't confetti.
 				}
-				await goto(withSearch(resolve('/goals'), '?tab=pendi'));
+				await goto(withSearch(resolve('/life'), '?tab=pendi'));
 				return;
 			}
 			phase = 'celebrating';
@@ -145,7 +145,7 @@
 			clearCheckoutOrigin();
 			// Onboarding resumes the wizard (draft restore); resub lands on the tab.
 			await goto(
-				origin === 'resub' ? withSearch(resolve('/goals'), '?tab=pendi') : resolve('/onboarding')
+				origin === 'resub' ? withSearch(resolve('/life'), '?tab=pendi') : resolve('/onboarding')
 			);
 			return;
 		}

@@ -40,13 +40,13 @@
 	});
 </script>
 
-<!-- Links to dynamic /chat/c/[circleId] routes — this route-less package can't
+<!-- Links to dynamic /social/c/[circleId] routes — this route-less package can't
      type-resolve route params, so opt the markup out of the resolve() rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
 		<a
-			href={`/chat/c/${id}`}
+			href={`/social/c/${id}`}
 			aria-label="Back to conversation"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>
@@ -78,14 +78,14 @@
 		<div class="flex min-h-[40vh] flex-col items-center justify-center gap-2 text-center">
 			<p class="text-sm font-medium">Circle not found</p>
 			<p class="text-xs text-muted-foreground">You may have left it, or it was deleted.</p>
-			<Button class="mt-2" variant="outline" href="/chat">Back to chats</Button>
+			<Button class="mt-2" variant="outline" href="/social">Back to chats</Button>
 		</div>
 	{:else if circle}
 		<CircleDetail
 			{circle}
 			{currentUserId}
 			onChanged={load}
-			onClose={() => goto(resolve('/chat'))}
+			onClose={() => goto(resolve('/social'))}
 		/>
 	{/if}
 </main>

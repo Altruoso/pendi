@@ -55,6 +55,7 @@
 	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import {
 		consumePendingGrowFallback,
 		consumePendingTree,
@@ -226,7 +227,7 @@
 	// optional fast path beside the manual "Add event" door. It lands on the
 	// Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
 	const planDraftHref = $derived(
-		`/goals?draft=${encodeURIComponent(
+		`/life?draft=${encodeURIComponent(
 			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
 		)}`
 	);
@@ -277,6 +278,26 @@
 			resolveTree: (id) => treeLibrary.resolve(id),
 			resolveTreeState: (id) => treeState.resolve(id),
 			updateTreeState: (id, patch) => treeState.update(id, patch),
+			// Trackers (the heatmap widget's shared data source) — one live series
+			// per tracker id across every placement.
+			resolveTracker: (id) => trackerState.resolve(id),
+			listTrackers: () => trackerState.list(),
+			createTracker: (input) => trackerState.create(input),
+			updateTracker: (id, patch) => trackerState.updateMeta(id, patch),
+			deleteTracker: (id) => trackerState.remove(id),
+			logTracker: (id, date, delta) => trackerState.bump(id, date, delta),
+			setTrackerCount: (id, date, value) => trackerState.setCount(id, date, value),
+			setTrackerData: (id, data) => trackerState.setData(id, data),
+			// Ambient-signal (derived) trackers: the series is computed on read from
+			// the tracker's signal spec; groups are reusable member collections.
+			getTrackerSeries: (id, from, to) => trackerState.series(id, from, to),
+			listTrackerSignals: () => api.listTrackerSignals(),
+			listSignalRefs: (system) => trackerState.signalRefs(system),
+			listTrackerGroups: () => trackerState.groups(),
+			createTrackerGroup: (input) => trackerState.createGroup(input),
+			updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
+			deleteTrackerGroup: (id) => trackerState.removeGroup(id),
+			getBalanceHistory: (from, to) => api.getBalanceHistory(from, to),
 			fetchAsset: (url) => runtime.assetBytes(url),
 			// The "server methodology" each widget's OWN config UI calls (the Showcase
 			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and

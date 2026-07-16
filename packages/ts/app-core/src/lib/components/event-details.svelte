@@ -24,6 +24,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
@@ -59,23 +60,23 @@
 		if (uid.startsWith('commit-'))
 			return {
 				label: 'See the commitment',
-				href: '/goals?tab=you',
+				href: '/life?tab=you',
 				icon: CalendarClock,
 				sfSymbol: 'calendar.badge.clock'
 			};
 		if (uid.startsWith('goal-'))
 			return {
 				label: 'See the practice',
-				href: '/goals?tab=you',
+				href: '/life?tab=you',
 				icon: Guitar,
 				sfSymbol: 'music.note'
 			};
 		if (uid.startsWith('pursuit-'))
-			return { label: 'See the pursuit', href: '/goals?tab=you', icon: Flag, sfSymbol: 'flag' };
+			return { label: 'See the pursuit', href: '/life?tab=you', icon: Flag, sfSymbol: 'flag' };
 		if (uid.startsWith('release-'))
 			return {
 				label: 'See your watchlist',
-				href: '/goals?tab=you',
+				href: '/life?tab=you',
 				icon: Library,
 				sfSymbol: 'play.tv'
 			};
@@ -88,7 +89,7 @@
 		)
 			return {
 				label: 'Tune your essentials',
-				href: '/goals?tab=you',
+				href: '/life?tab=you',
 				icon: UtensilsCrossed,
 				sfSymbol: 'fork.knife'
 			};
@@ -157,6 +158,8 @@
 				delta: sessionDelta,
 				note: 'from a scheduled session'
 			});
+			// Refresh any visible ambient pursuit mini for this pursuit.
+			trackerState.invalidateSignal('pursuit', pursuit.id);
 			logged = true;
 			toast.success(
 				updated.status === 'done'

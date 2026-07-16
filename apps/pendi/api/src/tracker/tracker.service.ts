@@ -1,0 +1,224 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Tracker,
+  TrackerData,
+  trackerWithSignal,
+  type CreateTrackerRequest,
+  type CreateTrackerGroupRequest,
+  type IngestTrackerRequest,
+  type TrackerGroup,
+  type TrackerSystem,
+  type UpdateTrackerRequest,
+  type UpdateTrackerGroupRequest,
+} from '@pendi/types';
+import {
+  TrackerRepository,
+  TrackerGroupRepository,
+  ActivityCounterRepository,
+} from '@pendi/data';
+import { TrackerDeriveService } from './tracker-derive.service';
+
+/**
+ * User-defined trackers (a named metric + its dated series in one `data` blob),
+ * now also the surface over AMBIENT signals: a `derived` tracker holds a
+ * {@link TrackerSignalSpec} whose per-day series is computed on read by
+ * {@link TrackerDeriveService} (nothing stored). Meta edits merge; the series
+ * and the signal spec are written WHOLESALE (deletion-safe) — see
+ * {@link TrackerRepository}. Legacy `activity` rows are migrated on read.
+ */
+@Injectable()
+export class TrackerService {
+  constructor(
+    private readonly trackers: TrackerRepository,
+    private readonly groups: TrackerGroupRepository,
+    private readonly counters: ActivityCounterRepository,
+    private readonly derive: TrackerDeriveService,
+  ) {}
+
+  /** Record an explicit ambient mark (commitment attended / amenity used) into the
+   *  capture table. Day defaults to today; delta defaults to +1. */
+  mark(
+    userId: string,
+    system: string,
+    ref: string,
+    day: string | undefined,
+    delta: number | undefined,
+  ): Promise<void> {
+    const d = day ?? new Date().toISOString().slice(0, 10);
+    return this.counters.record(userId, system, ref, d, delta ?? 1);
+  }
+
+  async list(userId: string): Promise<Tracker[]> {
+    return (await this.trackers.listByUser(userId)).map(trackerWithSignal);
+  }
+
+  async get(userId: string, id: string): Promise<Tracker | null> {
+    const t = await this.trackers.get(userId, id);
+    return t ? trackerWithSignal(t) : null;
+  }
+
+  create(userId: string, req: CreateTrackerRequest): Promise<Tracker> {
+    const now = new Date().toISOString();
+    return this.trackers.createFor(userId, {
+      name: req.name,
+      unit: req.unit,
+      emoji: req.emoji,
+      color: req.color,
+      source: req.source ?? 'manual',
+      signal: req.signal,
+      activityMetric: req.activityMetric,
+      target: req.target,
+      createdAt: now,
+      updatedAt: now,
+      data: { counts: {} },
+    });
+  }
+
+  /** Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
+   *  with the right SurrealDB verb so a switched group/source or a dropped day
+   *  really disappears. */
+  async update(
+    userId: string,
+    id: string,
+    req: UpdateTrackerRequest,
+  ): Promise<Tracker> {
+    const { data, signal, ...meta } = req;
+    const now = new Date().toISOString();
+    let current = await this.trackers.get(userId, id);
+    if (!current) throw new NotFoundException('Tracker not found');
+    if (Object.keys(meta).length) {
+      current =
+        (await this.trackers.patch(userId, id, { ...meta, updatedAt: now })) ??
+        current;
+    }
+    if (signal !== undefined) {
+      current =
+        (await this.trackers.setSignal(userId, id, signal, now)) ?? current;
+    }
+    if (data) {
+      current = (await this.trackers.setData(userId, id, data, now)) ?? current;
+    }
+    return trackerWithSignal(current);
+  }
+
+  remove(userId: string, id: string): Promise<void> {
+    return this.trackers.remove(userId, id);
+  }
+
+  /** External ingestion (the `external` source). */
+  async ingest(
+    userId: string,
+    id: string,
+    req: IngestTrackerRequest,
+  ): Promise<Tracker> {
+    const current = await this.trackers.get(userId, id);
+    if (!current) throw new NotFoundException('Tracker not found');
+    const base = req.mode === 'replace' ? {} : { ...current.data.counts };
+    for (const { date, value } of req.entries) {
+      if (value === 0) delete base[date];
+      else base[date] = value;
+    }
+    const data = TrackerData.parse({ counts: base, notes: current.data.notes });
+    const updated = await this.trackers.setData(
+      userId,
+      id,
+      data,
+      new Date().toISOString(),
+    );
+    if (!updated) throw new NotFoundException('Tracker not found');
+    return trackerWithSignal(updated);
+  }
+
+  /** The derived per-day series for a `derived` tracker; `{}` otherwise (manual/
+   *  external read their stored `data.counts` directly). */
+  async series(
+    userId: string,
+    id: string,
+    from: string,
+    to: string,
+    tzOffsetMin: number,
+  ): Promise<Record<string, number>> {
+    const t = await this.get(userId, id);
+    if (!t) throw new NotFoundException('Tracker not found');
+    if (t.source !== 'derived' || !t.signal) return {};
+    return this.derive.deriveSpec(userId, t.signal, from, to, tzOffsetMin);
+  }
+
+  /** Derive an AD-HOC single signal (system + metric + optional ref) into a
+   *  per-day series — no saved tracker. Backs the reverse mini-views. */
+  signalSeries(
+    userId: string,
+    system: TrackerSystem,
+    metric: string,
+    ref: string | undefined,
+    from: string,
+    to: string,
+    tzOffsetMin: number,
+  ): Promise<Record<string, number>> {
+    return this.derive.deriveSpec(
+      userId,
+      {
+        system,
+        metric,
+        sources: ref ? [{ system, metric, ref }] : undefined,
+        aggregate: 'sum',
+      },
+      from,
+      to,
+      tzOffsetMin,
+    );
+  }
+
+  signals() {
+    return this.derive.signalCatalog();
+  }
+
+  refs(
+    userId: string,
+    system: TrackerSystem,
+  ): Promise<Array<{ id: string; label: string }>> {
+    return this.derive.resolveRefs(userId, system);
+  }
+
+  // ── Reusable groups ──
+  listGroups(userId: string): Promise<TrackerGroup[]> {
+    return this.groups.listByUser(userId);
+  }
+
+  async getGroup(userId: string, id: string): Promise<TrackerGroup | null> {
+    return this.groups.get(userId, id);
+  }
+
+  createGroup(
+    userId: string,
+    req: CreateTrackerGroupRequest,
+  ): Promise<TrackerGroup> {
+    const now = new Date().toISOString();
+    return this.groups.createFor(userId, {
+      name: req.name,
+      emoji: req.emoji,
+      color: req.color,
+      refKind: req.refKind,
+      members: req.members ?? [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  async updateGroup(
+    userId: string,
+    id: string,
+    req: UpdateTrackerGroupRequest,
+  ): Promise<TrackerGroup> {
+    const updated = await this.groups.patch(userId, id, {
+      ...req,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!updated) throw new NotFoundException('Group not found');
+    return updated;
+  }
+
+  removeGroup(userId: string, id: string): Promise<void> {
+    return this.groups.remove(userId, id);
+  }
+}

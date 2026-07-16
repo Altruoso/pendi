@@ -1458,6 +1458,9 @@ export type TrackedMedia = z.infer<typeof TrackedMedia>;
 export const UpdateTrackedRequest = z.object({
   watchedEpisodes: z.array(z.number().int().min(1)).optional(),
   completed: z.boolean().optional(),
+  /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
+   *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
+  captureDay: z.iso.date().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
 
@@ -2747,6 +2750,100 @@ export const MessageEmbed = z.object({
 export type MessageEmbed = z.infer<typeof MessageEmbed>;
 
 /**
+ * A known video/audio provider → an embeddable iframe `src`. Pure + dependency-
+ * free, so ONE table drives both the server embed service (which unfurls DM /
+ * circle links) AND the client chat renderers (which unfurl links the AI chat
+ * would otherwise show as plain text). The captured id is validated by the regex,
+ * so the resulting `src` is always an allowlist-computed URL — never raw text.
+ * `host` is the page the iframe rides on (Twitch/Kick require it as `parent`).
+ */
+export const VIDEO_EMBED_RULES: {
+  match: RegExp;
+  embed: (m: RegExpExecArray, host: string) => string;
+}[] = [
+  {
+    match:
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/,
+    // Privacy-enhanced host: it sets fewer referrer/consent gates than
+    // www.youtube.com, which is friendlier to embedded WebViews (Tauri) and to
+    // per-video embed policies — the common cause of "the player just won't load".
+    embed: (m) => `https://www.youtube-nocookie.com/embed/${m[1]}`,
+  },
+  {
+    match: /vimeo\.com\/(?:video\/)?(\d+)/,
+    embed: (m) => `https://player.vimeo.com/video/${m[1]}`,
+  },
+  {
+    match: /dailymotion\.com\/video\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://www.dailymotion.com/embed/video/${m[1]}`,
+  },
+  {
+    match: /clips\.twitch\.tv\/([a-zA-Z0-9_-]+)/,
+    embed: (m, host) =>
+      `https://clips.twitch.tv/embed?clip=${m[1]}&parent=${host}`,
+  },
+  {
+    match: /twitch\.tv\/videos\/(\d+)/,
+    embed: (m, host) =>
+      `https://player.twitch.tv/?video=${m[1]}&parent=${host}`,
+  },
+  {
+    match: /streamable\.com\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://streamable.com/e/${m[1]}`,
+  },
+  {
+    match: /kick\.com\/[^/]+\/clips\/([a-zA-Z0-9_-]+)/,
+    embed: (m) => `https://kick.com/embed/clip/${m[1]}`,
+  },
+  {
+    match:
+      /(?:open\.)?spotify\.com\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://open.spotify.com/embed/${m[1]}/${m[2]}`,
+  },
+];
+
+/** Map a URL to an embeddable iframe src (or undefined). Pure; shared server+client. */
+export function resolveVideoEmbed(
+  url: string,
+  host = "localhost",
+): string | undefined {
+  for (const rule of VIDEO_EMBED_RULES) {
+    const m = rule.match.exec(url);
+    if (m) return rule.embed(m, host);
+  }
+  return undefined;
+}
+
+/** Match http(s) URLs in free text (a message body or an AI reply). */
+export const URL_RE = /https?:\/\/[^\s<>"')]+/g;
+
+/**
+ * Detect embeddable video/audio URLs in free text → embed cards (`{ url, embedUrl }`),
+ * deduped by iframe src and capped. This is what lets the AI chat show a real player
+ * for a link Pendi mentions (the DM/circle path unfurls the same links server-side).
+ * Every `embedUrl` is an allowlist-computed src from a captured id, so it is safe to
+ * put straight into an `<iframe src>` — the model's raw text never becomes the src.
+ */
+export function detectVideoEmbeds(
+  text: string,
+  host = "localhost",
+  cap = 2,
+): MessageEmbed[] {
+  const urls = text.match(URL_RE);
+  if (!urls) return [];
+  const out: MessageEmbed[] = [];
+  const seen = new Set<string>();
+  for (const url of urls) {
+    const embedUrl = resolveVideoEmbed(url, host);
+    if (!embedUrl || seen.has(embedUrl)) continue;
+    seen.add(embedUrl);
+    out.push({ url, embedUrl });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/**
  * A denormalized snapshot of the message being replied to — frozen at send time
  * (like WhatsApp), so the quote renders with no extra fetch and survives the
  * parent later being edited or deleted.
@@ -3974,6 +4071,459 @@ export function journalPreview(content: string): string {
     .trim()
     .slice(0, 200);
 }
+
+// ── Tracker: a shared metric with a dated numeric series ─────────────────────
+// A tracker is a named thing the user counts per day ("Anime episodes", "Game
+// hours", "Stuck to my plan"). Its dated readings live in ONE `data` blob
+// (`counts[YYYY-MM-DD] = n`, `0`/absent = nothing logged) so the whole series is
+// read and shared in a single row — every dashboard placement that points at the
+// same tracker id sees the same live data. Edits are retroactive AND future: set
+// any date key. The heatmap/histogram/line widget is just a VIEW over this.
+
+/** How a tracker's counts are produced:
+ *  - `manual`   : the user taps to log (the off-app metrics — water, pushups).
+ *  - `derived`  : computed on read from an ambient app signal (see {@link TrackerSignalSpec}).
+ *  - `external` : ingested from an outside caller (the documented `api` shape).
+ *  Legacy `self`/`activity`/`api` rows are mapped forward on read (preprocess). */
+export const TrackerSource = z.preprocess(
+  (v) =>
+    v === "self"
+      ? "manual"
+      : v === "activity"
+        ? "derived"
+        : v === "api"
+          ? "external"
+          : v,
+  z.enum(["manual", "derived", "external"]),
+);
+export type TrackerSource = z.infer<typeof TrackerSource>;
+
+/** Which subsystem an ambient signal observes. Adding a system = a NEW ENUM VALUE
+ *  + one derivation branch — never a schema/column change (the provider-agnostic
+ *  rule in CLAUDE.md). */
+export const TrackerSystem = z.enum([
+  "plan",
+  "pursuit",
+  "project",
+  "rhythm",
+  "commitment",
+  "amenity",
+  "reader",
+  "library",
+  "messages",
+  "reactions",
+  "stories",
+  "media",
+]);
+export type TrackerSystem = z.infer<typeof TrackerSystem>;
+
+/** The ref namespace a group's members live in (people / shows / …). A group is
+ *  usable by any signal whose catalog `refKind` matches. */
+export const TrackerRefKind = z.enum([
+  "conversation",
+  "pursuit",
+  "project",
+  "rhythm",
+  "commitment",
+  "amenity",
+  "media",
+  "libraryKind",
+]);
+export type TrackerRefKind = z.infer<typeof TrackerRefKind>;
+
+/** How MANY sources fold into one daily number: total, presence ("did I do any"),
+ *  distinct-active count ("how many of them"), or peak. */
+export const TrackerAggregate = z.enum(["sum", "any", "distinct", "max"]);
+export type TrackerAggregate = z.infer<typeof TrackerAggregate>;
+
+/** ONE ambient source: WHAT to observe + an optional specific `ref` (an entity /
+ *  counterparty) XOR a `filter` (a dynamic set the server resolves per-system,
+ *  e.g. `{ kind: "anime" }` → every tracked anime). Omitting both = the whole
+ *  system for that user. */
+export const TrackerSignal = z.object({
+  system: TrackerSystem,
+  metric: z.string().max(48),
+  ref: z.string().max(160).optional(),
+  filter: z.record(z.string(), z.string()).optional(),
+});
+export type TrackerSignal = z.infer<typeof TrackerSignal>;
+
+/** The composite a `derived` tracker holds. Effective sources = inline `sources`
+ *  ∪ the referenced group's members (mapped into this `system`/`metric`), folded
+ *  by `aggregate`. Zero sources + no group ⇒ the `system`/`metric` itself is the
+ *  single source. One source ⇒ a plain single signal. */
+export const TrackerSignalSpec = z.object({
+  system: TrackerSystem,
+  metric: z.string().max(48),
+  sources: z.array(TrackerSignal).max(200).optional(),
+  groupId: z.string().optional(),
+  aggregate: TrackerAggregate.default("sum"),
+});
+export type TrackerSignalSpec = z.infer<typeof TrackerSignalSpec>;
+
+/** A member of a reusable group: a specific entity `ref` OR a dynamic `filter`. */
+export const TrackerGroupMember = z.object({
+  ref: z.string().max(160).optional(),
+  label: z.string().max(120).optional(),
+  filter: z.record(z.string(), z.string()).optional(),
+});
+export type TrackerGroupMember = z.infer<typeof TrackerGroupMember>;
+
+/** A first-class reusable collection ("Family" = people, "Anime" = shows). Defined
+ *  once, referenced by many trackers; a tracker pairs it with its own metric + fold.
+ *  `refKind` gates which signals can use it. */
+export const TrackerGroup = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80),
+  emoji: z.string().max(16).optional(),
+  color: z.string().max(32).optional(),
+  refKind: TrackerRefKind,
+  members: z.array(TrackerGroupMember).max(500).default([]),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().optional(),
+});
+export type TrackerGroup = z.infer<typeof TrackerGroup>;
+
+export const CreateTrackerGroupRequest = z.object({
+  name: z.string().min(1).max(80),
+  emoji: z.string().max(16).optional(),
+  color: z.string().max(32).optional(),
+  refKind: TrackerRefKind,
+  members: z.array(TrackerGroupMember).max(500).optional(),
+});
+export type CreateTrackerGroupRequest = z.infer<
+  typeof CreateTrackerGroupRequest
+>;
+
+export const UpdateTrackerGroupRequest = CreateTrackerGroupRequest.partial();
+export type UpdateTrackerGroupRequest = z.infer<
+  typeof UpdateTrackerGroupRequest
+>;
+
+/** A catalog entry describing an offered ambient signal (shared by the config
+ *  picker + server validation). `scope:"server"` signals need social data absent
+ *  on a single-user device; `captured` signals are fed by the capture table. */
+export interface TrackerSignalDef {
+  system: TrackerSystem;
+  metric: string;
+  label: string;
+  unit: string;
+  needsRef: boolean;
+  refKind?: TrackerRefKind;
+  scope: "both" | "server";
+  captured?: boolean;
+  /** Filter keys the "any of…" option offers (e.g. `["kind","genre"]`). */
+  filterFacets?: string[];
+}
+
+/** The offered ambient signals. New rows here surface in the picker automatically. */
+export const TRACKER_SIGNALS: TrackerSignalDef[] = [
+  {
+    system: "plan",
+    metric: "personalMin",
+    label: "You-time",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "movementMin",
+    label: "Movement",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "focusMin",
+    label: "Focus",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "projectMin",
+    label: "Project time",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "connectionMin",
+    label: "Connection",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "leisureMin",
+    label: "Leisure",
+    unit: "min",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "plan",
+    metric: "adherence",
+    label: "Plan adherence",
+    unit: "pts",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "messages",
+    metric: "sent",
+    label: "Messages sent",
+    unit: "messages",
+    needsRef: false,
+    refKind: "conversation",
+    scope: "server",
+  },
+  {
+    system: "messages",
+    metric: "conversations",
+    label: "People talked to",
+    unit: "people",
+    needsRef: false,
+    refKind: "conversation",
+    scope: "server",
+  },
+  {
+    system: "reactions",
+    metric: "given",
+    label: "Reactions given",
+    unit: "reactions",
+    needsRef: false,
+    scope: "server",
+  },
+  {
+    system: "stories",
+    metric: "posted",
+    label: "Stories posted",
+    unit: "stories",
+    needsRef: false,
+    scope: "server",
+  },
+  {
+    system: "reader",
+    metric: "read",
+    label: "Articles read",
+    unit: "articles",
+    needsRef: false,
+    scope: "both",
+  },
+  {
+    system: "library",
+    metric: "uploaded",
+    label: "Uploads",
+    unit: "items",
+    needsRef: false,
+    refKind: "libraryKind",
+    scope: "both",
+    filterFacets: ["kind"],
+  },
+  {
+    system: "pursuit",
+    metric: "progress",
+    label: "Pursuit progress",
+    unit: "units",
+    needsRef: true,
+    refKind: "pursuit",
+    scope: "both",
+  },
+  {
+    system: "pursuit",
+    metric: "sessions",
+    label: "Pursuit sessions",
+    unit: "sessions",
+    needsRef: true,
+    refKind: "pursuit",
+    scope: "both",
+  },
+  {
+    system: "project",
+    metric: "minutes",
+    label: "Project time",
+    unit: "min",
+    needsRef: true,
+    refKind: "project",
+    scope: "both",
+  },
+  {
+    system: "media",
+    metric: "episodes",
+    label: "Episodes watched",
+    unit: "episodes",
+    needsRef: false,
+    refKind: "media",
+    scope: "both",
+    captured: true,
+    filterFacets: ["kind"],
+  },
+  {
+    system: "rhythm",
+    metric: "done",
+    label: "Rhythm done",
+    unit: "times",
+    needsRef: true,
+    refKind: "rhythm",
+    scope: "both",
+    captured: true,
+  },
+  {
+    system: "commitment",
+    metric: "attended",
+    label: "Attended",
+    unit: "times",
+    needsRef: true,
+    refKind: "commitment",
+    scope: "both",
+    captured: true,
+  },
+  {
+    system: "amenity",
+    metric: "used",
+    label: "Used",
+    unit: "times",
+    needsRef: true,
+    refKind: "amenity",
+    scope: "both",
+    captured: true,
+  },
+];
+
+/** Look up a signal's catalog definition. */
+export function trackerSignalDef(
+  system: TrackerSystem,
+  metric: string,
+): TrackerSignalDef | undefined {
+  return TRACKER_SIGNALS.find(
+    (s) => s.system === system && s.metric === metric,
+  );
+}
+
+/** Today (or any Date) as a LOCAL `YYYY-MM-DD` — the one canonical day helper for
+ *  the tracker system. The `activity_counter` capture table and the heatmap both
+ *  bucket by the user's LOCAL day, so a capture/tracker day must come from HERE,
+ *  never `new Date().toISOString().slice(0,10)` (that is the UTC day and lands an
+ *  evening action on tomorrow's cell for anyone west of UTC). */
+export function localDayISO(d: Date = new Date()): string {
+  const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Record an ambient activity for a captured system (the ONE sanctioned explicit
+ *  mark — for commitments/amenities, which have no other interaction to observe).
+ *  `ref` is the entity id (amenity: its label); `day` defaults to today. */
+export const MarkActivityRequest = z.object({
+  system: TrackerSystem,
+  ref: z.string().min(1).max(160),
+  day: z.iso.date().optional(),
+  // Add-only: a mark records a doing, so the delta must be positive (the
+  // `activity_counter` never decrements). Defaults to +1 server-side.
+  delta: z.number().int().positive().optional(),
+});
+export type MarkActivityRequest = z.infer<typeof MarkActivityRequest>;
+
+/** Systems whose per-day series is fed by the capture table (`activity_counter`). */
+export const CAPTURED_SYSTEMS: readonly TrackerSystem[] = [
+  "rhythm",
+  "commitment",
+  "amenity",
+  "media",
+];
+
+/** Systems the ONE sanctioned explicit mark (`POST /tracker/mark`) may write:
+ *  commitments and amenities, which have no other interaction to observe. A
+ *  strict subset of {@link CAPTURED_SYSTEMS} — `rhythm` and `media` are captured
+ *  automatically as a repository side-effect, so they must NOT get a second,
+ *  hand-driven write door (that would double-count). */
+export const MARKABLE_SYSTEMS: readonly TrackerSystem[] = [
+  "commitment",
+  "amenity",
+];
+
+/** The dated series, blob-encoded. `counts` maps a local `YYYY-MM-DD` to that
+ *  day's value; a missing/`0` key is an un-logged day. `notes` is optional
+ *  free text per day. Replaced WHOLESALE on write (never nested-MERGEd) so
+ *  removing a day actually deletes it. */
+export const TrackerData = z.object({
+  counts: z.record(z.string(), z.number()).default({}),
+  notes: z.record(z.string(), z.string()).optional(),
+});
+export type TrackerData = z.infer<typeof TrackerData>;
+
+export const Tracker = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80),
+  unit: z.string().max(24).optional(), // "episodes", "hours", "min"
+  emoji: z.string().max(16).optional(),
+  color: z.string().max(32).optional(), // a kind/accent token key, e.g. "connection"
+  source: TrackerSource.default("manual"),
+  /** For `derived` trackers: the ambient signal(s) this surfaces. */
+  signal: TrackerSignalSpec.optional(),
+  /** Legacy single-metric derived trackers — read-only, migrated into `signal`
+   *  on read (see {@link trackerWithSignal}). No new writes. */
+  activityMetric: z.string().max(48).optional(),
+  /** Optional daily goal — drives the heatmap color ceiling AND the
+   *  "you haven't hit this in N days" nudge. */
+  target: z.number().nonnegative().optional(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().optional(),
+  data: TrackerData.default({ counts: {} }),
+});
+export type Tracker = z.infer<typeof Tracker>;
+
+/** Back-fill a legacy derived tracker's `signal` from `activityMetric` on read, so
+ *  old `activity` rows keep rendering. Idempotent; a no-op once `signal` exists. */
+export function trackerWithSignal(t: Tracker): Tracker {
+  if (t.source === "derived" && !t.signal && t.activityMetric) {
+    return {
+      ...t,
+      signal: { system: "plan", metric: t.activityMetric, aggregate: "sum" },
+    };
+  }
+  return t;
+}
+
+/** Lightweight tracker meta without the (potentially large) series blob — for
+ *  pickers/lists where the full history isn't needed. */
+export const TrackerSummary = Tracker.omit({ data: true });
+export type TrackerSummary = z.infer<typeof TrackerSummary>;
+
+export const CreateTrackerRequest = z.object({
+  name: z.string().min(1).max(80),
+  unit: z.string().max(24).optional(),
+  emoji: z.string().max(16).optional(),
+  color: z.string().max(32).optional(),
+  source: TrackerSource.optional(),
+  /** For `derived` trackers — the ambient signal(s) to surface. */
+  signal: TrackerSignalSpec.optional(),
+  activityMetric: z.string().max(48).optional(),
+  target: z.number().nonnegative().optional(),
+});
+export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
+
+/** Patch a tracker's meta and/or its whole series blob. `data`, when present,
+ *  REPLACES the series wholesale (the deletion-safe path); meta fields merge. */
+export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
+  data: TrackerData.optional(),
+});
+export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
+
+/** External/API ingestion: merge (default) or replace dated readings. This is
+ *  the shape the "api" source documents to callers. */
+export const IngestTrackerRequest = z.object({
+  entries: z
+    .array(z.object({ date: z.iso.date(), value: z.number() }))
+    .max(2000),
+  mode: z.enum(["merge", "replace"]).default("merge"),
+});
+export type IngestTrackerRequest = z.infer<typeof IngestTrackerRequest>;
 
 // ── Moderation: blocking & reporting ─────────────────────────────────────────
 // Pendi serves a teen audience; per the Play content-rating declarations users

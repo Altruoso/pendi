@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The embeddable Pendi AI chat — the Life tab's default surface (goals.svelte
-	// hosts it as the "Pendi" sub-tab). Extracted from the old /chat/pendi page;
+	// hosts it as the "Pendi" sub-tab). Extracted from the old /social/pendi page;
 	// the page route now redirects here. It fills whatever flex column the host
 	// gives it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -11,6 +11,7 @@
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { ChatToolUse } from '@pendi/types';
+	import { detectVideoEmbeds } from '@pendi/types';
 	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
@@ -43,6 +44,7 @@
 	} from '$lib/life-signal.svelte.js';
 	import { requestLifeEdit } from '$lib/life-intent.svelte.js';
 	import ToolCard from '$lib/components/pendi-cards/tool-card.svelte';
+	import MessageEmbedCard from './message-embed.svelte';
 	import { health } from '$lib/health.svelte.js';
 
 	// `active` = this panel is the visible sub-tab. The host keeps the panel
@@ -129,6 +131,10 @@
 
 	const render = (text: string) =>
 		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+
+	// The page host — only matters for Twitch/Kick's `parent=` requirement; the
+	// common video providers ignore it, so the SSR fallback is harmless.
+	const embedHost = typeof location !== 'undefined' ? location.hostname : 'localhost';
 
 	async function scrollDown() {
 		await tick();
@@ -533,22 +539,37 @@
 
 			{#each bubbles as b, i (i)}
 				{#if b.role === 'user'}
-					<div class="flex justify-end">
+					{@const embeds = b.text ? detectVideoEmbeds(b.text, embedHost) : []}
+					<div class="flex flex-col items-end gap-2">
 						<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
 							{b.text}
 						</div>
+						{#each embeds as e (e.embedUrl)}
+							<div class="w-full max-w-sm">
+								<MessageEmbedCard embed={e} />
+							</div>
+						{/each}
 					</div>
 				{:else}
 					{@const pendingPreviews = livePreviewIndices(i)}
 					<div class="flex justify-start">
 						<div class="max-w-[90%] space-y-2">
 							{#if b.text}
+								{@const embeds = detectVideoEmbeds(b.text, embedHost)}
 								<div
 									class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
 								>
 									<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
 									{@html render(b.text)}
 								</div>
+								<!-- A YouTube/video link Pendi mentions unfurls into a real player.
+								     The iframe src is an allowlist-computed embed URL (never the raw
+								     model text), so this is safe even though the prose came from the LLM. -->
+								{#each embeds as e (e.embedUrl)}
+									<div class="max-w-sm">
+										<MessageEmbedCard embed={e} />
+									</div>
+								{/each}
 							{/if}
 							{#each b.tools as t, ti (ti)}
 								<ToolCard

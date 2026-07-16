@@ -38,13 +38,13 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
-	test('the Life hub (/goals) renders ready, defaulting to the Pendi chat sub-tab', async ({
+	test('the Life hub (/life) renders ready, defaulting to the Pendi chat sub-tab', async ({
 		page,
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		await page.goto('/goals');
-		await expect(page).toHaveURL(/\/goals$/);
+		await page.goto('/life');
+		await expect(page).toHaveURL(/\/life$/);
 		await expect(page.getByRole('heading', { name: 'Life', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Your life' })).toHaveCount(0);
 		// The AI chat is the default surface now — its tab is selected on load.
@@ -61,14 +61,14 @@ test.describe('signed-in web users still reach every single-user page', () => {
 		await expectNoLoginWall(page);
 	});
 
-	test('the old /chat/pendi route redirects into the Life tab, not the guest wall', async ({
+	test('the old /social/pendi route redirects into the Life tab, not the guest wall', async ({
 		page,
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		await page.goto('/chat/pendi');
+		await page.goto('/social/pendi');
 		// The AI chat moved into Life; the legacy route is an instant redirect.
-		await expect(page).toHaveURL(/\/goals$/);
+		await expect(page).toHaveURL(/\/life$/);
 		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
 		await expectNoLoginWall(page);
 	});

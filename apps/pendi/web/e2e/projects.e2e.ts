@@ -184,7 +184,7 @@ test.describe('the How you focus section (Life > You) persists dials', () => {
 	test('a dial picked in How you focus survives a reload', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		// Focus dials moved out of Settings into the You tab's collapsed section.
-		await page.goto('/goals?tab=you');
+		await page.goto('/life?tab=you');
 		await page.getByRole('button', { name: 'How you focus' }).click();
 		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toBeVisible();
 

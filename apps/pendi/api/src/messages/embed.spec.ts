@@ -8,19 +8,19 @@ describe('resolveVideoEmbed (provider rules)', () => {
   it.each([
     [
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     ],
     [
       'https://youtu.be/dQw4w9WgXcQ',
-      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     ],
     [
       'https://youtube.com/shorts/dQw4w9WgXcQ',
-      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     ],
     [
       'https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ',
-      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     ],
     ['https://vimeo.com/123456789', 'https://player.vimeo.com/video/123456789'],
     [

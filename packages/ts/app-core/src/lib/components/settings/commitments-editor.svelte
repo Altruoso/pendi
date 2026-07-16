@@ -13,7 +13,18 @@
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import LifeSection from '$lib/components/life-section.svelte';
-	import { Plus, Pencil, Trash2, MapPin, type Icon as LucideIcon } from '@lucide/svelte';
+	import {
+		Plus,
+		Pencil,
+		Trash2,
+		MapPin,
+		Check,
+		CheckCheck,
+		type Icon as LucideIcon
+	} from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
@@ -104,6 +115,29 @@
 	function remove(id: string) {
 		$formData.commitments = $formData.commitments.filter((x) => x.id !== id);
 	}
+
+	// Ambient capture, the SOLE explicit mark in the tracker system: a commitment
+	// has no interaction to derive attendance from, so "did I actually make it
+	// today" is a one-tap +1 into the shared per-day counter (a Tracker over this
+	// commitment fills automatically). Only offered on the live Life tab (`title`),
+	// never onboarding, where commitments aren't persisted yet. Additive by design —
+	// a presence Tracker folds with `any`, a "how often" one with `sum`.
+	let marking = $state<Set<string>>(new Set());
+	let markedToday = $state<Set<string>>(new Set());
+	async function markAttended(c: Commitment) {
+		if (marking.has(c.id)) return;
+		marking = new Set(marking).add(c.id);
+		try {
+			await api.markActivity({ system: 'commitment', ref: c.id });
+			trackerState.invalidateSignal('commitment', c.id);
+			markedToday = new Set(markedToday).add(c.id);
+			toast.success(`Marked ${c.label} attended today`);
+		} catch {
+			toast.error("Couldn't log that just now.");
+		} finally {
+			marking = new Set([...marking].filter((x) => x !== c.id));
+		}
+	}
 	const daysText = (days: Weekday[]) =>
 		days.length >= 7 ? 'Every day' : days.length === 0 ? 'No set days' : days.join(' · ');
 	const typeMeta = (t: CommitmentType) =>
@@ -176,6 +210,23 @@
 								{/if}
 							</p>
 						</div>
+						{#if title}
+							{@const done = markedToday.has(c.id)}
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon"
+								class={done ? 'text-primary' : 'text-muted-foreground hover:text-primary'}
+								disabled={marking.has(c.id)}
+								aria-label={done
+									? `${c.label} marked attended today`
+									: `Mark ${c.label} attended today`}
+								title={done ? 'Attended today' : 'Attended today?'}
+								onclick={() => markAttended(c)}
+							>
+								{#if done}<CheckCheck class="size-4" />{:else}<Check class="size-4" />{/if}
+							</Button>
+						{/if}
 						<Button
 							type="button"
 							variant="ghost"

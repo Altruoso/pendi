@@ -144,7 +144,7 @@
 					open = false;
 					void goto(
 						withSearch(
-							resolve('/goals'),
+							resolve('/life'),
 							`?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
 						)
 					);
