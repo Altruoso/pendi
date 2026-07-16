@@ -4,15 +4,15 @@
 <dict>
 	<key>com.apple.developer.healthkit</key>
 	<true/>
-	<!-- APNs push. Switch to "production" for App Store / TestFlight builds. -->
 	<key>aps-environment</key>
 	<string>development</string>
-	<!-- Shared container with the share-target extension (sharehub reads the inbound
-	     queue from here). Must match ShareExt/ShareExt.entitlements and be registered as
-	     an App Group on the Apple Developer account / provisioning profile. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.io.pendi.app</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:app.pendi.io</string>
 	</array>
 </dict>
 </plist>
