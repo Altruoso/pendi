@@ -60,7 +60,8 @@
 						class="min-h-0 min-w-[9px] flex-1 rounded-t-[2px] transition-[height]"
 						role="img"
 						aria-label="{fmtShort(p.key)}: {label(p)}"
-						style="height: {Math.max(2, Math.round((p.value / max) * 100))}%; background: {p.value > 0
+						style="height: {Math.max(2, Math.round((p.value / max) * 100))}%; background: {p.value >
+						0
 							? fillColor(colorKey)
 							: 'color-mix(in srgb, var(--muted) 50%, transparent)'}"
 						onpointerenter={(e) => tip.enter(e, wrap, label(p), fmtShort(p.key))}

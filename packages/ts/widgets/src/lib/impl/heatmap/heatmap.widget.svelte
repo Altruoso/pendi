@@ -218,7 +218,8 @@
 				>
 					{fmtVal(todayVal)}
 				</span>
-				<span class="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">{tracker.name}</span>
+				<span class="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">{tracker.name}</span
+				>
 			</button>
 			<div class="min-h-0 w-full flex-1">{@render body(false, false)}</div>
 		</div>

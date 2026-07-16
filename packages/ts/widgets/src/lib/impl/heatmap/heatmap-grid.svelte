@@ -7,14 +7,7 @@
 	// helper: with a `target` (the daily goal) days are judged against it; without,
 	// they're judged relative to their own distribution. `onPick` makes each day a
 	// tappable/keyboard-navigable button (roving tabindex + arrow keys).
-	import {
-		weekColumns,
-		stats,
-		fmtShort,
-		type ISODate,
-		MONTH_LABELS,
-		parseISO
-	} from './cells.js';
+	import { weekColumns, stats, fmtShort, type ISODate, MONTH_LABELS, parseISO } from './cells.js';
 	import { cellVisual, type ShadeContext } from './palette.js';
 	import { createTip } from './tip.svelte.js';
 	import ChartTip from './chart-tip.svelte';

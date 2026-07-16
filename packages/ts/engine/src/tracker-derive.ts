@@ -67,7 +67,9 @@ export interface TrackerDerivePorts {
     kind?: string,
   ): Promise<Array<{ createdAt: string }>>;
   /** A pursuit's progress log (or null if it isn't this user's). */
-  pursuit(ref: string): Promise<{ log: Array<{ at: string; delta: number }> } | null>;
+  pursuit(
+    ref: string,
+  ): Promise<{ log: Array<{ at: string; delta: number }> } | null>;
   /** A project's work log (or null if it isn't this user's). */
   project(
     ref: string,
@@ -204,12 +206,10 @@ async function deriveSources(
       .map((s) => s.ref)
       .filter((r): r is string => typeof r === "string");
     const perRef = refs.length
-      ? await ports
-          .counterSeries(kind, refs, from, to)
-          .catch((e) => {
-            ports.warn?.(`tracker: capture read failed for ${kind}: ${e}`);
-            return {} as Record<string, Record<string, number>>;
-          })
+      ? await ports.counterSeries(kind, refs, from, to).catch((e) => {
+          ports.warn?.(`tracker: capture read failed for ${kind}: ${e}`);
+          return {} as Record<string, Record<string, number>>;
+        })
       : {};
     let aggPromise: Promise<Record<string, number>> | undefined;
     const aggForRefless = () =>
@@ -289,7 +289,11 @@ async function deriveDated(
       );
     }
     case "library": {
-      const rows = await ports.libraryCreated(fromTs, toTs, signal.filter?.kind);
+      const rows = await ports.libraryCreated(
+        fromTs,
+        toTs,
+        signal.filter?.kind,
+      );
       return bucketByDay(
         rows.map((r) => ({ at: r.createdAt })),
         tz,

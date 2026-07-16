@@ -60,10 +60,15 @@ describe("deriveTrackerSpec — capture batching", () => {
     expect(out).toEqual({ "2026-07-15": 2 });
     // ONE query for the whole kind, carrying both refs — not one per ref.
     expect(counterSeries).toHaveBeenCalledTimes(1);
-    expect(counterSeries).toHaveBeenCalledWith("rhythm", ["r1", "r2"], FROM, TO);
+    expect(counterSeries).toHaveBeenCalledWith(
+      "rhythm",
+      ["r1", "r2"],
+      FROM,
+      TO,
+    );
   });
 
-  it("a ref-less captured spec reads the kind aggregate under the \"\" key", async () => {
+  it('a ref-less captured spec reads the kind aggregate under the "" key', async () => {
     const counterSeries = vi.fn(async () => ({ "": { "2026-07-15": 4 } }));
     const spec: TrackerSignalSpec = {
       system: "media",
@@ -83,7 +88,7 @@ describe("deriveTrackerSpec — capture batching", () => {
 });
 
 describe("deriveTrackerSpec — media filter expansion", () => {
-  it("expands an \"any anime\" filter to its shows and folds by presence", async () => {
+  it('expands an "any anime" filter to its shows and folds by presence', async () => {
     const counterSeries = vi.fn(async () => ({
       m1: { "2026-07-15": 2 },
       m3: {},
