@@ -1202,6 +1202,7 @@
 				block={editorBlock}
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
+				places={profile?.places ?? []}
 				onsaved={buildDay}
 				onEdited={async (block, fields) => {
 					// A project block's edited MINUTES flow back to the step's

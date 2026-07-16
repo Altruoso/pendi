@@ -4,6 +4,7 @@
 		TimeKind,
 		ActivityType,
 		ClockTime,
+		type KnownPlace,
 		type NatureTag,
 		type PlanBlock,
 		type TaskAppeal
@@ -36,6 +37,7 @@
 		block = null,
 		defaultStartMin = 540,
 		prefill = null,
+		places = [],
 		onsaved,
 		onEdited
 	}: {
@@ -45,6 +47,8 @@
 		defaultStartMin?: number;
 		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
+		/** The profile's known places (arrival check-ins). Empty hides the field. */
+		places?: KnownPlace[];
 		onsaved: () => void;
 		/** After a this-day edit of an existing block, before the refresh —
 		 *  the page mirrors project-block minutes back onto the step's pin. */
@@ -98,6 +102,10 @@
 	function toggleAppeal(v: TaskAppeal) {
 		appeal = appeal === v ? undefined : v;
 	}
+	// Where this happens — a saved place ref, so arriving there can check the
+	// block in. Kept outside the superform zod like natures/appeal ('' = none).
+	let placeId = $state('');
+	const placeLabel = $derived(places.find((p) => p.id === placeId)?.label ?? 'None');
 	const WEEKDAYS: { v: Weekday; l: string }[] = [
 		{ v: 'MO', l: 'Mon' },
 		{ v: 'TU', l: 'Tue' },
@@ -129,7 +137,8 @@
 				durationMin: Number(f.data.durationMin),
 				goal: f.data.goal || undefined,
 				natures: natures.length ? natures : undefined,
-				appeal
+				appeal,
+				placeId: placeId || undefined
 			};
 			busy = true;
 			try {
@@ -175,6 +184,7 @@
 		$formData.goal = f.goal ?? '';
 		natures = f.natures ?? [];
 		appeal = f.appeal;
+		placeId = f.placeId ?? '';
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -346,6 +356,27 @@
 			<Label>Goal (optional)</Label>
 			<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
 		</div>
+
+		{#if places.length}
+			<div class="space-y-1">
+				<Label>Place (optional)</Label>
+				<Select.Root type="single" bind:value={placeId}>
+					<Select.Trigger class="w-full min-w-0">
+						<span class="truncate">{placeLabel}</span>
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="" label="None" />
+						{#each places as p (p.id)}
+							<Select.Item value={p.id} label={p.label} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
+				<p class="text-xs text-muted-foreground">
+					Arriving here during this block earns a gentle "mark it done?". Manage places in Settings
+					→ Places.
+				</p>
+			</div>
+		{/if}
 
 		<!-- Repeat (add) / scope (edit a recurring event) -->
 		{#if !block}
