@@ -15,6 +15,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
+	import InfoHint from '@pendi/ui/info-hint';
 	import { cn } from '@pendi/ui/utils';
 	import {
 		ChevronDown,
@@ -68,7 +69,7 @@
 		{ v: 'year', l: 'Year' }
 	] as const;
 	const SURFACES: { v: TrackerSource; l: string; hint: string }[] = [
-		{ v: 'derived', l: 'From my activity', hint: 'Already tracked — just pick what to show.' },
+		{ v: 'derived', l: 'From my activity', hint: 'Already tracked. Just pick what to show.' },
 		{ v: 'manual', l: 'I log it', hint: 'Tap to add each day; edit any past day.' },
 		{ v: 'external', l: 'External', hint: 'Fed by an outside app or script.' }
 	];
@@ -124,6 +125,19 @@
 	);
 	const canFold = $derived(
 		include === 'group' || include === 'filter' || (include === 'specific' && sRefs.length > 1)
+	);
+	// The unit a "daily goal" is counted in. For a self-logged/external tracker it's
+	// whatever unit the user typed; for an ambient signal it's the signal's own unit
+	// (min / episodes / messages…) — EXCEPT when it folds sources by "Did any" (a 0/1
+	// presence) or "How many" (a count of active sources), where the number isn't in
+	// that unit, so we show none rather than mislabel it. Empty when there isn't one.
+	const foldChangesUnit = $derived(canFold && (sFold === 'any' || sFold === 'distinct'));
+	const effectiveUnit = $derived(
+		surface !== 'derived' ? fUnit.trim() : foldChangesUnit ? '' : (signalDef?.unit ?? '')
+	);
+	// What the "daily goal" field actually does, in plain language (shown on the info hint).
+	const goalHint = $derived(
+		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time.`
 	);
 
 	let wasOpen = false;
@@ -565,8 +579,16 @@
 			</div>
 		{/if}
 		<div class="space-y-1.5">
-			<span class="text-[11px] font-medium text-muted-foreground">Daily goal (optional)</span>
-			<Input type="number" min="0" bind:value={fTarget} placeholder="e.g. 2" />
+			<div class="flex items-center gap-1">
+				<span class="text-[11px] font-medium text-muted-foreground">Daily goal (optional)</span>
+				<InfoHint label="What is a daily goal?" text={goalHint} />
+			</div>
+			<div class="flex items-center gap-2">
+				<Input type="number" min="0" bind:value={fTarget} placeholder="e.g. 2" class="flex-1" />
+				{#if effectiveUnit}
+					<span class="shrink-0 text-xs text-muted-foreground">{effectiveUnit}</span>
+				{/if}
+			</div>
 		</div>
 	</div>
 {/snippet}
