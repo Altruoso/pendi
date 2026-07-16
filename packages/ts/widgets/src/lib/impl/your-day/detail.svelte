@@ -200,6 +200,7 @@
 			recWake={v.recWake}
 			recWakeHint={v.recWakeHint}
 			hour12={v.hour12}
+			placeLabels={v.placeLabels}
 			now
 			onEdit={v.editBlock}
 			onMove={v.moveBlock}

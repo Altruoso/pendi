@@ -344,6 +344,8 @@ export interface DayView {
 	recWake?: string;
 	recWakeHint?: string;
 	hour12: boolean;
+	/** KnownPlace id → label for the timeline's quiet place chips. */
+	placeLabels?: Record<string, string>;
 	/** The next upcoming block, pre-formatted for the "Up next" card. */
 	upNext: { uid: string; title: string; startLabel: string } | null;
 	/** The "Ask Pendi to plan" chat route (the AI is the optional fast path). */
