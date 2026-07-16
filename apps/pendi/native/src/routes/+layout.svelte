@@ -13,6 +13,7 @@
 	import {
 		api,
 		appLock,
+		arrival,
 		auth,
 		health,
 		prefs,
@@ -77,6 +78,7 @@
 		// run only — a saved choice always wins).
 		prefs.init(IS_APPLE ? { theme: 'system', appFont: 'apple' } : undefined);
 		void health.init(); // non-blocking; inert off mobile
+		void arrival.init(); // arrival check-ins (location); inert off mobile
 		void appLock.init(); // load the app-lock opt-in + availability (never prompts)
 		if (conn.configured) {
 			if (conn.mode !== 'local') void auth.restore();

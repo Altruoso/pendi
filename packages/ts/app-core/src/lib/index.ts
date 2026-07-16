@@ -12,6 +12,7 @@ export {
 export { health, type HealthStatus } from './health.svelte';
 export type * from './health-bridge.js';
 export type * from './geolocation-bridge.js';
+export { arrival, type ArrivalStatus, type PendingCheckin } from './arrival.svelte';
 export type * from './iap-bridge.js';
 export { appLock } from './lock.svelte';
 export type * from './lock-bridge.js';
