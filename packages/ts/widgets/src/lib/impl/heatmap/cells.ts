@@ -111,11 +111,14 @@ export function p90(values: number[]): number {
 	return nz[idx] || nz[nz.length - 1] || 1;
 }
 
-/** The value that maps to the DARKEST level. Prefer an explicit daily target,
- *  else the p90 of observed counts (never 0). */
+/** The value that maps to FULL intensity. Prefer an explicit daily target; else the
+ *  MAX observed count, so the busiest day is the reference and lighter days shade down
+ *  in proportion to HOW MUCH was done. (The old p90 clipped the scale to the modal
+ *  value, so on a tracker where most days share one count — e.g. +1 a day — every
+ *  performed day maxed out: binary "done / not done" instead of graded.) Never 0. */
 export function colorScale(counts: Record<ISODate, number>, target?: number): number {
 	if (target && target > 0) return target;
-	return Math.max(1, p90(Object.values(counts)));
+	return Math.max(1, ...Object.values(counts));
 }
 
 /** Bucket a value into 0..4. 0 stays empty; anything positive is at least 1 so a
