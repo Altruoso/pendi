@@ -224,18 +224,19 @@ class ArrivalStore {
 			.sort((a, b) => minutesOf(a.start) - minutesOf(b.start))
 			.slice(0, MAX_SCHEDULED);
 
-		const desired = new Map<string, PlanBlock>();
-		for (const b of candidates) desired.set(`${today}:${b.uid}`, b);
+		const desired: Record<string, PlanBlock> = Object.fromEntries(
+			candidates.map((b) => [`${today}:${b.uid}`, b])
+		);
 
 		// Cancel ledger entries no longer wanted (edited away, marked done…).
-		const stale = Object.entries(this.scheduled).filter(([key]) => !desired.has(key));
+		const stale = Object.entries(this.scheduled).filter(([key]) => !(key in desired));
 		if (stale.length) {
 			await notif?.cancelLocal?.(stale.map(([, id]) => id)).catch(() => {});
 			for (const [key] of stale) delete this.scheduled[key];
 		}
 
 		if (notif?.scheduleLocal) {
-			for (const [key, block] of desired) {
+			for (const [key, block] of Object.entries(desired)) {
 				const place = placeById.get(block.placeId!)!;
 				const id = notificationId(`arrival:${key}`);
 				const startMin = minutesOf(block.start);
