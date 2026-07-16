@@ -1,6 +1,7 @@
-import { MediaRelease, TrackedMedia } from "@pendi/types";
+import { MediaRelease, TrackedMedia, localDayISO } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 import type { DbHandle } from "../db-handle";
+import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, meta, watchedEpisodes, completedAt, addedAt`;
@@ -76,12 +77,16 @@ export class TrackedMediaRepository extends BaseRepository {
     if (tracksEpisodes) {
       const delta = (patch.watchedEpisodes as number[]).length - priorCount;
       if (delta > 0) {
-        const day = opts?.captureDay ?? new Date().toISOString().slice(0, 10);
-        await this.db.query(
-          `UPSERT type::record('activity_counter', [$u, 'media', $r, $d])
-             SET user = $u, kind = 'media', ref = $r, day = $d,
-                 count = (count ?? 0) + $delta, updatedAt = $t;`,
-          { u: userId, r: id, d: day, delta, t: new Date().toISOString() },
+        // ONE shared capture write (add-only, clamped) — never a hand-rolled UPSERT,
+        // so this door can't drift from the rhythm/mark doors. `captureDay` is the
+        // client's LOCAL day; the fallback is defensive (both callers supply it).
+        const day = opts?.captureDay ?? localDayISO();
+        await new ActivityCounterRepository(this.handle).record(
+          userId,
+          "media",
+          id,
+          day,
+          delta,
         );
       }
     }

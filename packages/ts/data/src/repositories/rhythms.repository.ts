@@ -1,5 +1,6 @@
 import { Rhythm } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
@@ -21,11 +22,14 @@ export class RhythmRepository extends BaseRepository {
     rhythmId: string,
     day: string,
   ): Promise<void> {
-    await this.db.query(
-      `UPSERT type::record('activity_counter', [$u, 'rhythm', $r, $d])
-         SET user = $u, kind = 'rhythm', ref = $r, day = $d,
-             count = (count ?? 0) + 1, updatedAt = $t;`,
-      { u: userId, r: rhythmId, d: day, t: new Date().toISOString() },
+    // ONE shared capture write (add-only, clamped) — the same door media/mark use,
+    // so tracking can never drift from the tick.
+    await new ActivityCounterRepository(this.handle).record(
+      userId,
+      "rhythm",
+      rhythmId,
+      day,
+      1,
     );
   }
 

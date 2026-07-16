@@ -1458,6 +1458,9 @@ export type TrackedMedia = z.infer<typeof TrackedMedia>;
 export const UpdateTrackedRequest = z.object({
   watchedEpisodes: z.array(z.number().int().min(1)).optional(),
   completed: z.boolean().optional(),
+  /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
+   *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
+  captureDay: z.iso.date().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
 
@@ -3983,10 +3986,6 @@ export function journalPreview(content: string): string {
 // same tracker id sees the same live data. Edits are retroactive AND future: set
 // any date key. The heatmap/histogram/line widget is just a VIEW over this.
 
-/** Where a tracker's numbers come from.
- *  - `self`     : the user logs them by hand (fully editable).
- *  - `activity` : derived read-only from the day-plan history (adherence etc.).
- *  - `api`      : ingested from an external caller (documented shape below). */
 /** How a tracker's counts are produced:
  *  - `manual`   : the user taps to log (the off-app metrics — water, pushups).
  *  - `derived`  : computed on read from an ambient app signal (see {@link TrackerSignalSpec}).
@@ -4021,7 +4020,6 @@ export const TrackerSystem = z.enum([
   "reactions",
   "stories",
   "media",
-  "tree",
 ]);
 export type TrackerSystem = z.infer<typeof TrackerSystem>;
 
@@ -4029,7 +4027,6 @@ export type TrackerSystem = z.infer<typeof TrackerSystem>;
  *  usable by any signal whose catalog `refKind` matches. */
 export const TrackerRefKind = z.enum([
   "conversation",
-  "circle",
   "pursuit",
   "project",
   "rhythm",
@@ -4044,10 +4041,6 @@ export type TrackerRefKind = z.infer<typeof TrackerRefKind>;
  *  distinct-active count ("how many of them"), or peak. */
 export const TrackerAggregate = z.enum(["sum", "any", "distinct", "max"]);
 export type TrackerAggregate = z.infer<typeof TrackerAggregate>;
-
-/** How multiple manual logs on the SAME day combine into that day's value. */
-export const TrackerAggregation = z.enum(["sum", "max", "last"]);
-export type TrackerAggregation = z.infer<typeof TrackerAggregation>;
 
 /** ONE ambient source: WHAT to observe + an optional specific `ref` (an entity /
  *  counterparty) XOR a `filter` (a dynamic set the server resolves per-system,
@@ -4319,6 +4312,16 @@ export function trackerSignalDef(
   );
 }
 
+/** Today (or any Date) as a LOCAL `YYYY-MM-DD` — the one canonical day helper for
+ *  the tracker system. The `activity_counter` capture table and the heatmap both
+ *  bucket by the user's LOCAL day, so a capture/tracker day must come from HERE,
+ *  never `new Date().toISOString().slice(0,10)` (that is the UTC day and lands an
+ *  evening action on tomorrow's cell for anyone west of UTC). */
+export function localDayISO(d: Date = new Date()): string {
+  const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /** Record an ambient activity for a captured system (the ONE sanctioned explicit
  *  mark — for commitments/amenities, which have no other interaction to observe).
  *  `ref` is the entity id (amenity: its label); `day` defaults to today. */
@@ -4326,7 +4329,9 @@ export const MarkActivityRequest = z.object({
   system: TrackerSystem,
   ref: z.string().min(1).max(160),
   day: z.iso.date().optional(),
-  delta: z.number().int().optional(),
+  // Add-only: a mark records a doing, so the delta must be positive (the
+  // `activity_counter` never decrements). Defaults to +1 server-side.
+  delta: z.number().int().positive().optional(),
 });
 export type MarkActivityRequest = z.infer<typeof MarkActivityRequest>;
 
@@ -4336,6 +4341,16 @@ export const CAPTURED_SYSTEMS: readonly TrackerSystem[] = [
   "commitment",
   "amenity",
   "media",
+];
+
+/** Systems the ONE sanctioned explicit mark (`POST /tracker/mark`) may write:
+ *  commitments and amenities, which have no other interaction to observe. A
+ *  strict subset of {@link CAPTURED_SYSTEMS} — `rhythm` and `media` are captured
+ *  automatically as a repository side-effect, so they must NOT get a second,
+ *  hand-driven write door (that would double-count). */
+export const MARKABLE_SYSTEMS: readonly TrackerSystem[] = [
+  "commitment",
+  "amenity",
 ];
 
 /** The dated series, blob-encoded. `counts` maps a local `YYYY-MM-DD` to that
@@ -4363,7 +4378,6 @@ export const Tracker = z.object({
   /** Optional daily goal — drives the heatmap color ceiling AND the
    *  "you haven't hit this in N days" nudge. */
   target: z.number().nonnegative().optional(),
-  aggregation: TrackerAggregation.default("sum"),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime().optional(),
   data: TrackerData.default({ counts: {} }),
@@ -4397,7 +4411,6 @@ export const CreateTrackerRequest = z.object({
   signal: TrackerSignalSpec.optional(),
   activityMetric: z.string().max(48).optional(),
   target: z.number().nonnegative().optional(),
-  aggregation: TrackerAggregation.optional(),
 });
 export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
 

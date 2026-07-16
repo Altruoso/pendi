@@ -12,7 +12,10 @@ import { BaseRepository } from "../base.repository";
 export class ActivityCounterRepository extends BaseRepository {
   protected tableName = "activity_counter";
 
-  /** Add `delta` to one (user, kind, ref, day) bucket. The single shared write. */
+  /** Add `delta` to one (user, kind, ref, day) bucket. The single shared write.
+   *  ADD-ONLY: delta is floored to a positive integer so the counter can never be
+   *  decremented, whatever the caller passes (the tracker's load-bearing invariant).
+   *  A non-positive delta is a no-op. */
   async record(
     userId: string,
     kind: string,
@@ -20,6 +23,8 @@ export class ActivityCounterRepository extends BaseRepository {
     day: string,
     delta: number,
   ): Promise<void> {
+    const inc = Math.max(0, Math.trunc(delta));
+    if (inc <= 0) return;
     await this.db.query(
       `UPSERT type::record('activity_counter', [$u, $k, $r, $d])
          SET user = $u, kind = $k, ref = $r, day = $d,
@@ -30,7 +35,7 @@ export class ActivityCounterRepository extends BaseRepository {
         k: kind,
         r: ref,
         d: day,
-        delta,
+        delta: inc,
         t: new Date().toISOString(),
       },
     );

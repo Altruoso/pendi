@@ -127,6 +127,7 @@ import {
   type UpdateJournalRequest,
   Tracker,
   TrackerGroup,
+  localDayISO,
   type CreateTrackerRequest,
   type UpdateTrackerRequest,
   type IngestTrackerRequest,
@@ -948,8 +949,11 @@ export class PendiClient {
     id: string,
     input: UpdateTrackedRequest,
   ): Promise<TrackedMedia> {
+    // Stamp the client's LOCAL day so the "episodes watched/day" capture buckets
+    // on the right calendar day (the server has no way to know the client's tz).
+    const body = { ...input, captureDay: input.captureDay ?? localDayISO() };
     return TrackedMedia.parse(
-      await this.patch(`/media/track/${encodeURIComponent(id)}`, input),
+      await this.patch(`/media/track/${encodeURIComponent(id)}`, body),
     );
   }
 
@@ -1355,9 +1359,13 @@ export class PendiClient {
     await this.del(`/tracker/groups/${encodeURIComponent(id)}`);
   }
 
-  /** Record an explicit ambient mark (commitment attended / amenity used). */
+  /** Record an explicit ambient mark (commitment attended / amenity used). Stamps
+   *  the client's LOCAL day so the capture lands on the right calendar day. */
   async markActivity(input: MarkActivityRequest): Promise<void> {
-    await this.post(`/tracker/mark`, input);
+    await this.post(`/tracker/mark`, {
+      ...input,
+      day: input.day ?? localDayISO(),
+    });
   }
 
   /** Persist a drag-to-reorder: the shelf's ids in their new order. */

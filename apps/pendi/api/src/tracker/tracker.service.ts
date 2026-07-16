@@ -68,7 +68,6 @@ export class TrackerService {
       signal: req.signal,
       activityMetric: req.activityMetric,
       target: req.target,
-      aggregation: req.aggregation ?? 'sum',
       createdAt: now,
       updatedAt: now,
       data: { counts: {} },

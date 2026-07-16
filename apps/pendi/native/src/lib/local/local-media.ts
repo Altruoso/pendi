@@ -204,10 +204,15 @@ export function makeLocalMedia(
 			} else {
 				completedAt = row.completedAt ?? null;
 			}
-			const updated = await repos.trackedMedia.updateProgress(LOCAL_USER, id, {
-				watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
-				completedAt
-			});
+			const updated = await repos.trackedMedia.updateProgress(
+				LOCAL_USER,
+				id,
+				{
+					watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
+					completedAt
+				},
+				{ captureDay: core.todayStr() }
+			);
 			if (!updated) throw new Error('Not tracking that');
 			return updated;
 		},

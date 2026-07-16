@@ -786,7 +786,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				signal: input.signal,
 				activityMetric: input.activityMetric,
 				target: input.target,
-				aggregation: input.aggregation ?? 'sum',
 				createdAt: nowIso(),
 				updatedAt: nowIso(),
 				data: { counts: {} }

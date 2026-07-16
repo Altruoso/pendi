@@ -12,10 +12,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  CAPTURED_SYSTEMS,
   CreateTrackerGroupRequest,
   CreateTrackerRequest,
   IngestTrackerRequest,
+  MARKABLE_SYSTEMS,
   MarkActivityRequest,
   TrackerSystem,
   UpdateTrackerGroupRequest,
@@ -71,7 +71,9 @@ export class TrackerController {
   ): Promise<{ ok: true }> {
     const parsed = MarkActivityRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    if (!CAPTURED_SYSTEMS.includes(parsed.data.system)) {
+    if (!MARKABLE_SYSTEMS.includes(parsed.data.system)) {
+      // rhythm/media are captured automatically; only commitment/amenity accept a
+      // hand mark (they have no other interaction to observe).
       throw new BadRequestException('System is not manually markable');
     }
     await this.trackers.mark(

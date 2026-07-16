@@ -147,10 +147,15 @@ export class MediaController {
     } else {
       completedAt = row.completedAt ?? null;
     }
-    const updated = await this.trackedRepo.updateProgress(userId, id, {
-      watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
-      completedAt,
-    });
+    const updated = await this.trackedRepo.updateProgress(
+      userId,
+      id,
+      {
+        watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
+        completedAt,
+      },
+      { captureDay: parsed.data.captureDay },
+    );
     if (!updated) throw new NotFoundException('Not tracking that');
     return updated;
   }
