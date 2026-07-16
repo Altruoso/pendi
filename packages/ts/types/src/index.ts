@@ -2750,6 +2750,100 @@ export const MessageEmbed = z.object({
 export type MessageEmbed = z.infer<typeof MessageEmbed>;
 
 /**
+ * A known video/audio provider → an embeddable iframe `src`. Pure + dependency-
+ * free, so ONE table drives both the server embed service (which unfurls DM /
+ * circle links) AND the client chat renderers (which unfurl links the AI chat
+ * would otherwise show as plain text). The captured id is validated by the regex,
+ * so the resulting `src` is always an allowlist-computed URL — never raw text.
+ * `host` is the page the iframe rides on (Twitch/Kick require it as `parent`).
+ */
+export const VIDEO_EMBED_RULES: {
+  match: RegExp;
+  embed: (m: RegExpExecArray, host: string) => string;
+}[] = [
+  {
+    match:
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/,
+    // Privacy-enhanced host: it sets fewer referrer/consent gates than
+    // www.youtube.com, which is friendlier to embedded WebViews (Tauri) and to
+    // per-video embed policies — the common cause of "the player just won't load".
+    embed: (m) => `https://www.youtube-nocookie.com/embed/${m[1]}`,
+  },
+  {
+    match: /vimeo\.com\/(?:video\/)?(\d+)/,
+    embed: (m) => `https://player.vimeo.com/video/${m[1]}`,
+  },
+  {
+    match: /dailymotion\.com\/video\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://www.dailymotion.com/embed/video/${m[1]}`,
+  },
+  {
+    match: /clips\.twitch\.tv\/([a-zA-Z0-9_-]+)/,
+    embed: (m, host) =>
+      `https://clips.twitch.tv/embed?clip=${m[1]}&parent=${host}`,
+  },
+  {
+    match: /twitch\.tv\/videos\/(\d+)/,
+    embed: (m, host) =>
+      `https://player.twitch.tv/?video=${m[1]}&parent=${host}`,
+  },
+  {
+    match: /streamable\.com\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://streamable.com/e/${m[1]}`,
+  },
+  {
+    match: /kick\.com\/[^/]+\/clips\/([a-zA-Z0-9_-]+)/,
+    embed: (m) => `https://kick.com/embed/clip/${m[1]}`,
+  },
+  {
+    match:
+      /(?:open\.)?spotify\.com\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/,
+    embed: (m) => `https://open.spotify.com/embed/${m[1]}/${m[2]}`,
+  },
+];
+
+/** Map a URL to an embeddable iframe src (or undefined). Pure; shared server+client. */
+export function resolveVideoEmbed(
+  url: string,
+  host = "localhost",
+): string | undefined {
+  for (const rule of VIDEO_EMBED_RULES) {
+    const m = rule.match.exec(url);
+    if (m) return rule.embed(m, host);
+  }
+  return undefined;
+}
+
+/** Match http(s) URLs in free text (a message body or an AI reply). */
+export const URL_RE = /https?:\/\/[^\s<>"')]+/g;
+
+/**
+ * Detect embeddable video/audio URLs in free text → embed cards (`{ url, embedUrl }`),
+ * deduped by iframe src and capped. This is what lets the AI chat show a real player
+ * for a link Pendi mentions (the DM/circle path unfurls the same links server-side).
+ * Every `embedUrl` is an allowlist-computed src from a captured id, so it is safe to
+ * put straight into an `<iframe src>` — the model's raw text never becomes the src.
+ */
+export function detectVideoEmbeds(
+  text: string,
+  host = "localhost",
+  cap = 2,
+): MessageEmbed[] {
+  const urls = text.match(URL_RE);
+  if (!urls) return [];
+  const out: MessageEmbed[] = [];
+  const seen = new Set<string>();
+  for (const url of urls) {
+    const embedUrl = resolveVideoEmbed(url, host);
+    if (!embedUrl || seen.has(embedUrl)) continue;
+    seen.add(embedUrl);
+    out.push({ url, embedUrl });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/**
  * A denormalized snapshot of the message being replied to — frozen at send time
  * (like WhatsApp), so the quote renders with no extra fetch and survives the
  * parent later being edited or deleted.

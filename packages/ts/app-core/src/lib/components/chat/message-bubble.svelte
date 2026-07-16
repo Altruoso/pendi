@@ -12,6 +12,7 @@
 		CornerUpRight
 	} from '@lucide/svelte';
 	import ReactionPicker from './reaction-picker.svelte';
+	import MessageEmbedCard from './message-embed.svelte';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { cn } from '@pendi/ui/utils';
@@ -211,67 +212,7 @@
 	{#if message.embeds?.length}
 		<div class="mt-1.5 flex flex-col gap-1.5">
 			{#each message.embeds as e (e.url)}
-				<div
-					class="relative w-full overflow-hidden rounded-lg border border-l-2 border-l-primary bg-background/50"
-				>
-					{#if isOwn && onclearembeds}
-						<button
-							type="button"
-							onclick={onclearembeds}
-							aria-label="Remove link preview"
-							class="absolute top-1.5 right-1.5 z-10 rounded-full bg-background/80 p-1 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-destructive"
-						>
-							<X class="size-3.5" />
-						</button>
-					{/if}
-					<!-- Media on top (card convention): no awkward empty band between
-					     the header text and the thumbnail. -->
-					{#if e.embedUrl}
-						<div class="aspect-video w-full bg-muted">
-							<iframe
-								src={e.embedUrl}
-								title={e.title ?? 'Embedded media'}
-								loading="lazy"
-								class="size-full"
-								frameborder="0"
-								allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-								allowfullscreen
-							></iframe>
-						</div>
-					{:else if e.thumbnailUrl}
-						<img
-							src={e.thumbnailUrl}
-							alt=""
-							loading="lazy"
-							referrerpolicy="no-referrer"
-							class="aspect-video w-full object-cover"
-						/>
-					{/if}
-					<!-- Only render the text block when there's actual OG/oEmbed data,
-					     so a metadata-less embed doesn't leave an empty band. -->
-					{#if e.siteName || e.title || e.description}
-						<div class="px-2.5 py-2">
-							{#if e.title}
-								<a
-									href={e.url}
-									target="_blank"
-									rel="noopener"
-									class="line-clamp-2 text-sm font-semibold leading-snug text-foreground hover:text-primary hover:underline"
-								>
-									{e.title}
-								</a>
-							{/if}
-							{#if e.description && !e.embedUrl}
-								<p class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
-									{e.description}
-								</p>
-							{/if}
-							{#if e.siteName}<p class="mt-1 text-[11px] text-muted-foreground">
-									{e.siteName}
-								</p>{/if}
-						</div>
-					{/if}
-				</div>
+				<MessageEmbedCard embed={e} {isOwn} onclear={onclearembeds} />
 			{/each}
 		</div>
 	{/if}
