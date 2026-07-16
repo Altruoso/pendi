@@ -40,6 +40,7 @@ export * from "./urgency.js";
 export * from "./cycle-donut.js";
 export * from "./pursuit-context.js";
 export * from "./health-context.js";
+export * from "./arrival.js";
 export { today, todayInTz, addDays, blockSlug } from "./time.js";
 
 /**
