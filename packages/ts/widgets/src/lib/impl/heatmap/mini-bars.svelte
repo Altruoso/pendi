@@ -1,10 +1,11 @@
 <script lang="ts">
-	// A tiny histogram: one bar per bucket, height ∝ value. The MOST RECENT bucket
-	// sits flush-LEFT and fully crisp (that's the value you glance at); older buckets
-	// trail off to the right and fade out, so the fade reads as "history continues →".
-	// Bars have a MIN width so they never squeeze into slivers — when the box can't
-	// hold them all the row scrolls RIGHT to reveal the past; on a wide box the bars
-	// simply flex to fill it, so it reads full at every size.
+	// A tiny histogram: one bar per bucket, height ∝ value. The MOST RECENT bucket is
+	// FIRST (left); older buckets extend to the right. Both edges fade so the row reads
+	// as a window you scroll through — the content is inset by the fade width so the
+	// newest bar sits just clear of the left fade (crisp, the value you glance at) while
+	// bars scrolling past either edge dissolve. Bars have a MIN width so they never
+	// squeeze into slivers — when the box can't hold them all the row scrolls to reveal
+	// the past; on a wide box the bars flex to fill it, so it reads full at every size.
 	import type { SeriesPoint } from './cells.js';
 	import { fillColor } from './palette.js';
 
@@ -26,7 +27,7 @@
 	// Label only a few ticks so the axis never crowds.
 	const tickEvery = $derived(Math.max(1, Math.ceil(ordered.length / 6)));
 
-	const FADE = 16; // px of right-edge fade / scroll runway
+	const FADE = 16; // px of edge fade on BOTH sides (+ matching inset as scroll runway)
 	let scroller = $state<HTMLElement | null>(null);
 	// Keep the newest (left-most) bucket in view whenever the data changes.
 	$effect(() => {
@@ -39,9 +40,9 @@
 <div
 	bind:this={scroller}
 	class="no-sb h-full w-full overflow-x-auto overflow-y-hidden"
-	style="mask-image: linear-gradient(to right, #000 calc(100% - {FADE}px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - {FADE}px), transparent 100%);"
+	style="mask-image: linear-gradient(to right, transparent 0, #000 {FADE}px, #000 calc(100% - {FADE}px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 {FADE}px, #000 calc(100% - {FADE}px), transparent 100%);"
 >
-	<div class="flex h-full min-w-full flex-col" style="padding-right: {FADE}px">
+	<div class="flex h-full min-w-full flex-col" style="padding-inline: {FADE}px">
 		<div class="flex min-h-0 w-full flex-1 items-end gap-px">
 			{#each ordered as p (p.key)}
 				<div
