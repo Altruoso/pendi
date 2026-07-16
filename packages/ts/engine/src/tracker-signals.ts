@@ -11,7 +11,11 @@ import type { BalanceDay, TrackerAggregate } from "@pendi/types";
 
 export type LocalDay = string; // 'YYYY-MM-DD'
 
-/** The LOCAL calendar day of a UTC ISO timestamp, given the viewer's tz offset. */
+/** The LOCAL calendar day of a UTC ISO timestamp, given the viewer's tz offset.
+ *  NOTE: one `tzOffsetMin` (the viewer's CURRENT offset) is applied across the
+ *  whole range, so a day that fell under a different offset (DST change, or the
+ *  user having since moved timezones) can land in an adjacent bucket. Acceptable
+ *  for an ambient heatmap; do not reuse this where exact historical days matter. */
 export function localDayOf(isoTs: string, tzOffsetMin: number): LocalDay {
   const ms = Date.parse(isoTs);
   if (Number.isNaN(ms)) return isoTs.slice(0, 10);
@@ -85,22 +89,6 @@ export function foldSeries(
   }
   return out;
 }
-
-/** The per-day metrics a `plan`-system signal can mirror off the balance history. */
-export interface PlanMetricDef {
-  key: string;
-  label: string;
-  unit: string;
-}
-export const PLAN_METRICS: PlanMetricDef[] = [
-  { key: "personalMin", label: "You-time", unit: "min" },
-  { key: "movementMin", label: "Movement", unit: "min" },
-  { key: "focusMin", label: "Focus", unit: "min" },
-  { key: "projectMin", label: "Project time", unit: "min" },
-  { key: "connectionMin", label: "Connection", unit: "min" },
-  { key: "leisureMin", label: "Leisure", unit: "min" },
-  { key: "adherence", label: "Plan adherence", unit: "pts" },
-];
 
 /** Map a day-plan balance window to a `{date: value}` series for a chosen metric.
  *  Minute buckets round; `adherence` counts quotas in an ok/high state. (Moved from

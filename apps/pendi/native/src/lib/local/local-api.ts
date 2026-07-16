@@ -14,8 +14,6 @@ import type {
 	CreateTrackerGroupRequest,
 	UpdateTrackerGroupRequest,
 	MarkActivityRequest,
-	TrackerSignalSpec,
-	TrackerSignal,
 	TrackerSystem,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
@@ -38,6 +36,7 @@ import {
 	TRACKER_SIGNALS
 } from '@pendi/types';
 import type { LibraryItemRow } from '@pendi/data';
+import type { TrackerDerivePorts } from '@pendi/engine';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import type { Surreal } from 'surrealdb';
 import { byok } from '../byok.svelte';
@@ -144,15 +143,13 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
-	// ── On-device tracker derivation (mirror of the server TrackerDeriveService) ──
-	// Single-user device: social signals (messages/reactions/stories) have no data,
-	// so they return {}. The plan branch recomputes balance per day (capped for
-	// responsiveness). Shares the @pendi/engine bucketing/fold helpers with the server.
-	const CAPTURED_SYSTEMS = new Set(['rhythm', 'commitment', 'amenity', 'media']);
-	const shiftDayUtc = (d: string, n: number): string => {
-		const [y, m, dd] = d.split('-').map(Number);
-		return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
-	};
+	// ── On-device tracker derivation ──
+	// The expand / dispatch / fold / clamp ORCHESTRATION is the shared engine
+	// `deriveTrackerSpec` (byte-identical to the server, so the two can't drift);
+	// this file only binds the on-device repos into its data port. Single-user
+	// device: social signals (messages/reactions/stories) have no data, so those
+	// ports return []. The plan branch recomputes balance per day (capped for
+	// responsiveness).
 	async function localBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
 		const profile = await requireProfile();
 		const span = Math.round(
@@ -177,100 +174,24 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}
 		return out;
 	}
-	async function deriveOneLocal(
-		signal: TrackerSignal,
-		from: string,
-		to: string,
-		tz: number
-	): Promise<Record<string, number>> {
-		const fromTs = `${shiftDayUtc(from, -1)}T00:00:00.000Z`;
-		const toTs = `${shiftDayUtc(to, 1)}T23:59:59.999Z`;
-		switch (signal.system) {
-			case 'plan':
-				return engine.balanceToCounts(await localBalanceHistory(from, to), signal.metric);
-			case 'reader': {
-				const rows = await repos.itemReads.readBetween(LOCAL_USER, fromTs, toTs);
-				return engine.bucketByDay(
-					rows.map((r) => ({ at: r.readAt })),
-					tz
-				);
-			}
-			case 'library': {
-				const rows = await repos.library.createdBetween(
-					LOCAL_USER,
-					fromTs,
-					toTs,
-					signal.filter?.kind
-				);
-				return engine.bucketByDay(
-					rows.map((r) => ({ at: r.createdAt })),
-					tz
-				);
-			}
-			case 'pursuit': {
-				if (!signal.ref) return {};
-				const p = await repos.pursuits.get(LOCAL_USER, signal.ref);
-				if (!p) return {};
-				const entries =
-					signal.metric === 'sessions'
-						? p.log.filter((e) => e.delta > 0).map((e) => ({ at: e.at }))
-						: p.log.filter((e) => e.delta > 0).map((e) => ({ at: e.at, value: e.delta }));
-				return engine.bucketByDay(entries, tz);
-			}
-			case 'project': {
-				if (!signal.ref) return {};
-				const pr = await repos.projects.get(LOCAL_USER, signal.ref);
-				if (!pr) return {};
-				return engine.bucketByDay(
-					pr.log.filter((e) => e.deltaMin > 0).map((e) => ({ at: e.at, value: e.deltaMin })),
-					tz
-				);
-			}
-			default:
-				if (CAPTURED_SYSTEMS.has(signal.system))
-					return repos.activityCounters.seriesByRange(
-						LOCAL_USER,
-						signal.system,
-						signal.ref,
-						from,
-						to
-					);
-				return {}; // messages/reactions/stories: no social data on a single-user device
-		}
-	}
-	async function deriveLocalSpec(
-		spec: TrackerSignalSpec,
-		from: string,
-		to: string,
-		tz: number
-	): Promise<Record<string, number>> {
-		const raw: TrackerSignal[] = [];
-		if (spec.groupId) {
-			const g = await repos.trackerGroups.get(LOCAL_USER, spec.groupId);
-			if (g)
-				for (const m of g.members)
-					raw.push({ system: spec.system, metric: spec.metric, ref: m.ref, filter: m.filter });
-		}
-		for (const s of spec.sources ?? []) raw.push(s);
-		if (raw.length === 0) raw.push({ system: spec.system, metric: spec.metric });
-		const expanded: TrackerSignal[] = [];
-		for (const s of raw) {
-			if (s.system === 'media' && s.filter && !s.ref) {
-				const list = await repos.trackedMedia.listByUser(LOCAL_USER);
-				const kind = s.filter.kind;
-				for (const m of list)
-					if (!kind || m.kind === kind)
-						expanded.push({ system: s.system, metric: s.metric, ref: m.id });
-			} else expanded.push(s);
-		}
-		const subs = await Promise.all(
-			expanded.slice(0, 500).map((s) => deriveOneLocal(s, from, to, tz).catch(() => ({})))
-		);
-		const folded = engine.foldSeries(subs, spec.aggregate);
-		const out: Record<string, number> = {};
-		for (const [d, v] of Object.entries(folded)) if (d >= from && d <= to && v > 0) out[d] = v;
-		return out;
-	}
+	// The on-device data port for the shared engine derivation. Social systems have
+	// no data on a single-user device, so those ports return [] and the engine's
+	// dispatch buckets them to an empty series (the picker also hides them).
+	const trackerPorts: TrackerDerivePorts = {
+		planBalanceHistory: (from, to) => localBalanceHistory(from, to),
+		messagesSent: async () => [],
+		reactionsGiven: async () => [],
+		storiesPosted: async () => [],
+		readsBetween: (fromTs, toTs) => repos.itemReads.readBetween(LOCAL_USER, fromTs, toTs),
+		libraryCreated: (fromTs, toTs, kind) =>
+			repos.library.createdBetween(LOCAL_USER, fromTs, toTs, kind),
+		pursuit: (ref) => repos.pursuits.get(LOCAL_USER, ref),
+		project: (ref) => repos.projects.get(LOCAL_USER, ref),
+		trackedMedia: () => repos.trackedMedia.listByUser(LOCAL_USER),
+		counterSeries: (kind, refs, from, to) =>
+			repos.activityCounters.seriesByRefs(LOCAL_USER, kind, refs, from, to),
+		group: (groupId) => repos.trackerGroups.get(LOCAL_USER, groupId)
+	};
 	async function resolveLocalRefs(
 		system: TrackerSystem
 	): Promise<Array<{ id: string; label: string }>> {
@@ -826,7 +747,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			if (!t || t.source !== 'derived') return {};
 			const withSig = trackerWithSignal(t);
 			if (!withSig.signal) return {};
-			return deriveLocalSpec(withSig.signal, from, to, tz);
+			return engine.deriveTrackerSpec(trackerPorts, withSig.signal, from, to, tz);
 		},
 		getSignalSeries: async (input: {
 			system: TrackerSystem;
@@ -836,7 +757,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			to: string;
 			tz: number;
 		}) =>
-			deriveLocalSpec(
+			engine.deriveTrackerSpec(
+				trackerPorts,
 				{
 					system: input.system,
 					metric: input.metric,

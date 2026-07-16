@@ -66,4 +66,45 @@ export class ActivityCounterRepository extends BaseRepository {
     }
     return out;
   }
+
+  /** BATCHED per-ref series for a kind over [from, to] — one round-trip instead of
+   *  one query per ref (a "family"/"any anime" tracker folds many refs). With
+   *  `refs` non-empty: `ref → day → count`, every requested ref present (empty when
+   *  it had no activity), via `ref IN` + a single `GROUP BY ref, day`. With `refs`
+   *  empty: the aggregate across ALL refs of the kind under the `""` key. Sorted in
+   *  TS; the fold needs the per-ref split kept separate (never pre-summed). */
+  async seriesByRefs(
+    userId: string,
+    kind: string,
+    refs: string[],
+    from: string,
+    to: string,
+  ): Promise<Record<string, Record<string, number>>> {
+    if (refs.length === 0) {
+      return { "": await this.seriesByRange(userId, kind, undefined, from, to) };
+    }
+    const [rows] = await this.db.query<
+      [Array<{ ref?: string; day?: string; c?: number }>]
+    >(
+      `SELECT ref, day, math::sum(count) AS c FROM activity_counter
+         WHERE user = $u AND kind = $k AND ref IN $refs
+           AND day >= $from AND day <= $to
+         GROUP BY ref, day;`,
+      { u: userId, k: kind, refs, from, to },
+    );
+    const out: Record<string, Record<string, number>> = {};
+    // Seed every requested ref so a fold sees a present-but-empty source (needed
+    // for `distinct`/`any` to count it as inactive rather than dropping it).
+    for (const ref of refs) out[ref] = {};
+    for (const row of rows ?? []) {
+      if (
+        typeof row.ref === "string" &&
+        typeof row.day === "string" &&
+        Number(row.c ?? 0) > 0
+      ) {
+        (out[row.ref] ??= {})[row.day] = Number(row.c);
+      }
+    }
+    return out;
+  }
 }
