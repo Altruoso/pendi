@@ -7,7 +7,7 @@
 	// to an empty series; the mini quietly shows an empty track, never an error.
 	import type { TrackerSystem } from '@pendi/types';
 	import { TrackerMini } from '@pendi/widgets';
-	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	let {
 		system,
@@ -16,8 +16,7 @@
 		colorKey,
 		unit,
 		windowDays = 30,
-		variant = 'sparkline',
-		refreshKey = 0
+		variant = 'sparkline'
 	}: {
 		system: TrackerSystem;
 		metric: string;
@@ -27,8 +26,6 @@
 		unit?: string;
 		windowDays?: number;
 		variant?: 'sparkline' | 'streak';
-		/** Bump to force a refetch after a capture (a rhythm tick, an episode). */
-		refreshKey?: number;
 	} = $props();
 
 	const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
@@ -44,32 +41,14 @@
 		return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 	}
 
-	let counts = $state<Record<string, number>>({});
-	let loading = $state(true);
-
-	$effect(() => {
-		refreshKey; // reactive dep: bumping it refetches after a capture
-		const end = localToday();
-		const from = shiftDay(end, -(windowDays - 1));
-		// getTimezoneOffset() is the server's bucketing convention (minutes).
-		const tz = new Date().getTimezoneOffset();
-		let cancelled = false;
-		loading = true;
-		void api
-			.getSignalSeries({ system, metric, ref: signalRef, from, to: end, tz })
-			.then((series) => {
-				if (!cancelled) counts = series;
-			})
-			.catch(() => {
-				if (!cancelled) counts = {};
-			})
-			.finally(() => {
-				if (!cancelled) loading = false;
-			});
-		return () => {
-			cancelled = true;
-		};
-	});
+	// Read from the shared signal-keyed store cache: it dedups across every mini and
+	// widget on this signal, and refreshes the moment a capture calls
+	// `invalidateSignal` — no per-view refetch plumbing. `undefined` = still loading.
+	const end = $derived(localToday());
+	const from = $derived(shiftDay(end, -(windowDays - 1)));
+	const series = $derived(trackerState.signalSeries(system, metric, signalRef, from, end));
+	const counts = $derived(series ?? {});
+	const loading = $derived(series === undefined);
 </script>
 
 <TrackerMini {counts} {colorKey} {unit} {windowDays} {variant} {loading} />

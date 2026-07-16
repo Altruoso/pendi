@@ -24,6 +24,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { formatClock } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
@@ -157,6 +158,8 @@
 				delta: sessionDelta,
 				note: 'from a scheduled session'
 			});
+			// Refresh any visible ambient pursuit mini for this pursuit.
+			trackerState.invalidateSignal('pursuit', pursuit.id);
 			logged = true;
 			toast.success(
 				updated.status === 'done'

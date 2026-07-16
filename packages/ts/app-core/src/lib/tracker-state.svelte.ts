@@ -42,6 +42,12 @@ class TrackerStateStore {
 	// Derived-series cache (for `derived` trackers): keyed `id|from|to`. Reactive.
 	#series = new SvelteMap<string, Record<string, number>>();
 	#seriesInflight = new Set<string>();
+	// Signal-keyed series cache (the reverse mini-views): keyed
+	// `system|metric|ref|from|to`. Same reactive + dedup contract as `#series`,
+	// so a rhythm row, a pursuit card and the Tracker widget over one signal all
+	// share a single fetch — and one `invalidateSignal` refreshes them together.
+	#signalSeries = new SvelteMap<string, Record<string, number>>();
+	#signalSeriesInflight = new Set<string>();
 	// Reusable groups cache.
 	#groups = $state<TrackerGroup[] | undefined>(undefined);
 	#groupsLoading = false;
@@ -113,8 +119,11 @@ class TrackerStateStore {
 				try {
 					const tz = new Date().getTimezoneOffset();
 					this.#series.set(key, await api.getTrackerSeries(id, from, to, tz));
-				} catch {
-					this.#series.set(key, {});
+				} catch (err) {
+					// Cache empty ONLY when there is no backend to retry against; a
+					// transient failure is left uncached so a later render re-fetches
+					// (never a permanently-blank track). Mirrors `resolve`.
+					if (err instanceof ServerRequiredError) this.#series.set(key, {});
 				} finally {
 					this.#seriesInflight.delete(key);
 				}
@@ -123,11 +132,60 @@ class TrackerStateStore {
 		return this.#series.get(key);
 	}
 
+	/** The derived per-day series for an ambient SIGNAL (system + metric + optional
+	 *  ref) over [from,to] — the reverse mini-views' data door. Reactive + cached +
+	 *  deduped, SHARED with every other mini/widget on the same signal (one fetch,
+	 *  one `invalidateSignal` refreshes all). Safe in a `$derived`; `undefined`
+	 *  while loading. */
+	signalSeries(
+		system: TrackerSystem,
+		metric: string,
+		ref: string | undefined,
+		from: string,
+		to: string
+	): Record<string, number> | undefined {
+		const key = `${system}|${metric}|${ref ?? ''}|${from}|${to}`;
+		if (this.#signalSeries.has(key)) return this.#signalSeries.get(key);
+		if (!this.#signalSeriesInflight.has(key)) {
+			this.#signalSeriesInflight.add(key);
+			void (async () => {
+				try {
+					const tz = new Date().getTimezoneOffset();
+					this.#signalSeries.set(
+						key,
+						await api.getSignalSeries({ system, metric, ref, from, to, tz })
+					);
+				} catch (err) {
+					if (err instanceof ServerRequiredError) this.#signalSeries.set(key, {});
+				} finally {
+					this.#signalSeriesInflight.delete(key);
+				}
+			})();
+		}
+		return this.#signalSeries.get(key);
+	}
+
 	/** Drop a tracker's cached derived series (after a signal edit) so it refetches. */
 	invalidateSeries(id: string): void {
 		for (const key of [...this.#series.keys()]) {
 			if (key.startsWith(`${id}|`)) this.#series.delete(key);
 		}
+	}
+
+	/** After an ambient CAPTURE (a rhythm tick, an episode, a pursuit log, a mark),
+	 *  drop every cached series that could reflect it: the matching signal minis (by
+	 *  system, and by ref when given), PLUS all derived tracker series (a tracker's
+	 *  spec may fold this ref and the store can't cheaply know which). Dependents
+	 *  refetch lazily on their next render. */
+	invalidateSignal(system: TrackerSystem, ref?: string): void {
+		const prefix = `${system}|`;
+		for (const key of [...this.#signalSeries.keys()]) {
+			if (!key.startsWith(prefix)) continue;
+			// key = system|metric|ref|from|to — match the ref segment when scoped.
+			if (ref && key.split('|')[2] !== ref) continue;
+			this.#signalSeries.delete(key);
+		}
+		this.#series.clear();
 	}
 
 	/** The user's reusable groups (for pickers/manager) — `undefined` while loading. */
@@ -191,8 +249,15 @@ class TrackerStateStore {
 		if (patch.signal !== undefined || patch.source !== undefined) this.invalidateSeries(id);
 		try {
 			const t = await api.updateTracker(id, patch);
-			this.#cache.set(id, t);
-			this.#syncList(id, t);
+			// A debounced `data` write may still be pending; the server row we just got
+			// back carries the PRE-write series, so keep the optimistic data while it's
+			// dirty — otherwise the pending flush would persist the stale blob and lose
+			// the just-logged day.
+			const local = this.#cache.get(id);
+			const merged =
+				local && this.#dirty.has(id) ? ({ ...t, data: local.data } as Tracker) : t;
+			this.#cache.set(id, merged);
+			this.#syncList(id, merged);
 			if (patch.signal !== undefined || patch.source !== undefined) this.invalidateSeries(id);
 		} catch {
 			/* optimistic cache stands; a later resolve re-reads */

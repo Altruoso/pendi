@@ -3,6 +3,7 @@
 	import {
 		formatCalendarDate,
 		formatDuration,
+		localDayISO,
 		type Pursuit,
 		type TrackedMedia
 	} from '@pendi/types';
@@ -34,6 +35,7 @@
 	import { api } from '$lib/api.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
 	// required pace), and the explicit one-tap log (Harkin — recording beats
@@ -67,7 +69,9 @@
 		onNudge?: (dir: -1 | 1) => void;
 	} = $props();
 
-	const today = (): string => new Date().toISOString().slice(0, 10);
+	// The user's LOCAL day — the pace/trajectory math must reckon "today" by the
+	// user's calendar, not UTC (toISOString would roll a day early west of UTC).
+	const today = (): string => localDayISO();
 
 	const d = $derived(goalDistanceOf(pursuit));
 
@@ -249,6 +253,9 @@
 					: {})
 			});
 			onChanged(updated);
+			// The logged session is a point on this pursuit's ambient signal; drop its
+			// cached series so the recent-activity mini shows it right away.
+			trackerState.invalidateSignal('pursuit', pursuit.id);
 			if (updated.status === 'done') {
 				toast.success(`"${updated.title}". Finished. Savor it.`);
 			}

@@ -21,6 +21,7 @@
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
@@ -114,6 +115,7 @@
 		marking = new Set(marking).add(a.label);
 		try {
 			await api.markActivity({ system: 'amenity', ref: a.label });
+			trackerState.invalidateSignal('amenity', a.label);
 			markedToday = new Set(markedToday).add(a.label);
 			toast.success(`Marked ${a.label} used today`);
 		} catch {

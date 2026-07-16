@@ -20,6 +20,7 @@
 	import RhythmEditor from '$lib/components/rhythm-editor.svelte';
 	import PursuitEditor from './pursuit-editor.svelte';
 	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	// The Rhythms shelf: things you like coming back to, tracked by when you last
 	// did them. The "Suggest" button ranks what's gone quiet (deterministic —
@@ -120,10 +121,6 @@
 			: [...rhythms, r];
 	}
 
-	// Bumped after a "Did it" tick so each rhythm's done-streak mini refetches the
-	// freshly-captured day (the tick writes the ambient `rhythm` signal via the repo).
-	let miniRefresh = $state(0);
-
 	// An explicit "Did it" tick, not a metadata edit: it always adds one to today's
 	// count, so a rhythm you do several times in a day is logged each time (the
 	// heatmap shows the real count). `updateRhythm` would only move the date and a
@@ -133,7 +130,9 @@
 			const updated = await api.tickRhythm(r.id, today());
 			onSaved(updated);
 			suggestions = suggestions.filter((s) => s.rhythmId !== r.id);
-			miniRefresh++;
+			// Drop just THIS rhythm's cached ambient series so its streak mini shows the
+			// fresh tick; other rows' minis keep their cache (no blanket refetch).
+			trackerState.invalidateSignal('rhythm', r.id);
 			toast.success(`Nice, ${r.label} marked done.`);
 		} catch {
 			toast.error("Couldn't update that.");
@@ -308,7 +307,6 @@
 									unit="times"
 									windowDays={30}
 									variant="streak"
-									refreshKey={miniRefresh}
 								/>
 							</div>
 						</div>

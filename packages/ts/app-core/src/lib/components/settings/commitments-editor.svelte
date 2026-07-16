@@ -24,6 +24,7 @@
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
 	import Time from '$lib/components/time.svelte';
@@ -128,6 +129,7 @@
 		marking = new Set(marking).add(c.id);
 		try {
 			await api.markActivity({ system: 'commitment', ref: c.id });
+			trackerState.invalidateSignal('commitment', c.id);
 			markedToday = new Set(markedToday).add(c.id);
 			toast.success(`Marked ${c.label} attended today`);
 		} catch {
