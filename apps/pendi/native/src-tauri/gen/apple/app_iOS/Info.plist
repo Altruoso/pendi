@@ -41,6 +41,8 @@
 	<string>Pendi reads your sleep, workouts and heart data to shape your day around your real energy. Your health data stays on this device.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Pendi writes workouts and mindful sessions you log back to Health so your records stay in one place. Your health data stays on this device.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Pendi checks your location only while you use it, to notice you arrived somewhere you planned — like the gym — and offer to check that off. Your location never leaves this device.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Pendi uses the microphone to record voice messages and to dictate what you type in chat.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -1,5 +1,5 @@
-import { isTauri } from '@tauri-apps/api/core';
-import type { NotificationsBridge } from '@pendi/app-core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { LocalNotificationInput, NotificationsBridge } from '@pendi/app-core';
 import { IS_MOBILE, TAURI_PLATFORM } from './platform';
 
 /**
@@ -40,6 +40,14 @@ export async function nativeNotificationsBridge(): Promise<NotificationsBridge |
 				handler({ data: evt.data });
 			});
 			return () => void listener.unregister();
-		}
+		},
+		// Local scheduled notifications (arrival check-ins). Raw invoke() rather
+		// than the guest-js exports: the npm package pinned here is still 0.1
+		// (0.2's dist isn't published yet) while the Rust side is git-pinned to
+		// 0.2 — the wire commands exist either way, and this keeps typechecking
+		// decoupled from the npm release.
+		scheduleLocal: (notification: LocalNotificationInput) =>
+			invoke('plugin:push-notifications|schedule_local', { notification }),
+		cancelLocal: (ids: number[]) => invoke('plugin:push-notifications|cancel_local', { ids })
 	};
 }

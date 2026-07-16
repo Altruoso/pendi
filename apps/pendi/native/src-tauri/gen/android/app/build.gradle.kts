@@ -31,7 +31,7 @@ android {
             // from secrets — see .github/workflows/android-release.yml). When it's
             // absent (e.g. `tauri android dev`), leave this config empty instead of
             // casting nulls to String — this block is evaluated at configuration
-            // time for every Gradle invocation, so the cast would crash debug too.
+            // time for every Gradle invocation, so the cast would crash debug too.ok
             val keystorePropertiesFile = rootProject.file("keystore.properties")
             if (keystorePropertiesFile.exists()) {
                 val keystoreProperties = Properties()

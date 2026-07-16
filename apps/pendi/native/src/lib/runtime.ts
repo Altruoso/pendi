@@ -3,6 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { fetch as tauriHttpFetch } from '@tauri-apps/plugin-http';
 import { conn } from './conn.svelte';
 import { nativeFetch } from './native-fetch';
+import { nativeGeolocationBridge } from './geolocation-bridge';
 import { nativeHealthBridge } from './health-bridge';
 import { nativeIapBridge } from './iap-bridge';
 import { nativeLockBridge } from './lock-bridge';
@@ -48,6 +49,7 @@ async function nativeAssetBytes(url: string): Promise<ArrayBuffer> {
 export async function initNativeRuntime(): Promise<void> {
 	const f = await nativeFetch(); // resolve the async plugin import once
 	const healthBridge = await nativeHealthBridge(); // undefined off mobile
+	const geolocationBridge = await nativeGeolocationBridge(); // undefined off mobile
 	const iapBridge = await nativeIapBridge(); // undefined off mobile
 	const navBridge = await nativeNavBridge(); // undefined off iOS/macOS
 	const lockBridge = nativeLockBridge(); // undefined off mobile
@@ -79,6 +81,7 @@ export async function initNativeRuntime(): Promise<void> {
 		// re-init below (initRuntime merges).
 		openTreeStudioExternal: IS_MOBILE ? treeStudioHandoff : undefined,
 		health: healthBridge,
+		geolocation: geolocationBridge,
 		iap: iapBridge,
 		nativeNav: navBridge,
 		lock: lockBridge,
@@ -118,6 +121,9 @@ export async function initNativeRuntime(): Promise<void> {
 			fetchImpl: () => f,
 			assetBytes: nativeAssetBytes,
 			health: healthBridge,
+			// Wired in BOTH init blocks: this local-mode re-init re-lists every
+			// bridge, and omitting one here silently drops it in on-device mode.
+			geolocation: geolocationBridge,
 			iap: iapBridge,
 			lock: lockBridge,
 			stt: sttBridge,
