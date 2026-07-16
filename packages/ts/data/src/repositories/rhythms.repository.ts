@@ -52,8 +52,9 @@ export class RhythmRepository extends BaseRepository {
     id: string,
     data: Partial<Omit<Rhythm, "id">>,
   ): Promise<Rhythm | null> {
-    // A tick sets lastDoneAt; capture only when it CHANGES to a new day, so a
-    // rename (or a re-save of the same date) never double-counts.
+    // A metadata edit may carry lastDoneAt; capture only when it CHANGES to a new
+    // day, so a rename (or a re-save of the same date) never double-counts. An
+    // explicit repeatable "did it" goes through `tick`, not here.
     const ticking = typeof data.lastDoneAt === "string";
     const prior = ticking ? await this.get(userId, id) : null;
     await this.db.query(
@@ -65,6 +66,35 @@ export class RhythmRepository extends BaseRepository {
       await this.captureDone(userId, id, data.lastDoneAt as string);
     }
     return updated;
+  }
+
+  /** An explicit "I did it" tick: ALWAYS bump the per-day counter, so several
+   *  doings in one day each count — unlike `patch`, which captures only a
+   *  lastDoneAt *change* and so treats a same-day re-mark as a no-op. Also moves
+   *  the staleness date to `day`. This is the dedicated door for the "Did it"
+   *  button; metadata edits (rename, cadence, archive) stay on `patch` and never
+   *  count. */
+  async tick(
+    userId: string,
+    id: string,
+    day: string,
+  ): Promise<Rhythm | null> {
+    // Confirm the rhythm exists and is this user's BEFORE writing (get is
+    // owner-scoped), so a tick for a missing or someone else's rhythm writes and
+    // captures nothing.
+    const prior = await this.get(userId, id);
+    if (!prior) return null;
+    // The counter always lands on the ACTUAL day done; the staleness date only ever
+    // ADVANCES — backfilling an older day still counts, but never rewinds "last done".
+    const nextDone =
+      !prior.lastDoneAt || day > prior.lastDoneAt ? day : prior.lastDoneAt;
+    await this.db.query(
+      `UPDATE rhythm SET lastDoneAt = $d, updatedAt = $t
+         WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { d: nextDone, t: new Date().toISOString(), tid: id, uid: userId },
+    );
+    await this.captureDone(userId, id, day);
+    return this.get(userId, id);
   }
 
   async remove(userId: string, id: string): Promise<void> {

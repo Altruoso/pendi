@@ -1618,6 +1618,18 @@ export class PendiClient {
     );
   }
 
+  /** An explicit "Did it" tick: repeatable within a day (each call adds one to
+   *  the day's count), unlike `updateRhythm`. `day` defaults to the server's
+   *  today; pass the user's local day to keep the count on the right date. */
+  async tickRhythm(id: string, day?: string): Promise<Rhythm> {
+    return Rhythm.parse(
+      await this.post(
+        `/rhythms/${encodeURIComponent(id)}/tick`,
+        day ? { day } : {},
+      ),
+    );
+  }
+
   async deleteRhythm(id: string): Promise<void> {
     await this.del(`/rhythms/${encodeURIComponent(id)}`);
   }

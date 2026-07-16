@@ -38,7 +38,14 @@
 	let pursuitOpen = $state(false);
 	let pursuitPrefill = $state<Partial<CreatePursuitRequest> | null>(null);
 
-	const today = (): string => new Date().toISOString().slice(0, 10);
+	// LOCAL calendar day, never a UTC slice: the "Did it" counter and the tracker
+	// heatmap both bucket by the user's local day, so `toISOString()` would drop an
+	// evening tick onto tomorrow's cell (or hide it) for anyone west of UTC.
+	const today = (): string => {
+		const d = new Date();
+		const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+	};
 
 	const CATEGORY_LABEL: Record<RhythmCategory, string> = {
 		chore: 'Chore',
@@ -117,9 +124,13 @@
 	// freshly-captured day (the tick writes the ambient `rhythm` signal via the repo).
 	let miniRefresh = $state(0);
 
+	// An explicit "Did it" tick, not a metadata edit: it always adds one to today's
+	// count, so a rhythm you do several times in a day is logged each time (the
+	// heatmap shows the real count). `updateRhythm` would only move the date and a
+	// same-day re-mark wouldn't register.
 	async function markDone(r: Rhythm) {
 		try {
-			const updated = await api.updateRhythm(r.id, { lastDoneAt: today() });
+			const updated = await api.tickRhythm(r.id, today());
 			onSaved(updated);
 			suggestions = suggestions.filter((s) => s.rhythmId !== r.id);
 			miniRefresh++;

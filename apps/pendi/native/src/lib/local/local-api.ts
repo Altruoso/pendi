@@ -939,6 +939,18 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			if (!updated) throw new Error('No such rhythm');
 			return updated;
 		},
+		// An explicit "Did it" tick: always +1 today's count (repeatable), unlike
+		// updateRhythm. Rhythms are fully on-device, so this mirrors the server tick.
+		// Default to the LOCAL day (the counter/heatmap bucket locally); the caller
+		// normally passes an explicit day.
+		tickRhythm: async (id: string, day?: string) => {
+			const d = new Date();
+			const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+			const localDay = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+			const updated = await repos.rhythms.tick(LOCAL_USER, id, day ?? localDay);
+			if (!updated) throw new Error('No such rhythm');
+			return updated;
+		},
 		deleteRhythm: (id: string) => repos.rhythms.remove(LOCAL_USER, id),
 		// Keyless floor — the same engine ranking the server runs; aiAvailable
 		// stays honest (no on-device key polishes the copy).
