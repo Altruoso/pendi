@@ -44,16 +44,16 @@ export function levelBg(level: Level, key: string | undefined): string {
 	return `color-mix(in oklab, ${baseColor(key)} ${LEVEL_MIX[level]}%, color-mix(in srgb, var(--muted) 55%, transparent))`;
 }
 
-/** A CONTINUOUS cell background: the base hue at an opacity proportional to how
- *  much of the day's target (or derived scale) was met, laid over the faint track.
- *  `frac` is value ÷ scale (0..1+). 0 (or less) is the empty track; a small floor
- *  keeps a logged-but-tiny day just visible, and it deepens smoothly to full hue at
- *  100% — so a 30%-of-target day and a 100% day read as clearly different shades. */
+/** A CONTINUOUS cell background whose OPACITY tracks how much of the day's target
+ *  (or the busiest-day scale) was met: light days read faint, heavy days solid — a
+ *  true alpha ramp, so a 30%-day and a 100%-day are clearly different depths rather
+ *  than the same saturated hue. `frac` is value ÷ scale (0..1+). 0 (or less) is the
+ *  faint grey track — a distinct "nothing" category from "did a little"; a small
+ *  floor keeps a logged-but-tiny day just visible as the hue. */
 export function fracBg(frac: number, key: string | undefined): string {
-	const track = 'color-mix(in srgb, var(--muted) 55%, transparent)';
-	if (!(frac > 0)) return track;
-	const pct = Math.round(Math.min(1, Math.max(0.14, frac)) * 100);
-	return `color-mix(in oklab, ${baseColor(key)} ${pct}%, ${track})`;
+	if (!(frac > 0)) return 'color-mix(in srgb, var(--muted) 35%, transparent)';
+	const pct = Math.round(Math.min(1, Math.max(0.18, frac)) * 100);
+	return `color-mix(in srgb, ${baseColor(key)} ${pct}%, transparent)`;
 }
 
 /** A soft fill for bars/area (single intensity, semi-transparent). */
