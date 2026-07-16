@@ -186,31 +186,14 @@ export function makeLocalMedia(
 		},
 
 		/** Patch watch progress; full coverage auto-completes, explicit flag wins.
-		 *  Mirrors MediaController.updateTracked exactly. */
+		 *  Same shared rule as MediaController.updateTracked (engine helper). */
 		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
 			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
 			if (!row) throw new Error('Not tracking that');
-			const watched = input.watchedEpisodes ?? row.watchedEpisodes ?? [];
-			const epCount = row.meta?.episodes ?? undefined;
-			let completedAt: string | null;
-			if (input.completed === true) {
-				completedAt = row.completedAt ?? new Date().toISOString();
-			} else if (input.completed === false) {
-				completedAt = null;
-			} else if (epCount && watched.length >= epCount) {
-				completedAt = row.completedAt ?? new Date().toISOString();
-			} else if (epCount && row.completedAt) {
-				completedAt = null; // un-watching after auto-complete reopens it
-			} else {
-				completedAt = row.completedAt ?? null;
-			}
 			const updated = await repos.trackedMedia.updateProgress(
 				LOCAL_USER,
 				id,
-				{
-					watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
-					completedAt
-				},
+				engine.resolveWatchedPatch(row, input, new Date().toISOString()),
 				{ captureDay: core.todayStr() }
 			);
 			if (!updated) throw new Error('Not tracking that');

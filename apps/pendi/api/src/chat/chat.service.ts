@@ -116,11 +116,13 @@ export class ChatService {
     userId: string,
     profile: OnboardingProfile,
     health?: HealthSnapshot,
+    clock?: ClientClock,
   ): ToolCtx {
     return {
       userId,
       profile,
       health,
+      clock,
       plans: this.plans,
       weather: this.weather,
       releaseSync: this.releaseSync,
@@ -182,7 +184,7 @@ export class ChatService {
         health ??
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
-      const ctx = this.toolCtx(userId, profile, resolvedHealth);
+      const ctx = this.toolCtx(userId, profile, resolvedHealth, clock);
       const [history, context, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock, onboarding),
