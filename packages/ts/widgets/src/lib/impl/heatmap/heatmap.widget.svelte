@@ -128,7 +128,7 @@
 	{#if effView === 'histogram'}
 		<MiniBars series={ser} {colorKey} {unit} {axis} />
 	{:else if effView === 'line'}
-		<MiniLine series={ser} {colorKey} />
+		<MiniLine series={ser} {colorKey} {unit} />
 	{:else}
 		{@render grid(axis, pick)}
 	{/if}

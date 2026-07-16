@@ -98,6 +98,12 @@ export const MONTH_LABELS = [
 	'Dec'
 ];
 
+/** "MMM D" for a local ISO day — the shared tooltip/label date format. */
+export function fmtShort(iso: ISODate): string {
+	const d = parseISO(iso);
+	return `${MONTH_LABELS[d.getMonth()]} ${d.getDate()}`;
+}
+
 // ── Color bucketing: "more log = darker" ────────────────────────────────────
 export type Level = 0 | 1 | 2 | 3 | 4;
 export const MAX_LEVEL = 4;

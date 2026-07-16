@@ -12,11 +12,14 @@
 		stats,
 		classify,
 		midWeight,
+		fmtShort,
 		type ISODate,
 		MONTH_LABELS,
 		parseISO
 	} from './cells.js';
 	import { cellBorder, cellFill } from './palette.js';
+	import { createTip } from './tip.svelte.js';
+	import ChartTip from './chart-tip.svelte';
 
 	let {
 		counts,
@@ -46,6 +49,11 @@
 
 	let cw = $state(0);
 	let ch = $state(0);
+
+	// Hover (pointer) / tap (touch) tooltip showing the day's date + count.
+	const tip = createTip();
+	let wrap = $state<HTMLElement | null>(null);
+	let wrapW = $state(0);
 
 	const cols = $derived.by<(ISODate | null)[][]>(() => {
 		if (mode === 'month') {
@@ -88,11 +96,6 @@
 	// Only draw the outlier dot when the cell is big enough to actually read it.
 	const dot = $derived(cell >= 7 ? Math.max(3, Math.round(cell * 0.42)) : 0);
 
-	const fmt = (iso: ISODate) => {
-		const d = parseISO(iso);
-		return `${MONTH_LABELS[d.getMonth()]} ${d.getDate()}`;
-	};
-
 	// Month labels across the top of a `weeks` grid: the column index where each
 	// month first appears.
 	const monthMarks = $derived.by(() => {
@@ -112,70 +115,92 @@
 	});
 </script>
 
-<div
-	bind:clientWidth={cw}
-	bind:clientHeight={ch}
-	class="flex h-full w-full items-center justify-center overflow-hidden"
->
-	<div class="flex flex-col" style="gap: {gap}px">
-		{#if labels && mode === 'weeks'}
-			<div class="relative" style="height: {labelH}px">
-				{#each monthMarks as m (m.col)}
-					<span
-						class="absolute text-[9px] text-muted-foreground"
-						style="left: {m.col * (cell + gap)}px">{m.label}</span
-					>
+<div bind:this={wrap} bind:clientWidth={wrapW} class="relative h-full w-full">
+	<div
+		bind:clientWidth={cw}
+		bind:clientHeight={ch}
+		role="presentation"
+		class="flex h-full w-full items-center justify-center overflow-hidden"
+		onpointerleave={tip.leave}
+	>
+		<div class="flex flex-col" style="gap: {gap}px">
+			{#if labels && mode === 'weeks'}
+				<div class="relative" style="height: {labelH}px">
+					{#each monthMarks as m (m.col)}
+						<span
+							class="absolute text-[9px] text-muted-foreground"
+							style="left: {m.col * (cell + gap)}px">{m.label}</span
+						>
+					{/each}
+				</div>
+			{/if}
+			<div
+				class="grid"
+				style="gap: {gap}px; {mode === 'month'
+					? `grid-template-columns: repeat(${colCount}, ${cell}px);`
+					: `grid-auto-flow: column; grid-template-rows: repeat(7, ${cell}px); grid-auto-columns: ${cell}px;`}"
+			>
+				{#each visibleCols as group, gi (gi)}
+					{#each group as iso, ci (ci)}
+						{#if iso == null}
+							<div style="width: {cell}px; height: {cell}px"></div>
+						{:else}
+							{@const v = counts[iso] ?? 0}
+							{@const tier = classify(v, dist)}
+							{@const bg = cellFill(tier, midWeight(v, dist), colorKey)}
+							{@const bd = cellBorder(tier, colorKey)}
+							{@const vlabel = `${v}${unit ? ` ${unit}` : ''}`}
+							{@const dlabel = fmtShort(iso)}
+							{#if onPick}
+								<button
+									type="button"
+									class="relative cursor-pointer p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none"
+									style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
+									aria-label="{dlabel}: {vlabel}"
+									onpointerenter={(e) => tip.enter(e, wrap, vlabel, dlabel)}
+									onpointermove={(e) => tip.move(e, wrap, vlabel, dlabel)}
+									onpointerdown={(e) => tip.tap(e, wrap, vlabel, dlabel)}
+									onclick={() => onPick(iso)}
+								>
+									{#if tier === 'high' && dot > 0}
+										<span
+											class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+											style="width: {dot}px; height: {dot}px; background: var(--background)"
+										></span>
+									{/if}
+								</button>
+							{:else}
+								<div
+									class="relative"
+									role="img"
+									aria-label="{dlabel}: {vlabel}"
+									style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
+									onpointerenter={(e) => tip.enter(e, wrap, vlabel, dlabel)}
+									onpointermove={(e) => tip.move(e, wrap, vlabel, dlabel)}
+									onpointerdown={(e) => tip.tap(e, wrap, vlabel, dlabel)}
+								>
+									{#if tier === 'high' && dot > 0}
+										<span
+											class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+											style="width: {dot}px; height: {dot}px; background: var(--background)"
+										></span>
+									{/if}
+								</div>
+							{/if}
+						{/if}
+					{/each}
 				{/each}
 			</div>
-		{/if}
-		<div
-			class="grid"
-			style="gap: {gap}px; {mode === 'month'
-				? `grid-template-columns: repeat(${colCount}, ${cell}px);`
-				: `grid-auto-flow: column; grid-template-rows: repeat(7, ${cell}px); grid-auto-columns: ${cell}px;`}"
-		>
-			{#each visibleCols as group, gi (gi)}
-				{#each group as iso, ci (ci)}
-					{#if iso == null}
-						<div style="width: {cell}px; height: {cell}px"></div>
-					{:else}
-						{@const v = counts[iso] ?? 0}
-						{@const tier = classify(v, dist)}
-						{@const bg = cellFill(tier, midWeight(v, dist), colorKey)}
-						{@const bd = cellBorder(tier, colorKey)}
-						{#if onPick}
-							<button
-								type="button"
-								class="relative cursor-pointer p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none"
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
-								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
-								aria-label="{fmt(iso)}: {v} {unit}"
-								onclick={() => onPick(iso)}
-							>
-								{#if tier === 'high' && dot > 0}
-									<span
-										class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
-										style="width: {dot}px; height: {dot}px; background: var(--background)"
-									></span>
-								{/if}
-							</button>
-						{:else}
-							<div
-								class="relative"
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
-								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
-							>
-								{#if tier === 'high' && dot > 0}
-									<span
-										class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
-										style="width: {dot}px; height: {dot}px; background: var(--background)"
-									></span>
-								{/if}
-							</div>
-						{/if}
-					{/if}
-				{/each}
-			{/each}
 		</div>
 	</div>
+	{#if tip.data}
+		<ChartTip
+			x={tip.data.x}
+			y={tip.data.y}
+			w={wrapW}
+			value={tip.data.value}
+			date={tip.data.date}
+			{colorKey}
+		/>
+	{/if}
 </div>
