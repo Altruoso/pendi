@@ -152,7 +152,7 @@
 			<!-- Editor -->
 			<div class="space-y-3">
 				<div class="flex items-center gap-2">
-					<Input bind:value={gName} placeholder="Name (e.g. "Family")" class="flex-1" />
+					<Input bind:value={gName} placeholder={'Name (e.g. "Family")'} class="flex-1" />
 				</div>
 				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					<div class="space-y-1.5">

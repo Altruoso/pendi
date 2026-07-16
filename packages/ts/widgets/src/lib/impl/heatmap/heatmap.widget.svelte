@@ -11,7 +11,7 @@
 	import type { WidgetProps } from '../../types.js';
 	import { trackerSignalDef } from '@pendi/types';
 	import { shapeOf } from '../../sizes.js';
-	import { Plus, Pencil, Settings2, Flame, BarChart3 } from '@lucide/svelte';
+	import { Plus, Pencil, Flame, BarChart3 } from '@lucide/svelte';
 	import { todayISO, addDays, colorScale, momentum, series, type ISODate } from './cells.js';
 	import { levelBg, baseColor } from './palette.js';
 	import HeatmapGrid from './heatmap-grid.svelte';
@@ -90,9 +90,10 @@
 	const ser = $derived(tracker ? series(counts, end, windowDays, SPAN_BUCKET[span]) : []);
 
 	const shape = $derived(shapeOf(size));
-	// micro is always the "number + tap to log" tile; every other shape honors the
-	// configured representation.
-	const effView = $derived<HeatView | 'number'>(shape === 'micro' ? 'number' : view);
+	// Honor the configured representation at every size — the chart shows even on the
+	// smallest tile. A full heatmap grid is unreadable at micro, so there it falls
+	// back to the scrollable histogram (the most legible tiny form).
+	const effView = $derived<HeatView>(shape === 'micro' && view === 'heatmap' ? 'histogram' : view);
 
 	function log() {
 		if (canLog && trackerId && !editing) ctx.logTracker?.(trackerId);
@@ -171,7 +172,7 @@
 	{/if}
 {/snippet}
 
-<div class="group relative flex h-full w-full flex-col overflow-hidden rounded-xl border p-3">
+<div class="flex h-full w-full flex-col overflow-hidden rounded-xl border p-3">
 	{#if !ctx.resolveTracker}
 		<div
 			class="flex h-full flex-col items-center justify-center gap-1 text-center text-muted-foreground"
@@ -200,25 +201,28 @@
 				Log something each day and watch it fill in.
 			</span>
 		</button>
-	{:else if effView === 'number' || shape === 'micro'}
-		<!-- micro: emoji + today's value, tap to +1 (self) -->
-		<button
-			type="button"
-			class="flex h-full w-full flex-col items-center justify-center gap-0.5 text-center"
-			disabled={editing}
-			onclick={() => (canLog ? log() : onOpen?.())}
-			aria-label={canLog ? 'Log one for today' : tracker.name}
-		>
-			<span class="text-lg leading-none">{tracker.emoji ?? '📊'}</span>
-			<span
-				class="font-display text-2xl font-semibold leading-none"
-				style="color: {baseColor(colorKey)}"
+	{:else if shape === 'micro'}
+		<!-- micro: a compact emoji + today's value on top (tap to +1), the scrollable
+		     chart filling the rest so history reads even on the smallest tile -->
+		<div class="flex h-full w-full flex-col gap-1">
+			<button
+				type="button"
+				class="flex shrink-0 items-center gap-1.5 text-left"
+				disabled={editing}
+				onclick={() => (canLog ? log() : onOpen?.())}
+				aria-label={canLog ? 'Log one for today' : tracker.name}
 			>
-				{fmtVal(todayVal)}
-			</span>
-			<span class="truncate text-[10px] text-muted-foreground">{tracker.name}</span>
-			{#if canLog}<span class="mt-0.5 text-[9px] text-muted-foreground">tap to +1</span>{/if}
-		</button>
+				<span class="text-sm leading-none">{tracker.emoji ?? '📊'}</span>
+				<span
+					class="font-display text-lg font-semibold leading-none"
+					style="color: {baseColor(colorKey)}"
+				>
+					{fmtVal(todayVal)}
+				</span>
+				<span class="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">{tracker.name}</span>
+			</button>
+			<div class="min-h-0 w-full flex-1">{@render body(false, false)}</div>
+		</div>
 	{:else if shape === 'strip'}
 		<!-- wide/banner: identity + today on the left, a compact view on the right -->
 		<div class="flex h-full items-center gap-3">
@@ -295,19 +299,6 @@
 				{@render logBtn(shape === 'rich')}
 			</div>
 		</div>
-	{/if}
-
-	<!-- edit-mode gear affordance is provided by the board title pill; this is the
-	     in-widget settings entry for the empty/edge cases -->
-	{#if editing && tracker}
-		<button
-			type="button"
-			class="absolute right-1.5 top-1.5 z-10 flex size-6 items-center justify-center rounded-md bg-background/70 text-muted-foreground opacity-0 backdrop-blur transition-opacity hover:text-foreground group-hover:opacity-100"
-			onclick={() => (configOpen = true)}
-			aria-label="Tracker settings"
-		>
-			<Settings2 class="size-3.5" />
-		</button>
 	{/if}
 </div>
 

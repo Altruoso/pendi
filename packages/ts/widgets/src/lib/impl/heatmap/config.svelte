@@ -87,7 +87,9 @@
 	let fEmoji = $state('📊');
 	let fColor = $state('clementine');
 	let fUnit = $state('');
-	let fTarget = $state('');
+	// The shared `Input type="number"` coerces its bound value to `number | undefined`
+	// (empty → undefined), so this is a number, never a string — treat it as one.
+	let fTarget = $state<number | undefined>(undefined);
 	// derived-signal form
 	let sSystem = $state<TrackerSystem>('plan');
 	let sMetric = $state('personalMin');
@@ -176,7 +178,7 @@
 		fEmoji = t.emoji ?? '📊';
 		fColor = t.color ?? 'clementine';
 		fUnit = t.unit ?? '';
-		fTarget = t.target != null ? String(t.target) : '';
+		fTarget = t.target ?? undefined;
 		seedSignalFrom(t.signal);
 	});
 
@@ -213,7 +215,7 @@
 		fEmoji = '📊';
 		fColor = 'clementine';
 		fUnit = '';
-		fTarget = '';
+		fTarget = undefined;
 		seedSignalFrom(undefined);
 		refsForSystem = null;
 	}
@@ -247,7 +249,7 @@
 	}
 
 	function formPayload(): CreateTrackerRequest {
-		const target = fTarget.trim() === '' ? undefined : Math.max(0, Number(fTarget));
+		const target = fTarget == null ? undefined : Math.max(0, fTarget);
 		const base: CreateTrackerRequest = {
 			name: fName.trim() || signalDef?.label || 'Tracker',
 			emoji: fEmoji || undefined,
