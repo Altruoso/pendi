@@ -11,6 +11,7 @@
 		CalendarDays,
 		Info,
 		KeyRound,
+		MapPin,
 		Palette,
 		Bell,
 		ShieldAlert,
@@ -21,6 +22,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
+	import { arrival } from '$lib/arrival.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	const sections: {
 		href: Pathname;
@@ -59,6 +61,14 @@
 			icon: HeartPulse,
 			title: 'Health',
 			value: () => (health.status === 'connected' ? 'Connected' : undefined)
+		},
+		{
+			// Everywhere: places are profile data (web manages them too); only
+			// the check-in enable inside the page is mobile-gated.
+			href: '/settings/places',
+			icon: MapPin,
+			title: 'Places & check-ins',
+			value: () => (arrival.status === 'connected' ? 'On' : undefined)
 		},
 		{
 			href: '/settings/advanced',
