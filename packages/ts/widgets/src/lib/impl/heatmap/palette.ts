@@ -44,6 +44,18 @@ export function levelBg(level: Level, key: string | undefined): string {
 	return `color-mix(in oklab, ${baseColor(key)} ${LEVEL_MIX[level]}%, color-mix(in srgb, var(--muted) 55%, transparent))`;
 }
 
+/** A CONTINUOUS cell background: the base hue at an opacity proportional to how
+ *  much of the day's target (or derived scale) was met, laid over the faint track.
+ *  `frac` is value ÷ scale (0..1+). 0 (or less) is the empty track; a small floor
+ *  keeps a logged-but-tiny day just visible, and it deepens smoothly to full hue at
+ *  100% — so a 30%-of-target day and a 100% day read as clearly different shades. */
+export function fracBg(frac: number, key: string | undefined): string {
+	const track = 'color-mix(in srgb, var(--muted) 55%, transparent)';
+	if (!(frac > 0)) return track;
+	const pct = Math.round(Math.min(1, Math.max(0.14, frac)) * 100);
+	return `color-mix(in oklab, ${baseColor(key)} ${pct}%, ${track})`;
+}
+
 /** A soft fill for bars/area (single intensity, semi-transparent). */
 export function fillColor(key: string | undefined, pct = 85): string {
 	return `color-mix(in oklab, ${baseColor(key)} ${pct}%, transparent)`;

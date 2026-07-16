@@ -15,12 +15,11 @@
 		parseISO,
 		todayISO,
 		colorScale,
-		level,
 		MONTH_LABELS,
 		WEEKDAY_LABELS,
 		type ISODate
 	} from './cells.js';
-	import { levelBg, baseColor } from './palette.js';
+	import { fracBg, baseColor } from './palette.js';
 	import type { WidgetContext } from '../../types.js';
 
 	let {
@@ -127,7 +126,8 @@
 							<div></div>
 						{:else}
 							{@const v = counts[iso] ?? 0}
-							{@const lvl = level(v, scale)}
+							{@const frac = scale > 0 ? v / scale : 0}
+							{@const deep = frac >= 0.6}
 							{@const isToday = iso === today}
 							{@const isSel = iso === selected}
 							<button
@@ -137,14 +137,14 @@
 									isSel ? 'border-foreground ring-1 ring-foreground' : 'border-transparent',
 									iso > today ? 'opacity-70' : ''
 								)}
-								style="background: {levelBg(lvl, colorKey)}"
+								style="background: {fracBg(frac, colorKey)}"
 								onclick={() => (selected = iso)}
 								aria-label="{label(iso)}: {v} {unit}"
 							>
 								<span
 									class={cn(
 										'leading-none',
-										lvl >= 3 ? 'text-background' : 'text-foreground',
+										deep ? 'text-background' : 'text-foreground',
 										isToday && 'font-bold'
 									)}
 								>
@@ -154,7 +154,7 @@
 									<span
 										class={cn(
 											'absolute bottom-0.5 text-[8px] leading-none',
-											lvl >= 3 ? 'text-background/80' : 'text-muted-foreground'
+											deep ? 'text-background/80' : 'text-muted-foreground'
 										)}
 									>
 										{v}

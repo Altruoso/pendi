@@ -13,7 +13,7 @@
 	import { shapeOf } from '../../sizes.js';
 	import { Plus, Pencil, Flame, BarChart3 } from '@lucide/svelte';
 	import { todayISO, addDays, colorScale, momentum, series, type ISODate } from './cells.js';
-	import { levelBg, baseColor } from './palette.js';
+	import { baseColor } from './palette.js';
 	import HeatmapGrid from './heatmap-grid.svelte';
 	import MiniBars from './mini-bars.svelte';
 	import MiniLine from './mini-line.svelte';
@@ -90,10 +90,10 @@
 	const ser = $derived(tracker ? series(counts, end, windowDays, SPAN_BUCKET[span]) : []);
 
 	const shape = $derived(shapeOf(size));
-	// Honor the configured representation at every size — the chart shows even on the
-	// smallest tile. A full heatmap grid is unreadable at micro, so there it falls
-	// back to the scrollable histogram (the most legible tiny form).
-	const effView = $derived<HeatView>(shape === 'micro' && view === 'heatmap' ? 'histogram' : view);
+	// Honor the configured representation at EVERY size, including the smallest tile —
+	// the chart never silently swaps to another type. The heatmap grid fits itself to
+	// the box (trimming to the most recent weeks that fit), so it stays legible small.
+	const effView = $derived<HeatView>(view);
 
 	function log() {
 		if (canLog && trackerId && !editing) ctx.logTracker?.(trackerId);

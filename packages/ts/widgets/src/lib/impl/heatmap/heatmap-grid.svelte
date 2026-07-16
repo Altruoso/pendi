@@ -4,8 +4,8 @@
 	// overflow. Two layouts: `weeks` (weeks as columns, the year/quarter view) and
 	// `month` (a calendar month grid). Pure presentational: counts + scale in,
 	// tinted cells out; an optional `onPick` makes each day tappable (retro-edit).
-	import { weekColumns, monthGrid, level, type ISODate, MONTH_LABELS, parseISO } from './cells.js';
-	import { levelBg } from './palette.js';
+	import { weekColumns, monthGrid, type ISODate, MONTH_LABELS, parseISO } from './cells.js';
+	import { fracBg } from './palette.js';
 
 	let {
 		counts,
@@ -52,16 +52,26 @@
 	const rowCount = $derived(mode === 'month' ? cols.length : 7);
 	const colCount = $derived(mode === 'month' ? 7 : cols.length);
 	const labelH = $derived(labels ? 12 : 0);
+	const gap = 2;
 
-	// Fit square cells to the box (leave room for the optional month-label strip).
+	// Square cells sized to FIT the box. Rows are the fixed constraint (7 weekdays,
+	// or the month's weeks), so size the cell to the height; a month grid also fits
+	// its 7 columns to the width. Capped so a tall box doesn't balloon the cells.
 	const cell = $derived.by(() => {
-		if (cw <= 0 || ch <= 0) return 12;
-		const gap = 2;
-		const byW = (cw - gap * (colCount - 1)) / colCount;
+		if (cw <= 0 || ch <= 0) return 10;
 		const byH = (ch - labelH - gap * (rowCount - 1)) / rowCount;
-		return Math.max(4, Math.floor(Math.min(byW, byH)));
+		if (mode === 'month') {
+			const byW = (cw - gap * (colCount - 1)) / colCount;
+			return Math.max(3, Math.floor(Math.min(byW, byH)));
+		}
+		return Math.max(3, Math.min(16, Math.floor(byH)));
 	});
-	const gap = $derived(Math.max(1, Math.round(cell * 0.16)));
+	// In weeks mode, render only the most RECENT columns that fit the width, so the
+	// grid never spills outside its box (columns are chronological, newest last).
+	const fitCols = $derived(cw <= 0 ? colCount : Math.max(1, Math.floor((cw + gap) / (cell + gap))));
+	const visibleCols = $derived(
+		mode === 'weeks' && cols.length > fitCols ? cols.slice(cols.length - fitCols) : cols
+	);
 	const radius = $derived(Math.max(1, Math.round(cell * 0.22)));
 
 	const fmt = (iso: ISODate) => {
@@ -75,7 +85,7 @@
 		if (mode !== 'weeks' || !labels) return [] as { col: number; label: string }[];
 		const out: { col: number; label: string }[] = [];
 		let last = -1;
-		cols.forEach((col, i) => {
+		visibleCols.forEach((col, i) => {
 			const first = col.find((d) => d);
 			if (!first) return;
 			const m = parseISO(first).getMonth();
@@ -110,19 +120,19 @@
 				? `grid-template-columns: repeat(${colCount}, ${cell}px);`
 				: `grid-auto-flow: column; grid-template-rows: repeat(7, ${cell}px); grid-auto-columns: ${cell}px;`}"
 		>
-			{#each cols as group, gi (gi)}
+			{#each visibleCols as group, gi (gi)}
 				{#each group as iso, ci (ci)}
 					{#if iso == null}
 						<div style="width: {cell}px; height: {cell}px"></div>
 					{:else}
 						{@const v = counts[iso] ?? 0}
-						{@const lvl = level(v, scale)}
+						{@const frac = scale > 0 ? v / scale : 0}
 						{#if onPick}
 							<button
 								type="button"
 								class="cursor-pointer border-0 p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none"
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {levelBg(
-									lvl,
+								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {fracBg(
+									frac,
 									colorKey
 								)}"
 								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
@@ -131,8 +141,8 @@
 							></button>
 						{:else}
 							<div
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {levelBg(
-									lvl,
+								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {fracBg(
+									frac,
 									colorKey
 								)}"
 								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
