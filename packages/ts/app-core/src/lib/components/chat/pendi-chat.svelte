@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The embeddable Pendi AI chat — the Life tab's default surface (goals.svelte
-	// hosts it as the "Pendi" sub-tab). Extracted from the old /chat/pendi page;
+	// hosts it as the "Pendi" sub-tab). Extracted from the old /social/pendi page;
 	// the page route now redirects here. It fills whatever flex column the host
 	// gives it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';

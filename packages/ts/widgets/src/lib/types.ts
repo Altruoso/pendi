@@ -358,6 +358,26 @@ export interface WidgetContext {
 	openFeedItem?: (item: FeedItem) => void;
 }
 
+/** Just the tracker ports of {@link WidgetContext}. The tracker editor + group
+ *  manager only touch these, so they accept this narrow slice — a full board
+ *  `WidgetContext` satisfies it, and a standalone surface (the Life › You listing)
+ *  can build exactly these against the tracker store without faking the whole ctx. */
+export type TrackerCtx = Pick<
+	WidgetContext,
+	| 'resolveTracker'
+	| 'listTrackers'
+	| 'createTracker'
+	| 'updateTracker'
+	| 'deleteTracker'
+	| 'getTrackerSeries'
+	| 'listTrackerSignals'
+	| 'listSignalRefs'
+	| 'listTrackerGroups'
+	| 'createTrackerGroup'
+	| 'updateTrackerGroup'
+	| 'deleteTrackerGroup'
+>;
+
 /** A compact view of a day's journal for the digest tile/detail. */
 export interface JournalSummary {
 	preview: string;

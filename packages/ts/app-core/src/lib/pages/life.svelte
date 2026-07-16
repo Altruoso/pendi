@@ -21,6 +21,7 @@
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
+	import TrackersSection from '$lib/components/goals/trackers-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import AboutYouFields from '$lib/components/settings/about-you-fields.svelte';
@@ -331,6 +332,7 @@
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
+						<TrackersSection />
 
 						<p
 							class="mt-6 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"

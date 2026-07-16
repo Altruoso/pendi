@@ -16,7 +16,7 @@ async function loginOnboarded(page: Page, request: APIRequestContext): Promise<v
 test.describe('Life > You — the merged three-tab surface', () => {
 	test('shows three tabs and the grouped You accordion', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		await page.goto('/goals');
+		await page.goto('/life');
 
 		// Exactly three sub-tabs; the old My life / Cultivate triggers are gone.
 		await expect(page.getByRole('tab', { name: 'Pendi', exact: true })).toBeVisible();
@@ -38,15 +38,15 @@ test.describe('Life > You — the merged three-tab surface', () => {
 	test('old ?tab=mylife / ?tab=tending deep links land on You', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		// The You content (its "Your world" group label) proves normalization.
-		await page.goto('/goals?tab=mylife');
+		await page.goto('/life?tab=mylife');
 		await expect(page.getByText('Your world', { exact: true })).toBeVisible();
-		await page.goto('/goals?tab=tending');
+		await page.goto('/life?tab=tending');
 		await expect(page.getByText('Your world', { exact: true })).toBeVisible();
 	});
 
 	test('an Essentials toggle autosaves and survives a reload', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		await page.goto('/goals?tab=you');
+		await page.goto('/life?tab=you');
 		await page.getByRole('button', { name: 'Essentials' }).click();
 
 		const skip = page.getByLabel('I skip this meal').first();

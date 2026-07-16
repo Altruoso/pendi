@@ -145,7 +145,7 @@
 		try {
 			await api.removeFriend(id);
 			toast.success('Removed.');
-			void goto(resolve('/chat'));
+			void goto(resolve('/social'));
 		} catch {
 			toast.error("Couldn't remove that.");
 		}
@@ -163,7 +163,7 @@
 			await api.blockUser(id);
 			blockOpen = false;
 			toast.success('Blocked. You can manage blocked accounts in Settings.');
-			void goto(resolve('/chat'));
+			void goto(resolve('/social'));
 		} catch {
 			toast.error("Couldn't block that person.");
 		} finally {
@@ -190,13 +190,13 @@
 	onDestroy(() => liveUnsubs.forEach((u) => u()));
 </script>
 
-<!-- Links to dynamic /chat/f/[friendUserId] routes — this route-less package
+<!-- Links to dynamic /social/f/[friendUserId] routes — this route-less package
      can't type-resolve route params, so opt the markup out of the rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
 		<a
-			href={`/chat/f/${id}`}
+			href={`/social/f/${id}`}
 			aria-label="Back to conversation"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>
@@ -218,7 +218,7 @@
 		<div class="flex min-h-[40vh] flex-col items-center justify-center gap-2 text-center">
 			<p class="text-sm font-medium">Not in your friends</p>
 			<p class="text-xs text-muted-foreground">This person isn't connected with you (yet).</p>
-			<Button class="mt-2" variant="outline" href="/chat">Back to chats</Button>
+			<Button class="mt-2" variant="outline" href="/social">Back to chats</Button>
 		</div>
 	{:else if friend}
 		<section class="flex flex-col items-center gap-3 text-center">
@@ -227,7 +227,7 @@
 				<p class="text-lg font-semibold">{friend.user.name}</p>
 				<p class="text-xs text-muted-foreground">{friend.user.email}</p>
 			</div>
-			<Button href={`/chat/f/${id}`} class="gap-1.5">
+			<Button href={`/social/f/${id}`} class="gap-1.5">
 				<MessageCircle class="size-4" /> Message
 			</Button>
 		</section>

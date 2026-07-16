@@ -141,7 +141,7 @@
 				onclick={() => {
 					open = false;
 					void goto(
-						`/goals?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
+						`/life?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
 					);
 				}}
 			>

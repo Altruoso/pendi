@@ -3,7 +3,7 @@ import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } fro
 
 // Guards the Chat→Social rename and the AI chat's move into the Life tab. The
 // Pendi companion is no longer a pinned conversation in the messaging tab; it
-// is the Life page's default sub-tab, and the old /chat/pendi route redirects
+// is the Life page's default sub-tab, and the old /social/pendi route redirects
 // there. The messaging tab is now people-only, labelled "Social".
 //
 // Note: the e2e stack has no server LLM key, so the embedded chat renders its
@@ -55,8 +55,8 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		await page.goto('/chat');
-		await expect(page).toHaveURL(/\/chat$/);
+		await page.goto('/social');
+		await expect(page).toHaveURL(/\/social$/);
 		await expect(page.getByRole('heading', { name: 'Social' })).toBeVisible();
 		// The AI companion is no longer a conversation in this list.
 		await expect(page.getByRole('link', { name: /Pendi/ })).toHaveCount(0);
@@ -67,7 +67,7 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		await page.goto('/goals');
+		await page.goto('/life');
 		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
 		// The manual surfaces are still there as sibling tabs (You merges the old
 		// My life + Cultivate; Reflect stays the metrics lens).
@@ -78,7 +78,7 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 	test('a ?tab= deep link opens the manual surface, not the chat', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		// Legacy ?tab=mylife normalizes onto the merged You tab.
-		await page.goto('/goals?tab=mylife');
+		await page.goto('/life?tab=mylife');
 		await expect(page.getByRole('tab', { name: 'You', exact: true })).toHaveAttribute(
 			'data-state',
 			'active'
@@ -89,15 +89,15 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		);
 	});
 
-	test('the legacy /chat/pendi link redirects into Life and consumes its draft', async ({
+	test('the legacy /social/pendi link redirects into Life and consumes its draft', async ({
 		page,
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		await page.goto('/chat/pendi?draft=hello%20world');
+		await page.goto('/social/pendi?draft=hello%20world');
 		// Redirect → Life; the reactive draft effect consumes the param (so it is
 		// pre-filled, not auto-sent) and rewrites the URL clean.
-		await expect(page).toHaveURL(/\/goals$/);
+		await expect(page).toHaveURL(/\/life$/);
 		await expect(page.getByRole('tab', { name: 'Pendi' })).toHaveAttribute('data-state', 'active');
 	});
 });

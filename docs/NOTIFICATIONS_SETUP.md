@@ -203,7 +203,7 @@ at deploy/run time.
 2. A domain event calls `NotificationsService.notifyUsers(...)`, which checks each
    recipient's category pref, excludes the actor, filters blocks, fans out to
    every device, and prunes permanently-dead tokens.
-3. Tapping a notification deep-links into the app (`/chat` — conversations,
+3. Tapping a notification deep-links into the app (`/social` — conversations,
    requests and story rings all live there).
 
 ## 5. Env reference

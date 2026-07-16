@@ -97,7 +97,7 @@ You don't need to rediscover this. All paths are relative to the repo root
 ### 3.1 Monorepo shape
 - `apps/pendi/api` — NestJS API (hosted server).
 - `apps/pendi/web` — SvelteKit web shell; `apps/pendi/native` — SvelteKit + Tauri shell.
-  Both are thin: each route just mounts a shared page, e.g. `apps/pendi/{web,native}/src/routes/goals/+page.svelte` is `<Goals />` importing `@pendi/app-core/pages/goals`.
+  Both are thin: each route just mounts a shared page, e.g. `apps/pendi/{web,native}/src/routes/life/+page.svelte` is `<Life />` importing `@pendi/app-core/pages/life`.
 - `packages/ts/types` — one big barrel of zod schemas + inferred types (`src/index.ts`).
 - `packages/ts/data` — SurrealDB entities + repositories (shared by API + native).
 - `packages/ts/engine` — pure deterministic domain logic (shared server + local).
@@ -134,7 +134,7 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   (`simpleRepos` array).
 - **Client:** `packages/ts/client/src/index.ts` — the Pursuits method group (`:953-1086`),
   each method zod-validates the response.
-- **UI:** `packages/ts/app-core/src/lib/pages/goals.svelte` (the "Life" hub, three tabs);
+- **UI:** `packages/ts/app-core/src/lib/pages/life.svelte` (the "Life" hub, three tabs);
   `components/goals/pursuits-section.svelte` (the shelf, drag-reorder, LifeSection);
   `components/goals/pursuit-editor.svelte` (ResponsiveModal + superForm create/edit);
   `components/goals/pursuit-card.svelte` (one-tap log, pace feedback, finish-push).

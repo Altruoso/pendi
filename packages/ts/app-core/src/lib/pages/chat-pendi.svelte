@@ -11,7 +11,7 @@
 	onMount(() => {
 		const draft = page.url.searchParams.get('draft');
 		void goto(
-			draft ? `${resolve('/goals')}?draft=${encodeURIComponent(draft)}` : resolve('/goals'),
+			draft ? `${resolve('/life')}?draft=${encodeURIComponent(draft)}` : resolve('/life'),
 			{ replaceState: true }
 		);
 	});

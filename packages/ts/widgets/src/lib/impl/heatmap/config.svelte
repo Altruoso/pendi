@@ -35,7 +35,7 @@
 		type TrackerSource,
 		type TrackerSystem
 	} from '@pendi/types';
-	import type { WidgetContext } from '../../types.js';
+	import type { TrackerCtx } from '../../types.js';
 	import { HEAT_COLORS, baseColor } from './palette.js';
 	import GroupManager from './group-manager.svelte';
 
@@ -44,13 +44,17 @@
 		ctx,
 		trackerId,
 		initial = {},
+		manage = false,
 		onsave
 	}: {
 		open?: boolean;
-		ctx: WidgetContext;
+		ctx: TrackerCtx;
 		trackerId?: string;
 		initial?: Record<string, unknown>;
-		onsave: (cfg: { trackerId: string; view: string; span: string }) => void;
+		// `manage` = a standalone create/edit/delete editor (the Life › You listing):
+		// no placement picker, no view/span — just the tracker's own definition.
+		manage?: boolean;
+		onsave?: (cfg: { trackerId: string; view: string; span: string }) => void;
 	} = $props();
 
 	const VIEWS = [
@@ -153,6 +157,17 @@
 	});
 
 	function seed() {
+		seededFor = null;
+		settingsOpen = false;
+		if (manage) {
+			// Standalone editor (Life › You listing): edit the given tracker, or a
+			// blank create form. No placement picker / view / span here.
+			if (trackerId) {
+				pickedId = trackerId;
+				showForm = false;
+			} else startNew();
+			return;
+		}
 		pickedId = typeof initial.trackerId === 'string' ? initial.trackerId : (trackerId ?? null);
 		view =
 			initial.view === 'histogram' || initial.view === 'line'
@@ -161,7 +176,6 @@
 		span =
 			initial.span === 'month' || initial.span === 'year' ? (initial.span as string) : 'quarter';
 		showForm = false;
-		settingsOpen = false;
 		const list = ctx.listTrackers?.();
 		if (!pickedId && (!list || list.length === 0)) startNew();
 	}
@@ -299,7 +313,7 @@
 	async function save() {
 		const id = await commitForm();
 		if (!id) return;
-		onsave({ trackerId: id, view, span });
+		onsave?.({ trackerId: id, view, span });
 		open = false;
 	}
 
@@ -313,6 +327,10 @@
 		await ctx.deleteTracker(pickedId);
 		pickedId = null;
 		seededFor = null;
+		if (manage) {
+			open = false;
+			return;
+		}
 		startNew();
 	}
 </script>
@@ -555,118 +573,139 @@
 
 <ResponsiveModal
 	bind:open
-	title="Tracker"
-	description="Show something that matters each day. Pick what to track and how it appears here."
+	title={manage ? (trackerId ? 'Edit tracker' : 'New tracker') : 'Tracker'}
+	description={manage
+		? 'A tracker surfaces something worth watching each day. Log it yourself or draw it from your activity.'
+		: 'Show something that matters each day. Pick what to track and how it appears here.'}
 >
 	<div class="space-y-5">
-		<!-- Which tracker -->
-		<section class="space-y-2">
-			<span class="text-xs font-medium text-muted-foreground">Tracker</span>
-			<div class="flex flex-wrap gap-2">
-				{#if trackers === undefined}
-					<span class="text-sm text-muted-foreground">Loading…</span>
-				{:else}
-					{#each trackers as t (t.id)}
-						<button
-							type="button"
-							class={cn(
-								'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors',
-								pickedId === t.id && !showForm
-									? 'border-primary bg-primary/10'
-									: 'text-muted-foreground hover:bg-muted/60'
-							)}
-							onclick={() => ((showForm = false), (pickedId = t.id))}
-						>
-							<span>{t.emoji ?? '📊'}</span>
-							<span class="max-w-[10rem] truncate">{t.name}</span>
-						</button>
-					{/each}
-				{/if}
-				<button
-					type="button"
-					class={cn(
-						'flex items-center gap-1 rounded-full border border-dashed px-3 py-1.5 text-sm transition-colors hover:bg-muted/60',
-						showForm ? 'border-primary text-primary' : 'text-muted-foreground'
-					)}
-					onclick={startNew}
-				>
-					<Plus class="size-3.5" /> New
-				</button>
-			</div>
-		</section>
-
-		<!-- New tracker form -->
-		{#if showForm}
-			<section class="space-y-3 rounded-xl border bg-muted/30 p-3">
+		{#if manage}
+			<!-- Standalone editor: just the tracker's definition (no placement chrome). -->
+			<section class="space-y-3">
 				{@render form()}
-			</section>
-		{/if}
-
-		{#if pickedId && picked && !showForm}
-			<!-- How it shows here -->
-			<section class="space-y-2">
-				<span class="text-xs font-medium text-muted-foreground">Show it as</span>
-				<div class="flex gap-1.5">
-					{#each VIEWS as vw (vw.v)}
-						<button
-							type="button"
-							class={cn(
-								'flex flex-1 flex-col items-center gap-1 rounded-lg border py-2 text-xs transition-colors',
-								view === vw.v
-									? 'border-primary bg-primary/10 text-primary'
-									: 'text-muted-foreground hover:bg-muted/60'
-							)}
-							onclick={() => (view = vw.v)}
+				{#if pickedId && !showForm && ctx.deleteTracker}
+					<div class="flex justify-start pt-1">
+						<Button
+							variant="ghost"
+							size="sm"
+							class="text-destructive hover:text-destructive"
+							onclick={del}
 						>
-							<vw.icon class="size-4" />
-							{vw.l}
-						</button>
-					{/each}
-				</div>
-				<div class="flex gap-1.5">
-					{#each SPANS as sp (sp.v)}
-						<button
-							type="button"
-							class={cn(
-								'flex-1 rounded-lg border py-1.5 text-xs transition-colors',
-								span === sp.v
-									? 'border-primary bg-primary/10 text-primary'
-									: 'text-muted-foreground hover:bg-muted/60'
-							)}
-							onclick={() => (span = sp.v)}>{sp.l}</button
-						>
-					{/each}
-				</div>
-			</section>
-
-			<!-- Edit this tracker's details -->
-			<Collapsible.Root bind:open={settingsOpen}>
-				<Collapsible.Trigger
-					class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"
-				>
-					<span class="flex-1 text-left">Tracker details</span>
-					<ChevronDown
-						class="size-4 text-muted-foreground transition-transform {settingsOpen
-							? 'rotate-180'
-							: ''}"
-					/>
-				</Collapsible.Trigger>
-				<Collapsible.Content>
-					<div class="space-y-3 pt-3">
-						{@render form()}
-						<div class="flex justify-between pt-1">
-							<Button
-								variant="ghost"
-								size="sm"
-								class="text-destructive hover:text-destructive"
-								onclick={del}
-							>
-								<Trash2 class="size-3.5" /> Delete
-							</Button>
-						</div>
+							<Trash2 class="size-3.5" /> Delete
+						</Button>
 					</div>
-				</Collapsible.Content>
-			</Collapsible.Root>
+				{/if}
+			</section>
+		{:else}
+			<!-- Which tracker -->
+			<section class="space-y-2">
+				<span class="text-xs font-medium text-muted-foreground">Tracker</span>
+				<div class="flex flex-wrap gap-2">
+					{#if trackers === undefined}
+						<span class="text-sm text-muted-foreground">Loading…</span>
+					{:else}
+						{#each trackers as t (t.id)}
+							<button
+								type="button"
+								class={cn(
+									'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors',
+									pickedId === t.id && !showForm
+										? 'border-primary bg-primary/10'
+										: 'text-muted-foreground hover:bg-muted/60'
+								)}
+								onclick={() => ((showForm = false), (pickedId = t.id))}
+							>
+								<span>{t.emoji ?? '📊'}</span>
+								<span class="max-w-[10rem] truncate">{t.name}</span>
+							</button>
+						{/each}
+					{/if}
+					<button
+						type="button"
+						class={cn(
+							'flex items-center gap-1 rounded-full border border-dashed px-3 py-1.5 text-sm transition-colors hover:bg-muted/60',
+							showForm ? 'border-primary text-primary' : 'text-muted-foreground'
+						)}
+						onclick={startNew}
+					>
+						<Plus class="size-3.5" /> New
+					</button>
+				</div>
+			</section>
+
+			<!-- New tracker form -->
+			{#if showForm}
+				<section class="space-y-3 rounded-xl border bg-muted/30 p-3">
+					{@render form()}
+				</section>
+			{/if}
+
+			{#if pickedId && picked && !showForm}
+				<!-- How it shows here -->
+				<section class="space-y-2">
+					<span class="text-xs font-medium text-muted-foreground">Show it as</span>
+					<div class="flex gap-1.5">
+						{#each VIEWS as vw (vw.v)}
+							<button
+								type="button"
+								class={cn(
+									'flex flex-1 flex-col items-center gap-1 rounded-lg border py-2 text-xs transition-colors',
+									view === vw.v
+										? 'border-primary bg-primary/10 text-primary'
+										: 'text-muted-foreground hover:bg-muted/60'
+								)}
+								onclick={() => (view = vw.v)}
+							>
+								<vw.icon class="size-4" />
+								{vw.l}
+							</button>
+						{/each}
+					</div>
+					<div class="flex gap-1.5">
+						{#each SPANS as sp (sp.v)}
+							<button
+								type="button"
+								class={cn(
+									'flex-1 rounded-lg border py-1.5 text-xs transition-colors',
+									span === sp.v
+										? 'border-primary bg-primary/10 text-primary'
+										: 'text-muted-foreground hover:bg-muted/60'
+								)}
+								onclick={() => (span = sp.v)}>{sp.l}</button
+							>
+						{/each}
+					</div>
+				</section>
+
+				<!-- Edit this tracker's details -->
+				<Collapsible.Root bind:open={settingsOpen}>
+					<Collapsible.Trigger
+						class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"
+					>
+						<span class="flex-1 text-left">Tracker details</span>
+						<ChevronDown
+							class="size-4 text-muted-foreground transition-transform {settingsOpen
+								? 'rotate-180'
+								: ''}"
+						/>
+					</Collapsible.Trigger>
+					<Collapsible.Content>
+						<div class="space-y-3 pt-3">
+							{@render form()}
+							<div class="flex justify-between pt-1">
+								<Button
+									variant="ghost"
+									size="sm"
+									class="text-destructive hover:text-destructive"
+									onclick={del}
+								>
+									<Trash2 class="size-3.5" /> Delete
+								</Button>
+							</div>
+						</div>
+					</Collapsible.Content>
+				</Collapsible.Root>
+			{/if}
 		{/if}
 
 		<div class="flex justify-end gap-2 pt-1">

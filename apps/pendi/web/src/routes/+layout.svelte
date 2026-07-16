@@ -90,7 +90,7 @@
 	// Chat conversation views are immersive — hide the nav there so the floating
 	// pill never sits over the composer; it returns on the chat list + elsewhere.
 	const onChat = $derived(
-		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
+		page.url.pathname.startsWith('/social/f/') || page.url.pathname.startsWith('/social/c/')
 	);
 	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat);
 

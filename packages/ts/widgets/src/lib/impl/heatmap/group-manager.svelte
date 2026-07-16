@@ -11,7 +11,7 @@
 	import { cn } from '@pendi/ui/utils';
 	import { Plus, Trash2, Users, Check } from '@lucide/svelte';
 	import { TrackerRefKind, type TrackerGroup, type TrackerRefKind as RefKind } from '@pendi/types';
-	import type { WidgetContext } from '../../types.js';
+	import type { TrackerCtx } from '../../types.js';
 	import { HEAT_COLORS, baseColor } from './palette.js';
 
 	let {
@@ -19,7 +19,7 @@
 		ctx
 	}: {
 		open?: boolean;
-		ctx: WidgetContext;
+		ctx: TrackerCtx;
 	} = $props();
 	// Which systems a group of this refKind can drive (for the helper copy).
 	const REFKIND_LABEL: Record<string, string> = {

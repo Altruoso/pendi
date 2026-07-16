@@ -227,7 +227,7 @@
 	// optional fast path beside the manual "Add event" door. It lands on the
 	// Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
 	const planDraftHref = $derived(
-		`/goals?draft=${encodeURIComponent(
+		`/life?draft=${encodeURIComponent(
 			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
 		)}`
 	);

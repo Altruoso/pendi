@@ -51,10 +51,10 @@
 		exact: boolean;
 	}[] = [
 		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
-		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false },
+		{ id: 'goals', href: '/life', label: 'Life', icon: Goal, sf: 'target', exact: false },
 		{
 			id: 'chat',
-			href: '/chat',
+			href: '/social',
 			label: 'Social',
 			icon: Users,
 			sf: 'person.2.fill',
