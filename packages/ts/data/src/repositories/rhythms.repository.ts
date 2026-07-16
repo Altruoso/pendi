@@ -78,11 +78,7 @@ export class RhythmRepository extends BaseRepository {
    *  the staleness date to `day`. This is the dedicated door for the "Did it"
    *  button; metadata edits (rename, cadence, archive) stay on `patch` and never
    *  count. */
-  async tick(
-    userId: string,
-    id: string,
-    day: string,
-  ): Promise<Rhythm | null> {
+  async tick(userId: string, id: string, day: string): Promise<Rhythm | null> {
     // Confirm the rhythm exists and is this user's BEFORE writing (get is
     // owner-scoped), so a tick for a missing or someone else's rhythm writes and
     // captures nothing.

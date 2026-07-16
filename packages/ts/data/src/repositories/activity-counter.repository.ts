@@ -81,7 +81,9 @@ export class ActivityCounterRepository extends BaseRepository {
     to: string,
   ): Promise<Record<string, Record<string, number>>> {
     if (refs.length === 0) {
-      return { "": await this.seriesByRange(userId, kind, undefined, from, to) };
+      return {
+        "": await this.seriesByRange(userId, kind, undefined, from, to),
+      };
     }
     const [rows] = await this.db.query<
       [Array<{ ref?: string; day?: string; c?: number }>]
