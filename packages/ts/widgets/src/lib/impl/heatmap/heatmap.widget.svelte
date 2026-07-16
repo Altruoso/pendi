@@ -12,7 +12,7 @@
 	import { trackerSignalDef } from '@pendi/types';
 	import { shapeOf } from '../../sizes.js';
 	import { Plus, Pencil, Flame, BarChart3 } from '@lucide/svelte';
-	import { todayISO, addDays, colorScale, momentum, series, type ISODate } from './cells.js';
+	import { todayISO, addDays, momentum, series, type ISODate } from './cells.js';
 	import { baseColor } from './palette.js';
 	import HeatmapGrid from './heatmap-grid.svelte';
 	import MiniBars from './mini-bars.svelte';
@@ -83,7 +83,6 @@
 	);
 	const unit = $derived(tracker?.unit ?? signalDef?.unit ?? '');
 	const colorKey = $derived(tracker?.color);
-	const scale = $derived(colorScale(counts, tracker?.target));
 	const mo = $derived(tracker ? momentum(counts, end, windowDays) : null);
 	const todayVal = $derived(counts[end] ?? 0);
 	const weeks = $derived(Math.ceil(windowDays / 7));
@@ -113,7 +112,6 @@
 {#snippet grid(labels: boolean, pick: boolean)}
 	<HeatmapGrid
 		{counts}
-		{scale}
 		{colorKey}
 		{end}
 		mode="weeks"

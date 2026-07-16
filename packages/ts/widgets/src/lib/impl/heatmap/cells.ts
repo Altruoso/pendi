@@ -129,6 +129,50 @@ export function level(value: number, scale: number): Level {
 	return Math.max(1, Math.ceil(frac * MAX_LEVEL)) as Level;
 }
 
+// ── Distribution tiers: outlier-aware cell styling ──────────────────────────
+// Color the heatmap RELATIVE to the day's own distribution, not an absolute
+// ceiling — so uniform data doesn't all peg to full. A day is judged by how far
+// it sits from the mean of the active days (in std-devs): unusually low → an
+// outline only, unusually high → marked, the typical middle → colored.
+export interface Stats {
+	mean: number;
+	std: number;
+	n: number;
+}
+
+/** Mean + population std of the POSITIVE values (empty days are their own tier). */
+export function stats(values: number[]): Stats {
+	const nz = values.filter((v) => v > 0);
+	const n = nz.length;
+	if (!n) return { mean: 0, std: 0, n: 0 };
+	const mean = nz.reduce((a, b) => a + b, 0) / n;
+	const variance = nz.reduce((a, b) => a + (b - mean) ** 2, 0) / n;
+	return { mean, std: Math.sqrt(variance), n };
+}
+
+export type CellTier = 'empty' | 'low' | 'mid' | 'high';
+
+/** Classify a day against the distribution: nothing logged → `empty`; more than
+ *  `z` std-devs below the mean → `low` outlier (outline only); more than `z` above
+ *  → `high` outlier (marked); otherwise around the mean → `mid` (colored). With too
+ *  few active days or no spread, every logged day is treated as `mid`. */
+export function classify(value: number, s: Stats, z = 1): CellTier {
+	if (!(value > 0)) return 'empty';
+	if (s.n < 3 || s.std === 0) return 'mid';
+	const dev = (value - s.mean) / s.std;
+	if (dev < -z) return 'low';
+	if (dev > z) return 'high';
+	return 'mid';
+}
+
+/** Where a value sits within the `mid` band, 0 (≈ mean − zσ) .. 1 (≈ mean + zσ),
+ *  so the colored cells still ramp gently and hint at magnitude. */
+export function midWeight(value: number, s: Stats, z = 1): number {
+	if (s.std === 0) return 0.5;
+	const dev = (value - s.mean) / s.std;
+	return Math.min(1, Math.max(0, (dev + z) / (2 * z)));
+}
+
 // ── Streaks & gaps: the "what I haven't done" signal ────────────────────────
 export interface Momentum {
 	/** Consecutive days with a positive log ending at `end` (0 if today is empty). */

@@ -2,7 +2,7 @@
 // vendor/theme-neutral); we resolve it to the app's warm --kind-* / accent tokens
 // here, and mix it toward --muted for each intensity level so "more log = darker"
 // reads as one hue deepening — not a rainbow. Empty days are the faint track.
-import type { Level } from './cells.js';
+import type { Level, CellTier } from './cells.js';
 
 export interface HeatColor {
 	key: string;
@@ -53,6 +53,25 @@ export function levelBg(level: Level, key: string | undefined): string {
 export function fracBg(frac: number, key: string | undefined): string {
 	if (!(frac > 0)) return 'color-mix(in srgb, var(--muted) 35%, transparent)';
 	const pct = Math.round(Math.min(1, Math.max(0.18, frac)) * 100);
+	return `color-mix(in srgb, ${baseColor(key)} ${pct}%, transparent)`;
+}
+
+/** Border for a heatmap cell by tier. Low outliers read as an OUTLINE (below the
+ *  pack, no fill); empty days get a fainter grey outline so the grid stays legible;
+ *  filled tiers are borderless. */
+export function cellBorder(tier: CellTier, key: string | undefined): string {
+	if (tier === 'low') return `1px solid color-mix(in srgb, ${baseColor(key)} 60%, transparent)`;
+	if (tier === 'empty') return `1px solid color-mix(in srgb, var(--muted) 45%, transparent)`;
+	return '1px solid transparent';
+}
+
+/** Fill for a heatmap cell by tier. Low/empty days have NO fill (border only);
+ *  around-the-mean days are the base hue (alpha nudged by `weight` 0..1 so they
+ *  still hint at magnitude); upper outliers are near-solid (a circle marks them). */
+export function cellFill(tier: CellTier, weight: number, key: string | undefined): string {
+	if (tier === 'low' || tier === 'empty') return 'transparent';
+	if (tier === 'high') return `color-mix(in srgb, ${baseColor(key)} 90%, transparent)`;
+	const pct = Math.round((0.42 + 0.46 * Math.min(1, Math.max(0, weight))) * 100);
 	return `color-mix(in srgb, ${baseColor(key)} ${pct}%, transparent)`;
 }
 

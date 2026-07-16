@@ -2,14 +2,24 @@
 	// A GitHub-style cell heatmap that FITS its measured box — cells are sized to
 	// the smaller of (width/cols, height/rows) so 7 weekday rows always fit, never
 	// overflow. Two layouts: `weeks` (weeks as columns, the year/quarter view) and
-	// `month` (a calendar month grid). Pure presentational: counts + scale in,
-	// tinted cells out; an optional `onPick` makes each day tappable (retro-edit).
-	import { weekColumns, monthGrid, type ISODate, MONTH_LABELS, parseISO } from './cells.js';
-	import { fracBg } from './palette.js';
+	// `month` (a calendar month grid). Pure presentational: counts in, cells styled
+	// RELATIVE to their own distribution out (low outliers → outline, around-the-mean
+	// → colored, high outliers → colored + a circle); optional `onPick` makes each
+	// day tappable (retro-edit).
+	import {
+		weekColumns,
+		monthGrid,
+		stats,
+		classify,
+		midWeight,
+		type ISODate,
+		MONTH_LABELS,
+		parseISO
+	} from './cells.js';
+	import { cellBorder, cellFill } from './palette.js';
 
 	let {
 		counts,
-		scale,
 		colorKey,
 		end,
 		mode = 'weeks',
@@ -22,7 +32,6 @@
 		onPick
 	}: {
 		counts: Record<ISODate, number>;
-		scale: number;
 		colorKey?: string;
 		end: ISODate;
 		mode?: 'weeks' | 'month';
@@ -73,6 +82,11 @@
 		mode === 'weeks' && cols.length > fitCols ? cols.slice(cols.length - fitCols) : cols
 	);
 	const radius = $derived(Math.max(1, Math.round(cell * 0.22)));
+	// Cells are judged against their OWN distribution (see classify): low outliers get
+	// an outline, the middle band is colored, high outliers get a centered dot.
+	const dist = $derived(stats(Object.values(counts)));
+	// Only draw the outlier dot when the cell is big enough to actually read it.
+	const dot = $derived(cell >= 7 ? Math.max(3, Math.round(cell * 0.42)) : 0);
 
 	const fmt = (iso: ISODate) => {
 		const d = parseISO(iso);
@@ -126,27 +140,38 @@
 						<div style="width: {cell}px; height: {cell}px"></div>
 					{:else}
 						{@const v = counts[iso] ?? 0}
-						{@const frac = scale > 0 ? v / scale : 0}
+						{@const tier = classify(v, dist)}
+						{@const bg = cellFill(tier, midWeight(v, dist), colorKey)}
+						{@const bd = cellBorder(tier, colorKey)}
 						{#if onPick}
 							<button
 								type="button"
-								class="cursor-pointer border-0 p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none"
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {fracBg(
-									frac,
-									colorKey
-								)}"
+								class="relative cursor-pointer p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none"
+								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
 								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
 								aria-label="{fmt(iso)}: {v} {unit}"
 								onclick={() => onPick(iso)}
-							></button>
+							>
+								{#if tier === 'high' && dot > 0}
+									<span
+										class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+										style="width: {dot}px; height: {dot}px; background: var(--background)"
+									></span>
+								{/if}
+							</button>
 						{:else}
 							<div
-								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {fracBg(
-									frac,
-									colorKey
-								)}"
+								class="relative"
+								style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {bg}; border: {bd}"
 								title="{fmt(iso)}: {v}{unit ? ` ${unit}` : ''}"
-							></div>
+							>
+								{#if tier === 'high' && dot > 0}
+									<span
+										class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+										style="width: {dot}px; height: {dot}px; background: var(--background)"
+									></span>
+								{/if}
+							</div>
 						{/if}
 					{/if}
 				{/each}
