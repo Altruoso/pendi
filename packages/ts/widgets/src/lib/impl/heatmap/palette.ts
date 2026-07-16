@@ -2,7 +2,7 @@
 // vendor/theme-neutral); we resolve it to the app's warm --kind-* / accent tokens
 // here, and mix it toward --muted for each intensity level so "more log = darker"
 // reads as one hue deepening — not a rainbow. Empty days are the faint track.
-import type { Level, CellTier } from './cells.js';
+import { classify, classifyTarget, midWeight, type CellTier, type Stats } from './cells.js';
 
 export interface HeatColor {
 	key: string;
@@ -32,16 +32,6 @@ const BY_KEY = new Map(HEAT_COLORS.map((c) => [c.key, c]));
 /** The base color for a tracker's color key (falls back to the accent). */
 export function baseColor(key: string | undefined): string {
 	return (key && BY_KEY.get(key)?.base) || 'var(--primary)';
-}
-
-// How far each level is mixed FROM the muted track TOWARD the base hue.
-const LEVEL_MIX = [0, 28, 52, 76, 100] as const;
-
-/** The cell background for an intensity level 0..4. Level 0 is the faint track;
- *  higher levels deepen toward the base hue via `color-mix` (theme-aware). */
-export function levelBg(level: Level, key: string | undefined): string {
-	if (level <= 0) return 'color-mix(in srgb, var(--muted) 55%, transparent)';
-	return `color-mix(in oklab, ${baseColor(key)} ${LEVEL_MIX[level]}%, color-mix(in srgb, var(--muted) 55%, transparent))`;
 }
 
 /** A CONTINUOUS cell background whose OPACITY tracks how much of the day's target
@@ -78,4 +68,50 @@ export function cellFill(tier: CellTier, weight: number, key: string | undefined
 /** A soft fill for bars/area (single intensity, semi-transparent). */
 export function fillColor(key: string | undefined, pct = 85): string {
 	return `color-mix(in oklab, ${baseColor(key)} ${pct}%, transparent)`;
+}
+
+/** The shading inputs shared by every day cell (computed ONCE per series). */
+export interface ShadeContext {
+	/** True when the tracker has a daily goal — shade by fraction of it. */
+	hasTarget: boolean;
+	/** The daily goal (0 when there is none). */
+	target: number;
+	/** The count distribution (used only in the no-target, relative mode). */
+	dist: Stats;
+	colorKey: string | undefined;
+}
+
+export interface CellVisual {
+	tier: CellTier;
+	/** CSS background for the cell. */
+	bg: string;
+	/** CSS border for the cell. */
+	border: string;
+	/** Fill is dark enough that overlaid text should flip to `--background`. */
+	deep: boolean;
+}
+
+/** The ONE place a day's count becomes a cell's look, so the compact grid and the
+ *  month editor shade a given day IDENTICALLY. With a daily goal: met → `high`
+ *  (marked), short → ramped by value ÷ target. Without one: judged against the
+ *  series' own distribution (low → outline, mid → colored, high → marked). */
+export function cellVisual(value: number, ctx: ShadeContext): CellVisual {
+	if (ctx.hasTarget) {
+		const tier = classifyTarget(value, ctx.target);
+		const frac = tier === 'empty' ? 0 : value / (ctx.target || 1);
+		return {
+			tier,
+			bg: tier === 'empty' ? 'transparent' : fracBg(frac, ctx.colorKey),
+			border: cellBorder(tier, ctx.colorKey),
+			deep: tier === 'high' || frac >= 0.6
+		};
+	}
+	const tier = classify(value, ctx.dist);
+	const weight = midWeight(value, ctx.dist);
+	return {
+		tier,
+		bg: cellFill(tier, weight, ctx.colorKey),
+		border: cellBorder(tier, ctx.colorKey),
+		deep: tier === 'high' || weight >= 0.6
+	};
 }

@@ -126,6 +126,18 @@
 	const canFold = $derived(
 		include === 'group' || include === 'filter' || (include === 'specific' && sRefs.length > 1)
 	);
+	// A derived signal must resolve to SOMETHING. A signal narrowed to "specific"
+	// with no refs (or a group/filter left unset) derives an empty series, and a
+	// needsRef signal can't run whole-system at all — block the save until the
+	// selection is real. Manual/external surfaces are always valid here.
+	const signalValid = $derived.by(() => {
+		if (surface !== 'derived') return true;
+		if (!signalDef) return false;
+		if (include === 'group') return !!sGroupId;
+		if (include === 'filter') return !!sFilterKind;
+		if (include === 'specific') return sRefs.length > 0;
+		return !signalDef.needsRef; // include === 'all'
+	});
 	// The unit a "daily goal" is counted in. For a self-logged/external tracker it's
 	// whatever unit the user typed; for an ambient signal it's the signal's own unit
 	// (min / episodes / messages…) — EXCEPT when it folds sources by "Did any" (a 0/1
@@ -264,16 +276,27 @@
 	}
 
 	function buildSignal(): TrackerSignalSpec {
-		const base: TrackerSignalSpec = { system: sSystem, metric: sMetric, aggregate: sFold };
-		if (include === 'group' && sGroupId) return { ...base, groupId: sGroupId };
+		if (include === 'group' && sGroupId)
+			return { system: sSystem, metric: sMetric, aggregate: sFold, groupId: sGroupId };
 		if (include === 'filter' && sFilterKind)
 			return {
-				...base,
+				system: sSystem,
+				metric: sMetric,
+				aggregate: sFold,
 				sources: [{ system: sSystem, metric: sMetric, filter: { kind: sFilterKind } }]
 			};
 		if (include === 'specific' && sRefs.length)
-			return { ...base, sources: sRefs.map((ref) => ({ system: sSystem, metric: sMetric, ref })) };
-		return base;
+			// A single specific ref is ONE source; a "Did any"/"How many"/peak fold there
+			// would collapse its real daily count to 0/1, so only keep the fold when it
+			// actually folds more than one source.
+			return {
+				system: sSystem,
+				metric: sMetric,
+				aggregate: sRefs.length > 1 ? sFold : 'sum',
+				sources: sRefs.map((ref) => ({ system: sSystem, metric: sMetric, ref }))
+			};
+		// Whole system: one implicit source → always a plain sum.
+		return { system: sSystem, metric: sMetric, aggregate: 'sum' };
 	}
 
 	function formPayload(): CreateTrackerRequest {
@@ -732,7 +755,12 @@
 
 		<div class="flex justify-end gap-2 pt-1">
 			<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<Button onclick={save} disabled={busy || (!pickedId && !showForm)}>Save</Button>
+			<Button
+				onclick={save}
+				disabled={busy ||
+					(!pickedId && !showForm) ||
+					((showForm || manage) && surface === 'derived' && !signalValid)}>Save</Button
+			>
 		</div>
 	</div>
 </ResponsiveModal>

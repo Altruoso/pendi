@@ -110,6 +110,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "journal",
   "cycle_log",
   "tracker",
+  "tracker_group",
+  "activity_counter",
   "user_block",
   "content_report",
   "story_view",

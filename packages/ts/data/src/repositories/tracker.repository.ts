@@ -43,12 +43,14 @@ export class TrackerRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Merge flat meta fields (name/unit/color/target/…). NEVER pass `data` here —
-   *  MERGE can't delete a nested count key. Use {@link setData} for the series. */
+  /** Merge flat meta fields (name/unit/color/target/…). NEVER pass `data` or
+   *  `signal` here — MERGE can't delete a nested key, so a MERGEd signal would keep
+   *  a stale `groupId`/`sources` when switching source shapes. Use {@link setData}
+   *  for the series and {@link setSignal} (which SETs) for the spec. */
   async patch(
     userId: string,
     id: string,
-    meta: Partial<Omit<Tracker, "id" | "data">>,
+    meta: Partial<Omit<Tracker, "id" | "data" | "signal">>,
   ): Promise<Tracker | null> {
     await this.db.query(
       `UPDATE tracker MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,

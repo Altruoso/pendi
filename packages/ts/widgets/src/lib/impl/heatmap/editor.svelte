@@ -14,12 +14,12 @@
 		monthGrid,
 		parseISO,
 		todayISO,
-		colorScale,
+		stats,
 		MONTH_LABELS,
 		WEEKDAY_LABELS,
 		type ISODate
 	} from './cells.js';
-	import { fracBg, baseColor } from './palette.js';
+	import { cellVisual, baseColor, type ShadeContext } from './palette.js';
 	import type { WidgetContext } from '../../types.js';
 
 	let {
@@ -59,7 +59,14 @@
 
 	const tracker = $derived(ctx.resolveTracker?.(trackerId));
 	const counts = $derived(tracker?.data.counts ?? {});
-	const scale = $derived(colorScale(counts, tracker?.target));
+	// Shade each day with the SAME helper the compact grid uses, so a day looks
+	// identical in the widget and here (target ramp, or distribution tiers).
+	const shade = $derived<ShadeContext>({
+		hasTarget: typeof tracker?.target === 'number' && tracker.target > 0,
+		target: tracker?.target ?? 0,
+		dist: stats(Object.values(counts)),
+		colorKey
+	});
 	const rows = $derived(monthGrid(year, month, 0));
 	const selectedVal = $derived(counts[selected] ?? 0);
 	const monthLabel = $derived(`${MONTH_LABELS[month - 1]} ${year}`);
@@ -126,8 +133,8 @@
 							<div></div>
 						{:else}
 							{@const v = counts[iso] ?? 0}
-							{@const frac = scale > 0 ? v / scale : 0}
-							{@const deep = frac >= 0.6}
+							{@const cv = cellVisual(v, shade)}
+							{@const deep = cv.deep}
 							{@const isToday = iso === today}
 							{@const isSel = iso === selected}
 							<button
@@ -137,7 +144,7 @@
 									isSel ? 'border-foreground ring-1 ring-foreground' : 'border-transparent',
 									iso > today ? 'opacity-70' : ''
 								)}
-								style="background: {fracBg(frac, colorKey)}"
+								style="background: {cv.bg}"
 								onclick={() => (selected = iso)}
 								aria-label="{label(iso)}: {v} {unit}"
 							>

@@ -104,37 +104,6 @@ export function fmtShort(iso: ISODate): string {
 	return `${MONTH_LABELS[d.getMonth()]} ${d.getDate()}`;
 }
 
-// ── Color bucketing: "more log = darker" ────────────────────────────────────
-export type Level = 0 | 1 | 2 | 3 | 4;
-export const MAX_LEVEL = 4;
-
-/** 90th percentile of the non-zero values — a robust ceiling so one huge day
- *  doesn't wash out the ramp. Falls back to the max, then 1. */
-export function p90(values: number[]): number {
-	const nz = values.filter((v) => v > 0).sort((a, b) => a - b);
-	if (!nz.length) return 1;
-	const idx = Math.min(nz.length - 1, Math.floor(nz.length * 0.9));
-	return nz[idx] || nz[nz.length - 1] || 1;
-}
-
-/** The value that maps to FULL intensity. Prefer an explicit daily target; else the
- *  MAX observed count, so the busiest day is the reference and lighter days shade down
- *  in proportion to HOW MUCH was done. (The old p90 clipped the scale to the modal
- *  value, so on a tracker where most days share one count — e.g. +1 a day — every
- *  performed day maxed out: binary "done / not done" instead of graded.) Never 0. */
-export function colorScale(counts: Record<ISODate, number>, target?: number): number {
-	if (target && target > 0) return target;
-	return Math.max(1, ...Object.values(counts));
-}
-
-/** Bucket a value into 0..4. 0 stays empty; anything positive is at least 1 so a
- *  logged-but-tiny day still reads as "done". */
-export function level(value: number, scale: number): Level {
-	if (!value || value <= 0) return 0;
-	const frac = Math.min(1, value / (scale || 1));
-	return Math.max(1, Math.ceil(frac * MAX_LEVEL)) as Level;
-}
-
 // ── Distribution tiers: outlier-aware cell styling ──────────────────────────
 // Color the heatmap RELATIVE to the day's own distribution, not an absolute
 // ceiling — so uniform data doesn't all peg to full. A day is judged by how far
@@ -288,11 +257,3 @@ export function series(
 		}));
 }
 
-/** Days in the window (up to today) with NO log — the actionable gap list. */
-export function gapDays(
-	counts: Record<ISODate, number>,
-	end: ISODate,
-	windowDays: number
-): ISODate[] {
-	return dayWindow(end, windowDays).filter((iso) => (counts[iso] ?? 0) <= 0);
-}

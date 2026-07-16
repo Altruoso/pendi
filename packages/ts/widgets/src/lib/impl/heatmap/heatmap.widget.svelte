@@ -115,7 +115,6 @@
 		{counts}
 		{colorKey}
 		{end}
-		mode="weeks"
 		{weeks}
 		{unit}
 		{target}
