@@ -7,6 +7,7 @@ import {
   type DayOverride,
   type Goal,
   type Commitment,
+  type OverridePatch,
 } from "@pendi/types";
 import {
   baselineEnergy,
@@ -34,6 +35,7 @@ const workCommitment: Commitment = {
 };
 
 const profile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",
@@ -351,6 +353,78 @@ describe("base schedule + expansion (uncapped goals, profile commitments)", () =
     expect(commute?.recurring).toBe(false);
     expect(game?.recurring).toBe(false);
     expect(commute?.start).toBe(game?.start); // simultaneous
+  });
+});
+
+describe("placeId threading (arrival check-ins)", () => {
+  const override = (patch: OverridePatch, op: "modify" | "add" = "modify") =>
+    [
+      {
+        id: "pl-ov",
+        date: DATE,
+        uid: op === "add" ? "evt-dinner" : "gentle-start",
+        op,
+        patch,
+        source: "user" as const,
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+    ] satisfies DayOverride[];
+  const placedSchedule = () =>
+    buildBaseSchedule(profile).map((rb) =>
+      rb.uid === "gentle-start" ? { ...rb, placeId: "pl_gym" } : rb,
+    );
+
+  it("carries the master's placeId onto the expanded block (and survives the day pipeline)", () => {
+    const plan = expandSchedule(placedSchedule(), profile, DATE);
+    expect(plan.blocks.find((b) => b.uid === "gentle-start")?.placeId).toBe(
+      "pl_gym",
+    );
+    // Everything else stays untagged.
+    expect(plan.blocks.filter((b) => b.placeId).map((b) => b.uid)).toEqual([
+      "gentle-start",
+    ]);
+  });
+
+  it("a modify override sets it for the day", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      override({ placeId: "pl_cafe" }),
+    );
+    expect(plan.blocks.find((b) => b.uid === "gentle-start")?.placeId).toBe(
+      "pl_cafe",
+    );
+  });
+
+  it("a null patch clears the master's placeId for the day only", () => {
+    const plan = expandSchedule(
+      placedSchedule(),
+      profile,
+      DATE,
+      undefined,
+      override({ placeId: null }),
+    );
+    expect(
+      plan.blocks.find((b) => b.uid === "gentle-start")?.placeId,
+    ).toBeUndefined();
+  });
+
+  it("a one-off add carries its placeId", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      override(
+        { title: "Dinner out", startLocal: "19:30", placeId: "pl_bistro" },
+        "add",
+      ),
+    );
+    expect(plan.blocks.find((b) => b.uid === "evt-dinner")?.placeId).toBe(
+      "pl_bistro",
+    );
   });
 });
 

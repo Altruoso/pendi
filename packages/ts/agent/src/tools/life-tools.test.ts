@@ -13,6 +13,7 @@ import { updatePursuitTool } from "./update-pursuit.llm.tool";
 import { updateExamPlanTool } from "./update-exam-plan.llm.tool";
 
 const PROFILE: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",

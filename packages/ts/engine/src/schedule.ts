@@ -704,6 +704,7 @@ function toPlanBlock(
     value: rb.value,
     ...(rb.natures?.length ? { natures: rb.natures } : {}),
     ...(rb.appeal ? { appeal: rb.appeal } : {}),
+    ...(rb.placeId ? { placeId: rb.placeId } : {}),
   };
 }
 
@@ -1627,6 +1628,8 @@ export function expandSchedule(
             category: mod.category ?? rb.category,
             natures: mod.natures ?? rb.natures,
             appeal: mod.appeal === null ? undefined : (mod.appeal ?? rb.appeal),
+            placeId:
+              mod.placeId === null ? undefined : (mod.placeId ?? rb.placeId),
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -1668,6 +1671,7 @@ export function expandSchedule(
         category: o.patch.category,
         natures: o.patch.natures,
         appeal: o.patch.appeal ?? undefined,
+        placeId: o.patch.placeId ?? undefined,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: o.patch.recommendation ?? "",

@@ -18,6 +18,7 @@ import {
 } from "./index.js";
 
 const profile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",
