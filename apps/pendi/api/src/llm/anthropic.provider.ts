@@ -30,6 +30,11 @@ export class AnthropicProvider implements LlmProvider {
     return this.client !== null;
   }
 
+  /** The native Anthropic client — drives the chat agent loop directly. */
+  agentClient(): Anthropic | null {
+    return this.client;
+  }
+
   async complete(req: LlmRequest): Promise<LlmResponse> {
     if (!this.client) throw new Error('Anthropic provider is not configured');
 

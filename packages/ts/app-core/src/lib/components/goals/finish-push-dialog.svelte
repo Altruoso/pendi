@@ -5,6 +5,8 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { withSearch } from '$lib/resolve.js';
 	import { api } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 
@@ -141,7 +143,10 @@
 				onclick={() => {
 					open = false;
 					void goto(
-						`/life?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
+						withSearch(
+							resolve('/life'),
+							`?draft=${encodeURIComponent(`Plan a finish push for "${pursuit.title}": what would you move?`)}`
+						)
 					);
 				}}
 			>

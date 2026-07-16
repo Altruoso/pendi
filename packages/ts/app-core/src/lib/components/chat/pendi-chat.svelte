@@ -4,7 +4,9 @@
 	// the page route now redirects here. It fills whatever flex column the host
 	// gives it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';
+	import { SvelteSet, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
@@ -29,6 +31,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api.js';
+	import { withSearch } from '$lib/resolve.js';
 	import { runtime } from '$lib/runtime.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';
@@ -159,7 +162,7 @@
 		};
 		// Anchors this turn touched — bumped ONCE when the stream settles, so a
 		// multi-tool turn triggers a single refetch per manual list, not N.
-		const touched = new Set<LifeSignalKind>();
+		const touched = new SvelteSet<LifeSignalKind>();
 		try {
 			for await (const ev of api.chatStream(
 				message,
@@ -265,7 +268,7 @@
 		if (!card || card.kind !== 'preview' || !card.commit) return null;
 		const key = `${i}:${ti}`;
 		if (answeredCards.has(key)) return null; // a second click before the re-render hides it
-		answeredCards = new Set(answeredCards).add(key); // optimistic: hide the buttons
+		answeredCards = new SvelteSet(answeredCards).add(key); // optimistic: hide the buttons
 		try {
 			const res = await api.commitToolCard(card.commit);
 			bubbles = bubbles.map((b, bi) =>
@@ -284,7 +287,7 @@
 			if (res.card) kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
 			return { planUpdated: res.planUpdated, kinds };
 		} catch {
-			const next = new Set(answeredCards);
+			const next = new SvelteSet(answeredCards);
 			next.delete(key);
 			answeredCards = next; // let the user retry
 			return { error: true };
@@ -302,7 +305,7 @@
 			bumpPlanSignal();
 			toast.success('Plan updated — Today reflects the change.');
 		}
-		const kinds = new Set<LifeSignalKind>();
+		const kinds = new SvelteSet<LifeSignalKind>();
 		for (const r of ok) for (const k of r.kinds) kinds.add(k);
 		if (kinds.size) bumpLifeSignal([...kinds]);
 		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added — try again.");
@@ -337,7 +340,7 @@
 	function dismissCardCore(i: number, ti: number) {
 		const card = bubbles[i]?.tools[ti]?.card;
 		if (!card || card.kind !== 'preview') return;
-		answeredCards = new Set(answeredCards).add(`${i}:${ti}`); // optimistic hide
+		answeredCards = new SvelteSet(answeredCards).add(`${i}:${ti}`); // optimistic hide
 		// Mark the card dismissed in place so it reads "Dismissed" at once and
 		// survives a re-mount even before the server round-trip lands.
 		bubbles = bubbles.map((b, bi) =>
@@ -383,10 +386,11 @@
 		const prefill = page.url.searchParams.get('draft');
 		if (!prefill) return;
 		draft = prefill;
-		const params = new URLSearchParams(page.url.search);
+		const params = new SvelteURLSearchParams(page.url.search);
 		params.delete('draft');
 		const qs = params.toString();
-		void goto(`${page.url.pathname}${qs ? `?${qs}` : ''}`, {
+		// The browser's current pathname is base-path-resolved by definition.
+		void goto(withSearch(page.url.pathname as ResolvedPathname, qs ? `?${qs}` : ''), {
 			replaceState: true,
 			keepFocus: true,
 			noScroll: true

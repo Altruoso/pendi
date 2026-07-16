@@ -181,18 +181,23 @@ export function stashTreePlacement(itemId: string): void {
  *  next signed-in mount picks it up (24 h TTL). */
 export async function consumeStashedTreePlacement(): Promise<boolean> {
 	if (!auth.loaded || !auth.isLoggedIn) return false;
-	let itemId: string | null = null;
-	try {
-		const raw = localStorage.getItem(PENDING_PLACEMENT_KEY);
-		if (!raw) return false;
-		localStorage.removeItem(PENDING_PLACEMENT_KEY);
-		const parsed = JSON.parse(raw) as { id?: string; at?: number };
-		if (typeof parsed.id !== 'string') return false;
-		if (!parsed.at || Date.now() - parsed.at > PENDING_PLACEMENT_TTL_MS) return false;
-		itemId = parsed.id;
-	} catch {
-		return false;
-	}
+	// Read-and-clear inside its own try: a storage/JSON failure means "no
+	// stash", never a failed placement (placeSavedTree errors must propagate).
+	const readStash = (): string | null => {
+		try {
+			const raw = localStorage.getItem(PENDING_PLACEMENT_KEY);
+			if (!raw) return null;
+			localStorage.removeItem(PENDING_PLACEMENT_KEY);
+			const parsed = JSON.parse(raw) as { id?: string; at?: number };
+			if (typeof parsed.id !== 'string') return null;
+			if (!parsed.at || Date.now() - parsed.at > PENDING_PLACEMENT_TTL_MS) return null;
+			return parsed.id;
+		} catch {
+			return null;
+		}
+	};
+	const itemId = readStash();
+	if (itemId === null) return false;
 	await placeSavedTree(itemId, { sourceWidgetUid: takeTreeStudioSourceWidget() });
 	clearPendingGrow();
 	return true;

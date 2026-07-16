@@ -310,7 +310,7 @@
 	const budgetDates = (s: ProjectStep, plan: ProjectStepPlan): string[] => {
 		const start = plan.plannedStart ?? refDate;
 		const end = addDays(plan.plannedFinish ?? start, 7);
-		const out = new Set<string>(Object.keys(s.dayBudgets ?? {}));
+		const out = new SvelteSet<string>(Object.keys(s.dayBudgets ?? {}));
 		for (let d = start; out.size < 30 && d <= end; d = addDays(d, 1)) out.add(d);
 		return [...out].sort();
 	};
@@ -322,7 +322,7 @@
 		});
 	// Declared break days inside the bar span — rendered as a visible pause.
 	const breakDatesIn = (s: ProjectStep, startDay: number, days: number): string[] => {
-		const out = new Set<string>();
+		const out = new SvelteSet<string>();
 		for (const b of s.breaks ?? []) {
 			const lo = b.from <= b.to ? b.from : b.to;
 			const hi = b.from <= b.to ? b.to : b.from;
@@ -681,7 +681,6 @@
 							{/each}
 						{/if}
 						{#if canResize(s) && onMoveStart}
-							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<span
 								class="absolute inset-x-0 -top-1 flex h-4 cursor-ns-resize touch-none items-center justify-center"
 								aria-hidden="true"
@@ -725,7 +724,6 @@
 							</span>
 						{/if}
 						{#if canResize(s)}
-							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<span
 								class="absolute inset-x-0 -bottom-1 flex h-4 cursor-ns-resize touch-none items-center justify-center"
 								aria-hidden="true"
@@ -970,7 +968,6 @@
 										{/each}
 									{/if}
 									{#if canResize(s) && onMoveStart}
-										<!-- svelte-ignore a11y_no_static_element_interactions -->
 										<span
 											class="absolute inset-y-0 -left-1.5 flex w-4 cursor-ew-resize touch-none items-center justify-center"
 											aria-hidden="true"
@@ -1005,7 +1002,6 @@
 										</span>
 									{/if}
 									{#if canResize(s)}
-										<!-- svelte-ignore a11y_no_static_element_interactions -->
 										<span
 											class="absolute inset-y-0 -right-1.5 flex w-4 cursor-ew-resize touch-none items-center justify-center"
 											aria-hidden="true"

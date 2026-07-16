@@ -1,6 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
 import type { ChatCard, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import {
@@ -36,10 +35,13 @@ import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
 
-/** Last-resort chat model when a hub override points chat at a non-Anthropic
- *  provider (the agent loop is Anthropic-only). The normal default lives in the
- *  hub's `chat` route (PENDI_CHAT_MODEL). */
-const FALLBACK_CHAT_MODEL = 'claude-opus-4-8';
+/** The chat route the hub resolved for this turn: which provider runs, on
+ *  which model, through which Anthropic-compatible client. */
+interface ChatRoute {
+  provider: string;
+  model: string;
+  client: Anthropic;
+}
 
 /**
  * The hosted chat endpoint — a thin NestJS wrapper around @pendi/agent. It
@@ -48,18 +50,20 @@ const FALLBACK_CHAT_MODEL = 'claude-opus-4-8';
  * `event:/data:` SSE frames the client already consumes. The persona, context
  * builder, the 25 tools, and the agentic loop all live in @pendi/agent, shared
  * verbatim with the on-device (BYOK) path — so hosted behaviour can't drift.
+ *
+ * Provider + model + client come from the model hub per turn (admin-switchable,
+ * ~15s cache): the loop itself speaks the Anthropic Messages API, which both
+ * Anthropic (natively) and OpenRouter (its /messages compat endpoint) serve.
  */
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
-  private readonly client: Anthropic | null;
   private readonly busy = new Set<string>();
   /** Per-user commit serialization — one preview commits at a time so parallel
    *  confirms don't race the profile read-modify-write. */
   private readonly commitLocks = new Map<string, Promise<unknown>>();
 
   constructor(
-    config: ConfigService,
     private readonly hub: ModelHubService,
     private readonly profiles: ProfileRepository,
     private readonly chatMessages: ChatMessageRepository,
@@ -81,21 +85,25 @@ export class ChatService {
     // Optional so unit/local constructions without the billing module still work;
     // when present it powers the mid-turn token-budget stop in `streamTurn`.
     @Optional() private readonly entitlement?: EntitlementService,
-  ) {
-    const key = config.get<string>('ANTHROPIC_API_KEY');
-    this.client = key ? new Anthropic({ apiKey: key }) : null;
-  }
+  ) {}
 
   get available(): boolean {
-    return this.client !== null;
+    return this.hub.isAvailable('chat');
   }
 
   /** The chat model, resolved live from the model hub (admin-overridable, ~15s
-   *  cache). The agent loop is Anthropic-only, so a hub route that points chat
-   *  at another provider is ignored in favour of the default Anthropic model. */
-  async resolveModel(): Promise<string> {
+   *  cache). Undefined when no chat-capable provider is keyed. */
+  async resolveModel(): Promise<string | undefined> {
+    return (await this.resolveRoute())?.model;
+  }
+
+  /** The full chat route for a turn — provider, model, and the ready
+   *  Anthropic-compatible client. Null when no chat provider is keyed. */
+  private async resolveRoute(): Promise<ChatRoute | null> {
     const route = await this.hub.route('chat');
-    return route?.provider === 'anthropic' ? route.model : FALLBACK_CHAT_MODEL;
+    if (!route) return null;
+    const client = this.hub.agentClient(route.provider);
+    return client ? { ...route, client } : null;
   }
 
   isBusy(userId: string): boolean {
@@ -152,7 +160,8 @@ export class ChatService {
     const sink: ChatSink = {
       emit: ({ type, ...data }) => send(type, data),
     };
-    if (!this.client) {
+    const route = await this.resolveRoute();
+    if (!route) {
       send('error', { message: 'AI is not configured on this server.' });
       send('done', {});
       res.end();
@@ -174,10 +183,9 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth);
-      const [history, context, model, budget] = await Promise.all([
+      const [history, context, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock, onboarding),
-        this.resolveModel(),
         // Start-of-turn budget snapshot; null = open-access / unlimited tier.
         (
           this.entitlement?.budgetSnapshot(userId) ?? Promise.resolve(null)
@@ -187,8 +195,8 @@ export class ChatService {
       // the rolling budget (the request-start gate only saw pre-turn usage).
       let turnTokens = 0;
       await runChatTurn(message, {
-        client: this.client,
-        model,
+        client: route.client,
+        model: route.model,
         ctx,
         sink,
         context,
@@ -212,13 +220,12 @@ export class ChatService {
         onError: (err) =>
           this.logger.warn(`Chat turn failed: ${(err as Error).message}`),
         // Meter each model call into the hub so chat shows up in the admin
-        // dashboard. The loop runs on Anthropic (the only provider its agent
-        // loop supports), so the provider is always 'anthropic'.
+        // dashboard, attributed to whichever provider the route resolved.
         onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) => {
           turnTokens += (inputTokens ?? 0) + (outputTokens ?? 0);
           this.hub.recordUsage('chat', {
-            provider: 'anthropic',
-            model,
+            provider: route.provider,
+            model: route.model,
             ok,
             latencyMs,
             usage: { inputTokens, outputTokens },

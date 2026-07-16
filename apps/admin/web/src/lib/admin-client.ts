@@ -43,6 +43,8 @@ export interface LlmRouteOverride {
 export interface LlmProviderStatus {
 	configured: boolean;
 	model: string;
+	/** Curated selectable models (first = default); absent on old snapshots. */
+	models?: string[];
 }
 export interface LlmHubStatus {
 	providers: Record<string, LlmProviderStatus>;
@@ -80,10 +82,12 @@ export interface LlmOverview {
 	status: LlmHubStatus | null;
 	features: string[];
 	providers: string[];
-	/** Providers selectable per feature (chat is Anthropic-only); falls back to
-	 *  all providers for features without an entry. */
+	/** Providers selectable per feature (chat needs an Anthropic-Messages-capable
+	 *  provider); falls back to all providers for features without an entry. */
 	featureProviders: Record<string, string[]>;
 	overrides: Record<string, LlmRouteOverride>;
+	/** Admin-set global default route (null = env defaults). */
+	defaultRoute: LlmRouteOverride | null;
 	metrics: LlmMetrics;
 }
 
@@ -432,10 +436,13 @@ export const adminApi = {
 
 	// Model hub — per-feature provider/model routing + usage metrics
 	llmOverview: (days?: number) => request<LlmOverview>(`/llm/overview${qs({ days })}`),
-	setLlmRoutes: (features: Record<string, LlmRouteOverride>) =>
+	setLlmRoutes: (
+		features: Record<string, LlmRouteOverride>,
+		defaultRoute: LlmRouteOverride | null = null
+	) =>
 		request<unknown>('/llm/routes', {
 			method: 'PUT',
-			body: JSON.stringify({ features })
+			body: JSON.stringify({ features, defaultRoute })
 		}),
 
 	// Billing — pricing, per-tier token limits, access codes, per-user support

@@ -313,3 +313,36 @@ describe("runChatTurn — the forced-retry nudge", () => {
     expect(streamCalls[1].params.thinking).toBeUndefined();
   });
 });
+
+describe("runChatTurn — failed model calls still meter", () => {
+  it("reports ok:false to onModelCall when the stream throws, then closes gracefully", async () => {
+    const { ctx } = fakeCtx();
+    const client = {
+      messages: {
+        stream: vi.fn(() => ({
+          on: vi.fn(),
+          finalMessage: async () => {
+            throw new Error("provider down");
+          },
+        })),
+      },
+    };
+    const events: ChatEvent[] = [];
+    const calls: { ok: boolean }[] = [];
+    await runChatTurn("hey", {
+      client,
+      model: "openai/gpt-oss-120b",
+      ctx,
+      sink: { emit: (ev: ChatEvent) => events.push(ev) },
+      context: "current context",
+      history: [],
+      persist: vi.fn(async () => {}),
+      onModelCall: (call: { ok: boolean }) => calls.push(call),
+    } as unknown as ChatTurnDeps);
+
+    // The failure landed in metering (the hub's error count sees it) …
+    expect(calls).toEqual([expect.objectContaining({ ok: false })]);
+    // … and the turn still closed the sink contract: error, then done.
+    expect(events.map((e) => e.type)).toEqual(["error", "done"]);
+  });
+});

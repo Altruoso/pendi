@@ -8,6 +8,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Check, Goal, Sparkles, User, Focus, UtensilsCrossed } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
@@ -136,7 +137,7 @@
 			if (tab.value !== target) tab.value = target;
 			return;
 		}
-		if (consumeLifeIntent(['todo', 'reminder'])) void goto('/todos');
+		if (consumeLifeIntent(['todo', 'reminder'])) void goto(resolve('/todos'));
 	});
 
 	// AI mutations reach the manual surfaces without a reload: the chat bumps

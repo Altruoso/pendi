@@ -1,8 +1,9 @@
 import { ModelHubService } from './model-hub.service';
 import type { ConfigService } from '@nestjs/config';
-import type { LlmHubRepository } from '@pendi/data';
+import type { LlmHubRepository, LlmRoutesConfig } from '@pendi/data';
 import type { AnthropicProvider } from './anthropic.provider';
 import type { SarvamProvider } from './sarvam.provider';
+import type { OpenRouterProvider } from './openrouter.provider';
 import type { LlmRequest, LlmResponse } from './llm-provider';
 
 // No DB-backed overrides in these tests — routing falls to the env defaults.
@@ -16,7 +17,7 @@ function cfg(env: Record<string, string>): ConfigService {
   return { get: (k: string) => env[k] } as unknown as ConfigService;
 }
 
-function fakeProvider(id: string, configured: boolean) {
+function fakeProvider(id: string, configured: boolean, agentCapable = false) {
   const calls: LlmRequest[] = [];
   return {
     id,
@@ -25,128 +26,223 @@ function fakeProvider(id: string, configured: boolean) {
       calls.push(req);
       return { text: '{}', json: {}, provider: id, model: req.model };
     },
+    // Anthropic + OpenRouter can drive the chat agent loop; the client itself
+    // is irrelevant to routing tests — presence of the method is the signal.
+    ...(agentCapable
+      ? { agentClient: () => (configured ? ({} as unknown) : null) }
+      : {}),
     calls,
   };
 }
 
 function build(
   env: Record<string, string>,
-  sarvamOn: boolean,
-  anthropicOn: boolean,
+  on: { sarvam?: boolean; anthropic?: boolean; openrouter?: boolean },
+  hub: LlmHubRepository = fakeHub,
 ) {
-  const sarvam = fakeProvider('sarvam', sarvamOn);
-  const anthropic = fakeProvider('anthropic', anthropicOn);
-  const hub = new ModelHubService(
+  const sarvam = fakeProvider('sarvam', on.sarvam ?? false);
+  const anthropic = fakeProvider('anthropic', on.anthropic ?? false, true);
+  const openrouter = fakeProvider('openrouter', on.openrouter ?? false, true);
+  const svc = new ModelHubService(
     cfg(env),
     anthropic as unknown as AnthropicProvider,
     sarvam as unknown as SarvamProvider,
-    fakeHub,
+    openrouter as unknown as OpenRouterProvider,
+    hub,
   );
-  return { hub, sarvam, anthropic };
+  return { svc, sarvam, anthropic, openrouter };
 }
 
 const REQ = { maxTokens: 10, messages: [] };
 
 describe('ModelHubService', () => {
-  it('routes the classification step to Sarvam by default', async () => {
-    const { hub, sarvam, anthropic } = build({}, true, true);
-    expect(hub.isAvailable('amenity-enrich')).toBe(true);
-    const res = await hub.complete('amenity-enrich', REQ);
-    expect(sarvam.calls).toHaveLength(1);
+  it('routes the classification step to OpenRouter by default', async () => {
+    const { svc, sarvam, anthropic, openrouter } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: true },
+    );
+    expect(svc.isAvailable('amenity-enrich')).toBe(true);
+    const res = await svc.complete('amenity-enrich', REQ);
+    expect(openrouter.calls).toHaveLength(1);
+    expect(sarvam.calls).toHaveLength(0);
     expect(anthropic.calls).toHaveLength(0);
-    expect(sarvam.calls[0].model).toBe('sarvam-30b');
-    expect(res?.provider).toBe('sarvam');
+    expect(openrouter.calls[0].model).toBe('openai/gpt-oss-120b');
+    expect(res?.provider).toBe('openrouter');
   });
 
-  it('falls back to Anthropic when Sarvam is unconfigured', async () => {
-    const { hub, sarvam, anthropic } = build({}, false, true);
-    const res = await hub.complete('game-classify', REQ);
-    expect(sarvam.calls).toHaveLength(0);
+  it('falls back to the next keyed provider when OpenRouter is unconfigured', async () => {
+    const { svc, anthropic, openrouter } = build(
+      {},
+      { anthropic: true, openrouter: false },
+    );
+    const res = await svc.complete('game-classify', REQ);
+    expect(openrouter.calls).toHaveLength(0);
     expect(anthropic.calls).toHaveLength(1);
     expect(anthropic.calls[0].model).toBe('claude-haiku-4-5');
     expect(res?.provider).toBe('anthropic');
   });
 
   it('is unavailable and returns null when no provider is configured', async () => {
-    const { hub } = build({}, false, false);
-    expect(hub.isAvailable('amenity-enrich')).toBe(false);
-    expect(await hub.complete('amenity-enrich', REQ)).toBeNull();
+    const { svc } = build({}, {});
+    expect(svc.isAvailable('amenity-enrich')).toBe(false);
+    expect(await svc.complete('amenity-enrich', REQ)).toBeNull();
   });
 
-  it('honors PENDI_CLASSIFY_PROVIDER=anthropic over the Sarvam default', async () => {
-    const { hub, sarvam, anthropic } = build(
-      { PENDI_CLASSIFY_PROVIDER: 'anthropic' },
-      true,
-      true,
+  it('honors PENDI_CLASSIFY_PROVIDER=sarvam over the OpenRouter default', async () => {
+    const { svc, sarvam, openrouter } = build(
+      { PENDI_CLASSIFY_PROVIDER: 'sarvam' },
+      { sarvam: true, anthropic: true, openrouter: true },
     );
-    await hub.complete('amenity-enrich', REQ);
-    expect(anthropic.calls).toHaveLength(1);
-    expect(sarvam.calls).toHaveLength(0);
-  });
-
-  it('honors a per-feature override and custom models', async () => {
-    const { hub, sarvam, anthropic } = build(
-      {
-        PENDI_LLM_AMENITY_ENRICH_PROVIDER: 'anthropic',
-        PENDI_SARVAM_MODEL: 'sarvam-30b',
-        PENDI_SUGGEST_MODEL: 'claude-opus-4-8',
-      },
-      true,
-      true,
-    );
-    await hub.complete('amenity-enrich', REQ); // overridden → anthropic
-    await hub.complete('game-classify', REQ); // group default → sarvam
-    expect(anthropic.calls[0].model).toBe('claude-opus-4-8');
+    await svc.complete('amenity-enrich', REQ);
+    expect(sarvam.calls).toHaveLength(1);
+    expect(openrouter.calls).toHaveLength(0);
     expect(sarvam.calls[0].model).toBe('sarvam-30b');
   });
 
-  // Chat is exposed via route() (it runs its own Anthropic loop), not complete().
-  it('routes chat to Anthropic only, even when Sarvam is the group default', async () => {
-    const { hub } = build({ PENDI_CLASSIFY_PROVIDER: 'sarvam' }, true, true);
-    expect(await hub.route('chat')).toEqual({
+  it('honors a per-feature override and custom models', async () => {
+    const { svc, anthropic, openrouter } = build(
+      {
+        PENDI_LLM_AMENITY_ENRICH_PROVIDER: 'anthropic',
+        PENDI_SUGGEST_MODEL: 'claude-opus-4-8',
+        PENDI_OPENROUTER_MODEL: 'google/gemini-2.5-flash-lite',
+      },
+      { sarvam: true, anthropic: true, openrouter: true },
+    );
+    await svc.complete('amenity-enrich', REQ); // overridden → anthropic
+    await svc.complete('game-classify', REQ); // group default → openrouter
+    expect(anthropic.calls[0].model).toBe('claude-opus-4-8');
+    expect(openrouter.calls[0].model).toBe('google/gemini-2.5-flash-lite');
+  });
+
+  // Chat is exposed via route()/agentClient() (it runs the agent loop), not
+  // complete().
+  it('routes chat to OpenRouter (gpt-oss) by default', async () => {
+    const { svc } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: true },
+    );
+    expect(await svc.route('chat')).toEqual({
+      provider: 'openrouter',
+      model: 'openai/gpt-oss-120b',
+    });
+    expect(svc.isAvailable('chat')).toBe(true);
+  });
+
+  it('falls chat back to Anthropic when OpenRouter is unconfigured', async () => {
+    const { svc } = build({}, { anthropic: true, openrouter: false });
+    expect(await svc.route('chat')).toEqual({
       provider: 'anthropic',
       model: 'claude-opus-4-8',
     });
-    expect(hub.isAvailable('chat')).toBe(true);
   });
 
-  it('chat is unavailable without Anthropic, even if Sarvam is configured', async () => {
-    const { hub } = build({}, true, false);
-    expect(hub.isAvailable('chat')).toBe(false);
-    expect(await hub.route('chat')).toBeNull();
+  it('chat is unavailable when only Sarvam is configured (no agent client)', async () => {
+    const { svc } = build({}, { sarvam: true });
+    expect(svc.isAvailable('chat')).toBe(false);
+    expect(await svc.route('chat')).toBeNull();
   });
 
-  it('honors PENDI_CHAT_MODEL for the chat route', async () => {
-    const { hub } = build(
-      { PENDI_CHAT_MODEL: 'claude-sonnet-4-6' },
-      false,
-      true,
+  it('honors PENDI_LLM_CHAT_PROVIDER=anthropic and PENDI_CHAT_MODEL', async () => {
+    const { svc } = build(
+      {
+        PENDI_LLM_CHAT_PROVIDER: 'anthropic',
+        PENDI_CHAT_MODEL: 'claude-sonnet-4-6',
+      },
+      { anthropic: true, openrouter: true },
     );
-    expect(await hub.route('chat')).toEqual({
+    expect(await svc.route('chat')).toEqual({
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
     });
   });
 
-  it('publishes per-feature eligible providers (chat is Anthropic-only)', async () => {
-    let published: { featureProviders?: Record<string, string[]> } = {};
+  it('exposes agent clients only for keyed agent-capable providers', () => {
+    const { svc } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: false },
+    );
+    expect(svc.agentClient('anthropic')).not.toBeNull();
+    expect(svc.agentClient('openrouter')).toBeNull(); // no key
+    expect(svc.agentClient('sarvam')).toBeNull(); // can't drive the loop
+  });
+
+  it('applies the admin global default route to eligible features only', async () => {
+    const routesHub = {
+      getRoutes: async (): Promise<LlmRoutesConfig> => ({
+        features: {},
+        defaultRoute: { provider: 'sarvam', model: 'sarvam-30b' },
+        updatedAt: new Date().toISOString(),
+      }),
+      setStatus: async () => {},
+      record: async () => {},
+    } as unknown as LlmHubRepository;
+    const { svc, sarvam } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: true },
+      routesHub,
+    );
+    // Classification: sarvam is eligible → the default switch wins.
+    await svc.complete('game-classify', REQ);
+    expect(sarvam.calls).toHaveLength(1);
+    // Chat: sarvam can't drive the agent loop → env default (openrouter) holds.
+    expect(await svc.route('chat')).toEqual({
+      provider: 'openrouter',
+      model: 'openai/gpt-oss-120b',
+    });
+  });
+
+  it('a per-feature override beats the global default route', async () => {
+    const routesHub = {
+      getRoutes: async (): Promise<LlmRoutesConfig> => ({
+        features: {
+          'game-classify': { provider: 'anthropic', model: 'claude-haiku-4-5' },
+        },
+        defaultRoute: { provider: 'openrouter', model: 'openai/gpt-oss-120b' },
+        updatedAt: new Date().toISOString(),
+      }),
+      setStatus: async () => {},
+      record: async () => {},
+    } as unknown as LlmHubRepository;
+    const { svc, anthropic, openrouter } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: true },
+      routesHub,
+    );
+    await svc.complete('game-classify', REQ);
+    expect(anthropic.calls).toHaveLength(1);
+    expect(openrouter.calls).toHaveLength(0);
+  });
+
+  it('publishes per-feature eligible providers and model catalogs', async () => {
+    let published: {
+      featureProviders?: Record<string, string[]>;
+      providers?: Record<string, { models?: string[] }>;
+    } = {};
     const capturingHub = {
       getRoutes: async () => null,
-      setStatus: async (s: { featureProviders?: Record<string, string[]> }) => {
+      setStatus: async (s: typeof published) => {
         published = s;
       },
       record: async () => {},
     } as unknown as LlmHubRepository;
-    const hub = new ModelHubService(
-      cfg({}),
-      fakeProvider('anthropic', true) as unknown as AnthropicProvider,
-      fakeProvider('sarvam', true) as unknown as SarvamProvider,
+    const { svc } = build(
+      {},
+      { sarvam: true, anthropic: true, openrouter: true },
       capturingHub,
     );
-    await hub.onApplicationBootstrap();
-    expect(published.featureProviders?.chat).toEqual(['anthropic']);
+    await svc.onApplicationBootstrap();
+    expect(published.featureProviders?.chat).toEqual([
+      'openrouter',
+      'anthropic',
+    ]);
     expect(published.featureProviders?.['amenity-enrich']).toEqual(
-      expect.arrayContaining(['anthropic', 'sarvam']),
+      expect.arrayContaining(['anthropic', 'sarvam', 'openrouter']),
+    );
+    expect(published.providers?.openrouter?.models).toEqual(
+      expect.arrayContaining([
+        'openai/gpt-oss-120b',
+        'google/gemini-2.5-flash-lite',
+      ]),
     );
   });
 
@@ -159,15 +255,10 @@ describe('ModelHubService', () => {
         records.push(m);
       },
     } as unknown as LlmHubRepository;
-    const hub = new ModelHubService(
-      cfg({}),
-      fakeProvider('anthropic', true) as unknown as AnthropicProvider,
-      fakeProvider('sarvam', false) as unknown as SarvamProvider,
-      capturingHub,
-    );
-    hub.recordUsage('chat', {
-      provider: 'anthropic',
-      model: 'claude-opus-4-8',
+    const { svc } = build({}, { openrouter: true }, capturingHub);
+    svc.recordUsage('chat', {
+      provider: 'openrouter',
+      model: 'openai/gpt-oss-120b',
       ok: true,
       latencyMs: 123,
       usage: { inputTokens: 10, outputTokens: 5 },
@@ -175,8 +266,8 @@ describe('ModelHubService', () => {
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       feature: 'chat',
-      provider: 'anthropic',
-      model: 'claude-opus-4-8',
+      provider: 'openrouter',
+      model: 'openai/gpt-oss-120b',
       ok: true,
       inTokens: 10,
       outTokens: 5,

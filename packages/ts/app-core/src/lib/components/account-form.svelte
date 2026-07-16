@@ -221,7 +221,9 @@
 			{#snippet children({ props })}
 				<div class="flex items-start gap-2.5">
 					<Checkbox {...props} bind:checked={$formData.acceptedLegal} class="mt-0.5" />
-					<Form.Label class="font-normal">
+					<!-- `inline` overrides Label's default `flex`, which would otherwise
+					     break this sentence-with-links into misaligned columns. -->
+					<Form.Label class="inline font-normal leading-snug">
 						I agree to the
 						<a
 							href={resolve('/privacy')}
