@@ -62,6 +62,11 @@ export class ChatService {
   /** Per-user commit serialization — one preview commits at a time so parallel
    *  confirms don't race the profile read-modify-write. */
   private readonly commitLocks = new Map<string, Promise<unknown>>();
+  /** The in-flight streaming turn per user. A turn persists its message (and
+   *  preview cards) only at stream end, so a commit/dismiss that arrives
+   *  mid-stream must wait for it — settling earlier finds no stored card,
+   *  silently no-ops, and a reload re-offers the already-actioned preview. */
+  private readonly turnDone = new Map<string, Promise<void>>();
 
   constructor(
     private readonly hub: ModelHubService,
@@ -170,6 +175,8 @@ export class ChatService {
       return;
     }
     this.busy.add(userId);
+    let releaseTurn!: () => void;
+    this.turnDone.set(userId, new Promise((r) => (releaseTurn = r)));
     try {
       const profile = await this.profiles.get(userId);
       if (!profile) {
@@ -241,8 +248,22 @@ export class ChatService {
       });
     } finally {
       this.busy.delete(userId);
+      this.turnDone.delete(userId);
+      releaseTurn();
       res.end();
     }
+  }
+
+  /** Wait (bounded — never past a proxy read-timeout) for the user's in-flight
+   *  streaming turn, so a mid-stream commit/dismiss settles AFTER the turn
+   *  persists its message instead of no-oping against a not-yet-written card. */
+  private async awaitTurnIdle(userId: string): Promise<void> {
+    const inflight = this.turnDone.get(userId);
+    if (!inflight) return;
+    await Promise.race([
+      inflight,
+      new Promise<void>((r) => setTimeout(r, 25_000)),
+    ]);
   }
 
   /**
@@ -286,6 +307,10 @@ export class ChatService {
     // read/LLM/external tool (which would be an un-metered abuse path).
     if (!COMMITTABLE_TOOLS.has(tool))
       throw new Error('That change cannot be confirmed here.');
+    // A confirm racing the still-streaming turn would write the data but settle
+    // nothing (the card isn't stored yet) AND contend with the turn's own
+    // profile writes — run strictly after the turn.
+    await this.awaitTurnIdle(userId);
     const profile = await this.profiles.get(userId);
     if (!profile) throw new Error('Set up your profile first.');
     const resolvedHealth =
@@ -327,6 +352,7 @@ export class ChatService {
     tool: string,
     input: Record<string, unknown>,
   ): Promise<void> {
+    await this.awaitTurnIdle(userId);
     await this.chatMessages.dismissPreview(userId, { tool, input });
   }
 }
