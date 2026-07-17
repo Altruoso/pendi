@@ -186,14 +186,11 @@
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
-<!-- Top scrim: content scrolls full-bleed under the status bar / notch, so fade
-     it into the background there instead of letting text bleed through. Opaque
-     across the safe-area inset, then a short fade. Non-interactive. -->
-<div
-	class="pointer-events-none fixed inset-x-0 top-0 z-40 h-[calc(env(safe-area-inset-top)+0.85rem)]"
-	style="background: linear-gradient(to bottom, var(--background), var(--background) calc(100% - 0.85rem), transparent);"
-	aria-hidden="true"
-></div>
+<!-- Safe-zone scrims: content scrolls full-bleed under the status bar / notch
+     and the home-indicator zone, so it fades into the surface at both — the
+     shared edge-scrim utilities (see @pendi/ui app.css). Under the z-50 pill. -->
+<div class="edge-scrim-t z-40" aria-hidden="true"></div>
+<div class="edge-scrim-b z-40" aria-hidden="true"></div>
 
 <Toaster
 	position={wide.current ? 'bottom-right' : 'top-center'}

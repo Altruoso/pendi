@@ -220,7 +220,7 @@
 								: ' · in this order'
 							: ''}
 					</p>
-					<div class="flex gap-2 overflow-x-auto pb-1">
+					<div class="scroll-fade-x flex gap-2 overflow-x-auto pb-1 [--scroll-fade:16px]">
 						{#each selectedItems as item, i (item.id)}
 							<div class="group relative size-16 shrink-0 overflow-hidden rounded-lg border">
 								{#if item.mimeType.startsWith('video/')}

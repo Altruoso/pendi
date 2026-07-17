@@ -400,6 +400,45 @@ b.bionic {
 	-webkit-mask-image: none;
 }
 
+/* Viewport edge scrims — the scroll-fade's sibling for PAGE-level scroll on
+   mobile/native: content slides full-bleed under the status bar / home
+   indicator, so it fades into the surface there instead of bleeding through.
+   An overlay (not a mask) because the scroller is the viewport itself: solid
+   across the safe-area inset, then a short fade (`--edge-scrim`, 0.85rem).
+   Reads the native shell's published inset vars with the env() fallback, so
+   the same class works in any webview. Caller stacks it (e.g. `z-40`, under
+   the z-50 nav pill); non-interactive by construction. */
+@utility edge-scrim-t {
+	pointer-events: none;
+	position: fixed;
+	inset-inline: 0;
+	top: 0;
+	height: calc(
+		var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--edge-scrim, 0.85rem)
+	);
+	background: linear-gradient(
+		to bottom,
+		var(--background),
+		var(--background) calc(100% - var(--edge-scrim, 0.85rem)),
+		transparent
+	);
+}
+@utility edge-scrim-b {
+	pointer-events: none;
+	position: fixed;
+	inset-inline: 0;
+	bottom: 0;
+	height: calc(
+		var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + var(--edge-scrim, 0.85rem)
+	);
+	background: linear-gradient(
+		to top,
+		var(--background),
+		var(--background) calc(100% - var(--edge-scrim, 0.85rem)),
+		transparent
+	);
+}
+
 /* Legacy alias: this treatment is now the app-wide default (see @layer base).
    Kept so existing `scrollbar-subtle` call sites stay valid; new code needs no
    class — every scroller inherits the themed bar. */
