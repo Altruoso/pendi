@@ -57,11 +57,13 @@ function fakeCtx() {
 
 type Block =
   | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: unknown };
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "server_tool_use"; id: string; name: string; input: unknown };
 
 interface ScriptedMessage {
   content: Block[];
   usage: { input_tokens: number; output_tokens: number };
+  stop_reason?: string;
 }
 
 function textMsg(text: string): ScriptedMessage {
@@ -116,7 +118,11 @@ interface TurnLog {
   raw?: { role: string; content: unknown }[];
 }
 
-function setup(message: string, scripted: ScriptedMessage[]) {
+function setup(
+  message: string,
+  scripted: ScriptedMessage[],
+  extra?: Partial<ChatTurnDeps>,
+) {
   const { ctx, save, appendVersion } = fakeCtx();
   const { client, streamCalls } = makeClient(scripted);
   const events: ChatEvent[] = [];
@@ -130,6 +136,7 @@ function setup(message: string, scripted: ScriptedMessage[]) {
     context: "current context",
     history: [] as ChatMessage[],
     persist,
+    ...extra,
   } as unknown as ChatTurnDeps;
   return {
     events,
@@ -344,5 +351,94 @@ describe("runChatTurn — failed model calls still meter", () => {
     expect(calls).toEqual([expect.objectContaining({ ok: false })]);
     // … and the turn still closed the sink contract: error, then done.
     expect(events.map((e) => e.type)).toEqual(["error", "done"]);
+  });
+});
+
+describe("runChatTurn — web search", () => {
+  const searchMsg = (
+    query: string,
+    text: string,
+    stop_reason?: string,
+  ): ScriptedMessage => ({
+    content: [
+      {
+        type: "server_tool_use",
+        id: "srv_1",
+        name: "web_search",
+        input: { query },
+      },
+      { type: "text", text },
+    ],
+    usage: { input_tokens: 0, output_tokens: 0 },
+    ...(stop_reason ? { stop_reason } : {}),
+  });
+
+  it("native mode appends the server tool; default leaves CHAT_TOOLS untouched", async () => {
+    const native = setup("look this up", [textMsg("hi")], {
+      webSearch: "native",
+    });
+    await native.run();
+    const nativeTools = native.streamCalls[0].params.tools as {
+      type?: string;
+    }[];
+    expect(nativeTools.some((t) => t.type === "web_search_20250305")).toBe(
+      true,
+    );
+
+    const plain = setup("hello", [textMsg("hi")]);
+    await plain.run();
+    const plainTools = plain.streamCalls[0].params.tools as { type?: string }[];
+    expect(plainTools.some((t) => t.type === "web_search_20250305")).toBe(
+      false,
+    );
+    expect(plain.streamCalls[0].params.plugins).toBeUndefined();
+  });
+
+  it("plugin mode rides OpenRouter's web plugin in the body, not the tools array", async () => {
+    const { streamCalls, run } = setup("look this up", [textMsg("hi")], {
+      webSearch: "plugin",
+    });
+    await run();
+    expect(streamCalls[0].params.plugins).toEqual([{ id: "web" }]);
+    const tools = streamCalls[0].params.tools as { type?: string }[];
+    expect(tools.some((t) => t.type === "web_search_20250305")).toBe(false);
+  });
+
+  it("continues a pause_turn by re-sending the paused message, and chips each search", async () => {
+    const { events, persist, streamCalls, run } = setup(
+      "what's the latest node LTS?",
+      [
+        searchMsg("node.js latest LTS version", "Let me check.", "pause_turn"),
+        searchMsg("node.js LTS schedule", "Node 24 is the current LTS."),
+      ],
+      { webSearch: "native" },
+    );
+    await run();
+
+    // The paused turn triggered a continuation call whose messages end with
+    // the paused assistant content, re-sent unchanged.
+    expect(streamCalls).toHaveLength(2);
+    const msgs = streamCalls[1].params.messages as {
+      role: string;
+      content: unknown;
+    }[];
+    const last = msgs[msgs.length - 1];
+    expect(last.role).toBe("assistant");
+    expect(Array.isArray(last.content)).toBe(true);
+    expect(
+      (last.content as { type: string }[]).some(
+        (b) => b.type === "server_tool_use",
+      ),
+    ).toBe(true);
+
+    // One chip per completed search, live and persisted.
+    const chips = events.filter(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result" && e.name === "web_search",
+    );
+    expect(chips).toHaveLength(2);
+    expect(chips[0].summary).toContain("node.js latest LTS version");
+    const turn = persist.mock.calls[0][0] as TurnLog;
+    expect(turn.tools.filter((t) => t.name === "web_search")).toHaveLength(2);
   });
 });

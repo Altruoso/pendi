@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
 import type { ChatCard, HealthSnapshot, OnboardingProfile } from '@pendi/types';
@@ -67,8 +68,13 @@ export class ChatService {
    *  mid-stream must wait for it — settling earlier finds no stored card,
    *  silently no-ops, and a reload re-offers the already-actioned preview. */
   private readonly turnDone = new Map<string, Promise<void>>();
+  /** Automatic web lookups in chat (server-side search; billed per search on
+   *  the provider). On by default — `PENDI_CHAT_WEB_SEARCH=off` is the
+   *  kill-switch for cost-sensitive deployments. */
+  private readonly webSearchEnabled: boolean;
 
   constructor(
+    config: ConfigService,
     private readonly hub: ModelHubService,
     private readonly profiles: ProfileRepository,
     private readonly chatMessages: ChatMessageRepository,
@@ -90,7 +96,12 @@ export class ChatService {
     // Optional so unit/local constructions without the billing module still work;
     // when present it powers the mid-turn token-budget stop in `streamTurn`.
     @Optional() private readonly entitlement?: EntitlementService,
-  ) {}
+  ) {
+    this.webSearchEnabled =
+      (config.get<string>('PENDI_CHAT_WEB_SEARCH') ?? 'on')
+        .trim()
+        .toLowerCase() !== 'off';
+  }
 
   get available(): boolean {
     return this.hub.isAvailable('chat');
@@ -245,6 +256,16 @@ export class ChatService {
         beforeModelCall: budget
           ? () => budget.used + turnTokens < budget.budget
           : undefined,
+        // Provider-shaped web search: Anthropic-direct takes the native
+        // server tool; OpenRouter takes their model-agnostic web plugin
+        // (its /messages upstreams don't all accept Anthropic server tools).
+        webSearch: !this.webSearchEnabled
+          ? false
+          : route.provider === 'anthropic'
+            ? 'native'
+            : route.provider === 'openrouter'
+              ? 'plugin'
+              : false,
       });
     } finally {
       this.busy.delete(userId);

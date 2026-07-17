@@ -114,6 +114,10 @@ export function makeLocalChat(
 			context,
 			history,
 			signal,
+			// BYOK talks to Anthropic directly, so the native server-side
+			// web_search tool applies (billed per search on the user's own key,
+			// capped per turn inside the loop).
+			webSearch: 'native',
 			persist: async ({ userText, assistantText, tools, raw }) => {
 				const now = new Date().toISOString();
 				await repos.chatMessages.append(LOCAL_USER, {

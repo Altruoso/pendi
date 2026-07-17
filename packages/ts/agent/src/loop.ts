@@ -79,7 +79,31 @@ export interface ChatTurnDeps {
    *  so the hosted path halts a turn that has burned the user's token budget
    *  without an abort-throw. Bounds a single turn's overshoot. */
   beforeModelCall?: () => boolean | Promise<boolean>;
+  /** Automatic web lookups, chosen per provider by the caller:
+   *  - `"native"` — Anthropic's server-side `web_search` tool (Anthropic-direct
+   *    routes: hosted `anthropic` provider + on-device BYOK).
+   *  - `"plugin"` — OpenRouter's model-agnostic web plugin, riding in the
+   *    request body. Their `/messages` endpoint fans a model across upstreams
+   *    that don't all take Anthropic server tools (Bedrock has none), so the
+   *    plugin — which grounds BEFORE the model regardless of upstream — is the
+   *    only shape that works for every routed model.
+   *  Omitted/false = no web search. */
+  webSearch?: "native" | "plugin" | false;
 }
+
+/** Per-turn cap on server-side searches — cost guard, not a capability knob
+ *  (simple lookups use 1–3; the model stops early on its own). */
+const WEB_SEARCH_MAX_USES = 5;
+
+/** The basic (non-dynamic-filtering) variant on purpose: it works on every
+ *  web-search-capable Claude model incl. Haiku 4.5 (BYOK users pick their own
+ *  model), and never provisions the code-execution sandbox that the
+ *  `web_search_20260209` variant runs its result filtering in. */
+const WEB_SEARCH_TOOL: Anthropic.ToolUnion = {
+  type: "web_search_20250305",
+  name: "web_search",
+  max_uses: WEB_SEARCH_MAX_USES,
+};
 
 /**
  * Run one agentic turn for `message`. Emits `text`/`tool_start`/`tool_result`/
@@ -169,6 +193,10 @@ export async function runChatTurn(
     let forceToolsNext = false;
     let nudged = false;
     let finalContent: Anthropic.ContentBlock[] | null = null;
+    const tools: Anthropic.ToolUnion[] =
+      deps.webSearch === "native"
+        ? [...CHAT_TOOLS, WEB_SEARCH_TOOL]
+        : CHAT_TOOLS;
     for (let loop = 0; loop < MAX_LOOPS; loop++) {
       // Mid-turn budget stop: the first call always runs (start-gate vetted it);
       // a continuation call that would push past the token budget stops the loop
@@ -195,14 +223,30 @@ export async function runChatTurn(
             ? { tool_choice: { type: "any" as const } }
             : { thinking: { type: "adaptive" as const } }),
           system,
-          tools: CHAT_TOOLS,
+          tools,
           messages,
-        },
+          // OpenRouter's web plugin — an extra body field their /messages
+          // endpoint reads and Anthropic never sees (the SDK passes unknown
+          // params through). Engine is left on auto: native provider search
+          // where the upstream supports it, Exa otherwise.
+          ...(deps.webSearch === "plugin" ? { plugins: [{ id: "web" }] } : {}),
+        } as Anthropic.MessageStreamParams,
         deps.signal ? { signal: deps.signal } : undefined,
       );
       stream.on("text", (delta) => {
         assistantText += delta;
         sink.emit({ type: "text", delta });
+      });
+      // Surface each server-side search as it starts, so the UI shows a live
+      // "working" chip through the pause instead of a silently stalled stream.
+      stream.on("streamEvent", (ev) => {
+        if (
+          ev.type === "content_block_start" &&
+          ev.content_block.type === "server_tool_use" &&
+          ev.content_block.name === "web_search"
+        ) {
+          sink.emit({ type: "tool_start", name: "web_search" });
+        }
       });
       let msg: Anthropic.Message;
       try {
@@ -225,6 +269,27 @@ export async function runChatTurn(
         inputTokens: msg.usage.input_tokens,
         outputTokens: msg.usage.output_tokens,
       });
+      // Settle each of this call's completed searches into a chip: the sink
+      // event closes the "working" indicator live, and the toolLog entry makes
+      // the chip survive a reload. Server-side searches already ran — there is
+      // nothing to execute client-side.
+      for (const b of msg.content) {
+        if (b.type !== "server_tool_use" || b.name !== "web_search") continue;
+        const query = (b.input as { query?: unknown } | null)?.query;
+        const summary =
+          typeof query === "string" && query
+            ? `Searched the web: “${query}”`
+            : "Searched the web";
+        toolLog.push({ name: "web_search", summary });
+        sink.emit({ type: "tool_result", name: "web_search", summary });
+      }
+      // A long-running server-tool loop can pause mid-turn — re-send the
+      // paused assistant message unchanged and the API resumes where it left
+      // off. Without this, a paused search turn would read as a finished one.
+      if (msg.stop_reason === "pause_turn") {
+        messages.push({ role: "assistant", content: msg.content });
+        continue;
+      }
       const toolUses = msg.content.filter(
         (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
       );
