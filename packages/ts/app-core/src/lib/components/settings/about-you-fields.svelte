@@ -5,19 +5,15 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
-	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
-	import * as Select from '@pendi/ui/select';
+	import TimeField from '@pendi/ui/time-field';
+	import ClockRangeDial from '@pendi/ui/clock-range-dial';
+	import SegmentedControl from '@pendi/ui/segmented-control';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
 
 	// Social battery — a modifier, never a box. 'between' stores nothing.
-	const PERSONALITY_LABEL: Record<string, string> = {
-		introvert: 'Introvert, people time costs energy',
-		between: 'Somewhere in between',
-		extrovert: 'Extrovert, alone time costs energy'
-	};
 	const personalityValue = $derived($formData.personality ?? 'between');
 	function setPersonality(v: string) {
 		$formData.personality = v === 'introvert' || v === 'extrovert' ? v : undefined;
@@ -25,44 +21,57 @@
 </script>
 
 <div class="grid gap-5 sm:grid-cols-2">
-	<Form.Field {form} name="wake">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Usually wake at</Form.Label>
-				<Input {...props} type="time" bind:value={$formData.wake} />
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
+	<div class="grid gap-4 sm:col-span-2">
+		<ClockRangeDial
+			start={$formData.wake ?? ''}
+			end={$formData.sleep ?? ''}
+			startLabel="Wake"
+			endLabel="Sleep"
+			onChange={(v) => {
+				$formData.wake = v.start;
+				$formData.sleep = v.end;
+			}}
+			class="mx-auto"
+		/>
+		<div class="grid gap-4 sm:grid-cols-2">
+			<Form.Field {form} name="wake">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Usually wake at</Form.Label>
+						<TimeField {...props} bind:value={$formData.wake} />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 
-	<Form.Field {form} name="sleep">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Usually sleep at</Form.Label>
-				<Input {...props} type="time" bind:value={$formData.sleep} />
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
+			<Form.Field {form} name="sleep">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Usually sleep at</Form.Label>
+						<TimeField {...props} bind:value={$formData.sleep} />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		</div>
+	</div>
 
 	<Form.Field {form} name="personality" class="sm:col-span-2">
 		<Form.Control>
 			{#snippet children({ props })}
 				<Form.Label>Social battery <span class="text-muted-foreground">(optional)</span></Form.Label
 				>
-				<Select.Root
-					type="single"
+				<input type="hidden" name={props.name} value={$formData.personality ?? ''} />
+				<SegmentedControl
 					value={personalityValue}
 					onValueChange={setPersonality}
-					name={props.name}
-				>
-					<Select.Trigger {...props}>{PERSONALITY_LABEL[personalityValue]}</Select.Trigger>
-					<Select.Content>
-						{#each Object.entries(PERSONALITY_LABEL) as [value, label] (value)}
-							<Select.Item {value} {label} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
+					items={[
+						{ value: 'introvert', label: 'Introvert' },
+						{ value: 'between', label: 'In between' },
+						{ value: 'extrovert', label: 'Extrovert' }
+					]}
+					aria-label="Social battery"
+				/>
 			{/snippet}
 		</Form.Control>
 		<Form.Description>

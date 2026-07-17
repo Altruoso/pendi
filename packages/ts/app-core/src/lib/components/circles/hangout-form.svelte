@@ -12,6 +12,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import { api } from '$lib/api.js';
@@ -164,7 +165,7 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>Start</Form.Label>
-					<Input {...props} type="time" bind:value={$formData.startLocal} />
+					<TimeField {...props} bind:value={$formData.startLocal} />
 				{/snippet}
 			</Form.Control>
 		</Form.Field>

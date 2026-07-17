@@ -4,6 +4,7 @@
 	import type { GoalPreset } from '@pendi/presets';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
@@ -352,9 +353,9 @@
 			<div class="space-y-1.5">
 				{#each windows as w, i (i)}
 					<div class="flex items-center gap-1.5">
-						<Input type="time" bind:value={w.start} class="min-w-0" />
+						<TimeField bind:value={w.start} class="min-w-0" />
 						<span class="text-xs text-muted-foreground">–</span>
-						<Input type="time" bind:value={w.end} class="min-w-0" />
+						<TimeField bind:value={w.end} class="min-w-0" />
 						<button
 							type="button"
 							class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-30"
@@ -455,9 +456,9 @@
 				<div class="space-y-1">
 					<Label class="text-xs">Class time</Label>
 					<div class="flex items-center gap-1.5">
-						<Input type="time" bind:value={coachingStart} class="min-w-0" />
+						<TimeField bind:value={coachingStart} class="min-w-0" />
 						<span class="text-xs text-muted-foreground">–</span>
-						<Input type="time" bind:value={coachingEnd} class="min-w-0" />
+						<TimeField bind:value={coachingEnd} class="min-w-0" />
 					</div>
 				</div>
 			{/if}

@@ -10,6 +10,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import LifeSection from '$lib/components/life-section.svelte';
@@ -303,11 +304,11 @@
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
 				<Label for="commit-start">Start</Label>
-				<Input id="commit-start" type="time" bind:value={draft.start} />
+				<TimeField id="commit-start" bind:value={draft.start} />
 			</div>
 			<div class="space-y-1">
 				<Label for="commit-end">End</Label>
-				<Input id="commit-end" type="time" bind:value={draft.end} />
+				<TimeField id="commit-end" bind:value={draft.end} />
 			</div>
 		</div>
 

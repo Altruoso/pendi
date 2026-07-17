@@ -8,6 +8,8 @@
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
+	import Stepper from '@pendi/ui/stepper';
+	import ChipSelect from '@pendi/ui/chip-select';
 	import { api } from '$lib/api.js';
 
 	// Track / edit a rhythm — something you like coming back to, by when you last
@@ -130,18 +132,37 @@
 					<Form.Label>
 						Ideal gap, in days <span class="text-muted-foreground">(optional)</span>
 					</Form.Label>
-					<Input
-						{...props}
-						type="number"
-						min="1"
-						max="365"
+					<Stepper
+						id={props.id}
+						name={props.name}
+						min={1}
+						max={365}
+						suffix="days"
 						bind:value={$formData.cadenceDays}
-						placeholder="e.g. 14"
+						aria-label="Ideal gap in days"
 					/>
 				{/snippet}
 			</Form.Control>
 			<Form.Description>
 				How often you'd ideally come back to it. Blank is fine — Pendi uses a gentle default.
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="tags">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Tags <span class="text-muted-foreground">(optional)</span></Form.Label>
+					<ChipSelect
+						id={props.id}
+						bind:value={$formData.tags}
+						placeholder="Add a tag and press Enter"
+						aria-label="Tags"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				Words that group this with similar rhythms. Type one and press Enter.
 			</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>

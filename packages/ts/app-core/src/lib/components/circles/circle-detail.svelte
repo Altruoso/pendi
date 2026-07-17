@@ -6,6 +6,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
+	import Slider from '@pendi/ui/slider';
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Tabs from '@pendi/ui/tabs';
 	import {
@@ -433,12 +434,10 @@
 									{minFree >= contributorCount ? '' : 'are'} free
 								</span>
 							</div>
-							<input
-								type="range"
-								min="2"
+							<Slider
+								min={2}
 								max={contributorCount}
 								bind:value={minFree}
-								class="w-full accent-primary"
 								aria-label="Minimum people free"
 							/>
 						</div>

@@ -13,6 +13,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import ChipSelect from '@pendi/ui/chip-select';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import {
@@ -56,7 +57,7 @@
 		.object({
 			kind: z.enum(['emoji', 'sticker', 'gif']),
 			shortcode: z.string().trim().toLowerCase().default(''),
-			keywords: z.string().max(200).default('')
+			keywords: z.array(z.string()).max(20).default([])
 		})
 		.superRefine((d, ctx) => {
 			if (d.kind !== 'gif' && !SHORTCODE_RE.test(d.shortcode)) {
@@ -68,7 +69,7 @@
 			}
 		});
 
-	const form = superForm(defaults({ kind: 'emoji', shortcode: '', keywords: '' }, zod4(AddForm)), {
+	const form = superForm(defaults({ kind: 'emoji', shortcode: '', keywords: [] }, zod4(AddForm)), {
 		SPA: true,
 		resetForm: false,
 		dataType: 'json',
@@ -83,21 +84,17 @@
 			uploading = true;
 			try {
 				const rawKey = await uploadLibraryRaw(file, (p) => (progress = p));
-				const keywords = f.data.keywords
-					.split(',')
-					.map((s) => s.trim())
-					.filter(Boolean);
 				const created = await api.createLibraryItem({
 					rawKey,
 					kind: f.data.kind,
 					scope: 'user',
 					...(f.data.kind !== 'gif' ? { shortcode: f.data.shortcode } : {}),
-					keywords
+					keywords: f.data.keywords
 				});
 				items = [created, ...items];
 				clearFile();
 				$formData.shortcode = '';
-				$formData.keywords = '';
+				$formData.keywords = [];
 				void emojiCatalog.refreshSelf();
 			} catch (e) {
 				error = e instanceof Error ? e.message : 'Upload failed';
@@ -343,16 +340,17 @@
 								<Form.Label
 									>Keywords <span class="text-muted-foreground">(optional)</span></Form.Label
 								>
-								<Input
-									{...props}
+								<ChipSelect
+									id={props.id}
 									bind:value={$formData.keywords}
-									placeholder="happy, excited, yay"
+									placeholder="Add a keyword and press Enter"
+									aria-label="Keywords"
 								/>
 							{/snippet}
 						</Form.Control>
 						<Form.Description>
-							Comma-separated. Surfaces this in the <code>:</code> autocomplete even when the name doesn’t
-							match.
+							Surfaces this in the <code>:</code> autocomplete even when the name doesn’t match. Type
+							a word and press Enter.
 						</Form.Description>
 					</Form.Field>
 				</div>

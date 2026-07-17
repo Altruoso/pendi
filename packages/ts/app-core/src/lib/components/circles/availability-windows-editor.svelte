@@ -10,6 +10,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { cn } from '@pendi/ui/utils';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
@@ -168,9 +169,9 @@
 			{/if}
 
 			<div class="flex items-center gap-2">
-				<Input type="time" bind:value={win.start} class="w-28" />
+				<TimeField bind:value={win.start} class="w-28" />
 				<span class="text-sm text-muted-foreground">to</span>
-				<Input type="time" bind:value={win.end} class="w-28" />
+				<TimeField bind:value={win.end} class="w-28" />
 				<Button
 					type="button"
 					variant="ghost"
