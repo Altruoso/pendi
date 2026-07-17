@@ -4,6 +4,7 @@
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import Slider from '@pendi/ui/slider';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import AvatarField from './avatar-field.svelte';
@@ -121,11 +122,14 @@
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label>Average cycle length (days)</Form.Label>
-							<Input
-								{...props}
-								type="number"
-								min="20"
-								max="40"
+							<Slider
+								id={props.id}
+								min={20}
+								max={40}
+								step={1}
+								showValue
+								formatValue={(v) => `${v} days`}
+								aria-label="Average cycle length in days"
 								bind:value={$formData.cycle!.avgCycleLength}
 							/>
 						{/snippet}

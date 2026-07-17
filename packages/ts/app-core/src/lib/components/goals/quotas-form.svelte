@@ -7,7 +7,7 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
-	import { Input } from '@pendi/ui/input';
+	import Slider from '@pendi/ui/slider';
 	import { api } from '$lib/api.js';
 
 	// Per-cycle time quotas: sleep, you-time, an optional obligations ceiling,
@@ -60,7 +60,7 @@
 	});
 
 	// Hours ↔ minutes bridges for the three numeric fields.
-	const hoursOf = (min: number | undefined): string => (min != null ? String(min / 60) : '');
+	const hoursOf = (min: number | undefined): number => (min != null ? min / 60 : 0);
 	const minOf = (hours: string): number | undefined => {
 		const h = Number(hours);
 		return hours.trim() !== '' && Number.isFinite(h) ? Math.round(h * 60) : undefined;
@@ -86,16 +86,17 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Sleep (hours per cycle)</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							step="0.5"
-							min="6"
-							max="12"
+						<Slider
+							id={props.id}
+							min={6}
+							max={12}
+							step={0.5}
+							showValue
+							formatValue={(v) => `${v}h`}
+							aria-label="Sleep hours per cycle"
 							bind:value={
 								() => hoursOf($formData.sleepMin), (v) => ($formData.sleepMin = minOf(String(v)))
 							}
-							placeholder={`${sleepDefaultH}, typical for your age`}
 						/>
 					{/snippet}
 				</Form.Control>
@@ -106,17 +107,18 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>You time (hours per cycle)</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							step="0.5"
-							min="1"
-							max="8"
+						<Slider
+							id={props.id}
+							min={1}
+							max={8}
+							step={0.5}
+							showValue
+							formatValue={(v) => `${v}h`}
+							aria-label="You time hours per cycle"
 							bind:value={
 								() => hoursOf($formData.youTimeMin),
 								(v) => ($formData.youTimeMin = minOf(String(v)))
 							}
-							placeholder={`${youTimeDefaultH}, most people thrive on 2–5h`}
 						/>
 					{/snippet}
 				</Form.Control>
@@ -130,16 +132,17 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Social time (hours per cycle)</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							step="0.5"
-							min="0"
-							max="8"
+						<Slider
+							id={props.id}
+							min={0}
+							max={8}
+							step={0.5}
+							showValue
+							formatValue={(v) => `${v}h`}
+							aria-label="Social time hours per cycle"
 							bind:value={
 								() => hoursOf($formData.socialMin), (v) => ($formData.socialMin = minOf(String(v)))
 							}
-							placeholder={`${socialDefaultH}, even a short call counts`}
 						/>
 					{/snippet}
 				</Form.Control>
@@ -156,17 +159,18 @@
 						<Form.Label>
 							Obligations ceiling (hours) <span class="text-muted-foreground">(optional)</span>
 						</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							step="0.5"
-							min="0"
-							max="16"
+						<Slider
+							id={props.id}
+							min={0}
+							max={16}
+							step={0.5}
+							showValue
+							formatValue={(v) => `${v}h`}
+							aria-label="Obligations ceiling hours"
 							bind:value={
 								() => hoursOf($formData.obligatedMaxMin),
 								(v) => ($formData.obligatedMaxMin = minOf(String(v)))
 							}
-							placeholder="e.g. 9, a note when a day runs over, never a veto"
 						/>
 					{/snippet}
 				</Form.Control>

@@ -5,6 +5,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Input } from '@pendi/ui/input';
 	import TimeField from '@pendi/ui/time-field';
+	import Stepper from '@pendi/ui/stepper';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
@@ -380,17 +381,31 @@
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
 				<Label for="exam-dur" class="text-xs">Self-study length (min)</Label>
-				<Input id="exam-dur" type="number" min="15" max="480" step="15" bind:value={durationMin} />
+				<Stepper
+					id="exam-dur"
+					min={15}
+					max={480}
+					step={15}
+					suffix="min"
+					allowEmpty={false}
+					aria-label="Self-study length in minutes"
+					value={durationMin}
+					onValueChange={(v) => (durationMin = v ?? durationMin)}
+				/>
 			</div>
 			<div class="space-y-1">
 				<Label for="exam-cad" class="text-xs">Self-study / week</Label>
-				<Input
+				<Stepper
 					id="exam-cad"
-					type="number"
-					min="1"
-					max="7"
-					bind:value={cadencePerWeek}
-					oninput={() => (trainingDays = [])}
+					min={1}
+					max={7}
+					allowEmpty={false}
+					aria-label="Self-study sessions per week"
+					value={cadencePerWeek}
+					onValueChange={(v) => {
+						cadencePerWeek = v ?? cadencePerWeek;
+						trainingDays = [];
+					}}
 				/>
 			</div>
 		</div>
