@@ -200,12 +200,17 @@ export function makeLocalChat(
 		await repos.chatMessages.dismissPreview(LOCAL_USER, commit).catch(() => {});
 	}
 
+	/** Local mode never emits `lookup` stream events — the keyless providers
+	 *  already run on-device — so the hosted callback is a structural no-op. */
+	async function postChatLookup(): Promise<void> {}
+
 	return {
 		getChatCapabilities,
 		getChatHistory,
 		clearChat,
 		chatStream,
 		commitToolCard,
-		dismissToolCard
+		dismissToolCard,
+		postChatLookup
 	};
 }

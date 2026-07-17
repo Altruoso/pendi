@@ -10,8 +10,9 @@
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import type { ChatToolUse } from '@pendi/types';
+	import type { ChatStreamEvent, ChatToolUse } from '@pendi/types';
 	import { detectVideoEmbeds } from '@pendi/types';
+	import { keylessLineup, searchMedia } from '@pendi/media-providers';
 	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
@@ -141,6 +142,28 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
+	// The keyless, CORS-open provider slice (AniList / TVmaze / Open Library),
+	// built once on first delegated lookup. TMDB/IGDB secrets never reach here.
+	let lookupProviders: ReturnType<typeof keylessLineup> | null = null;
+
+	/** Answer a mid-turn `lookup` stream event: the server delegated a keyless
+	 *  media search to THIS browser (our IP, our rate-limit bucket). On any
+	 *  failure post an empty answer so the turn falls back server-side at once
+	 *  instead of waiting out the broker timeout. */
+	async function answerLookup(ev: Extract<ChatStreamEvent, { type: 'lookup' }>) {
+		try {
+			lookupProviders ??= keylessLineup();
+			const res = await searchMedia(lookupProviders, ev.query, ev.kind);
+			await api.postChatLookup({
+				id: ev.id,
+				results: res.results.slice(0, 40),
+				providers: res.providers
+			});
+		} catch {
+			await api.postChatLookup({ id: ev.id, results: [], providers: [] }).catch(() => {});
+		}
+	}
+
 	/** Warm "limit reached" copy for a 429. The budget is a rolling window, so it
 	 *  frees up gradually (no single reset moment) — the copy says so honestly. */
 	function limitMessage(err: PendiAiError): string {
@@ -200,6 +223,8 @@
 					if (ev.card && ev.card.kind !== 'media_picker')
 						touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
+				} else if (ev.type === 'lookup') {
+					void answerLookup(ev);
 				} else if (ev.type === 'plan_updated') {
 					// During first-run setup there's no Today to view yet, so skip the
 					// "view Today" link + toast (tapping it would just bounce off the gate).

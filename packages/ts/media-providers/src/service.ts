@@ -85,17 +85,28 @@ export async function searchMedia(
   const settled = await Promise.all(jobs);
   const perJobCap = kind ? 8 : 5;
   const flat = settled.flatMap((r) => r.slice(0, perJobCap));
-  // Cross-provider dedupe: TMDB + the keyless backstop both finding
-  // "Bridgerton (2020)" must not render twice. Job order encodes preference
-  // (TMDB queued before TVmaze), so first-seen wins the richer record.
+  return {
+    results: dedupeSearchResults(flat),
+    providers: [...new Set(providerIds)],
+  };
+}
+
+/**
+ * Cross-provider dedupe: TMDB + the keyless backstop both finding "Bridgerton
+ * (2020)" must not render twice. Order encodes preference (queue the richer
+ * source first), so first-seen wins. Exported for the hosted hybrid path,
+ * which merges a server-side (keyed) and a browser-side (keyless) result set.
+ */
+export function dedupeSearchResults(
+  results: MediaSearchResult[],
+): MediaSearchResult[] {
   const seen = new Set<string>();
-  const results = flat.filter((r) => {
+  return results.filter((r) => {
     const key = `${r.kind}:${r.title.trim().toLowerCase()}:${r.year ?? ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  return { results, providers: [...new Set(providerIds)] };
 }
 
 /** Provider-backed rich detail; null when the provider can't answer. */

@@ -6,6 +6,7 @@ import {
   BalanceReflectionResponse,
   ChatCapabilities,
   ChatCommitRequest,
+  type ChatLookupResult,
   ChatCommitResult,
   ChatMessage,
   ChatStreamEvent,
@@ -1988,6 +1989,12 @@ export class PendiClient {
     await this.post(`/chat/dismiss`, commit);
   }
 
+  /** Answer a mid-turn `lookup` stream event: the results this browser got
+   *  from the keyless media providers, delivered back to the waiting turn. */
+  async postChatLookup(answer: ChatLookupResult): Promise<void> {
+    await this.post(`/chat/lookup`, answer);
+  }
+
   // ── Billing & entitlement (the hosted-AI paywall) ─────────────────────────
   // The paywall gates ONLY Pendi-hosted AI. BYOK / on-device are exempt — the
   // native local adapter returns a fully-entitled result so local is never
@@ -2410,6 +2417,9 @@ export class PendiClient {
         // First-run setup: the server opens by asking about commitments,
         // practices, and amenities, and fills each via the tools.
         ...(opts?.onboarding ? { onboarding: true } : {}),
+        // This client answers mid-turn `lookup` events (browser-side keyless
+        // media search on the user's own IP) — see the pendi-chat handler.
+        lookups: true,
       }),
       signal,
     });

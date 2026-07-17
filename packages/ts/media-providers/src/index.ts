@@ -14,6 +14,7 @@ export * from "./openlibrary.js";
 export * from "./tmdb.js";
 export * from "./igdb.js";
 export * from "./tvmaze.js";
+export * from "./lineups.js";
 export * from "./service.js";
 
 // Re-export the shared HLTB client so consumers get the whole lineup from one

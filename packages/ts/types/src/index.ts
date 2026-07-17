@@ -2329,10 +2329,33 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
     type: z.literal("plan_updated"),
     dates: z.array(z.iso.date()),
   }),
+  // Mid-turn client delegation: the server asks THIS browser to run a keyless
+  // media lookup (AniList / TVmaze / Open Library — all CORS-open) on the
+  // user's own IP and post the results back to `POST /chat/lookup`. Sent only
+  // when the request announced `lookups: true`; the server falls back to a
+  // server-side search if no answer arrives in time, so a closed tab or an
+  // old client never stalls a turn.
+  z.object({
+    type: z.literal("lookup"),
+    id: z.string(),
+    query: z.string(),
+    kind: MediaKind.optional(),
+  }),
   z.object({ type: z.literal("error"), message: z.string() }),
   z.object({ type: z.literal("done") }),
 ]);
 export type ChatStreamEvent = z.infer<typeof ChatStreamEvent>;
+
+/** The client's answer to a `lookup` stream event: what the browser-side
+ *  keyless `searchMedia` returned. Scoped to the caller's own in-flight turn. */
+export const ChatLookupResult = z.object({
+  id: z.string().min(8).max(64),
+  results: z.array(MediaSearchResult).max(40),
+  /** Which keyless providers answered — merged into the response's provider
+   *  list so "no provider answered" stays truthful. */
+  providers: z.array(z.string().max(20)).max(8).default([]),
+});
+export type ChatLookupResult = z.infer<typeof ChatLookupResult>;
 
 /**
  * Aggregate live-updates event (SSE). A single per-user stream carries every

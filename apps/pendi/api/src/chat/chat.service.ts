@@ -2,7 +2,14 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
-import type { ChatCard, HealthSnapshot, OnboardingProfile } from '@pendi/types';
+import type {
+  ChatCard,
+  HealthSnapshot,
+  MediaKind,
+  MediaSearchResponse,
+  OnboardingProfile,
+} from '@pendi/types';
+import { dedupeSearchResults } from '@pendi/media-providers';
 import {
   buildContextBlock,
   commitInputFor,
@@ -17,6 +24,7 @@ import {
 import { ProfileRepository } from '../profile/profile.repository';
 import { HealthSnapshotRepository, RhythmRepository } from '@pendi/data';
 import { ChatMessageRepository } from './chat.repository';
+import { ClientLookupBroker } from './client-lookup.broker';
 import {
   MediaReleaseRepository,
   TrackedMediaRepository,
@@ -76,6 +84,7 @@ export class ChatService {
   constructor(
     config: ConfigService,
     private readonly hub: ModelHubService,
+    private readonly lookups: ClientLookupBroker,
     private readonly profiles: ProfileRepository,
     private readonly chatMessages: ChatMessageRepository,
     private readonly releases: MediaReleaseRepository,
@@ -169,6 +178,7 @@ export class ChatService {
     clock?: ClientClock,
     health?: HealthSnapshot,
     onboarding?: boolean,
+    lookups?: boolean,
   ): Promise<void> {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -203,6 +213,9 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth, clock);
+      // A capable client runs the keyless media providers itself (its own IP,
+      // per-user rate buckets) — the turn's search port becomes the hybrid.
+      if (lookups) ctx.mediaSearch = this.hybridMediaSearch(userId, sink);
       const [history, context, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock, onboarding),
@@ -285,6 +298,35 @@ export class ChatService {
       inflight,
       new Promise<void>((r) => setTimeout(r, 25_000)),
     ]);
+  }
+
+  /**
+   * The hybrid mediaSearch port for one streaming turn: keyed providers
+   * (TMDB/IGDB — server secrets) run here, while the keyless slice (AniList /
+   * TVmaze / Open Library) is delegated to the user's browser via a `lookup`
+   * stream event and answered on `POST /chat/lookup`. A browser that doesn't
+   * answer in time (closed tab, old client) costs one extra server-side
+   * keyless pass — never a stalled or thinner turn.
+   */
+  private hybridMediaSearch(
+    userId: string,
+    sink: ChatSink,
+  ): { search: (q: string, k?: MediaKind) => Promise<MediaSearchResponse> } {
+    return {
+      search: async (query, kind) => {
+        const [keyed, client] = await Promise.all([
+          this.media.searchKeyedOnly(query, kind),
+          this.lookups.request(userId, sink, query, kind),
+        ]);
+        const keyless =
+          client ?? (await this.media.searchKeylessOnly(query, kind));
+        return {
+          // Keyed first: on a title both halves find, TMDB's richer record wins.
+          results: dedupeSearchResults([...keyed.results, ...keyless.results]),
+          providers: [...new Set([...keyed.providers, ...keyless.providers])],
+        };
+      },
+    };
   }
 
   /**

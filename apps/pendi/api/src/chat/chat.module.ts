@@ -7,6 +7,7 @@ import { TodosModule } from '../todos/todos.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
+import { ClientLookupBroker } from './client-lookup.broker';
 
 @Module({
   imports: [
@@ -18,6 +19,6 @@ import { ChatService } from './chat.service';
     ProjectsModule,
   ],
   controllers: [ChatController],
-  providers: [ChatService],
+  providers: [ChatService, ClientLookupBroker],
 })
 export class ChatModule {}
