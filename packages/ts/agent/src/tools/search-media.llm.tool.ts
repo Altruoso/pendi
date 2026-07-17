@@ -82,17 +82,38 @@ export const searchMediaTool: LlmTool = {
     // ── Batch mode: resolve the model's OWN picks into one picker ────────────
     const titles = (req.titles ?? []).map((t) => t.trim()).filter(Boolean);
     if (titles.length) {
-      const settled = await Promise.all(
-        titles.slice(0, 8).map(async (title) => {
-          try {
-            const res = await ctx.mediaSearch.search(title, req.kind);
-            // Prefer the exact-title hit; otherwise trust provider ranking.
-            const exact = res.results.find(
-              (r) => r.title.toLowerCase() === title.toLowerCase(),
-            );
-            return { title, hit: exact ?? res.results[0] ?? null };
-          } catch {
-            return { title, hit: null };
+      const resolveOne = async (
+        title: string,
+        kind?: MediaKind,
+      ): Promise<MediaSearchResult | null> => {
+        try {
+          const res = await ctx.mediaSearch.search(title, kind);
+          // Prefer the exact-title hit; otherwise trust provider ranking.
+          const exact = res.results.find(
+            (r) => r.title.toLowerCase() === title.toLowerCase(),
+          );
+          return exact ?? res.results[0] ?? null;
+        } catch {
+          return null;
+        }
+      };
+      // A small worker pool instead of a full-width Promise.all: an 8-wide
+      // burst trips the providers' transient network failures (observed as
+      // TMDB "fetch failed"), which read back as bogus misses.
+      const queue = titles.slice(0, 8).map((title, i) => ({ title, i }));
+      const settled: { title: string; hit: MediaSearchResult | null }[] =
+        new Array(queue.length);
+      await Promise.all(
+        Array.from({ length: Math.min(3, queue.length) }, async () => {
+          for (;;) {
+            const next = queue.shift();
+            if (!next) return;
+            let hit = await resolveOne(next.title, req.kind);
+            // Fallback pass: a kind narrowed to the wrong shelf (an animated
+            // "tv" pick, a movie guessed as a show) searches only one
+            // provider — retry the miss across ALL of them.
+            if (!hit && req.kind) hit = await resolveOne(next.title);
+            settled[next.i] = { title: next.title, hit };
           }
         }),
       );

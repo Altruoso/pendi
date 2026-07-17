@@ -108,9 +108,11 @@ describe("search_media — media picker card", () => {
       kind: "manga",
     });
 
-    // Every title resolved with the caller's kind narrowing applied.
-    expect(search).toHaveBeenCalledTimes(4);
+    // Every title resolved with the caller's kind narrowing applied; the one
+    // miss got a second, kind-less fallback pass across all providers.
+    expect(search).toHaveBeenCalledTimes(5);
     expect(search).toHaveBeenCalledWith("Berserk", "manga");
+    expect(search).toHaveBeenCalledWith("No Such Manga", undefined);
 
     const card = ChatCard.parse(outcome.card);
     if (card.kind !== "media_picker") throw new Error("expected media_picker");
@@ -123,6 +125,39 @@ describe("search_media — media picker card", () => {
     expect(result.ok).toBe(true);
     expect(result.missed).toEqual(["No Such Manga"]);
     expect(outcome.summary).toContain("2 of 4");
+  });
+
+  it("falls back to a kind-less search when the narrowed shelf misses", async () => {
+    // A live-action pick mis-kinded as "anime": the anime shelf misses, the
+    // kind-less fallback (all providers) finds it on TMDB.
+    const tmdbHit = {
+      ...MATCH,
+      provider: "tmdb",
+      externalId: "tv-77",
+      kind: "tv" as const,
+      title: "Bridgerton",
+    };
+    const search = vi.fn(async (_q: string, kind?: string) => ({
+      providers: ["anilist", "tmdb"],
+      results: kind === "anime" ? [] : [tmdbHit],
+    }));
+    const ctx = {
+      userId: "u1",
+      profile: {},
+      mediaSearch: { search },
+    } as unknown as ToolCtx;
+
+    const outcome = await searchMediaTool.run(ctx, {
+      titles: ["Bridgerton"],
+      kind: "anime",
+    });
+
+    expect(search).toHaveBeenNthCalledWith(1, "Bridgerton", "anime");
+    expect(search).toHaveBeenNthCalledWith(2, "Bridgerton", undefined);
+    const card = ChatCard.parse(outcome.card);
+    if (card.kind !== "media_picker") throw new Error("expected media_picker");
+    expect(card.items[0].title).toBe("Bridgerton");
+    expect(card.items[0].mediaKind).toBe("tv");
   });
 
   it("drops non-https art and omits the card when nothing matched", async () => {
