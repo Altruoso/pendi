@@ -2239,6 +2239,36 @@ export const ChatCard = z.discriminatedUnion("kind", [
      *  Confirm/Cancel buttons — the mirror of a committed preview's swap. */
     dismissed: z.boolean().optional(),
   }),
+  // Poster-strip PICKER: media search matches rendered as a tappable carousel.
+  // Each tile carries the exact track_media call that adds THAT title, so a
+  // tap commits one item through the same per-card commit endpoint previews
+  // use — never the whole strip. Purely additive: the model keeps seeing the
+  // search result JSON and can still preview via track_media for a spoken pick.
+  z.object({
+    kind: z.literal("media_picker"),
+    items: z
+      .array(
+        z.object({
+          title: z.string().max(200),
+          /** "2021 · Anime · AniList" style caption under the poster. */
+          subtitle: z.string().max(120).optional(),
+          mediaKind: MediaKind,
+          /** Provider CDN art (https only); absent → the UI shows a kind icon. */
+          imageUrl: z.url().optional(),
+          /** The exact tool call that adds THIS title (write flag forced on). */
+          commit: z.object({
+            tool: z.string(),
+            input: z.record(z.string(), z.unknown()),
+          }),
+          /** Settled: this tile was committed. Persisted (like a preview's
+           *  `dismissed`) so a reloaded chat shows an Added badge instead of
+           *  re-offering the tile. */
+          added: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(8),
+  }),
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;
 
@@ -2299,10 +2329,129 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
     type: z.literal("plan_updated"),
     dates: z.array(z.iso.date()),
   }),
+  // Mid-turn client delegation: the server asks THIS browser to run a keyless
+  // media lookup (AniList / TVmaze / Open Library — all CORS-open) on the
+  // user's own IP and post the results back to `POST /chat/lookup`. Sent only
+  // when the request announced `lookups: true`; the server falls back to a
+  // server-side search if no answer arrives in time, so a closed tab or an
+  // old client never stalls a turn.
+  z.object({
+    type: z.literal("lookup"),
+    id: z.string(),
+    query: z.string(),
+    kind: MediaKind.optional(),
+  }),
   z.object({ type: z.literal("error"), message: z.string() }),
   z.object({ type: z.literal("done") }),
 ]);
 export type ChatStreamEvent = z.infer<typeof ChatStreamEvent>;
+
+/**
+ * One media hit as the lookup CALLBACK accepts it — the strict trust boundary
+ * for browser-supplied data. Unlike `MediaSearchResult` (shaped for what real
+ * providers return), every string here is bounded, art/links are https-only,
+ * and numbers are finite and plausible: these rows flow into the model's
+ * context, the picker card, and — via a tile tap — `track_media`, whose `url`
+ * renders as a clickable link. The server REJECTS violations rather than
+ * trimming them; an honest client shapes its rows with
+ * {@link toChatLookupResults} first, so a rejection only ever means a
+ * tampered payload (the turn then just falls back to a server-side search).
+ */
+export const ChatLookupMedia = z.object({
+  provider: z.string().min(1).max(24),
+  externalId: z.string().min(1).max(64),
+  kind: MediaKind,
+  title: z.string().min(1).max(200),
+  imageUrl: z.string().startsWith("https://").max(500).optional(),
+  year: z.number().int().min(1000).max(3000).optional(),
+  url: z.string().startsWith("https://").max(500).optional(),
+  subtitle: z.string().max(200).optional(),
+  meta: z
+    .object({
+      hltbMainHours: z.number().finite().min(0).max(10_000).optional(),
+      hltbMainExtraHours: z.number().finite().min(0).max(10_000).optional(),
+      hltbCompletionistHours: z.number().finite().min(0).max(10_000).optional(),
+      episodes: z.number().int().min(0).max(100_000).optional(),
+      runtimeMin: z.number().int().min(0).max(100_000).optional(),
+    })
+    .optional(),
+});
+export type ChatLookupMedia = z.infer<typeof ChatLookupMedia>;
+
+/** The client's answer to a `lookup` stream event: what the browser-side
+ *  keyless `searchMedia` returned, in the bounded callback shape. Scoped to
+ *  the caller's own in-flight turn (unguessable id, owner-checked, one-shot). */
+export const ChatLookupResult = z.object({
+  id: z.string().min(8).max(64),
+  results: z.array(ChatLookupMedia).max(40),
+  /** Which keyless providers answered — merged into the response's provider
+   *  list so "no provider answered" stays truthful. */
+  providers: z.array(z.string().min(1).max(20)).max(8).default([]),
+});
+export type ChatLookupResult = z.infer<typeof ChatLookupResult>;
+
+/** Shape real provider hits into the bounded callback form: drop nulls,
+ *  non-https art/links, off-range numbers, and oversize strings, so an honest
+ *  client always passes the server's strict {@link ChatLookupResult} parse. */
+export function toChatLookupResults(
+  results: MediaSearchResult[],
+): ChatLookupMedia[] {
+  const https = (u?: string | null): string | undefined =>
+    u && u.startsWith("https://") && u.length <= 500 ? u : undefined;
+  const bounded = (
+    n: number | null | undefined,
+    max: number,
+    integer: boolean,
+  ): number | undefined =>
+    typeof n === "number" &&
+    Number.isFinite(n) &&
+    n >= 0 &&
+    n <= max &&
+    (!integer || Number.isInteger(n))
+      ? n
+      : undefined;
+  return results.slice(0, 40).flatMap((r) => {
+    const title = r.title?.trim().slice(0, 200);
+    if (!title || !r.provider || !r.externalId) return [];
+    const meta = {
+      hltbMainHours: bounded(r.meta?.hltbMainHours, 10_000, false),
+      hltbMainExtraHours: bounded(r.meta?.hltbMainExtraHours, 10_000, false),
+      hltbCompletionistHours: bounded(
+        r.meta?.hltbCompletionistHours,
+        10_000,
+        false,
+      ),
+      episodes: bounded(r.meta?.episodes, 100_000, true),
+      runtimeMin: bounded(r.meta?.runtimeMin, 100_000, true),
+    };
+    const metaEntries = Object.fromEntries(
+      Object.entries(meta).filter(([, v]) => v !== undefined),
+    );
+    const imageUrl = https(r.imageUrl);
+    const url = https(r.url);
+    const year =
+      r.year != null &&
+      Number.isInteger(r.year) &&
+      r.year >= 1000 &&
+      r.year <= 3000
+        ? r.year
+        : undefined;
+    const subtitle = r.subtitle?.trim().slice(0, 200);
+    return [
+      {
+        provider: r.provider.slice(0, 24),
+        externalId: r.externalId.slice(0, 64),
+        kind: r.kind,
+        title,
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(year !== undefined ? { year } : {}),
+        ...(url ? { url } : {}),
+        ...(subtitle ? { subtitle } : {}),
+        ...(Object.keys(metaEntries).length ? { meta: metaEntries } : {}),
+      },
+    ];
+  });
+}
 
 /**
  * Aggregate live-updates event (SSE). A single per-user stream carries every

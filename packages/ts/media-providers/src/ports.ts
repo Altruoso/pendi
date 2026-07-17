@@ -56,6 +56,14 @@ export interface HltbPort {
   } | null>;
 }
 
+/** TVmaze — keyless live-action TV (search + next-episode schedule). */
+export interface TvmazePort {
+  readonly id: string;
+  readonly available: boolean;
+  search(query: string): Promise<MediaSearchResult[]>;
+  upcomingFor(externalIds: string[]): Promise<MediaRelease[]>;
+}
+
 /** The full provider lineup the fan-out functions read. */
 export interface MediaProviders {
   anilist: AnilistPort;
@@ -63,6 +71,7 @@ export interface MediaProviders {
   openLibrary: OpenLibraryPort;
   igdb: IgdbPort;
   hltb: HltbPort;
+  tvmaze: TvmazePort;
 }
 
 /** Common client options: an injectable fetch (defaults to `globalThis.fetch`)

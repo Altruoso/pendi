@@ -969,6 +969,9 @@ importers:
       "@pendi/presets":
         specifier: workspace:*
         version: link:../presets
+      "@pendi/media-providers":
+        specifier: workspace:*
+        version: link:../media-providers
       "@pendi/types":
         specifier: workspace:*
         version: link:../types

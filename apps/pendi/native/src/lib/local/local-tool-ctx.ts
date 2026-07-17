@@ -7,6 +7,7 @@ import {
 	IgdbClient,
 	OpenLibraryClient,
 	TmdbClient,
+	TvmazeClient,
 	fetchReleases,
 	searchMedia,
 	type MediaProviders
@@ -52,7 +53,8 @@ export function makeLocalToolCtx(
 			clientSecret: byok.igdbClientSecret
 		}),
 		openLibrary: new OpenLibraryClient({ fetch: fetchImpl }),
-		hltb: new HltbClient({ fetchImpl })
+		hltb: new HltbClient({ fetchImpl }),
+		tvmaze: new TvmazeClient({ fetch: fetchImpl })
 	};
 	// The same deterministic exam planner the manual form uses on-device — the
 	// chat tool and the form share one door, so AI is never a gate the form isn't.

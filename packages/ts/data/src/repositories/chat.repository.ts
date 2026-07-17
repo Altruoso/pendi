@@ -56,7 +56,7 @@ export class ChatMessageRepository extends BaseRepository {
     userId: string,
     commit: ChatCommitRequest,
     committed: { summary: string; card?: ChatCard },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const recent = await this.history(userId, 12);
     const key = JSON.stringify(canonical([commit.tool, commit.input]));
     for (let i = recent.length - 1; i >= 0; i--) {
@@ -81,8 +81,52 @@ export class ChatMessageRepository extends BaseRepository {
           : t,
       );
       await this.merge(m.id as string, { tools } as Partial<ChatMessage>);
-      return;
+      return true;
     }
+    return false;
+  }
+
+  /**
+   * A media_picker tile's tap commits the same way a preview's Confirm does —
+   * mark that ONE item `added` on its stored card so a reload shows the badge
+   * instead of re-offering the tile. Matches the most recent assistant message
+   * carrying a picker item whose `commit` equals the confirmed call. Runs
+   * alongside {@link settlePreview} (not as an else-branch): the same title can
+   * sit in a picker AND a later spoken-pick preview, and both should settle.
+   */
+  async settlePickerItem(
+    userId: string,
+    commit: ChatCommitRequest,
+  ): Promise<boolean> {
+    const recent = await this.history(userId, 12);
+    const key = JSON.stringify(canonical([commit.tool, commit.input]));
+    const itemMatches = (it: { commit: { tool: string; input: unknown } }) =>
+      JSON.stringify(canonical([it.commit.tool, it.commit.input])) === key;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const m = recent[i];
+      if (m.role !== "assistant" || !m.tools?.length) continue;
+      const ti = m.tools.findIndex(
+        (t) =>
+          t.card?.kind === "media_picker" && t.card.items.some(itemMatches),
+      );
+      if (ti === -1) continue;
+      const tools = m.tools.map((t, j) =>
+        j !== ti || t.card?.kind !== "media_picker"
+          ? t
+          : {
+              ...t,
+              card: {
+                ...t.card,
+                items: t.card.items.map((it) =>
+                  itemMatches(it) ? { ...it, added: true } : it,
+                ),
+              },
+            },
+      );
+      await this.merge(m.id as string, { tools } as Partial<ChatMessage>);
+      return true;
+    }
+    return false;
   }
 
   /**

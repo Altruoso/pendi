@@ -253,14 +253,11 @@
 			{/if}
 
 			<div class="flex items-center justify-between">
-				{#if rich?.url ?? t.url}
-					<Button
-						variant="outline"
-						size="sm"
-						class="gap-1.5"
-						href={rich?.url ?? t.url}
-						target="_blank"
-					>
+				<!-- https-only render guard: new writes are choked at the repository,
+				     this covers rows persisted before that choke existed. -->
+				{#if [rich?.url, t.url].some((u) => u?.startsWith('https://'))}
+					{@const providerUrl = [rich?.url, t.url].find((u) => u?.startsWith('https://'))}
+					<Button variant="outline" size="sm" class="gap-1.5" href={providerUrl} target="_blank">
 						<ExternalLink class="size-3.5" /> Open on {t.provider}
 					</Button>
 				{:else}

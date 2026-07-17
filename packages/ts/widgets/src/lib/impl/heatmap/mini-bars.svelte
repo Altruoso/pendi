@@ -49,9 +49,8 @@
 	<div
 		bind:this={scroller}
 		role="presentation"
-		class="no-sb h-full w-full overflow-x-auto overflow-y-hidden"
+		class="no-sb scroll-fade-x h-full w-full overflow-x-auto overflow-y-hidden [--scroll-fade:16px]"
 		onpointerleave={tip.leave}
-		style="mask-image: linear-gradient(to right, transparent 0, #000 {FADE}px, #000 calc(100% - {FADE}px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, #000 {FADE}px, #000 calc(100% - {FADE}px), transparent 100%);"
 	>
 		<div class="flex h-full min-w-full flex-col" style="padding-inline: {FADE}px">
 			<div class="flex min-h-0 w-full flex-1 items-end gap-px">

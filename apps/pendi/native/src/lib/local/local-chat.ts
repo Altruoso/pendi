@@ -114,6 +114,10 @@ export function makeLocalChat(
 			context,
 			history,
 			signal,
+			// BYOK talks to Anthropic directly, so the native server-side
+			// web_search tool applies (billed per search on the user's own key,
+			// capped per turn inside the loop).
+			webSearch: 'native',
 			persist: async ({ userText, assistantText, tools, raw }) => {
 				const now = new Date().toISOString();
 				await repos.chatMessages.append(LOCAL_USER, {
@@ -175,10 +179,12 @@ export function makeLocalChat(
 		// Force the tool's own write flag (apply:true for update_exam_plan, else
 		// confirm:true) — a blind confirm:true would break that tool's schema.
 		const outcome = await runLlmTool(commit.tool, ctx, commitInputFor(commit.tool, commit.input));
-		// Settle the stored preview so a reload can't re-run it (best-effort).
+		// Settle the stored preview so a reload can't re-run it, and badge any
+		// matching picker tile — both best-effort, mirroring the hosted service.
 		await repos.chatMessages
 			.settlePreview(LOCAL_USER, commit, { summary: outcome.summary, card: outcome.card })
 			.catch(() => {});
+		await repos.chatMessages.settlePickerItem(LOCAL_USER, commit).catch(() => {});
 		return {
 			summary: outcome.summary,
 			card: outcome.card,
@@ -194,12 +200,17 @@ export function makeLocalChat(
 		await repos.chatMessages.dismissPreview(LOCAL_USER, commit).catch(() => {});
 	}
 
+	/** Local mode never emits `lookup` stream events — the keyless providers
+	 *  already run on-device — so the hosted callback is a structural no-op. */
+	async function postChatLookup(): Promise<void> {}
+
 	return {
 		getChatCapabilities,
 		getChatHistory,
 		clearChat,
 		chatStream,
 		commitToolCard,
-		dismissToolCard
+		dismissToolCard,
+		postChatLookup
 	};
 }

@@ -16,6 +16,7 @@ import {
 	IgdbClient,
 	OpenLibraryClient,
 	TmdbClient,
+	TvmazeClient,
 	fetchReleases,
 	mediaDetail,
 	searchMedia,
@@ -66,10 +67,14 @@ export function makeLocalMedia(
 	const anilist = new AnilistClient({ fetch: fetchImpl });
 	const openLibrary = new OpenLibraryClient({ fetch: fetchImpl });
 	const hltb = new HltbClient({ fetchImpl });
+	// Keyless TV backstop — on-device gets live-action coverage with zero keys
+	// configured (TMDB still enriches when a BYOK key is present).
+	const tvmaze = new TvmazeClient({ fetch: fetchImpl });
 	const providers = (): MediaProviders => ({
 		anilist,
 		openLibrary,
 		hltb,
+		tvmaze,
 		igdb: new IgdbClient({
 			fetch: fetchImpl,
 			clientId: byok.igdbClientId,
