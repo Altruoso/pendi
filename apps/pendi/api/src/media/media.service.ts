@@ -10,6 +10,7 @@ import { HltbProvider } from './providers/hltb.provider';
 import { AnilistProvider } from './providers/anilist.provider';
 import { TmdbProvider } from './providers/tmdb.provider';
 import { OpenLibraryProvider } from './providers/openlibrary.provider';
+import { TvmazeProvider } from './providers/tvmaze.provider';
 
 /**
  * Unified media search over the free-first provider lineup: AniList
@@ -31,6 +32,7 @@ export class MediaService {
     private readonly anilist: AnilistProvider,
     private readonly tmdb: TmdbProvider,
     private readonly openLibrary: OpenLibraryProvider,
+    private readonly tvmaze: TvmazeProvider,
   ) {
     this.providers = {
       anilist: this.anilist,
@@ -38,6 +40,7 @@ export class MediaService {
       openLibrary: this.openLibrary,
       igdb: this.igdb,
       hltb: this.hltb,
+      tvmaze: this.tvmaze,
     };
   }
 

@@ -7,6 +7,7 @@ import { HltbProvider } from './providers/hltb.provider';
 import { AnilistProvider } from './providers/anilist.provider';
 import { TmdbProvider } from './providers/tmdb.provider';
 import { OpenLibraryProvider } from './providers/openlibrary.provider';
+import { TvmazeProvider } from './providers/tvmaze.provider';
 
 @Module({
   controllers: [MediaController],
@@ -18,6 +19,7 @@ import { OpenLibraryProvider } from './providers/openlibrary.provider';
     AnilistProvider,
     TmdbProvider,
     OpenLibraryProvider,
+    TvmazeProvider,
   ],
   exports: [MediaService, ReleaseSyncService, HltbProvider],
 })

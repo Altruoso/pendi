@@ -161,7 +161,7 @@ export const searchMediaTool: LlmTool = {
       return {
         result: { ok: false, providers: [], matches: [] },
         summary:
-          "No media provider answered — movies/TV need a TMDB key and games need IGDB (Twitch) credentials; anime/manga (AniList) and books (Open Library) are keyless. Suggest checking the configured keys in settings.",
+          "No media provider answered — games need IGDB (Twitch) credentials; TV (TVmaze, plus TMDB when keyed), movies (TMDB key), anime/manga (AniList), and books (Open Library) all work keyless. Suggest checking the configured keys in settings.",
       };
     }
     const matches = res.results.slice(0, 8).map(matchOf);

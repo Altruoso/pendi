@@ -27,7 +27,7 @@ export async function searchMedia(
   query: string,
   kind?: MediaKind,
 ): Promise<MediaSearchResponse> {
-  const { anilist, tmdb, openLibrary, igdb, hltb } = providers;
+  const { anilist, tmdb, openLibrary, igdb, hltb, tvmaze } = providers;
   const providerIds: string[] = [];
   const jobs: Promise<MediaSearchResult[]>[] = [];
   const want = (k: MediaKind) => !kind || kind === k;
@@ -41,6 +41,14 @@ export async function searchMedia(
     providerIds.push(tmdb.id);
     if (want("movie")) jobs.push(tmdb.search(query, "movie"));
     if (want("tv")) jobs.push(tmdb.search(query, "tv"));
+  }
+  // The keyless TV backstop runs ALONGSIDE TMDB (union coverage — a title one
+  // source lacks still lands), and carries the TV shelf when no TMDB key is
+  // set. Near-duplicates collapse below, preferring TMDB's richer records.
+  // (No keyless movie backstop exists: Apple killed iTunes movie search.)
+  if (want("tv") && tvmaze.available) {
+    providerIds.push(tvmaze.id);
+    jobs.push(tvmaze.search(query));
   }
   if ((want("book") || want("fiction")) && openLibrary.available) {
     providerIds.push(openLibrary.id);
@@ -76,7 +84,17 @@ export async function searchMedia(
 
   const settled = await Promise.all(jobs);
   const perJobCap = kind ? 8 : 5;
-  const results = settled.flatMap((r) => r.slice(0, perJobCap));
+  const flat = settled.flatMap((r) => r.slice(0, perJobCap));
+  // Cross-provider dedupe: TMDB + the keyless backstop both finding
+  // "Bridgerton (2020)" must not render twice. Job order encodes preference
+  // (TMDB queued before TVmaze), so first-seen wins the richer record.
+  const seen = new Set<string>();
+  const results = flat.filter((r) => {
+    const key = `${r.kind}:${r.title.trim().toLowerCase()}:${r.year ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return { results, providers: [...new Set(providerIds)] };
 }
 
@@ -102,10 +120,10 @@ export async function mediaDetail(
  * dates. Webtoons/serial fiction arrive as per-title RSS feeds instead.
  */
 export async function fetchReleases(
-  providers: Pick<MediaProviders, "anilist" | "tmdb" | "igdb">,
+  providers: Pick<MediaProviders, "anilist" | "tmdb" | "igdb" | "tvmaze">,
   tracked: TrackedMedia[],
 ): Promise<MediaRelease[]> {
-  const { anilist, tmdb, igdb } = providers;
+  const { anilist, tmdb, igdb, tvmaze } = providers;
   const animeIds = tracked
     .filter((t) => t.provider === "anilist" && t.kind === "anime")
     .map((t) => t.externalId);
@@ -118,11 +136,17 @@ export async function fetchReleases(
   const gameIds = tracked
     .filter((t) => t.provider === "igdb")
     .map((t) => t.externalId);
+  // Shows tracked from the keyless TV shelf get episode alerts from TVmaze's
+  // own schedule.
+  const tvmazeIds = tracked
+    .filter((t) => t.provider === "tvmaze")
+    .map((t) => t.externalId);
 
-  const [anime, screen, games] = await Promise.all([
+  const [anime, screen, games, shows] = await Promise.all([
     anilist.upcomingEpisodes(animeIds),
     tmdb.available ? tmdb.upcomingFor(tmdbItems) : [],
     igdb.upcomingFor(gameIds),
+    tvmazeIds.length ? tvmaze.upcomingFor(tvmazeIds) : [],
   ]);
-  return [...anime, ...screen, ...games];
+  return [...anime, ...screen, ...games, ...shows];
 }

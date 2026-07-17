@@ -13,6 +13,7 @@ import {
 import { AnilistProvider } from './providers/anilist.provider';
 import { TmdbProvider } from './providers/tmdb.provider';
 import { IgdbProvider } from './providers/igdb.provider';
+import { TvmazeProvider } from './providers/tvmaze.provider';
 
 /**
  * Keeps `media_release` fresh for everything anyone tracks: AniList airing
@@ -25,7 +26,10 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ReleaseSyncService.name);
   private running = false;
 
-  private readonly providers: Pick<MediaProviders, 'anilist' | 'tmdb' | 'igdb'>;
+  private readonly providers: Pick<
+    MediaProviders,
+    'anilist' | 'tmdb' | 'igdb' | 'tvmaze'
+  >;
 
   constructor(
     private readonly tracked: TrackedMediaRepository,
@@ -33,11 +37,13 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
     private readonly anilist: AnilistProvider,
     private readonly tmdb: TmdbProvider,
     private readonly igdb: IgdbProvider,
+    private readonly tvmaze: TvmazeProvider,
   ) {
     this.providers = {
       anilist: this.anilist,
       tmdb: this.tmdb,
       igdb: this.igdb,
+      tvmaze: this.tvmaze,
     };
   }
 

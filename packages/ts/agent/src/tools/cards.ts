@@ -117,6 +117,7 @@ export const MEDIA_PROVIDER_NAMES: Record<string, string> = {
   tmdb: "TMDB",
   igdb: "IGDB",
   openlibrary: "Open Library",
+  tvmaze: "TVmaze",
 };
 
 /** "tv" → "TV", "manga" → "Manga". */
