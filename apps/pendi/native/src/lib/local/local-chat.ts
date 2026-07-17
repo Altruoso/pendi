@@ -179,10 +179,12 @@ export function makeLocalChat(
 		// Force the tool's own write flag (apply:true for update_exam_plan, else
 		// confirm:true) — a blind confirm:true would break that tool's schema.
 		const outcome = await runLlmTool(commit.tool, ctx, commitInputFor(commit.tool, commit.input));
-		// Settle the stored preview so a reload can't re-run it (best-effort).
+		// Settle the stored preview so a reload can't re-run it, and badge any
+		// matching picker tile — both best-effort, mirroring the hosted service.
 		await repos.chatMessages
 			.settlePreview(LOCAL_USER, commit, { summary: outcome.summary, card: outcome.card })
 			.catch(() => {});
+		await repos.chatMessages.settlePickerItem(LOCAL_USER, commit).catch(() => {});
 		return {
 			summary: outcome.summary,
 			card: outcome.card,

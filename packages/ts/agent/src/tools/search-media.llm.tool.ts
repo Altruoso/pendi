@@ -1,5 +1,6 @@
 import { MediaKind, type MediaSearchResult } from "@pendi/types";
 import { z } from "zod";
+import { mediaPickerCard } from "./cards";
 import type { LlmTool } from "./types";
 
 const Input = z.object({
@@ -19,7 +20,7 @@ export const searchMediaTool: LlmTool = {
   declaration: {
     name: "search_media",
     description:
-      "Search shows/movies/anime/manga/games/books across providers. ALWAYS the first step when the user names a title to track — present the top matches (title + year) and confirm the pick before track_media. Returns provider+externalId+imageUrl to pass straight into track_media.",
+      "Search shows/movies/anime/manga/games/books across providers. ALWAYS the first step when the user names a title to track. The matches render to the user as a tappable poster picker — after searching, invite them to tap the one(s) they want (or name a pick) in ONE short sentence; never re-list every match as text. When the user then NAMES a pick in words, confirm it via track_media as usual. Returns provider+externalId+imageUrl to pass straight into track_media.",
     input_schema: {
       type: "object",
       properties: {
@@ -73,9 +74,13 @@ export const searchMediaTool: LlmTool = {
       ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}),
       ...metaOf(r),
     }));
+    // The picker card is UI-only (the model keeps seeing `matches`): a poster
+    // carousel where each tile's tap commits that ONE title via track_media.
+    const card = mediaPickerCard(res.results.slice(0, 8));
     return {
       result: { ok: true, providers: res.providers, matches },
       summary: `Found ${matches.length} match${matches.length === 1 ? "" : "es"} for "${query}"`,
+      ...(card ? { card } : {}),
     };
   },
 };

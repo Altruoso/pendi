@@ -343,8 +343,10 @@ export class ChatService {
     // for update_exam_plan) — a blind confirm:true would clobber that tool's
     // `confirm` object and fail its schema.
     const outcome = await runLlmTool(tool, ctx, commitInputFor(tool, input));
-    // Swap the stored preview for its committed form so a reload can't re-run it
-    // (best-effort — the write already landed either way).
+    // Swap the stored preview for its committed form so a reload can't re-run
+    // it, and badge any matching picker tile — both best-effort (the write
+    // already landed either way), and both, not either/or: the same title can
+    // sit in a picker AND a spoken-pick preview.
     await this.chatMessages
       .settlePreview(
         userId,
@@ -353,6 +355,11 @@ export class ChatService {
       )
       .catch((err) =>
         this.logger.warn(`settlePreview failed: ${(err as Error).message}`),
+      );
+    await this.chatMessages
+      .settlePickerItem(userId, { tool, input })
+      .catch((err) =>
+        this.logger.warn(`settlePickerItem failed: ${(err as Error).message}`),
       );
     return {
       summary: outcome.summary,

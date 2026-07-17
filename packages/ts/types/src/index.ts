@@ -2239,6 +2239,36 @@ export const ChatCard = z.discriminatedUnion("kind", [
      *  Confirm/Cancel buttons — the mirror of a committed preview's swap. */
     dismissed: z.boolean().optional(),
   }),
+  // Poster-strip PICKER: media search matches rendered as a tappable carousel.
+  // Each tile carries the exact track_media call that adds THAT title, so a
+  // tap commits one item through the same per-card commit endpoint previews
+  // use — never the whole strip. Purely additive: the model keeps seeing the
+  // search result JSON and can still preview via track_media for a spoken pick.
+  z.object({
+    kind: z.literal("media_picker"),
+    items: z
+      .array(
+        z.object({
+          title: z.string().max(200),
+          /** "2021 · Anime · AniList" style caption under the poster. */
+          subtitle: z.string().max(120).optional(),
+          mediaKind: MediaKind,
+          /** Provider CDN art (https only); absent → the UI shows a kind icon. */
+          imageUrl: z.url().optional(),
+          /** The exact tool call that adds THIS title (write flag forced on). */
+          commit: z.object({
+            tool: z.string(),
+            input: z.record(z.string(), z.unknown()),
+          }),
+          /** Settled: this tile was committed. Persisted (like a preview's
+           *  `dismissed`) so a reloaded chat shows an Added badge instead of
+           *  re-offering the tile. */
+          added: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(8),
+  }),
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;
 

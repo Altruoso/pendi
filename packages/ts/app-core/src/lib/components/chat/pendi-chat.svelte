@@ -195,7 +195,10 @@
 					// so a live refresh never hinges on card emission.
 					const byName = TOOL_ANCHOR_FALLBACK[ev.name];
 					if (byName) touched.add(byName);
-					if (ev.card) touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
+					// A picker card is search RESULTS — nothing was written yet, so no
+					// list refresh (its taps bump the media signal individually).
+					if (ev.card && ev.card.kind !== 'media_picker')
+						touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
 				} else if (ev.type === 'plan_updated') {
 					// During first-run setup there's no Today to view yet, so skip the
@@ -290,7 +293,8 @@
 			const kinds: LifeSignalKind[] = [];
 			const byName = TOOL_ANCHOR_FALLBACK[card.commit.tool];
 			if (byName) kinds.push(byName);
-			if (res.card) kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
+			if (res.card && res.card.kind !== 'media_picker')
+				kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
 			return { planUpdated: res.planUpdated, kinds };
 		} catch {
 			const next = new SvelteSet(answeredCards);
@@ -367,6 +371,47 @@
 	/** Dismiss ONE preview via its card button. */
 	function cancelCard(i: number, ti: number) {
 		dismissCardCore(i, ti);
+	}
+
+	/** Add ONE picker tile: mark it Added optimistically (which also blocks a
+	 *  double-tap), then commit through the same per-card endpoint a preview's
+	 *  Confirm uses — track_media is idempotent server-side, and the server
+	 *  marks the stored tile so a reload keeps the badge. Revert on failure. */
+	async function pickMediaItem(i: number, ti: number, ii: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'media_picker') return;
+		const item = card.items[ii];
+		if (!item || item.added) return;
+		const setAdded = (added: boolean) => {
+			bubbles = bubbles.map((b, bi) =>
+				bi !== i
+					? b
+					: {
+							...b,
+							tools: b.tools.map((t, tj) =>
+								tj !== ti || t.card?.kind !== 'media_picker'
+									? t
+									: {
+											...t,
+											card: {
+												...t.card,
+												items: t.card.items.map((it, ik) => (ik !== ii ? it : { ...it, added }))
+											}
+										}
+							)
+						}
+			);
+		};
+		setAdded(true);
+		try {
+			const res = await api.commitToolCard(item.commit);
+			bumpLifeSignal(['media']);
+			if (res.planUpdated && !onboarding) bumpPlanSignal();
+			toast.success(`Added “${item.title}” to your library.`);
+		} catch {
+			setAdded(false);
+			toast.error(`Couldn't add “${item.title}” — try again.`);
+		}
 	}
 
 	/** Dismiss every pending preview in a turn at once. */
@@ -578,6 +623,7 @@
 									onConfirm={() => confirmCard(i, ti)}
 									onCancel={() => cancelCard(i, ti)}
 									onEditPreview={() => (draft = 'Actually, ')}
+									onPickMedia={(ii) => pickMediaItem(i, ti, ii)}
 									live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
 								/>
 							{/each}

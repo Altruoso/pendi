@@ -1,15 +1,14 @@
 import { TrackMediaRequest } from "@pendi/types";
 import { z } from "zod";
-import { mediaCard, previewCard, row } from "./cards";
+import {
+  MEDIA_PROVIDER_NAMES,
+  fmtMediaKind,
+  mediaCard,
+  previewCard,
+  row,
+} from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
-
-const PROVIDER_NAMES: Record<string, string> = {
-  anilist: "AniList",
-  tmdb: "TMDB",
-  igdb: "IGDB",
-  openlibrary: "Open Library",
-};
 
 const Input = TrackMediaRequest.extend({ confirm: z.boolean().optional() });
 
@@ -56,11 +55,8 @@ export const trackMediaTool: LlmTool = {
   },
   async run(ctx, input) {
     const req = Input.parse(input);
-    const kindName =
-      req.kind === "tv"
-        ? "TV"
-        : req.kind.charAt(0).toUpperCase() + req.kind.slice(1);
-    const providerName = PROVIDER_NAMES[req.provider] ?? req.provider;
+    const kindName = fmtMediaKind(req.kind);
+    const providerName = MEDIA_PROVIDER_NAMES[req.provider] ?? req.provider;
     const fields = [...row("Kind", kindName), ...row("Provider", providerName)];
     if (!req.confirm) {
       return needsConfirmation(
