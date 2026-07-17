@@ -22,7 +22,7 @@
 	} = $props();
 </script>
 
-<div class="-mx-1 flex max-w-full snap-x gap-2 overflow-x-auto px-1 pb-1">
+<div class="scroll-fade-x -mx-1 flex max-w-full snap-x gap-2 overflow-x-auto px-1 pb-1">
 	{#each card.items as item, i (i)}
 		{@const tappable = live && !item.added && !!onPick}
 		<button

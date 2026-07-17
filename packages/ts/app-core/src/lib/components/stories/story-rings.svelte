@@ -55,7 +55,7 @@
 {#if stories.feed.length > 0 || stories.hasMine || stories.loaded}
 	<section class="mb-4 -mx-4 px-4">
 		<div
-			class="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			class="scroll-fade-x flex gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 		>
 			<StoryAddButton
 				hasStory={stories.hasMine}

@@ -263,7 +263,7 @@
 		sideOffset={8}
 	>
 		<!-- Tabs: Klipy kinds + the library-backed Emoji & Saved tabs -->
-		<div class="scrollbar-subtle flex shrink-0 gap-1 overflow-x-auto border-b p-2">
+		<div class="scrollbar-subtle scroll-fade-x flex shrink-0 gap-1 overflow-x-auto border-b p-2">
 			{#each visibleKinds as t (t.kind)}
 				<button
 					type="button"
@@ -317,7 +317,7 @@
 
 			<!-- Category chips (browse) -->
 			{#if !q && categories.length}
-				<div class="flex shrink-0 gap-1.5 overflow-x-auto px-2 pb-2">
+				<div class="scroll-fade-x flex shrink-0 gap-1.5 overflow-x-auto px-2 pb-2">
 					{#each categories.slice(0, 14) as c (c.query)}
 						<button
 							type="button"
@@ -333,7 +333,7 @@
 			<!-- Results -->
 			<div
 				bind:this={scroller}
-				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
+				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
 				onscroll={onScroll}
 			>
 				{#if clips.unavailable}
@@ -459,7 +459,7 @@
 				</div>
 			</div>
 			<div
-				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
+				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 pb-2"
 			>
 				{#if myEmoji.unavailable}
 					{@render teach(
@@ -506,7 +506,7 @@
 		{:else}
 			<!-- Saved gifs (Klipy-saved urls + self-uploaded, server-side WebP) -->
 			<div
-				class="scrollbar-subtle max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2"
+				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2"
 			>
 				{#if savedUnavailable}
 					{@render teach(
