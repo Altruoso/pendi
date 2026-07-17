@@ -91,59 +91,6 @@ major-version churn (hence pinning a specific v3 tag).
   the dev `db/data` volume is disposable, so wiping it is fine in development.
 - v3 CLI uses `--username` / `--password` (the old `--user` / `--pass` are still aliases).
 
-## Media metadata: distributed keyless lookups
-
-Media search fans out over a free-first provider lineup (`@pendi/media-providers`,
-shared verbatim by hosted and on-device): AniList (anime/manga), TVmaze (live-action
-TV), Open Library (books) — all **keyless and CORS-open** — plus TMDB (movies/TV) and
-IGDB+HLTB (games), which need server-held keys. Keyless providers rate-limit **per
-IP**, so a hosted server proxying every user's searches through one address is the
-bottleneck. The fix: the agent loop delegates the keyless slice to the requesting
-user's own browser mid-turn, spreading that traffic across per-user IPs and rate
-buckets, while keyed providers stay server-side (their secrets never ship to a client).
-
-```
-                       one hosted chat turn (search_media)
-
-   USER'S BROWSER                            PENDI API                  KEYED PROVIDERS
- ┌─────────────────────┐  ① SSE `lookup`   ┌────────────────────┐     ┌────────────────┐
- │ pendi-chat          │◀──────────────────│ ChatService        │──②─▶│ TMDB           │
- │  keylessLineup()    │   {id,query,kind} │  hybrid mediaSearch│     │ IGDB + HLTB    │
- │   ├─ AniList        │                   │                    │     │ (server keys)  │
- │   ├─ TVmaze         │  ③ POST           │  ┌──────────────┐  │     └────────────────┘
- │   └─ Open Library   │   /chat/lookup    │  │ LookupBroker │  │
- │  (user's own IP +   │──────────────────▶│  │ UUID id      │  │   ④ merge + dedupe
- │   rate buckets)     │   strict zod      │  │ owner-checked│  │     (keyed first) ──▶
- └─────────────────────┘   boundary        │  │ one-shot, 8s │  │     model context +
-                                           │  └──────────────┘  │     tappable picker
-                                           └────────────────────┘
-```
-
-① and ② run concurrently. If ③ never arrives (closed tab, pre-lookup client, old
-app version), the broker resolves `null` after 8s and the server runs the keyless
-slice itself (`searchKeylessOnly`) — a turn can degrade to fully-server-side, never
-stall or thin. Clients opt in per turn (`lookups: true` on `POST /chat`); on-device
-mode has no delegation at all — its providers already run on the device.
-
-**Trust boundary** — the browser's callback is *user-supplied data* and is treated
-accordingly:
-
-- **Scope**: `/chat/lookup` is auth-gated; the broker id is an unguessable UUID,
-  owner-checked against the pending turn's user, and single-shot. A delivery can
-  only ever answer the caller's OWN in-flight lookup — there is nothing cross-user
-  to poison and no replay.
-- **Strict schema, reject-not-trim** (`ChatLookupResult` / `ChatLookupMedia`):
-  every string bounded, `imageUrl`/`url` **https-only**, numbers finite and
-  plausible, ≤40 rows. Honest clients pre-shape with the shared
-  `toChatLookupResults` sanitizer; a rejected payload just means the turn falls
-  back server-side.
-- **Sinks stay guarded regardless**: picker-card art is https-filtered again at
-  card build, `TrackedMediaRepository.track` (the single write choke for every
-  tracking path) drops non-https `url`/`imageUrl`, and the provider-link button
-  render-guards legacy rows. Worst case for a tampered-but-schema-valid payload
-  is the user injecting fabricated titles into their *own* chat context — the
-  same trust level as typing them.
-
 ## Day planning (energy + recommendations)
 
 The planning logic — the predicted energy curve, the activity-effects layer, the
