@@ -30,8 +30,15 @@ export class TrackedMediaRepository extends BaseRepository {
     );
     const found = this.parse(existing)[0];
     if (found) return found;
+    // The one write choke for every path that tracks media (manual form, chat
+    // tool, picker-tile commit, client lookup): art and provider links persist
+    // https-only, so a javascript:/data: URI can never reach an href sink.
+    const httpsOnly = (u?: string) =>
+      u?.startsWith("https://") ? u : undefined;
     const created = await this.create({
       ...item,
+      imageUrl: httpsOnly(item.imageUrl),
+      url: httpsOnly(item.url),
       user: userId,
       watchedEpisodes: [],
       addedAt: new Date().toISOString(),

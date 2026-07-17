@@ -11,7 +11,7 @@
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import type { ChatStreamEvent, ChatToolUse } from '@pendi/types';
-	import { detectVideoEmbeds } from '@pendi/types';
+	import { detectVideoEmbeds, toChatLookupResults } from '@pendi/types';
 	import { keylessLineup, searchMedia } from '@pendi/media-providers';
 	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
@@ -156,8 +156,10 @@
 			const res = await searchMedia(lookupProviders, ev.query, ev.kind);
 			await api.postChatLookup({
 				id: ev.id,
-				results: res.results.slice(0, 40),
-				providers: res.providers
+				// Shared sanitizer: the server REJECTS out-of-bounds rows outright,
+				// so honest results must arrive pre-shaped to the strict schema.
+				results: toChatLookupResults(res.results),
+				providers: res.providers.slice(0, 8)
 			});
 		} catch {
 			await api.postChatLookup({ id: ev.id, results: [], providers: [] }).catch(() => {});
