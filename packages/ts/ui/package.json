@@ -124,6 +124,41 @@
 			"svelte": "./dist/components/info-hint.svelte",
 			"default": "./dist/components/info-hint.svelte"
 		},
+		"./time-field": {
+			"types": "./dist/components/time-field.svelte.d.ts",
+			"svelte": "./dist/components/time-field.svelte",
+			"default": "./dist/components/time-field.svelte"
+		},
+		"./clock-range-dial": {
+			"types": "./dist/components/clock-range-dial.svelte.d.ts",
+			"svelte": "./dist/components/clock-range-dial.svelte",
+			"default": "./dist/components/clock-range-dial.svelte"
+		},
+		"./segmented-control": {
+			"types": "./dist/components/segmented-control.svelte.d.ts",
+			"svelte": "./dist/components/segmented-control.svelte",
+			"default": "./dist/components/segmented-control.svelte"
+		},
+		"./slider": {
+			"types": "./dist/components/slider.svelte.d.ts",
+			"svelte": "./dist/components/slider.svelte",
+			"default": "./dist/components/slider.svelte"
+		},
+		"./stepper": {
+			"types": "./dist/components/stepper.svelte.d.ts",
+			"svelte": "./dist/components/stepper.svelte",
+			"default": "./dist/components/stepper.svelte"
+		},
+		"./sparkline": {
+			"types": "./dist/components/sparkline.svelte.d.ts",
+			"svelte": "./dist/components/sparkline.svelte",
+			"default": "./dist/components/sparkline.svelte"
+		},
+		"./chip-select": {
+			"types": "./dist/components/chip-select.svelte.d.ts",
+			"svelte": "./dist/components/chip-select.svelte",
+			"default": "./dist/components/chip-select.svelte"
+		},
 		"./*": {
 			"types": "./dist/components/ui/*/index.d.ts",
 			"svelte": "./dist/components/ui/*/index.js",
