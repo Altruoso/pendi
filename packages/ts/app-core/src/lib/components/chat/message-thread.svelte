@@ -257,7 +257,7 @@
 <div class="flex min-h-0 flex-1 flex-col">
 	<div
 		bind:this={container}
-		class="scrollbar-subtle scroll-fade-y flex-1 overflow-y-auto px-1"
+		class="scrollbar-subtle scroll-fade-y flex-1 overflow-y-auto px-1 [--scroll-fade:0.75rem]"
 		onscroll={handleScroll}
 	>
 		{#if loadingOlder}

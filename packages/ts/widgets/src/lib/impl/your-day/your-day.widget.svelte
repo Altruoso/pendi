@@ -170,7 +170,7 @@
 				<div class="flex-1 animate-pulse rounded-lg bg-muted/60"></div>
 			{:else if feedBlocks.length}
 				<ul
-					class="scroll-fade-x flex min-w-0 flex-1 items-stretch gap-2 overflow-x-auto [--scroll-fade:16px]"
+					class="scroll-fade-x -mx-1 flex min-w-0 flex-1 items-stretch gap-2 overflow-x-auto px-3 [--scroll-fade:12px]"
 				>
 					{#each feedBlocks as b (b.uid)}
 						<li
@@ -240,7 +240,9 @@
 						>
 							{listLabel}
 						</p>
-						<ul class="scroll-fade-y min-h-0 flex-1 space-y-1 overflow-auto [--scroll-fade:12px]">
+						<ul
+							class="scroll-fade-y min-h-0 flex-1 space-y-1 overflow-auto py-2 [--scroll-fade:8px]"
+						>
 							{#each feedBlocks.slice(1) as b (b.uid)}
 								{@render blockRow(b)}
 							{/each}

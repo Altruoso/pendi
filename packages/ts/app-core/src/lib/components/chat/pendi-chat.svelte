@@ -586,7 +586,10 @@
 				</Button>
 			</div>
 		{/if}
-		<div bind:this={scroller} class="scroll-fade-y min-h-0 flex-1 space-y-4 overflow-y-auto pb-4">
+		<div
+			bind:this={scroller}
+			class="scroll-fade-y min-h-0 flex-1 space-y-4 overflow-y-auto pb-4 [--scroll-fade:1rem]"
+		>
 			{#if bubbles.length === 0}
 				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
 					<Sparkles class="size-7 text-muted-foreground" />

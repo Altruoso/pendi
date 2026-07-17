@@ -72,7 +72,7 @@
 </script>
 
 <div
-	class="scroll-fade-x sm:scroll-fade-none -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0"
+	class="scroll-fade-x sm:scroll-fade-none -mx-1 flex snap-x gap-2 overflow-x-auto px-3 pb-1 [--scroll-fade:12px] sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0"
 >
 	{#each COLUMNS as col (col.v)}
 		{@const cards = byStatus(col.v)}
