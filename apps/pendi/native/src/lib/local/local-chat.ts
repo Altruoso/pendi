@@ -59,6 +59,12 @@ export function makeLocalChat(
 		await repos.chatMessages.clear(LOCAL_USER);
 	}
 
+	// The in-flight turn, if any. A turn persists its message (and preview cards)
+	// only at stream end, so a commit/dismiss must run strictly after it —
+	// settling earlier finds no stored card, silently no-ops, and a reload
+	// re-offers the already-actioned preview. Mirrors the hosted ChatService.
+	let turnInFlight: Promise<void> = Promise.resolve();
+
 	async function* chatStream(
 		message: string,
 		signal?: AbortSignal,
@@ -129,6 +135,7 @@ export function makeLocalChat(
 			wake?.();
 			wake = null;
 		});
+		turnInFlight = turn.catch(() => {});
 
 		try {
 			for (;;) {
@@ -161,6 +168,7 @@ export function makeLocalChat(
 	async function runCommit(commit: ChatCommitRequest): Promise<ChatCommitResult> {
 		if (!COMMITTABLE_TOOLS.has(commit.tool))
 			throw new Error('That change cannot be confirmed here.');
+		await turnInFlight;
 		const profile = await repos.profiles.get(LOCAL_USER);
 		if (!profile) throw new Error('Set up your profile first.');
 		const ctx = makeLocalToolCtx(repos, engine, core, profile, undefined, fetchImpl);
@@ -182,6 +190,7 @@ export function makeLocalChat(
 	 *  chat shows it settled ("not done"). The mirror of commitToolCard; no model
 	 *  call, no profile write, so it needs no serialization. */
 	async function dismissToolCard(commit: ChatCommitRequest): Promise<void> {
+		await turnInFlight;
 		await repos.chatMessages.dismissPreview(LOCAL_USER, commit).catch(() => {});
 	}
 
