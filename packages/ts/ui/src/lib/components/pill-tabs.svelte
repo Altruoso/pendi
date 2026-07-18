@@ -155,13 +155,19 @@
 			{#if showLabel}
 				<span
 					class={cn(
-						'leading-none whitespace-nowrap',
+						'grid leading-none whitespace-nowrap',
 						// Captions under a glyph; regular button text when label-only.
-						Icon ? (md ? 'text-[11px]' : 'text-[10px]') : md ? 'text-sm' : 'text-xs',
-						active && 'font-semibold'
+						Icon ? (md ? 'text-[11px]' : 'text-[10px]') : md ? 'text-sm' : 'text-xs'
 					)}
 				>
-					{item.label}
+					<!-- An invisible bold ghost reserves the heaviest width, so the
+					     active weight swap never nudges the box (no width snap). -->
+					<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-semibold">
+						{item.label}
+					</span>
+					<span class={cn('col-start-1 row-start-1 text-center', active && 'font-semibold')}>
+						{item.label}
+					</span>
 				</span>
 			{/if}
 		</button>
