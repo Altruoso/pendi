@@ -6,7 +6,7 @@
 	// own tracker editor in `manage` mode (no view/span chrome) and the group manager,
 	// both fed a small ctx wired straight to the shared tracker store.
 	import { Button } from '@pendi/ui/button';
-	import { BarChart3, Plus, Pencil, Trash2, Users } from '@lucide/svelte';
+	import { BarChart3, Plus, Pencil, Users } from '@lucide/svelte';
 	import { TrackerConfig, GroupManager, type TrackerCtx } from '@pendi/widgets';
 	import type { Tracker } from '@pendi/types';
 	import { trackerState } from '$lib/tracker-state.svelte.js';

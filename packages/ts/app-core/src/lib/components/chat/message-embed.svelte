@@ -19,6 +19,10 @@
 	} = $props();
 </script>
 
+<!-- The embed's href is an absolute external URL (target=_blank), not an app
+     route, so resolve() doesn't apply — same false positive as message-bubble. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
+
 <div
 	class="relative w-full overflow-hidden rounded-lg border border-l-2 border-l-primary bg-background/50"
 >

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { ProfileQuotas, type OnboardingProfile, type Weekday } from '@pendi/types';
-	import { sleepNeedMin, QUOTA_TUNING } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -65,10 +64,6 @@
 		const h = Number(hours);
 		return hours.trim() !== '' && Number.isFinite(h) ? Math.round(h * 60) : undefined;
 	};
-
-	const sleepDefaultH = sleepNeedMin(profile.age) / 60;
-	const youTimeDefaultH = QUOTA_TUNING.youTimeDefaultMin / 60;
-	const socialDefaultH = QUOTA_TUNING.socialDefaultMin / 60;
 </script>
 
 <Dialog.Root bind:open>

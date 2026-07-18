@@ -35,6 +35,7 @@
 	 * A little pleasurable effort shaping the day makes the plan feel owned. Two
 	 * canonical "HH:mm" values in, `onChange` out; fully keyboard operable.
 	 */
+	// eslint-disable-next-line svelte/no-unused-props -- false positive on the quoted 'aria-label' key (used as ariaLabel below)
 	let {
 		start,
 		end,
