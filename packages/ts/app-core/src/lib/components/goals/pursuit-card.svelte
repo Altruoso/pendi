@@ -19,6 +19,7 @@
 	import * as Popover from '@pendi/ui/popover';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import Sparkline from '@pendi/ui/sparkline';
+	import PursuitPace from '@pendi/ui/pursuit-pace';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import Stepper from '@pendi/ui/stepper';
@@ -309,6 +310,18 @@
 		return out;
 	});
 	const hasActivity = $derived(activity.some((v) => v > 0));
+
+	// Cumulative progress from the log, for the finish-line projection that layers
+	// under the activity bars when the pursuit is finishable (and a date is projectable).
+	const pacePoints = $derived.by(() => {
+		let v = 0;
+		const out: { at: string; value: number }[] = [];
+		for (const e of pursuit.log) {
+			v = Math.max(0, v + e.delta);
+			out.push({ at: e.at, value: v });
+		}
+		return out;
+	});
 </script>
 
 <div class="space-y-2.5 rounded-xl border p-3">
@@ -466,6 +479,17 @@
 				</span>
 			{/if}
 		</div>
+
+		<!-- Finish-line projection, layered under the activity base only when the
+		     pursuit is finishable and a date can be projected from the pace. -->
+		{#if pacePoints.length > 1 && effectiveTotal != null && projected}
+			<PursuitPace
+				points={pacePoints}
+				total={effectiveTotal}
+				targetDate={pursuit.targetDate}
+				projectedDate={projected}
+			/>
+		{/if}
 
 		<!-- Pace feedback: trajectory, then (only when a date asks) the required
 		     pace — informational, never red. -->
