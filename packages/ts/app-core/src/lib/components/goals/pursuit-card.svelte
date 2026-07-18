@@ -21,6 +21,7 @@
 	import PursuitPace from '@pendi/ui/pursuit-pace';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
+	import Stepper from '@pendi/ui/stepper';
 	import {
 		Archive,
 		Armchair,
@@ -234,7 +235,7 @@
 	const step = $derived(UNIT_STEP[pursuit.progress.unit]);
 
 	let logOpen = $state(false);
-	let customAmount = $state('');
+	let customAmount = $state<number | undefined>();
 	let customNote = $state('');
 	let busy = $state(false);
 
@@ -260,7 +261,7 @@
 				toast.success(`"${updated.title}". Finished. Savor it.`);
 			}
 			logOpen = false;
-			customAmount = '';
+			customAmount = undefined;
 			customNote = '';
 		} catch {
 			toast.error("Couldn't log that.");
@@ -496,18 +497,18 @@
 				</Popover.Trigger>
 				<Popover.Content class="w-64 space-y-2" align="start">
 					<p class="text-xs font-medium">Log progress ({pursuit.progress.unit})</p>
-					<Input
-						type="number"
-						step="any"
+					<Stepper
+						min={0}
 						bind:value={customAmount}
-						placeholder={`e.g. 2 ${pursuit.progress.unit}`}
+						suffix={pursuit.progress.unit}
+						aria-label={`Amount to log in ${pursuit.progress.unit}`}
 					/>
 					<Input bind:value={customNote} placeholder="Note (optional)" />
 					<Button
 						size="sm"
 						class="w-full"
-						disabled={busy || !Number(customAmount)}
-						onclick={() => log(Number(customAmount), customNote.trim() || undefined)}
+						disabled={busy || !customAmount}
+						onclick={() => log(customAmount ?? 0, customNote.trim() || undefined)}
 					>
 						Record it
 					</Button>

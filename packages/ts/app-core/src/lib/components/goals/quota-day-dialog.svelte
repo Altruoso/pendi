@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { BalanceDay, OnboardingProfile, PlanBlock } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
-	import { Input } from '@pendi/ui/input';
+	import Stepper from '@pendi/ui/stepper';
 	import { Button } from '@pendi/ui/button';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
@@ -146,11 +146,11 @@
 	// reality overrides the plan for both the donut and unmet-need detection
 	// (docs/GOALS.md). The manual door for the chat tool — never AI-gated.
 	const loggable = $derived((metric === 'social' || metric === 'youTime') && date <= today());
-	let logHours = $state('');
+	let logHours = $state<number | undefined>();
 	let logging = $state(false);
 	$effect(() => {
 		// Prefill from any existing log each time the dialog opens on a loggable metric.
-		if (open && loggable) logHours = logged != null ? String(Math.round(logged / 30) / 2) : '';
+		if (open && loggable) logHours = logged != null ? Math.round(logged / 30) / 2 : undefined;
 	});
 	async function logActual() {
 		const h = Number(logHours);
@@ -254,23 +254,19 @@
 					{tense === 'past' ? 'Log what happened' : 'Log what happens'}
 				</label>
 				<div class="flex items-center gap-2">
-					<Input
+					<Stepper
 						id="log-actual"
-						type="number"
-						min="0"
-						max="24"
-						step="0.5"
-						inputmode="decimal"
-						class="h-9 w-24"
-						placeholder="hours"
+						min={0}
+						max={24}
+						step={0.5}
+						suffix="hours"
 						bind:value={logHours}
-						onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), logActual())}
+						aria-label="Hours"
 					/>
-					<span class="text-sm text-muted-foreground">hours</span>
 					<Button
 						size="sm"
 						class="ml-auto"
-						disabled={logging || logHours === ''}
+						disabled={logging || logHours == null}
 						onclick={logActual}
 					>
 						{logging ? 'Saving…' : 'Log'}
