@@ -15,6 +15,9 @@
 		await auth.restore();
 		if (auth.isLoggedIn) void goto(resolve('/'), { replaceState: true });
 	});
+
+	// The headline belongs to the scene on screen; the demo drives it.
+	let title = $state('Become the best you.');
 </script>
 
 <svelte:head>
@@ -22,12 +25,15 @@
 </svelte:head>
 
 <main class="mx-auto flex min-h-svh max-w-2xl flex-col items-center px-5 py-10 text-center">
-	<h1 class="font-display text-4xl font-semibold tracking-tight sm:text-5xl">
-		A day that actually fits you
-	</h1>
+	{#key title}
+		<h1 class="demo-pop font-display text-4xl font-semibold tracking-tight sm:text-5xl">
+			{title}
+		</h1>
+	{/key}
+	<p class="mt-3 text-muted-foreground">The complete independent well being toolkit, Pendi.</p>
 
 	<div class="mt-8">
-		<ProductDemo />
+		<ProductDemo bind:title />
 	</div>
 
 	<div class="mt-8 flex w-full max-w-xs flex-col items-center gap-3">

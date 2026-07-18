@@ -32,6 +32,7 @@
 	let signup = $state(false);
 	let error = $state('');
 	let optionsCard = $state<HTMLElement>();
+	let demoTitle = $state('Become the best you.');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
@@ -183,11 +184,16 @@
 			     the card below into signup, so the walk stays demo → sign up →
 			     onboarding on native (the hosted profile wizard needs an account). -->
 			<section class="mb-10 text-center">
-				<h1 class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
-					A day that actually fits you
-				</h1>
+				{#key demoTitle}
+					<h1 class="demo-pop font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+						{demoTitle}
+					</h1>
+				{/key}
+				<p class="mt-3 text-sm text-muted-foreground">
+					The complete independent well being toolkit, Pendi.
+				</p>
 				<div class="mt-6">
-					<ProductDemo />
+					<ProductDemo bind:title={demoTitle} />
 				</div>
 				<Button
 					size="lg"

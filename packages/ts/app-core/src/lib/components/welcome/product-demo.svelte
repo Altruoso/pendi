@@ -1,25 +1,37 @@
 <script lang="ts">
 	// The first thing a new visitor sees: Pendi itself, running inside a phone
 	// frame — the product shown, never described (DESIGN.md "Show, don't tell").
-	// Scenes cross-fade through the key features using the app's REAL
-	// components on mock data: the day timeline the deterministic engine
-	// actually generated, and the chat adding anime/games to the library.
-	// Auto-advance and the fades are motion-safe; under prefers-reduced-motion
-	// the demo sits still on its first scene with tappable dots.
+	// Four scenes walk the key features on the app's REAL pieces with mock
+	// data: a Saturday the deterministic engine actually generated (plus the
+	// meetup Pendi planned, avatars and all), the chat landing real anime and
+	// game art in the library, the group hangout planner finding everyone's
+	// free window, and the home surface made your own (widgets + wallpaper).
+	// Auto-advance and every animation are motion-safe; under
+	// prefers-reduced-motion the demo sits still on settled states with
+	// tappable dots. A dot tap or a swipe hands control to the user for good.
 	import { onMount } from 'svelte';
 	import { OnboardingProfile, type ChatCard, type GeneratedDayPlan } from '@pendi/types';
 	import { generateDayPlan } from '@pendi/engine';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import DayTimeline from '@pendi/ui/day-timeline';
+	import { Check, CloudSun, Flame, Globe, LoaderCircle, Sparkles } from '@lucide/svelte';
 	import MediaCard from '../pendi-cards/media-card.svelte';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import './devices.min.css';
+	import frierenCover from './assets/frieren-cover.jpg';
+	import silksongCover from './assets/silksong-cover.jpg';
+	import pfpSam from './assets/pfp-sam.png';
+	import pfpMax from './assets/pfp-max.jpg';
+	import customizeBg from './assets/customize-bg.jpg';
+	import showcaseCat from './assets/showcase-cat.jpg';
 
-	// A believable, fully static profile. The engine is keyless and
-	// deterministic, so the day scene IS the product running — only the person
-	// is mocked. Amenities ride the legacy string form (the schema normalizes).
+	let { title = $bindable('Become the best you.') }: { title?: string } = $props();
+
+	// A believable, fully static person. The engine is keyless and
+	// deterministic, so the day scene IS the product running — only Alex is
+	// mocked. Amenities ride the legacy string form (the schema normalizes).
 	const DEMO_PROFILE = {
-		name: 'Sam',
+		name: 'Alex',
 		age: 27,
 		sex: 'prefer_not_to_say',
 		wake: '07:00',
@@ -28,7 +40,7 @@
 		// the parse and silently drop the flagship day scene (it did, once).
 		location: { label: 'Lisbon' },
 		essentials: {},
-		amenities: ['Running shoes', 'A quiet desk', 'Guitar'],
+		amenities: ['Gym membership', 'Running shoes', 'Guitar'],
 		commitments: [
 			{
 				id: 'demo-work',
@@ -41,17 +53,47 @@
 			}
 		],
 		goals: [
+			{ label: 'Gym', durationMin: 60, preferredWindow: 'morning', byDays: ['SA'] },
 			{ label: 'Evening run', durationMin: 30, preferredWindow: 'evening' },
 			{ label: 'Guitar practice', durationMin: 25, preferredWindow: 'evening' }
 		]
 	};
 
+	// The demo day is a SATURDAY — no work blocks, room for the fun the engine
+	// places (gym, run, guitar) plus the meetup planned on Pendi itself.
+	const saturday = (() => {
+		const t = today(getLocalTimeZone());
+		const jsDay = new Date(t.year, t.month - 1, t.day).getDay();
+		return t.add({ days: (6 - jsDay + 7) % 7 });
+	})();
+
 	const plan: GeneratedDayPlan | null = (() => {
 		const parsed = OnboardingProfile.safeParse(DEMO_PROFILE);
 		if (!parsed.success) return null;
 		try {
-			const p = generateDayPlan(parsed.data, today(getLocalTimeZone()).toString());
-			return p.blocks.length >= 3 ? p : null;
+			const p = generateDayPlan(parsed.data, saturday.toString());
+			if (p.blocks.length < 3) return null;
+			// The Sam & Max meetup, exactly as the hangout planner would land it:
+			// clone a real block so the timestamp format matches the engine's own.
+			const ref = p.blocks[0];
+			const at = (hms: string) => ref.start.slice(0, 11) + hms + ref.start.slice(19);
+			const meetup = {
+				...ref,
+				id: 'demo-meetup',
+				uid: '',
+				title: 'Coffee with Sam & Max',
+				start: at('16:00:00'),
+				end: at('17:30:00'),
+				kind: 'connection' as const,
+				energy: 'high' as const,
+				recommendation: '',
+				interest: undefined,
+				category: undefined
+			};
+			const blocks = [...p.blocks.filter((b) => b.id !== 'demo-meetup'), meetup].sort((a, b) =>
+				a.start.localeCompare(b.start)
+			);
+			return { ...p, blocks };
 		} catch {
 			return null;
 		}
@@ -62,24 +104,28 @@
 		title: 'Frieren: Beyond Journey’s End',
 		mediaKind: 'anime',
 		subtitle: 'Anime · 28 episodes',
-		entityId: 'demo-frieren'
+		entityId: 'demo-frieren',
+		imageUrl: frierenCover
 	};
 	const GAME_CARD: Extract<ChatCard, { kind: 'media' }> = {
 		kind: 'media',
 		title: 'Hollow Knight: Silksong',
 		mediaKind: 'game',
 		subtitle: 'Game · release alerts on',
-		entityId: 'demo-silksong'
+		entityId: 'demo-silksong',
+		imageUrl: silksongCover
 	};
 
 	interface Scene {
-		id: 'day' | 'chat';
+		id: 'day' | 'chat' | 'social' | 'yours';
 		label: string;
+		title: string;
 	}
-	// Labels name the scene, nothing more — the frames do the showing.
 	const scenes: Scene[] = [
-		...(plan ? [{ id: 'day', label: 'Your day' } as Scene] : []),
-		{ id: 'chat', label: 'Your library' }
+		...(plan ? [{ id: 'day', label: 'Your day', title: 'Become the best you.' } as Scene] : []),
+		{ id: 'chat', label: 'Your library', title: 'Always be excited, never miss a thing' },
+		{ id: 'social', label: 'Your people', title: 'Stay connected' },
+		{ id: 'yours', label: 'Make it yours', title: 'Make it yours' }
 	];
 
 	let active = $state(0);
@@ -90,17 +136,35 @@
 		if (!reduced && scenes.length > 1) {
 			timer = setInterval(() => {
 				if (!paused) active = (active + 1) % scenes.length;
-			}, 5000);
+			}, 6500);
 		}
 		return () => clearInterval(timer);
+	});
+	$effect(() => {
+		title = scenes[active].title;
 	});
 	function pick(i: number) {
 		active = i;
 		paused = true;
 	}
+	// A horizontal swipe on the frame moves scenes and hands over control.
+	let swipeX: number | null = null;
+	function swipeStart(e: PointerEvent) {
+		swipeX = e.clientX;
+	}
+	function swipeEnd(e: PointerEvent) {
+		if (swipeX === null) return;
+		const dx = e.clientX - swipeX;
+		swipeX = null;
+		if (Math.abs(dx) < 40) return;
+		active = (active + (dx < 0 ? 1 : -1) + scenes.length) % scenes.length;
+		paused = true;
+	}
 
 	const hour12 = $derived(prefs.current.clock === '12h');
-	const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(new Date());
+	// The meetup sits at 16:00 in a 07:00-23:00 day — pin the avatar chip to
+	// that point of the timeline (the demo's geometry is fixed, so this holds).
+	const meetupTopPct = ((16 - 7) / (23 - 7)) * 100;
 </script>
 
 <div class="flex flex-col items-center gap-4">
@@ -130,7 +194,15 @@
 				     higher specificity than any utility class, which reads broken in
 				     the dark themes — the style attribute outranks it. -->
 				<div class="screen text-left text-foreground" style="background: var(--background)">
-					<div class="relative h-full w-full overflow-hidden">
+					<!-- Swipe is a pointer nicety over the dots (the accessible control);
+					     the group role satisfies ARIA without implying interactivity. -->
+					<div
+						class="relative h-full w-full touch-pan-y overflow-hidden"
+						role="group"
+						aria-label="Feature demo"
+						onpointerdown={swipeStart}
+						onpointerup={swipeEnd}
+					>
 						{#each scenes as scene, i (scene.id)}
 							<section
 								class="absolute inset-0 overflow-hidden px-5 pt-14 pb-6 transition-opacity duration-200 ease-out motion-reduce:transition-none {active ===
@@ -140,10 +212,8 @@
 								aria-hidden={active !== i}
 							>
 								{#if scene.id === 'day' && plan}
-									<p class="font-display text-2xl font-semibold tracking-tight">
-										{dayLabel}, yours
-									</p>
-									<div class="mt-4">
+									<p class="font-display text-2xl font-semibold tracking-tight">Saturday, yours</p>
+									<div class="relative mt-4">
 										<DayTimeline
 											blocks={plan.blocks}
 											energyCurve={plan.energyCurve}
@@ -152,28 +222,193 @@
 											sleep={DEMO_PROFILE.sleep}
 											{hour12}
 										/>
+										<!-- The meetup Pendi planned carries its people. -->
+										<div
+											class="absolute right-1 flex -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1 shadow-sm"
+											style="top: {meetupTopPct}%"
+										>
+											<span class="flex -space-x-2">
+												<img
+													src={pfpSam}
+													alt="Sam"
+													class="size-6 rounded-full border-2 border-card object-cover"
+												/>
+												<img
+													src={pfpMax}
+													alt="Max"
+													class="size-6 rounded-full border-2 border-card object-cover"
+												/>
+											</span>
+											<span class="text-[11px] font-medium">Sam & Max</span>
+										</div>
 									</div>
 								{:else if scene.id === 'chat'}
 									<p class="font-display text-2xl font-semibold tracking-tight">Pendi</p>
-									<div class="mt-5 flex flex-col gap-3">
-										<p
-											class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground"
-										>
-											add frieren to my watchlist
-										</p>
-										<p
-											class="w-fit max-w-[85%] rounded-2xl rounded-bl-sm border bg-card px-3.5 py-2 text-sm"
-										>
-											Found it. New episodes will land on your timeline.
-										</p>
-										<MediaCard card={ANIME_CARD} />
-										<p
-											class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground"
-										>
-											and silksong, the day it drops
-										</p>
-										<MediaCard card={GAME_CARD} />
+									{#if active === i}
+										<div class="mt-4 flex flex-col gap-2.5">
+											<p class="demo-pop bubble-me" style="animation-delay:.1s">
+												add frieren to my watchlist
+											</p>
+											<p class="demo-pop tool-chip" style="animation-delay:.7s">
+												<LoaderCircle
+													class="size-3.5 motion-safe:animate-spin"
+													aria-hidden="true"
+												/>
+												Searching AniList…
+											</p>
+											<div class="demo-pop" style="animation-delay:1.5s">
+												<MediaCard card={ANIME_CARD} />
+											</div>
+											<p class="demo-pop bubble-me" style="animation-delay:2.3s">
+												and silksong, the day it drops
+											</p>
+											<p class="demo-pop tool-chip" style="animation-delay:2.9s">
+												<Globe class="size-3.5" aria-hidden="true" />
+												Looking up the web…
+											</p>
+											<div class="demo-pop" style="animation-delay:3.7s">
+												<MediaCard card={GAME_CARD} />
+											</div>
+											<p class="demo-pop bubble-me" style="animation-delay:4.5s">
+												find time with sam and max this weekend
+											</p>
+											<p class="demo-pop tool-chip" style="animation-delay:5.1s">
+												<LoaderCircle
+													class="size-3.5 motion-safe:animate-spin"
+													aria-hidden="true"
+												/>
+												Checking everyone's free time…
+											</p>
+										</div>
+									{/if}
+									<p class="absolute right-5 bottom-4 left-5 text-[11px] text-muted-foreground">
+										* Pendi AI chat, for Pendi patrons
+									</p>
+								{:else if scene.id === 'social'}
+									<div class="flex items-center gap-2.5">
+										<span class="flex -space-x-2">
+											<img
+												src={pfpSam}
+												alt=""
+												class="size-8 rounded-full border-2 border-card object-cover"
+											/>
+											<img
+												src={pfpMax}
+												alt=""
+												class="size-8 rounded-full border-2 border-card object-cover"
+											/>
+										</span>
+										<div>
+											<p class="font-display text-xl font-semibold tracking-tight">Weekend crew</p>
+											<p class="text-xs text-muted-foreground">Sam, Max, you</p>
+										</div>
 									</div>
+									{#if active === i}
+										<div class="mt-4 flex flex-col gap-2.5">
+											<p class="demo-pop bubble-them" style="animation-delay:.2s">
+												gym then food on saturday?
+											</p>
+											<p class="demo-pop bubble-me" style="animation-delay:.9s">
+												yes. letting pendi find the window
+											</p>
+											<!-- The hangout planner unfolds top-to-bottom and works it out. -->
+											<div
+												class="demo-unfold mt-1 rounded-xl border bg-card p-3"
+												style="animation-delay:1.7s"
+											>
+												<p
+													class="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+												>
+													Hangout planner
+												</p>
+												<div class="relative mt-2 min-h-16">
+													<p class="stage-1 tool-chip absolute top-0 left-0">
+														<LoaderCircle
+															class="size-3.5 motion-safe:animate-spin"
+															aria-hidden="true"
+														/>
+														Finding a time all three of you are free…
+													</p>
+													<div class="stage-2 absolute top-0 left-0">
+														<p
+															class="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary"
+														>
+															Saturday 4:00–7:00 PM · everyone's free
+														</p>
+													</div>
+													<div class="stage-3 absolute top-0 left-0 w-full">
+														<p class="text-sm font-semibold">Hangout planned · Saturday 5 PM</p>
+														<p class="mt-1.5 flex items-center gap-3 text-xs text-muted-foreground">
+															<span class="inline-flex items-center gap-1"
+																><Check class="size-3 text-primary" />Sam</span
+															>
+															<span class="inline-flex items-center gap-1"
+																><Check class="size-3 text-primary" />Max</span
+															>
+															<span class="inline-flex items-center gap-1"
+																><Check class="size-3 text-primary" />You</span
+															>
+														</p>
+													</div>
+												</div>
+											</div>
+										</div>
+									{/if}
+								{:else if scene.id === 'yours'}
+									<!-- The home surface, made theirs: a library wallpaper under the
+									     legibility tint (the real theme-background feature), widgets on top. -->
+									<div class="absolute inset-0" aria-hidden="true">
+										<img src={customizeBg} alt="" class="h-full w-full object-cover" />
+										<div class="demo-tint absolute inset-0"></div>
+									</div>
+									{#if active === i}
+										<div class="relative">
+											<p class="font-display text-2xl font-semibold tracking-tight">Home, yours</p>
+											<div class="mt-4 grid grid-cols-2 gap-2.5">
+												<div class="demo-pop widget" style="animation-delay:.2s">
+													<CloudSun class="size-5 text-primary" aria-hidden="true" />
+													<p class="mt-1 text-lg font-semibold">24°</p>
+													<p class="text-[11px] text-muted-foreground">Clear afternoon</p>
+												</div>
+												<div class="demo-pop widget" style="animation-delay:.4s">
+													<Flame class="size-5 text-primary" aria-hidden="true" />
+													<p class="mt-1 text-lg font-semibold">12 days</p>
+													<p class="text-[11px] text-muted-foreground">Guitar, going strong</p>
+												</div>
+												<div
+													class="demo-pop widget overflow-hidden p-0"
+													style="animation-delay:.6s"
+												>
+													<img
+														src={showcaseCat}
+														alt=""
+														class="h-full min-h-24 w-full object-cover"
+													/>
+												</div>
+												<div class="demo-pop widget" style="animation-delay:.8s">
+													<p
+														class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
+													>
+														Gym visits
+													</p>
+													<div class="mt-2 grid grid-cols-7 gap-1">
+														{#each [35, 80, 20, 100, 60, 0, 90, 45, 100, 25, 70, 100, 55, 85] as v, di (di)}
+															<span
+																class="aspect-square rounded-[3px] bg-primary"
+																style="opacity: {Math.max(v, 8)}%"
+															></span>
+														{/each}
+													</div>
+												</div>
+												<div class="demo-pop widget col-span-2" style="animation-delay:1s">
+													<p class="flex items-center gap-1.5 text-xs font-medium">
+														<Sparkles class="size-3.5 text-primary" aria-hidden="true" />
+														Wallpaper from your library, tinted to your theme
+													</p>
+												</div>
+											</div>
+										</div>
+									{/if}
 								{/if}
 							</section>
 						{/each}
@@ -204,3 +439,124 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	/* Chat bubbles + tool chips, in the app's own vocabulary. */
+	:global(.bubble-me) {
+		margin-left: auto;
+		width: fit-content;
+		max-width: 85%;
+		border-radius: 1rem 1rem 0.25rem 1rem;
+		background: var(--primary);
+		color: var(--primary-foreground);
+		padding: 0.5rem 0.875rem;
+		font-size: 0.875rem;
+	}
+	:global(.bubble-them) {
+		width: fit-content;
+		max-width: 85%;
+		border-radius: 1rem 1rem 1rem 0.25rem;
+		border: 1px solid var(--border);
+		background: var(--card);
+		padding: 0.5rem 0.875rem;
+		font-size: 0.875rem;
+	}
+	:global(.tool-chip) {
+		display: flex;
+		width: fit-content;
+		align-items: center;
+		gap: 0.5rem;
+		border-radius: 9999px;
+		border: 1px solid var(--border);
+		background: color-mix(in oklab, var(--muted) 40%, transparent);
+		padding: 0.375rem 0.75rem;
+		font-size: 0.75rem;
+		color: var(--muted-foreground);
+	}
+	:global(.widget) {
+		border-radius: 0.875rem;
+		border: 1px solid var(--border);
+		background: color-mix(in oklab, var(--card) 88%, transparent);
+		padding: 0.75rem;
+	}
+
+	/* Staged reveals: pop in, unfold, then the planner's three states. Under
+	   reduced motion everything lands settled — no invisible content, ever. */
+	:global(.demo-pop) {
+		opacity: 0;
+		animation: demo-pop 0.3s ease-out forwards;
+	}
+	:global(.demo-unfold) {
+		opacity: 0;
+		transform-origin: top;
+		animation: demo-unfold 0.35s ease-out forwards;
+	}
+	:global(.stage-1) {
+		opacity: 0;
+		animation:
+			demo-pop 0.25s ease-out 2.2s forwards,
+			demo-fade 0.25s ease-in 3.4s forwards;
+	}
+	:global(.stage-2) {
+		opacity: 0;
+		animation:
+			demo-pop 0.25s ease-out 3.6s forwards,
+			demo-fade 0.25s ease-in 4.8s forwards;
+	}
+	:global(.stage-3) {
+		opacity: 0;
+		animation: demo-pop 0.3s ease-out 5s forwards;
+	}
+	/* The wallpaper tint: the legibility mask, warmly shifting to show it's tunable. */
+	:global(.demo-tint) {
+		background: hsl(40 55% 96% / 0.62);
+		animation: demo-tint 6s ease-in-out infinite alternate;
+	}
+	@keyframes demo-pop {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+	@keyframes demo-unfold {
+		from {
+			opacity: 0;
+			transform: scaleY(0.2);
+		}
+		to {
+			opacity: 1;
+			transform: scaleY(1);
+		}
+	}
+	@keyframes demo-fade {
+		to {
+			opacity: 0;
+		}
+	}
+	@keyframes demo-tint {
+		to {
+			background: hsl(220 30% 92% / 0.62);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:global(.demo-pop),
+		:global(.demo-unfold),
+		:global(.stage-3) {
+			opacity: 1;
+			animation: none;
+			transform: none;
+		}
+		:global(.stage-1),
+		:global(.stage-2) {
+			display: none;
+			animation: none;
+		}
+		:global(.demo-tint) {
+			animation: none;
+		}
+	}
+</style>
