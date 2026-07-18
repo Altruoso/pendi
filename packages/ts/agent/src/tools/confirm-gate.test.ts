@@ -58,7 +58,11 @@ function fakeCtx() {
       kind: req.kind,
     }),
   );
+  const setMeta = vi.fn(async () => undefined);
   const syncFor = vi.fn(async () => {});
+  // track_media's count heal probes detail on a count-less commit; answering
+  // null (a provider without a detail API) keeps the gate tests heal-neutral.
+  const mediaDetail = vi.fn(async () => null);
   const examsUpdate = vi.fn(async () => ({
     id: "e1",
     label: "CAT",
@@ -88,8 +92,9 @@ function fakeCtx() {
       list: pursuitsList,
       remove: pursuitsRemove,
     },
-    trackedMedia: { track },
+    trackedMedia: { track, setMeta },
     releaseSync: { syncFor },
+    mediaSearch: { detail: mediaDetail },
     exams: { list: examsList, update: examsUpdate, confirm: examsConfirm },
   } as unknown as ToolCtx;
 

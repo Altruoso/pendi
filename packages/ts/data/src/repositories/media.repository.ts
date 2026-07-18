@@ -29,7 +29,23 @@ export class TrackedMediaRepository extends BaseRepository {
       { uid: userId, provider: item.provider, eid: item.externalId },
     );
     const found = this.parse(existing)[0];
-    if (found) return found;
+    if (found) {
+      // A re-track can carry counts the first write lacked (a chat-tracked row
+      // predating the meta round-trip, a provider that since learned more):
+      // backfill the missing fields instead of silently discarding them. The
+      // row's existing values always win — this only fills holes.
+      const adds = Object.fromEntries(
+        Object.entries(item.meta ?? {}).filter(
+          ([k, v]) =>
+            v != null &&
+            (found.meta as Record<string, unknown> | undefined)?.[k] == null,
+        ),
+      );
+      if (!Object.keys(adds).length) return found;
+      const meta = { ...found.meta, ...adds } as TrackedMedia["meta"];
+      await this.setMeta(userId, found.id, meta).catch(() => undefined);
+      return { ...found, meta };
+    }
     // The one write choke for every path that tracks media (manual form, chat
     // tool, picker-tile commit, client lookup): art and provider links persist
     // https-only, so a javascript:/data: URI can never reach an href sink.

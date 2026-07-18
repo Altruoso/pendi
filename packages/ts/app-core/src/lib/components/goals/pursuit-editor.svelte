@@ -16,6 +16,7 @@
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
+	import Stepper from '@pendi/ui/stepper';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -262,13 +263,13 @@
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label>The finish line</Form.Label>
-							<Input
-								{...props}
-								type="number"
-								min="0"
-								step="any"
+							<Stepper
+								id={props.id}
+								name={props.name}
+								min={0}
 								bind:value={$formData.progress.total}
-								placeholder={$formData.progress.unit === 'hours' ? 'e.g. 50' : 'total'}
+								suffix={$formData.progress.unit}
+								aria-label="The finish line"
 							/>
 						{/snippet}
 					</Form.Control>
@@ -291,12 +292,15 @@
 								? 'How much is already behind you?'
 								: 'Where are you already?'}
 						</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							min="0"
-							step="any"
-							bind:value={$formData.progress.current}
+						<Stepper
+							id={props.id}
+							name={props.name}
+							min={0}
+							allowEmpty={false}
+							value={$formData.progress.current}
+							onValueChange={(v) => ($formData.progress.current = v ?? 0)}
+							suffix={$formData.progress.unit}
+							aria-label="Where are you already"
 						/>
 					{/snippet}
 				</Form.Control>

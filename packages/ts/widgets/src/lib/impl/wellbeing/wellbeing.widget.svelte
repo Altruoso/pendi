@@ -52,11 +52,16 @@
 	// canvases), so it grows with the cell instead of floating at a fixed size.
 	const donutPx = $derived(Math.round(Math.max(72, Math.min(bw || cw, bh || ch, 264))));
 	// Lay the needs bars BESIDE the donut when there's spare width; STACK legend +
-	// lines (+ bars) below when there's spare height; else just the donut + legend.
+	// lines (+ bars) below when there's spare height; else just the donut.
 	const beside = $derived(bw - donutPx > 150);
-	const below = $derived(!beside && bh - donutPx > 56);
-	// How much extra room there is to elaborate (extends the stacked chrome).
+	// How much extra room there is to elaborate (extends the stacked chrome). On a
+	// short-wide cell (wide/banner) the donut fills the whole height, so this is ~0.
 	const roomBelow = $derived(bh - donutPx);
+	// The legend sits under the donut in BOTH layouts, so it only fits when the
+	// donut leaves it a row of height (~28px + the flex gap). Without this gate a
+	// short-wide cell stacked donut + legend PAST the body height and clipped both.
+	const legendFits = $derived(roomBelow > 40);
+	const below = $derived(!beside && legendFits);
 
 	const hoursish = (min: number): string => {
 		const h = Math.round(min / 30) / 2;
@@ -176,11 +181,13 @@
 	>
 		{#if model}
 			{#if beside}
-				<!-- Wide: donut (+ legend) on the left, needs bars filling the right. -->
+				<!-- Wide: donut (+ legend when it fits) on the left, needs bars filling the right. -->
 				<div class="flex w-full items-center gap-4">
-					<div class="flex shrink-0 flex-col items-center gap-2">
+					<div class="flex shrink-0 flex-col items-center justify-center gap-2">
 						{@render donut()}
-						{@render legend()}
+						{#if legendFits}
+							{@render legend()}
+						{/if}
 					</div>
 					<div class="min-h-0 min-w-0 flex-1 self-stretch overflow-auto py-1">
 						<NeedsBars rows={model.needRows} />

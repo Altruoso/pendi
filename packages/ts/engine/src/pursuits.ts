@@ -272,6 +272,37 @@ export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
 }
 
 /**
+ * Mirror a media-linked pursuit's episode/chapter progress onto the watchlist's
+ * watched-episode count. Returns the pursuit with one net-change log entry
+ * applied (source `media-sync`), or `null` when it is not an episode/chapter
+ * pursuit or is already in step. The single door both the REST controller and
+ * the on-device media path call, so marking an episode also updates the pursuit.
+ */
+export function pursuitCurrentFromWatched(
+  p: Pursuit,
+  watchedCount: number,
+  at: string,
+  metaEpisodes?: number,
+): Pursuit | null {
+  if (p.progress.unit !== "episodes" && p.progress.unit !== "chapters")
+    return null;
+  const delta = watchedCount - p.progress.current;
+  if (delta === 0) return null;
+  // Aim the finish line at the show's real length the first time we know it, so
+  // applyProgressLog's structural clamp/auto-complete can fire.
+  const base =
+    p.progress.total == null && metaEpisodes != null
+      ? { ...p, progress: { ...p.progress, total: metaEpisodes } }
+      : p;
+  return applyProgressLog(base, {
+    at,
+    delta,
+    note: "synced from the watchlist",
+    source: "media-sync",
+  });
+}
+
+/**
  * Played well past the completion estimate without finishing? It has likely
  * become a comfort game — a place to return to rather than a road to an
  * ending. Worth offering a kinder frame (an amenity), never a verdict: the

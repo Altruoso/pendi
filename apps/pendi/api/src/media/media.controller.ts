@@ -20,7 +20,12 @@ import {
   type MediaSearchResponse,
   type TrackedMedia,
 } from '@pendi/types';
-import { resolveWatchedPatch } from '@pendi/engine';
+import {
+  healTrackedCounts,
+  pursuitCurrentFromWatched,
+  resolveWatchedPatch,
+} from '@pendi/engine';
+import { PursuitRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   MediaReleaseRepository,
@@ -43,45 +48,28 @@ export class MediaController {
     private readonly trackedRepo: TrackedMediaRepository,
     private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
+    private readonly pursuitRepo: PursuitRepository,
   ) {}
 
   /**
-   * Backfill a show's episode count (+ episode runtime) from provider detail.
-   * TMDB's /search never returns `number_of_episodes` (only /tv/{id} detail
-   * does), so a tracked TV show like "Breaking Bad" lands with `meta.episodes`
-   * undefined — which silently drops it from the "out now, unwatched" backlog
-   * (epCount fallback) AND starves a promoted pursuit's finish line (no cap on
-   * "+1 ep"). AniList anime already carry the count from search, hence the
-   * anime-only symptom. One-time per row (persisted via setMeta); best-effort.
+   * Backfill a row's missing counts (episodes/chapters/runtime) from provider
+   * detail. TMDB's /search never returns `number_of_episodes` (only /tv/{id}
+   * detail does), so a tracked TV show like "Breaking Bad" lands with
+   * `meta.episodes` undefined — which silently drops it from the "out now,
+   * unwatched" backlog (epCount fallback) AND starves a promoted pursuit's
+   * finish line (no cap on "+1 ep"). The which-kinds-and-fields rule is the
+   * shared `@pendi/engine` heal (also run by the on-device mirror and the chat
+   * `track_media` tool). One-time per row (persisted via setMeta); best-effort.
    */
-  private async healEpisodeCounts(
+  private healEpisodeCounts(
     userId: string,
     rows: TrackedMedia[],
   ): Promise<TrackedMedia[]> {
-    return Promise.all(
-      rows.map(async (r) => {
-        if (
-          (r.kind !== 'tv' && r.kind !== 'anime') ||
-          r.meta?.episodes != null
-        ) {
-          return r;
-        }
-        const detail = await this.media
-          .detail(r.provider, r.externalId, r.kind)
-          .catch(() => null);
-        if (detail?.episodes == null) return r;
-        const meta = {
-          ...r.meta,
-          episodes: detail.episodes,
-          ...(detail.runtimeMin != null
-            ? { runtimeMin: detail.runtimeMin }
-            : {}),
-        };
-        await this.trackedRepo
-          .setMeta(userId, r.id, meta)
-          .catch(() => undefined);
-        return { ...r, meta };
-      }),
+    return healTrackedCounts(
+      rows,
+      (provider, externalId, kind) =>
+        this.media.detail(provider, externalId, kind),
+      (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
     );
   }
 
@@ -141,6 +129,25 @@ export class MediaController {
       { captureDay: parsed.data.captureDay },
     );
     if (!updated) throw new NotFoundException('Not tracking that');
+    // Mirror the shared watched-episode count onto the linked pursuit (if any),
+    // so marking an episode here also moves that pursuit's progress + log.
+    const pursuit = await this.pursuitRepo.byMediaId(userId, id);
+    if (pursuit) {
+      const mirrored = pursuitCurrentFromWatched(
+        pursuit,
+        updated.watchedEpisodes.length,
+        new Date().toISOString(),
+        updated.meta?.episodes,
+      );
+      if (mirrored) {
+        await this.pursuitRepo.patch(userId, pursuit.id, {
+          progress: mirrored.progress,
+          log: mirrored.log,
+          status: mirrored.status,
+          completedAt: mirrored.completedAt,
+        });
+      }
+    }
     return updated;
   }
 

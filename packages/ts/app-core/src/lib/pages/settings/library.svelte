@@ -13,6 +13,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import ChipSelect from '@pendi/ui/chip-select';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import {
@@ -56,7 +57,7 @@
 		.object({
 			kind: z.enum(['emoji', 'sticker', 'gif']),
 			shortcode: z.string().trim().toLowerCase().default(''),
-			keywords: z.string().max(200).default('')
+			keywords: z.array(z.string()).max(20).default([])
 		})
 		.superRefine((d, ctx) => {
 			if (d.kind !== 'gif' && !SHORTCODE_RE.test(d.shortcode)) {
@@ -68,7 +69,7 @@
 			}
 		});
 
-	const form = superForm(defaults({ kind: 'emoji', shortcode: '', keywords: '' }, zod4(AddForm)), {
+	const form = superForm(defaults({ kind: 'emoji', shortcode: '', keywords: [] }, zod4(AddForm)), {
 		SPA: true,
 		resetForm: false,
 		dataType: 'json',
@@ -83,21 +84,17 @@
 			uploading = true;
 			try {
 				const rawKey = await uploadLibraryRaw(file, (p) => (progress = p));
-				const keywords = f.data.keywords
-					.split(',')
-					.map((s) => s.trim())
-					.filter(Boolean);
 				const created = await api.createLibraryItem({
 					rawKey,
 					kind: f.data.kind,
 					scope: 'user',
 					...(f.data.kind !== 'gif' ? { shortcode: f.data.shortcode } : {}),
-					keywords
+					keywords: f.data.keywords
 				});
 				items = [created, ...items];
 				clearFile();
 				$formData.shortcode = '';
-				$formData.keywords = '';
+				$formData.keywords = [];
 				void emojiCatalog.refreshSelf();
 			} catch (e) {
 				error = e instanceof Error ? e.message : 'Upload failed';
@@ -343,16 +340,17 @@
 								<Form.Label
 									>Keywords <span class="text-muted-foreground">(optional)</span></Form.Label
 								>
-								<Input
-									{...props}
+								<ChipSelect
+									id={props.id}
 									bind:value={$formData.keywords}
-									placeholder="happy, excited, yay"
+									placeholder="Add a keyword and press Enter"
+									aria-label="Keywords"
 								/>
 							{/snippet}
 						</Form.Control>
 						<Form.Description>
-							Comma-separated. Surfaces this in the <code>:</code> autocomplete even when the name doesn’t
-							match.
+							Surfaces this in the <code>:</code> autocomplete even when the name doesn’t match. Type
+							a word and press Enter.
 						</Form.Description>
 					</Form.Field>
 				</div>
@@ -398,55 +396,126 @@
 			<LoaderCircle class="size-5 animate-spin" />
 		</div>
 	{:else}
-		<!-- Emoji, stickers & gifs — chat assets, hosted only -->
-		{#if !onDevice}
-			{#if emojiItems.length}
-				<h2 class="mb-2 text-sm font-semibold">Emoji & stickers</h2>
-				<div class="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-					{#each emojiItems as item (item.id)}
-						<div class="flex items-center gap-2 rounded-lg border p-2">
-							<img src={item.url} alt={item.shortcode} class="size-9 shrink-0 object-contain" />
-							<span class="min-w-0 flex-1 truncate font-mono text-xs">
-								{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
-							</span>
-							<button
-								type="button"
-								onclick={() => exportItem(item)}
-								disabled={exporting === item.id}
-								aria-label="Export"
-								class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-							>
-								{#if exporting === item.id}
-									<LoaderCircle class="size-4 animate-spin" />
-								{:else}
-									<Download class="size-4" />
-								{/if}
-							</button>
-							{#if item.owned}
-								<button
-									type="button"
-									onclick={() => remove(item)}
-									aria-label="Delete"
-									class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive"
-								>
-									<Trash2 class="size-4" />
-								</button>
-							{/if}
+		<div class="space-y-8">
+			<!-- Emoji, stickers & gifs — chat assets, hosted only -->
+			{#if !onDevice}
+				{#if emojiItems.length}
+					<section class="space-y-3">
+						<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Emoji & stickers
+						</h2>
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+							{#each emojiItems as item (item.id)}
+								<div class="flex items-center gap-3 rounded-xl border p-3">
+									<img src={item.url} alt={item.shortcode} class="size-9 shrink-0 object-contain" />
+									<span class="min-w-0 flex-1 truncate font-mono text-xs">
+										{item.kind === 'sticker' ? `::${item.shortcode}::` : `:${item.shortcode}:`}
+									</span>
+									<button
+										type="button"
+										onclick={() => exportItem(item)}
+										disabled={exporting === item.id}
+										aria-label="Export"
+										class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+									>
+										{#if exporting === item.id}
+											<LoaderCircle class="size-4 animate-spin" />
+										{:else}
+											<Download class="size-4" />
+										{/if}
+									</button>
+									{#if item.owned}
+										<button
+											type="button"
+											onclick={() => remove(item)}
+											aria-label="Delete"
+											class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive"
+										>
+											<Trash2 class="size-4" />
+										</button>
+									{/if}
+								</div>
+							{/each}
 						</div>
-					{/each}
-				</div>
+					</section>
+				{/if}
+
+				{#if gifItems.length}
+					<section class="space-y-3">
+						<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Saved gifs
+						</h2>
+						<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
+							{#each gifItems as item (item.id)}
+								<div class="group relative overflow-hidden rounded-lg border bg-muted">
+									<img
+										src={item.previewUrl ?? item.url}
+										alt=""
+										class="aspect-square w-full object-cover"
+									/>
+									{@render exportOverlay(item)}
+									{#if item.owned}
+										<button
+											type="button"
+											onclick={() => remove(item)}
+											aria-label="Delete"
+											class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
+										>
+											<Trash2 class="size-3.5" />
+										</button>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</section>
+				{/if}
 			{/if}
 
-			{#if gifItems.length}
-				<h2 class="mb-2 text-sm font-semibold">Saved gifs</h2>
-				<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
-					{#each gifItems as item (item.id)}
-						<div class="group relative overflow-hidden rounded-lg border bg-muted">
-							<img
-								src={item.previewUrl ?? item.url}
-								alt=""
-								class="aspect-square w-full object-cover"
-							/>
+			<!-- Showcase media (full-fidelity images + video for the home widget) -->
+			<section class="space-y-3">
+				<div class="space-y-1">
+					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Showcase media
+					</h2>
+					<p class="text-sm text-muted-foreground">Photos &amp; video for the home widget</p>
+				</div>
+				{#if mediaError}
+					<p class="text-sm text-destructive">{mediaError}</p>
+				{/if}
+				<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
+					<label
+						class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/30 text-muted-foreground transition-colors hover:bg-muted/50"
+					>
+						{#if mediaUploading}
+							<LoaderCircle class="size-5 animate-spin" />
+							<span class="text-[10px]">{Math.round(mediaProgress * 100)}%</span>
+						{:else}
+							<Upload class="size-5" />
+							<span class="text-[10px]">Upload</span>
+						{/if}
+						<input
+							type="file"
+							accept="image/png,image/apng,image/jpeg,image/gif,image/webp,video/mp4,video/webm"
+							class="hidden"
+							disabled={mediaUploading}
+							onchange={onMediaFile}
+						/>
+					</label>
+					{#each mediaItems as item (item.id)}
+						<div class="group relative overflow-hidden rounded-lg border">
+							{#if item.mimeType.startsWith('video/')}
+								<video
+									src={item.url}
+									muted
+									loop
+									autoplay
+									playsinline
+									preload="metadata"
+									class="aspect-square w-full object-cover"
+								></video>
+							{:else}
+								<img src={item.url} alt="" class="aspect-square w-full object-cover" />
+							{/if}
 							{@render exportOverlay(item)}
 							{#if item.owned}
 								<button
@@ -461,116 +530,61 @@
 						</div>
 					{/each}
 				</div>
-			{/if}
-		{/if}
+			</section>
 
-		<!-- Showcase media (full-fidelity images + video for the home widget) -->
-		<div class="mt-6 mb-2 flex flex-wrap items-baseline gap-x-2">
-			<h2 class="text-sm font-semibold">Showcase media</h2>
-			<span class="text-xs text-muted-foreground">Photos &amp; video for the home widget</span>
-		</div>
-		{#if mediaError}
-			<p class="mb-2 text-sm text-destructive">{mediaError}</p>
-		{/if}
-		<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
-			<label
-				class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/30 text-muted-foreground transition-colors hover:bg-muted/50"
-			>
-				{#if mediaUploading}
-					<LoaderCircle class="size-5 animate-spin" />
-					<span class="text-[10px]">{Math.round(mediaProgress * 100)}%</span>
-				{:else}
-					<Upload class="size-5" />
-					<span class="text-[10px]">Upload</span>
-				{/if}
-				<input
-					type="file"
-					accept="image/png,image/apng,image/jpeg,image/gif,image/webp,video/mp4,video/webm"
-					class="hidden"
-					disabled={mediaUploading}
-					onchange={onMediaFile}
-				/>
-			</label>
-			{#each mediaItems as item (item.id)}
-				<div class="group relative overflow-hidden rounded-lg border">
-					{#if item.mimeType.startsWith('video/')}
-						<video
-							src={item.url}
-							muted
-							loop
-							autoplay
-							playsinline
-							preload="metadata"
-							class="aspect-square w-full object-cover"
-						></video>
-					{:else}
-						<img src={item.url} alt="" class="aspect-square w-full object-cover" />
-					{/if}
-					{@render exportOverlay(item)}
-					{#if item.owned}
-						<button
-							type="button"
-							onclick={() => remove(item)}
-							aria-label="Delete"
-							class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
-						>
-							<Trash2 class="size-3.5" />
-						</button>
-					{/if}
+			<!-- Trees (3D trees you grow in the Tree Studio for the home widget) -->
+			<section class="space-y-3">
+				<div class="space-y-1">
+					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Trees</h2>
+					<p class="text-sm text-muted-foreground">Living 3D trees for the home widget</p>
 				</div>
-			{/each}
-		</div>
-
-		<!-- Trees (3D trees you grow in the Tree Studio for the home widget) -->
-		<div class="mt-6 mb-2 flex flex-wrap items-baseline gap-x-2">
-			<h2 class="text-sm font-semibold">Trees</h2>
-			<span class="text-xs text-muted-foreground">Living 3D trees for the home widget</span>
-		</div>
-		<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
-			<button
-				type="button"
-				onclick={() => openTreeStudio()}
-				class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-gradient-to-b from-sky-50 to-emerald-50/40 text-muted-foreground transition-colors hover:from-sky-100/70"
-			>
-				<Sprout class="size-5" />
-				<span class="text-[10px]">Grow a tree</span>
-			</button>
-			{#each treeItems as item (item.id)}
-				<div
-					class="group relative overflow-hidden rounded-lg border bg-gradient-to-b from-sky-50 to-emerald-50/40"
-				>
-					{#if item.previewUrl}
-						<img src={item.previewUrl} alt="" class="aspect-square w-full object-contain" />
-					{:else}
+				<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
+					<button
+						type="button"
+						onclick={() => openTreeStudio()}
+						class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-gradient-to-b from-sky-50 to-emerald-50/40 text-muted-foreground transition-colors hover:from-sky-100/70"
+					>
+						<Sprout class="size-5" />
+						<span class="text-[10px]">Grow a tree</span>
+					</button>
+					{#each treeItems as item (item.id)}
 						<div
-							class="flex aspect-square w-full items-center justify-center text-muted-foreground"
+							class="group relative overflow-hidden rounded-lg border bg-gradient-to-b from-sky-50 to-emerald-50/40"
 						>
-							<TreePine class="size-7" />
+							{#if item.previewUrl}
+								<img src={item.previewUrl} alt="" class="aspect-square w-full object-contain" />
+							{:else}
+								<div
+									class="flex aspect-square w-full items-center justify-center text-muted-foreground"
+								>
+									<TreePine class="size-7" />
+								</div>
+							{/if}
+							{@render exportOverlay(item)}
+							{#if item.owned}
+								<button
+									type="button"
+									onclick={() => remove(item)}
+									aria-label="Delete"
+									class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
+								>
+									<Trash2 class="size-3.5" />
+								</button>
+							{/if}
 						</div>
-					{/if}
-					{@render exportOverlay(item)}
-					{#if item.owned}
-						<button
-							type="button"
-							onclick={() => remove(item)}
-							aria-label="Delete"
-							class="absolute top-1 right-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
-						>
-							<Trash2 class="size-3.5" />
-						</button>
-					{/if}
+					{/each}
 				</div>
-			{/each}
-		</div>
+			</section>
 
-		{#if !emojiItems.length && !gifItems.length && !mediaItems.length && !treeItems.length}
-			<p class="py-10 text-center text-sm text-muted-foreground">
-				{#if onDevice}
-					Nothing here yet. Grow a tree or add Showcase media above.
-				{:else}
-					Nothing in your library yet. Add an emoji, sticker, Showcase media, or a tree above.
-				{/if}
-			</p>
-		{/if}
+			{#if !emojiItems.length && !gifItems.length && !mediaItems.length && !treeItems.length}
+				<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+					{#if onDevice}
+						Nothing here yet. Grow a tree or add Showcase media above.
+					{:else}
+						Nothing in your library yet. Add an emoji, sticker, Showcase media, or a tree above.
+					{/if}
+				</p>
+			{/if}
+		</div>
 	{/if}
 {/if}

@@ -48,6 +48,7 @@ import type {
   CreateProjectStepRequest,
   UpdateProjectStepRequest,
   LogProjectStepRequest,
+  MediaDetail,
   MediaKind,
   MediaSearchResponse,
   ChatCard,
@@ -97,6 +98,13 @@ export interface TrackedMediaPort {
   track(userId: string, req: TrackMediaRequest): Promise<TrackedMedia>;
   listByUser(userId: string): Promise<TrackedMedia[]>;
   untrack(userId: string, id: string): Promise<void>;
+  /** Merge refreshed provider metadata (episode counts, runtime) onto a row —
+   *  the persist half of the shared count heal (`@pendi/engine` media-heal). */
+  setMeta(
+    userId: string,
+    id: string,
+    meta: TrackedMedia["meta"],
+  ): Promise<void>;
   /** Patch watch progress (the watchlist checkboxes' write); `captureDay` is
    *  the user's LOCAL day for the "episodes watched/day" ambient counter. */
   updateProgress(
@@ -216,6 +224,14 @@ export interface RhythmsPort {
  *  provider ids `track_media` requires (the chat twin of the search modal). */
 export interface MediaSearchPort {
   search(query: string, kind?: MediaKind): Promise<MediaSearchResponse>;
+  /** Provider-backed rich detail (episode counts, runtime); null when the
+   *  provider has no detail API — `track_media` heals counts through this,
+   *  the same lookup the manual track endpoint runs. */
+  detail(
+    provider: string,
+    externalId: string,
+    kind: MediaKind,
+  ): Promise<MediaDetail | null>;
 }
 
 export interface GameClassifierPort {

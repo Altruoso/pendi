@@ -22,6 +22,7 @@ const MATCH: MediaSearchResult = {
   imageUrl: "https://cdn.anilist.co/frieren.jpg",
   url: "https://anilist.co/manga/101",
   subtitle: "Fantasy",
+  meta: { episodes: 28, runtimeMin: undefined },
 };
 
 describe("search_media — media picker card", () => {
@@ -50,6 +51,8 @@ describe("search_media — media picker card", () => {
     expect(tile.imageUrl).toBe(MATCH.imageUrl);
     // The tap payload is the committing call: same shape a preview's Confirm
     // re-issues, write flag already on, gated by COMMITTABLE_TOOLS server-side.
+    // The hit's present-only counts ride as nested meta so a tile-tracked
+    // title keeps its finish line.
     expect(tile.commit).toEqual({
       tool: "track_media",
       input: {
@@ -59,6 +62,7 @@ describe("search_media — media picker card", () => {
         title: MATCH.title,
         imageUrl: MATCH.imageUrl,
         url: MATCH.url,
+        meta: { episodes: 28 },
         confirm: true,
       },
     });
@@ -69,9 +73,14 @@ describe("search_media — media picker card", () => {
       (card.items[1].commit.input as { imageUrl?: string }).imageUrl,
     ).toBeUndefined();
 
-    const result = outcome.result as { ok: boolean; matches: unknown[] };
+    const result = outcome.result as {
+      ok: boolean;
+      matches: { episodes?: number }[];
+    };
     expect(result.ok).toBe(true);
     expect(result.matches).toHaveLength(2);
+    // Counts flatten onto the model-facing match (no nested meta to dig for).
+    expect(result.matches[0].episodes).toBe(28);
   });
 
   it("batch-resolves recommendation titles into ONE picker (exact match wins, misses reported, dupes collapsed)", async () => {

@@ -14,6 +14,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import Stepper from '@pendi/ui/stepper';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { ChevronDown } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
@@ -133,19 +134,20 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Likely effort (minutes)</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							min="5"
-							max="4800"
-							step="5"
+						<Stepper
+							id={props.id}
+							name={props.name}
+							min={5}
+							max={4800}
+							step={5}
+							suffix="min"
+							aria-label="Likely effort in minutes"
 							bind:value={
 								() => $formData.estimateMin,
 								(v) =>
 									($formData.estimateMin =
 										typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 							}
-							placeholder="60"
 						/>
 					{/snippet}
 				</Form.Control>
@@ -199,12 +201,14 @@
 						<Form.Control>
 							{#snippet children({ props })}
 								<Form.Label>If it goes well</Form.Label>
-								<Input
-									{...props}
-									type="number"
-									min="5"
-									max="4800"
-									step="5"
+								<Stepper
+									id={props.id}
+									name={props.name}
+									min={5}
+									max={4800}
+									step={5}
+									suffix="min"
+									aria-label="Optimistic effort in minutes"
 									bind:value={
 										() => $formData.optimisticMin,
 										(v) =>
@@ -220,12 +224,14 @@
 						<Form.Control>
 							{#snippet children({ props })}
 								<Form.Label>If it fights back</Form.Label>
-								<Input
-									{...props}
-									type="number"
-									min="5"
-									max="9600"
-									step="5"
+								<Stepper
+									id={props.id}
+									name={props.name}
+									min={5}
+									max={9600}
+									step={5}
+									suffix="min"
+									aria-label="Pessimistic effort in minutes"
 									bind:value={
 										() => $formData.pessimisticMin,
 										(v) =>

@@ -45,7 +45,7 @@ export interface DashboardState {
 export const GRID_BY_TYPE: Record<DashboardType, { columns: number }> = {
   mobile: { columns: 2 },
   tablet: { columns: 4 },
-  desktop: { columns: 6 },
+  desktop: { columns: 7 },
 };
 
 /**

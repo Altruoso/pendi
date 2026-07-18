@@ -84,30 +84,19 @@ export function makeLocalMedia(
 	});
 
 	/**
-	 * Backfill a show's episode count (+ runtime) from provider detail. TMDB's
-	 * /search never returns `number_of_episodes` (only /tv/{id} detail does), so
-	 * a tracked TV show lands with `meta.episodes` undefined — dropping it from
-	 * the "out now, unwatched" backlog and starving a promoted pursuit's finish
-	 * line. Mirrors MediaController.healEpisodeCounts; one-time per row, best-effort.
+	 * Backfill a row's missing counts (episodes/chapters/runtime) from provider
+	 * detail. TMDB's /search never returns `number_of_episodes` (only /tv/{id}
+	 * detail does), so a tracked TV show lands with `meta.episodes` undefined —
+	 * dropping it from the "out now, unwatched" backlog and starving a promoted
+	 * pursuit's finish line. The which-kinds-and-fields rule is the shared
+	 * `@pendi/engine` heal, the same one MediaController and the chat
+	 * `track_media` tool run; one-time per row, best-effort.
 	 */
-	async function healEpisodeCounts(rows: TrackedMedia[]): Promise<TrackedMedia[]> {
-		return Promise.all(
-			rows.map(async (r) => {
-				if ((r.kind !== 'tv' && r.kind !== 'anime') || r.meta?.episodes != null) {
-					return r;
-				}
-				const detail = await mediaDetail(providers(), r.provider, r.externalId, r.kind).catch(
-					() => null
-				);
-				if (detail?.episodes == null) return r;
-				const meta = {
-					...r.meta,
-					episodes: detail.episodes,
-					...(detail.runtimeMin != null ? { runtimeMin: detail.runtimeMin } : {})
-				};
-				await repos.trackedMedia.setMeta(LOCAL_USER, r.id, meta).catch(() => undefined);
-				return { ...r, meta };
-			})
+	function healEpisodeCounts(rows: TrackedMedia[]): Promise<TrackedMedia[]> {
+		return engine.healTrackedCounts(
+			rows,
+			(provider, externalId, kind) => mediaDetail(providers(), provider, externalId, kind),
+			(row, meta) => repos.trackedMedia.setMeta(LOCAL_USER, row.id, meta)
 		);
 	}
 

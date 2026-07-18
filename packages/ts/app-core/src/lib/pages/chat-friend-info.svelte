@@ -8,6 +8,7 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import { Separator } from '@pendi/ui/separator';
@@ -376,7 +377,7 @@
 					</div>
 					<div class="space-y-1">
 						<Label for="plan-start" class="text-xs">Start</Label>
-						<Input id="plan-start" type="time" bind:value={planStart} />
+						<TimeField id="plan-start" bind:value={planStart} />
 					</div>
 					<div class="space-y-1">
 						<Label for="plan-dur" class="text-xs">Minutes</Label>

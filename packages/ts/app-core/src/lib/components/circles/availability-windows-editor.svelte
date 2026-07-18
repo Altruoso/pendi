@@ -9,7 +9,9 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { Button } from '@pendi/ui/button';
+	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { cn } from '@pendi/ui/utils';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
@@ -168,9 +170,9 @@
 			{/if}
 
 			<div class="flex items-center gap-2">
-				<Input type="time" bind:value={win.start} class="w-28" />
+				<TimeField bind:value={win.start} class="w-28" />
 				<span class="text-sm text-muted-foreground">to</span>
-				<Input type="time" bind:value={win.end} class="w-28" />
+				<TimeField bind:value={win.end} class="w-28" />
 				<Button
 					type="button"
 					variant="ghost"
@@ -184,19 +186,27 @@
 			</div>
 
 			{#if circles.length}
-				<label class="flex items-center gap-2 text-xs text-muted-foreground">
-					Open to
-					<select
-						class="flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-sm text-foreground"
+				<div class="flex items-center gap-2 text-xs text-muted-foreground">
+					<span>Open to</span>
+					<Select.Root
+						type="single"
 						value={win.circleId ?? ''}
-						onchange={(e) => setCircle(i, e.currentTarget.value)}
+						onValueChange={(v) => setCircle(i, v)}
 					>
-						<option value="">All circles</option>
-						{#each circles as c (c.id)}
-							<option value={c.id}>Only {c.emoji ? `${c.emoji} ` : ''}{c.name}</option>
-						{/each}
-					</select>
-				</label>
+						<Select.Trigger class="flex-1">
+							{@const sel = circles.find((c) => c.id === win.circleId)}
+							{win.circleId
+								? `Only ${sel?.emoji ? sel.emoji + ' ' : ''}${sel?.name ?? ''}`
+								: 'All circles'}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Item value="" label="All circles" />
+							{#each circles as c (c.id)}
+								<Select.Item value={c.id} label={`Only ${c.emoji ? `${c.emoji} ` : ''}${c.name}`} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
 				{#if win.circleId}
 					<p class="text-xs text-muted-foreground">
 						Reserved for this circle — this time is hidden from your other circles.

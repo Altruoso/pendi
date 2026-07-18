@@ -328,6 +328,7 @@
 									linkedMedia={mediaFor(p)}
 									pushActive={activePushIds.includes(p.id)}
 									{onChanged}
+									onReload={refreshPursuits}
 									onEdit={openEdit}
 									onFinishPush={openPush}
 									onCancelPush={cancelPush}
@@ -392,6 +393,7 @@
 									linkedMedia={mediaFor(p)}
 									pushActive={activePushIds.includes(p.id)}
 									{onChanged}
+									onReload={refreshPursuits}
 									onEdit={openEdit}
 									onFinishPush={openPush}
 									onCancelPush={cancelPush}

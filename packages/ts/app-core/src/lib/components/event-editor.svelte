@@ -14,6 +14,7 @@
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { toast } from 'svelte-sonner';
@@ -227,7 +228,7 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Start</Form.Label>
-						<Input {...props} type="time" bind:value={$formData.start} />
+						<TimeField {...props} bind:value={$formData.start} />
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
