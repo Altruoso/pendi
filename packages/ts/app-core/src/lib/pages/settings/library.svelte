@@ -396,12 +396,14 @@
 			<LoaderCircle class="size-5 animate-spin" />
 		</div>
 	{:else}
-		<div class="space-y-6">
+		<div class="space-y-8">
 			<!-- Emoji, stickers & gifs — chat assets, hosted only -->
 			{#if !onDevice}
 				{#if emojiItems.length}
 					<section class="space-y-3">
-						<h2 class="text-sm font-semibold">Emoji & stickers</h2>
+						<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Emoji & stickers
+						</h2>
 						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 							{#each emojiItems as item (item.id)}
 								<div class="flex items-center gap-3 rounded-xl border p-3">
@@ -440,7 +442,9 @@
 
 				{#if gifItems.length}
 					<section class="space-y-3">
-						<h2 class="text-sm font-semibold">Saved gifs</h2>
+						<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Saved gifs
+						</h2>
 						<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
 							{#each gifItems as item (item.id)}
 								<div class="group relative overflow-hidden rounded-lg border bg-muted">
@@ -470,7 +474,9 @@
 			<!-- Showcase media (full-fidelity images + video for the home widget) -->
 			<section class="space-y-3">
 				<div class="space-y-1">
-					<h2 class="text-sm font-semibold">Showcase media</h2>
+					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+						Showcase media
+					</h2>
 					<p class="text-sm text-muted-foreground">Photos &amp; video for the home widget</p>
 				</div>
 				{#if mediaError}
@@ -529,7 +535,7 @@
 			<!-- Trees (3D trees you grow in the Tree Studio for the home widget) -->
 			<section class="space-y-3">
 				<div class="space-y-1">
-					<h2 class="text-sm font-semibold">Trees</h2>
+					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Trees</h2>
 					<p class="text-sm text-muted-foreground">Living 3D trees for the home widget</p>
 				</div>
 				<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
@@ -571,7 +577,7 @@
 			</section>
 
 			{#if !emojiItems.length && !gifItems.length && !mediaItems.length && !treeItems.length}
-				<p class="py-6 text-center text-sm text-muted-foreground">
+				<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 					{#if onDevice}
 						Nothing here yet. Grow a tree or add Showcase media above.
 					{:else}
