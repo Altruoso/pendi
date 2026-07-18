@@ -25,6 +25,7 @@
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
@@ -304,11 +305,15 @@
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
 				<Label for="commit-start">Start</Label>
-				<TimeField id="commit-start" bind:value={draft.start} />
+				<TimeField
+					id="commit-start"
+					hour12={prefs.current.clock === '12h'}
+					bind:value={draft.start}
+				/>
 			</div>
 			<div class="space-y-1">
 				<Label for="commit-end">End</Label>
-				<TimeField id="commit-end" bind:value={draft.end} />
+				<TimeField id="commit-end" hour12={prefs.current.clock === '12h'} bind:value={draft.end} />
 			</div>
 		</div>
 

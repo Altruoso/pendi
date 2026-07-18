@@ -15,6 +15,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import StepProgress from '@pendi/ui/step-progress';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import {
@@ -375,18 +376,7 @@
 {#if config?.enabled}
 	<div class="space-y-8">
 		{#if stepLabels.length}
-			<div class="space-y-1.5">
-				<div class="flex gap-1.5">
-					{#each stepLabels as label, i (label)}
-						<div
-							class="h-1.5 flex-1 rounded-full {i <= stepIndex ? 'bg-primary' : 'bg-muted'}"
-						></div>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					Step {stepIndex + 1} of {stepLabels.length} · {stepLabels[stepIndex]}
-				</p>
-			</div>
+			<StepProgress steps={stepLabels} current={stepIndex + 1} minFill={0.2} encouraging />
 		{/if}
 
 		<header class="space-y-3">

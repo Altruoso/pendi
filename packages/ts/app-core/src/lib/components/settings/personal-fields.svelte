@@ -5,16 +5,31 @@
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import Slider from '@pendi/ui/slider';
+	import DateField from '@pendi/ui/date-field';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import AvatarField from './avatar-field.svelte';
 	import LocationField from './location-field.svelte';
 
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	// `only` scopes what renders: 'identity' (avatar/name/dob/sex/location) or
+	// 'cycle' (the opt-in block) — onboarding splits them across its required
+	// fields and the collapsed "tell Pendi a bit more" disclosure. Settings
+	// omits it and keeps everything inline. `avatar` hides the photo uploader
+	// where there's no account to upload to yet (the build-first guest flow).
+	let {
+		form,
+		only,
+		avatar = true
+	}: {
+		form: SuperForm<OnboardingProfile>;
+		only?: 'identity' | 'cycle';
+		avatar?: boolean;
+	} = $props();
 	const { form: formData } = form;
 
 	// Date of birth is the source of truth; bound the picker to plausible ages.
 	const todayDate = today(getLocalTimeZone());
+	const todayStr = todayDate.toString();
 	const maxDob = todayDate.subtract({ years: MIN_AGE }).toString(); // youngest allowed
 	const minDob = todayDate.subtract({ years: MAX_AGE }).toString(); // oldest allowed
 	const derivedAge = $derived($formData.dob ? computeAge($formData.dob) : null);
@@ -40,106 +55,123 @@
 	// only identity the user alone defines lives here.
 </script>
 
-<AvatarField name={$formData.name} />
+{#if only !== 'cycle'}
+	{#if avatar}
+		<AvatarField name={$formData.name} />
+	{/if}
 
-<div class="mt-6 grid gap-5 sm:grid-cols-2">
-	<Form.Field {form} name="name">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>What should we call you?</Form.Label>
-				<Input {...props} bind:value={$formData.name} placeholder="Your name" />
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
-
-	<Form.Field {form} name="dob">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Date of birth</Form.Label>
-				<Input {...props} type="date" min={minDob} max={maxDob} bind:value={$formData.dob} />
-			{/snippet}
-		</Form.Control>
-		<Form.Description>
-			{#if derivedAge !== null}
-				You're {derivedAge}. Pendi keeps this current as you grow older.
-			{:else}
-				Set your date of birth so Pendi keeps your age current.
-			{/if}
-		</Form.Description>
-		<Form.FieldErrors />
-	</Form.Field>
-
-	<Form.Field {form} name="sex">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Sex</Form.Label>
-				<Select.Root type="single" bind:value={$formData.sex} name={props.name}>
-					<Select.Trigger {...props}>{SEX_LABEL[$formData.sex]}</Select.Trigger>
-					<Select.Content>
-						{#each Object.entries(SEX_LABEL) as [value, label] (value)}
-							<Select.Item {value} {label} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
-
-	<LocationField {form} />
-</div>
-
-<!-- Cycle (opt-in) -->
-<div class="mt-6 space-y-3 rounded-xl border p-4">
-	{#if $formData.cycle}
-		<Form.Field {form} name="cycle.enabled">
+	<div class="mt-6 grid gap-5 sm:grid-cols-2">
+		<Form.Field {form} name="name">
 			<Form.Control>
 				{#snippet children({ props })}
-					<div class="flex items-center gap-2">
-						<Checkbox {...props} bind:checked={$formData.cycle!.enabled} />
-						<Form.Label class="font-medium">Tune my days to my cycle (optional)</Form.Label>
-					</div>
+					<Form.Label>What should we call you?</Form.Label>
+					<Input {...props} bind:value={$formData.name} placeholder="Your name" />
 				{/snippet}
 			</Form.Control>
+			<Form.FieldErrors />
 		</Form.Field>
-		<p class="text-xs text-muted-foreground">
-			If you menstruate, Pendi can gently lighten the load on lower-energy days. Entirely optional,
-			private, and always overridable.
-		</p>
-		{#if $formData.cycle!.enabled}
-			<div class="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2">
-				<Form.Field {form} name="cycle.lastPeriodStart">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>First day of your last period</Form.Label>
-							<Input {...props} type="date" bind:value={$formData.cycle!.lastPeriodStart} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-				<Form.Field {form} name="cycle.avgCycleLength">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Average cycle length (days)</Form.Label>
-							<Slider
-								id={props.id}
-								min={20}
-								max={40}
-								step={1}
-								showValue
-								formatValue={(v) => `${v} days`}
-								aria-label="Average cycle length in days"
-								bind:value={
-									() => $formData.cycle!.avgCycleLength ?? 28,
-									(v) => ($formData.cycle!.avgCycleLength = v)
-								}
-							/>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			</div>
+
+		<Form.Field {form} name="dob">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Date of birth</Form.Label>
+					<DateField
+						{...props}
+						min={minDob}
+						max={maxDob}
+						bind:value={$formData.dob}
+						placeholder="Pick your date of birth"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.Description>
+				{#if derivedAge !== null}
+					You're {derivedAge}. Pendi keeps this current as you grow older.
+				{:else}
+					Set your date of birth so Pendi keeps your age current.
+				{/if}
+			</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<Form.Field {form} name="sex">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Sex</Form.Label>
+					<Select.Root type="single" bind:value={$formData.sex} name={props.name}>
+						<Select.Trigger {...props}>{SEX_LABEL[$formData.sex]}</Select.Trigger>
+						<Select.Content>
+							{#each Object.entries(SEX_LABEL) as [value, label] (value)}
+								<Select.Item {value} {label} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+
+		<LocationField {form} />
+	</div>
+{/if}
+
+{#if only !== 'identity'}
+	<!-- Cycle (opt-in). Inside onboarding's optional disclosure it renders bare
+	     (only='cycle'); settings keeps its own card frame. -->
+	<div class={only === 'cycle' ? 'space-y-3' : 'mt-6 space-y-3 rounded-xl border p-4'}>
+		{#if $formData.cycle}
+			<Form.Field {form} name="cycle.enabled">
+				<Form.Control>
+					{#snippet children({ props })}
+						<div class="flex items-center gap-2">
+							<Checkbox {...props} bind:checked={$formData.cycle!.enabled} />
+							<Form.Label class="font-medium">Tune my days to my cycle (optional)</Form.Label>
+						</div>
+					{/snippet}
+				</Form.Control>
+			</Form.Field>
+			<p class="text-xs text-muted-foreground">
+				If you menstruate, Pendi can gently lighten the load on lower-energy days. Entirely
+				optional, private, and always overridable.
+			</p>
+			{#if $formData.cycle!.enabled}
+				<div class="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2">
+					<Form.Field {form} name="cycle.lastPeriodStart">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>First day of your last period</Form.Label>
+								<DateField
+									{...props}
+									max={todayStr}
+									bind:value={$formData.cycle!.lastPeriodStart}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
+					<Form.Field {form} name="cycle.avgCycleLength">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>Average cycle length (days)</Form.Label>
+								<Slider
+									id={props.id}
+									min={20}
+									max={40}
+									step={1}
+									showValue
+									formatValue={(v) => `${v} days`}
+									aria-label="Average cycle length in days"
+									bind:value={
+										() => $formData.cycle!.avgCycleLength ?? 28,
+										(v) => ($formData.cycle!.avgCycleLength = v)
+									}
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors />
+					</Form.Field>
+				</div>
+			{/if}
 		{/if}
-	{/if}
-</div>
+	</div>
+{/if}

@@ -1,12 +1,16 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile } from '@pendi/types';
-	import { cn } from '@pendi/ui';
+	import { OnboardingProfile, type GeneratedDayPlan } from '@pendi/types';
+	import { generateDayPlan } from '@pendi/engine';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Label } from '@pendi/ui/label';
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import * as Collapsible from '@pendi/ui/collapsible';
+	import StepProgress from '@pendi/ui/step-progress';
+	import DayTimeline from '@pendi/ui/day-timeline';
+	import { ChevronDown, ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import PersonalFields from './settings/personal-fields.svelte';
 	import AboutYouFields from './settings/about-you-fields.svelte';
@@ -14,17 +18,20 @@
 	import CommitmentsEditor from './settings/commitments-editor.svelte';
 	import AmenitiesEditor from './settings/amenities-editor.svelte';
 	import GoalsEditor from './settings/goals-editor.svelte';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import { consentNow, hasPendingConsent, setPendingConsent } from '$lib/consent.js';
 
 	// The shared profile wizard — the three narrative acts (who you are → what you
-	// do → what you have to do it). Both the web onboarding page and the native
+	// do → what you have to do it) plus a closing "first look": a real sample day
+	// the deterministic engine builds from the in-progress form, given BEFORE any
+	// save is asked for. Both the web onboarding page and the native
 	// /welcome/profile route mount this so the act orchestration lives in ONE
-	// place. Each shell keeps only what differs: web owns the account step +
+	// place. Each shell keeps only what differs: web owns the account/save step +
 	// email-verification + saveProfile; native owns prefill + api.saveProfile.
 	//
-	// `stepLabels` is the FULL progress label list (web prepends 'Account');
-	// `stepOffset` is how many steps precede Act 1 (web: 1, native: 0), so the
-	// progress line reads correctly without the wizard knowing about the account.
+	// `stepLabels` is the FULL progress label list (web appends its save step);
+	// `stepOffset` is how many steps precede Act 1, so the progress line reads
+	// correctly without the wizard knowing about the surrounding steps.
 	let {
 		form,
 		loggedIn,
@@ -40,7 +47,10 @@
 		onExit,
 		exitLabel = 'Use a different account',
 		chatFillBanner,
-		consentSettled = false
+		consentSettled = false,
+		onFinish,
+		finishLabel,
+		onActChange
 	}: {
 		form: SuperForm<OnboardingProfile>;
 		loggedIn: boolean;
@@ -48,14 +58,15 @@
 		stepLabels: string[];
 		stepOffset?: number;
 		/** How many acts this wizard runs. Defaults to `stepLabels.length - stepOffset`
-		 *  (the contiguous case). The web shell interleaves a non-act step (the trial
-		 *  screen) into `stepLabels`, so it passes the real act count explicitly. */
+		 *  (the contiguous case). The web shell interleaves non-act steps (the trial
+		 *  screen / the account save) into `stepLabels`, so it passes the real act
+		 *  count explicitly. */
 		totalActs?: number;
-		/** Which act to start on (web resumes at 2 after the trial step). */
+		/** Which act to start on (a shell resumes mid-wizard after trial/redirects). */
 		initialAct?: number;
-		/** A non-act step sits in `stepLabels` right after this act (web: the trial
-		 *  step after act 1). Acts beyond it shift one slot in the progress line, so
-		 *  Back to act 1 still reads "step 2", not the trial step. Unset = no gap. */
+		/** A non-act step sits in `stepLabels` right after this act (web signed-in:
+		 *  the trial step after act 1). Acts beyond it shift one slot in the progress
+		 *  line, so Back to act 1 still reads "step 1", not the trial step. */
 		insertedStepAfterAct?: number;
 		/** After this act validates, hand control back to the shell instead of
 		 *  advancing — the web shell shows the trial screen here, then re-mounts the
@@ -75,6 +86,13 @@
 		/** Consent is already recorded (e.g. chat-fill saved the profile early) — so
 		 *  don't re-prompt for it when the user steps Back to act 1. */
 		consentSettled?: boolean;
+		/** When set, the final act's primary button calls this instead of submitting
+		 *  the form — the web guest flow routes Finish into its account/save step. */
+		onFinish?: () => void;
+		/** Label for the final act's primary button ('Finish setup' by default). */
+		finishLabel?: string;
+		/** Reports act changes so the shell can snapshot progress (draft resume). */
+		onActChange?: (act: number) => void;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
@@ -83,32 +101,38 @@
 	const ACT_COPY: [string, string][] = [
 		[
 			'Let’s start with you',
-			'Pendi reads your energy from your rhythm — when you wake, when you wind down. The rest is yours to share or skip.'
+			'Pendi reads your energy from your rhythm: when you wake, when you wind down. The rest is yours to share or skip.'
 		],
 		[
 			'What fills your days?',
-			'First the things that are set, then the ones you choose — Pendi fits the chosen around the fixed.'
+			'First the things that are set, then the ones you choose. Pendi fits the chosen around the fixed.'
 		],
 		[
 			'What you have to do it',
 			'Answers to what you just told us, so even a rainy day has options. All optional.'
 		],
 		[
-			'Ready to start your days?',
-			"Pendi will build your first plan from everything you've set up. You can change any of it later from settings."
+			'A first look at your day',
+			'Built from what you told us, before you even begin. Every block stays yours to change once your days start.'
 		]
 	];
 
-	// 1..actCount; the LAST act is a review/confirm step (replaces the old dialog).
+	// 1..actCount; the LAST act is the sample-day preview (with a recap fallback).
 	let act = $state(initialAct);
-	const TOTAL = $derived(stepLabels.length);
 	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
 	// Acts past an interleaved non-act step (the trial) shift one slot in the bar.
 	const globalStep = $derived(
 		stepOffset + act + (insertedStepAfterAct != null && act > insertedStepAfterAct ? 1 : 0)
 	);
+	$effect(() => {
+		onActChange?.(act);
+	});
 
-	// Consent is normally captured at the account step. A user who arrives
+	// Act 1's optional enrichers live behind one collapsed disclosure so the
+	// first screen stays light; everything inside stays fully functional.
+	let moreOpen = $state(false);
+
+	// Consent is normally captured at the account/save step. A user who arrives
 	// already signed-in without one (social login, resumed signup) must accept
 	// here before finishing. Local mode has no account, so never needs it.
 	let over13 = $state(false);
@@ -154,39 +178,51 @@
 		act = Math.max(act - 1, 1);
 	}
 
-	// The last act is the review/confirm step — finishing submits the profile.
-	// requestSubmit (not submit) so use:enhance intercepts and the SPA onUpdate
-	// save in the shell runs; a native submit() would bypass both.
+	// The final act submits the profile (unless the shell routed Finish elsewhere
+	// via `onFinish`). requestSubmit (not submit) so use:enhance intercepts and
+	// the SPA onUpdate save in the shell runs; a native submit() would bypass both.
 	function finish() {
 		formEl?.requestSubmit();
 	}
+
+	// ── The sample day (reciprocity: give a real result before the ask) ──────
+	// The deterministic engine builds today's plan from the in-progress form —
+	// zero AI keys, zero network. Too little/invalid data (or a surprisingly
+	// thin plan) degrades to the recap card, never an empty calendar.
+	const sampleDay = $derived.by((): GeneratedDayPlan | null => {
+		if (act !== actCount) return null;
+		const parsed = OnboardingProfile.safeParse($formData);
+		if (!parsed.success) return null;
+		try {
+			const plan = generateDayPlan(parsed.data, today(getLocalTimeZone()).toString());
+			return plan.blocks.length >= 3 ? plan : null;
+		} catch {
+			return null;
+		}
+	});
 </script>
 
 <header class="mb-8 space-y-4">
-	<!-- Slim segmented progress: one bar per step, filled as you go. -->
-	<div class="space-y-1.5">
-		<div class="flex gap-1.5">
-			{#each stepLabels as label, i (label)}
-				<div
-					class={cn('h-1.5 flex-1 rounded-full', i < globalStep ? 'bg-primary' : 'bg-muted')}
-				></div>
-			{/each}
-		</div>
-		<div class="flex items-baseline justify-between gap-3">
-			<p class="text-xs text-muted-foreground">
-				Step {globalStep} of {TOTAL} · {stepLabels[globalStep - 1]}
-				{#if localMode}<span class="ml-1">· local, on this device</span>{/if}
-			</p>
-			{#if onExit}
-				<button
-					type="button"
-					class="shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-					onclick={onExit}
-				>
-					{exitLabel}
-				</button>
-			{/if}
-		</div>
+	<div class="flex items-end justify-between gap-3">
+		<!-- One StepProgress everywhere: minFill credits the defaulted start, and
+		     the first step reads as encouragement, not a cold counter. -->
+		<StepProgress
+			class="min-w-0 flex-1"
+			steps={stepLabels}
+			current={globalStep}
+			minFill={0.2}
+			encouraging
+			note={localMode ? 'local, on this device' : undefined}
+		/>
+		{#if onExit}
+			<button
+				type="button"
+				class="shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+				onclick={onExit}
+			>
+				{exitLabel}
+			</button>
+		{/if}
 	</div>
 
 	<div class="space-y-2">
@@ -197,9 +233,34 @@
 
 <form method="POST" use:enhance bind:this={formEl} class="space-y-8">
 	{#if act === 1}
-		<PersonalFields {form} />
-		<AboutYouFields {form} />
-		<FocusStyleQuick {form} />
+		<!-- Required identity + rhythm only; the optional enrichers wait, folded. -->
+		<PersonalFields {form} only="identity" avatar={loggedIn || localMode} />
+		<AboutYouFields {form} only="rhythm" />
+		<Collapsible.Root bind:open={moreOpen} class="rounded-xl border">
+			<Collapsible.Trigger
+				class="flex w-full items-center justify-between gap-3 p-4 text-left"
+				aria-label="Tell Pendi a bit more (optional)"
+			>
+				<span class="min-w-0">
+					<span class="block text-sm font-medium">
+						Tell Pendi a bit more <span class="font-normal text-muted-foreground">(optional)</span>
+					</span>
+					<span class="mt-0.5 block text-xs text-muted-foreground">
+						Your cycle, social battery, a line about your life, how you focus. All skippable.
+					</span>
+				</span>
+				<ChevronDown
+					class="size-4 shrink-0 text-muted-foreground transition-transform {moreOpen
+						? 'rotate-180'
+						: ''}"
+				/>
+			</Collapsible.Trigger>
+			<Collapsible.Content class="space-y-6 border-t px-4 pb-4 pt-4">
+				<PersonalFields {form} only="cycle" />
+				<AboutYouFields {form} only="extras" />
+				<FocusStyleQuick {form} framed={false} />
+			</Collapsible.Content>
+		</Collapsible.Root>
 		{#if needsInlineConsent}
 			<div class="space-y-3 rounded-xl border p-4">
 				<p class="text-sm font-medium">One quick thing</p>
@@ -251,25 +312,47 @@
 		{@render chatFillBanner?.()}
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	{:else}
-		<!-- Final act — a gentle recap before Pendi builds the first plan. -->
-		<div class="rounded-xl border p-4">
-			<p class="text-sm font-medium">Here's what Pendi will plan around</p>
-			<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
-				<li>Awake roughly {$formData.wake}–{$formData.sleep}</li>
-				<li>
-					{$formData.commitments.length}
-					{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
-				</li>
-				<li>
-					{$formData.goals.length}
-					{$formData.goals.length === 1 ? 'practice' : 'practices'}
-				</li>
-				<li>
-					{$formData.amenities.length}
-					{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
-				</li>
-			</ul>
-		</div>
+		<!-- Final act — a real generated sample day (the engine's gift before any
+		     ask), or a gentle recap when there's too little to build from. -->
+		{#if sampleDay}
+			<div class="space-y-3">
+				<div class="max-h-104 overflow-y-auto rounded-xl border p-3">
+					<DayTimeline
+						blocks={sampleDay.blocks}
+						energyCurve={sampleDay.energyCurve}
+						date={sampleDay.date}
+						wake={$formData.wake}
+						sleep={$formData.sleep}
+						hour12={prefs.current.clock === '12h'}
+					/>
+				</div>
+				<p class="text-sm text-muted-foreground">
+					A real plan, shaped from your answers just now. Save your setup to keep this day.
+				</p>
+			</div>
+		{:else}
+			<div class="rounded-xl border p-4">
+				<p class="text-sm font-medium">Here's what Pendi will plan around</p>
+				<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
+					<li>Awake roughly {$formData.wake}–{$formData.sleep}</li>
+					<li>
+						{$formData.commitments.length}
+						{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
+					</li>
+					<li>
+						{$formData.goals.length}
+						{$formData.goals.length === 1 ? 'practice' : 'practices'}
+					</li>
+					<li>
+						{$formData.amenities.length}
+						{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
+					</li>
+				</ul>
+				<p class="mt-3 text-sm text-muted-foreground">
+					Save your setup and Pendi builds your first day from it.
+				</p>
+			</div>
+		{/if}
 	{/if}
 
 	{#if saveError}
@@ -284,9 +367,14 @@
 			<Button type="button" onclick={next}>
 				Continue <ChevronRight class="ml-1 size-4" />
 			</Button>
+		{:else if onFinish}
+			<Button type="button" onclick={onFinish}>
+				{finishLabel ?? 'Continue'}
+				<ChevronRight class="ml-1 size-4" />
+			</Button>
 		{:else}
 			<Button type="button" onclick={finish} disabled={$submitting}>
-				{$submitting ? 'Saving…' : 'Finish setup'}
+				{$submitting ? 'Saving…' : (finishLabel ?? 'Finish setup')}
 			</Button>
 		{/if}
 	</div>
