@@ -6,9 +6,9 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { toast } from 'svelte-sonner';
-	import { Sparkles, Lock } from '@lucide/svelte';
-	import { cn } from '@pendi/ui';
+	import { Sparkles, Lock, ChevronLeft } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import StepProgress from '@pendi/ui/step-progress';
 	import AccountForm from '$lib/components/account-form.svelte';
 	import OnboardingWizard from '$lib/components/onboarding-wizard.svelte';
 	import OnboardingPayment from '$lib/components/onboarding-payment.svelte';
@@ -17,32 +17,60 @@
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import { saveProfile, loadProfile } from '$lib/profile.js';
-	import { takePendingConsent, peekPendingConsent, clearPendingConsent } from '$lib/consent.js';
+	import {
+		takePendingConsent,
+		peekPendingConsent,
+		setPendingConsent,
+		clearPendingConsent
+	} from '$lib/consent.js';
 	import {
 		saveOnboardingDraft,
 		peekOnboardingDraft,
 		clearOnboardingDraft
 	} from '$lib/onboarding-draft.js';
 
-	// A story that zooms in — who you are → invest in it → what you do → what you
-	// have. The trial sits at step 3 (right after identity), so a user commits to
-	// Pendi up front, then fills the rest. The account step + the trial interstitial
-	// live here; the three narrative acts are the shared <OnboardingWizard> (also
-	// mounted by native's /welcome/profile, which has no account/trial step).
-	// Short progress labels (the wizard shows the full act titles). 'Your plan' is
-	// the trial step, inserted right after the identity act.
-	const steps = ['Account', 'Who you are', 'Your plan', 'What you do', 'What you have', 'Ready'];
-	// True once the account exists (signed up or already signed in) → show the acts.
+	// Build first, save later. A fresh visitor walks the narrative acts (who you
+	// are → what you do → what you have → a first look at a REAL generated day)
+	// with everything held client-side; the account step is the LAST step, framed
+	// as saving work they already own — never a wall in front of it. A signed-in
+	// arrival (an OAuth signup, or a resumed signup) skips the save step and gets
+	// the trial interstitial right after the identity act, exactly as before.
+	// The acts themselves are the shared <OnboardingWizard> (also mounted by
+	// native's /welcome/profile, which has no account step).
+	const ACT_COUNT = 4;
+	// Fresh visitors: the four acts, then the account save.
+	const GUEST_STEPS = [
+		'Who you are',
+		'What you do',
+		'What you have',
+		'A first look',
+		'Save your days'
+	];
+	// Signed-in arrivals: no save step; the trial ('Your plan') sits after act 1.
+	const MEMBER_STEPS = ['Who you are', 'Your plan', 'What you do', 'What you have', 'A first look'];
+
+	// True once an account exists (signed up or already signed in).
 	let accountDone = $state(false);
-	// The trial interstitial (step 3) shows after act 1 validates; `paymentDone`
-	// flips once the user has decided (started a trial, redeemed a code, or skipped)
-	// and re-mounts the wizard at act 2. Skippable — the deterministic app is free.
+	// The guest reached the save step (all acts done, account form on screen).
+	let atAccount = $state(false);
+	// Signed-in mid-wizard trial interstitial (after act 1), exactly as before.
 	let showTrial = $state(false);
 	let paymentDone = $state(false);
-	// Acts 2-3 offer an AI chat-fill accelerator (trial users only). `chatOpen`
-	// docks a floating Pendi chat over the wizard; the form stays put and updates
-	// live as the chat writes. `profileSaved` tracks the early save that gives the
-	// chat a profile row to write to.
+	// Guest path: the trial runs AFTER the account exists (it needs one), right
+	// before the final save. `trialSettled` remembers a decision across redirects.
+	let postAccountTrial = $state(false);
+	let trialSettled = $state(false);
+	// A signed-in user who built everything as a guest (OAuth / verified-email
+	// return): Finish routes through the end-of-flow trial gate, not a plain submit.
+	let endTrialPending = $state(false);
+	let finalizing = $state(false);
+	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
+	let resumeAct = $state(1);
+	let currentAct = $state(1);
+	// Guards: no draft writes until the mount restore settled / after the save.
+	let hydrated = $state(false);
+	let finished = false;
+	// Acts 2-3 offer an AI chat-fill accelerator (signed-in trial users only).
 	let chatOpen = $state(false);
 	let profileSaved = $state(false);
 	let enteringChat = $state(false);
@@ -72,30 +100,42 @@
 		dataType: 'json',
 		validators: zod4Client(OnboardingProfile),
 		async onUpdate({ form: f }) {
-			if (f.valid) {
-				// Attach the consent captured at signup (email or OAuth) so the
-				// profile carries proof of Privacy/Terms acceptance.
-				const consent = takePendingConsent();
-				// onboardingComplete:true is the ONLY thing that opens the app gate —
-				// reaching Finish is what makes onboarding done (the chat-fill early save
-				// left it false), so the last steps can't be skipped into the dashboard.
-				await saveProfile({
-					...(consent ? { ...f.data, consent } : f.data),
-					onboardingComplete: true
-				});
-				// The trial already happened at step 3 — finishing the wizard just
-				// saves the profile and drops the user into their first day.
-				clearOnboardingDraft();
-				await goto(resolve('/'));
+			if (!f.valid) return;
+			try {
+				await persistProfile(f.data);
+			} catch {
+				toast.error("Couldn't save your profile just now. Please try again.");
 			}
 		}
 	});
 
 	const { form: formData } = form;
 
+	// The ONE completing save: attach the consent captured at signup (email or
+	// OAuth) and flip the gate open. onboardingComplete:true is the ONLY thing
+	// that opens the app gate — reaching the end is what makes onboarding done
+	// (the chat-fill early save left it false). A failed save puts the consent
+	// back so a retry isn't rejected for arriving consent-less.
+	async function persistProfile(data: OnboardingProfile) {
+		const consent = takePendingConsent();
+		finished = true;
+		try {
+			await saveProfile({
+				...(consent ? { ...data, consent } : data),
+				onboardingComplete: true
+			});
+		} catch (e) {
+			finished = false;
+			if (consent) setPendingConsent(consent);
+			throw e;
+		}
+		clearOnboardingDraft();
+		await goto(resolve('/'));
+	}
+
 	onMount(async () => {
 		await auth.restore();
-		// Already signed in (e.g. finishing setup) → skip straight to the acts.
+		// Already signed in (e.g. finishing setup) → the account step is done.
 		if (auth.isLoggedIn) accountDone = true;
 		// If a profile row already exists — a reload part-way through AI chat-fill
 		// (which saved the row early), or an account already set up — the server is
@@ -105,44 +145,140 @@
 			try {
 				const existing = await loadProfile();
 				if (existing) {
+					// Onboarding already finished (a post-setup checkout hop landing
+					// back here, or a manual visit) → the app, not the wizard.
+					if (existing.onboardingComplete !== false) {
+						clearOnboardingDraft();
+						await goto(resolve('/'));
+						return;
+					}
 					form.reset({ data: existing });
 					paymentDone = true;
+					resumeAct = 2;
 					profileSaved = true;
 					void subscription.hydrate();
+					hydrated = true;
 					return;
 				}
 			} catch {
 				/* no profile yet, or offline — fall through to the draft path */
 			}
 		}
-		// Returning from the Dodo redirect mid-wizard: restore what they entered in
-		// step 1 and jump past the trial screen (their choice is made either way).
-		// Peeked, not consumed — a browser Back to the return page and forward again
-		// still restores; the draft is cleared only when onboarding finishes.
+		// A draft survives every full-page departure: the guest's own reload, the
+		// OAuth signup hand-off, the email-verification round trip, and the Dodo
+		// checkout redirect. Peeked, not consumed — a browser Back to the return
+		// page and forward again still restores; it's cleared only when onboarding
+		// finishes (and on logout).
 		const draft = peekOnboardingDraft();
 		if (draft) {
-			$formData = { ...$formData, ...(draft as Partial<typeof $formData>) };
-			paymentDone = true;
-			void subscription.hydrate();
+			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
+			trialSettled = draft.trialDone ?? false;
+			if (auth.isLoggedIn && draft.readyToSave) {
+				// They built everything as a guest, then account creation took them
+				// away. Resume at the first-look act with one Finish (routed through
+				// the trial gate) between them and their first day. Nothing re-asked.
+				endTrialPending = true;
+				resumeAct = ACT_COUNT;
+				paymentDone = true; // the mid-wizard trial slot never re-runs here
+			} else if (auth.isLoggedIn) {
+				paymentDone = draft.trialDone ?? false;
+				resumeAct = clampAct(draft.act ?? (paymentDone ? 2 : 1));
+				if (paymentDone) void subscription.hydrate();
+			} else {
+				resumeAct = clampAct(draft.act ?? 1);
+				if (draft.readyToSave) atAccount = true;
+			}
 		}
+		hydrated = true;
 	});
 
+	const clampAct = (a: number) => Math.min(Math.max(a, 1), ACT_COUNT);
+
+	// Continuous draft: while onboarding is in progress (and the server holds no
+	// row yet), keep the form + position stashed so NOTHING typed is ever lost to
+	// a redirect or reload. Debounced; guarded until the mount restore settled.
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const data = $formData;
+		const meta = {
+			act: currentAct,
+			trialDone: trialSettled || paymentDone,
+			readyToSave: atAccount || endTrialPending || postAccountTrial
+		};
+		if (!hydrated || finished || profileSaved) return;
+		clearTimeout(draftTimer);
+		draftTimer = setTimeout(() => {
+			if (finished || profileSaved) return;
+			saveOnboardingDraft(data, meta);
+		}, 400);
+		return () => clearTimeout(draftTimer);
+	});
+
+	// ── Signed-in mid-wizard trial (after act 1) ─────────────────────────────
 	// After act 1 validates the wizard hands control here. Show the trial screen,
 	// unless the user is already entitled (resumed / redeemed) — then just proceed.
 	function onReachTrial() {
+		resumeAct = 2;
 		if (subscription.aiEntitled) paymentDone = true;
 		else showTrial = true;
 	}
 	// The user decided on the trial screen (skipped or redeemed a code, no redirect)
-	// → drop any draft and re-mount the wizard at act 2.
+	// → re-mount the wizard at act 2.
 	function resumeAfterTrial() {
-		clearOnboardingDraft();
 		showTrial = false;
+		resumeAct = 2;
 		paymentDone = true;
 	}
 	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
-		saveOnboardingDraft($formData);
+		saveOnboardingDraft($formData, { act: 2, trialDone: true });
+	}
+
+	// ── Guest flow: acts first, account last ─────────────────────────────────
+	function goToAccount() {
+		resumeAct = ACT_COUNT;
+		atAccount = true;
+		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: trialSettled, readyToSave: true });
+	}
+	function backToWizard() {
+		// In-memory answers live in the shell's superForm — nothing is lost.
+		atAccount = false;
+	}
+	// After the account exists: run the trial interstitial once (it needs an
+	// account to attach to, which is why it sits here on the guest path), then
+	// persist everything in one submit. OnboardingPayment self-skips when billing
+	// is off or the user is already entitled, so this never traps anyone.
+	function runEndTrial() {
+		if (trialSettled) {
+			void finalize();
+			return;
+		}
+		postAccountTrial = true;
+	}
+	function saveDraftBeforeEndCheckout() {
+		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: true, readyToSave: true });
+	}
+	async function finalize() {
+		postAccountTrial = false;
+		trialSettled = true;
+		finalizing = true;
+		try {
+			const result = await form.validateForm({ update: true });
+			if (!result.valid) {
+				// Back into the wizard, where the field errors show.
+				endTrialPending = true;
+				resumeAct = 1;
+				finalizing = false;
+				toast.error('A detail needs another look before we can save.');
+				return;
+			}
+			await persistProfile(result.data as OnboardingProfile);
+		} catch {
+			finalizing = false;
+			endTrialPending = true;
+			resumeAct = ACT_COUNT;
+			toast.error("Couldn't save your setup just now. Please try again.");
+		}
 	}
 
 	// ── AI chat-fill (acts 2-3) ──────────────────────────────────────────────
@@ -233,8 +369,8 @@
 	}
 
 	// When email verification is required (prod), signup creates no session, so
-	// we can't proceed to the (authenticated) acts — gate on a verify-email screen
-	// instead. Verifying then logging in resumes setup.
+	// we can't finish the save yet — gate on a verify-email screen instead. The
+	// draft keeps everything built; verifying then logging in resumes at the end.
 	let awaitingVerification = $state(false);
 	let signupEmail = $state('');
 	let resending = $state(false);
@@ -245,6 +381,8 @@
 		const signedIn = await auth.signup(req);
 		if (signedIn) {
 			accountDone = true;
+			atAccount = false;
+			runEndTrial();
 		} else {
 			signupEmail = req.email;
 			awaitingVerification = true;
@@ -271,6 +409,11 @@
 		await auth.logout();
 		await goto(resolve('/login'));
 	}
+	// A guest who already has an account heads to login instead (their draft
+	// stays on this device; a finished account clears it on return).
+	async function goLogin() {
+		await goto(resolve('/login'));
+	}
 </script>
 
 <main class="mx-auto max-w-2xl px-5 pt-12 {chatOpen ? 'pb-[62dvh] sm:pb-28' : 'pb-28'}">
@@ -279,7 +422,11 @@
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
 			<p class="text-muted-foreground">
 				We sent a verification link to <span class="font-medium text-foreground">{signupEmail}</span
-				>. Click it to verify your email, then log in to finish setting up Pendi.
+				>. Click it to verify your email, then log in to finish saving your setup.
+			</p>
+			<p class="text-sm text-muted-foreground">
+				Everything you built is kept safe on this device. Log in after verifying and you'll pick up
+				right where you left off.
 			</p>
 			<div class="flex flex-wrap items-center gap-3 pt-2">
 				<Button href={resolve('/login')}>Go to log in</Button>
@@ -291,32 +438,50 @@
 				<p class="text-sm text-muted-foreground">Sent — check your inbox (and spam).</p>
 			{/if}
 		</div>
-	{:else if !accountDone}
+	{:else if postAccountTrial}
+		<!-- Guest path, account just created: the trial interstitial (it needs an
+		     account to attach to). Skippable; self-skips when billing is off or
+		     the user is already entitled. Deciding leads into the one final save. -->
+		<OnboardingPayment onDone={finalize} onBeforeCheckout={saveDraftBeforeEndCheckout} />
+	{:else if finalizing}
+		<div class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+			<div
+				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary"
+				aria-label="Saving your setup"
+			></div>
+			<p class="text-sm text-muted-foreground">Saving your days…</p>
+		</div>
+	{:else if atAccount && !accountDone}
+		<!-- The save step: the LAST step. The user has already built their setup;
+		     this just gives it a home. Consent (13+ / Terms) is captured here,
+		     before the account is created. -->
 		<header class="mb-8 space-y-4">
-			<!-- Slim segmented progress: account is step 1 of {steps.length}. -->
-			<div class="space-y-1.5">
-				<div class="flex gap-1.5">
-					{#each steps as label, i (label)}
-						<div class={cn('h-1.5 flex-1 rounded-full', i < 1 ? 'bg-primary' : 'bg-muted')}></div>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">Step 1 of {steps.length} · {steps[0]}</p>
-			</div>
+			<StepProgress steps={GUEST_STEPS} current={GUEST_STEPS.length} minFill={0.2} />
 			<div class="space-y-2">
-				<h1 class="font-display text-3xl font-semibold tracking-tight">Create your account</h1>
+				<h1 class="font-display text-3xl font-semibold tracking-tight">
+					Save your setup so your days sync everywhere
+				</h1>
 				<p class="text-muted-foreground">
-					Pendi keeps your days in sync across sessions, so you'll need an account to start.
+					Your answers are kept, this just gives them a home. Pendi will build
+					{$formData.name ? `${$formData.name}'s` : 'your'} first day the moment you're in.
 				</p>
 			</div>
 		</header>
 
-		<AccountForm submitLabel="Create account & continue" onsubmit={onAccount} />
-		<p class="mt-6 text-sm text-muted-foreground">
-			Already have an account?
-			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
-		</p>
+		<AccountForm name={$formData.name} submitLabel="Continue" onsubmit={onAccount} />
+		<div class="mt-6 flex items-center justify-between border-t pt-5">
+			<Button type="button" variant="ghost" onclick={backToWizard}>
+				<ChevronLeft class="mr-1 size-4" /> Back
+			</Button>
+			<p class="text-sm text-muted-foreground">
+				Already have an account?
+				<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}
+					>Log in</a
+				>
+			</p>
+		</div>
 	{:else}
-		{#if !showTrial && auth.user?.email}
+		{#if accountDone && !showTrial && auth.user?.email}
 			<!-- OAuth signups often never see the email their provider gave us; show
 			     it up front so they know their account email (it's what support and
 			     receipts key on). The trial screen shows the same email itself. -->
@@ -326,35 +491,42 @@
 				account email, the one to mention if you ever need help.
 			</p>
 		{/if}
-		{#if showTrial}
-			<!-- Step 3: invest in Pendi AI (or continue on Free). Sits between act 1
-			     and the rest of the wizard; skippable and self-skips when billing is off. -->
+		{#if accountDone && showTrial}
+			<!-- Signed-in arrivals: invest in Pendi AI (or continue on Free). Sits
+			     between act 1 and the rest of the wizard; skippable and self-skips
+			     when billing is off. -->
 			<OnboardingPayment
-				stepLabels={steps}
-				stepIndex={2}
+				stepLabels={MEMBER_STEPS}
+				stepIndex={1}
 				onDone={resumeAfterTrial}
 				onBeforeCheckout={saveDraftBeforeCheckout}
 			/>
 		{:else}
-			<!-- `paymentDone` re-keys the wizard so it re-mounts at act 2 after the
-			     trial step (props alone wouldn't reset the internal act state). The
-			     chat-fill runs as a floating pane OVER this form (below), so the user
-			     always sees what's being recorded. -->
-			{#key paymentDone}
+			<!-- `paymentDone` re-keys the wizard so it re-mounts at the right act
+			     after the trial step (props alone wouldn't reset the internal act
+			     state). The chat-fill runs as a floating pane OVER this form
+			     (below), so the user always sees what's being recorded. -->
+			{#key `${accountDone}-${paymentDone}`}
 				<OnboardingWizard
 					{form}
 					loggedIn={auth.isLoggedIn}
-					stepLabels={steps}
-					totalActs={4}
-					stepOffset={1}
-					insertedStepAfterAct={1}
-					initialAct={paymentDone ? 2 : 1}
-					pauseAfterAct={paymentDone ? undefined : 1}
+					stepLabels={accountDone ? MEMBER_STEPS : GUEST_STEPS}
+					totalActs={ACT_COUNT}
+					stepOffset={0}
+					insertedStepAfterAct={accountDone ? 1 : undefined}
+					initialAct={resumeAct}
+					pauseAfterAct={accountDone && !paymentDone ? 1 : undefined}
 					onPause={onReachTrial}
-					onExit={switchAccount}
-					exitLabel="Log in with a different account"
+					onExit={accountDone ? switchAccount : goLogin}
+					exitLabel={accountDone ? 'Log in with a different account' : 'Have an account? Log in'}
 					consentSettled={profileSaved}
-					{chatFillBanner}
+					chatFillBanner={accountDone ? chatFillBanner : undefined}
+					onFinish={!accountDone ? goToAccount : endTrialPending ? runEndTrial : undefined}
+					finishLabel={!accountDone ? 'Continue' : 'Finish setup'}
+					onActChange={(a) => {
+						currentAct = a;
+						resumeAct = a;
+					}}
 				/>
 			{/key}
 		{/if}
