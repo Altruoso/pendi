@@ -62,7 +62,7 @@ import {
 } from "./focus-style.js";
 import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
-import { GOAL_CONFIG } from "./goal-config.js";
+import { GOAL_CONFIG, daypartOf } from "./goal-config.js";
 import { resolveDayConflicts } from "./resolve-day.js";
 import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
@@ -154,7 +154,7 @@ function goalBlock(
     category: goal.category,
     energyRequirement: cfg.energyReq,
     value: 0.6,
-    recommendation: cfg.copy(goal.label),
+    recommendation: cfg.copy(goal.label, daypartOf(startMin)),
     natures,
     ...(goal.appeal ? { appeal: goal.appeal } : {}),
   };
@@ -475,9 +475,12 @@ export function buildBaseSchedule(
     // Find the best slot covering as many of `days` as possible at ONE clock
     // time (coverage first, comfort second). The 5-minute step matters: a
     // 15-minute grid walks straight past the only span wide pads leave open.
+    // `band` restricts candidates to slots whose midpoint falls inside it —
+    // the window-first pass below.
     const findSlot = (
       days: Weekday[],
       dur: number,
+      band?: Interval,
     ): { s: number; days: Weekday[]; score: number } | null => {
       let best: { s: number; days: Weekday[]; score: number } | null = null;
       // The slot must leave room for commute + a transition gap on both sides.
@@ -487,6 +490,7 @@ export function buildBaseSchedule(
         s += 5
       ) {
         const e = s + dur;
+        if (band && (s + dur / 2 < band[0] || s + dur / 2 > band[1])) continue;
         const freeDays = days.filter((d) => isFree(busy[d], s - pad, e + pad));
         if (freeDays.length === 0) continue; // never "place" onto zero days
         if (!freeDays.length) continue;
@@ -592,10 +596,28 @@ export function buildBaseSchedule(
     // With loadShape "shorter-varied" a day that can't fit the full length
     // gets a shorter burst instead of a silent skip (never below
     // minBlockShortMin, and only on the dial — session length is user-set).
+    // Window FIRST, coverage within it: a slot inside the goal's window (the
+    // user's explicit pick, else the category default) always beats an
+    // out-of-window slot, even one covering more days at a single clock time —
+    // the sitting loop below recovers coverage at other times, and honest
+    // shortfall beats daily gaming at 8:40 in the morning. The full-day scan
+    // is the fallback when the window has no room at all, and the whole rule
+    // for the last sitting (coverage backstop).
+    const findSlotPreferWindow = (
+      days: Weekday[],
+      d: number,
+      sitting: number,
+    ): { s: number; days: Weekday[]; score: number } | null =>
+      // The LAST sitting drops the band restriction outright: a fragmented
+      // window can eat sittings one day at a time, and the cap must never
+      // strand days the plain full-day scan would still cover.
+      sitting >= 3
+        ? findSlot(days, d)
+        : (findSlot(days, d, [wb0, wb1]) ?? findSlot(days, d));
     let remaining = wantDays;
     let sitting = 0;
     while (remaining.length && sitting < 4) {
-      let hit = findSlot(remaining, dur);
+      let hit = findSlotPreferWindow(remaining, dur, sitting);
       let sessDur = dur;
       if (!hit && dials.loadShape === "shorter-varied") {
         const burst = Math.max(
@@ -603,7 +625,7 @@ export function buildBaseSchedule(
           Math.ceil(dur / 2 / 5) * 5,
         );
         if (burst < dur) {
-          hit = findSlot(remaining, burst);
+          hit = findSlotPreferWindow(remaining, burst, sitting);
           if (hit) sessDur = burst;
         }
       }
