@@ -121,43 +121,29 @@
 		]
 	];
 
-	// Act 1 broken into micro-steps — ONE topic per screen, each with a short
-	// line of context, so the user scans and adjusts instead of parsing a form.
-	// The clock question comes before any time question on purpose: every time
-	// Pendi shows afterwards (the dial, TimeFields, the sample day) follows it.
+	// Act 1 broken into micro-steps — ONE topic per screen, so the user scans
+	// and adjusts instead of parsing a form. Show, don't tell (DESIGN.md): a
+	// context line exists only where it helps the user ACT — an instruction or
+	// an expectation — never to narrate what Pendi does with the answer. The
+	// clock question comes before any time question on purpose: every time
+	// shown afterwards (the dial, TimeFields, the sample day) follows it.
 	const ACT1_SUBS: {
 		title: string;
-		context: string;
+		context?: string;
 		fields: (typeof ACT1_FIELDS)[number][];
 	}[] = [
-		{
-			title: 'What should we call you?',
-			context: 'Just a name, so Pendi talks to you like a person.',
-			fields: ['name']
-		},
-		{
-			title: 'How do you read the clock?',
-			context: 'All the times Pendi shows you will match it.',
-			fields: []
-		},
+		{ title: 'What should we call you?', fields: ['name'] },
+		{ title: 'How do you read the clock?', fields: [] },
 		{
 			title: 'When does your day usually run?',
 			context: 'Drag the handles. Roughly right is exactly right.',
 			fields: ['wake', 'sleep']
 		},
-		{
-			title: 'A little about you',
-			context: 'Your age tunes how Pendi paces your days.',
-			fields: ['dob', 'sex']
-		},
-		{
-			title: 'Where are you?',
-			context: 'Weather and daylight, read from your place.',
-			fields: ['location.label']
-		},
+		{ title: 'A little about you', fields: ['dob', 'sex'] },
+		{ title: 'Where are you?', fields: ['location.label'] },
 		{
 			title: 'A bit more, if you like',
-			context: 'All optional, all editable later in Settings. Skip ahead any time.',
+			context: 'All optional. Skip ahead any time.',
 			fields: []
 		}
 	];
@@ -322,13 +308,13 @@
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
 				{ACT1_SUBS[sub - 1].title}
 			</h1>
-			<p class="text-muted-foreground">
-				{#if sub === SUB_COUNT && needsInlineConsent}
+			{#if sub === SUB_COUNT && needsInlineConsent}
+				<p class="text-muted-foreground">
 					Almost done. One quick agreement below; everything else is optional.
-				{:else}
-					{ACT1_SUBS[sub - 1].context}
-				{/if}
-			</p>
+				</p>
+			{:else if ACT1_SUBS[sub - 1].context}
+				<p class="text-muted-foreground">{ACT1_SUBS[sub - 1].context}</p>
+			{/if}
 			<div class="flex items-center gap-1.5 pt-1">
 				<span class="sr-only" aria-live="polite">Part {sub} of {SUB_COUNT}</span>
 				{#each ACT1_SUBS as s, i (s.title)}

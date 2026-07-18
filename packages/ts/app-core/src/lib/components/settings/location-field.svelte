@@ -197,8 +197,5 @@
 			{/if}
 		{/snippet}
 	</Form.Control>
-	<Form.Description>
-		Pick your place so Pendi reads the right local weather into your day.
-	</Form.Description>
 	<Form.FieldErrors />
 </Form.Field>

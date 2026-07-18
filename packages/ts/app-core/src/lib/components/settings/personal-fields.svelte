@@ -93,13 +93,11 @@
 						/>
 					{/snippet}
 				</Form.Control>
-				<Form.Description>
-					{#if derivedAge !== null}
-						You're {derivedAge}. Pendi keeps this current as you grow older.
-					{:else}
-						Set your date of birth so Pendi keeps your age current.
-					{/if}
-				</Form.Description>
+				{#if derivedAge !== null}
+					<!-- Show, don't tell: the derived age simply appears — no line
+					     explaining what the date is for. -->
+					<Form.Description>You're {derivedAge}.</Form.Description>
+				{/if}
 				<Form.FieldErrors />
 			</Form.Field>
 
@@ -127,9 +125,11 @@
 	</div>
 {/if}
 
-{#if only !== 'identity'}
-	<!-- Cycle (opt-in). Inside onboarding's optional disclosure it renders bare
-	     (only='cycle'); settings keeps its own card frame. -->
+{#if only == null || only === 'cycle'}
+	<!-- Cycle (opt-in). Renders ONLY on the settings surface (no `only`) and on
+	     onboarding's late "a bit more" screen (only='cycle') — never alongside
+	     the identity micro-slices, where a period question would be the first
+	     thing a stranger gets asked. -->
 	<div class={only === 'cycle' ? 'space-y-3' : 'mt-6 space-y-3 rounded-xl border p-4'}>
 		{#if $formData.cycle}
 			<Form.Field {form} name="cycle.enabled">
