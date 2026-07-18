@@ -43,8 +43,8 @@
 	// Progress labels: remote interleaves 'Your plan' (the trial step) after the
 	// identity act, exactly like the web onboarding; local has nothing to sell.
 	const steps = billingApplies
-		? ['Who you are', 'Your plan', 'What you do', 'What you have', 'Ready']
-		: ['Who you are', 'What you do', 'What you have', 'Ready'];
+		? ['Who you are', 'Your plan', 'What you do', 'What you have', 'A first look']
+		: ['Who you are', 'What you do', 'What you have', 'A first look'];
 
 	const initialData = {
 		name: '',
@@ -116,6 +116,13 @@
 		} catch {
 			// New profile — nothing to prefill.
 		}
+		// No profile and no quick-start seed: fall back to the name the account
+		// already knows (a remote signup's typed name, or the OAuth provider's
+		// display name) — never re-ask for data the system holds. `?name=` and an
+		// existing profile above both take precedence; the field stays editable.
+		if (!$formData.name && auth.user?.name?.trim()) {
+			$formData.name = auth.user.name.trim();
+		}
 		if (!billingApplies) return;
 		// Returning after a desktop-native Dodo checkout hop (or an app relaunch
 		// mid-wizard): restore what they entered in act 1 and jump past the trial
@@ -123,8 +130,8 @@
 		// only when onboarding finishes or the user decides in place.
 		const draft = peekOnboardingDraft();
 		if (draft) {
-			$formData = { ...$formData, ...(draft as Partial<typeof $formData>) };
-			paymentDone = true;
+			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
+			paymentDone = draft.trialDone ?? true;
 			void subscription.hydrate();
 		}
 	});
@@ -144,8 +151,9 @@
 	}
 	// Persist the in-progress form before a hosted-checkout hop (desktop native;
 	// the mobile store sheet runs in place and never needs it — cheap either way).
+	// The return resumes at act 2 with the trial decided either way.
 	function saveDraftBeforeCheckout() {
-		saveOnboardingDraft($formData);
+		saveOnboardingDraft($formData, { act: 2, trialDone: true });
 	}
 
 	// Bail out of setup back to the account screen: sign out of a remote session
