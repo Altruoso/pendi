@@ -146,7 +146,7 @@
 	// the demo Saturday, so the projection reads current forever.
 	const paceDay = (back: number) => saturday.subtract({ days: back }).toString();
 	const FRIEREN_PACE = [27, 6, 5, 4, 3, 1, 0].map((back, i) => ({
-		at: paceDay(back === 27 ? 27 : back),
+		at: paceDay(back),
 		value: [4, 20, 22, 23, 25, 26, 27][i]
 	}));
 	const SILKSONG_PACE = [14, 10, 7, 5, 2, 0].map((back, i) => ({

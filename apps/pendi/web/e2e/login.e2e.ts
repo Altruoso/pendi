@@ -36,7 +36,7 @@ test.describe('login — email + password', () => {
 		await expect(page).toHaveURL(/\/welcome(\?|\/|$)/);
 		await expect(page.getByRole('link', { name: /Get started/ })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
-		// ALL FOUR demo scenes exist (their dots carry the scene names): the
+		// ALL FIVE demo scenes exist (their dots carry the scene names): the
 		// engine day actually generated — a schema-refused demo profile once
 		// silently dropped the flagship scene, and this pins each from ever
 		// regressing. Take control via a dot FIRST (that stops the 6.5s
