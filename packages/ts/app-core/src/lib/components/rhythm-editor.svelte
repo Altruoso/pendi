@@ -10,6 +10,7 @@
 	import { Textarea } from '@pendi/ui/textarea';
 	import Stepper from '@pendi/ui/stepper';
 	import ChipSelect from '@pendi/ui/chip-select';
+	import DateField from '@pendi/ui/date-field';
 	import { api } from '$lib/api.js';
 
 	// Track / edit a rhythm — something you like coming back to, by when you last
@@ -119,7 +120,18 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Last done <span class="text-muted-foreground">(optional)</span></Form.Label>
-						<Input {...props} type="date" bind:value={$formData.lastDoneAt} />
+						<DateField
+							id={props.id}
+							name={props.name}
+							bind:value={$formData.lastDoneAt}
+							placeholder="Whenever it was"
+							quickSets={[
+								{ label: 'Today', offsetDays: 0 },
+								{ label: 'Yesterday', offsetDays: -1 },
+								{ label: 'A week ago', offsetDays: -7 }
+							]}
+							aria-label="Last done"
+						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />

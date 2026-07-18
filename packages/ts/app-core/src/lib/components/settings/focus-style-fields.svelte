@@ -1,17 +1,19 @@
 <script lang="ts">
 	/**
 	 * The full attention-style editor (docs/ATTENTION_STYLE.md): five paired
-	 * dials plus the optional peak-focus window. Each dial is a pair of chips;
-	 * picking one tunes the engine, tapping it again clears it, and anything
-	 * left unpicked means Pendi plans exactly the usual way. Never a diagnosis,
-	 * never named back; the copy describes ways of working, not conditions.
+	 * dials plus the optional peak-focus window. Each dial is a two-way
+	 * segmented control; picking a side tunes the engine, tapping it again
+	 * clears it, and anything left unpicked means Pendi plans exactly the usual
+	 * way. Never a diagnosis, never named back; the copy describes ways of
+	 * working, not conditions.
 	 */
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { FocusStyle, OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
-	import TimeField from '@pendi/ui/time-field';
-	import * as Select from '@pendi/ui/select';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import TimeRangeField from '@pendi/ui/time-range-field';
 	import { Checkbox } from '@pendi/ui/checkbox';
+	import { prefs } from '$lib/prefs.svelte.js';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -85,9 +87,11 @@
 	function normalize(next: FocusStyle): FocusStyle | undefined {
 		return Object.values(next).some((v) => v !== undefined) ? next : undefined;
 	}
+	// The segmented control reports deselection as '' — that's the "tap again
+	// to clear" path, mapped back to an absent dial.
 	function setDial(key: DialKey, value: string) {
 		const cur = styleOf();
-		const next = { ...cur, [key]: cur[key] === value ? undefined : value };
+		const next = { ...cur, [key]: value || undefined };
 		$formData.focusStyle = normalize(next) as FocusStyle | undefined;
 	}
 
@@ -100,25 +104,31 @@
 			focusWindow: on ? (cur.focusWindow ?? { start: '09:00', durationMin: 120 }) : undefined
 		}) as FocusStyle | undefined;
 	}
-	const DURATIONS: { v: string; l: string }[] = [
-		{ v: '60', l: 'About an hour' },
-		{ v: '90', l: 'An hour and a half' },
-		{ v: '120', l: 'Two hours' },
-		{ v: '180', l: 'Three hours' },
-		{ v: '240', l: 'Four hours' },
-		{ v: '360', l: 'Six hours' }
-	];
-	const durationValue = $derived(String($formData.focusStyle?.focusWindow?.durationMin ?? 120));
-	const durationLabel = $derived(
-		DURATIONS.find((d) => d.v === durationValue)?.l ?? `${durationValue} minutes`
+	// The window is stored as start+durationMin; the range field speaks
+	// start+end, so the end edits back into a duration (overnight-aware).
+	const toMin = (v: string) => {
+		const [h, m] = v.split(':').map(Number);
+		return h * 60 + m;
+	};
+	const toHHMM = (n: number) => {
+		const mm = ((n % 1440) + 1440) % 1440;
+		return `${String(Math.floor(mm / 60)).padStart(2, '0')}:${String(mm % 60).padStart(2, '0')}`;
+	};
+	const windowStart = $derived($formData.focusStyle?.focusWindow?.start ?? '09:00');
+	const windowEnd = $derived(
+		toHHMM(toMin(windowStart) + ($formData.focusStyle?.focusWindow?.durationMin ?? 120))
 	);
-	function setDuration(v: string) {
+	function setWindowStart(v: string) {
 		const cur = styleOf();
-		if (!cur.focusWindow) return;
-		$formData.focusStyle = {
-			...cur,
-			focusWindow: { ...cur.focusWindow, durationMin: Number(v) }
-		};
+		if (!cur.focusWindow || !v) return;
+		$formData.focusStyle = { ...cur, focusWindow: { ...cur.focusWindow, start: v } };
+	}
+	function setWindowEnd(v: string) {
+		const cur = styleOf();
+		if (!cur.focusWindow || !v) return;
+		const d = (toMin(v) - toMin(cur.focusWindow.start) + 1440) % 1440;
+		if (d === 0) return;
+		$formData.focusStyle = { ...cur, focusWindow: { ...cur.focusWindow, durationMin: d } };
 	}
 </script>
 
@@ -129,20 +139,13 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>{dial.label}</Form.Label>
-					<div class="mt-1 flex flex-wrap gap-1.5" {...props}>
-						{#each dial.options as opt (opt.v)}
-							{@const on = selected === opt.v}
-							<button
-								type="button"
-								class="rounded-full border px-3 py-1.5 text-sm transition-colors {on
-									? 'border-primary/50 bg-primary/10 font-medium'
-									: 'text-muted-foreground hover:bg-muted'}"
-								aria-pressed={on}
-								onclick={() => setDial(dial.key, opt.v)}
-							>
-								{opt.l}
-							</button>
-						{/each}
+					<div class="mt-1" {...props}>
+						<SegmentedControl
+							value={selected ?? ''}
+							onValueChange={(v) => setDial(dial.key, v)}
+							items={dial.options.map((o) => ({ value: o.v, label: o.l }))}
+							aria-label={dial.label}
+						/>
 					</div>
 				{/snippet}
 			</Form.Control>
@@ -167,38 +170,26 @@
 			business.
 		</p>
 		{#if windowOn && $formData.focusStyle?.focusWindow}
-			<div class="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2">
-				<Form.Field {form} name="focusStyle.focusWindow.start">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>It starts around</Form.Label>
-							<TimeField {...props} bind:value={$formData.focusStyle!.focusWindow!.start} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-				<Form.Field {form} name="focusStyle.focusWindow.durationMin">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>And holds for</Form.Label>
-							<Select.Root
-								type="single"
-								value={durationValue}
-								onValueChange={setDuration}
-								name={props.name}
-							>
-								<Select.Trigger {...props}>{durationLabel}</Select.Trigger>
-								<Select.Content>
-									{#each DURATIONS as d (d.v)}
-										<Select.Item value={d.v} label={d.l} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			</div>
+			<Form.Field {form} name="focusStyle.focusWindow.start">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>It usually runs</Form.Label>
+						<div class="pt-1" {...props}>
+							<TimeRangeField
+								start={windowStart}
+								end={windowEnd}
+								onStartChange={setWindowStart}
+								onEndChange={setWindowEnd}
+								minMinutes={30}
+								hour12={prefs.current.clock === '12h'}
+								startLabel="Window starts around"
+								endLabel="Window ends around"
+							/>
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		{/if}
 	</div>
 </div>

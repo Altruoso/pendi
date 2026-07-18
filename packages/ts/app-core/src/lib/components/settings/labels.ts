@@ -92,9 +92,9 @@ export const WEEKDAYS: { v: Weekday; l: string }[] = [
 	{ v: 'SA', l: 'Sat' },
 	{ v: 'SU', l: 'Sun' }
 ];
-
-export const cadenceText = (n: number): string =>
-	n >= 7 ? 'daily' : n >= 3 ? 'a few times a week' : 'weekly';
+export const WEEKDAY_LABEL: Record<Weekday, string> = Object.fromEntries(
+	WEEKDAYS.map((d) => [d.v, d.l])
+) as Record<Weekday, string>;
 
 export const AMENITY_CATEGORIES: { v: AmenityCategory; l: string; icon: typeof LucideIcon }[] = [
 	{ v: 'home', l: 'Home', icon: Home },
