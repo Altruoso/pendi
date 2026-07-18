@@ -10,6 +10,12 @@ export type Accent = 'clementine' | 'sage' | 'terracotta' | 'sky' | 'lavender' |
 export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple';
 export type Clock = '12h' | '24h';
 
+// The background pref's types, shipped presets, and stored-shape guard live in
+// a plain module (no runes) so tests can verify the presets; re-exported here
+// so consumers keep one prefs import surface.
+import { sanitizeBackground, type BackgroundPrefs } from './background.js';
+export * from './background.js';
+
 export interface Prefs {
 	theme: Theme;
 	accent: Accent;
@@ -29,6 +35,8 @@ export interface Prefs {
 	 *  some Android phones route through a path that makes recordings very quiet. */
 	voiceEchoCancellation: boolean;
 	voiceNoiseSuppression: boolean;
+	/** App-wide background image(s) from the media library; null = plain theme. */
+	background: BackgroundPrefs | null;
 }
 
 /** Selectable voice-note quality presets (kbps). Opus is efficient, so even the
@@ -97,7 +105,8 @@ function defaults(): Prefs {
 		rhythmNudge: true,
 		voiceBitrate: 32,
 		voiceEchoCancellation: false,
-		voiceNoiseSuppression: false
+		voiceNoiseSuppression: false,
+		background: null
 	};
 }
 
@@ -126,7 +135,11 @@ class PrefsStore {
 		if (typeof localStorage !== 'undefined') {
 			try {
 				const raw = localStorage.getItem(KEY);
-				if (raw) this.current = { ...base, ...JSON.parse(raw) };
+				if (raw) {
+					const stored = { ...base, ...JSON.parse(raw) };
+					stored.background = sanitizeBackground(stored.background);
+					this.current = stored;
+				}
 			} catch {
 				/* ignore malformed prefs */
 			}
