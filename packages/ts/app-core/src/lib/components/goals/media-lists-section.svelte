@@ -13,6 +13,7 @@
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import SegmentedControl from '@pendi/ui/segmented-control';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import {
 		CalendarClock,
@@ -300,11 +301,11 @@
 	</p>
 {:else}
 	<div class="space-y-4">
-		<!-- Every way to add to the library lives behind + Add: search-to-track in a
+		<!-- Every way to add to the watchlist lives behind + Add: search-to-track in a
 		     platform sheet/dialog, so the page opens on your lists, not a search bar. -->
 		<ResponsiveModal
 			bind:open={addOpen}
-			title="Add to your library"
+			title="Add to your watchlist"
 			description="Search shows, games and books to track. Tap a result to add it."
 		>
 			<!-- Search-to-track. The kind picker is joined to the field as ONE control so
@@ -419,7 +420,7 @@
 
 		<LifeSection
 			icon={Library}
-			title="Library"
+			title="Watchlist"
 			subtitle="Shows, games and books you're tracking."
 			count={media.tracked.length}
 			bind:open={sectionOpen}
@@ -436,194 +437,68 @@
 				</Button>
 			{/snippet}
 
-			{#if media.tracked.length}
-				<div class="flex items-center gap-1">
-					{#each GROUPS as g (g.v)}
-						<button
-							type="button"
-							class={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${group === g.v ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-							aria-pressed={group === g.v}
-							onclick={() => (group = g.v)}
-						>
-							{g.l}
-						</button>
-					{/each}
-				</div>
-			{/if}
+			<div class="space-y-5">
+				{#if media.tracked.length}
+					<SegmentedControl
+						value={group}
+						onValueChange={(v) => (group = v as Group)}
+						items={GROUPS.map((g) => ({ value: g.v, label: g.l }))}
+						size="sm"
+						aria-label="Filter by kind"
+					/>
+				{/if}
 
-			{#if releases.length}
-				<div class="space-y-2">
-					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Coming up</p>
-					<ul class="space-y-2">
-						{#each releases.slice(0, 8) as rel (rel.provider + rel.externalId + rel.label)}
-							<li>
-								<button
-									type="button"
-									class="flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-									onclick={() => openDetailForRelease(rel)}
-								>
-									{#if rel.imageUrl}
-										<img
-											src={rel.imageUrl}
-											alt=""
-											class="h-12 w-9 shrink-0 rounded-md object-cover"
-											loading="lazy"
-										/>
-									{:else}
-										<span
-											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
-										>
-											<CalendarClock class="size-4" />
-										</span>
-									{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{rel.title}</span>
-										<span class="block text-xs text-muted-foreground">{rel.label}</span>
-									</span>
-									<span class="shrink-0 text-xs font-medium text-primary"
-										>{releaseDay(rel.releaseAt)}</span
+				{#if releases.length}
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Coming up
+						</p>
+						<ul class="space-y-2">
+							{#each releases.slice(0, 8) as rel (rel.provider + rel.externalId + rel.label)}
+								<li>
+									<button
+										type="button"
+										class="flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+										onclick={() => openDetailForRelease(rel)}
 									>
-								</button>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
+										{#if rel.imageUrl}
+											<img
+												src={rel.imageUrl}
+												alt=""
+												class="h-12 w-9 shrink-0 rounded-md object-cover"
+												loading="lazy"
+											/>
+										{:else}
+											<span
+												class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+											>
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{rel.title}</span>
+											<span class="block text-xs text-muted-foreground">{rel.label}</span>
+										</span>
+										<span class="shrink-0 text-xs font-medium text-primary"
+											>{releaseDay(rel.releaseAt)}</span
+										>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
 
-			{#if tracking.length}
-				<div class="space-y-2">
-					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Tracking</p>
-					<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-						{#each tracking as t (t.id)}
-							{@const eps = episodesOf(t)}
-							<li
-								class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40"
-							>
-								<button
-									type="button"
-									class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-									onclick={() => (detailItem = t)}
-								>
-									{#if t.imageUrl}
-										<img
-											src={t.imageUrl}
-											alt=""
-											class="h-12 w-9 shrink-0 rounded-md object-cover"
-											loading="lazy"
-										/>
-									{:else}
-										<span
-											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
-										>
-											<CalendarClock class="size-4" />
-										</span>
-									{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{t.title}</span>
-										<span class="block text-xs text-muted-foreground capitalize">
-											{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes
-													.length}/{eps}{/if}{#if pursuitMediaIds.has(t.id)}&nbsp;·
-												<span class="text-primary">pursuit</span>{/if}
-										</span>
-									</span>
-								</button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									class="shrink-0 text-muted-foreground hover:text-destructive"
-									aria-label="Stop tracking {t.title}"
-									onclick={() => untrack(t)}
-								>
-									<Trash2 class="size-4" />
-								</Button>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
-
-			{#if backlogSeries.length}
-				<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
-				<div class="space-y-2">
-					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-						Backlog: out now, unwatched
-					</p>
-					<ul class="space-y-2">
-						{#each backlogSeries as item (item.t.id)}
-							{@const unit = unitOf(item.t.kind)}
-							<li class="space-y-2 rounded-xl border p-2.5">
-								<button
-									type="button"
-									class="flex w-full items-center gap-2.5 text-left"
-									onclick={() => (detailItem = item.t)}
-								>
-									{#if item.t.imageUrl}
-										<img
-											src={item.t.imageUrl}
-											alt=""
-											class="h-12 w-9 shrink-0 rounded-md object-cover"
-											loading="lazy"
-										/>
-									{:else}
-										<span
-											class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
-										>
-											<CalendarClock class="size-4" />
-										</span>
-									{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block truncate text-sm font-medium">{item.t.title}</span>
-										<span class="block text-xs text-muted-foreground">
-											{item.unwatched.length} to catch up · next {unit}
-											{item.unwatched[0]}
-										</span>
-									</span>
-								</button>
-								<!-- Tap an episode to mark it watched; the rest live in the grid. -->
-								<div class="flex flex-wrap gap-1.5">
-									{#each item.unwatched.slice(0, 24) as n (n)}
-										<button
-											type="button"
-											class="min-w-9 rounded-md border px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-											title="Mark {unit} {n} watched"
-											onclick={() => markEpisodeWatched(item.t, n)}
-										>
-											{n}
-										</button>
-									{/each}
-									{#if item.unwatched.length > 24}
-										<button
-											type="button"
-											class="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
-											onclick={() => (detailItem = item.t)}
-										>
-											+{item.unwatched.length - 24} more
-										</button>
-									{/if}
-								</div>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
-
-			{#if completed.length}
-				<!-- Finished things fold away instead of cluttering the tracking grid. -->
-				<Collapsible.Root bind:open={completedOpen}>
-					<Collapsible.Trigger
-						class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
-					>
-						<ChevronRight
-							class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`}
-						/>
-						Completed ({completed.length})
-					</Collapsible.Trigger>
-					<Collapsible.Content>
-						<ul class="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
-							{#each completed as t (t.id)}
+				{#if tracking.length}
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Tracking
+						</p>
+						<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+							{#each tracking as t (t.id)}
+								{@const eps = episodesOf(t)}
 								<li
-									class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"
+									class="flex items-center gap-2.5 rounded-xl border p-2.5 transition-colors hover:border-primary/40 hover:bg-muted/40"
 								>
 									<button
 										type="button"
@@ -641,14 +516,16 @@
 											<span
 												class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
 											>
-												<CheckCheck class="size-4" />
+												<CalendarClock class="size-4" />
 											</span>
 										{/if}
 										<span class="min-w-0 flex-1">
 											<span class="block truncate text-sm font-medium">{t.title}</span>
-											<span class="block text-xs text-muted-foreground capitalize"
-												>{t.kind} · finished</span
-											>
+											<span class="block text-xs text-muted-foreground capitalize">
+												{t.kind}{#if eps}&nbsp;· {t.watchedEpisodes
+														.length}/{eps}{/if}{#if pursuitMediaIds.has(t.id)}&nbsp;·
+													<span class="text-primary">pursuit</span>{/if}
+											</span>
 										</span>
 									</button>
 									<Button
@@ -656,22 +533,147 @@
 										variant="ghost"
 										size="icon"
 										class="shrink-0 text-muted-foreground hover:text-destructive"
-										aria-label="Remove {t.title}"
-										onclick={() => untrack(t)}><Trash2 class="size-4" /></Button
+										aria-label="Stop tracking {t.title}"
+										onclick={() => untrack(t)}
 									>
+										<Trash2 class="size-4" />
+									</Button>
 								</li>
 							{/each}
 						</ul>
-					</Collapsible.Content>
-				</Collapsible.Root>
-			{/if}
+					</div>
+				{/if}
 
-			{#if !media.tracked.length && !mediaResults.length}
-				<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-					Track shows, manga, games or books. New episodes and chapters get a slot on your timeline
-					the day they drop, and anything with an ending can become a pursuit.
-				</p>
-			{/if}
+				{#if backlogSeries.length}
+					<!-- Catch-up shelf: every aired episode you haven't watched, per series. -->
+					<div class="space-y-2">
+						<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							Backlog: out now, unwatched
+						</p>
+						<ul class="space-y-2">
+							{#each backlogSeries as item (item.t.id)}
+								{@const unit = unitOf(item.t.kind)}
+								<li class="space-y-2 rounded-xl border p-2.5">
+									<button
+										type="button"
+										class="flex w-full items-center gap-2.5 text-left"
+										onclick={() => (detailItem = item.t)}
+									>
+										{#if item.t.imageUrl}
+											<img
+												src={item.t.imageUrl}
+												alt=""
+												class="h-12 w-9 shrink-0 rounded-md object-cover"
+												loading="lazy"
+											/>
+										{:else}
+											<span
+												class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+											>
+												<CalendarClock class="size-4" />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">{item.t.title}</span>
+											<span class="block text-xs text-muted-foreground">
+												{item.unwatched.length} to catch up · next {unit}
+												{item.unwatched[0]}
+											</span>
+										</span>
+									</button>
+									<!-- Tap an episode to mark it watched; the rest live in the grid. -->
+									<div class="flex flex-wrap gap-1.5">
+										{#each item.unwatched.slice(0, 24) as n (n)}
+											<button
+												type="button"
+												class="min-w-9 rounded-md border px-2 py-1 text-xs tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+												title="Mark {unit} {n} watched"
+												onclick={() => markEpisodeWatched(item.t, n)}
+											>
+												{n}
+											</button>
+										{/each}
+										{#if item.unwatched.length > 24}
+											<button
+												type="button"
+												class="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
+												onclick={() => (detailItem = item.t)}
+											>
+												+{item.unwatched.length - 24} more
+											</button>
+										{/if}
+									</div>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+
+				{#if completed.length}
+					<!-- Finished things fold away instead of cluttering the tracking grid. -->
+					<Collapsible.Root bind:open={completedOpen}>
+						<Collapsible.Trigger
+							class="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+						>
+							<ChevronRight
+								class={`size-3.5 transition-transform ${completedOpen ? 'rotate-90' : ''}`}
+							/>
+							Completed ({completed.length})
+						</Collapsible.Trigger>
+						<Collapsible.Content>
+							<ul class="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
+								{#each completed as t (t.id)}
+									<li
+										class="flex items-center gap-2.5 rounded-xl border p-2.5 opacity-80 transition-all hover:border-primary/40 hover:opacity-100"
+									>
+										<button
+											type="button"
+											class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+											onclick={() => (detailItem = t)}
+										>
+											{#if t.imageUrl}
+												<img
+													src={t.imageUrl}
+													alt=""
+													class="h-12 w-9 shrink-0 rounded-md object-cover"
+													loading="lazy"
+												/>
+											{:else}
+												<span
+													class="flex h-12 w-9 shrink-0 items-center justify-center rounded-md bg-muted"
+												>
+													<CheckCheck class="size-4" />
+												</span>
+											{/if}
+											<span class="min-w-0 flex-1">
+												<span class="block truncate text-sm font-medium">{t.title}</span>
+												<span class="block text-xs text-muted-foreground capitalize"
+													>{t.kind} · finished</span
+												>
+											</span>
+										</button>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon"
+											class="shrink-0 text-muted-foreground hover:text-destructive"
+											aria-label="Remove {t.title}"
+											onclick={() => untrack(t)}><Trash2 class="size-4" /></Button
+										>
+									</li>
+								{/each}
+							</ul>
+						</Collapsible.Content>
+					</Collapsible.Root>
+				{/if}
+
+				{#if !media.tracked.length && !mediaResults.length}
+					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+						Track shows, manga, games or books. New episodes and chapters get a slot on your
+						timeline the day they drop, and anything with an ending can become a pursuit.
+					</p>
+				{/if}
+			</div>
 		</LifeSection>
 	</div>
 {/if}
