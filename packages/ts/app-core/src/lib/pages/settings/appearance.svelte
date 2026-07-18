@@ -1,19 +1,34 @@
 <script lang="ts">
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
+	import { Button } from '@pendi/ui/button';
+	import Slider from '@pendi/ui/slider';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { cn } from '@pendi/ui';
-	import { Check } from '@lucide/svelte';
+	import { Check, ImagePlus } from '@lucide/svelte';
+	import { MediaLibraryPicker, type WidgetLibrary } from '@pendi/widgets';
+	import type { LibraryItemKind } from '@pendi/types';
 	import {
 		prefs,
+		themeDefaultMask,
+		MIN_MASK_OPACITY,
+		BACKGROUND_ROTATE_OPTIONS,
+		BACKGROUND_TRANSITION_LABELS,
 		THEME_LABELS,
 		ACCENT_LABELS,
 		APP_FONT_LABELS,
 		CLOCK_LABELS,
 		type Accent,
 		type AppFont,
+		type BackgroundMask,
+		type BackgroundPrefs,
+		type BackgroundTransition,
 		type Clock,
 		type Theme
 	} from '$lib/prefs.svelte.js';
+	import { api } from '$lib/api.js';
+	import { mediaLibrary } from '$lib/media-library.svelte.js';
+	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { bionicText } from '$lib/bionic.js';
 
 	// Swatches mirror the theme tokens in @pendi/ui app.css.
@@ -66,6 +81,66 @@
 		{ id: '24h', eg: '14:30' },
 		{ id: '12h', eg: '2:30 PM' }
 	];
+
+	// ── Background ────────────────────────────────────────────────────────────
+	// The app behind this page IS the preview: every slider writes straight to
+	// the prefs store, and the backdrop behind the settings re-renders live.
+	const background = $derived(prefs.current.background);
+	const transitions: BackgroundTransition[] = ['fade', 'slide', 'zoom'];
+
+	// The same asset capability the Showcase picker runs on (list/upload/delete
+	// with cache coherence); the tree studio is never offered from here.
+	const backgroundLibrary: WidgetLibrary = {
+		list: (kinds?: LibraryItemKind[]) => api.listLibraryItems(kinds),
+		uploadMedia: async (file, onProgress) => {
+			const created = await saveLibraryMediaItem(file, onProgress);
+			mediaLibrary.prime(created);
+			return created;
+		},
+		deleteItem: async (id) => {
+			await api.deleteLibraryItem(id);
+			mediaLibrary.invalidate(id);
+		},
+		openTreeStudio: () => {}
+	};
+
+	let pickerOpen = $state(false);
+	let draftIds = $state<string[]>([]);
+
+	function openPicker() {
+		draftIds = [...(prefs.current.background?.itemIds ?? [])];
+		pickerOpen = true;
+	}
+
+	function applyPicker() {
+		const cur = prefs.current.background;
+		if (!draftIds.length) {
+			prefs.set('background', null);
+		} else if (cur) {
+			prefs.set('background', { ...cur, itemIds: [...draftIds] });
+		} else {
+			// First pick: the mask starts from the active theme's surface tone, so
+			// the result already looks composed before touching a slider.
+			prefs.set('background', {
+				itemIds: [...draftIds],
+				mask: themeDefaultMask(prefs.current.theme),
+				imageOpacity: 100,
+				rotate: 30,
+				transition: 'fade'
+			});
+		}
+		pickerOpen = false;
+	}
+
+	function patchBackground(patch: Partial<BackgroundPrefs>) {
+		const cur = prefs.current.background;
+		if (cur) prefs.set('background', { ...cur, ...patch });
+	}
+
+	function patchMask(key: keyof BackgroundMask, value: number) {
+		const cur = prefs.current.background;
+		if (cur) prefs.set('background', { ...cur, mask: { ...cur.mask, [key]: value } });
+	}
 </script>
 
 <header class="mb-8 space-y-1">
@@ -141,6 +216,170 @@
 				</button>
 			{/each}
 		</div>
+	</section>
+
+	<!-- Background -->
+	<section class="space-y-3 rounded-xl border p-4">
+		<div class="flex items-center justify-between gap-4">
+			<div class="space-y-0.5">
+				<Label class="text-sm font-medium">Background</Label>
+				<p class="text-xs text-muted-foreground">Your own photos behind the whole app.</p>
+			</div>
+			{#if background}
+				<Button variant="ghost" size="sm" onclick={() => prefs.set('background', null)}>
+					Reset to theme
+				</Button>
+			{/if}
+		</div>
+
+		{#if prefs.resolvedTheme === 'contrast'}
+			<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm text-muted-foreground">
+				The high-contrast theme keeps a plain background.
+			</p>
+		{:else}
+			<div class="flex flex-wrap items-center gap-2">
+				{#each background?.itemIds ?? [] as id (id)}
+					{@const m = mediaLibrary.resolve(id)}
+					{#if m}
+						<span class="block size-12 overflow-hidden rounded-lg border">
+							{#if m.isVideo}
+								<video
+									src={m.url}
+									muted
+									playsinline
+									preload="metadata"
+									class="size-full object-cover"
+								></video>
+							{:else}
+								<img src={m.url} alt="" class="size-full object-cover" />
+							{/if}
+						</span>
+					{/if}
+				{/each}
+				<Button variant="outline" size="sm" onclick={openPicker}>
+					<ImagePlus class="size-4" />
+					{background ? 'Change photos' : 'Choose photos'}
+				</Button>
+			</div>
+
+			{#if background}
+				<div class="grid gap-x-6 gap-y-3 pt-1 sm:grid-cols-2">
+					<div class="space-y-1">
+						<div class="flex items-baseline justify-between">
+							<Label class="text-xs font-medium text-muted-foreground">Tint hue</Label>
+							<span class="text-xs tabular-nums text-muted-foreground"
+								>{Math.round(background.mask.h)}°</span
+							>
+						</div>
+						<Slider
+							min={0}
+							max={360}
+							aria-label="Tint hue"
+							bind:value={() => background?.mask.h ?? 0, (v) => patchMask('h', v)}
+						/>
+					</div>
+					<div class="space-y-1">
+						<div class="flex items-baseline justify-between">
+							<Label class="text-xs font-medium text-muted-foreground">Tint saturation</Label>
+							<span class="text-xs tabular-nums text-muted-foreground"
+								>{Math.round(background.mask.s)}%</span
+							>
+						</div>
+						<Slider
+							min={0}
+							max={100}
+							aria-label="Tint saturation"
+							bind:value={() => background?.mask.s ?? 0, (v) => patchMask('s', v)}
+						/>
+					</div>
+					<div class="space-y-1">
+						<div class="flex items-baseline justify-between">
+							<Label class="text-xs font-medium text-muted-foreground">Tint lightness</Label>
+							<span class="text-xs tabular-nums text-muted-foreground"
+								>{Math.round(background.mask.l)}%</span
+							>
+						</div>
+						<Slider
+							min={0}
+							max={100}
+							aria-label="Tint lightness"
+							bind:value={() => background?.mask.l ?? 0, (v) => patchMask('l', v)}
+						/>
+					</div>
+					<div class="space-y-1">
+						<div class="flex items-baseline justify-between">
+							<Label class="text-xs font-medium text-muted-foreground">Tint strength</Label>
+							<span class="text-xs tabular-nums text-muted-foreground"
+								>{Math.round(background.mask.opacity)}%</span
+							>
+						</div>
+						<Slider
+							min={MIN_MASK_OPACITY}
+							max={100}
+							aria-label="Tint strength"
+							bind:value={
+								() => background?.mask.opacity ?? MIN_MASK_OPACITY, (v) => patchMask('opacity', v)
+							}
+						/>
+					</div>
+					<div class="space-y-1">
+						<div class="flex items-baseline justify-between">
+							<Label class="text-xs font-medium text-muted-foreground">Photo opacity</Label>
+							<span class="text-xs tabular-nums text-muted-foreground"
+								>{Math.round(background.imageOpacity)}%</span
+							>
+						</div>
+						<Slider
+							min={0}
+							max={100}
+							aria-label="Photo opacity"
+							bind:value={
+								() => background?.imageOpacity ?? 100, (v) => patchBackground({ imageOpacity: v })
+							}
+						/>
+					</div>
+				</div>
+
+				{#if background.itemIds.length > 1}
+					<div class="grid gap-3 sm:grid-cols-2">
+						<div>
+							<p class="mb-1 text-xs font-medium text-muted-foreground">Rotate</p>
+							<div class="grid grid-cols-2 gap-1">
+								{#each BACKGROUND_ROTATE_OPTIONS as r (r.value)}
+									<button
+										type="button"
+										onclick={() => patchBackground({ rotate: r.value })}
+										class={cn(
+											'rounded-md border px-2 py-1 text-xs transition-colors',
+											background.rotate === r.value
+												? 'border-primary bg-primary/10 text-primary'
+												: 'text-muted-foreground hover:bg-muted'
+										)}>{r.label}</button
+									>
+								{/each}
+							</div>
+						</div>
+						<div>
+							<p class="mb-1 text-xs font-medium text-muted-foreground">Transition</p>
+							<div class="flex gap-1">
+								{#each transitions as t (t)}
+									<button
+										type="button"
+										onclick={() => patchBackground({ transition: t })}
+										class={cn(
+											'flex-1 rounded-md border px-2 py-1 text-xs transition-colors',
+											background.transition === t
+												? 'border-primary bg-primary/10 text-primary'
+												: 'text-muted-foreground hover:bg-muted'
+										)}>{BACKGROUND_TRANSITION_LABELS[t]}</button
+									>
+								{/each}
+							</div>
+						</div>
+					</div>
+				{/if}
+			{/if}
+		{/if}
 	</section>
 
 	<!-- App font -->
@@ -224,3 +463,23 @@
 		</div>
 	</section>
 </div>
+
+<ResponsiveModal
+	bind:open={pickerOpen}
+	title="Background photos"
+	description="Pick one, or a few to rotate through."
+>
+	<div class="space-y-4">
+		<MediaLibraryPicker library={backgroundLibrary} bind:selectedIds={draftIds} noun="background" />
+		<div class="flex justify-end gap-2">
+			<Button variant="ghost" onclick={() => (pickerOpen = false)}>Cancel</Button>
+			<Button onclick={applyPicker} disabled={!draftIds.length && !background}>
+				{draftIds.length === 0
+					? 'Remove background'
+					: draftIds.length > 1
+						? `Use ${draftIds.length} photos`
+						: 'Use this photo'}
+			</Button>
+		</div>
+	</div>
+</ResponsiveModal>
