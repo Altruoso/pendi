@@ -24,9 +24,17 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		request
 	}) => {
 		await loginOnboarded(page, request);
-		// The primary nav names it "Social"; the old "Chat" label is gone.
-		await expect(page.getByRole('link', { name: 'Social' }).first()).toBeVisible();
+		// The primary nav names it "Social"; the old "Chat" label is gone. The
+		// pill's tabs are buttons (PillTabs); the desktop sidebar keeps links —
+		// cover both roles so the guard holds under either chrome.
+		await expect(
+			page
+				.getByRole('button', { name: 'Social' })
+				.or(page.getByRole('link', { name: 'Social' }))
+				.first()
+		).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Chat', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
 	});
 
 	test('the primary nav orders the tabs Today, then Life, then Social', async ({
@@ -41,10 +49,11 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		await page.setViewportSize({ width: 500, height: 800 });
 		const pill = page.locator('nav[aria-label="Primary"]');
 		await expect(pill).toBeVisible();
-		// The tab links carry aria-label={label} in DOM order; the trailing account
-		// avatar is filtered out. Life sits second (next to Home), Social third.
+		// The tab buttons (PillTabs items) carry aria-label={label} in DOM order;
+		// the trailing account avatar is filtered out. Life sits second (next to
+		// Home), Social third.
 		const labels = await pill
-			.getByRole('link')
+			.getByRole('button')
 			.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
 		const tabs = labels.filter((l) => l === 'Today' || l === 'Life' || l === 'Social');
 		expect(tabs).toEqual(['Today', 'Life', 'Social']);
