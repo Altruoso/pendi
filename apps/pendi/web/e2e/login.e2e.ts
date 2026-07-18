@@ -39,11 +39,13 @@ test.describe('login — email + password', () => {
 		// ALL FOUR demo scenes exist (their dots carry the scene names): the
 		// engine day actually generated — a schema-refused demo profile once
 		// silently dropped the flagship scene, and this pins each from ever
-		// regressing. The headline follows the scene on screen.
+		// regressing. Take control via a dot FIRST (that stops the 6.5s
+		// auto-advance for good), so the headline assertions can't race it.
 		await expect(page.getByRole('button', { name: 'Your day' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Your library' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Your people' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Make it yours' })).toBeVisible();
+		await page.getByRole('button', { name: 'Your day' }).click();
 		await expect(page.getByRole('heading', { name: 'Become the best you.' })).toBeVisible();
 		await page.getByRole('button', { name: 'Your people' }).click();
 		await expect(page.getByRole('heading', { name: 'Stay connected' })).toBeVisible();

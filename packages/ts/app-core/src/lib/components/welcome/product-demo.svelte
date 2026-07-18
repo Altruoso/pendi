@@ -147,9 +147,12 @@
 		active = i;
 		paused = true;
 	}
-	// A horizontal swipe on the frame moves scenes and hands over control.
+	// A horizontal swipe on the frame moves scenes and hands over control —
+	// touch and pen only: a desktop mouse drag is far more often an accident
+	// than an intent, and mouse users have the dots.
 	let swipeX: number | null = null;
 	function swipeStart(e: PointerEvent) {
+		if (e.pointerType === 'mouse') return;
 		swipeX = e.clientX;
 	}
 	function swipeEnd(e: PointerEvent) {
@@ -160,8 +163,18 @@
 		active = (active + (dx < 0 ? 1 : -1) + scenes.length) % scenes.length;
 		paused = true;
 	}
+	function swipeCancel() {
+		swipeX = null;
+	}
 
 	const hour12 = $derived(prefs.current.clock === '12h');
+	// The wallpaper image mounts one scene ahead of its own (during 'social'),
+	// so it never weighs on first paint yet is loaded by the time it fades in.
+	let nearYours = $state(false);
+	$effect(() => {
+		const id = scenes[active].id;
+		if (id === 'social' || id === 'yours') nearYours = true;
+	});
 	// The meetup sits at 16:00 in a 07:00-23:00 day — pin the avatar chip to
 	// that point of the timeline (the demo's geometry is fixed, so this holds).
 	const meetupTopPct = ((16 - 7) / (23 - 7)) * 100;
@@ -202,18 +215,29 @@
 						aria-label="Feature demo"
 						onpointerdown={swipeStart}
 						onpointerup={swipeEnd}
+						onpointercancel={swipeCancel}
+						onpointerleave={swipeCancel}
 					>
 						{#each scenes as scene, i (scene.id)}
+							<!-- `inert` on hidden scenes: real components (the timeline's own
+							     buttons) must never stay keyboard-reachable behind opacity-0. -->
 							<section
 								class="absolute inset-0 overflow-hidden px-5 pt-14 pb-6 transition-opacity duration-200 ease-out motion-reduce:transition-none {active ===
 								i
 									? 'opacity-100'
 									: 'pointer-events-none opacity-0'}"
 								aria-hidden={active !== i}
+								inert={active !== i}
 							>
 								{#if scene.id === 'day' && plan}
 									<p class="font-display text-2xl font-semibold tracking-tight">Saturday, yours</p>
-									<div class="relative mt-4">
+									<!-- A 16-hour day is taller than the phone: the scene PANS from
+									     the morning (gym) down to the afternoon meetup instead of
+									     hard-cutting at lunch. Non-interactive on purpose (a demo,
+									     not a prototype) — that also keeps the timeline's own
+									     window toggles from re-anchoring the pinned chip. Reduced
+									     motion parks on the meetup, the scene's whole point. -->
+									<div class="pointer-events-none relative mt-4 {active === i ? 'demo-pan' : ''}">
 										<DayTimeline
 											blocks={plan.blocks}
 											energyCurve={plan.energyCurve}
@@ -231,11 +255,13 @@
 												<img
 													src={pfpSam}
 													alt="Sam"
+													loading="lazy"
 													class="size-6 rounded-full border-2 border-card object-cover"
 												/>
 												<img
 													src={pfpMax}
 													alt="Max"
+													loading="lazy"
 													class="size-6 rounded-full border-2 border-card object-cover"
 												/>
 											</span>
@@ -290,11 +316,13 @@
 											<img
 												src={pfpSam}
 												alt=""
+												loading="lazy"
 												class="size-8 rounded-full border-2 border-card object-cover"
 											/>
 											<img
 												src={pfpMax}
 												alt=""
+												loading="lazy"
 												class="size-8 rounded-full border-2 border-card object-cover"
 											/>
 										</span>
@@ -337,7 +365,7 @@
 														</p>
 													</div>
 													<div class="stage-3 absolute top-0 left-0 w-full">
-														<p class="text-sm font-semibold">Hangout planned · Saturday 5 PM</p>
+														<p class="text-sm font-semibold">Hangout planned · Saturday 4 PM</p>
 														<p class="mt-1.5 flex items-center gap-3 text-xs text-muted-foreground">
 															<span class="inline-flex items-center gap-1"
 																><Check class="size-3 text-primary" />Sam</span
@@ -358,8 +386,17 @@
 									<!-- The home surface, made theirs: a library wallpaper under the
 									     legibility tint (the real theme-background feature), widgets on top. -->
 									<div class="absolute inset-0" aria-hidden="true">
-										<img src={customizeBg} alt="" class="h-full w-full object-cover" />
+										{#if nearYours}
+											<img src={customizeBg} alt="" class="h-full w-full object-cover" />
+										{/if}
+										<!-- The legibility tint is the THEME's own surface (exactly how
+										     the real feature masks), so it stays readable in dusk too;
+										     the accent pulse (opacity only, active scene only) shows
+										     the tint is tunable without lying about the theme. -->
 										<div class="demo-tint absolute inset-0"></div>
+										{#if active === i}
+											<div class="demo-tint-pulse absolute inset-0"></div>
+										{/if}
 									</div>
 									{#if active === i}
 										<div class="relative">
@@ -400,11 +437,23 @@
 														{/each}
 													</div>
 												</div>
-												<div class="demo-pop widget col-span-2" style="animation-delay:1s">
+												<!-- The wallpaper control itself, shown: a label and tint
+												     swatches, no sentence about what it does. -->
+												<div
+													class="demo-pop widget col-span-2 flex items-center justify-between"
+													style="animation-delay:1s"
+												>
 													<p class="flex items-center gap-1.5 text-xs font-medium">
 														<Sparkles class="size-3.5 text-primary" aria-hidden="true" />
-														Wallpaper from your library, tinted to your theme
+														Wallpaper
 													</p>
+													<span class="flex items-center gap-1.5">
+														<span class="size-4 rounded-full border-2 border-primary bg-background"
+														></span>
+														<span class="size-4 rounded-full border bg-[#d97e2f]/60"></span>
+														<span class="size-4 rounded-full border bg-[#5b7b9a]/60"></span>
+														<span class="size-4 rounded-full border bg-[#7a9b6d]/60"></span>
+													</span>
 												</div>
 											</div>
 										</div>
@@ -507,10 +556,16 @@
 		opacity: 0;
 		animation: demo-pop 0.3s ease-out 5s forwards;
 	}
-	/* The wallpaper tint: the legibility mask, warmly shifting to show it's tunable. */
+	/* The wallpaper tint: the theme's own surface as the legibility mask (what
+	   the real feature ships), plus an opacity-only accent pulse while the
+	   scene is on — compositor-friendly, and it stops with the scene. */
 	:global(.demo-tint) {
-		background: hsl(40 55% 96% / 0.62);
-		animation: demo-tint 6s ease-in-out infinite alternate;
+		background: color-mix(in srgb, var(--background) 66%, transparent);
+	}
+	:global(.demo-tint-pulse) {
+		background: var(--primary);
+		opacity: 0.08;
+		animation: demo-tint-pulse 3s ease-in-out infinite alternate;
 	}
 	@keyframes demo-pop {
 		from {
@@ -537,9 +592,26 @@
 			opacity: 0;
 		}
 	}
-	@keyframes demo-tint {
+	@keyframes demo-tint-pulse {
 		to {
-			background: hsl(220 30% 92% / 0.62);
+			opacity: 0.16;
+		}
+	}
+	/* The day scene pans from the morning down to the afternoon meetup — a
+	   16-hour timeline cannot fit an 812px screen, and the meetup is the
+	   scene's point. Restarts on each activation; parked on the meetup under
+	   reduced motion. */
+	:global(.demo-pan) {
+		animation: demo-pan 7s ease-in-out forwards;
+	}
+	@keyframes demo-pan {
+		0%,
+		30% {
+			transform: translateY(0);
+		}
+		75%,
+		100% {
+			transform: translateY(-400px);
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
@@ -555,8 +627,12 @@
 			display: none;
 			animation: none;
 		}
-		:global(.demo-tint) {
+		:global(.demo-tint-pulse) {
 			animation: none;
+		}
+		:global(.demo-pan) {
+			animation: none;
+			transform: translateY(-400px);
 		}
 	}
 </style>

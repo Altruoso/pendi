@@ -25,11 +25,15 @@
 </svelte:head>
 
 <main class="mx-auto flex min-h-svh max-w-2xl flex-col items-center px-5 py-10 text-center">
-	{#key title}
-		<h1 class="demo-pop font-display text-4xl font-semibold tracking-tight sm:text-5xl">
-			{title}
-		</h1>
-	{/key}
+	<!-- The headline box reserves two lines: a rotating title that reflows the
+	     page every cycle is continuous layout shift on the front door. -->
+	<div class="flex min-h-24 items-center sm:min-h-32">
+		{#key title}
+			<h1 class="demo-pop font-display text-4xl font-semibold tracking-tight sm:text-5xl">
+				{title}
+			</h1>
+		{/key}
+	</div>
 	<p class="mt-3 text-muted-foreground">The complete independent well being toolkit, Pendi.</p>
 
 	<div class="mt-8">

@@ -184,11 +184,14 @@
 			     the card below into signup, so the walk stays demo → sign up →
 			     onboarding on native (the hosted profile wizard needs an account). -->
 			<section class="mb-10 text-center">
-				{#key demoTitle}
-					<h1 class="demo-pop font-display text-3xl font-semibold tracking-tight sm:text-4xl">
-						{demoTitle}
-					</h1>
-				{/key}
+				<!-- Reserved two-line box: the rotating title must never reflow the page. -->
+				<div class="flex min-h-20 items-center justify-center sm:min-h-24">
+					{#key demoTitle}
+						<h1 class="demo-pop font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+							{demoTitle}
+						</h1>
+					{/key}
+				</div>
 				<p class="mt-3 text-sm text-muted-foreground">
 					The complete independent well being toolkit, Pendi.
 				</p>
