@@ -1394,6 +1394,29 @@ describe("composeFulfillment — project keep & reach rows", () => {
     });
     expect(row!.score).toBeGreaterThan(FULFILLMENT_TUNING.reachProjectBase);
     NO_EM_DASH(row!.reason);
+    // The target date is rendered human-friendly, never as a raw ISO string,
+    // and an upcoming target reads as still ahead.
+    expect(row!.reason).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(row!.reason).toContain("feels easier");
+  });
+
+  it("frames a project past its target as still worth a session today (localized, no ISO date)", () => {
+    // Target between the project's start and today → genuinely overdue ("behind").
+    const overdue = project({ targetDate: "2026-06-05" }); // DATE is 2026-06-08
+    const rows = composeFulfillment({
+      plan: planWith([]),
+      profile: NO_PROFILE,
+      date: DATE,
+      projects: [overdue],
+      projectSteps: { P: fourSteps() },
+    });
+    const row = rows.find((r) => r.id === "reach-project-P");
+    expect(row?.kind).toBe("reach");
+    // Not phrased as if the past date is still coming; no raw ISO date leaks.
+    expect(row!.reason).toContain("past its");
+    expect(row!.reason).not.toContain("will feel easier");
+    expect(row!.reason).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    NO_EM_DASH(row!.reason);
   });
 
   it("stays quiet for a comfortable project, and when its session is already kept", () => {

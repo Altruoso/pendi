@@ -101,6 +101,18 @@ export interface FulfillmentInput {
 }
 
 /** A warm "<title>, due …" one-liner for a to-do / reminder reach row. */
+/** A short, locale-friendly day label ("Jul 5") from a `YYYY-MM-DD` string.
+ *  composeFulfillment runs client-side, so this renders in the viewer's own
+ *  locale — never surface a raw ISO date in user-facing copy. */
+function fmtDay(day: string): string {
+  const ms = Date.parse(`${day}T00:00:00`);
+  if (Number.isNaN(ms)) return day;
+  return new Date(ms).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 function dueReason(
   title: string,
   deadline: string | undefined,
@@ -116,7 +128,7 @@ function dueReason(
   );
   if (days === 1) return `${title} is due tomorrow.`;
   if (days <= 7) return `${title}, due in ${days} days.`;
-  return `${title}, due ${day}.`;
+  return `${title}, due ${fmtDay(day)}.`;
 }
 
 /** RhythmCategory → a sensible event prefill (mirrors rhythm-nudge.svelte). */
@@ -325,11 +337,18 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
       refDate: date,
     });
     if (health !== "at-risk" && health !== "behind") continue;
+    const targetDay = p.targetDate.slice(0, 10);
+    const reason =
+      targetDay < date
+        ? `${p.title} is past its ${fmtDay(targetDay)} target, but a session today still moves it forward.`
+        : targetDay === date
+          ? `${p.title} is due today, so a session now keeps it on track.`
+          : `${p.title} could use a session today, so ${fmtDay(targetDay)} feels easier.`;
     reach.push({
       id: `reach-project-${p.id}`,
       kind: "reach",
       signal: "project",
-      reason: `${p.title} could use a session today, and ${p.targetDate} will feel easier for it.`,
+      reason,
       prefill: {
         title: `A session on ${p.title}`,
         kind: "work",
