@@ -18,7 +18,7 @@
 	} from '@pendi/engine';
 	import * as Popover from '@pendi/ui/popover';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
-	import PursuitPace from '@pendi/ui/pursuit-pace';
+	import Sparkline from '@pendi/ui/sparkline';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import Stepper from '@pendi/ui/stepper';
@@ -35,7 +35,6 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
-	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
@@ -292,16 +291,24 @@
 		}
 	}
 
-	/** Cumulative points for the pace chart, derived from the log. */
-	const pacePoints = $derived.by(() => {
-		let v = 0;
-		const pts: { at: string; value: number }[] = [];
+	// When time was logged, bucketed by LOCAL day over a fixed recent window. Every
+	// pursuit shows this same deterministic shape — derived straight from the log,
+	// so there is no async signal to wait on and no loading skeleton. The finish
+	// projection (below) rides on top only when the pursuit has a finish line.
+	const ACTIVITY_DAYS = 30;
+	const localDayNum = (d: Date) =>
+		Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86_400_000);
+	const activity = $derived.by(() => {
+		const out = new Array<number>(ACTIVITY_DAYS).fill(0);
+		const todayNum = localDayNum(new Date());
 		for (const e of pursuit.log) {
-			v = Math.max(0, v + e.delta);
-			pts.push({ at: e.at, value: v });
+			if (!(e.delta > 0)) continue;
+			const idx = ACTIVITY_DAYS - 1 - (todayNum - localDayNum(new Date(e.at)));
+			if (idx >= 0 && idx < ACTIVITY_DAYS) out[idx] += e.delta;
 		}
-		return pts;
+		return out;
 	});
+	const hasActivity = $derived(activity.some((v) => v > 0));
 </script>
 
 <div class="space-y-2.5 rounded-xl border p-3">
@@ -441,25 +448,24 @@
 			</div>
 		{/if}
 
-		{#if pacePoints.length > 1 && pursuit.progress.total != null}
-			<PursuitPace
-				points={pacePoints}
-				total={pursuit.progress.total}
-				targetDate={pursuit.targetDate}
-				projectedDate={projected ?? undefined}
+		<!-- One consistent representation for every pursuit: when time was logged.
+		     Empty reads as a calm flat line, never a loading skeleton. -->
+		<div class="relative">
+			<Sparkline
+				data={activity}
+				variant="bars"
+				height={36}
+				ariaLabel={`Time logged in the last ${ACTIVITY_DAYS} days`}
+				class={hasActivity ? '' : 'opacity-40'}
 			/>
-		{:else}
-			<!-- No cumulative pace chart (open-ended, or too few logs for a trajectory):
-			     the recent-activity sparkline from the ambient pursuit signal keeps
-			     momentum visible with zero setup. -->
-			<TrackerMiniView
-				system="pursuit"
-				metric="progress"
-				signalRef={pursuit.id}
-				unit={pursuit.progress.unit}
-				windowDays={30}
-			/>
-		{/if}
+			{#if !hasActivity}
+				<span
+					class="text-muted-foreground pointer-events-none absolute inset-0 flex items-center justify-center text-xs"
+				>
+					{pursuit.log.length ? 'No time logged lately' : 'No time logged yet'}
+				</span>
+			{/if}
+		</div>
 
 		<!-- Pace feedback: trajectory, then (only when a date asks) the required
 		     pace — informational, never red. -->
