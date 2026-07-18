@@ -116,6 +116,29 @@
 		return null;
 	});
 
+	// A caught-up media show reads as FINISHED, not a lingering "Caught up" active
+	// card: mirror the auto-completion the minute-log path already does at the total.
+	// Fires once; the server bridge handles this too the moment the last episode is
+	// marked, so this is the safety net for shows already at 100%.
+	let reconciledDone = $state(false);
+	$effect(() => {
+		if (
+			!reconciledDone &&
+			isEpisodeMedia &&
+			pursuit.status === 'active' &&
+			effectiveTotal != null &&
+			effectiveTotal > 0 &&
+			watchedFromMedia != null &&
+			watchedFromMedia >= effectiveTotal
+		) {
+			reconciledDone = true;
+			api
+				.updatePursuit(pursuit.id, { status: 'done' })
+				.then(onChanged)
+				.catch(() => (reconciledDone = false));
+		}
+	});
+
 	const pct = $derived.by(() => {
 		if (effectiveTotal == null || effectiveTotal <= 0) return null;
 		return Math.round((shownCurrent / effectiveTotal) * 100);
