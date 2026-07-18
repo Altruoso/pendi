@@ -20,7 +20,8 @@ import {
   type MediaSearchResponse,
   type TrackedMedia,
 } from '@pendi/types';
-import { resolveWatchedPatch } from '@pendi/engine';
+import { pursuitCurrentFromWatched, resolveWatchedPatch } from '@pendi/engine';
+import { PursuitRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   MediaReleaseRepository,
@@ -43,6 +44,7 @@ export class MediaController {
     private readonly trackedRepo: TrackedMediaRepository,
     private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
+    private readonly pursuitRepo: PursuitRepository,
   ) {}
 
   /**
@@ -141,6 +143,25 @@ export class MediaController {
       { captureDay: parsed.data.captureDay },
     );
     if (!updated) throw new NotFoundException('Not tracking that');
+    // Mirror the shared watched-episode count onto the linked pursuit (if any),
+    // so marking an episode here also moves that pursuit's progress + log.
+    const pursuit = await this.pursuitRepo.byMediaId(userId, id);
+    if (pursuit) {
+      const mirrored = pursuitCurrentFromWatched(
+        pursuit,
+        updated.watchedEpisodes.length,
+        new Date().toISOString(),
+        updated.meta?.episodes,
+      );
+      if (mirrored) {
+        await this.pursuitRepo.patch(userId, pursuit.id, {
+          progress: mirrored.progress,
+          log: mirrored.log,
+          status: mirrored.status,
+          completedAt: mirrored.completedAt,
+        });
+      }
+    }
     return updated;
   }
 

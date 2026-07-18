@@ -20,6 +20,7 @@
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import Sparkline from '@pendi/ui/sparkline';
 	import PursuitPace from '@pendi/ui/pursuit-pace';
+	import { media } from '$lib/media-store.svelte.js';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import Stepper from '@pendi/ui/stepper';
@@ -50,7 +51,8 @@
 		onFinishPush,
 		onCancelPush,
 		onGrip,
-		onNudge
+		onNudge,
+		onReload
 	}: {
 		pursuit: Pursuit;
 		/** The tracked media row this pursuit was promoted from, if any. */
@@ -68,6 +70,8 @@
 		onGrip?: (e: PointerEvent) => void;
 		/** Keyboard fallback for the same affordance: move one slot up/down. */
 		onNudge?: (dir: -1 | 1) => void;
+		/** Refetch after a shared media write (episode mark) so this row reflects it. */
+		onReload?: () => void;
 	} = $props();
 
 	// The user's LOCAL day — the pace/trajectory math must reckon "today" by the
@@ -89,14 +93,28 @@
 	);
 	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
 	// intentionally run past their estimate, so they're never capped.
+	// A media-linked episode/chapter pursuit shares the watchlist's watched-episode
+	// set as its source of truth: the count derives from it, and marking flows the
+	// same way, so a mark in either surface shows here without a separate credit.
+	const isEpisodeMedia = $derived(pursuit.mediaId != null && structuralCount && !!linkedMedia);
+	const watchedFromMedia = $derived(isEpisodeMedia ? linkedMedia!.watchedEpisodes.length : null);
+	const currentValue = $derived(watchedFromMedia ?? pursuit.progress.current);
 	const shownCurrent = $derived(
 		structuralCount && effectiveTotal != null
-			? Math.min(pursuit.progress.current, effectiveTotal)
-			: pursuit.progress.current
+			? Math.min(currentValue, effectiveTotal)
+			: currentValue
 	);
 	const atFinish = $derived(
-		structuralCount && effectiveTotal != null && pursuit.progress.current >= effectiveTotal
+		structuralCount && effectiveTotal != null && currentValue >= effectiveTotal
 	);
+	// The lowest episode number not yet watched (1..total) — the one a mark records next.
+	const nextUnwatched = $derived.by(() => {
+		if (!linkedMedia) return null;
+		const watched = new Set(linkedMedia.watchedEpisodes);
+		const cap = effectiveTotal ?? watched.size + 1;
+		for (let n = 1; n <= cap; n++) if (!watched.has(n)) return n;
+		return null;
+	});
 
 	const pct = $derived.by(() => {
 		if (effectiveTotal == null || effectiveTotal <= 0) return null;
@@ -214,13 +232,6 @@
 		}
 	}
 
-	/** Watchlist progress that hasn't been credited here yet (user confirms). */
-	const uncredited = $derived.by(() => {
-		if (!linkedMedia) return 0;
-		if (pursuit.progress.unit !== 'episodes' && pursuit.progress.unit !== 'chapters') return 0;
-		return Math.max(0, linkedMedia.watchedEpisodes.length - pursuit.progress.current);
-	});
-
 	const dayLabel = (iso: string): string => formatCalendarDate(iso);
 	const hoursish = (min: number): string => formatDuration(min, { roundHalfHour: true });
 
@@ -270,9 +281,22 @@
 		}
 	}
 
-	async function creditWatchlist() {
-		if (!linkedMedia) return;
-		await log(uncredited, 'synced from the watchlist');
+	// Mark the next episode watched on the SHARED watchlist record (the same op the
+	// library's episode toggle calls); the server mirrors it back onto this pursuit.
+	async function markEpisode() {
+		if (busy || !pursuit.mediaId || !linkedMedia || nextUnwatched == null) return;
+		busy = true;
+		try {
+			await media.patch(pursuit.mediaId, {
+				watchedEpisodes: [...linkedMedia.watchedEpisodes, nextUnwatched]
+			});
+			trackerState.invalidateSignal('pursuit', pursuit.id);
+			onReload?.();
+		} catch {
+			toast.error("Couldn't mark that episode.");
+		} finally {
+			busy = false;
+		}
 	}
 
 	async function setStatus(status: Pursuit['status']) {
@@ -513,48 +537,48 @@
 				>
 					Caught up
 				</span>
+			{:else if isEpisodeMedia}
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={busy || nextUnwatched == null}
+					onclick={markEpisode}
+				>
+					<Plus class="size-3.5" />
+					Watch ep {nextUnwatched}
+				</Button>
 			{:else}
 				<Button variant="outline" size="sm" disabled={busy} onclick={() => log(step.delta)}>
 					<Plus class="size-3.5" />
 					{step.label}
 				</Button>
 			{/if}
-			<Popover.Root bind:open={logOpen}>
-				<Popover.Trigger
-					class="rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
-				>
-					Log…
-				</Popover.Trigger>
-				<Popover.Content class="w-64 space-y-2" align="start">
-					<p class="text-xs font-medium">Log progress ({pursuit.progress.unit})</p>
-					<Stepper
-						min={0}
-						bind:value={customAmount}
-						suffix={pursuit.progress.unit}
-						aria-label={`Amount to log in ${pursuit.progress.unit}`}
-					/>
-					<Input bind:value={customNote} placeholder="Note (optional)" />
-					<Button
-						size="sm"
-						class="w-full"
-						disabled={busy || !customAmount}
-						onclick={() => log(customAmount ?? 0, customNote.trim() || undefined)}
+			{#if !isEpisodeMedia}
+				<Popover.Root bind:open={logOpen}>
+					<Popover.Trigger
+						class="rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
 					>
-						Record it
-					</Button>
-				</Popover.Content>
-			</Popover.Root>
-
-			{#if uncredited > 0}
-				<!-- Auto-detected progress is offered, never auto-logged (Harkin). -->
-				<button
-					type="button"
-					class="rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
-					disabled={busy}
-					onclick={creditWatchlist}
-				>
-					Sync from your watchlist (+{uncredited})
-				</button>
+						Log…
+					</Popover.Trigger>
+					<Popover.Content class="w-64 space-y-2" align="start">
+						<p class="text-xs font-medium">Log progress ({pursuit.progress.unit})</p>
+						<Stepper
+							min={0}
+							bind:value={customAmount}
+							suffix={pursuit.progress.unit}
+							aria-label={`Amount to log in ${pursuit.progress.unit}`}
+						/>
+						<Input bind:value={customNote} placeholder="Note (optional)" />
+						<Button
+							size="sm"
+							class="w-full"
+							disabled={busy || !customAmount}
+							onclick={() => log(customAmount ?? 0, customNote.trim() || undefined)}
+						>
+							Record it
+						</Button>
+					</Popover.Content>
+				</Popover.Root>
 			{/if}
 
 			{#if pushActive}

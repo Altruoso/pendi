@@ -202,6 +202,25 @@ export function makeLocalMedia(
 				{ captureDay: core.todayStr() }
 			);
 			if (!updated) throw new Error('Not tracking that');
+			// Mirror the shared watched-episode count onto the linked pursuit (parity
+			// with MediaController.updateTracked) so a mark moves both records on-device.
+			const pursuit = await repos.pursuits.byMediaId(LOCAL_USER, id);
+			if (pursuit) {
+				const mirrored = engine.pursuitCurrentFromWatched(
+					pursuit,
+					updated.watchedEpisodes.length,
+					new Date().toISOString(),
+					updated.meta?.episodes
+				);
+				if (mirrored) {
+					await repos.pursuits.patch(LOCAL_USER, pursuit.id, {
+						progress: mirrored.progress,
+						log: mirrored.log,
+						status: mirrored.status,
+						completedAt: mirrored.completedAt
+					});
+				}
+			}
 			return updated;
 		},
 
