@@ -104,10 +104,12 @@
 </script>
 
 <div class="flex flex-col items-center gap-4">
-	<!-- The frame renders at natural size and scales down; the box reserves the
-	     scaled height so the layout never jumps. -->
-	<div class="h-[528px] overflow-hidden sm:h-[631px]">
-		<div class="origin-top scale-[.61] sm:scale-[.73]">
+	<!-- The frame renders at natural size (427x864) and scales down; the box
+	     reserves the SCALED width and height — transforms shrink pixels, not
+	     layout, so an unsized box would keep the full 427px footprint and pan
+	     the whole page sideways on phones. -->
+	<div class="h-[528px] w-[261px] overflow-hidden sm:h-[631px] sm:w-[312px]">
+		<div class="origin-top-left scale-[.61] sm:scale-[.73]">
 			<div class="marvel-device iphone-x">
 				<div class="notch">
 					<div class="camera"></div>

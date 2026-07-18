@@ -250,8 +250,9 @@
 	$effect(() => () => clearTimeout(shapingTimer));
 	function enterFirstLook() {
 		// Only when there IS a day to reveal — the sparse-data recap must never
-		// sit behind a "shaping your day" promise it can't keep.
-		if (!OnboardingProfile.safeParse($formData).success) return;
+		// sit behind a "shaping your day" promise it can't keep. Same rule the
+		// preview itself applies (computeSample), so the two can't drift.
+		if (!computeSample()) return;
 		shaping = true;
 		clearTimeout(shapingTimer);
 		shapingTimer = setTimeout(() => (shaping = false), 1100);
@@ -284,8 +285,7 @@
 	// The deterministic engine builds today's plan from the in-progress form —
 	// zero AI keys, zero network. Too little/invalid data (or a surprisingly
 	// thin plan) degrades to the recap card, never an empty calendar.
-	const sampleDay = $derived.by((): GeneratedDayPlan | null => {
-		if (act !== actCount) return null;
+	function computeSample(): GeneratedDayPlan | null {
 		const parsed = OnboardingProfile.safeParse($formData);
 		if (!parsed.success) return null;
 		try {
@@ -294,7 +294,10 @@
 		} catch {
 			return null;
 		}
-	});
+	}
+	const sampleDay = $derived.by((): GeneratedDayPlan | null =>
+		act === actCount ? computeSample() : null
+	);
 </script>
 
 <header class="mb-8 space-y-4">

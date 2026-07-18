@@ -13,7 +13,12 @@ export type Clock = '12h' | '24h';
 // The background pref's types, shipped presets, and stored-shape guard live in
 // a plain module (no runes) so tests can verify the presets; re-exported here
 // so consumers keep one prefs import surface.
-import { sanitizeBackground, type BackgroundPrefs } from './background.js';
+import {
+	isThemeDefaultMask,
+	sanitizeBackground,
+	themeDefaultMask,
+	type BackgroundPrefs
+} from './background.js';
 export * from './background.js';
 
 export interface Prefs {
@@ -153,7 +158,16 @@ class PrefsStore {
 		if (this.#mediaBound || typeof matchMedia === 'undefined') return;
 		this.#mediaBound = true;
 		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-			if (this.current.theme === 'system') this.apply();
+			if (this.current.theme !== 'system') return;
+			this.apply();
+			// The 'system' theme just resolved to the other appearance: a still-
+			// default background mask must follow it, or the old appearance's
+			// preset sits under the new foreground and the AA guarantee breaks
+			// (a hand-tuned mask is the user's own and stays).
+			const bg = this.current.background;
+			if (bg && isThemeDefaultMask(bg.mask)) {
+				this.set('background', { ...bg, mask: themeDefaultMask('system') });
+			}
 		});
 	}
 
