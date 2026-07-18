@@ -5,6 +5,7 @@ import { runtime } from './runtime.js';
 import { notifications } from './notifications.svelte.js';
 import { subscription } from './subscription.svelte.js';
 import { clearOnboardingDraft } from './onboarding-draft.js';
+import { clearPendingConsent } from './consent.js';
 
 export interface SignupInput {
 	name: string;
@@ -227,6 +228,10 @@ class AuthStore {
 			// onboarding on this device skip the trial/subscribe step, so a draft
 			// left by THIS user must never leak into the next account's flow.
 			clearOnboardingDraft();
+			// And any un-consumed consent stamp: it is THIS user's agreement, and
+			// left behind it would silently attach to the next account's profile
+			// save without that person ever ticking the boxes.
+			clearPendingConsent();
 			// Drop any buffered store receipts too — the buffer is module-level and
 			// logout navigates via SPA goto (no reload), so a receipt buffered under
 			// THIS user would otherwise flush under the NEXT login and transfer the
@@ -247,6 +252,7 @@ class AuthStore {
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 		// And never leave an onboarding draft to skip the next account's trial step.
 		clearOnboardingDraft();
+		clearPendingConsent();
 	}
 
 	/**
@@ -284,6 +290,7 @@ class AuthStore {
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 		// And never leave an onboarding draft to skip the next account's trial step.
 		clearOnboardingDraft();
+		clearPendingConsent();
 	}
 
 	/** Send a password-reset email (link lands on /reset with a token). */

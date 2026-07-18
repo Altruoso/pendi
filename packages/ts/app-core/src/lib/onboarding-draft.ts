@@ -12,6 +12,12 @@
 
 const KEY = 'pendi_onboarding_draft';
 
+// An abandoned draft carries PII (name, date of birth, location) and has no
+// owner: whoever next opens onboarding on this browser would inherit it. A
+// same-person return within a couple of weeks is the feature; a months-old
+// stash quietly becoming someone else's prefill is not — expire it.
+const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
 export interface OnboardingDraftMeta {
 	/** The 1-based wizard act to resume at. */
 	act?: number;
@@ -30,7 +36,7 @@ export interface OnboardingDraft extends OnboardingDraftMeta {
 /** Stash the in-progress form (and where the user was) before navigating away. */
 export function saveOnboardingDraft(data: unknown, meta: OnboardingDraftMeta = {}): void {
 	try {
-		localStorage.setItem(KEY, JSON.stringify({ __v: 2, data, ...meta }));
+		localStorage.setItem(KEY, JSON.stringify({ __v: 2, savedAt: Date.now(), data, ...meta }));
 	} catch {
 		/* private mode / no storage — the user just re-enters step 1 */
 	}
@@ -57,6 +63,12 @@ export function peekOnboardingDraft(): OnboardingDraft | null {
 		if (!parsed || typeof parsed !== 'object') return null;
 		const obj = parsed as Record<string, unknown>;
 		if (obj.__v === 2) {
+			// Expired abandonment → gone (fresh drafts carry savedAt; one written
+			// before the stamp existed just reads as fresh, which is harmless).
+			if (typeof obj.savedAt === 'number' && Date.now() - obj.savedAt > MAX_AGE_MS) {
+				clearOnboardingDraft();
+				return null;
+			}
 			const data = obj.data;
 			if (!data || typeof data !== 'object') return null;
 			return {

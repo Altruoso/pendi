@@ -67,6 +67,12 @@
 	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
 	let resumeAct = $state(1);
 	let currentAct = $state(1);
+	// Flips once the mount restore has decided where to resume. It re-keys the
+	// wizard, because for a GUEST nothing else in the key changes: the wizard
+	// mounts at act 1 before the async restore lands, and `initialAct` is read
+	// exactly once — without this remount a mid-act reload would dump the guest
+	// back to act 1 (and the draft writer would then clobber the stored act).
+	let restored = $state(false);
 	// Guards: no draft writes until the mount restore settled / after the save.
 	let hydrated = $state(false);
 	let finished = false;
@@ -155,8 +161,10 @@
 					form.reset({ data: existing });
 					paymentDone = true;
 					resumeAct = 2;
+					currentAct = 2;
 					profileSaved = true;
 					void subscription.hydrate();
+					restored = true;
 					hydrated = true;
 					return;
 				}
@@ -188,15 +196,24 @@
 				resumeAct = clampAct(draft.act ?? 1);
 				if (draft.readyToSave) atAccount = true;
 			}
+			// Keep the writer honest from the first debounce: the wizard reports
+			// its act only after the remount, and while the SAVE step is showing
+			// (wizard unmounted) nothing reports at all — without this a reload
+			// there would persist act 1 over the draft's real position.
+			currentAct = resumeAct;
 		}
+		restored = true;
 		hydrated = true;
 	});
 
 	const clampAct = (a: number) => Math.min(Math.max(a, 1), ACT_COUNT);
 
-	// Continuous draft: while onboarding is in progress (and the server holds no
-	// row yet), keep the form + position stashed so NOTHING typed is ever lost to
-	// a redirect or reload. Debounced; guarded until the mount restore settled.
+	// Continuous draft: while onboarding is in progress AND the server holds no
+	// row yet, keep the form + position stashed so nothing typed is lost to a
+	// redirect or reload. After a chat-fill early save (`profileSaved`) the
+	// SERVER is the source of truth and the writer stops — a reload then reseeds
+	// from the server, so manual edits made after that point ride only as far as
+	// the next chat entry or Finish. Debounced; guarded until the restore settled.
 	let draftTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		const data = $formData;
@@ -219,7 +236,9 @@
 	// unless the user is already entitled (resumed / redeemed) — then just proceed.
 	function onReachTrial() {
 		resumeAct = 2;
-		if (subscription.aiEntitled) paymentDone = true;
+		// Already decided (entitled, or settled on the guest path before a failed
+		// final save bounced them back) → straight on, never a second trial ask.
+		if (subscription.aiEntitled || trialSettled) paymentDone = true;
 		else showTrial = true;
 	}
 	// The user decided on the trial screen (skipped or redeemed a code, no redirect)
@@ -456,7 +475,7 @@
 		     this just gives it a home. Consent (13+ / Terms) is captured here,
 		     before the account is created. -->
 		<header class="mb-8 space-y-4">
-			<StepProgress steps={GUEST_STEPS} current={GUEST_STEPS.length} minFill={0.2} />
+			<StepProgress steps={GUEST_STEPS} current={GUEST_STEPS.length} minFill={0.2} encouraging />
 			<div class="space-y-2">
 				<h1 class="font-display text-3xl font-semibold tracking-tight">
 					Save your setup so your days sync everywhere
@@ -503,10 +522,12 @@
 			/>
 		{:else}
 			<!-- `paymentDone` re-keys the wizard so it re-mounts at the right act
-			     after the trial step (props alone wouldn't reset the internal act
-			     state). The chat-fill runs as a floating pane OVER this form
-			     (below), so the user always sees what's being recorded. -->
-			{#key `${accountDone}-${paymentDone}`}
+			     after the trial step, and `restored` re-keys it once the mount
+			     restore lands (props alone wouldn't reset the internal act state —
+			     for a guest neither flag ever flips, so without `restored` a mid-act
+			     reload would stay on act 1). The chat-fill runs as a floating pane
+			     OVER this form (below), so the user always sees what's recorded. -->
+			{#key `${accountDone}-${paymentDone}-${restored}`}
 				<OnboardingWizard
 					{form}
 					loggedIn={auth.isLoggedIn}
