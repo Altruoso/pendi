@@ -77,6 +77,21 @@
 	const inGroup = (t: { kind: MediaKind }): boolean =>
 		group === 'all' || GROUP_KINDS[group].includes(t.kind);
 
+	// Human noun for each filter's empty state.
+	const GROUP_NOUN: Record<Group, string> = {
+		all: 'shows, games or books',
+		watch: 'shows or movies',
+		read: 'books, manga or comics',
+		play: 'games'
+	};
+
+	// Open the add sheet in the active tab's context: seed the search kind from the
+	// current filter, so Add on Play searches games, on Read searches manga, etc.
+	function openAdd() {
+		if (group !== 'all') mediaKind = GROUP_KINDS[group][0];
+		addOpen = true;
+	}
+
 	const tracking = $derived(media.tracked.filter((t) => !t.completedAt && inGroup(t)));
 	const completed = $derived(media.tracked.filter((t) => t.completedAt && inGroup(t)));
 	const releases = $derived(
@@ -301,11 +316,11 @@
 	</p>
 {:else}
 	<div class="space-y-4">
-		<!-- Every way to add to the watchlist lives behind + Add: search-to-track in a
+		<!-- Every way to add to the playlist lives behind + Add: search-to-track in a
 		     platform sheet/dialog, so the page opens on your lists, not a search bar. -->
 		<ResponsiveModal
 			bind:open={addOpen}
-			title="Add to your watchlist"
+			title="Add to your playlist"
 			description="Search shows, games and books to track. Tap a result to add it."
 		>
 			<!-- Search-to-track. The kind picker is joined to the field as ONE control so
@@ -314,7 +329,7 @@
 			<div
 				class="flex items-stretch overflow-hidden rounded-lg border border-input transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
 			>
-				<Select.Root type="single" bind:value={mediaKind}>
+				<Select.Root type="single" bind:value={mediaKind} onValueChange={onMediaQuery}>
 					<Select.Trigger
 						class="h-10 w-28 shrink-0 rounded-none border-0 border-r border-input bg-muted/40 focus-visible:ring-0 sm:w-32"
 						aria-label="What to search for"
@@ -420,19 +435,13 @@
 
 		<LifeSection
 			icon={Library}
-			title="Watchlist"
+			title="Playlist"
 			subtitle="Shows, games and books you're tracking."
 			count={media.tracked.length}
 			bind:open={sectionOpen}
 		>
 			{#snippet actions()}
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					class="shrink-0"
-					onclick={() => (addOpen = true)}
-				>
+				<Button type="button" variant="outline" size="sm" class="shrink-0" onclick={openAdd}>
 					<Plus class="size-4" /> Add
 				</Button>
 			{/snippet}
@@ -667,10 +676,14 @@
 					</Collapsible.Root>
 				{/if}
 
-				{#if !media.tracked.length && !mediaResults.length}
+				{#if !media.tracked.length}
 					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 						Track shows, manga, games or books. New episodes and chapters get a slot on your
 						timeline the day they drop, and anything with an ending can become a pursuit.
+					</p>
+				{:else if !tracking.length && !completed.length && !backlogSeries.length && !releases.length}
+					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+						Nothing here yet. Add {GROUP_NOUN[group]} with the + Add button above.
 					</p>
 				{/if}
 			</div>
