@@ -45,7 +45,7 @@
 		endLabel = 'Sleep',
 		showSpan = true,
 		disabled = false,
-		'aria-label': ariaLabel = 'Wake and sleep times',
+		'aria-label': ariaLabel,
 		class: className
 	}: {
 		start: string;
@@ -137,7 +137,7 @@
 		width={size}
 		height={size}
 		role="group"
-		aria-label={ariaLabel}
+		aria-label={ariaLabel ?? 'Wake and sleep times'}
 		class="max-w-full overflow-visible"
 	>
 		<circle {cx} {cy} r={R + 14} class="fill-card stroke-border" stroke-width="1.5" />

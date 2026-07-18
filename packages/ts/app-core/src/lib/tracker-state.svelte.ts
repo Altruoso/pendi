@@ -254,8 +254,7 @@ class TrackerStateStore {
 			// dirty — otherwise the pending flush would persist the stale blob and lose
 			// the just-logged day.
 			const local = this.#cache.get(id);
-			const merged =
-				local && this.#dirty.has(id) ? ({ ...t, data: local.data } as Tracker) : t;
+			const merged = local && this.#dirty.has(id) ? ({ ...t, data: local.data } as Tracker) : t;
 			this.#cache.set(id, merged);
 			this.#syncList(id, merged);
 			if (patch.signal !== undefined || patch.source !== undefined) this.invalidateSeries(id);
