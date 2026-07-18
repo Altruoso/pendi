@@ -16,15 +16,20 @@ test.describe('onboarding — build first, save later (guest)', () => {
 	test('builds every act, sees a generated first look, then saves once', async ({ page }) => {
 		await ob.gotoOnboarding(page);
 
-		// Act 1 opens light: the optional enrichers wait behind ONE collapsed
-		// disclosure. Expanding it surfaces the attention-style chips, fully
-		// functional; one is exercised here so it persists.
+		// Act 1 opens as ONE question — a name, nothing else on screen. Every
+		// other topic (clock, rhythm, birth, location, extras) gets its own
+		// micro-step, so no screen ever reads as a form dump.
+		await expect(page.getByLabel('Your name')).toBeVisible();
+		await expect(page.getByLabel('Date of birth')).toHaveCount(0);
 		await expect(page.getByText('How do you tend to work?')).toBeHidden();
-		await page.getByRole('button', { name: 'Tell Pendi a bit more (optional)' }).click();
+
+		// Walk the micro-steps; the final "A bit more" step carries the optional
+		// enrichers (attention-style chips included) — exercise one so it persists.
+		await ob.fillAboutYou(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
 		await expect(page.getByText('How do you tend to work?')).toBeVisible();
 		await page.getByRole('button', { name: 'Getting started is the hard part' }).click();
-
-		await ob.buildActs(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
+		await ob.clickContinue(page);
+		await ob.expectGuestStep(page, 2);
 
 		// Act 2 "What you do" — commitments (the dialog editor that regresses most
 		// often) AND hobbies live on one step: anchors, then chosen practices.
@@ -107,8 +112,14 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		await page.getByRole('button', { name: 'Back', exact: true }).click();
 		await page.getByRole('button', { name: 'Back', exact: true }).click();
 		await page.getByRole('button', { name: 'Back', exact: true }).click();
-		await ob.expectGuestStep(page, 1);
-		await expect(page.getByLabel('What should we call you?')).toHaveValue('Careful Builder');
+		// Act 1 re-enters on its LAST micro-step; walk Back through each question
+		// to the first one — the typed name is still there.
+		await ob.expectAct1Question(page, 'A bit more, if you like');
+		for (let i = 0; i < 5; i += 1) {
+			await page.getByRole('button', { name: 'Back', exact: true }).click();
+		}
+		await ob.expectAct1Question(page, 'What should we call you?');
+		await expect(page.getByLabel('Your name')).toHaveValue('Careful Builder');
 	});
 });
 
@@ -140,19 +151,26 @@ test.describe('onboarding — validation gates', () => {
 		await expectDayView(page);
 	});
 
-	test('about-you step requires a location before continuing', async ({ page }) => {
+	test('the location micro-step requires a place before continuing', async ({ page }) => {
 		await ob.gotoOnboarding(page);
 
-		// Name + date of birth are required too — fill them so location is the only
-		// thing missing.
-		await page.getByLabel('What should we call you?').fill('Edith Clarke');
-		await ob.fillDob(page, '1990-01-15');
-
-		// Location starts empty; Continue should not advance.
+		// Walk the earlier micro-steps (name, clock, rhythm, birth) so location
+		// is the only thing missing.
+		await page.getByLabel('Your name').fill('Edith Clarke');
 		await ob.clickContinue(page);
-		await ob.expectGuestStep(page, 1);
+		await ob.clickContinue(page); // clock format keeps its locale default
+		await ob.clickContinue(page); // rhythm keeps the dial's defaults
+		await ob.fillDob(page, '1990-01-15');
+		await ob.clickContinue(page);
+		await ob.expectAct1Question(page, 'Where are you?');
+
+		// Location starts empty; Continue should not advance past its screen.
+		await ob.clickContinue(page);
+		await ob.expectAct1Question(page, 'Where are you?');
 
 		await ob.pickLocation(page, 'Berlin');
+		await ob.clickContinue(page);
+		await ob.expectAct1Question(page, 'A bit more, if you like');
 		await ob.clickContinue(page);
 		await ob.expectGuestStep(page, 2);
 	});

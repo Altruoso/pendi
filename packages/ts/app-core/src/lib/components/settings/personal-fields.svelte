@@ -11,21 +11,25 @@
 	import AvatarField from './avatar-field.svelte';
 	import LocationField from './location-field.svelte';
 
-	// `only` scopes what renders: 'identity' (avatar/name/dob/sex/location) or
-	// 'cycle' (the opt-in block) — onboarding splits them across its required
-	// fields and the collapsed "tell Pendi a bit more" disclosure. Settings
-	// omits it and keeps everything inline. `avatar` hides the photo uploader
-	// where there's no account to upload to yet (the build-first guest flow).
+	// `only` scopes what renders: 'identity' (avatar/name/dob/sex/location all at
+	// once, the settings layout), or the onboarding micro-steps' finer slices —
+	// 'name', 'birth' (dob + sex), 'location' — one topic per screen, plus
+	// 'cycle' (the opt-in block) for the optional extras. Settings omits `only`
+	// and keeps everything inline. `avatar` hides the photo uploader where
+	// there's no account to upload to yet (the build-first guest flow).
 	let {
 		form,
 		only,
 		avatar = true
 	}: {
 		form: SuperForm<OnboardingProfile>;
-		only?: 'identity' | 'cycle';
+		only?: 'identity' | 'name' | 'birth' | 'location' | 'cycle';
 		avatar?: boolean;
 	} = $props();
 	const { form: formData } = form;
+
+	const wants = (slice: 'name' | 'birth' | 'location') =>
+		only == null || only === 'identity' || only === slice;
 
 	// Date of birth is the source of truth; bound the picker to plausible ages.
 	const todayDate = today(getLocalTimeZone());
@@ -56,62 +60,70 @@
 </script>
 
 {#if only !== 'cycle'}
-	{#if avatar}
+	{#if avatar && (only == null || only === 'identity')}
 		<AvatarField name={$formData.name} />
 	{/if}
 
-	<div class="mt-6 grid gap-5 sm:grid-cols-2">
-		<Form.Field {form} name="name">
-			<Form.Control>
-				{#snippet children({ props })}
-					<Form.Label>What should we call you?</Form.Label>
-					<Input {...props} bind:value={$formData.name} placeholder="Your name" />
-				{/snippet}
-			</Form.Control>
-			<Form.FieldErrors />
-		</Form.Field>
+	<div
+		class={only == null || only === 'identity' ? 'mt-6 grid gap-5 sm:grid-cols-2' : 'grid gap-5'}
+	>
+		{#if wants('name')}
+			<Form.Field {form} name="name">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>{only === 'name' ? 'Your name' : 'What should we call you?'}</Form.Label>
+						<Input {...props} bind:value={$formData.name} placeholder="Your name" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		{/if}
 
-		<Form.Field {form} name="dob">
-			<Form.Control>
-				{#snippet children({ props })}
-					<Form.Label>Date of birth</Form.Label>
-					<DateField
-						{...props}
-						min={minDob}
-						max={maxDob}
-						bind:value={$formData.dob}
-						placeholder="Pick your date of birth"
-					/>
-				{/snippet}
-			</Form.Control>
-			<Form.Description>
-				{#if derivedAge !== null}
-					You're {derivedAge}. Pendi keeps this current as you grow older.
-				{:else}
-					Set your date of birth so Pendi keeps your age current.
-				{/if}
-			</Form.Description>
-			<Form.FieldErrors />
-		</Form.Field>
+		{#if wants('birth')}
+			<Form.Field {form} name="dob">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Date of birth</Form.Label>
+						<DateField
+							{...props}
+							min={minDob}
+							max={maxDob}
+							bind:value={$formData.dob}
+							placeholder="Pick your date of birth"
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
+					{#if derivedAge !== null}
+						You're {derivedAge}. Pendi keeps this current as you grow older.
+					{:else}
+						Set your date of birth so Pendi keeps your age current.
+					{/if}
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
 
-		<Form.Field {form} name="sex">
-			<Form.Control>
-				{#snippet children({ props })}
-					<Form.Label>Sex</Form.Label>
-					<Select.Root type="single" bind:value={$formData.sex} name={props.name}>
-						<Select.Trigger {...props}>{SEX_LABEL[$formData.sex]}</Select.Trigger>
-						<Select.Content>
-							{#each Object.entries(SEX_LABEL) as [value, label] (value)}
-								<Select.Item {value} {label} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				{/snippet}
-			</Form.Control>
-			<Form.FieldErrors />
-		</Form.Field>
+			<Form.Field {form} name="sex">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Sex <span class="text-muted-foreground">(optional)</span></Form.Label>
+						<Select.Root type="single" bind:value={$formData.sex} name={props.name}>
+							<Select.Trigger {...props}>{SEX_LABEL[$formData.sex]}</Select.Trigger>
+							<Select.Content>
+								{#each Object.entries(SEX_LABEL) as [value, label] (value)}
+									<Select.Item {value} {label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+		{/if}
 
-		<LocationField {form} />
+		{#if wants('location')}
+			<LocationField {form} label={only === 'location' ? 'City or region' : undefined} />
+		{/if}
 	</div>
 {/if}
 

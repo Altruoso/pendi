@@ -21,6 +21,8 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export interface OnboardingDraftMeta {
 	/** The 1-based wizard act to resume at. */
 	act?: number;
+	/** The 1-based act-1 micro-step to resume at (the wizard clamps it). */
+	sub?: number;
 	/** The trial/subscribe step has been decided (started, redeemed, or skipped). */
 	trialDone?: boolean;
 	/** Every act was completed and the account/save step was reached — resume at
@@ -74,6 +76,7 @@ export function peekOnboardingDraft(): OnboardingDraft | null {
 			return {
 				data: data as Record<string, unknown>,
 				act: typeof obj.act === 'number' ? obj.act : undefined,
+				sub: typeof obj.sub === 'number' ? obj.sub : undefined,
 				trialDone: typeof obj.trialDone === 'boolean' ? obj.trialDone : undefined,
 				readyToSave: typeof obj.readyToSave === 'boolean' ? obj.readyToSave : undefined
 			};

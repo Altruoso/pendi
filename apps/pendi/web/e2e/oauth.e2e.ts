@@ -84,9 +84,10 @@ test.describe('social sign-in — callback bridge', () => {
 
 		await page.waitForURL('**/onboarding');
 		// Signed in already → onboarding has no account step for them at all; the
-		// wizard opens straight on act 1 with the encouraging first-step label.
+		// wizard opens straight on act 1's first micro-step (one question per
+		// screen) with the encouraging first-step label.
 		await ob.expectMemberStep(page, 1);
-		await expect(page.getByRole('heading', { name: /start with you/ })).toBeVisible();
+		await ob.expectAct1Question(page, 'What should we call you?');
 	});
 
 	test('a returning social user lands on the day view', async ({ page, request }) => {

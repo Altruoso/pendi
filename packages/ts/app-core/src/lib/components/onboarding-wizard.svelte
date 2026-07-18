@@ -7,18 +7,19 @@
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Label } from '@pendi/ui/label';
-	import * as Collapsible from '@pendi/ui/collapsible';
 	import StepProgress from '@pendi/ui/step-progress';
 	import DayTimeline from '@pendi/ui/day-timeline';
-	import { ChevronDown, ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import PersonalFields from './settings/personal-fields.svelte';
 	import AboutYouFields from './settings/about-you-fields.svelte';
+	import AvatarField from './settings/avatar-field.svelte';
 	import FocusStyleQuick from './settings/focus-style-quick.svelte';
 	import CommitmentsEditor from './settings/commitments-editor.svelte';
 	import AmenitiesEditor from './settings/amenities-editor.svelte';
 	import GoalsEditor from './settings/goals-editor.svelte';
-	import { prefs } from '$lib/prefs.svelte.js';
+	import { prefs, type Clock } from '$lib/prefs.svelte.js';
 	import { consentNow, hasPendingConsent, setPendingConsent } from '$lib/consent.js';
 
 	// The shared profile wizard — the three narrative acts (who you are → what you
@@ -40,6 +41,7 @@
 		stepOffset = 0,
 		totalActs,
 		initialAct = 1,
+		initialSub = 1,
 		insertedStepAfterAct,
 		pauseAfterAct,
 		onPause,
@@ -64,6 +66,8 @@
 		totalActs?: number;
 		/** Which act to start on (a shell resumes mid-wizard after trial/redirects). */
 		initialAct?: number;
+		/** Which act-1 micro-step to start on (draft resume; clamped internally). */
+		initialSub?: number;
 		/** A non-act step sits in `stepLabels` right after this act (web signed-in:
 		 *  the trial step after act 1). Acts beyond it shift one slot in the progress
 		 *  line, so Back to act 1 still reads "step 1", not the trial step. */
@@ -91,18 +95,18 @@
 		onFinish?: () => void;
 		/** Label for the final act's primary button ('Finish setup' by default). */
 		finishLabel?: string;
-		/** Reports act changes so the shell can snapshot progress (draft resume). */
-		onActChange?: (act: number) => void;
+		/** Reports act (and act-1 micro-step) changes so the shell can snapshot
+		 *  progress for draft resume. */
+		onActChange?: (act: number, sub?: number) => void;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
 
-	// Act copy — each act references the one before it (progressive specificity).
+	// Act copy for acts 2+ (indexed act - 2) — each references the one before it
+	// (progressive specificity). Act 1 has no single header at all: its
+	// micro-steps below each bring their own one-line question, so the first
+	// screens never read as a wall.
 	const ACT_COPY: [string, string][] = [
-		[
-			'Let’s start with you',
-			'Pendi reads your energy from your rhythm: when you wake, when you wind down. The rest is yours to share or skip.'
-		],
 		[
 			'What fills your days?',
 			'First the things that are set, then the ones you choose. Pendi fits the chosen around the fixed.'
@@ -117,20 +121,72 @@
 		]
 	];
 
+	// Act 1 broken into micro-steps — ONE topic per screen, each with a short
+	// line of context, so the user scans and adjusts instead of parsing a form.
+	// The clock question comes before any time question on purpose: every time
+	// Pendi shows afterwards (the dial, TimeFields, the sample day) follows it.
+	const ACT1_SUBS: {
+		title: string;
+		context: string;
+		fields: (typeof ACT1_FIELDS)[number][];
+	}[] = [
+		{
+			title: 'What should we call you?',
+			context: 'Just a name, so Pendi talks to you like a person.',
+			fields: ['name']
+		},
+		{
+			title: 'How do you read the clock?',
+			context: 'All the times Pendi shows you will match it.',
+			fields: []
+		},
+		{
+			title: 'When does your day usually run?',
+			context: 'Drag the handles. Roughly right is exactly right.',
+			fields: ['wake', 'sleep']
+		},
+		{
+			title: 'A little about you',
+			context: 'Your age tunes how Pendi paces your days.',
+			fields: ['dob', 'sex']
+		},
+		{
+			title: 'Where are you?',
+			context: 'Weather and daylight, read from your place.',
+			fields: ['location.label']
+		},
+		{
+			title: 'A bit more, if you like',
+			context: 'All optional, all editable later in Settings. Skip ahead any time.',
+			fields: []
+		}
+	];
+	const SUB_COUNT = ACT1_SUBS.length;
+
 	// 1..actCount; the LAST act is the sample-day preview (with a recap fallback).
 	let act = $state(initialAct);
+	let sub = $state(Math.min(Math.max(initialSub, 1), SUB_COUNT));
 	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
 	// Acts past an interleaved non-act step (the trial) shift one slot in the bar.
 	const globalStep = $derived(
 		stepOffset + act + (insertedStepAfterAct != null && act > insertedStepAfterAct ? 1 : 0)
 	);
 	$effect(() => {
-		onActChange?.(act);
+		onActChange?.(act, sub);
 	});
 
-	// Act 1's optional enrichers live behind one collapsed disclosure so the
-	// first screen stays light; everything inside stays fully functional.
-	let moreOpen = $state(false);
+	// The clock-format example teaches the difference instead of assuming it.
+	const clockExample = $derived(prefs.current.clock === '12h' ? '2:30 PM' : '14:30');
+
+	/** "HH:mm" → the user's clock format (display only; values stay canonical). */
+	function fmtTime(t: string | undefined): string {
+		if (!t) return '';
+		if (prefs.current.clock !== '12h') return t;
+		const [h = 0, m = 0] = t.split(':').map(Number);
+		const meridiem = h < 12 ? 'AM' : 'PM';
+		const h12 = h % 12 === 0 ? 12 : h % 12;
+		return `${h12}:${String(m).padStart(2, '0')} ${meridiem}`;
+	}
 
 	// Consent is normally captured at the account/save step. A user who arrives
 	// already signed-in without one (social login, resumed signup) must accept
@@ -146,14 +202,27 @@
 
 	// Act 1 ("Who you are") holds the only required, non-defaulted fields.
 	const ACT1_FIELDS = ['name', 'dob', 'sex', 'wake', 'sleep', 'location.label'] as const;
+	/** The 1-based micro-step that owns a field (never a magic index). */
+	const subFor = (field: (typeof ACT1_FIELDS)[number]): number =>
+		ACT1_SUBS.findIndex((s) => s.fields.includes(field)) + 1;
 	async function next() {
 		if (act === 1) {
+			// Validate just THIS micro-step's fields — one question, one answer,
+			// one gentle error at a time.
 			// `dob` is optional in the schema (legacy profiles lack it); require it
 			// explicitly here so an empty picker can't slip through.
-			if (!$formData.dob) {
+			if (ACT1_SUBS[sub - 1].fields.includes('dob') && !$formData.dob) {
 				$errors.dob = ['Please enter your date of birth.'];
 				return;
 			}
+			const subResults = await Promise.all(ACT1_SUBS[sub - 1].fields.map((f) => validate(f)));
+			if (subResults.some((errs) => errs && errs.length)) return;
+			if (sub < SUB_COUNT) {
+				sub += 1;
+				return;
+			}
+			// Leaving act 1: consent (when owed) plus a whole-act safety validate,
+			// in case a resume skipped a micro-step.
 			if (needsInlineConsent) {
 				if (!(over13 && acceptedLegal)) {
 					consentError = 'Please confirm your age and accept the Privacy Policy and Terms.';
@@ -162,8 +231,19 @@
 				// Record acceptance now; the final save picks it up via takePendingConsent().
 				setPendingConsent(consentNow());
 			}
+			if (!$formData.dob) {
+				$errors.dob = ['Please enter your date of birth.'];
+				sub = subFor('dob');
+				return;
+			}
 			const results = await Promise.all(ACT1_FIELDS.map((f) => validate(f)));
-			if (results.some((errs) => errs && errs.length)) return;
+			const failing = ACT1_FIELDS.filter((_, i) => results[i] && results[i]!.length);
+			if (failing.length) {
+				// Jump to the micro-step that OWNS the first failing field — an error
+				// rendered on a hidden screen reads as a dead Continue button.
+				sub = subFor(failing[0]);
+				return;
+			}
 		}
 		// Web trial interstitial: once this act validates, hand back to the shell
 		// (which paints the trial screen, then re-mounts the wizard at `initialAct`)
@@ -175,6 +255,16 @@
 		act = Math.min(act + 1, actCount);
 	}
 	function back() {
+		if (act === 1) {
+			sub = Math.max(sub - 1, 1);
+			return;
+		}
+		if (act === 2) {
+			// Re-enter act 1 on its LAST micro-step, mirroring where Continue left.
+			act = 1;
+			sub = SUB_COUNT;
+			return;
+		}
 		act = Math.max(act - 1, 1);
 	}
 
@@ -226,42 +316,80 @@
 	</div>
 
 	<div class="space-y-2">
-		<h1 class="font-display text-3xl font-semibold tracking-tight">{ACT_COPY[act - 1][0]}</h1>
-		<p class="text-muted-foreground">{ACT_COPY[act - 1][1]}</p>
+		{#if act === 1}
+			<!-- One question per screen: the micro-step's question IS the headline,
+			     with a single line of context and quiet dots for the sub-position. -->
+			<h1 class="font-display text-3xl font-semibold tracking-tight">
+				{ACT1_SUBS[sub - 1].title}
+			</h1>
+			<p class="text-muted-foreground">
+				{#if sub === SUB_COUNT && needsInlineConsent}
+					Almost done. One quick agreement below; everything else is optional.
+				{:else}
+					{ACT1_SUBS[sub - 1].context}
+				{/if}
+			</p>
+			<div class="flex items-center gap-1.5 pt-1">
+				<span class="sr-only" aria-live="polite">Part {sub} of {SUB_COUNT}</span>
+				{#each ACT1_SUBS as s, i (s.title)}
+					<span
+						aria-hidden="true"
+						class="size-1.5 rounded-full transition-colors {i < sub ? 'bg-primary' : 'bg-muted'}"
+					></span>
+				{/each}
+			</div>
+		{:else}
+			<h1 class="font-display text-3xl font-semibold tracking-tight">{ACT_COPY[act - 2][0]}</h1>
+			<p class="text-muted-foreground">{ACT_COPY[act - 2][1]}</p>
+		{/if}
 	</div>
 </header>
 
 <form method="POST" use:enhance bind:this={formEl} class="space-y-8">
 	{#if act === 1}
-		<!-- Required identity + rhythm only; the optional enrichers wait, folded. -->
-		<PersonalFields {form} only="identity" avatar={loggedIn || localMode} />
-		<AboutYouFields {form} only="rhythm" />
-		<Collapsible.Root bind:open={moreOpen} class="rounded-xl border">
-			<Collapsible.Trigger
-				class="flex w-full items-center justify-between gap-3 p-4 text-left"
-				aria-label="Tell Pendi a bit more (optional)"
-			>
-				<span class="min-w-0">
-					<span class="block text-sm font-medium">
-						Tell Pendi a bit more <span class="font-normal text-muted-foreground">(optional)</span>
-					</span>
-					<span class="mt-0.5 block text-xs text-muted-foreground">
-						Your cycle, social battery, a line about your life, how you focus. All skippable.
-					</span>
-				</span>
-				<ChevronDown
-					class="size-4 shrink-0 text-muted-foreground transition-transform {moreOpen
-						? 'rotate-180'
-						: ''}"
+		<!-- The identity act, one micro-step at a time. -->
+		{#if sub === 1}
+			<PersonalFields {form} only="name" />
+		{:else if sub === 2}
+			<!-- Clock format FIRST, so every later time reads the user's way. The
+			     example teaches the difference instead of assuming the jargon. -->
+			<div class="space-y-4">
+				<SegmentedControl
+					value={prefs.current.clock}
+					onValueChange={(v) => prefs.set('clock', v as Clock)}
+					items={[
+						{ value: '12h', label: '12-hour' },
+						{ value: '24h', label: '24-hour' }
+					]}
+					aria-label="Clock format"
 				/>
-			</Collapsible.Trigger>
-			<Collapsible.Content class="space-y-6 border-t px-4 pb-4 pt-4">
+				<p class="rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+					Half past two in the afternoon reads as
+					<span class="font-medium text-foreground">{clockExample}</span>.
+					{prefs.current.clock === '12h'
+						? 'Mornings say AM, afternoons and evenings say PM.'
+						: 'Hours count straight through to 23:59, no AM or PM.'}
+				</p>
+			</div>
+		{:else if sub === 3}
+			<AboutYouFields {form} only="rhythm" />
+		{:else if sub === 4}
+			<PersonalFields {form} only="birth" />
+		{:else if sub === 5}
+			<PersonalFields {form} only="location" />
+		{:else}
+			<!-- The optional enrichers, each its own small block — no required field
+			     hides among them, so Continue is always a fine answer. -->
+			<div class="space-y-6">
+				{#if loggedIn || localMode}
+					<AvatarField name={$formData.name} />
+				{/if}
 				<PersonalFields {form} only="cycle" />
 				<AboutYouFields {form} only="extras" />
 				<FocusStyleQuick {form} framed={false} />
-			</Collapsible.Content>
-		</Collapsible.Root>
-		{#if needsInlineConsent}
+			</div>
+		{/if}
+		{#if needsInlineConsent && sub === SUB_COUNT}
 			<div class="space-y-3 rounded-xl border p-4">
 				<p class="text-sm font-medium">One quick thing</p>
 				<div class="flex items-start gap-2.5">
@@ -334,7 +462,7 @@
 			<div class="rounded-xl border p-4">
 				<p class="text-sm font-medium">Here's what Pendi will plan around</p>
 				<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
-					<li>Awake roughly {$formData.wake}–{$formData.sleep}</li>
+					<li>Awake roughly {fmtTime($formData.wake)}–{fmtTime($formData.sleep)}</li>
 					<li>
 						{$formData.commitments.length}
 						{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
@@ -360,7 +488,7 @@
 	{/if}
 
 	<div class="flex items-center justify-between border-t pt-5">
-		<Button type="button" variant="ghost" onclick={back} disabled={act === 1}>
+		<Button type="button" variant="ghost" onclick={back} disabled={act === 1 && sub === 1}>
 			<ChevronLeft class="mr-1 size-4" /> Back
 		</Button>
 		{#if act < actCount}

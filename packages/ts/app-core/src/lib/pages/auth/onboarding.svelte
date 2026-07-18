@@ -67,6 +67,10 @@
 	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
 	let resumeAct = $state(1);
 	let currentAct = $state(1);
+	// Act 1's micro-step position, same lifecycle: reported by the wizard,
+	// stashed in the draft, restored on remount (the wizard clamps out-of-range).
+	let resumeSub = $state(1);
+	let currentSub = $state(1);
 	// Flips once the mount restore has decided where to resume. It re-keys the
 	// wizard, because for a GUEST nothing else in the key changes: the wizard
 	// mounts at act 1 before the async restore lands, and `initialAct` is read
@@ -201,6 +205,8 @@
 			// (wizard unmounted) nothing reports at all — without this a reload
 			// there would persist act 1 over the draft's real position.
 			currentAct = resumeAct;
+			resumeSub = draft.sub ?? 1;
+			currentSub = resumeSub;
 		}
 		restored = true;
 		hydrated = true;
@@ -219,6 +225,7 @@
 		const data = $formData;
 		const meta = {
 			act: currentAct,
+			sub: currentSub,
 			trialDone: trialSettled || paymentDone,
 			readyToSave: atAccount || endTrialPending || postAccountTrial
 		};
@@ -500,10 +507,12 @@
 			</p>
 		</div>
 	{:else}
-		{#if accountDone && !showTrial && auth.user?.email}
+		{#if accountDone && !showTrial && auth.user?.email && currentAct === 1 && currentSub === 1}
 			<!-- OAuth signups often never see the email their provider gave us; show
 			     it up front so they know their account email (it's what support and
-			     receipts key on). The trial screen shows the same email itself. -->
+			     receipts key on). ONCE, on the very first screen — repeating it on
+			     every micro-step would give each "one question" page a second topic.
+			     The trial screen shows the same email itself. -->
 			<p class="mb-5 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
 				You're signed in as
 				<span class="font-medium text-foreground">{auth.user.email}</span>. That's your Pendi
@@ -536,6 +545,7 @@
 					stepOffset={0}
 					insertedStepAfterAct={accountDone ? 1 : undefined}
 					initialAct={resumeAct}
+					initialSub={resumeSub}
 					pauseAfterAct={accountDone && !paymentDone ? 1 : undefined}
 					onPause={onReachTrial}
 					onExit={accountDone ? switchAccount : goLogin}
@@ -544,9 +554,13 @@
 					chatFillBanner={accountDone ? chatFillBanner : undefined}
 					onFinish={!accountDone ? goToAccount : endTrialPending ? runEndTrial : undefined}
 					finishLabel={!accountDone ? 'Continue' : 'Finish setup'}
-					onActChange={(a) => {
+					onActChange={(a, s) => {
 						currentAct = a;
 						resumeAct = a;
+						if (s != null) {
+							currentSub = s;
+							resumeSub = s;
+						}
 					}}
 				/>
 			{/key}

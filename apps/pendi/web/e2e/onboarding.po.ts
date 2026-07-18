@@ -54,22 +54,53 @@ export interface Account {
 	password: string;
 }
 
-/** Fill act 1 ("Who you are")'s required fields WITHOUT advancing — so a test
- *  can assert what Continue lands on. */
+/** Act 1's micro-step questions, in walking order (one topic per screen). */
+export const ACT1_QUESTIONS = [
+	'What should we call you?',
+	'How do you read the clock?',
+	'When does your day usually run?',
+	'A little about you',
+	'Where are you?',
+	'A bit more, if you like'
+] as const;
+
+/** Assert which act-1 micro-step is on screen (its question is the headline). */
+export function expectAct1Question(page: Page, q: (typeof ACT1_QUESTIONS)[number]): Promise<void> {
+	return expect(page.getByRole('heading', { name: q })).toBeVisible();
+}
+
+/** Walk act 1's micro-steps — one question per screen — filling the required
+ *  fields, ending ON the final optional step WITHOUT leaving the act (so a
+ *  test can assert what the act-level Continue lands on). The clock-format and
+ *  rhythm steps ride their smart defaults: scanning, not filling. */
 export async function fillAboutYou(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
-	await page.getByLabel('What should we call you?').fill(opts.name);
+	await expectAct1Question(page, 'What should we call you?');
+	await page.getByLabel('Your name').fill(opts.name);
+	await clickContinue(page);
+	// Clock format — the default is locale-derived; the example teaches AM/PM.
+	await expectAct1Question(page, 'How do you read the clock?');
+	await expect(page.getByText(/Half past two in the afternoon reads as/)).toBeVisible();
+	await clickContinue(page);
+	// Rhythm — the dial's 07:00-23:00 default is a fine day; nothing to type.
+	await expectAct1Question(page, 'When does your day usually run?');
+	await clickContinue(page);
+	await expectAct1Question(page, 'A little about you');
 	// Date of birth drives the (derived) age — required for new signups.
 	await fillDob(page, opts.dob ?? '2000-01-15');
-	await pickLocation(page, opts.location);
 	if (opts.sex) {
 		// shadcn's Select renders the trigger as a button named for its label.
 		await page.getByRole('button', { name: 'Sex' }).click();
 		// exact so e.g. "Male" never also matches "Female" (strict-mode safety).
 		await page.getByRole('option', { name: opts.sex, exact: true }).click();
 	}
+	await clickContinue(page);
+	await expectAct1Question(page, 'Where are you?');
+	await pickLocation(page, opts.location);
+	await clickContinue(page);
+	await expectAct1Question(page, 'A bit more, if you like');
 }
 
 /** Date of birth is a DateField (calendar-in-popover with a typed entry), not a
@@ -203,12 +234,13 @@ export async function mockBilling(
 	);
 }
 
-/** "Where are you?" is a combobox, not a plain input: open the picker, type,
+/** The location field is a combobox, not a plain input: open the picker, type,
  *  and commit the typed text via the always-present "Use <text>" option. That's
  *  the deterministic, offline path — no geocoder round-trip — and it stores a
- *  bare label, exactly what the old plain text input did. */
+ *  bare label, exactly what the old plain text input did. (On the micro-step
+ *  the heading asks "Where are you?", so the field itself is "City or region".) */
 export async function pickLocation(page: Page, location: string): Promise<void> {
-	const trigger = page.getByLabel('Where are you?');
+	const trigger = page.getByLabel('City or region');
 	await trigger.click();
 	await page.getByPlaceholder(/Search for your city/).fill(location);
 	await page.getByRole('option', { name: `Use ${location}` }).click();

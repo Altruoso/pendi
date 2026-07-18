@@ -8,11 +8,13 @@
 	// collapsed disclosure; Life settings omit it and keep everything inline.
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
+	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Textarea } from '@pendi/ui/textarea';
 	import TimeField from '@pendi/ui/time-field';
 	import ClockRangeDial from '@pendi/ui/clock-range-dial';
 	import SegmentedControl from '@pendi/ui/segmented-control';
+	import { ChevronDown } from '@lucide/svelte';
 	import { prefs } from '$lib/prefs.svelte.js';
 
 	let {
@@ -22,9 +24,19 @@
 		form: SuperForm<OnboardingProfile>;
 		only?: 'rhythm' | 'extras';
 	} = $props();
-	const { form: formData } = form;
+	const { form: formData, errors } = form;
 
 	const hour12 = $derived(prefs.current.clock === '12h');
+
+	// The dial is the ONE rhythm control (its caption shows the exact times); the
+	// typed fields wait behind a small disclosure for anyone who prefers keys —
+	// two always-on controls for the same two values read as a form asking twice.
+	let typedOpen = $state(false);
+	// A wake/sleep validation error must never hide inside the closed disclosure
+	// (its FieldErrors live there) — surface the typed fields when one appears.
+	$effect(() => {
+		if (($errors.wake?.length || $errors.sleep?.length) && !typedOpen) typedOpen = true;
+	});
 
 	// Social battery — a modifier, never a box. 'between' stores nothing.
 	const personalityValue = $derived($formData.personality ?? 'between');
@@ -35,39 +47,50 @@
 
 <div class="grid gap-5 sm:grid-cols-2">
 	{#if only !== 'extras'}
-		<div class="grid gap-4 sm:col-span-2">
+		<div class="grid gap-3 sm:col-span-2">
 			<ClockRangeDial
 				start={$formData.sleep ?? ''}
 				end={$formData.wake ?? ''}
 				startLabel="Sleep"
 				endLabel="Wake"
+				{hour12}
 				onChange={(v) => {
 					$formData.sleep = v.start;
 					$formData.wake = v.end;
 				}}
 				class="mx-auto"
 			/>
-			<div class="grid gap-4 sm:grid-cols-2">
-				<Form.Field {form} name="wake">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Usually wake at</Form.Label>
-							<TimeField {...props} {hour12} bind:value={$formData.wake} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
+			<Collapsible.Root bind:open={typedOpen}>
+				<Collapsible.Trigger
+					class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+				>
+					Prefer to type the times?
+					<ChevronDown class="size-3.5 transition-transform {typedOpen ? 'rotate-180' : ''}" />
+				</Collapsible.Trigger>
+				<Collapsible.Content>
+					<div class="grid gap-4 pt-3 sm:grid-cols-2">
+						<Form.Field {form} name="wake">
+							<Form.Control>
+								{#snippet children({ props })}
+									<Form.Label>Usually wake at</Form.Label>
+									<TimeField {...props} {hour12} bind:value={$formData.wake} />
+								{/snippet}
+							</Form.Control>
+							<Form.FieldErrors />
+						</Form.Field>
 
-				<Form.Field {form} name="sleep">
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>Usually sleep at</Form.Label>
-							<TimeField {...props} {hour12} bind:value={$formData.sleep} />
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			</div>
+						<Form.Field {form} name="sleep">
+							<Form.Control>
+								{#snippet children({ props })}
+									<Form.Label>Usually sleep at</Form.Label>
+									<TimeField {...props} {hour12} bind:value={$formData.sleep} />
+								{/snippet}
+							</Form.Control>
+							<Form.FieldErrors />
+						</Form.Field>
+					</div>
+				</Collapsible.Content>
+			</Collapsible.Root>
 		</div>
 	{/if}
 
