@@ -73,6 +73,7 @@
 	// profile yet — without this the onboarding gate below would bounce it away
 	// before the return page can process the result and resume the wizard.
 	const authRoutes = [
+		'/welcome',
 		'/onboarding',
 		'/onboarding/return',
 		'/login',

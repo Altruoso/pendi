@@ -28,11 +28,13 @@ test.describe('login — email + password', () => {
 		await expect(page).toHaveURL(/\/login$/);
 	});
 
-	test('a logged-out visit to the root redirects to the login page', async ({ page }) => {
-		// The login screen IS the root when signed out — no marketing landing, no
-		// "Get started" that could quietly start a local profile.
+	test('a logged-out visit to the root lands on the product demo', async ({ page }) => {
+		// The demo IS the front door when signed out: the app shown in a phone
+		// frame, "Get started" walking into the build-first onboarding, and the
+		// login link one tap away for returning people.
 		await page.goto('/');
-		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
-		await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+		await expect(page).toHaveURL(/\/welcome(\?|\/|$)/);
+		await expect(page.getByRole('link', { name: /Get started/ })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
 	});
 });

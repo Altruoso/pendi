@@ -873,12 +873,12 @@
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
-		// Logged out → the login screen IS the root; the app never shows a
-		// logged-out landing. On-device (local) mode has no account but is still
-		// "in", so it falls through to load the local profile. Native aliases
-		// /login to its /welcome funnel.
+		// Logged out → the product demo IS the front door (first open shows the
+		// app, not a form). On-device (local) mode has no account but is still
+		// "in", so it falls through to load the local profile. Native's /welcome
+		// hub carries the same demo above its account options.
 		if (!isLoggedInOrLocal()) {
-			void goto(resolve('/login'), { replaceState: true });
+			void goto(resolve('/welcome'), { replaceState: true });
 			return;
 		}
 		if (!started) {

@@ -125,14 +125,16 @@ export async function buildActs(
 }
 
 /** GUEST flow: from any completed act, advance to the save step ('Save your
- *  days') — passing the "A first look" preview act on the way. */
+ *  days') — passing the "A first look" preview act on the way. The step INTO
+ *  the preview names its payoff ('See my first day'), and a short shaping
+ *  beat runs before the day renders (assertions auto-wait through it). */
 export async function continueToSave(page: Page, from: 2 | 3 | 4): Promise<void> {
 	if (from <= 2) {
 		await clickContinue(page);
 		await expectGuestStep(page, 3);
 	}
 	if (from <= 3) {
-		await clickContinue(page);
+		await page.getByRole('button', { name: 'See my first day' }).click();
 		await expectGuestStep(page, 4);
 	}
 	await clickContinue(page);
@@ -188,7 +190,7 @@ export async function aboutYouStep(
 /** MEMBER flow: from "What you have" (step 4), advance to the "A first look"
  *  preview and Finish → the profile is saved and we land on the day view. */
 export async function finishMember(page: Page): Promise<void> {
-	await clickContinue(page);
+	await page.getByRole('button', { name: 'See my first day' }).click();
 	await expectMemberStep(page, 5);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);

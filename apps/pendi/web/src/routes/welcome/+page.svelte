@@ -1,0 +1,33 @@
+<script lang="ts">
+	// The front door for a signed-out visitor: the product demo first, words
+	// second. "Get started" walks into the build-first onboarding (the account
+	// ask stays at ITS end); returning people take the login link.
+	import { resolve } from '$app/paths';
+	import { Button } from '@pendi/ui/button';
+	import { ArrowRight } from '@lucide/svelte';
+	import ProductDemo from '@pendi/app-core/components/welcome/product-demo';
+</script>
+
+<svelte:head>
+	<title>Pendi — a day worth living</title>
+</svelte:head>
+
+<main class="mx-auto flex min-h-svh max-w-2xl flex-col items-center px-5 py-10 text-center">
+	<h1 class="font-display text-4xl font-semibold tracking-tight sm:text-5xl">
+		A day that actually fits you
+	</h1>
+
+	<div class="mt-8">
+		<ProductDemo />
+	</div>
+
+	<div class="mt-8 flex w-full max-w-xs flex-col items-center gap-3">
+		<Button href={resolve('/onboarding')} size="lg" class="w-full">
+			Get started <ArrowRight class="ml-1 size-4" />
+		</Button>
+		<p class="text-sm text-muted-foreground">
+			Already have an account?
+			<a class="text-primary underline-offset-4 hover:underline" href={resolve('/login')}>Log in</a>
+		</p>
+	</div>
+</main>

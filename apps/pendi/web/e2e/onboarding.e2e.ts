@@ -52,11 +52,12 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		// Removal works too, not only adding.
 		await ob.addAmenity(page, 'Standing desk');
 		await ob.removeAmenity(page, 'Standing desk');
-		await ob.clickContinue(page);
+		await page.getByRole('button', { name: 'See my first day' }).click();
 
 		// The first look: a REAL engine-generated day (deterministic, zero AI
 		// keys), given before any email/password is asked for — with copy tying
-		// the preview to the save.
+		// the preview to the save. A short "shaping" beat runs first; the
+		// assertions below auto-wait through it.
 		await ob.expectGuestStep(page, 4);
 		await expect(page.getByRole('heading', { name: 'A first look at your day' })).toBeVisible();
 		await expect(page.getByText(/Save your setup to keep this day/)).toBeVisible();

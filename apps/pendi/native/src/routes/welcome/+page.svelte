@@ -20,6 +20,7 @@
 	import { IS_MOBILE } from '$lib/platform';
 	import { LOCAL_MODE_ENABLED } from '$lib/local-mode';
 	import AccountForm from '@pendi/app-core/components/account-form';
+	import ProductDemo from '@pendi/app-core/components/welcome/product-demo';
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
 	import GithubButton from '@pendi/app-core/components/auth/github-button';
@@ -174,6 +175,19 @@
 	class="flex min-h-[100svh] flex-col px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
 >
 	<div class="mx-auto my-auto w-full max-w-4xl">
+		{#if !canResumeLocal && !signup && !customOpen}
+			<!-- First open: the product before any form (the demo shows a real
+			     engine-built day and the chat filling a library). Anyone resuming
+			     or mid-flow skips straight to their options. -->
+			<section class="mb-10 text-center">
+				<h1 class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+					A day that actually fits you
+				</h1>
+				<div class="mt-6">
+					<ProductDemo />
+				</div>
+			</section>
+		{/if}
 		<div
 			class="relative mx-auto grid w-full gap-10 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 {IS_MOBILE
 				? 'max-w-sm'

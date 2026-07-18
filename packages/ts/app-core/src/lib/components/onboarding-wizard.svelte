@@ -238,13 +238,28 @@
 			onPause?.();
 			return;
 		}
+		if (act === actCount - 1) enterFirstLook();
 		act = Math.min(act + 1, actCount);
 	}
+	// A short, HONEST processing beat entering the first-look act: the engine
+	// genuinely just built the day from their answers — the beat gives the
+	// reveal a breath instead of a teleport. Purely visual, never blocks input
+	// on any other screen, and Back skips straight out of it.
+	let shaping = $state(false);
+	let shapingTimer: ReturnType<typeof setTimeout> | undefined;
+	function enterFirstLook() {
+		shaping = true;
+		clearTimeout(shapingTimer);
+		shapingTimer = setTimeout(() => (shaping = false), 1100);
+	}
+
 	function back() {
 		if (act === 1) {
 			sub = Math.max(sub - 1, 1);
 			return;
 		}
+		shaping = false;
+		clearTimeout(shapingTimer);
 		if (act === 2) {
 			// Re-enter act 1 on its LAST micro-step, mirroring where Continue left.
 			act = 1;
@@ -428,7 +443,18 @@
 	{:else}
 		<!-- Final act — a real generated sample day (the engine's gift before any
 		     ask), or a gentle recap when there's too little to build from. -->
-		{#if sampleDay}
+		{#if shaping}
+			<div
+				class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center"
+				aria-live="polite"
+			>
+				<div
+					class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+					aria-hidden="true"
+				></div>
+				<p class="text-sm text-muted-foreground">Shaping your day from your answers…</p>
+			</div>
+		{:else if sampleDay}
 			<div class="space-y-3">
 				<div class="max-h-104 overflow-y-auto rounded-xl border p-3">
 					<DayTimeline
@@ -478,8 +504,11 @@
 			<ChevronLeft class="mr-1 size-4" /> Back
 		</Button>
 		{#if act < actCount}
+			<!-- The last Continue says what it reveals (the CTA names the payoff,
+			     not the mechanism) — everywhere else stays a plain step forward. -->
 			<Button type="button" onclick={next}>
-				Continue <ChevronRight class="ml-1 size-4" />
+				{act === actCount - 1 ? 'See my first day' : 'Continue'}
+				<ChevronRight class="ml-1 size-4" />
 			</Button>
 		{:else if onFinish}
 			<Button type="button" onclick={onFinish}>
