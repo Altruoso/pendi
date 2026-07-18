@@ -129,6 +129,16 @@
 			"svelte": "./dist/components/time-field.svelte",
 			"default": "./dist/components/time-field.svelte"
 		},
+		"./date-field": {
+			"types": "./dist/components/date-field.svelte.d.ts",
+			"svelte": "./dist/components/date-field.svelte",
+			"default": "./dist/components/date-field.svelte"
+		},
+		"./step-progress": {
+			"types": "./dist/components/step-progress.svelte.d.ts",
+			"svelte": "./dist/components/step-progress.svelte",
+			"default": "./dist/components/step-progress.svelte"
+		},
 		"./clock-range-dial": {
 			"types": "./dist/components/clock-range-dial.svelte.d.ts",
 			"svelte": "./dist/components/clock-range-dial.svelte",
