@@ -204,21 +204,18 @@
 	}
 
 	// The HTML pill's tabs, shaped for the generic PillTabs (it stays dumb: ids
-	// in, a selected id out). The unread-chat badge rides the Social item.
+	// in, real hrefs out — anchors keep middle-click, long-press open-in-new-tab
+	// and the router's hover preloading, which a button-only pill lost). The
+	// unread-chat badge rides the Social item.
 	const pillItems = $derived(
 		tabs.map((t) => ({
 			id: t.id,
 			label: t.label,
 			icon: t.icon,
+			href: resolvePath(t.href),
 			badge: t.id === 'chat' && chatUnread ? chatUnread : undefined
 		}))
 	);
-
-	function onPillSelect(id: string) {
-		const t = tabs.find((x) => x.id === id);
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
-		if (t) void goto(resolvePath(t.href));
-	}
 
 	onMount(async () => {
 		console.warn(`[pendi-nav] mount: hasNativeNav=${hasNativeNav} showPill(initial)=${showPill}`);
@@ -399,7 +396,7 @@
 		     lit. On account routes navSelectedId is the avatar's id, which matches
 		     no tab, so PillTabs parks its indicator (correct: the avatar lights up
 		     instead). -->
-		<PillTabs items={pillItems} activeId={navSelectedId} onselect={onPillSelect} />
+		<PillTabs items={pillItems} activeId={navSelectedId} />
 
 		<!-- The avatar sits last (trailing), opening the account menu (AccountMenu's
 		     adaptive ResponsiveModal); it carries the waiting-reminders count now that
