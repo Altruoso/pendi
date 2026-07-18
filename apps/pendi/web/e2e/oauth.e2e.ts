@@ -83,8 +83,10 @@ test.describe('social sign-in — callback bridge', () => {
 		await page.goto(`/auth/callback?new=1#token=${encodeURIComponent(token)}`);
 
 		await page.waitForURL('**/onboarding');
-		// Signed in already → onboarding skips the account step and opens at step 2.
-		await expect(page.getByText('Step 2 of 6 · Who you are')).toBeVisible();
+		// Signed in already → onboarding has no account step for them at all; the
+		// wizard opens straight on act 1 with the encouraging first-step label.
+		await ob.expectMemberStep(page, 1);
+		await expect(page.getByRole('heading', { name: /start with you/ })).toBeVisible();
 	});
 
 	test('a returning social user lands on the day view', async ({ page, request }) => {
@@ -106,10 +108,11 @@ test.describe('social sign-in — callback bridge', () => {
 	});
 });
 
-test.describe('social sign-up — onboarding step 1', () => {
-	// The onboarding account step has its OWN social path (account-form.svelte):
-	// a consent gate that must pass before any hand-off, separate from /login.
-	// This is the exact "oauth doesn't work" surface, so cover it directly.
+test.describe('social sign-up — onboarding save step', () => {
+	// The onboarding save step (now the LAST step) has its OWN social path
+	// (account-form.svelte): a consent gate that must pass before any hand-off,
+	// separate from /login. This is the exact "oauth doesn't work" surface, so
+	// cover it directly — after building the acts, as a real guest would.
 	test('is gated on consent, then hands off to the provider', async ({ page, request }) => {
 		const providers = await getProviders(request);
 		test.skip(
@@ -128,11 +131,13 @@ test.describe('social sign-up — onboarding step 1', () => {
 		});
 
 		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'OAuth Guest', location: 'Lisbon' });
+		await ob.continueToSave(page, 2);
 
 		// Consent unchecked → the button must surface the gate, not hand off.
 		await page.getByRole('button', { name: buttonName }).click();
 		await expect(page.getByText('You must be 13 or older to use Pendi.')).toBeVisible();
-		await ob.expectStep(page, 1);
+		await ob.expectGuestStep(page, 5);
 		expect(authorizeUrl).toBeUndefined();
 
 		// Consent given → hands off with the provider callback wired.

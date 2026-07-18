@@ -1,25 +1,33 @@
-import { expect, test } from '@playwright/test';
-import { MOCK_PASSWORD, uniqueEmail } from './helpers';
+import { expect, test, type Page } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
+import { expectDayView, MOCK_PASSWORD, mintSession, uniqueEmail } from './helpers';
 import * as ob from './onboarding.po';
 
-test.describe('onboarding — email + password', () => {
-	test('completes all steps and lands on the day view', async ({ page }) => {
-		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Ada Lovelace',
-			email: uniqueEmail('e2e-onboard'),
-			password: MOCK_PASSWORD
-		});
+/** Become a signed-in-but-profile-less MEMBER (the OAuth-signup shape) by
+ *  minting a real session and adopting its token via the callback bridge. */
+async function adoptMember(page: Page, request: APIRequestContext, name: string): Promise<void> {
+	const { token } = await mintSession(request, { name });
+	await page.goto(`/auth/callback?new=1#token=${encodeURIComponent(token)}`);
+	await page.waitForURL('**/onboarding');
+	await ob.expectMemberStep(page, 1);
+}
 
-		// Act 1 also carries the optional attention-style group — visible, fully
-		// skippable, and exercised here with a single chip so it persists.
+test.describe('onboarding — build first, save later (guest)', () => {
+	test('builds every act, sees a generated first look, then saves once', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+
+		// Act 1 opens light: the optional enrichers wait behind ONE collapsed
+		// disclosure. Expanding it surfaces the attention-style chips, fully
+		// functional; one is exercised here so it persists.
+		await expect(page.getByText('How do you tend to work?')).toBeHidden();
+		await page.getByRole('button', { name: 'Tell Pendi a bit more (optional)' }).click();
 		await expect(page.getByText('How do you tend to work?')).toBeVisible();
 		await page.getByRole('button', { name: 'Getting started is the hard part' }).click();
 
-		await ob.aboutYouStep(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
+		await ob.buildActs(page, { name: 'Ada Lovelace', location: 'Lisbon', sex: 'Female' });
 
 		// Act 2 "What you do" — commitments (the dialog editor that regresses most
-		// often) AND hobbies now live on one step: anchors, then chosen practices.
+		// often) AND hobbies live on one step: anchors, then chosen practices.
 		await ob.addCommitment(page, {
 			type: 'Work',
 			label: 'Morning shift',
@@ -32,15 +40,26 @@ test.describe('onboarding — email + password', () => {
 		await ob.addGoal(page, 'Evening run');
 		await ob.removeGoal(page, 'Evening run');
 		await ob.clickContinue(page);
-		await ob.expectStep(page, 5);
+		await ob.expectGuestStep(page, 3);
 
 		// Act 3 "What you have" — the manual add still works alongside the seeded groups.
 		await ob.addAmenity(page, 'Home gym');
 		// Removal works too, not only adding.
 		await ob.addAmenity(page, 'Standing desk');
 		await ob.removeAmenity(page, 'Standing desk');
+		await ob.clickContinue(page);
 
-		await ob.finish(page);
+		// The first look: a REAL engine-generated day (deterministic, zero AI
+		// keys), given before any email/password is asked for — with copy tying
+		// the preview to the save.
+		await ob.expectGuestStep(page, 4);
+		await expect(page.getByRole('heading', { name: 'A first look at your day' })).toBeVisible();
+		await expect(page.getByText(/Save your setup to keep this day/)).toBeVisible();
+		await ob.clickContinue(page);
+
+		// The save step is the LAST step; a single submit persists everything.
+		await ob.saveStep(page, { email: uniqueEmail('e2e-onboard'), password: MOCK_PASSWORD });
+		await expectDayView(page);
 		// The saved profile must actually load into a built day plan (not the
 		// no-profile empty state) — the "Your day" cell only renders in the ready view.
 		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
@@ -51,27 +70,14 @@ test.describe('onboarding — email + password', () => {
 
 	test('completes onboarding while skipping every optional step', async ({ page }) => {
 		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Skip User',
-			email: uniqueEmail('e2e-skip'),
-			password: MOCK_PASSWORD
-		});
-		await ob.aboutYouStep(page, { name: 'Skip User', location: 'Oslo' });
-
-		// "What you do" and "What you have" are both optional — skip to finish.
-		await ob.clickContinue(page);
-		await ob.expectStep(page, 5);
-		await ob.finish(page);
+		await ob.buildActs(page, { name: 'Skip User', location: 'Oslo' });
+		// "What you do" and "What you have" are both optional — skip to the save.
+		await ob.finishGuest(page, { email: uniqueEmail('e2e-skip'), password: MOCK_PASSWORD });
 	});
 
-	test('add, edit, and remove commitments', async ({ page }) => {
+	test('add, edit, and remove commitments — no account needed to build', async ({ page }) => {
 		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Grace Hopper',
-			email: uniqueEmail('e2e-commit'),
-			password: MOCK_PASSWORD
-		});
-		await ob.aboutYouStep(page, { name: 'Grace Hopper', location: 'Arlington' });
+		await ob.buildActs(page, { name: 'Grace Hopper', location: 'Arlington' });
 
 		await ob.addCommitment(page, { type: 'Work', label: 'Day job', days: ['Mon', 'Tue'] });
 		await ob.addCommitment(page, {
@@ -89,101 +95,109 @@ test.describe('onboarding — email + password', () => {
 		await ob.removeCommitment(page, 'Spanish class');
 		await expect(ob.commitmentRow(page, 'Day job (remote)')).toBeVisible();
 	});
+
+	test('Back from the save step loses nothing', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Careful Builder', location: 'Porto' });
+		await ob.continueToSave(page, 2);
+		// Step Back into the wizard: the preview act is still there, and so is
+		// everything typed in act 1 (in-memory answers survive Back).
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await ob.expectGuestStep(page, 4);
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await ob.expectGuestStep(page, 1);
+		await expect(page.getByLabel('What should we call you?')).toHaveValue('Careful Builder');
+	});
 });
 
 test.describe('onboarding — validation gates', () => {
-	test('account step blocks on password mismatch and missing consent', async ({ page }) => {
+	test('save step blocks on password mismatch and missing consent', async ({ page }) => {
 		await ob.gotoOnboarding(page);
-		await page.getByLabel('Your name').fill('Test User');
-		await page.getByLabel('Email').fill(uniqueEmail('e2e-valid'));
+		await ob.buildActs(page, { name: 'Test User', location: 'Lisbon' });
+		await ob.continueToSave(page, 2);
+
+		const email = uniqueEmail('e2e-valid');
+		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
 		await page.getByLabel('Confirm password').fill('does-not-match-9');
-		await page.getByRole('button', { name: 'Create account & continue' }).click();
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
 
 		await expect(page.getByText("Passwords don't match")).toBeVisible();
-		await ob.expectStep(page, 1);
+		await ob.expectGuestStep(page, 5);
 
 		// Fix the password but leave consent unchecked → still blocked.
 		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
-		await page.getByRole('button', { name: 'Create account & continue' }).click();
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
 		await expect(page.getByText('You must be 13 or older to use Pendi.')).toBeVisible();
-		await ob.expectStep(page, 1);
+		await ob.expectGuestStep(page, 5);
 
-		// Consent given → advances.
+		// Consent given → the account is created and the one submit lands the app.
 		await page.getByRole('checkbox', { name: /13 or older/ }).check();
 		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
-		await page.getByRole('button', { name: 'Create account & continue' }).click();
-		await ob.expectStep(page, 2);
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await expectDayView(page);
 	});
 
 	test('about-you step requires a location before continuing', async ({ page }) => {
 		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Edith Clarke',
-			email: uniqueEmail('e2e-loc'),
-			password: MOCK_PASSWORD
-		});
 
 		// Name + date of birth are required too — fill them so location is the only
 		// thing missing.
 		await page.getByLabel('What should we call you?').fill('Edith Clarke');
-		await page.getByLabel('Date of birth').fill('1990-01-15');
+		await ob.fillDob(page, '1990-01-15');
 
 		// Location starts empty; Continue should not advance.
 		await ob.clickContinue(page);
-		await ob.expectStep(page, 2);
+		await ob.expectGuestStep(page, 1);
 
 		await ob.pickLocation(page, 'Berlin');
 		await ob.clickContinue(page);
-		await ob.passTrialStep(page);
-		await ob.expectStep(page, 4);
+		await ob.expectGuestStep(page, 2);
 	});
 });
 
 test.describe('onboarding — abort', () => {
+	test('a guest with an account can head to login from the wizard', async ({ page }) => {
+		await ob.gotoOnboarding(page);
+		await page.getByRole('button', { name: 'Have an account? Log in' }).click();
+		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
+	});
+
 	test('a signed-in user can leave the wizard to log in with a different account', async ({
-		page
+		page,
+		request
 	}) => {
 		// Reach the wizard as a signed-in account that hasn't saved a profile yet —
 		// the exact state the layout gate forces OAuth / resumed signups into.
-		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Bail Early',
-			email: uniqueEmail('e2e-abort'),
-			password: MOCK_PASSWORD
-		});
+		await adoptMember(page, request, 'Bail Early');
 
-		// Back is disabled on the first act, so the header escape link is the only
-		// way out. It signs the account out and returns to the login screen.
+		// The header escape link signs the account out and returns to login.
 		await page.getByRole('button', { name: 'Log in with a different account' }).click();
 		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
 
-		// The session is genuinely cleared: revisiting onboarding lands back on the
-		// account step (step 1), not the mid-wizard state a still-signed-in user
-		// would resume into.
+		// The session is genuinely cleared: revisiting onboarding lands on the
+		// GUEST act 1, not the mid-wizard state a still-signed-in user resumes into.
 		await ob.gotoOnboarding(page);
 	});
 });
 
 test.describe('onboarding — trial gating (paid vs unpaid)', () => {
-	test('Free user: trial shows at step 3, chat-fill is locked and routes back to trial', async ({
-		page
+	test('Free member: trial shows after act 1, chat-fill is locked and routes back to trial', async ({
+		page,
+		request
 	}) => {
 		await ob.mockBilling(page, { entitled: false });
-		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Free User',
-			email: uniqueEmail('e2e-free'),
-			password: MOCK_PASSWORD
-		});
+		await adoptMember(page, request, 'Free User');
 		// Billing is enabled and the user isn't entitled, so act 1 → Continue lands
-		// on the trial interstitial (step 3), not auto-skipped.
+		// on the trial interstitial ('Your plan'), not auto-skipped.
 		await ob.fillAboutYou(page, { name: 'Free User', location: 'Lisbon' });
 		await ob.clickContinue(page);
 		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
-		// Continue on Free → the rest of the wizard (step 4).
+		// Continue on Free → the rest of the wizard (step 3).
 		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
-		await ob.expectStep(page, 4);
+		await ob.expectMemberStep(page, 3);
 		// The chat-fill banner is the LOCKED variant, and tapping it routes back to
 		// the trial (manual progress is untouched) instead of opening the chat.
 		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
@@ -191,15 +205,13 @@ test.describe('onboarding — trial gating (paid vs unpaid)', () => {
 		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
 	});
 
-	test('Paid user: trial auto-skips, chat-fill opens the docked pane', async ({ page }) => {
+	test('Paid member: trial auto-skips, chat-fill opens the docked pane', async ({
+		page,
+		request
+	}) => {
 		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
-		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Paid User',
-			email: uniqueEmail('e2e-paid'),
-			password: MOCK_PASSWORD
-		});
-		// Entitled → the trial self-skips; act 1 Continue lands on act 2 (step 4).
+		await adoptMember(page, request, 'Paid User');
+		// Entitled → the trial self-skips; act 1 Continue lands on act 2 (step 3).
 		await ob.aboutYouStep(page, { name: 'Paid User', location: 'Lisbon' });
 		// The entitled banner opens the docked chat pane; the form stays visible.
 		await expect(page.getByText('Rather just talk it through?')).toBeVisible();
@@ -211,14 +223,9 @@ test.describe('onboarding — trial gating (paid vs unpaid)', () => {
 		await expect(pane).toHaveCount(0);
 	});
 
-	test('a chat-fill early save cannot skip the rest of onboarding', async ({ page }) => {
+	test('a chat-fill early save cannot skip the rest of onboarding', async ({ page, request }) => {
 		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
-		await ob.gotoOnboarding(page);
-		await ob.accountStep(page, {
-			name: 'Half Done',
-			email: uniqueEmail('e2e-acid'),
-			password: MOCK_PASSWORD
-		});
+		await adoptMember(page, request, 'Half Done');
 		await ob.aboutYouStep(page, { name: 'Half Done', location: 'Lisbon' });
 		// Opening chat-fill saves the profile EARLY (so the AI has a row to write to),
 		// but that must NOT count as finished onboarding.
@@ -228,6 +235,21 @@ test.describe('onboarding — trial gating (paid vs unpaid)', () => {
 		// aren't done, so the gate keeps the user here.
 		await page.goto('/');
 		await page.waitForURL('**/onboarding');
-		await ob.expectStep(page, 4);
+		await ob.expectMemberStep(page, 3);
+	});
+
+	test('Guest path: the trial waits until AFTER the account save, then continues on Free', async ({
+		page
+	}) => {
+		await ob.mockBilling(page, { entitled: false });
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Guest Trialist', location: 'Lisbon' });
+		await ob.continueToSave(page, 2);
+		// Creating the account leads into the trial interstitial (it needs an
+		// account to attach to) — never before the user has built and saved.
+		await ob.saveStep(page, { email: uniqueEmail('e2e-guest-trial'), password: MOCK_PASSWORD });
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await expectDayView(page);
 	});
 });

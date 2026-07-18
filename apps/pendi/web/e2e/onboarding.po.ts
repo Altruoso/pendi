@@ -1,60 +1,68 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { expectDayView } from './helpers';
 
-// Page object for the 6-step onboarding flow — Account, the identity act, the
-// Pendi AI trial (step 3), then what-you-do → what-you-have → ready. When billing
-// is off (the e2e env) the trial step self-skips, so tests flow straight from
-// step 2 to step 4. Selectors lean on accessible roles/labels (and the aria-labels
-// on the icon-only commitment/goal buttons) so the tests double as a light a11y
-// check and survive copy tweaks.
+// Page object for the build-first onboarding flow. A fresh GUEST walks the acts
+// with nothing persisted — Who you are → What you do → What you have → A first
+// look (a real generated sample day) — and only then meets the account SAVE
+// step ('Save your days'), followed by the trial interstitial (which self-skips
+// when billing is off, the e2e default). A signed-in MEMBER (OAuth signup or a
+// resumed account) skips the save step entirely and gets the trial ('Your
+// plan') right after act 1. Selectors lean on accessible roles/labels (and the
+// aria-labels on the icon-only commitment/goal buttons) so the tests double as
+// a light a11y check and survive copy tweaks.
 
-const STEP_LABEL = [
-	'Account',
+export const GUEST_STEPS = [
+	'Who you are',
+	'What you do',
+	'What you have',
+	'A first look',
+	'Save your days'
+] as const;
+export const MEMBER_STEPS = [
 	'Who you are',
 	'Your plan',
 	'What you do',
 	'What you have',
-	'Ready'
+	'A first look'
 ] as const;
 
-/** Assert which step is on screen via the "Step N of 6 · Label" progress line. */
-export async function expectStep(page: Page, n: 1 | 2 | 3 | 4 | 5 | 6): Promise<void> {
-	await expect(page.getByText(`Step ${n} of 6 · ${STEP_LABEL[n - 1]}`)).toBeVisible();
+/** Assert which step is on screen via the shared StepProgress label. The first
+ *  step renders as encouragement ("You're already on your way"), not a counter. */
+async function expectStepOf(page: Page, steps: readonly string[], n: number): Promise<void> {
+	if (n === 1) {
+		await expect(page.getByText(/You.re already on your way · step 1 of \d/)).toBeVisible();
+	} else {
+		await expect(page.getByText(`Step ${n} of ${steps.length} · ${steps[n - 1]}`)).toBeVisible();
+	}
 }
 
+export function expectGuestStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
+	return expectStepOf(page, GUEST_STEPS, n);
+}
+export function expectMemberStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
+	return expectStepOf(page, MEMBER_STEPS, n);
+}
+
+/** A fresh (signed-out) visit lands straight on act 1 — no account wall. */
 export async function gotoOnboarding(page: Page): Promise<void> {
 	await page.goto('/onboarding');
-	await expectStep(page, 1);
+	await expectGuestStep(page, 1);
 }
 
 export interface Account {
-	name: string;
 	email: string;
 	password: string;
 }
 
-/** Step 1 — create the account (email + password) and land on step 2. */
-export async function accountStep(page: Page, acc: Account): Promise<void> {
-	await page.getByLabel('Your name').fill(acc.name);
-	await page.getByLabel('Email').fill(acc.email);
-	await page.getByLabel('Password', { exact: true }).fill(acc.password);
-	await page.getByLabel('Confirm password').fill(acc.password);
-	await page.getByRole('checkbox', { name: /13 or older/ }).check();
-	await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
-	await page.getByRole('button', { name: 'Create account & continue' }).click();
-	await expectStep(page, 2);
-}
-
 /** Fill act 1 ("Who you are")'s required fields WITHOUT advancing — so a test
- *  can assert what the Continue lands on (the trial screen, or act 2). The name
- *  isn't carried from the email sign-up step (only from OAuth), so fill it. */
+ *  can assert what Continue lands on. */
 export async function fillAboutYou(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
 	await page.getByLabel('What should we call you?').fill(opts.name);
 	// Date of birth drives the (derived) age — required for new signups.
-	await page.getByLabel('Date of birth').fill(opts.dob ?? '2000-01-15');
+	await fillDob(page, opts.dob ?? '2000-01-15');
 	await pickLocation(page, opts.location);
 	if (opts.sex) {
 		// shadcn's Select renders the trigger as a button named for its label.
@@ -64,18 +72,78 @@ export async function fillAboutYou(
 	}
 }
 
-/** After act 1 the wizard shows the Pendi AI trial (step 3). A fresh, unentitled
- *  user skips it onto Free; an entitled user's trial self-skips. Tolerate both:
- *  wait for the "continue on Free" button OR act 2, and click skip only if shown. */
+/** Date of birth is a DateField (calendar-in-popover with a typed entry), not a
+ *  raw OS date input: open it, type the ISO date, Enter commits and closes. */
+export async function fillDob(page: Page, iso: string): Promise<void> {
+	await page.getByLabel('Date of birth').click();
+	const typed = page.getByLabel('Type a date as YYYY-MM-DD');
+	await typed.fill(iso);
+	await typed.press('Enter');
+	// The trigger now shows the picked date (locale-formatted; the year is stable).
+	await expect(page.getByLabel('Date of birth')).toContainText(iso.slice(0, 4));
+}
+
+/** GUEST flow: walk acts 1-3 (act 1 filled, 2-3 skippable) up to any act. */
+export async function buildActs(
+	page: Page,
+	opts: { name: string; location: string; sex?: string; dob?: string }
+): Promise<void> {
+	await fillAboutYou(page, opts);
+	await clickContinue(page);
+	await expectGuestStep(page, 2);
+}
+
+/** GUEST flow: from any completed act, advance to the save step ('Save your
+ *  days') — passing the "A first look" preview act on the way. */
+export async function continueToSave(page: Page, from: 2 | 3 | 4): Promise<void> {
+	if (from <= 2) {
+		await clickContinue(page);
+		await expectGuestStep(page, 3);
+	}
+	if (from <= 3) {
+		await clickContinue(page);
+		await expectGuestStep(page, 4);
+	}
+	await clickContinue(page);
+	await expectGuestStep(page, 5);
+}
+
+/** The save step — email + password + consent, primary button 'Continue' (a
+ *  save of owned work, not a gate). The name is NEVER re-asked: act 1 already
+ *  captured it. Clicking Continue creates the account; with billing off (the
+ *  e2e default) the trial self-skips and the single submit lands the day view. */
+export async function saveStep(page: Page, acc: Account): Promise<void> {
+	await expectGuestStep(page, 5);
+	// Zero blank forms: the name from act 1 is carried, never re-asked.
+	await expect(page.getByLabel('Your name')).toHaveCount(0);
+	await page.getByLabel('Email').fill(acc.email);
+	await page.getByLabel('Password', { exact: true }).fill(acc.password);
+	await page.getByLabel('Confirm password').fill(acc.password);
+	await page.getByRole('checkbox', { name: /13 or older/ }).check();
+	await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+
+/** Complete the whole guest flow from the current act (2-4) through the save
+ *  step to the signed-in day view. */
+export async function finishGuest(page: Page, acc: Account, from: 2 | 3 | 4 = 2): Promise<void> {
+	await continueToSave(page, from);
+	await saveStep(page, acc);
+	await expectDayView(page);
+}
+
+/** MEMBER flow: after act 1 the wizard shows the Pendi AI trial ('Your plan').
+ *  With billing off it self-skips; a fresh unentitled user skips it onto Free.
+ *  Tolerate both: wait for the skip button OR act 2, click skip only if shown. */
 export async function passTrialStep(page: Page): Promise<void> {
 	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
-	const act2 = page.getByText(`Step 4 of 6 · ${STEP_LABEL[3]}`);
+	const act2 = page.getByText(`Step 3 of 5 · ${MEMBER_STEPS[2]}`);
 	await expect(skip.or(act2).first()).toBeVisible();
 	if (await skip.isVisible()) await skip.click();
 }
 
-/** Act 1 ("Who you are") — fill the required fields, continue, and pass the trial
- *  interstitial (step 3) onto the rest of the wizard ("What you do", step 4). */
+/** MEMBER act 1 — fill the required fields, continue, and pass the trial
+ *  interstitial onto the rest of the wizard ("What you do", step 3). */
 export async function aboutYouStep(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
@@ -83,13 +151,22 @@ export async function aboutYouStep(
 	await fillAboutYou(page, opts);
 	await clickContinue(page);
 	await passTrialStep(page);
-	await expectStep(page, 4);
+	await expectMemberStep(page, 3);
+}
+
+/** MEMBER flow: from "What you have" (step 4), advance to the "A first look"
+ *  preview and Finish → the profile is saved and we land on the day view. */
+export async function finishMember(page: Page): Promise<void> {
+	await clickContinue(page);
+	await expectMemberStep(page, 5);
+	await page.getByRole('button', { name: 'Finish setup' }).click();
+	await expectDayView(page);
 }
 
 /** Force the entitlement/billing endpoints to a known state so we can exercise
  *  the paid (chat-fill available) and unpaid (locked → trial) onboarding paths.
  *  The e2e stack runs billing-off (everyone entitled), so this is the only way
- *  to see a Free user's locked chat-fill and the trial interstitial. */
+ *  to see a Free user's locked chat-fill and the trial interstitials. */
 export async function mockBilling(
 	page: Page,
 	opts: { entitled: boolean; chatAvailable?: boolean }
@@ -140,7 +217,7 @@ export async function pickLocation(page: Page, location: string): Promise<void> 
 }
 
 export function clickContinue(page: Page): Promise<void> {
-	return page.getByRole('button', { name: 'Continue' }).click();
+	return page.getByRole('button', { name: 'Continue', exact: true }).click();
 }
 
 export interface CommitmentInput {
@@ -158,6 +235,15 @@ export function commitmentRow(page: Page, label: string): Locator {
 	return page.getByRole('listitem').filter({ has: page.getByText(label, { exact: true }) });
 }
 
+/** Start/End are TimeFields (popover with a typed entry), not raw time inputs:
+ *  open the trigger, type HH:mm, Enter commits and closes. */
+async function fillTimeField(page: Page, trigger: Locator, hhmm: string): Promise<void> {
+	await trigger.click();
+	const typed = page.getByLabel('Type a time as HH:mm');
+	await typed.fill(hhmm);
+	await typed.press('Enter');
+}
+
 async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<void> {
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
@@ -171,8 +257,8 @@ async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<voi
 	for (const day of c.days ?? []) {
 		await dialog.getByRole('button', { name: day, exact: true }).click();
 	}
-	if (c.start) await dialog.getByLabel('Start', { exact: true }).fill(c.start);
-	if (c.end) await dialog.getByLabel('End', { exact: true }).fill(c.end);
+	if (c.start) await fillTimeField(page, dialog.getByLabel('Start', { exact: true }), c.start);
+	if (c.end) await fillTimeField(page, dialog.getByLabel('End', { exact: true }), c.end);
 	if (c.location) await dialog.getByLabel('Location (optional)').fill(c.location);
 }
 
@@ -204,8 +290,8 @@ export async function removeCommitment(page: Page, label: string): Promise<void>
 	await expect(commitmentRow(page, label)).toHaveCount(0);
 }
 
-/** Act 3 ("What you have", step 5) — add an amenity by free text and wait for
- *  its chip (the manual input below the seeded per-activity groups). */
+/** "What you have" — add an amenity by free text and wait for its chip (the
+ *  manual input below the seeded per-activity groups). */
 export async function addAmenity(page: Page, label: string): Promise<void> {
 	await page.getByPlaceholder(/Add anything/).fill(label);
 	await page.getByRole('button', { name: 'Add amenity' }).click();
@@ -218,7 +304,7 @@ export async function removeAmenity(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
 }
 
-/** Act 2 ("What you do", step 4) — add a practice via its labelled add button.
+/** "What you do" — add a practice via its labelled add button.
  *  Real keystrokes (not fill) so the bound draft updates before the add click. */
 export async function addGoal(page: Page, label: string): Promise<void> {
 	const input = page.getByPlaceholder(/Add a practice/);
@@ -232,13 +318,4 @@ export async function addGoal(page: Page, label: string): Promise<void> {
 export async function removeGoal(page: Page, label: string): Promise<void> {
 	await page.getByRole('button', { name: `Remove ${label}` }).click();
 	await expect(page.getByRole('button', { name: `Remove ${label}` })).toHaveCount(0);
-}
-
-/** From the last editing step ("What you have"), advance to the final "Ready"
- *  review step and finish → the profile is saved and we land on the day view. */
-export async function finish(page: Page): Promise<void> {
-	await clickContinue(page);
-	await expectStep(page, 6);
-	await page.getByRole('button', { name: 'Finish setup' }).click();
-	await expectDayView(page);
 }
