@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	const pad = (n: number) => String(n).padStart(2, '0');
 
-	function parse(v: string): { h: number; m: number } | null {
+	function parse(v: string | undefined): { h: number; m: number } | null {
 		const match = /^(\d{1,2}):(\d{2})$/.exec((v ?? '').trim());
 		if (!match) return null;
 		const h = Number(match[1]);
@@ -34,7 +34,7 @@
 	 * across iOS WebView, Android WebView, and desktop.
 	 */
 	let {
-		value = $bindable(''),
+		value = $bindable(),
 		onValueChange,
 		minuteStep = 5,
 		hour12 = false,

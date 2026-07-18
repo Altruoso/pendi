@@ -130,7 +130,10 @@
 								showValue
 								formatValue={(v) => `${v} days`}
 								aria-label="Average cycle length in days"
-								bind:value={$formData.cycle!.avgCycleLength}
+								bind:value={
+									() => $formData.cycle!.avgCycleLength ?? 28,
+									(v) => ($formData.cycle!.avgCycleLength = v)
+								}
 							/>
 						{/snippet}
 					</Form.Control>
