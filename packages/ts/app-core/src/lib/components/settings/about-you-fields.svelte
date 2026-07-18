@@ -23,13 +23,13 @@
 <div class="grid gap-5 sm:grid-cols-2">
 	<div class="grid gap-4 sm:col-span-2">
 		<ClockRangeDial
-			start={$formData.wake ?? ''}
-			end={$formData.sleep ?? ''}
-			startLabel="Wake"
-			endLabel="Sleep"
+			start={$formData.sleep ?? ''}
+			end={$formData.wake ?? ''}
+			startLabel="Sleep"
+			endLabel="Wake"
 			onChange={(v) => {
-				$formData.wake = v.start;
-				$formData.sleep = v.end;
+				$formData.sleep = v.start;
+				$formData.wake = v.end;
 			}}
 			class="mx-auto"
 		/>

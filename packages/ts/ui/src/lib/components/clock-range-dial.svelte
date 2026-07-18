@@ -245,9 +245,4 @@
 			onkeydown={(e) => onKey('end', e)}
 		/>
 	</svg>
-
-	<div class="text-muted-foreground mt-2 flex w-full justify-between text-xs tabular-nums">
-		<span>{startLabel} {start}</span>
-		<span>{endLabel} {end}</span>
-	</div>
 </div>
