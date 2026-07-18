@@ -14,6 +14,7 @@
 	import { generateDayPlan } from '@pendi/engine';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import DayTimeline from '@pendi/ui/day-timeline';
+	import PursuitPace from '@pendi/ui/pursuit-pace';
 	import { Check, CloudSun, Flame, Globe, LoaderCircle, Sparkles } from '@lucide/svelte';
 	import MediaCard from '../pendi-cards/media-card.svelte';
 	import { prefs } from '$lib/prefs.svelte.js';
@@ -90,9 +91,21 @@
 				interest: undefined,
 				category: undefined
 			};
-			const blocks = [...p.blocks.filter((b) => b.id !== 'demo-meetup'), meetup].sort((a, b) =>
-				a.start.localeCompare(b.start)
-			);
+			// Tonight's episode, exactly as a tracked release lands on the day.
+			const episode = {
+				...meetup,
+				id: 'demo-episode',
+				title: 'Frieren · Ep 29',
+				start: at('18:00:00'),
+				end: at('18:30:00'),
+				kind: 'rest' as const,
+				energy: 'low' as const
+			};
+			const blocks = [
+				...p.blocks.filter((b) => b.id !== 'demo-meetup' && b.id !== 'demo-episode'),
+				meetup,
+				episode
+			].sort((a, b) => a.start.localeCompare(b.start));
 			return { ...p, blocks };
 		} catch {
 			return null;
@@ -117,16 +130,29 @@
 	};
 
 	interface Scene {
-		id: 'day' | 'chat' | 'social' | 'yours';
+		id: 'day' | 'chat' | 'playlist' | 'social' | 'yours';
 		label: string;
 		title: string;
 	}
 	const scenes: Scene[] = [
 		...(plan ? [{ id: 'day', label: 'Your day', title: 'Become the best you.' } as Scene] : []),
 		{ id: 'chat', label: 'Your library', title: 'Always be excited, never miss a thing' },
+		{ id: 'playlist', label: 'Your playlist', title: 'Always something to look forward to' },
 		{ id: 'social', label: 'Your people', title: 'Stay connected' },
 		{ id: 'yours', label: 'Make it yours', title: 'Make it yours' }
 	];
+
+	// The playlist scene's pursuit-pace graphs: cumulative progress ending on
+	// the demo Saturday, so the projection reads current forever.
+	const paceDay = (back: number) => saturday.subtract({ days: back }).toString();
+	const FRIEREN_PACE = [27, 6, 5, 4, 3, 1, 0].map((back, i) => ({
+		at: paceDay(back === 27 ? 27 : back),
+		value: [4, 20, 22, 23, 25, 26, 27][i]
+	}));
+	const SILKSONG_PACE = [14, 10, 7, 5, 2, 0].map((back, i) => ({
+		at: paceDay(back),
+		value: [3, 8, 13, 17, 21, 25][i]
+	}));
 
 	let active = $state(0);
 	let paused = $state(false);
@@ -230,52 +256,58 @@
 								inert={active !== i}
 							>
 								{#if scene.id === 'day' && plan}
-									<p class="font-display text-2xl font-semibold tracking-tight">Saturday, yours</p>
-									<!-- A 16-hour day is taller than the phone: the scene PANS from
+									<div class="flex h-full flex-col">
+										<p class="shrink-0 font-display text-2xl font-semibold tracking-tight">
+											Saturday, yours
+										</p>
+										<!-- A 16-hour day is taller than the phone: the scene PANS from
 									     the morning (gym) down to the afternoon meetup instead of
-									     hard-cutting at lunch. Non-interactive on purpose (a demo,
-									     not a prototype) — that also keeps the timeline's own
-									     window toggles from re-anchoring the pinned chip. Reduced
-									     motion parks on the meetup, the scene's whole point. -->
-									<!-- inert, not just pointer-dead: the timeline's own window
-									     toggles must not stay tab-reachable (Enter would re-window
-									     the axis and de-anchor the pinned avatar chip). -->
-									<div
-										inert
-										class="pointer-events-none relative mt-4 {active === i ? 'demo-pan' : ''}"
-									>
-										<DayTimeline
-											blocks={plan.blocks}
-											energyCurve={plan.energyCurve}
-											date={plan.date}
-											wake={DEMO_PROFILE.wake}
-											sleep={DEMO_PROFILE.sleep}
-											{hour12}
-										/>
-										<!-- The meetup Pendi planned carries its people. -->
-										<div
-											class="absolute right-1 flex -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1 shadow-sm"
-											style="top: {meetupTopPct}%"
-										>
-											<span class="flex -space-x-2">
-												<img
-													src={pfpSam}
-													alt="Sam"
-													loading="lazy"
-													class="size-6 rounded-full border-2 border-card object-cover"
+									     hard-cutting at lunch. The pan lives inside ITS OWN clipped
+									     box below the heading, so the sliding timeline can never
+									     ride under the day name. Non-interactive on purpose (a demo,
+									     not a prototype); inert, not just pointer-dead, so the
+									     timeline's window toggles are never tab-reachable either
+									     (Enter would re-window the axis and de-anchor the chip).
+									     Reduced motion parks on the meetup, the scene's point. -->
+										<div class="mt-4 min-h-0 flex-1 overflow-hidden">
+											<div
+												inert
+												class="pointer-events-none relative {active === i ? 'demo-pan' : ''}"
+											>
+												<DayTimeline
+													blocks={plan.blocks}
+													energyCurve={plan.energyCurve}
+													date={plan.date}
+													wake={DEMO_PROFILE.wake}
+													sleep={DEMO_PROFILE.sleep}
+													{hour12}
 												/>
-												<img
-													src={pfpMax}
-													alt="Max"
-													loading="lazy"
-													class="size-6 rounded-full border-2 border-card object-cover"
-												/>
-											</span>
-											<span class="text-[11px] font-medium">Sam & Max</span>
+												<!-- The meetup Pendi planned carries its people. -->
+												<div
+													class="absolute right-1 flex -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1 shadow-sm"
+													style="top: {meetupTopPct}%"
+												>
+													<span class="flex -space-x-2">
+														<img
+															src={pfpSam}
+															alt="Sam"
+															loading="lazy"
+															class="size-6 rounded-full border-2 border-card object-cover"
+														/>
+														<img
+															src={pfpMax}
+															alt="Max"
+															loading="lazy"
+															class="size-6 rounded-full border-2 border-card object-cover"
+														/>
+													</span>
+													<span class="text-[11px] font-medium">Sam & Max</span>
+												</div>
+											</div>
 										</div>
 									</div>
 								{:else if scene.id === 'chat'}
-									<p class="font-display text-2xl font-semibold tracking-tight">Pendi</p>
+									<p class="font-display text-2xl font-semibold tracking-tight">Pendi AI</p>
 									{#if active === i}
 										<div class="mt-4 flex flex-col gap-2.5">
 											<p class="demo-pop bubble-me" style="animation-delay:.1s">
@@ -316,6 +348,59 @@
 									<p class="absolute right-5 bottom-4 left-5 text-[11px] text-muted-foreground">
 										* Pendi AI chat, for Pendi patrons
 									</p>
+								{:else if scene.id === 'playlist'}
+									<p class="font-display text-2xl font-semibold tracking-tight">Playlist</p>
+									{#if active === i}
+										<div class="mt-4 flex flex-col gap-2.5">
+											<!-- Today's tracked release, already on the evening timeline. -->
+											<div
+												class="demo-pop widget flex items-center gap-3"
+												style="animation-delay:.2s"
+											>
+												<img
+													src={frierenCover}
+													alt=""
+													class="h-14 w-10 shrink-0 rounded-md border object-cover"
+												/>
+												<div class="min-w-0">
+													<p class="truncate text-sm font-medium">Frieren: Beyond Journey’s End</p>
+													<p
+														class="mt-0.5 w-fit rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+													>
+														Ep 29 · released today
+													</p>
+													<p class="mt-1 text-[11px] text-muted-foreground">
+														On your evening · {hour12 ? '6:00 PM' : '18:00'}
+													</p>
+												</div>
+											</div>
+											<!-- Pursuit completion graphs: the real pace projection. -->
+											<div class="demo-pop widget" style="animation-delay:.6s">
+												<p class="flex items-baseline justify-between text-xs font-medium">
+													Frieren <span class="text-muted-foreground">27 of 28 eps</span>
+												</p>
+												<div class="mt-2">
+													<PursuitPace
+														points={FRIEREN_PACE}
+														total={28}
+														targetDate={saturday.add({ days: 1 }).toString()}
+													/>
+												</div>
+											</div>
+											<div class="demo-pop widget" style="animation-delay:1s">
+												<p class="flex items-baseline justify-between text-xs font-medium">
+													Silksong <span class="text-muted-foreground">25 of 40 hours</span>
+												</p>
+												<div class="mt-2">
+													<PursuitPace
+														points={SILKSONG_PACE}
+														total={40}
+														projectedDate={saturday.add({ days: 6 }).toString()}
+													/>
+												</div>
+											</div>
+										</div>
+									{/if}
 								{:else if scene.id === 'social'}
 									<div class="flex items-center gap-2.5">
 										<span class="flex -space-x-2">
@@ -617,7 +702,7 @@
 		}
 		75%,
 		100% {
-			transform: translateY(-400px);
+			transform: translateY(-460px);
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
@@ -638,7 +723,7 @@
 		}
 		:global(.demo-pan) {
 			animation: none;
-			transform: translateY(-400px);
+			transform: translateY(-460px);
 		}
 	}
 </style>

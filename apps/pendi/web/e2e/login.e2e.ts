@@ -43,6 +43,7 @@ test.describe('login — email + password', () => {
 		// auto-advance for good), so the headline assertions can't race it.
 		await expect(page.getByRole('button', { name: 'Your day' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Your library' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Your playlist' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Your people' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Make it yours' })).toBeVisible();
 		await page.getByRole('button', { name: 'Your day' }).click();
