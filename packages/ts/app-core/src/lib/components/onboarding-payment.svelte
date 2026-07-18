@@ -38,12 +38,13 @@
 	import type { ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './billing/subscription-block.svelte';
 
-	// The Pendi AI trial screen. Never interjected into a flow: onboarding shows
-	// it only when the user reaches for it (the chat-fill banner's "Start the
-	// free trial"). Offers the trial with the legally-required charge
-	// disclosure, plus an access-code bypass (reviewers/testers) and a "Maybe
-	// later" that continues on Free. AI is a feature, never a gate: skipping
-	// loses no core capability.
+	// The Pendi AI trial screen. Two roads in, both post-value: onboarding's ONE
+	// post-setup slot — after every act and the account, right before the
+	// finishing save; never before the work, never mid-wizard — and the
+	// chat-fill banner's "Start the free trial" tap. Offers the trial with the
+	// legally-required charge disclosure, plus an access-code bypass
+	// (reviewers/testers) and a "Maybe later" that continues on Free. AI is a
+	// feature, never a gate: skipping loses no core capability.
 	//
 	// TWO checkout paths, split by capability (#97): a mobile client with an IAP
 	// bridge purchases through ITS STORE (StoreKit / Play payment sheet, store
@@ -62,6 +63,16 @@
 		 *  in-progress onboarding to survive the full-page navigation. */
 		onBeforeCheckout?: () => void;
 	} = $props();
+
+	// `onDone` must fire at most ONCE: the loading-branch escape ("Maybe later")
+	// can race the un-cancelled onMount self-skip continuation, and a double
+	// fire would run the host's finalize twice (double save, spurious errors).
+	let doneFired = false;
+	function fireDone() {
+		if (doneFired) return;
+		doneFired = true;
+		onDone();
+	}
 
 	let config = $state<PublicBillingConfig | null>(null);
 	let starting = $state(false);
@@ -210,7 +221,7 @@
 			// redeemed a code earlier) — per #97 §C an entitled user is never shown a
 			// paywall or a second purchase.
 			if (!config.enabled || subscription.aiEntitled) {
-				onDone();
+				fireDone();
 				return;
 			}
 			if (storeClient) {
@@ -225,7 +236,7 @@
 			}
 		} catch {
 			// If we can't resolve pricing, don't trap onboarding — let them through.
-			onDone();
+			fireDone();
 		}
 	});
 
@@ -273,12 +284,12 @@
 						subscription.celebrateOnEntitlement();
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 					}
-					onDone();
+					fireDone();
 				} else if (res.outcome === 'pending') {
 					// Ask to Buy: the approval lands later via the purchase-updated
 					// listener; onboarding continues on Free in the meantime.
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
-					onDone();
+					fireDone();
 				} else if (res.outcome === 'already-subscribed') {
 					// Same store, still owning the sub — its manage sheet is the one
 					// compliant affordance; never a second charge. Continue on.
@@ -319,7 +330,7 @@
 			if (res.entitled) {
 				toast.success('Subscription restored. Pendi AI is on.');
 				subscription.celebrateOnEntitlement();
-				onDone();
+				fireDone();
 			} else if (res.found) {
 				// The store has a purchase the server couldn't confirm just now —
 				// honest copy + arm the celebration for when it lands, rather than the
@@ -328,7 +339,7 @@
 				toast.info(
 					"We found your subscription but couldn't confirm it just now. Give it a moment, then tap Restore again."
 				);
-				onDone();
+				fireDone();
 			} else {
 				toast.message('No purchases to restore on this store account.');
 			}
@@ -351,7 +362,7 @@
 			await api.redeemCode(c);
 			await subscription.hydrate();
 			toast.success('You’re all set. Pendi AI is on.');
-			onDone();
+			fireDone();
 		} catch {
 			toast.error("That code didn't work. Check it and try again.");
 		} finally {
@@ -361,7 +372,7 @@
 
 	function later() {
 		skipping = true;
-		onDone();
+		fireDone();
 	}
 </script>
 

@@ -35,13 +35,14 @@
 	// with everything held client-side; the account step is the LAST step, framed
 	// as saving work they already own — never a wall in front of it. Once the
 	// account exists (email signup, or the OAuth / verified-email round trip),
-	// the flow runs STRAIGHT THROUGH: a "setting up" beat, then the app. The
-	// paywall never interjects itself anywhere in onboarding — the trial is
-	// offered only where the user reaches for it (the chat-fill banner here, the
-	// AI surfaces in the app). A signed-in arrival (logged in before onboarding)
-	// walks the same acts without the save step. The acts themselves are the
-	// shared <OnboardingWizard> (also mounted by native's /welcome/profile,
-	// which has no account step).
+	// the flow runs the ONE post-setup trial screen — after the timeline and the
+	// account, never before the work and never mid-wizard — then finishes under
+	// a "setting up" beat into the app. The trial is an offer, not a gate:
+	// skippable, and it self-skips when billing is off or the user is already
+	// entitled. A signed-in arrival (logged in before onboarding) walks the same
+	// acts and meets the same single end-of-flow trial at Finish. The acts
+	// themselves are the shared <OnboardingWizard> (also mounted by native's
+	// /welcome/profile, which has no account step).
 	const ACT_COUNT = 4;
 	// Fresh visitors: the four acts, then the account save.
 	const GUEST_STEPS = [
@@ -58,12 +59,19 @@
 	let accountDone = $state(false);
 	// The guest reached the save step (all acts done, account form on screen).
 	let atAccount = $state(false);
-	// The trial screen, shown ONLY when the user reaches for it (a Free user
-	// tapping the chat-fill banner) — never interjected by the flow itself.
+	// The trial screen opened by the user's own tap on the chat-fill banner.
 	let showTrial = $state(false);
-	// Everything was built and the account exists — the finishing save may run
-	// on its own (the OAuth / verification return, or right after email signup).
-	// Sticky across reloads via the draft, so a failed save retries.
+	// The POST-SETUP trial slot: after every act and the account, right before
+	// the finishing save — the one place the flow itself offers the trial
+	// (skippable; self-skips when billing is off or the user is entitled).
+	let postAccountTrial = $state(false);
+	// A trial decision was made somewhere (started, redeemed, or skipped) —
+	// remembered across redirects via the draft so it's never asked twice.
+	let trialSettled = $state(false);
+	// Everything was built and the account exists — the flow may run its
+	// post-setup trial + finishing save on its own (the OAuth / verification
+	// return, or right after email signup). Sticky across reloads via the
+	// draft, so a failed save retries.
 	let readyToSave = $state(false);
 	let finalizing = $state(false);
 	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
@@ -168,6 +176,8 @@
 					resumeAct = 2;
 					currentAct = 2;
 					profileSaved = true;
+					// A chat-fill early save implies the trial decision already ran.
+					trialSettled = true;
 					void subscription.hydrate();
 					restored = true;
 					hydrated = true;
@@ -189,17 +199,20 @@
 		if (draft) {
 			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
 			resumeSub = draft.sub ?? 1;
+			trialSettled = draft.trialDone ?? false;
 			if (auth.isLoggedIn && draft.readyToSave && hasPendingConsent()) {
 				// They built everything as a guest, then account CREATION took them
 				// away (OAuth hand-off, or the email-verification round trip) — the
 				// pending consent stamped at the save step is the signup-in-progress
-				// marker. The work is done and the account exists: finish the save
-				// NOW under a "setting up" beat and land them in the app. No
-				// re-asked questions, no extra Continue, no paywall in the way.
+				// marker. The work is done and the account exists: run the ONE
+				// post-setup trial screen (skippable; self-skips when already
+				// decided, entitled, or billing-off), then finish under a "setting
+				// up" beat into the app. No re-asked questions, no timeline
+				// parking, no extra Continue.
 				readyToSave = true;
 				restored = true;
 				hydrated = true;
-				void finalize();
+				runEndTrial();
 				return;
 			} else if (auth.isLoggedIn && draft.readyToSave) {
 				// A built draft, but a plain LOG IN (the "Already have an account?"
@@ -255,6 +268,7 @@
 		const meta = {
 			act: currentAct,
 			sub: currentSub,
+			trialDone: trialSettled,
 			readyToSave: atAccount || readyToSave
 		};
 		if (!hydrated || finished || profileSaved) return;
@@ -266,18 +280,20 @@
 		return () => clearTimeout(draftTimer);
 	});
 
-	// ── The trial screen (explicit reach only) ───────────────────────────────
-	// Shown when a Free user taps the chat-fill banner — never interjected. On a
-	// decision without a redirect (skip / code) the wizard re-mounts where the
-	// user was (`resumeAct`/`resumeSub` stay fresh via onActChange).
+	// ── The trial screen from the chat-fill banner (mid-wizard, by choice) ───
+	// On a decision without a redirect (skip / code) the wizard re-mounts where
+	// the user was (`resumeAct`/`resumeSub` stay fresh via onActChange); the
+	// decision settles the trial so the end-of-flow slot never asks again.
 	function resumeAfterTrial() {
 		showTrial = false;
+		trialSettled = true;
 	}
 	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
 		saveOnboardingDraft($formData, {
 			act: currentAct,
 			sub: currentSub,
+			trialDone: true,
 			readyToSave: atAccount || readyToSave
 		});
 	}
@@ -286,18 +302,42 @@
 	function goToAccount() {
 		resumeAct = ACT_COUNT;
 		atAccount = true;
-		saveOnboardingDraft($formData, { act: ACT_COUNT, readyToSave: true });
+		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: trialSettled, readyToSave: true });
 	}
 	function backToWizard() {
 		// In-memory answers live in the shell's superForm — nothing is lost.
 		atAccount = false;
 	}
-	// The finishing save, run on its own the moment the built setup and the
-	// account coexist (email signup return, OAuth hand-off return, verified-email
-	// login). Shows the "setting up" beat, then lands in the app. Failure paths
-	// drop back into the wizard: field errors at the start, a transient save
-	// error at the first-look act with one Finish to retry.
+	// ── The post-setup trial, then the one finishing save ────────────────────
+	// Runs the moment the built setup and the account coexist: right after email
+	// signup, on the OAuth / verification return, and at a signed-in member's
+	// Finish. The trial sits HERE — after the timeline act and the account,
+	// never before the work — as a skippable offer (OnboardingPayment self-skips
+	// when billing is off or the user is already entitled, so it never traps).
+	function runEndTrial() {
+		if (subscription.aiEntitled || trialSettled) {
+			void finalize();
+			return;
+		}
+		postAccountTrial = true;
+	}
+	function saveDraftBeforeEndCheckout() {
+		saveOnboardingDraft($formData, {
+			act: ACT_COUNT,
+			sub: currentSub,
+			trialDone: true,
+			readyToSave: true
+		});
+	}
+	// The finishing save. Shows the "setting up" beat, then lands in the app.
+	// Failure paths drop back into the wizard: field errors at the start, a
+	// transient save error at the first-look act with one Finish to retry.
 	async function finalize() {
+		// Re-entrancy: a double Finish click, or a stray second onDone, must not
+		// run two concurrent saves (the second would arrive consent-less).
+		if (finalizing) return;
+		postAccountTrial = false;
+		trialSettled = true;
 		finalizing = true;
 		try {
 			const result = await form.validateForm({ update: true });
@@ -424,10 +464,9 @@
 			accountDone = true;
 			atAccount = false;
 			readyToSave = true;
-			// Account made → straight into the finishing save and the app. No
-			// interstitial: the paywall never stands between a new account and
-			// their first day.
-			void finalize();
+			// Account made → the post-setup trial slot (skippable, self-skipping),
+			// then the finishing save and the app.
+			runEndTrial();
 		} else {
 			signupEmail = req.email;
 			awaitingVerification = true;
@@ -483,6 +522,12 @@
 				<p class="text-sm text-muted-foreground">Sent. Check your inbox (and spam).</p>
 			{/if}
 		</div>
+	{:else if postAccountTrial}
+		<!-- The post-setup trial: every act done, the account exists — the one
+		     place the flow offers Pendi AI. Skippable ("Maybe later"), self-skips
+		     when billing is off or the user is entitled. Deciding leads into the
+		     one finishing save below. -->
+		<OnboardingPayment onDone={finalize} onBeforeCheckout={saveDraftBeforeEndCheckout} />
 	{:else if finalizing}
 		<!-- The "setting up" beat: the built profile is being saved to the fresh
 		     account (also shown for the OAuth / verified-email return, which runs
@@ -575,7 +620,7 @@
 					exitLabel={accountDone ? 'Log in with a different account' : 'Have an account? Log in'}
 					consentSettled={profileSaved}
 					chatFillBanner={accountDone ? chatFillBanner : undefined}
-					onFinish={!accountDone ? goToAccount : readyToSave ? finalize : undefined}
+					onFinish={!accountDone ? goToAccount : runEndTrial}
 					finishLabel={!accountDone ? 'Continue' : 'Finish setup'}
 					onActChange={(a, s) => {
 						currentAct = a;

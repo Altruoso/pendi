@@ -41,9 +41,11 @@ describe('onboarding — email verification gate', () => {
 		// The account exists but onboarding never finished (only the save step ran
 		// before verification), so the gate routes back into onboarding — which
 		// restores the on-device draft and, since everything was already built,
-		// finishes the save ON ITS OWN under the "Setting up your account" beat.
-		// No re-asked questions, no extra button, no paywall: straight to the app.
+		// runs the post-setup trial slot (self-skipping when billing is off, this
+		// stack's default) and finishes the save ON ITS OWN under the "Setting up
+		// your account" beat. No re-asked questions, no timeline parking.
 		await page.waitForURL('**/onboarding');
+		await ob.passPostSetupTrial(page);
 		await expectDayView(page);
 	});
 });

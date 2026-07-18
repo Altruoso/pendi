@@ -63,8 +63,10 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		await expect(page.getByText(/Save your setup to keep this day/)).toBeVisible();
 		await ob.clickContinue(page);
 
-		// The save step is the LAST step; a single submit persists everything.
+		// The save step is the LAST step; the post-setup trial slot follows, then
+		// a single submit persists everything.
 		await ob.saveStep(page, { email: uniqueEmail('e2e-onboard'), password: MOCK_PASSWORD });
+		await ob.passPostSetupTrial(page);
 		await expectDayView(page);
 		// The saved profile must actually load into a built day plan (not the
 		// no-profile empty state) — the "Your day" cell only renders in the ready view.
@@ -145,10 +147,12 @@ test.describe('onboarding — validation gates', () => {
 		await expect(page.getByText('You must be 13 or older to use Pendi.')).toBeVisible();
 		await ob.expectGuestStep(page, 5);
 
-		// Consent given → the account is created and the one submit lands the app.
+		// Consent given → the account is created; past the post-setup trial slot
+		// the one submit lands the app.
 		await page.getByRole('checkbox', { name: /13 or older/ }).check();
 		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
 		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await ob.passPostSetupTrial(page);
 		await expectDayView(page);
 	});
 
@@ -202,7 +206,7 @@ test.describe('onboarding — abort', () => {
 	});
 });
 
-test.describe('onboarding — the trial is reachable only by choice, never interjected', () => {
+test.describe('onboarding — one post-setup trial slot, never before the work', () => {
 	test('Free member: no interstitial after act 1; the locked chat-fill banner is the road to the trial', async ({
 		page,
 		request
@@ -255,18 +259,37 @@ test.describe('onboarding — the trial is reachable only by choice, never inter
 		await ob.expectMemberStep(page, 2);
 	});
 
-	test('Guest path: creating the account runs straight to the day view — no paywall between', async ({
+	test('Guest path: the trial comes AFTER account setup, then continues on Free', async ({
 		page
 	}) => {
 		await ob.mockBilling(page, { entitled: false });
 		await ob.gotoOnboarding(page);
 		await ob.buildActs(page, { name: 'Guest Trialist', location: 'Lisbon' });
 		await ob.continueToSave(page, 2);
-		// Billing is on and the fresh account is NOT entitled — the finishing save
-		// still runs straight through. A new account's first sight is their day.
+		// Creating the account leads into the POST-SETUP trial — after the
+		// timeline act and the save, never before the user has built anything.
 		await ob.saveStep(page, { email: uniqueEmail('e2e-guest-trial'), password: MOCK_PASSWORD });
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
 		await expectDayView(page);
-		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toHaveCount(0);
+	});
+
+	test('Member path: the trial comes once, at Finish — after every act', async ({
+		page,
+		request
+	}) => {
+		await ob.mockBilling(page, { entitled: false });
+		await adoptMember(page, request, 'Finish Trialist');
+		await ob.aboutYouStep(page, { name: 'Finish Trialist', location: 'Lisbon' });
+		await ob.clickContinue(page);
+		await ob.expectMemberStep(page, 3);
+		await page.getByRole('button', { name: 'See my first day' }).click();
+		await ob.expectMemberStep(page, 4);
+		// Finish runs the same single post-setup trial slot the guest path gets.
+		await page.getByRole('button', { name: 'Finish setup' }).click();
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await expectDayView(page);
 	});
 
 	test('OAuth-shaped return: a built draft + fresh session finishes on its own — no first-look parking, no paywall', async ({
@@ -296,11 +319,13 @@ test.describe('onboarding — the trial is reachable only by choice, never inter
 		);
 		const { token } = await mintSession(request, { name: 'Oauth Returner' });
 		await page.goto(`/auth/callback?new=1#token=${encodeURIComponent(token)}`);
-		// The return finishes the save on its own: no first-look act, no extra
-		// Continue, no trial screen — the next thing the user sees is their day.
-		await expectDayView(page);
+		// The return runs the post-setup trial on its own — no first-look act, no
+		// extra Continue between OAuth and the offer…
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Finish setup' })).toHaveCount(0);
-		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toHaveCount(0);
+		// …and deciding lands straight on their day.
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await expectDayView(page);
 	});
 
 	test('a plain log in onto a built draft asks for consent instead of silently committing', async ({

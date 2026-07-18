@@ -4,11 +4,12 @@ import { expectDayView } from './helpers';
 // Page object for the build-first onboarding flow. A fresh GUEST walks the acts
 // with nothing persisted — Who you are → What you do → What you have → A first
 // look (a real generated sample day) — and only then meets the account SAVE
-// step ('Save your days'); creating the account runs the finishing save (a
-// brief "Setting up your account…" beat) straight into the day view. A
-// signed-in MEMBER (a resumed account, or an OAuth signup's return) walks the
-// same acts without the save step. The paywall never interjects itself into
-// the flow — the trial is reachable only through the chat-fill banner.
+// step ('Save your days'); creating the account leads into the ONE post-setup
+// trial screen (skippable; it self-skips when billing is off, the e2e
+// default), then the finishing save (a brief "Setting up your account…" beat)
+// into the day view. A signed-in MEMBER (a resumed account, or an OAuth
+// signup's return) walks the same acts without the save step and meets the
+// same single trial slot at Finish — never before the work, never mid-wizard.
 // Selectors lean on accessible roles/labels (and the aria-labels on the
 // icon-only commitment/goal buttons) so the tests double as a light a11y
 // check and survive copy tweaks.
@@ -144,9 +145,9 @@ export async function continueToSave(page: Page, from: 2 | 3 | 4): Promise<void>
 
 /** The save step — email + password + consent, primary button 'Continue' (a
  *  save of owned work, not a gate). The name is NEVER re-asked: act 1 already
- *  captured it. Clicking Continue creates the account and runs the finishing
- *  save straight through (a brief "Setting up your account…" beat) — no
- *  interstitial — landing on the day view. */
+ *  captured it. Clicking Continue creates the account and leads into the
+ *  post-setup trial slot; with billing off (the e2e default) it self-skips and
+ *  the finishing save lands the day view. */
 export async function saveStep(page: Page, acc: Account): Promise<void> {
 	await expectGuestStep(page, 5);
 	// Zero blank forms: the name from act 1 is carried, never re-asked.
@@ -159,11 +160,24 @@ export async function saveStep(page: Page, acc: Account): Promise<void> {
 	await page.getByRole('button', { name: 'Continue', exact: true }).click();
 }
 
+/** After account setup (or a member's Finish) the ONE post-setup trial slot
+ *  runs. With billing OFF it self-skips; with billing ON (a Dodo-configured
+ *  dev stack) the trial screen shows — continue on Free. Tolerating both lets
+ *  the suite run on either stack: wait for the skip button OR the day view,
+ *  click skip only if shown. */
+export async function passPostSetupTrial(page: Page): Promise<void> {
+	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
+	const day = page.getByRole('button', { name: 'Previous day' });
+	await expect(skip.or(day).first()).toBeVisible();
+	if (await skip.isVisible()) await skip.click();
+}
+
 /** Complete the whole guest flow from the current act (2-4) through the save
- *  step to the signed-in day view. */
+ *  step (and the post-setup trial slot) to the signed-in day view. */
 export async function finishGuest(page: Page, acc: Account, from: 2 | 3 | 4 = 2): Promise<void> {
 	await continueToSave(page, from);
 	await saveStep(page, acc);
+	await passPostSetupTrial(page);
 	await expectDayView(page);
 }
 
@@ -177,7 +191,7 @@ export async function acceptInlineConsent(page: Page): Promise<void> {
 
 /** MEMBER act 1 — fill the required fields, accept the inline consent, and
  *  continue straight onto the rest of the wizard ("What you do", step 2). No
- *  interstitial: the paywall never interjects itself into onboarding. */
+ *  interstitial here: the one trial slot sits at Finish, after every act. */
 export async function aboutYouStep(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
@@ -189,11 +203,13 @@ export async function aboutYouStep(
 }
 
 /** MEMBER flow: from "What you have" (step 3), advance to the "A first look"
- *  preview and Finish → the profile is saved and we land on the day view. */
+ *  preview and Finish → the post-setup trial slot (self-skipping with billing
+ *  off, the e2e default) → the profile is saved and we land on the day view. */
 export async function finishMember(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'See my first day' }).click();
 	await expectMemberStep(page, 4);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
+	await passPostSetupTrial(page);
 	await expectDayView(page);
 }
 
