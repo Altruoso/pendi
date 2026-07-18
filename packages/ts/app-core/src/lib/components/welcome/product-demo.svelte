@@ -376,9 +376,17 @@
 											</div>
 											<!-- Pursuit completion graphs: the real pace projection. -->
 											<div class="demo-pop widget" style="animation-delay:.6s">
-												<p class="flex items-baseline justify-between text-xs font-medium">
-													Frieren <span class="text-muted-foreground">27 of 28 eps</span>
-												</p>
+												<div class="flex items-center gap-2.5">
+													<img
+														src={frierenCover}
+														alt=""
+														loading="lazy"
+														class="h-10 w-7 shrink-0 rounded border object-cover"
+													/>
+													<p class="flex flex-1 items-baseline justify-between text-xs font-medium">
+														Frieren <span class="text-muted-foreground">27 of 28 eps</span>
+													</p>
+												</div>
 												<div class="mt-2">
 													<PursuitPace
 														points={FRIEREN_PACE}
@@ -388,9 +396,17 @@
 												</div>
 											</div>
 											<div class="demo-pop widget" style="animation-delay:1s">
-												<p class="flex items-baseline justify-between text-xs font-medium">
-													Silksong <span class="text-muted-foreground">25 of 40 hours</span>
-												</p>
+												<div class="flex items-center gap-2.5">
+													<img
+														src={silksongCover}
+														alt=""
+														loading="lazy"
+														class="h-10 w-7 shrink-0 rounded border object-cover"
+													/>
+													<p class="flex flex-1 items-baseline justify-between text-xs font-medium">
+														Silksong <span class="text-muted-foreground">25 of 40 hours</span>
+													</p>
+												</div>
 												<div class="mt-2">
 													<PursuitPace
 														points={SILKSONG_PACE}
