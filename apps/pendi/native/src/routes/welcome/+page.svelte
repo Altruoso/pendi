@@ -31,6 +31,7 @@
 
 	let signup = $state(false);
 	let error = $state('');
+	let optionsCard = $state<HTMLElement>();
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
@@ -178,7 +179,9 @@
 		{#if !canResumeLocal && !signup && !customOpen}
 			<!-- First open: the product before any form (the demo shows a real
 			     engine-built day and the chat filling a library). Anyone resuming
-			     or mid-flow skips straight to their options. -->
+			     or mid-flow skips straight to their options. "Get started" flips
+			     the card below into signup, so the walk stays demo → sign up →
+			     onboarding on native (the hosted profile wizard needs an account). -->
 			<section class="mb-10 text-center">
 				<h1 class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
 					A day that actually fits you
@@ -186,9 +189,20 @@
 				<div class="mt-6">
 					<ProductDemo />
 				</div>
+				<Button
+					size="lg"
+					class="mt-6"
+					onclick={() => {
+						signup = true;
+						optionsCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}}
+				>
+					Get started <ArrowRight class="ml-1 size-4" />
+				</Button>
 			</section>
 		{/if}
 		<div
+			bind:this={optionsCard}
 			class="relative mx-auto grid w-full gap-10 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 {IS_MOBILE
 				? 'max-w-sm'
 				: 'max-w-fit lg:grid-cols-[minmax(20rem,24rem)_auto]'}"

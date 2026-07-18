@@ -175,7 +175,7 @@
 
 		<Dialog.Footer class="gap-2">
 			<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<Button onclick={save} disabled={!selectedIds.length}>
+			<Button onclick={save} disabled={!selectedIds.length || !library}>
 				Save{selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}
 			</Button>
 		</Dialog.Footer>

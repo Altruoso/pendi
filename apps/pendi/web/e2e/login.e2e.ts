@@ -36,5 +36,10 @@ test.describe('login — email + password', () => {
 		await expect(page).toHaveURL(/\/welcome(\?|\/|$)/);
 		await expect(page.getByRole('link', { name: /Get started/ })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+		// BOTH demo scenes exist (their dots carry the scene names): the engine
+		// day actually generated — a schema-refused demo profile once silently
+		// dropped the flagship scene, and this pins it from ever regressing.
+		await expect(page.getByRole('button', { name: 'Your day' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Your library' })).toBeVisible();
 	});
 });

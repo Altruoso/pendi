@@ -1,15 +1,24 @@
 <script lang="ts">
 	// The front door for a signed-out visitor: the product demo first, words
 	// second. "Get started" walks into the build-first onboarding (the account
-	// ask stays at ITS end); returning people take the login link.
+	// ask stays at ITS end); returning people take the login link. A signed-in
+	// arrival has no business here — send them home to the real thing.
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button } from '@pendi/ui/button';
 	import { ArrowRight } from '@lucide/svelte';
+	import { auth } from '@pendi/app-core';
 	import ProductDemo from '@pendi/app-core/components/welcome/product-demo';
+
+	onMount(async () => {
+		await auth.restore();
+		if (auth.isLoggedIn) void goto(resolve('/'), { replaceState: true });
+	});
 </script>
 
 <svelte:head>
-	<title>Pendi — a day worth living</title>
+	<title>Pendi</title>
 </svelte:head>
 
 <main class="mx-auto flex min-h-svh max-w-2xl flex-col items-center px-5 py-10 text-center">

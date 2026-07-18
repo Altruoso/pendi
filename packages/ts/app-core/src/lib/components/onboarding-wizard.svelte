@@ -247,7 +247,11 @@
 	// on any other screen, and Back skips straight out of it.
 	let shaping = $state(false);
 	let shapingTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(shapingTimer));
 	function enterFirstLook() {
+		// Only when there IS a day to reveal — the sparse-data recap must never
+		// sit behind a "shaping your day" promise it can't keep.
+		if (!OnboardingProfile.safeParse($formData).success) return;
 		shaping = true;
 		clearTimeout(shapingTimer);
 		shapingTimer = setTimeout(() => (shaping = false), 1100);

@@ -10,6 +10,7 @@
 	import type { LibraryItemKind } from '@pendi/types';
 	import {
 		prefs,
+		isThemeDefaultMask,
 		themeDefaultMask,
 		MIN_MASK_OPACITY,
 		BACKGROUND_ROTATE_OPTIONS,
@@ -132,6 +133,18 @@
 		pickerOpen = false;
 	}
 
+	// Switching theme re-seeds the mask ONLY when it is still a shipped default
+	// (the user never tuned it) — Dawn's linen default over Dusk would fall to
+	// ~1.4:1 against the light foreground, and the AA guarantee only holds for
+	// the preset tuned to the active theme. A hand-tuned mask is theirs to keep.
+	function pickTheme(id: Theme) {
+		prefs.set('theme', id);
+		const bg = prefs.current.background;
+		if (bg && isThemeDefaultMask(bg.mask)) {
+			prefs.set('background', { ...bg, mask: themeDefaultMask(id) });
+		}
+	}
+
 	function patchBackground(patch: Partial<BackgroundPrefs>) {
 		const cur = prefs.current.background;
 		if (cur) prefs.set('background', { ...cur, ...patch });
@@ -158,7 +171,7 @@
 			{#each themes as t (t.id)}
 				<button
 					type="button"
-					onclick={() => prefs.set('theme', t.id)}
+					onclick={() => pickTheme(t.id)}
 					aria-pressed={prefs.current.theme === t.id}
 					class="group space-y-1.5 text-left focus-visible:outline-none"
 				>

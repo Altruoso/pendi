@@ -24,7 +24,9 @@
 		sex: 'prefer_not_to_say',
 		wake: '07:00',
 		sleep: '23:00',
-		location: { label: '' },
+		// A real label: the schema requires one, and an empty string would fail
+		// the parse and silently drop the flagship day scene (it did, once).
+		location: { label: 'Lisbon' },
 		essentials: {},
 		amenities: ['Running shoes', 'A quiet desk', 'Guitar'],
 		commitments: [
@@ -74,9 +76,10 @@
 		id: 'day' | 'chat';
 		label: string;
 	}
+	// Labels name the scene, nothing more — the frames do the showing.
 	const scenes: Scene[] = [
-		...(plan ? [{ id: 'day', label: 'A day that fits, planned for you' } as Scene] : []),
-		{ id: 'chat', label: 'Just ask, and it lands in your library' }
+		...(plan ? [{ id: 'day', label: 'Your day' } as Scene] : []),
+		{ id: 'chat', label: 'Your library' }
 	];
 
 	let active = $state(0);
@@ -121,11 +124,14 @@
 					<div class="shadow shadow--bl"></div>
 				</div>
 				<div class="inner-shadow"></div>
-				<div class="screen bg-background text-left text-foreground">
+				<!-- Inline background: devices.css hard-paints `.screen` white with
+				     higher specificity than any utility class, which reads broken in
+				     the dark themes — the style attribute outranks it. -->
+				<div class="screen text-left text-foreground" style="background: var(--background)">
 					<div class="relative h-full w-full overflow-hidden">
 						{#each scenes as scene, i (scene.id)}
 							<section
-								class="absolute inset-0 overflow-hidden px-5 pt-14 pb-6 transition-opacity duration-500 ease-out motion-reduce:transition-none {active ===
+								class="absolute inset-0 overflow-hidden px-5 pt-14 pb-6 transition-opacity duration-200 ease-out motion-reduce:transition-none {active ===
 								i
 									? 'opacity-100'
 									: 'pointer-events-none opacity-0'}"
@@ -176,7 +182,7 @@
 	</div>
 
 	{#if scenes.length > 1}
-		<p class="text-sm text-muted-foreground" aria-live="polite">{scenes[active].label}</p>
+		<p class="text-sm text-muted-foreground">{scenes[active].label}</p>
 		<div class="flex items-center gap-2">
 			{#each scenes as scene, i (scene.id)}
 				<button

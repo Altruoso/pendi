@@ -77,6 +77,17 @@ export function themeDefaultMask(theme: Theme): BackgroundMask {
 	}
 }
 
+/** Whether a mask is one of the shipped theme defaults (i.e. the user never
+ *  tuned it). A theme switch re-seeds ONLY these — a hand-tuned mask is the
+ *  user's own and survives, with the render-time opacity floor still applying. */
+export function isThemeDefaultMask(mask: BackgroundMask): boolean {
+	const themes: Theme[] = ['dawn', 'dusk', 'dark', 'light'];
+	return themes.some((t) => {
+		const d = themeDefaultMask(t);
+		return d.h === mask.h && d.s === mask.s && d.l === mask.l && d.opacity === mask.opacity;
+	});
+}
+
 /** Guard a stored background shape (old versions, hand-edited storage): anything
  *  malformed collapses to null — the plain theme — never a runtime error. */
 export function sanitizeBackground(bg: unknown): BackgroundPrefs | null {
