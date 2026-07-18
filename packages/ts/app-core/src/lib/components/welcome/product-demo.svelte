@@ -237,7 +237,13 @@
 									     not a prototype) — that also keeps the timeline's own
 									     window toggles from re-anchoring the pinned chip. Reduced
 									     motion parks on the meetup, the scene's whole point. -->
-									<div class="pointer-events-none relative mt-4 {active === i ? 'demo-pan' : ''}">
+									<!-- inert, not just pointer-dead: the timeline's own window
+									     toggles must not stay tab-reachable (Enter would re-window
+									     the axis and de-anchor the pinned avatar chip). -->
+									<div
+										inert
+										class="pointer-events-none relative mt-4 {active === i ? 'demo-pan' : ''}"
+									>
 										<DayTimeline
 											blocks={plan.blocks}
 											energyCurve={plan.energyCurve}
