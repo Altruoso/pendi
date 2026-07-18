@@ -23,7 +23,9 @@ export interface OnboardingDraftMeta {
 	act?: number;
 	/** The 1-based act-1 micro-step to resume at (the wizard clamps it). */
 	sub?: number;
-	/** The trial/subscribe step has been decided (started, redeemed, or skipped). */
+	/** LEGACY (read-only): older builds interleaved a trial step and stamped its
+	 *  decision here. Nothing writes or consults it anymore; kept so old drafts
+	 *  still parse. */
 	trialDone?: boolean;
 	/** Every act was completed and the account/save step was reached — resume at
 	 *  the finish, not back inside the acts. */

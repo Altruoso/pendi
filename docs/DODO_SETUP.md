@@ -148,9 +148,10 @@ CVC (see Dodo's test-cards doc for decline/3DS variants).
 
 ### 5.1 Trial start (happy path)
 
-Sign up a **new** user → onboarding reaches the **Payment** step → "Start 7-day
-free trial" → Dodo hosted checkout → pay with the test card → redirected to
-`/onboarding/return`. The `subscription.active` webhook lands →
+Sign up a **new** user → in onboarding, tap the chat-fill banner's **"Start the
+free trial"** (the trial screen is never interjected; the banner is the road to
+it) → "Start 7-day free trial" → Dodo hosted checkout → pay with the test card
+→ redirected to `/onboarding/return`. The `subscription.active` webhook lands →
 `tier=trial, aiEntitled=true` → a `subscription.changed` SSE pushes to the client →
 **AI unlocks live** (no refresh). Confirm `GET /api/subscription` shows
 `{"tier":"trial","aiEntitled":true,...}`.

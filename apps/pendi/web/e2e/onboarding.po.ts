@@ -4,12 +4,14 @@ import { expectDayView } from './helpers';
 // Page object for the build-first onboarding flow. A fresh GUEST walks the acts
 // with nothing persisted — Who you are → What you do → What you have → A first
 // look (a real generated sample day) — and only then meets the account SAVE
-// step ('Save your days'), followed by the trial interstitial (which self-skips
-// when billing is off, the e2e default). A signed-in MEMBER (OAuth signup or a
-// resumed account) skips the save step entirely and gets the trial ('Your
-// plan') right after act 1. Selectors lean on accessible roles/labels (and the
-// aria-labels on the icon-only commitment/goal buttons) so the tests double as
-// a light a11y check and survive copy tweaks.
+// step ('Save your days'); creating the account runs the finishing save (a
+// brief "Setting up your account…" beat) straight into the day view. A
+// signed-in MEMBER (a resumed account, or an OAuth signup's return) walks the
+// same acts without the save step. The paywall never interjects itself into
+// the flow — the trial is reachable only through the chat-fill banner.
+// Selectors lean on accessible roles/labels (and the aria-labels on the
+// icon-only commitment/goal buttons) so the tests double as a light a11y
+// check and survive copy tweaks.
 
 export const GUEST_STEPS = [
 	'Who you are',
@@ -20,7 +22,6 @@ export const GUEST_STEPS = [
 ] as const;
 export const MEMBER_STEPS = [
 	'Who you are',
-	'Your plan',
 	'What you do',
 	'What you have',
 	'A first look'
@@ -39,7 +40,7 @@ async function expectStepOf(page: Page, steps: readonly string[], n: number): Pr
 export function expectGuestStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
 	return expectStepOf(page, GUEST_STEPS, n);
 }
-export function expectMemberStep(page: Page, n: 1 | 2 | 3 | 4 | 5): Promise<void> {
+export function expectMemberStep(page: Page, n: 1 | 2 | 3 | 4): Promise<void> {
 	return expectStepOf(page, MEMBER_STEPS, n);
 }
 
@@ -143,8 +144,9 @@ export async function continueToSave(page: Page, from: 2 | 3 | 4): Promise<void>
 
 /** The save step — email + password + consent, primary button 'Continue' (a
  *  save of owned work, not a gate). The name is NEVER re-asked: act 1 already
- *  captured it. Clicking Continue creates the account; with billing off (the
- *  e2e default) the trial self-skips and the single submit lands the day view. */
+ *  captured it. Clicking Continue creates the account and runs the finishing
+ *  save straight through (a brief "Setting up your account…" beat) — no
+ *  interstitial — landing on the day view. */
 export async function saveStep(page: Page, acc: Account): Promise<void> {
 	await expectGuestStep(page, 5);
 	// Zero blank forms: the name from act 1 is carried, never re-asked.
@@ -165,33 +167,32 @@ export async function finishGuest(page: Page, acc: Account, from: 2 | 3 | 4 = 2)
 	await expectDayView(page);
 }
 
-/** MEMBER flow: after act 1 the wizard shows the Pendi AI trial ('Your plan').
- *  With billing off it self-skips; a fresh unentitled user skips it onto Free.
- *  Tolerate both: wait for the skip button OR act 2, click skip only if shown. */
-export async function passTrialStep(page: Page): Promise<void> {
-	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
-	const act2 = page.getByText(`Step 3 of 5 · ${MEMBER_STEPS[2]}`);
-	await expect(skip.or(act2).first()).toBeVisible();
-	if (await skip.isVisible()) await skip.click();
+/** A login-page signup (adoptMember's minted session) never consented at the
+ *  account form, so the wizard asks INLINE on act 1's last micro-step — tick
+ *  both boxes before leaving the act. Doubles as coverage of the inline gate. */
+export async function acceptInlineConsent(page: Page): Promise<void> {
+	await page.getByRole('checkbox', { name: /13 or older/ }).check();
+	await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
 }
 
-/** MEMBER act 1 — fill the required fields, continue, and pass the trial
- *  interstitial onto the rest of the wizard ("What you do", step 3). */
+/** MEMBER act 1 — fill the required fields, accept the inline consent, and
+ *  continue straight onto the rest of the wizard ("What you do", step 2). No
+ *  interstitial: the paywall never interjects itself into onboarding. */
 export async function aboutYouStep(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
 ): Promise<void> {
 	await fillAboutYou(page, opts);
+	await acceptInlineConsent(page);
 	await clickContinue(page);
-	await passTrialStep(page);
-	await expectMemberStep(page, 3);
+	await expectMemberStep(page, 2);
 }
 
-/** MEMBER flow: from "What you have" (step 4), advance to the "A first look"
+/** MEMBER flow: from "What you have" (step 3), advance to the "A first look"
  *  preview and Finish → the profile is saved and we land on the day view. */
 export async function finishMember(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'See my first day' }).click();
-	await expectMemberStep(page, 5);
+	await expectMemberStep(page, 4);
 	await page.getByRole('button', { name: 'Finish setup' }).click();
 	await expectDayView(page);
 }

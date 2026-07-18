@@ -68,9 +68,9 @@
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
-	// `/onboarding/return` (the Dodo checkout landing) is here too: the trial now
-	// sits mid-wizard, so an account returning from checkout hasn't saved its
-	// profile yet — without this the onboarding gate below would bounce it away
+	// `/onboarding/return` (the Dodo checkout landing) is here too: a checkout
+	// begun from the onboarding trial screen returns before the profile is
+	// saved — without this the onboarding gate below would bounce it away
 	// before the return page can process the result and resume the wizard.
 	const authRoutes = [
 		'/welcome',

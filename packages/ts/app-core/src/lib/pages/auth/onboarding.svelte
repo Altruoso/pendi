@@ -21,7 +21,8 @@
 		takePendingConsent,
 		peekPendingConsent,
 		setPendingConsent,
-		clearPendingConsent
+		clearPendingConsent,
+		hasPendingConsent
 	} from '$lib/consent.js';
 	import {
 		saveOnboardingDraft,
@@ -32,11 +33,15 @@
 	// Build first, save later. A fresh visitor walks the narrative acts (who you
 	// are → what you do → what you have → a first look at a REAL generated day)
 	// with everything held client-side; the account step is the LAST step, framed
-	// as saving work they already own — never a wall in front of it. A signed-in
-	// arrival (an OAuth signup, or a resumed signup) skips the save step and gets
-	// the trial interstitial right after the identity act, exactly as before.
-	// The acts themselves are the shared <OnboardingWizard> (also mounted by
-	// native's /welcome/profile, which has no account step).
+	// as saving work they already own — never a wall in front of it. Once the
+	// account exists (email signup, or the OAuth / verified-email round trip),
+	// the flow runs STRAIGHT THROUGH: a "setting up" beat, then the app. The
+	// paywall never interjects itself anywhere in onboarding — the trial is
+	// offered only where the user reaches for it (the chat-fill banner here, the
+	// AI surfaces in the app). A signed-in arrival (logged in before onboarding)
+	// walks the same acts without the save step. The acts themselves are the
+	// shared <OnboardingWizard> (also mounted by native's /welcome/profile,
+	// which has no account step).
 	const ACT_COUNT = 4;
 	// Fresh visitors: the four acts, then the account save.
 	const GUEST_STEPS = [
@@ -46,23 +51,20 @@
 		'A first look',
 		'Save your days'
 	];
-	// Signed-in arrivals: no save step; the trial ('Your plan') sits after act 1.
-	const MEMBER_STEPS = ['Who you are', 'Your plan', 'What you do', 'What you have', 'A first look'];
+	// Signed-in arrivals: the same acts, no save step.
+	const MEMBER_STEPS = ['Who you are', 'What you do', 'What you have', 'A first look'];
 
 	// True once an account exists (signed up or already signed in).
 	let accountDone = $state(false);
 	// The guest reached the save step (all acts done, account form on screen).
 	let atAccount = $state(false);
-	// Signed-in mid-wizard trial interstitial (after act 1), exactly as before.
+	// The trial screen, shown ONLY when the user reaches for it (a Free user
+	// tapping the chat-fill banner) — never interjected by the flow itself.
 	let showTrial = $state(false);
-	let paymentDone = $state(false);
-	// Guest path: the trial runs AFTER the account exists (it needs one), right
-	// before the final save. `trialSettled` remembers a decision across redirects.
-	let postAccountTrial = $state(false);
-	let trialSettled = $state(false);
-	// A signed-in user who built everything as a guest (OAuth / verified-email
-	// return): Finish routes through the end-of-flow trial gate, not a plain submit.
-	let endTrialPending = $state(false);
+	// Everything was built and the account exists — the finishing save may run
+	// on its own (the OAuth / verification return, or right after email signup).
+	// Sticky across reloads via the draft, so a failed save retries.
+	let readyToSave = $state(false);
 	let finalizing = $state(false);
 	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
 	let resumeAct = $state(1);
@@ -163,7 +165,6 @@
 						return;
 					}
 					form.reset({ data: existing });
-					paymentDone = true;
 					resumeAct = 2;
 					currentAct = 2;
 					profileSaved = true;
@@ -176,6 +177,9 @@
 				/* no profile yet, or offline — fall through to the draft path */
 			}
 		}
+		// Entitlement powers the chat-fill banner's variant; hydrate it whenever
+		// a session exists (it no-ops for guests).
+		if (auth.isLoggedIn) void subscription.hydrate();
 		// A draft survives every full-page departure: the guest's own reload, the
 		// OAuth signup hand-off, the email-verification round trip, and the Dodo
 		// checkout redirect. Peeked, not consumed — a browser Back to the return
@@ -184,18 +188,31 @@
 		const draft = peekOnboardingDraft();
 		if (draft) {
 			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
-			trialSettled = draft.trialDone ?? false;
-			if (auth.isLoggedIn && draft.readyToSave) {
-				// They built everything as a guest, then account creation took them
-				// away. Resume at the first-look act with one Finish (routed through
-				// the trial gate) between them and their first day. Nothing re-asked.
-				endTrialPending = true;
-				resumeAct = ACT_COUNT;
-				paymentDone = true; // the mid-wizard trial slot never re-runs here
+			resumeSub = draft.sub ?? 1;
+			if (auth.isLoggedIn && draft.readyToSave && hasPendingConsent()) {
+				// They built everything as a guest, then account CREATION took them
+				// away (OAuth hand-off, or the email-verification round trip) — the
+				// pending consent stamped at the save step is the signup-in-progress
+				// marker. The work is done and the account exists: finish the save
+				// NOW under a "setting up" beat and land them in the app. No
+				// re-asked questions, no extra Continue, no paywall in the way.
+				readyToSave = true;
+				restored = true;
+				hydrated = true;
+				void finalize();
+				return;
+			} else if (auth.isLoggedIn && draft.readyToSave) {
+				// A built draft, but a plain LOG IN (the "Already have an account?"
+				// path) — no consent was ever captured for THIS account, and a
+				// consent-less save would be rejected anyway. Resume at act 1's
+				// LAST micro-step, where the inline consent checkboxes live; from
+				// there they re-walk (and review) the built acts to Finish. Also
+				// the honest path when the account isn't the person who built the
+				// draft: nothing commits sight-unseen.
+				resumeAct = 1;
+				resumeSub = 99; // clamped by the wizard to the last micro-step
 			} else if (auth.isLoggedIn) {
-				paymentDone = draft.trialDone ?? false;
-				resumeAct = clampAct(draft.act ?? (paymentDone ? 2 : 1));
-				if (paymentDone) void subscription.hydrate();
+				resumeAct = clampAct(draft.act ?? 1);
 			} else {
 				resumeAct = clampAct(draft.act ?? 1);
 				if (draft.readyToSave) atAccount = true;
@@ -205,11 +222,23 @@
 			// (wizard unmounted) nothing reports at all — without this a reload
 			// there would persist act 1 over the draft's real position.
 			currentAct = resumeAct;
-			resumeSub = draft.sub ?? 1;
 			currentSub = resumeSub;
 		}
 		restored = true;
 		hydrated = true;
+	});
+
+	// The restore above awaits network (session, profile) with no timeout of its
+	// own — a hung request must degrade to a usable act 1, never an endless
+	// spinner. The real restore still wins whenever it lands first.
+	$effect(() => {
+		const t = setTimeout(() => {
+			if (!restored) {
+				restored = true;
+				hydrated = true;
+			}
+		}, 4000);
+		return () => clearTimeout(t);
 	});
 
 	const clampAct = (a: number) => Math.min(Math.max(a, 1), ACT_COUNT);
@@ -226,8 +255,7 @@
 		const meta = {
 			act: currentAct,
 			sub: currentSub,
-			trialDone: trialSettled || paymentDone,
-			readyToSave: atAccount || endTrialPending || postAccountTrial
+			readyToSave: atAccount || readyToSave
 		};
 		if (!hydrated || finished || profileSaved) return;
 		clearTimeout(draftTimer);
@@ -238,62 +266,49 @@
 		return () => clearTimeout(draftTimer);
 	});
 
-	// ── Signed-in mid-wizard trial (after act 1) ─────────────────────────────
-	// After act 1 validates the wizard hands control here. Show the trial screen,
-	// unless the user is already entitled (resumed / redeemed) — then just proceed.
-	function onReachTrial() {
-		resumeAct = 2;
-		// Already decided (entitled, or settled on the guest path before a failed
-		// final save bounced them back) → straight on, never a second trial ask.
-		if (subscription.aiEntitled || trialSettled) paymentDone = true;
-		else showTrial = true;
-	}
-	// The user decided on the trial screen (skipped or redeemed a code, no redirect)
-	// → re-mount the wizard at act 2.
+	// ── The trial screen (explicit reach only) ───────────────────────────────
+	// Shown when a Free user taps the chat-fill banner — never interjected. On a
+	// decision without a redirect (skip / code) the wizard re-mounts where the
+	// user was (`resumeAct`/`resumeSub` stay fresh via onActChange).
 	function resumeAfterTrial() {
 		showTrial = false;
-		resumeAct = 2;
-		paymentDone = true;
 	}
 	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
-		saveOnboardingDraft($formData, { act: 2, trialDone: true });
+		saveOnboardingDraft($formData, {
+			act: currentAct,
+			sub: currentSub,
+			readyToSave: atAccount || readyToSave
+		});
 	}
 
 	// ── Guest flow: acts first, account last ─────────────────────────────────
 	function goToAccount() {
 		resumeAct = ACT_COUNT;
 		atAccount = true;
-		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: trialSettled, readyToSave: true });
+		saveOnboardingDraft($formData, { act: ACT_COUNT, readyToSave: true });
 	}
 	function backToWizard() {
 		// In-memory answers live in the shell's superForm — nothing is lost.
 		atAccount = false;
 	}
-	// After the account exists: run the trial interstitial once (it needs an
-	// account to attach to, which is why it sits here on the guest path), then
-	// persist everything in one submit. OnboardingPayment self-skips when billing
-	// is off or the user is already entitled, so this never traps anyone.
-	function runEndTrial() {
-		if (trialSettled) {
-			void finalize();
-			return;
-		}
-		postAccountTrial = true;
-	}
-	function saveDraftBeforeEndCheckout() {
-		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: true, readyToSave: true });
-	}
+	// The finishing save, run on its own the moment the built setup and the
+	// account coexist (email signup return, OAuth hand-off return, verified-email
+	// login). Shows the "setting up" beat, then lands in the app. Failure paths
+	// drop back into the wizard: field errors at the start, a transient save
+	// error at the first-look act with one Finish to retry.
 	async function finalize() {
-		postAccountTrial = false;
-		trialSettled = true;
 		finalizing = true;
 		try {
 			const result = await form.validateForm({ update: true });
 			if (!result.valid) {
-				// Back into the wizard, where the field errors show.
-				endTrialPending = true;
+				// Back into the wizard, where the field errors show. Not sticky —
+				// a reload mid-fix must resume in the acts, not re-run this save.
+				readyToSave = false;
 				resumeAct = 1;
+				currentAct = 1;
+				resumeSub = 1;
+				currentSub = 1;
 				finalizing = false;
 				toast.error('A detail needs another look before we can save.');
 				return;
@@ -301,8 +316,8 @@
 			await persistProfile(result.data as OnboardingProfile);
 		} catch {
 			finalizing = false;
-			endTrialPending = true;
 			resumeAct = ACT_COUNT;
+			currentAct = ACT_COUNT;
 			toast.error("Couldn't save your setup just now. Please try again.");
 		}
 	}
@@ -408,7 +423,11 @@
 		if (signedIn) {
 			accountDone = true;
 			atAccount = false;
-			runEndTrial();
+			readyToSave = true;
+			// Account made → straight into the finishing save and the app. No
+			// interstitial: the paywall never stands between a new account and
+			// their first day.
+			void finalize();
 		} else {
 			signupEmail = req.email;
 			awaitingVerification = true;
@@ -461,21 +480,33 @@
 				</Button>
 			</div>
 			{#if resent}
-				<p class="text-sm text-muted-foreground">Sent — check your inbox (and spam).</p>
+				<p class="text-sm text-muted-foreground">Sent. Check your inbox (and spam).</p>
 			{/if}
 		</div>
-	{:else if postAccountTrial}
-		<!-- Guest path, account just created: the trial interstitial (it needs an
-		     account to attach to). Skippable; self-skips when billing is off or
-		     the user is already entitled. Deciding leads into the one final save. -->
-		<OnboardingPayment onDone={finalize} onBeforeCheckout={saveDraftBeforeEndCheckout} />
 	{:else if finalizing}
-		<div class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+		<!-- The "setting up" beat: the built profile is being saved to the fresh
+		     account (also shown for the OAuth / verified-email return, which runs
+		     this the moment it lands). Ends in the app. -->
+		<div
+			role="status"
+			class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center"
+		>
 			<div
-				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary"
-				aria-label="Saving your setup"
+				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+				aria-hidden="true"
 			></div>
-			<p class="text-sm text-muted-foreground">Saving your days…</p>
+			<p class="text-sm text-muted-foreground">Setting up your account…</p>
+		</div>
+	{:else if !restored}
+		<!-- Until the mount restore decides where to resume, paint nothing but a
+		     quiet beat — never a flash of act 1 (or of the wrong step). The beat
+		     itself fades in late, so the common instant path shows nothing. -->
+		<div role="status" class="quiet-loader flex min-h-[50vh] items-center justify-center">
+			<div
+				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+				aria-hidden="true"
+			></div>
+			<span class="sr-only">Loading your setup</span>
 		</div>
 	{:else if atAccount && !accountDone}
 		<!-- The save step: the LAST step. The user has already built their setup;
@@ -520,39 +551,31 @@
 			</p>
 		{/if}
 		{#if accountDone && showTrial}
-			<!-- Signed-in arrivals: invest in Pendi AI (or continue on Free). Sits
-			     between act 1 and the rest of the wizard; skippable and self-skips
-			     when billing is off. -->
-			<OnboardingPayment
-				stepLabels={MEMBER_STEPS}
-				stepIndex={1}
-				onDone={resumeAfterTrial}
-				onBeforeCheckout={saveDraftBeforeCheckout}
-			/>
+			<!-- The trial screen, reached ONLY by the user's own tap on the
+			     chat-fill banner. Skippable and self-skips when billing is off;
+			     deciding returns to the act they were on. -->
+			<OnboardingPayment onDone={resumeAfterTrial} onBeforeCheckout={saveDraftBeforeCheckout} />
 		{:else}
-			<!-- `paymentDone` re-keys the wizard so it re-mounts at the right act
-			     after the trial step, and `restored` re-keys it once the mount
-			     restore lands (props alone wouldn't reset the internal act state —
-			     for a guest neither flag ever flips, so without `restored` a mid-act
-			     reload would stay on act 1). The chat-fill runs as a floating pane
-			     OVER this form (below), so the user always sees what's recorded. -->
-			{#key `${accountDone}-${paymentDone}-${restored}`}
+			<!-- `restored` re-keys the wizard once the mount restore lands, and
+			     `accountDone` re-keys it when the account state flips (props alone
+			     wouldn't reset the internal act state — without `restored` a
+			     mid-act reload would stay on act 1). The chat-fill runs as a
+			     floating pane OVER this form (below), so the user always sees
+			     what's recorded. -->
+			{#key `${accountDone}-${restored}`}
 				<OnboardingWizard
 					{form}
 					loggedIn={auth.isLoggedIn}
 					stepLabels={accountDone ? MEMBER_STEPS : GUEST_STEPS}
 					totalActs={ACT_COUNT}
 					stepOffset={0}
-					insertedStepAfterAct={accountDone ? 1 : undefined}
 					initialAct={resumeAct}
 					initialSub={resumeSub}
-					pauseAfterAct={accountDone && !paymentDone ? 1 : undefined}
-					onPause={onReachTrial}
 					onExit={accountDone ? switchAccount : goLogin}
 					exitLabel={accountDone ? 'Log in with a different account' : 'Have an account? Log in'}
 					consentSettled={profileSaved}
 					chatFillBanner={accountDone ? chatFillBanner : undefined}
-					onFinish={!accountDone ? goToAccount : endTrialPending ? runEndTrial : undefined}
+					onFinish={!accountDone ? goToAccount : readyToSave ? finalize : undefined}
 					finishLabel={!accountDone ? 'Continue' : 'Finish setup'}
 					onActChange={(a, s) => {
 						currentAct = a;
@@ -643,3 +666,17 @@
 		</div>
 	{/if}
 {/snippet}
+
+<style>
+	/* The pre-restore beat reveals late: the common instant restore never shows
+	   a spinner blink at all. Opacity-only, so reduced-motion is respected. */
+	.quiet-loader {
+		opacity: 0;
+		animation: quiet-loader-in 200ms ease 250ms forwards;
+	}
+	@keyframes quiet-loader-in {
+		to {
+			opacity: 1;
+		}
+	}
+</style>

@@ -224,9 +224,9 @@ class AuthStore {
 			this.emailVerified = null;
 			// Drop the entitlement so the next account starts fail-closed.
 			subscription.reset();
-			// Drop any onboarding draft too — its mere PRESENCE makes the next
-			// onboarding on this device skip the trial/subscribe step, so a draft
-			// left by THIS user must never leak into the next account's flow.
+			// Drop any onboarding draft too — a leftover `readyToSave` draft would
+			// resume (or even auto-finish) THIS user's built answers into the next
+			// account's flow on this device, so it must never leak across.
 			clearOnboardingDraft();
 			// And any un-consumed consent stamp: it is THIS user's agreement, and
 			// left behind it would silently attach to the next account's profile
@@ -250,7 +250,7 @@ class AuthStore {
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to skip the next account's trial step.
+		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
 	}
@@ -288,7 +288,7 @@ class AuthStore {
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to skip the next account's trial step.
+		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
 	}

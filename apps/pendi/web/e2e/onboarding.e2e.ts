@@ -202,35 +202,32 @@ test.describe('onboarding — abort', () => {
 	});
 });
 
-test.describe('onboarding — trial gating (paid vs unpaid)', () => {
-	test('Free member: trial shows after act 1, chat-fill is locked and routes back to trial', async ({
+test.describe('onboarding — the trial is reachable only by choice, never interjected', () => {
+	test('Free member: no interstitial after act 1; the locked chat-fill banner is the road to the trial', async ({
 		page,
 		request
 	}) => {
 		await ob.mockBilling(page, { entitled: false });
 		await adoptMember(page, request, 'Free User');
-		// Billing is enabled and the user isn't entitled, so act 1 → Continue lands
-		// on the trial interstitial ('Your plan'), not auto-skipped.
+		// Billing is on and the user is NOT entitled — and act 1 → Continue still
+		// lands straight on act 2. The paywall never interjects itself.
 		await ob.fillAboutYou(page, { name: 'Free User', location: 'Lisbon' });
+		await ob.acceptInlineConsent(page);
 		await ob.clickContinue(page);
-		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
-		// Continue on Free → the rest of the wizard (step 3).
-		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
-		await ob.expectMemberStep(page, 3);
-		// The chat-fill banner is the LOCKED variant, and tapping it routes back to
-		// the trial (manual progress is untouched) instead of opening the chat.
+		await ob.expectMemberStep(page, 2);
+		// The chat-fill banner is the LOCKED variant; tapping it is the one road
+		// to the trial screen (manual progress is untouched).
 		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
 		await page.getByRole('button', { name: 'Start the free trial' }).click();
 		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		// Continue on Free → back to the act they were on, nothing lost.
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await ob.expectMemberStep(page, 2);
 	});
 
-	test('Paid member: trial auto-skips, chat-fill opens the docked pane', async ({
-		page,
-		request
-	}) => {
+	test('Paid member: chat-fill opens the docked pane', async ({ page, request }) => {
 		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
 		await adoptMember(page, request, 'Paid User');
-		// Entitled → the trial self-skips; act 1 Continue lands on act 2 (step 3).
 		await ob.aboutYouStep(page, { name: 'Paid User', location: 'Lisbon' });
 		// The entitled banner opens the docked chat pane; the form stays visible.
 		await expect(page.getByText('Rather just talk it through?')).toBeVisible();
@@ -251,24 +248,76 @@ test.describe('onboarding — trial gating (paid vs unpaid)', () => {
 		await page.getByRole('button', { name: 'Set it up with Pendi' }).click();
 		await expect(page.getByRole('region', { name: 'Set up with Pendi' })).toBeVisible();
 		// Jumping straight to the app must bounce back to onboarding — the last steps
-		// aren't done, so the gate keeps the user here.
+		// aren't done, so the gate keeps the user here (resumed past act 1: the
+		// saved row already knows who they are).
 		await page.goto('/');
 		await page.waitForURL('**/onboarding');
-		await ob.expectMemberStep(page, 3);
+		await ob.expectMemberStep(page, 2);
 	});
 
-	test('Guest path: the trial waits until AFTER the account save, then continues on Free', async ({
+	test('Guest path: creating the account runs straight to the day view — no paywall between', async ({
 		page
 	}) => {
 		await ob.mockBilling(page, { entitled: false });
 		await ob.gotoOnboarding(page);
 		await ob.buildActs(page, { name: 'Guest Trialist', location: 'Lisbon' });
 		await ob.continueToSave(page, 2);
-		// Creating the account leads into the trial interstitial (it needs an
-		// account to attach to) — never before the user has built and saved.
+		// Billing is on and the fresh account is NOT entitled — the finishing save
+		// still runs straight through. A new account's first sight is their day.
 		await ob.saveStep(page, { email: uniqueEmail('e2e-guest-trial'), password: MOCK_PASSWORD });
-		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
-		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
 		await expectDayView(page);
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toHaveCount(0);
+	});
+
+	test('OAuth-shaped return: a built draft + fresh session finishes on its own — no first-look parking, no paywall', async ({
+		page,
+		request
+	}) => {
+		await ob.mockBilling(page, { entitled: false });
+		// Build everything as a guest, up to the save step (the draft now carries
+		// readyToSave). This is the exact state an OAuth signup leaves behind.
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Oauth Returner', location: 'Lisbon' });
+		await ob.continueToSave(page, 2);
+		// The account form's social buttons persist consent BEFORE the redirect;
+		// mirror that stamp, then return exactly as the OAuth bridge would: a
+		// fresh session adopted via /auth/callback.
+		await page.evaluate(
+			([privacy, terms]) =>
+				localStorage.setItem(
+					'pendi_pending_consent',
+					JSON.stringify({
+						acceptedAt: new Date().toISOString(),
+						privacyVersion: privacy,
+						termsVersion: terms
+					})
+				),
+			['2026-06-19', '2026-06-19']
+		);
+		const { token } = await mintSession(request, { name: 'Oauth Returner' });
+		await page.goto(`/auth/callback?new=1#token=${encodeURIComponent(token)}`);
+		// The return finishes the save on its own: no first-look act, no extra
+		// Continue, no trial screen — the next thing the user sees is their day.
+		await expectDayView(page);
+		await expect(page.getByRole('button', { name: 'Finish setup' })).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toHaveCount(0);
+	});
+
+	test('a plain log in onto a built draft asks for consent instead of silently committing', async ({
+		page,
+		request
+	}) => {
+		// Same built draft, but NO consent stamp (the "Already have an account?
+		// Log in" path never touches the account form's buttons) — the return
+		// must NOT auto-save someone's built data into an arbitrary account.
+		// It resumes on act 1's last micro-step, where the consent boxes live.
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Login Returner', location: 'Lisbon' });
+		await ob.continueToSave(page, 2);
+		const { token } = await mintSession(request, { name: 'Login Returner' });
+		await page.goto(`/auth/callback#token=${encodeURIComponent(token)}`);
+		await page.waitForURL('**/onboarding');
+		await ob.expectAct1Question(page, 'A bit more, if you like');
+		await expect(page.getByRole('checkbox', { name: /13 or older/ })).toBeVisible();
 	});
 });

@@ -40,11 +40,10 @@ describe('onboarding — email verification gate', () => {
 
 		// The account exists but onboarding never finished (only the save step ran
 		// before verification), so the gate routes back into onboarding — which
-		// restores the on-device draft and resumes at the first-look act, with the
-		// consent captured at sign-up still applying. One Finish lands the app.
+		// restores the on-device draft and, since everything was already built,
+		// finishes the save ON ITS OWN under the "Setting up your account" beat.
+		// No re-asked questions, no extra button, no paywall: straight to the app.
 		await page.waitForURL('**/onboarding');
-		await ob.expectMemberStep(page, 5);
-		await page.getByRole('button', { name: 'Finish setup' }).click();
 		await expectDayView(page);
 	});
 });

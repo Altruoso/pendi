@@ -42,9 +42,6 @@
 		totalActs,
 		initialAct = 1,
 		initialSub = 1,
-		insertedStepAfterAct,
-		pauseAfterAct,
-		onPause,
 		saveError = '',
 		onExit,
 		exitLabel = 'Use a different account',
@@ -60,23 +57,13 @@
 		stepLabels: string[];
 		stepOffset?: number;
 		/** How many acts this wizard runs. Defaults to `stepLabels.length - stepOffset`
-		 *  (the contiguous case). The web shell interleaves non-act steps (the trial
-		 *  screen / the account save) into `stepLabels`, so it passes the real act
-		 *  count explicitly. */
+		 *  (the contiguous case). The web shell appends a non-act step (the account
+		 *  save) to `stepLabels`, so it passes the real act count explicitly. */
 		totalActs?: number;
-		/** Which act to start on (a shell resumes mid-wizard after trial/redirects). */
+		/** Which act to start on (a shell resumes mid-wizard after redirects). */
 		initialAct?: number;
 		/** Which act-1 micro-step to start on (draft resume; clamped internally). */
 		initialSub?: number;
-		/** A non-act step sits in `stepLabels` right after this act (web signed-in:
-		 *  the trial step after act 1). Acts beyond it shift one slot in the progress
-		 *  line, so Back to act 1 still reads "step 1", not the trial step. */
-		insertedStepAfterAct?: number;
-		/** After this act validates, hand control back to the shell instead of
-		 *  advancing — the web shell shows the trial screen here, then re-mounts the
-		 *  wizard at `initialAct`. Native/local leave it unset (no interruption). */
-		pauseAfterAct?: number;
-		onPause?: () => void;
 		saveError?: string;
 		/** Optional bail-out: leave onboarding without finishing (e.g. sign out to
 		 *  log in with a different account). Shown as a subtle header link — the
@@ -153,10 +140,7 @@
 	let act = $state(initialAct);
 	let sub = $state(Math.min(Math.max(initialSub, 1), SUB_COUNT));
 	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
-	// Acts past an interleaved non-act step (the trial) shift one slot in the bar.
-	const globalStep = $derived(
-		stepOffset + act + (insertedStepAfterAct != null && act > insertedStepAfterAct ? 1 : 0)
-	);
+	const globalStep = $derived(stepOffset + act);
 	$effect(() => {
 		onActChange?.(act, sub);
 	});
@@ -230,13 +214,6 @@
 				sub = subFor(failing[0]);
 				return;
 			}
-		}
-		// Web trial interstitial: once this act validates, hand back to the shell
-		// (which paints the trial screen, then re-mounts the wizard at `initialAct`)
-		// instead of advancing. `pauseAfterAct` is unset everywhere else.
-		if (pauseAfterAct != null && act === pauseAfterAct) {
-			onPause?.();
-			return;
 		}
 		if (act === actCount - 1) enterFirstLook();
 		act = Math.min(act + 1, actCount);

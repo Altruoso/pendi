@@ -15,7 +15,6 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
-	import StepProgress from '@pendi/ui/step-progress';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import {
@@ -39,10 +38,12 @@
 	import type { ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './billing/subscription-block.svelte';
 
-	// The onboarding Payment step (new signups only). Offers Pendi AI's free trial
-	// with the legally-required charge disclosure, plus an access-code bypass
-	// (reviewers/testers) and a "Maybe later" that continues on Free. AI is a
-	// feature, never a gate: skipping loses no core capability.
+	// The Pendi AI trial screen. Never interjected into a flow: onboarding shows
+	// it only when the user reaches for it (the chat-fill banner's "Start the
+	// free trial"). Offers the trial with the legally-required charge
+	// disclosure, plus an access-code bypass (reviewers/testers) and a "Maybe
+	// later" that continues on Free. AI is a feature, never a gate: skipping
+	// loses no core capability.
 	//
 	// TWO checkout paths, split by capability (#97): a mobile client with an IAP
 	// bridge purchases through ITS STORE (StoreKit / Play payment sheet, store
@@ -52,20 +53,14 @@
 	// guideline violation, so it retries instead.
 	let {
 		onDone,
-		onBeforeCheckout,
-		stepLabels = [],
-		stepIndex = 0
+		onBeforeCheckout
 	}: {
-		/** Continue past the trial step — called on skip and on a successful code
+		/** Continue past the trial screen — called on skip and on a successful code
 		 *  redeem. (Starting the trial navigates out to hosted checkout instead.) */
 		onDone: () => void;
 		/** Called right before the checkout redirect, so the host can persist the
 		 *  in-progress onboarding to survive the full-page navigation. */
 		onBeforeCheckout?: () => void;
-		/** Full progress-bar labels (so the bar matches the wizard's), or [] to hide. */
-		stepLabels?: string[];
-		/** 0-based index of THIS (payment) step within stepLabels. */
-		stepIndex?: number;
 	} = $props();
 
 	let config = $state<PublicBillingConfig | null>(null);
@@ -375,10 +370,6 @@
      continues past this step), show a neutral loader so no upsell flashes. -->
 {#if config?.enabled}
 	<div class="space-y-8">
-		{#if stepLabels.length}
-			<StepProgress steps={stepLabels} current={stepIndex + 1} minFill={0.2} encouraging />
-		{/if}
-
 		<header class="space-y-3">
 			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
 				<Sparkles class="size-6 text-primary" />
@@ -461,7 +452,7 @@
 					aria-live="polite"
 				>
 					<div
-						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary"
+						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
 						aria-label="Loading the store offer"
 					></div>
 				</div>
@@ -624,10 +615,15 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex min-h-40 items-center justify-center" aria-live="polite">
+	<!-- Loading (or about to self-skip). The escape must exist HERE too: a slow
+	     config fetch would otherwise trap the user with no back and no skip. -->
+	<div class="flex min-h-40 flex-col items-center justify-center gap-6" aria-live="polite">
 		<div
-			class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary"
+			class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
 			aria-label="Loading"
 		></div>
+		<Button type="button" variant="ghost" onclick={later} disabled={skipping}>
+			Maybe later, continue on Free
+		</Button>
 	</div>
 {/if}
