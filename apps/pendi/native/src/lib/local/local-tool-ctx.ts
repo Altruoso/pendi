@@ -9,6 +9,7 @@ import {
 	TmdbClient,
 	TvmazeClient,
 	fetchReleases,
+	mediaDetail,
 	searchMedia,
 	type MediaProviders
 } from '@pendi/media-providers';
@@ -135,7 +136,11 @@ export function makeLocalToolCtx(
 				const q = query.trim();
 				if (q.length < 2) return { results: [], providers: [] };
 				return searchMedia(mediaProviders, q, kind);
-			}
+			},
+			// Rich detail for track_media's count heal — the same lookup the
+			// manual track path runs (null for providers without a detail API).
+			detail: (provider, externalId, kind) =>
+				mediaDetail(mediaProviders, provider, externalId, kind)
 		},
 		weather: {
 			// Keyless on-device weather (Open-Meteo via Tauri fetch) is Phase 2;

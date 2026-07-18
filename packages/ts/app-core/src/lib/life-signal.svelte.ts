@@ -43,6 +43,7 @@ export const TOOL_ANCHOR_FALLBACK: Record<string, ChatCardAnchor> = {
 	// Tracked media / library
 	track_media: 'media',
 	untrack_media: 'media',
+	mark_watched: 'media',
 	// Pursuits
 	create_pursuit: 'pursuit',
 	update_pursuit: 'pursuit',

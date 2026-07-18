@@ -2,13 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Response } from 'express';
-import type {
-  ChatCard,
-  HealthSnapshot,
-  MediaKind,
-  MediaSearchResponse,
-  OnboardingProfile,
-} from '@pendi/types';
+import type { ChatCard, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import { dedupeSearchResults } from '@pendi/media-providers';
 import {
   buildContextBlock,
@@ -19,6 +13,7 @@ import {
   HISTORY_LIMIT,
   type ChatSink,
   type ClientClock,
+  type MediaSearchPort,
   type ToolCtx,
 } from '@pendi/agent';
 import { ProfileRepository } from '../profile/profile.repository';
@@ -308,10 +303,7 @@ export class ChatService {
    * answer in time (closed tab, old client) costs one extra server-side
    * keyless pass — never a stalled or thinner turn.
    */
-  private hybridMediaSearch(
-    userId: string,
-    sink: ChatSink,
-  ): { search: (q: string, k?: MediaKind) => Promise<MediaSearchResponse> } {
+  private hybridMediaSearch(userId: string, sink: ChatSink): MediaSearchPort {
     return {
       search: async (query, kind) => {
         const [keyed, client] = await Promise.all([
@@ -326,6 +318,11 @@ export class ChatService {
           providers: [...new Set([...keyed.providers, ...keyless.providers])],
         };
       },
+      // Detail stays server-side either way (keyed or keyless providers alike
+      // answer a direct id lookup fine from here) — only search needs the
+      // browser's IP for rate-bucket relief.
+      detail: (provider, externalId, kind) =>
+        this.media.detail(provider, externalId, kind),
     };
   }
 

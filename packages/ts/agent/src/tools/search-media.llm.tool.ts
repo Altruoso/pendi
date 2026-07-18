@@ -1,6 +1,6 @@
 import { MediaKind, type MediaSearchResult } from "@pendi/types";
 import { z } from "zod";
-import { mediaPickerCard } from "./cards";
+import { mediaPickerCard, presentMeta } from "./cards";
 import type { LlmTool } from "./types";
 
 const Input = z.object({
@@ -9,15 +9,9 @@ const Input = z.object({
   kind: MediaKind.optional(),
 });
 
-/** Present-only episodes/hours meta, flattened onto the match so the model can
- *  talk runtime without a second lookup. */
-function metaOf(r: MediaSearchResult): Record<string, number> {
-  return Object.fromEntries(
-    Object.entries(r.meta ?? {}).filter(([, v]) => v != null),
-  ) as Record<string, number>;
-}
-
-/** The model-facing match shape (the picker card is UI-only on top of this). */
+/** The model-facing match shape (the picker card is UI-only on top of this).
+ *  Counts flatten on top so the model can talk runtime without a second
+ *  lookup — `track_media` accepts them back the same flattened way. */
 function matchOf(r: MediaSearchResult) {
   return {
     provider: r.provider,
@@ -26,7 +20,7 @@ function matchOf(r: MediaSearchResult) {
     title: r.title,
     ...(r.year != null ? { year: r.year } : {}),
     ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}),
-    ...metaOf(r),
+    ...presentMeta(r),
   };
 }
 
