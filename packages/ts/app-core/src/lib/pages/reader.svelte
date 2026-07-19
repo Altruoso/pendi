@@ -5,6 +5,10 @@
 	// article's original link and coming back would snap the list to the top.
 	// Module scope on purpose: it survives the component, not the app session.
 	let savedPaneScroll = 0;
+	// The identity that saved it (user id, or 'local' for on-device) — checked
+	// before restoring, so one account's offset never leaks into another
+	// account's first visit after an in-tab logout/login switch.
+	let savedPaneScrollOwner: string | null = null;
 </script>
 
 <script lang="ts">
@@ -223,21 +227,32 @@
 	// whichever container actually scrolls the list.
 	let listPane = $state<HTMLElement | null>(null);
 
-	// One-shot restore of the pane's position, captured at init (the live var
-	// keeps tracking below): wait for the first page of items to render so the
-	// pane has the height to scroll back to, then hand control to the user.
-	// On the narrow layout the section doesn't scroll, so this is a no-op.
-	let restorePaneScroll = savedPaneScroll;
+	// One-shot restore of the pane's position: wait for the first page of items
+	// to render so the pane has the height to scroll back to, then hand control
+	// to the user. Only for the identity that saved it — a stale offset from a
+	// different account in the same SPA session is discarded, so a fresh login's
+	// first visit starts at the top. The check runs here, not at init, because
+	// auth.restore() hasn't settled yet when the component initializes; items
+	// render only after it has (and the pane only renders signed-in or local,
+	// so 'local' is on-device mode, never a hosted guest). On the narrow
+	// layout the section doesn't scroll, so this is a no-op.
+	const paneOwner = () => auth.user?.id ?? 'local';
+	let paneRestorePending = true;
 	$effect(() => {
 		const el = listPane;
-		if (!el || !restorePaneScroll || !scopedItems.length) return;
-		el.scrollTop = restorePaneScroll;
-		restorePaneScroll = 0;
+		if (!el || !paneRestorePending || !scopedItems.length) return;
+		paneRestorePending = false;
+		if (savedPaneScroll > 0 && savedPaneScrollOwner === paneOwner()) {
+			el.scrollTop = savedPaneScroll;
+		}
 	});
 	$effect(() => {
 		const el = listPane;
 		if (!el) return;
-		const onScroll = () => (savedPaneScroll = el.scrollTop);
+		const onScroll = () => {
+			savedPaneScroll = el.scrollTop;
+			savedPaneScrollOwner = paneOwner();
+		};
 		el.addEventListener('scroll', onScroll, { passive: true });
 		return () => el.removeEventListener('scroll', onScroll);
 	});
