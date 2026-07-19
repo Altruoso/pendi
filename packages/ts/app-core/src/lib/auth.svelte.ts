@@ -130,8 +130,9 @@ class AuthStore {
 		this.user = { id: user.id, email: user.email, name: user.name };
 		this.emailVerified = user.emailVerified ?? null;
 		this.loaded = true;
-		// Register this device for push (native FCM/APNs). No-op on web/on-device;
-		// fire-and-forget so a permission prompt never blocks the auth flow.
+		// Re-register this device for push (native FCM/APNs) — only when the user
+		// already turned push on in settings; login itself never shows the OS
+		// permission prompt. Fire-and-forget so it never blocks the auth flow.
 		void notifications.registerIfEnabled();
 		// Pull the hosted-AI entitlement so the paywall/upsell surfaces know
 		// whether this user has AI, THEN flush any store receipts that arrived
@@ -157,6 +158,8 @@ class AuthStore {
 					name: data.user.name
 				};
 				this.emailVerified = data.user.emailVerified ?? null;
+				// Same as adopt(): quiet native re-registration only when the user
+				// already opted in — never an OS prompt on session restore.
 				void notifications.registerIfEnabled();
 				// Hydrate the hosted-AI entitlement for the restored session, then
 				// flush store receipts buffered before the session was back (same

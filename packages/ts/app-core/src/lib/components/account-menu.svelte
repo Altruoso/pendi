@@ -31,6 +31,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { fetchAvatarUrl, initialsFromName } from '$lib/avatar.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
 	import { health } from '$lib/health.svelte.js';
@@ -57,6 +58,10 @@
 
 	let confirmOpen = $state(false);
 	let busy = $state(false);
+	// On-device "logging out" only parks the local profile (resumable from
+	// /welcome) — nothing is deleted — so the row reads "Switch profile" there
+	// instead of a destructive-looking "Log out".
+	const onDevice = runtime.mode() === 'on-device';
 	// Whether the user has a saved profile yet. "Recreate schedule" rebuilds the
 	// standing schedule FROM that profile, so before onboarding creates one there
 	// is nothing to rebuild — offering it just yields "Couldn't recreate your
@@ -168,12 +173,21 @@
 		// Only when there's a profile to rebuild from (see hasProfile).
 		if (hasProfile)
 			rows.push({ id: 'recreate', label: 'Recreate schedule', sfSymbol: 'arrow.clockwise' });
-		rows.push({
-			id: 'logout',
-			label: 'Log out',
-			sfSymbol: 'rectangle.portrait.and.arrow.right',
-			destructive: true
-		});
+		rows.push(
+			onDevice
+				? {
+						id: 'logout',
+						label: 'Switch profile',
+						detail: 'Your data stays here. Come back anytime.',
+						sfSymbol: 'rectangle.portrait.and.arrow.right'
+					}
+				: {
+						id: 'logout',
+						label: 'Log out',
+						sfSymbol: 'rectangle.portrait.and.arrow.right',
+						destructive: true
+					}
+		);
 		return rows;
 	});
 
@@ -453,13 +467,29 @@
 
 	<div class="my-1 border-t"></div>
 
-	<button
-		type="button"
-		onclick={logout}
-		class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm text-destructive transition-colors hover:bg-muted"
-	>
-		<LogOut class="size-4" /> Log out
-	</button>
+	{#if onDevice}
+		<button
+			type="button"
+			onclick={logout}
+			class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+		>
+			<LogOut class="size-4 shrink-0 text-muted-foreground" />
+			<span class="min-w-0">
+				Switch profile
+				<span class="block text-xs text-muted-foreground">
+					Your data stays here. Come back anytime.
+				</span>
+			</span>
+		</button>
+	{:else}
+		<button
+			type="button"
+			onclick={logout}
+			class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm text-destructive transition-colors hover:bg-muted"
+		>
+			<LogOut class="size-4" /> Log out
+		</button>
+	{/if}
 {/snippet}
 
 <!-- The account menu — one adaptive surface for every platform: a native
@@ -485,11 +515,13 @@
 	description="This rebuilds your standing schedule from your current commitments, goals and amenities. It clears upcoming day-by-day changes and any custom edits — past days are untouched. There's no undo."
 	class="sm:max-w-md"
 >
+	<!-- AlertDialog semantics: the irreversible action carries the destructive
+	     weight, and Cancel is the safe, plain default. -->
 	<div class="flex justify-end gap-2 px-2 pt-3">
-		<Button type="button" variant="ghost" disabled={busy} onclick={() => (confirmOpen = false)}>
+		<Button type="button" variant="outline" disabled={busy} onclick={() => (confirmOpen = false)}>
 			Cancel
 		</Button>
-		<Button type="button" disabled={busy} onclick={recreate}>
+		<Button type="button" variant="destructive" disabled={busy} onclick={recreate}>
 			{#if busy}
 				<RefreshCw class="size-4 animate-spin" />
 			{:else}

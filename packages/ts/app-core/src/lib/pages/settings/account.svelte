@@ -36,6 +36,8 @@
 	async function logout() {
 		// auth.logout() rejects on-device (no server session to end); its own
 		// finally clears local state, so navigate regardless (lands on /welcome).
+		// On-device this parks the local profile — resumable from /welcome, never
+		// deleted — which is why the button reads "Switch profile" there.
 		try {
 			await auth.logout();
 		} catch {
@@ -58,13 +60,14 @@
 	<div class="min-w-0">
 		<p class="font-medium">{onDevice ? 'On this device' : 'Signed in'}</p>
 		{#if onDevice}
-			<p class="truncate text-sm text-muted-foreground">Nothing leaves this device.</p>
+			<p class="truncate text-sm text-muted-foreground">Your data stays here. Come back anytime.</p>
 		{:else}
 			<p class="truncate text-sm text-muted-foreground">{auth.user?.email}</p>
 		{/if}
 	</div>
 	<Button variant="outline" size="sm" onclick={logout}>
-		<LogOut class="size-4" /> Log out
+		<LogOut class="size-4" />
+		{onDevice ? 'Switch profile' : 'Log out'}
 	</Button>
 </div>
 

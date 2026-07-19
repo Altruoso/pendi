@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { resolvePath } from '$lib/resolve.js';
@@ -16,14 +17,31 @@
 		ShieldAlert,
 		Library,
 		CreditCard,
-		ChevronRight
+		ChevronRight,
+		Sunrise
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { health } from '$lib/health.svelte.js';
+	import { notifications } from '$lib/notifications.svelte.js';
+	import { prefs, THEME_LABELS } from '$lib/prefs.svelte.js';
+	import { subscription } from '$lib/subscription.svelte.js';
+
+	const onDevice = runtime.mode() === 'on-device';
+	const serverBacked = runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
+	const isNative = !!runtime.notifications();
+
+	onMount(() => {
+		// Web push state lives in the service worker — a local read (no fetch),
+		// so the Notifications row can say On/Off honestly on first paint.
+		if (serverBacked && !isNative) void notifications.refreshWebState().catch(() => {});
+	});
+
 	const sections: {
 		href: Pathname;
+		/** Optional query suffix appended at navigation (e.g. a sub-tab deep link). */
+		search?: string;
 		icon: Component;
 		title: string | (() => string);
 		/** Optional trailing status hint (e.g. Health → "Connected"). */
@@ -34,19 +52,35 @@
 			icon: User,
 			title: 'Personal details'
 		},
-		// The day-shaping "you" now lives in Life > You: About you (wake/sleep/
-		// social battery/bio), How you focus, Essentials, and Pendi's read on you.
-		// Commitments, Amenities and Hobbies live there too. Settings keeps only
-		// the identity the user alone defines (above).
+		{
+			// The day-shaping "you" now lives in Life > You: About you (wake/sleep/
+			// social battery/bio), How you focus, Essentials, and Pendi's read on
+			// you. Commitments, Amenities and Hobbies live there too. Settings keeps
+			// only the identity the user alone defines (above) — this row signposts
+			// the way for anyone who comes looking here.
+			href: '/life',
+			search: '?tab=you',
+			icon: Sunrise,
+			title: 'About your days',
+			value: () => 'In Life › You'
+		},
 		{
 			href: '/settings/appearance',
 			icon: Palette,
-			title: 'Appearance & accessibility'
+			title: 'Appearance & accessibility',
+			value: () => THEME_LABELS[prefs.current.theme]
 		},
 		{
 			href: '/settings/notifications',
 			icon: Bell,
-			title: 'Notifications'
+			title: 'Notifications',
+			value: () => {
+				// Push is a server-backed thing; on-device/BYOK the page only holds
+				// local nudge preferences, so no On/Off badge there.
+				if (!serverBacked) return undefined;
+				const on = isNative ? notifications.nativeEnabled : notifications.webEnabled;
+				return on ? 'On' : 'Off';
+			}
 		},
 		{
 			href: '/settings/library',
@@ -70,7 +104,16 @@
 			// it's filtered out below.
 			href: '/settings/subscription',
 			icon: CreditCard,
-			title: 'Subscription'
+			title: 'Subscription',
+			value: () => {
+				if (!subscription.loaded) return undefined;
+				if (subscription.status === 'grace' || subscription.hasBillingWarning)
+					return 'Payment issue';
+				if (subscription.status === 'canceled' || subscription.cancelAtPeriodEnd)
+					return 'Ends soon';
+				if (!subscription.aiEntitled) return 'Free';
+				return subscription.tier === 'trial' ? 'Free trial' : 'Pendi AI';
+			}
 		},
 		{
 			href: '/settings/about',
@@ -80,7 +123,8 @@
 		{
 			href: '/settings/account',
 			icon: ShieldAlert,
-			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account')
+			title: () => (runtime.mode() === 'on-device' ? 'This device' : 'Account'),
+			value: () => auth.user?.email ?? undefined
 		}
 	];
 
@@ -96,7 +140,9 @@
 
 	async function logout() {
 		// auth.logout() rejects on-device (no server session); its finally clears
-		// local state, so navigate regardless — lands on /welcome.
+		// local state, so navigate regardless — lands on /welcome. On-device this
+		// parks the local profile (resumable from /welcome), it deletes nothing —
+		// hence the "Switch profile" label.
 		try {
 			await auth.logout();
 		} catch {
@@ -113,7 +159,9 @@
 			{auth.user?.email ? `Signed in as ${auth.user.email}.` : 'Everything stays on this device.'}
 		</p>
 	</div>
-	<Button variant="ghost" size="sm" onclick={logout}>Log out</Button>
+	<Button variant="ghost" size="sm" onclick={logout}>
+		{onDevice ? 'Switch profile' : 'Log out'}
+	</Button>
 </header>
 
 <!-- One grouped card of single-line rows — the destination pages explain
@@ -123,7 +171,7 @@
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
 		<button
 			type="button"
-			onclick={() => goto(resolvePath(s.href))}
+			onclick={() => goto(resolvePath(s.href) + (s.search ?? ''))}
 			class="flex w-full items-center gap-3.5 p-3.5 text-left transition-colors hover:bg-muted/50"
 		>
 			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -131,7 +179,7 @@
 			</span>
 			<p class="min-w-0 flex-1 truncate font-medium">{text(s.title)}</p>
 			{#if s.value?.()}
-				<span class="shrink-0 text-sm text-muted-foreground">{s.value()}</span>
+				<span class="max-w-[45%] truncate text-sm text-muted-foreground">{s.value()}</span>
 			{/if}
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
