@@ -74,13 +74,17 @@
 	const from = shiftDay(end, -(WINDOW_DAYS - 1));
 
 	/** A derived tracker whose spec is one plain signal (no group, no filter,
-	 *  at most one source) — servable from the SAME signal-series cache the
-	 *  reverse mini-views (rhythm rows, pursuit cards) already share. */
+	 *  at most one source, folded by plain `sum`) — servable from the SAME
+	 *  signal-series cache the reverse mini-views (rhythm rows, pursuit cards)
+	 *  already share. Any other fold (`any`/`distinct` clamp even a single
+	 *  source to presence) must go through the server-computed derived series
+	 *  so the row always matches the tracker's canonical fold rule. */
 	function simpleSignal(
 		t: Tracker
 	): { system: TrackerSystem; metric: string; ref?: string } | null {
 		const spec = t.signal;
 		if (!spec || spec.groupId) return null;
+		if ((spec.aggregate ?? 'sum') !== 'sum') return null;
 		const srcs = spec.sources ?? [];
 		if (srcs.length === 0) return { system: spec.system, metric: spec.metric };
 		if (srcs.length === 1 && !srcs[0].filter)

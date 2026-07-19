@@ -153,7 +153,9 @@
 	});
 </script>
 
-<div class={cn('inline-flex touch-none flex-col items-center', className)}>
+<!-- touch-none only while draggable: a read-only ring must never be a
+     scroll dead-zone under a phone thumb. -->
+<div class={cn('inline-flex flex-col items-center', interactive && 'touch-none', className)}>
 	<svg
 		bind:this={svgEl}
 		viewBox="0 0 {size} {size}"
@@ -314,8 +316,13 @@
 	</svg>
 
 	<!-- The exact times, live, in the user's clock format — the ring is the one
-	     control, so its numbers must stay readable without a second field. -->
-	<p class="mt-2 text-center text-sm text-muted-foreground" aria-hidden="true">
+	     control, so its numbers must stay readable without a second field.
+	     Hidden from AT only while the slider handles carry aria-valuetext; in
+	     read-only mode this caption IS the accessible source of the times. -->
+	<p
+		class="mt-2 text-center text-sm text-muted-foreground"
+		aria-hidden={interactive ? 'true' : undefined}
+	>
 		<span class="font-medium text-foreground">{sleepLabel}</span>
 		{fmtClock(sleep)}
 		<span class="px-1 text-border">·</span>

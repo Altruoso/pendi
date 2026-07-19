@@ -54,7 +54,9 @@
 			ariaLabel="Daily counts over the last {windowDays} days"
 		/>
 		<div class="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
-			<span class="shrink-0">{fmtShort(pts[0].key)} – today</span>
+			<span class="shrink-0">
+				{fmtShort(pts[0].key)} – {end === todayISO() ? 'today' : fmtShort(pts[pts.length - 1].key)}
+			</span>
 			<span class="truncate text-right">{statLine}</span>
 		</div>
 	{:else}
