@@ -30,6 +30,9 @@
 			? formatClock(d)
 			: d.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 	}
+
+	// Unread rows lean forward a little: bolder title, full-ink preview.
+	const hasUnread = $derived(summary.unread > 0);
 </script>
 
 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
@@ -54,7 +57,9 @@
 	{/if}
 	<div class="min-w-0 flex-1">
 		<div class="flex items-center gap-2">
-			<p class="min-w-0 flex-1 truncate text-sm font-medium">{summary.title}</p>
+			<p class={['min-w-0 flex-1 truncate text-sm', hasUnread ? 'font-semibold' : 'font-medium']}>
+				{summary.title}
+			</p>
 			{#if summary.lastActivityAt}
 				<span class="shrink-0 text-[10px] tabular-nums text-muted-foreground">
 					{ago(summary.lastActivityAt)}
@@ -62,8 +67,13 @@
 			{/if}
 		</div>
 		<div class="flex items-center gap-2">
-			<p class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-				{summary.lastPreview || (summary.kind === 'ai' ? '' : 'No messages yet — say hi')}
+			<p
+				class={[
+					'min-w-0 flex-1 truncate text-xs',
+					hasUnread ? 'text-foreground' : 'text-muted-foreground'
+				]}
+			>
+				{summary.lastPreview || (summary.kind === 'ai' ? '' : 'No messages yet. Say hi')}
 			</p>
 			{#if summary.unread > 0}
 				<span

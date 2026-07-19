@@ -1,10 +1,29 @@
-import { SvelteMap } from 'svelte/reactivity';
-import type { ConversationSummary, Message, ReactionKind, ReactionSummary } from '@pendi/types';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import type {
+	ConversationSummary,
+	Message,
+	MessageMedia,
+	ReactionKind,
+	ReactionSummary,
+	SendAttachment
+} from '@pendi/types';
 import { api } from './api.js';
 import { connectLive, onLive } from './live.js';
 
 const PAGE = 30;
 const TMP = 'tmp-';
+
+/** A failed optimistic send, kept in memory so its bubble can offer retry/discard. */
+export interface FailedSend {
+	conversationId: string;
+	kind: 'dm' | 'circle';
+	/** The friend's userId (dm) or the circleId (circle) — the send target. */
+	targetId: string;
+	/** The exact request body — retried verbatim (clientMsgId makes it dedupe-safe). */
+	body: { text: string; attachments: SendAttachment[]; replyToIds?: string[]; clientMsgId: string };
+	/** The optimistic bubble's local previews — revoked on discard or send success. */
+	previews: MessageMedia[];
+}
 
 /**
  * The unified chat state: the conversation list (summaries) plus the currently
@@ -33,6 +52,10 @@ class Conversations {
 	threadLoading = $state(false);
 
 	#cache = new Map<string, Message[]>();
+	/** Failed optimistic sends by clientMsgId — their bubbles offer retry/discard. */
+	#failed = new SvelteMap<string, FailedSend>();
+	/** clientMsgIds with a retry in flight (renders those bubbles as pending again). */
+	#retrying = new SvelteSet<string>();
 	#started = false;
 	#unsubs: (() => void)[] = [];
 	#refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -261,7 +284,12 @@ class Conversations {
 		try {
 			const page = await api.getMessages(conversationId, undefined, PAGE);
 			if (this.activeId !== conversationId) return; // switched away mid-fetch
-			this.#commit(conversationId, page.messages);
+			// Failed optimistic sends live only on this client — carry their bubbles
+			// over when the fresh first page replaces the cache.
+			const kept = (this.#cache.get(conversationId) ?? []).filter(
+				(m) => m.clientMsgId && this.#failed.has(m.clientMsgId)
+			);
+			this.#commit(conversationId, kept.length ? this.#merge(page.messages, kept) : page.messages);
 			this.threadHasMore = page.hasMore;
 			void this.markRead(conversationId);
 		} catch {
@@ -314,6 +342,57 @@ class Conversations {
 		);
 	}
 
+	// ── Failed sends (kept in memory so the typed message is never lost) ────────
+
+	/** Flip an optimistic send to failed — its bubble stays, offering retry/discard. */
+	markFailed(entry: FailedSend): void {
+		this.#failed.set(entry.body.clientMsgId, entry);
+	}
+
+	isFailed(clientMsgId?: string): boolean {
+		return !!clientMsgId && this.#failed.has(clientMsgId);
+	}
+
+	isRetrying(clientMsgId?: string): boolean {
+		return !!clientMsgId && this.#retrying.has(clientMsgId);
+	}
+
+	/** Re-send a failed message verbatim. The original clientMsgId rides along, so
+	 *  the server dedupes if the first attempt actually landed. Throws on failure
+	 *  (the entry stays failed for another try). */
+	async retrySend(clientMsgId: string): Promise<void> {
+		const f = this.#failed.get(clientMsgId);
+		if (!f || this.#retrying.has(clientMsgId)) return;
+		this.#retrying.add(clientMsgId);
+		try {
+			const real =
+				f.kind === 'dm'
+					? await api.sendDirectMessage(f.targetId, f.body)
+					: await api.sendCircleMessage(f.targetId, f.body);
+			this.#failed.delete(clientMsgId);
+			this.reconcile(f.conversationId, real);
+			this.#revokePreviews(f.previews);
+		} finally {
+			this.#retrying.delete(clientMsgId);
+		}
+	}
+
+	/** Let a failed send go for good (drops the bubble, frees its preview URLs). */
+	discardFailed(clientMsgId?: string): void {
+		if (!clientMsgId) return;
+		const f = this.#failed.get(clientMsgId);
+		if (!f) return;
+		this.#failed.delete(clientMsgId);
+		this.dropOptimistic(f.conversationId, clientMsgId);
+		this.#revokePreviews(f.previews);
+	}
+
+	#revokePreviews(previews: MessageMedia[]): void {
+		for (const p of previews) {
+			if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url);
+		}
+	}
+
 	async markRead(conversationId: string): Promise<void> {
 		try {
 			await api.markConversationRead(conversationId);
@@ -341,6 +420,17 @@ class Conversations {
 	#commit(conversationId: string, messages: Message[]): void {
 		this.#cache.set(conversationId, messages);
 		if (this.activeId === conversationId) this.thread = messages;
+		// If a "failed" send's confirmed counterpart shows up via any path (the
+		// first attempt actually landed server-side), settle the failed entry.
+		if (this.#failed.size) {
+			for (const m of messages) {
+				if (m.id.startsWith(TMP) || !m.clientMsgId) continue;
+				const f = this.#failed.get(m.clientMsgId);
+				if (!f) continue;
+				this.#failed.delete(m.clientMsgId);
+				this.#revokePreviews(f.previews);
+			}
+		}
 	}
 
 	/** Union two batches by id, reconciling optimistic temps via clientMsgId. */

@@ -4,31 +4,43 @@
 	import type { StorySlide } from '@pendi/types';
 
 	type ViewerSlide = StorySlide & { viewerCount?: number };
+	/** One author's run of slides. `authorId` is null for the owner's own story. */
+	type ViewerGroup = { title: string; authorId: string | null; slides: ViewerSlide[] };
 
 	let {
-		title,
-		slides,
+		groups,
+		startIndex = 0,
 		ownerView = false,
 		onclose,
 		onseen,
 		ondelete
 	}: {
-		title: string;
-		slides: ViewerSlide[];
+		/** The whole feed — when one author's slides end, the viewer rolls into
+		 *  the next author with something unseen instead of closing. */
+		groups: ViewerGroup[];
+		/** Which author's story to open first. */
+		startIndex?: number;
 		ownerView?: boolean;
 		onclose: () => void;
-		onseen?: (slideId: string) => void;
+		onseen?: (authorId: string, slideId: string) => void;
 		ondelete?: (slideId: string) => void;
 	} = $props();
 
 	const IMAGE_MS = 5000;
 
+	let groupIndex = $state(Math.min(Math.max(startIndex, 0), Math.max(groups.length - 1, 0)));
 	let index = $state(0);
 	let progress = $state(0); // 0..1 of the current slide
 	let paused = $state(false);
 	let muted = $state(true);
 	let videoEl = $state<HTMLVideoElement | null>(null);
+	let imgEl = $state<HTMLImageElement | null>(null);
+	// The image auto-advance timer waits for the image to actually load, so a
+	// slow connection isn't charged viewing time for a blank frame.
+	let imgLoaded = $state(false);
 
+	const group = $derived(groups[groupIndex] as ViewerGroup | undefined);
+	const slides = $derived(group?.slides ?? []);
 	const current = $derived(slides[index] as ViewerSlide | undefined);
 
 	let raf = 0;
@@ -37,30 +49,46 @@
 	function loop(ts: number) {
 		const dt = lastTs ? ts - lastTs : 0;
 		lastTs = ts;
-		if (!paused && current) {
+		if (!paused && !dragging && current) {
 			if (current.kind === 'video') {
 				if (videoEl && videoEl.duration > 0) progress = videoEl.currentTime / videoEl.duration;
-			} else {
+			} else if (imgLoaded) {
 				progress = Math.min(1, progress + dt / IMAGE_MS);
-				if (progress >= 1) {
-					next();
-					return;
-				}
+				if (progress >= 1) next();
 			}
 		}
+		// Always keep the chain alive — if next() closed the viewer, unmount
+		// cancels this frame in onDestroy.
 		raf = requestAnimationFrame(loop);
 	}
 
 	function next() {
 		if (index < slides.length - 1) {
 			index += 1;
-		} else {
-			onclose();
+			return;
 		}
+		// This author's run is done — roll into the next story with something
+		// unseen, or close when everything ahead has been seen.
+		for (let g = groupIndex + 1; g < groups.length; g++) {
+			const firstUnseen = groups[g].slides.findIndex((s) => !s.seen);
+			if (firstUnseen >= 0) {
+				groupIndex = g;
+				index = firstUnseen;
+				return;
+			}
+		}
+		onclose();
 	}
 	function prev() {
-		if (index > 0) index -= 1;
-		else progress = 0;
+		if (index > 0) {
+			index -= 1;
+		} else if (groupIndex > 0) {
+			const g = groupIndex - 1;
+			groupIndex = g;
+			index = Math.max(0, groups[g].slides.length - 1);
+		} else {
+			progress = 0;
+		}
 	}
 
 	function togglePause() {
@@ -73,16 +101,52 @@
 
 	// Reset + mark-seen whenever the active slide changes.
 	$effect(() => {
+		void groupIndex;
 		void index;
 		progress = 0;
 		paused = false;
-		if (current && !ownerView) onseen?.(current.id);
+		imgLoaded = false;
+		// A cached image can already be complete without re-firing `onload`.
+		queueMicrotask(() => {
+			if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) imgLoaded = true;
+		});
+		const g = group;
+		const c = current;
+		if (g?.authorId && c && !ownerView) onseen?.(g.authorId, c.id);
 	});
 
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape') onclose();
 		else if (e.key === 'ArrowRight') next();
 		else if (e.key === 'ArrowLeft') prev();
+	}
+
+	// Swipe down to dismiss (touch): the viewer follows the finger, then closes
+	// past the threshold or springs back.
+	const DISMISS_PX = 90;
+	let dragStartY = $state<number | null>(null);
+	let dragY = $state(0);
+	const dragging = $derived(dragStartY !== null && dragY > 8);
+
+	function onTouchStart(e: TouchEvent) {
+		if (e.touches.length !== 1) return;
+		dragStartY = e.touches[0].clientY;
+		dragY = 0;
+	}
+	function onTouchMove(e: TouchEvent) {
+		if (dragStartY === null) return;
+		dragY = Math.max(0, e.touches[0].clientY - dragStartY);
+	}
+	function onTouchEnd() {
+		if (dragStartY === null) return;
+		const shouldClose = dragY > DISMISS_PX;
+		dragStartY = null;
+		if (shouldClose) onclose();
+		else dragY = 0;
+	}
+	function onTouchCancel() {
+		dragStartY = null;
+		dragY = 0;
 	}
 
 	onMount(() => {
@@ -96,11 +160,19 @@
 </script>
 
 <div
-	class="fixed inset-0 z-50 flex flex-col bg-black/95 text-white"
+	class={[
+		'fixed inset-0 z-50 flex flex-col bg-black/95 text-white',
+		dragStartY === null && 'transition-transform duration-200 ease-out'
+	]}
+	style="transform: translateY({dragY}px)"
 	role="dialog"
 	aria-modal="true"
+	ontouchstart={onTouchStart}
+	ontouchmove={onTouchMove}
+	ontouchend={onTouchEnd}
+	ontouchcancel={onTouchCancel}
 >
-	<!-- Per-slide progress bars -->
+	<!-- Per-slide progress bars (current author's run) -->
 	<div class="flex gap-1 px-3 pt-3">
 		{#each slides as slide, i (slide.id)}
 			<div class="h-0.5 flex-1 overflow-hidden rounded-full bg-white/30">
@@ -114,7 +186,7 @@
 
 	<!-- Header -->
 	<div class="flex items-center justify-between px-4 py-3">
-		<span class="truncate text-sm font-medium">{title}</span>
+		<span class="truncate text-sm font-medium">{group?.title ?? ''}</span>
 		<div class="flex items-center gap-1">
 			{#if current?.kind === 'video'}
 				<button
@@ -160,7 +232,14 @@
 				onended={next}
 			></video>
 		{:else if current}
-			<img src={current.mediaUrl} alt="" class="h-full w-full object-contain" />
+			<img
+				bind:this={imgEl}
+				src={current.mediaUrl}
+				alt=""
+				class="h-full w-full object-contain"
+				onload={() => (imgLoaded = true)}
+				onerror={() => (imgLoaded = true)}
+			/>
 		{/if}
 
 		<!-- Tap zones: left = prev, middle = pause, right = next -->

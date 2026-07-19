@@ -11,20 +11,29 @@
 
 	let creating = $state(false);
 	let viewer = $state<{
-		title: string;
-		slides: StorySlide[];
+		groups: { title: string; authorId: string | null; slides: StorySlide[] }[];
+		startIndex: number;
 		ownerView: boolean;
-		authorId: string | null;
 	} | null>(null);
 
 	onMount(() => stories.start());
 
 	function openGroup(group: StoryGroup) {
+		// Snapshot the whole feed so the viewer can roll into the next author
+		// with unseen stories when this one's slides end (and the list can't
+		// shift under the viewer if the feed refreshes mid-view).
+		const feedGroups = stories.feed.map((g) => ({
+			title: g.author.name,
+			authorId: g.author.id as string | null,
+			slides: g.slides
+		}));
 		viewer = {
-			title: group.author.name,
-			slides: group.slides,
-			ownerView: false,
-			authorId: group.author.id
+			groups: feedGroups,
+			startIndex: Math.max(
+				0,
+				feedGroups.findIndex((g) => g.authorId === group.author.id)
+			),
+			ownerView: false
 		};
 	}
 
@@ -33,11 +42,15 @@
 			creating = true;
 			return;
 		}
-		viewer = { title: 'Your story', slides: stories.myStory, ownerView: true, authorId: null };
+		viewer = {
+			groups: [{ title: 'Your story', authorId: null, slides: stories.myStory }],
+			startIndex: 0,
+			ownerView: true
+		};
 	}
 
-	function onSeen(slideId: string) {
-		if (viewer?.authorId) stories.markSeen(viewer.authorId, slideId);
+	function onSeen(authorId: string, slideId: string) {
+		stories.markSeen(authorId, slideId);
 	}
 
 	async function onDelete(slideId: string) {
@@ -83,8 +96,8 @@
 
 {#if viewer}
 	<StoryViewer
-		title={viewer.title}
-		slides={viewer.slides}
+		groups={viewer.groups}
+		startIndex={viewer.startIndex}
 		ownerView={viewer.ownerView}
 		onclose={() => (viewer = null)}
 		onseen={onSeen}

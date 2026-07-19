@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Message, MessageMedia, ReactionKind } from '@pendi/types';
 	import {
+		CircleAlert,
 		Flag,
 		Reply,
 		Pencil,
@@ -14,6 +15,7 @@
 	import ReactionPicker from './reaction-picker.svelte';
 	import MessageEmbedCard from './message-embed.svelte';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { cn } from '@pendi/ui/utils';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -31,6 +33,10 @@
 		lastInGroup = true,
 		isOwn = false,
 		showSender = false,
+		failed = false,
+		retrying = false,
+		onretry,
+		ondiscard,
 		onreply,
 		onedit,
 		ondelete,
@@ -45,6 +51,14 @@
 		lastInGroup?: boolean;
 		isOwn?: boolean;
 		showSender?: boolean;
+		/** This optimistic send failed — render the "Not delivered" affordance. */
+		failed?: boolean;
+		/** A retry of this failed send is in flight. */
+		retrying?: boolean;
+		/** Re-send a failed message (same payload, dedupe-safe). */
+		onretry?: () => void;
+		/** Let a failed message go without sending it. */
+		ondiscard?: () => void;
 		onreply?: () => void;
 		/** Save an edit (author only). */
 		onedit?: (text: string) => void;
@@ -102,6 +116,9 @@
 	function copyText() {
 		if (message.text) navigator.clipboard?.writeText(message.text).catch(() => {});
 	}
+
+	// Deleting is one-way (a tombstone for everyone) — confirm it first.
+	let confirmDeleteOpen = $state(false);
 
 	// Lightbox over the visual attachments (images/videos/gifs/stickers/clips).
 	const lightboxItems = $derived(
@@ -311,7 +328,7 @@
 						{/if}
 						{#if ondelete}
 							<DropdownMenu.Separator />
-							<DropdownMenu.Item variant="destructive" onclick={ondelete}>
+							<DropdownMenu.Item variant="destructive" onclick={() => (confirmDeleteOpen = true)}>
 								<Trash2 class="size-4" /> Delete
 							</DropdownMenu.Item>
 						{/if}
@@ -364,14 +381,36 @@
 			<div
 				data-mid={message.id}
 				class={[
-					'rounded-2xl rounded-br-md bg-primary/10 px-3 py-2 text-sm break-words whitespace-pre-wrap transition-shadow',
-					pending && 'opacity-60'
+					'rounded-2xl rounded-br-md px-3 py-2 text-sm break-words whitespace-pre-wrap transition-shadow',
+					failed ? 'bg-destructive/10 ring-1 ring-destructive/30' : 'bg-primary/10',
+					pending && (!failed || retrying) && 'opacity-60'
 				]}
 			>
 				{@render body()}
 			</div>
 			{@render reactionsRow()}
-			{#if lastInGroup || message.editedAt}
+			{#if failed}
+				<div class="flex items-center justify-end gap-0.5 text-[11px]">
+					<CircleAlert class="size-3.5 shrink-0 text-destructive" />
+					<span class="text-destructive">Not delivered</span>
+					<button
+						type="button"
+						class="min-h-10 rounded-md px-2 font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-60"
+						onclick={onretry}
+						disabled={retrying}
+					>
+						{retrying ? 'Sending…' : 'Try again'}
+					</button>
+					<button
+						type="button"
+						class="min-h-10 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-60"
+						onclick={ondiscard}
+						disabled={retrying}
+					>
+						Discard
+					</button>
+				</div>
+			{:else if lastInGroup || message.editedAt}
 				<p class="mt-0.5 pr-1 text-right text-[10px] tabular-nums text-muted-foreground">
 					{#if message.editedAt}edited ·
 					{/if}{time}
@@ -413,5 +452,17 @@
 		items={lightboxItems}
 		startIndex={lightboxIndex}
 		onclose={() => (lightboxOpen = false)}
+	/>
+{/if}
+
+{#if ondelete}
+	<ConfirmDialog
+		bind:open={confirmDeleteOpen}
+		destructive
+		title="Delete this message?"
+		description="It'll be removed for everyone in this chat. There's no undo."
+		confirmLabel="Delete message"
+		cancelLabel="Keep it"
+		onConfirm={() => ondelete?.()}
 	/>
 {/if}
