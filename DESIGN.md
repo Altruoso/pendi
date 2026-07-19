@@ -15,6 +15,20 @@ should lower the shoulders: soft warm light, generous space, rounded edges, gent
 motion. Encouraging, never pressuring (no streak-casino reds, no guilt). Professional
 enough to trust with your real life — warm enough to want to open in the morning.
 
+## Show, don't tell (copy)
+
+The interface demonstrates; it never narrates its own mechanics. Do not explain to
+the user what the app will do with an answer ("so Pendi talks to you like a person",
+"so Pendi reads the weather into your day") — a person filling in a form is not
+studying the product architecture, and copy like that reads as the backend leaking
+into the UI. Let the result appear where it matters instead: the derived age shows
+up beside the birth date, the sample day shows the weather, the chosen clock format
+shows in every time on screen. A line of copy earns its place only when it helps the
+user ACT — an instruction ("Drag the handles"), an expectation ("All optional. Skip
+ahead any time."), a reassurance — one short line, never a lecture. If a sentence's
+job is to justify the question, cut the sentence; if the question needs justifying,
+question the question's placement instead.
+
 ## Theme
 
 Default new-user theme is **Dawn** — warm linen/cream, the light of a good morning.
@@ -41,12 +55,12 @@ renders (inline head script) to avoid a flash of the wrong theme.
 
 ### Theme presets (neutral/surface tokens)
 
-| Preset | Surface | Ink (fg) | Feel |
-|---|---|---|---|
-| **Dawn** (light default) | `oklch(0.965 0.012 75)` warm linen | `oklch(0.30 0.02 60)` soft ink | sunlit morning |
-| **Dusk** (dark default) | `oklch(0.24 0.012 70)` warm charcoal | `oklch(0.90 0.013 80)` warm off-white | calm evening |
-| Light | slate (shadcn light) | slate 950 | clean, neutral |
-| Dark | slate (shadcn dark) | slate 50 | modern night |
+| Preset                   | Surface                              | Ink (fg)                              | Feel           |
+| ------------------------ | ------------------------------------ | ------------------------------------- | -------------- |
+| **Dawn** (light default) | `oklch(0.965 0.012 75)` warm linen   | `oklch(0.30 0.02 60)` soft ink        | sunlit morning |
+| **Dusk** (dark default)  | `oklch(0.24 0.012 70)` warm charcoal | `oklch(0.90 0.013 80)` warm off-white | calm evening   |
+| Light                    | slate (shadcn light)                 | slate 950                             | clean, neutral |
+| Dark                     | slate (shadcn dark)                  | slate 50                              | modern night   |
 
 card/popover sit ~+0.015 L above surface; border/input are the surface hue at low
 chroma; muted is surface −0.035 L. Keep chroma low (≤0.02) on neutrals so warmth reads
@@ -57,15 +71,15 @@ as comfort, not tint. Radius is generous (`--radius: 0.75rem`) — soft, friendl
 Default accent is **Clementine** — a warm, encouraging amber-orange that says "good
 morning" without shouting. All selectable:
 
-| Accent | `--primary` (light) | note |
-|---|---|---|
-| **Clementine** (default) | `oklch(0.68 0.16 55)` | warm, hopeful |
-| Sage | `oklch(0.60 0.08 150)` | calm green |
-| Terracotta | `oklch(0.58 0.13 40)` | grounded, earthy |
-| Sky | `oklch(0.62 0.11 235)` | clear, gentle |
-| Lavender | `oklch(0.60 0.11 300)` | restful |
-| Honey | `oklch(0.74 0.13 85)` | sunny |
-| Slate | `oklch(0.50 0.02 265)` | neutral / no-color |
+| Accent                   | `--primary` (light)    | note               |
+| ------------------------ | ---------------------- | ------------------ |
+| **Clementine** (default) | `oklch(0.68 0.16 55)`  | warm, hopeful      |
+| Sage                     | `oklch(0.60 0.08 150)` | calm green         |
+| Terracotta               | `oklch(0.58 0.13 40)`  | grounded, earthy   |
+| Sky                      | `oklch(0.62 0.11 235)` | clear, gentle      |
+| Lavender                 | `oklch(0.60 0.11 300)` | restful            |
+| Honey                    | `oklch(0.74 0.13 85)`  | sunny              |
+| Slate                    | `oklch(0.50 0.02 265)` | neutral / no-color |
 
 `--primary-foreground` is a near-white tuned warm to the accent; `--ring` is the accent
 at ~0.55 alpha. On dark themes lift accent L by ~0.08. Every accent must clear AA on its
@@ -90,7 +104,7 @@ as neutral/past, never as failure.
 ## Typography
 
 - **UI font**: Inter with a system fallback (`Inter, system-ui, -apple-system,
-  "Segoe UI", sans-serif`). One family for chrome: nav, labels, buttons, metadata.
+"Segoe UI", sans-serif`). One family for chrome: nav, labels, buttons, metadata.
 - **Display font** (`--font-display`, greetings + section titles only): a warm humanist
   serif — **Fraunces** (soft, optical, friendly) — to make the human moments (the
   morning greeting, a day's title) feel personal. UI stays Inter; display is a seasoning,
@@ -128,9 +142,9 @@ the same approach as the sibling project hazyquill.
   (the apps wire data): a **month grid** (`day-plan-calendar.svelte`, modeled on
   hazyquill's `schedule-calendar`) showing blocks per day with the energy/kind color
   language, and a **day timeline** for the focused day. Keep them data-agnostic so
-  hosted, self-hosted, BYOK, and on-device clients all reuse them. *Realized as
+  hosted, self-hosted, BYOK, and on-device clients all reuse them. _Realized as
   `day-timeline.svelte` (the top→bottom day) + `energy-curve.svelte` (a bespoke vertical
-  SVG of the predicted energy, aligned to the same time axis).*
+  SVG of the predicted energy, aligned to the same time axis)._
 - Month grid conventions: week starts Monday, today gets a soft `ring-primary` (never a
   loud fill), block chips are truncated with the kind's tint, a legend explains the
   colors. Past/missed blocks are muted, not alarming.

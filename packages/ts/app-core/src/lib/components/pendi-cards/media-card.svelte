@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Poster card: a tracked library/media item, rendered in the Pendi chat.
-	// The card schema https-guards imageUrl at the source (agent cards.ts), so
-	// the img sink only ever sees provider CDN art; no art → the kind icon.
+	// imageUrl arrives https-guarded from the agent's card builders (provider
+	// CDN art) or as a bundled asset path from the welcome demo's mock cards;
+	// no art → the kind icon.
 	import type { ChatCard } from '@pendi/types';
 	import { Check, Clapperboard } from '@lucide/svelte';
 

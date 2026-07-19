@@ -129,6 +129,16 @@
 			"svelte": "./dist/components/time-field.svelte",
 			"default": "./dist/components/time-field.svelte"
 		},
+		"./date-field": {
+			"types": "./dist/components/date-field.svelte.d.ts",
+			"svelte": "./dist/components/date-field.svelte",
+			"default": "./dist/components/date-field.svelte"
+		},
+		"./step-progress": {
+			"types": "./dist/components/step-progress.svelte.d.ts",
+			"svelte": "./dist/components/step-progress.svelte",
+			"default": "./dist/components/step-progress.svelte"
+		},
 		"./clock-range-dial": {
 			"types": "./dist/components/clock-range-dial.svelte.d.ts",
 			"svelte": "./dist/components/clock-range-dial.svelte",
@@ -158,6 +168,16 @@
 			"types": "./dist/components/chip-select.svelte.d.ts",
 			"svelte": "./dist/components/chip-select.svelte",
 			"default": "./dist/components/chip-select.svelte"
+		},
+		"./pill-tabs": {
+			"types": "./dist/components/pill-tabs.svelte.d.ts",
+			"svelte": "./dist/components/pill-tabs.svelte",
+			"default": "./dist/components/pill-tabs.svelte"
+		},
+		"./theme-background": {
+			"types": "./dist/components/theme-background.svelte.d.ts",
+			"svelte": "./dist/components/theme-background.svelte",
+			"default": "./dist/components/theme-background.svelte"
 		},
 		"./*": {
 			"types": "./dist/components/ui/*/index.d.ts",

@@ -343,12 +343,20 @@ export class SuggestService {
   async enrichAmenity(
     label: string,
     userId?: string,
+    opts: {
+      /** False for anonymous callers (build-first onboarding guests): the AI
+       *  polish never runs unmetered for anonymous traffic — the keyword
+       *  heuristic floor answers. A missing userId otherwise means an
+       *  open-access server, where the polish IS allowed. */
+      allowAi?: boolean;
+    } = {},
   ): Promise<EnrichAmenityResponse> {
     const heuristic: EnrichAmenityResponse = {
       category: inferCategory(label),
       tags: inferAmenityTags(label),
       aiAvailable: false,
     };
+    if (opts.allowAi === false) return heuristic;
     if (!this.hub.isAvailable('amenity-enrich')) return heuristic;
     // The keyword heuristic above is the OPEN floor every user gets; the AI polish
     // on top is the paid layer. An unentitled / over-budget user keeps the

@@ -2,10 +2,14 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Inject,
   NotFoundException,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import {
   AssessPlanRequest,
@@ -22,6 +26,7 @@ import {
   SuggestProjectPlanResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
 import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
 import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { ProfileRepository } from '../profile/profile.repository';
@@ -101,20 +106,6 @@ export class SuggestController {
     return this.suggest.suggestProjectPlan(parsed.data);
   }
 
-  // Deliberately NOT AiEntitled/RateLimit-guarded: enrichAmenity has a keyword
-  // heuristic floor (category + capability tags) every user must keep (AI.md).
-  // The service gates the AI polish on entitlement + budget internally, so an
-  // unentitled user still gets the deterministic tags instead of a 402.
-  @Post('amenities/enrich')
-  async enrich(
-    @Body() body: unknown,
-    @CurrentUserId() userId: string,
-  ): Promise<EnrichAmenityResponse> {
-    const parsed = EnrichRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.suggest.enrichAmenity(parsed.data.label, userId);
-  }
-
   /** One warm line for the Motivator widget, sized to the tile (`maxWords`). An
    *  accelerator only — no key → `text: null` and the widget uses its warm lines. */
   @Post('motivation')
@@ -126,5 +117,36 @@ export class SuggestController {
     const parsed = GenerateMotivationRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.suggest.motivate(parsed.data, userId);
+  }
+}
+
+/**
+ * Amenity enrichment with OPTIONAL auth — build-first onboarding means a GUEST
+ * types "PS5" into the amenities act before any account exists, and the keyword
+ * heuristic floor (category + capability tags) is every user's right (AI.md).
+ * A signed-in session may additionally get the metered AI polish; anonymous
+ * traffic is pinned to the heuristic so the model hub never runs unmetered.
+ */
+@Controller()
+export class AmenityEnrichController {
+  constructor(
+    private readonly suggest: SuggestService,
+    @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
+  ) {}
+
+  @Post('amenities/enrich')
+  async enrich(
+    @Req() req: Request,
+    @Body() body: unknown,
+  ): Promise<EnrichAmenityResponse> {
+    const parsed = EnrichRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const userId = await this.auth.api
+      .getSession({ headers: fromNodeHeaders(req.headers) })
+      .then((s) => s?.user?.id)
+      .catch(() => undefined);
+    return this.suggest.enrichAmenity(parsed.data.label, userId, {
+      allowAi: !!userId,
+    });
   }
 }

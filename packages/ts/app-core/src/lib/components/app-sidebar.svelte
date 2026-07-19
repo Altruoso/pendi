@@ -10,7 +10,7 @@
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
-	import { ChevronsUpDown, Goal, House, Users } from '@lucide/svelte';
+	import { ChevronsUpDown, House, Sprout, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { auth } from '$lib/auth.svelte.js';
@@ -21,7 +21,7 @@
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
-		{ href: '/life', label: 'Life', icon: Goal, exact: false },
+		{ href: '/life', label: 'Life', icon: Sprout, exact: false },
 		{ href: '/social', label: 'Social', icon: Users, exact: false }
 	];
 	const isActive = (t: (typeof tabs)[number]) =>

@@ -16,6 +16,11 @@ import {
 export { GRID_BY_TYPE };
 export type { Dashboard, DashboardState, DashboardType, DashboardSyncPort };
 
+// Local cache keys. The bare names are the LEGACY unscoped keys from before
+// owner tracking; once an owner adopts the store (a signed-in account, or the
+// on-device profile) every key is namespaced `<base>:<owner>` so two accounts
+// sharing a browser can never read each other's boards — a new signup must get
+// its own fresh default, not whatever the previous account left cached.
 const KEY = 'pendi_dashboards';
 // The ACTIVE board is per-device and never synced: a phone must not inherit the
 // desktop board you picked on a laptop. Pins live PER FORM FACTOR — one choice
@@ -42,9 +47,9 @@ const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
  *  width must not lose to a pin left at another width weeks ago. */
 type ActivePin = { id: string; at: number };
 type ActivePins = Partial<Record<DashboardType, ActivePin>>;
-function readActivePins(dashboards: Dashboard[]): ActivePins {
+function readActivePins(key: string, dashboards: Dashboard[]): ActivePins {
 	try {
-		const raw = localStorage.getItem(ACTIVE_KEY);
+		const raw = localStorage.getItem(key);
 		if (!raw) return {};
 		if (raw.startsWith('{')) {
 			const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -68,22 +73,22 @@ function readActivePins(dashboards: Dashboard[]): ActivePins {
 		return {};
 	}
 }
-function writeActivePin(factor: DashboardType, id: string, dashboards: Dashboard[]) {
+function writeActivePin(key: string, factor: DashboardType, id: string, dashboards: Dashboard[]) {
 	try {
-		const pins = { ...readActivePins(dashboards), [factor]: { id, at: Date.now() } };
-		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
+		const pins = { ...readActivePins(key, dashboards), [factor]: { id, at: Date.now() } };
+		localStorage.setItem(key, JSON.stringify(pins));
 	} catch {
 		/* session-only is fine */
 	}
 }
 /** Drop every factor's pin that points at a deleted board. */
-function scrubPins(id: string, dashboards: Dashboard[]) {
+function scrubPins(key: string, id: string, dashboards: Dashboard[]) {
 	try {
-		const pins = readActivePins(dashboards);
+		const pins = readActivePins(key, dashboards);
 		for (const k of Object.keys(pins) as DashboardType[]) {
 			if (pins[k]?.id === id) delete pins[k];
 		}
-		localStorage.setItem(ACTIVE_KEY, JSON.stringify(pins));
+		localStorage.setItem(key, JSON.stringify(pins));
 	} catch {
 		/* session-only is fine */
 	}
@@ -263,12 +268,23 @@ type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
  * on-disk shape is the future on-wire shape, so server-sync is a non-breaking
  * migration. Unknown widget types are dropped on load.
  */
-class DashboardStore {
+export class DashboardStore {
 	state = $state<DashboardState>(defaultState());
 	private started = false;
 	private knownTypes: ReadonlySet<string> = new Set();
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
+	/** The identity this cache belongs to (`user:<id>` / `local`), set by
+	 *  {@link adopt}. Null until adopted — legacy unscoped keys, so surfaces
+	 *  that never adopt (e.g. BYOK) behave exactly as before. */
+	private owner: string | null = null;
+	/** Bumped on every owner change. Async work started for one owner (the
+	 *  server load, a debounced save's completion) captures the epoch it was
+	 *  issued under and bails if the store has moved on — a stale in-flight
+	 *  load must never write one identity's boards into another's state,
+	 *  namespace, or server row. */
+	private epoch = 0;
+	private flushHooked = false;
 	/** True only after we've reconciled with the server (loaded its board, or
 	 *  seeded an empty one). Until then we NEVER push to the server — otherwise a
 	 *  fresh device (empty localStorage → default board) would save that default
@@ -289,8 +305,114 @@ class DashboardStore {
 	private resolveReady!: () => void;
 	/** Resolves once the server board has loaded (or failed to). Callers that mutate
 	 *  the board right after mount (e.g. planting a freshly grown tree) await this so
-	 *  the one-time server load can't clobber their change. */
-	readonly ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
+	 *  the one-time server load can't clobber their change. Re-created when a new
+	 *  owner adopts the store, so it always tracks the CURRENT owner's load. */
+	ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
+
+	/** The storage key for `base` under the current owner (legacy bare key
+	 *  until someone adopts). */
+	private k(base: string): string {
+		return this.owner ? `${base}:${this.owner}` : base;
+	}
+
+	/**
+	 * Bind the store to an identity — `user:<id>` when signed in, `local` for
+	 * the on-device profile. Each owner has its OWN namespaced cache (boards,
+	 * pins, seed marker), so a new signup or an account switch on a shared
+	 * browser starts from ITS boards — a fresh default for a brand-new account,
+	 * never the previous account's — while the previous owner's cache stays
+	 * intact for their return.
+	 *
+	 * The pre-ownership unscoped cache is never taken over by a signed-in
+	 * identity: its provenance is unknown (often another account's on a shared
+	 * browser), it must not even FLASH before the server load lands, and the
+	 * identity's own server row is authoritative anyway. It is PARKED aside
+	 * (`<base>_legacy`), so no later signup can inherit it either. Only the
+	 * `local` profile may claim the parked/legacy cache: it is the one identity
+	 * with no server row to restore from, and on a pre-ownership NATIVE install
+	 * that cache IS its boards — parking (never deleting) is what lets them
+	 * survive even when an account signs in first.
+	 *
+	 * Deliberately NO flush of the previous owner here: the sync port's save
+	 * closure resolves its bearer token per request, so a flush issued at
+	 * switch time would write the PREVIOUS identity's boards under the NEW
+	 * identity's session. The debounce and the visibility/pagehide flushes
+	 * already covered the old owner while their token was live; at worst the
+	 * final sub-second of edits at an explicit account switch is dropped —
+	 * never cross-saved.
+	 *
+	 * Re-adopting the same owner is a no-op. A different owner re-arms server
+	 * sync, so the configureSync that follows loads THAT owner's row.
+	 */
+	adopt(owner: string) {
+		if (this.owner === owner) return;
+		this.owner = owner;
+		this.epoch++;
+		clearTimeout(this.saveTimer);
+		this.saveTimer = undefined;
+		this.port = null;
+		this.syncLoaded = false;
+		this.serverReconciled = false;
+		this.dirty = false;
+		this.userPicked = false;
+		this.pendingLocalIds.clear();
+		// Settle the superseded generation's promise (no-op if already settled)
+		// so nothing that captured it awaits forever, then start a fresh one.
+		this.resolveReady();
+		this.ready = new Promise((r) => (this.resolveReady = r));
+		let cached: DashboardState | null = null;
+		try {
+			const scoped = localStorage.getItem(this.k(KEY));
+			if (scoped) {
+				cached = JSON.parse(scoped) as DashboardState;
+			} else if (owner === 'local') {
+				// Claim the parked (preferred: it is the pre-ownership original) or
+				// still-unscoped legacy cache into the local namespace.
+				for (const base of [KEY, ACTIVE_KEY, SEED_KEY]) {
+					const v = localStorage.getItem(`${base}_legacy`) ?? localStorage.getItem(base);
+					if (v !== null) localStorage.setItem(`${base}:${owner}`, v);
+					localStorage.removeItem(`${base}_legacy`);
+					localStorage.removeItem(base);
+				}
+				const claimed = localStorage.getItem(this.k(KEY));
+				if (claimed) cached = JSON.parse(claimed) as DashboardState;
+			} else if (localStorage.getItem(KEY) !== null) {
+				// Signed-in identity + unscoped legacy cache: park it (see docstring)
+				// and start from defaults. Nothing of it is written under this
+				// owner's keys, so an interrupted first reconcile can never
+				// resurrect it as this owner's trusted cache.
+				for (const base of [KEY, ACTIVE_KEY, SEED_KEY]) {
+					const v = localStorage.getItem(base);
+					if (v !== null) {
+						localStorage.setItem(`${base}_legacy`, v);
+						localStorage.removeItem(base);
+					}
+				}
+			}
+		} catch {
+			cached = null;
+		}
+		if (cached?.version === 1 && Array.isArray(cached.dashboards) && cached.dashboards.length) {
+			const dashboards = cached.dashboards.map((d) => ({
+				...d,
+				widgets: (d.widgets ?? []).filter(
+					(w) =>
+						w &&
+						typeof w.type === 'string' &&
+						// Before init() registers the catalog we can't judge types — keep
+						// them; init()'s own load (or the server reconcile) filters later.
+						(this.knownTypes.size === 0 || this.knownTypes.has(w.type))
+				)
+			}));
+			this.state = {
+				version: 1,
+				dashboards,
+				activeId: resolveActiveId(dashboards, readActivePins(this.k(ACTIVE_KEY), dashboards))
+			};
+		} else {
+			this.state = defaultState();
+		}
+	}
 
 	init(knownTypes: ReadonlySet<string>) {
 		this.knownTypes = knownTypes;
@@ -304,7 +426,7 @@ class DashboardStore {
 			const reresolve = () => {
 				if (!this.state.dashboards.length) return;
 				const factor = deviceFactor();
-				const pins = readActivePins(this.state.dashboards);
+				const pins = readActivePins(this.k(ACTIVE_KEY), this.state.dashboards);
 				const next = resolveActiveId(this.state.dashboards, pins);
 				if (next === this.state.activeId) return;
 				// Recency arbitration (wide bands only): crossing a breakpoint must not
@@ -324,7 +446,7 @@ class DashboardStore {
 					);
 					const destAt = pins[factor]?.at ?? -1;
 					if (currentAt > 0 && currentAt > destAt) {
-						writeActivePin(factor, current, this.state.dashboards);
+						writeActivePin(this.k(ACTIVE_KEY), factor, current, this.state.dashboards);
 						return;
 					}
 				}
@@ -336,7 +458,7 @@ class DashboardStore {
 			for (const m of this.mqls) m.addEventListener('change', reresolve);
 		}
 		try {
-			const raw = localStorage.getItem(KEY);
+			const raw = localStorage.getItem(this.k(KEY));
 			if (!raw) return;
 			const parsed = JSON.parse(raw) as DashboardState;
 			if (parsed?.version === 1 && Array.isArray(parsed.dashboards) && parsed.dashboards.length) {
@@ -349,7 +471,7 @@ class DashboardStore {
 				this.state = {
 					version: 1,
 					dashboards,
-					activeId: resolveActiveId(dashboards, readActivePins(dashboards))
+					activeId: resolveActiveId(dashboards, readActivePins(this.k(ACTIVE_KEY), dashboards))
 				};
 			}
 		} catch {
@@ -359,9 +481,12 @@ class DashboardStore {
 		// persisted NOW, filed under this width, so a later read at another width
 		// can't re-file it there and re-glue one board to every width.
 		try {
-			const rawPin = localStorage.getItem(ACTIVE_KEY);
+			const rawPin = localStorage.getItem(this.k(ACTIVE_KEY));
 			if (rawPin && !rawPin.startsWith('{'))
-				localStorage.setItem(ACTIVE_KEY, JSON.stringify(readActivePins(this.state.dashboards)));
+				localStorage.setItem(
+					this.k(ACTIVE_KEY),
+					JSON.stringify(readActivePins(this.k(ACTIVE_KEY), this.state.dashboards))
+				);
 		} catch {
 			/* session-only is fine */
 		}
@@ -370,7 +495,7 @@ class DashboardStore {
 	private persist() {
 		this.dirty = true;
 		try {
-			localStorage.setItem(KEY, JSON.stringify(this.state));
+			localStorage.setItem(this.k(KEY), JSON.stringify(this.state));
 		} catch {
 			/* session-only is fine */
 		}
@@ -390,16 +515,28 @@ class DashboardStore {
 		// last change (e.g. picking a tree's sky/ground) isn't lost before its 800 ms
 		// timer fires. `visibilitychange→hidden` is the reliable signal (the page is
 		// still alive, so the request can complete); `pagehide` covers reload/close.
-		if (typeof document !== 'undefined') {
+		if (typeof document !== 'undefined' && !this.flushHooked) {
+			// Once per app lifetime, not per configureSync — adopting a new owner
+			// re-arms sync, and re-registering here would stack duplicate flushes.
+			this.flushHooked = true;
 			const flush = () => this.flushSave();
 			document.addEventListener('visibilitychange', () => {
 				if (document.visibilityState === 'hidden') flush();
 			});
 			window.addEventListener('pagehide', flush);
 		}
+		// The load may still be in flight when a different identity adopts the
+		// store (same-tab logout → login). Everything below bails on an epoch
+		// mismatch: a stale load must never write the previous identity's boards
+		// into the new one's state, namespace, or (via the reconcile flags +
+		// queued save) server row. The resolver is captured so the stale load
+		// settles ITS generation's `ready`, not the new owner's.
+		const epoch = this.epoch;
+		const resolveReady = this.resolveReady;
 		void port
 			.load()
 			.then((remote) => {
+				if (epoch !== this.epoch) return;
 				const server = (remote?.dashboards ?? [])
 					.filter((d) => d && Array.isArray(d.widgets))
 					.map((d) => ({
@@ -425,10 +562,10 @@ class DashboardStore {
 						dashboards,
 						activeId: keep
 							? this.state.activeId
-							: resolveActiveId(dashboards, readActivePins(dashboards))
+							: resolveActiveId(dashboards, readActivePins(this.k(ACTIVE_KEY), dashboards))
 					};
 					try {
-						localStorage.setItem(KEY, JSON.stringify(this.state));
+						localStorage.setItem(this.k(KEY), JSON.stringify(this.state));
 					} catch {
 						/* cache best-effort */
 					}
@@ -438,8 +575,11 @@ class DashboardStore {
 						this.queueSave();
 					}
 				} else {
-					// Reconciled with an empty server — seed it from this device (and
-					// flush any change made meanwhile).
+					// Reconciled with an empty server row — seed it from this device
+					// (and flush any change made meanwhile). Safe: under an owner the
+					// scoped cache holds only that owner's own writes (a pre-ownership
+					// cache is parked in adopt(), never carried into a namespace), and
+					// a brand-new account arrives here holding the promised defaults.
 					this.serverReconciled = true;
 					this.dirty = true;
 					this.queueSave();
@@ -453,7 +593,7 @@ class DashboardStore {
 				// Offline / load failed: stay on the local board and keep `serverReconciled`
 				// false so we don't risk pushing a stale local board over the real one.
 			})
-			.finally(() => this.resolveReady());
+			.finally(() => resolveReady());
 	}
 
 	/** Debounced push of the whole board to the server (when sync is configured).
@@ -465,7 +605,16 @@ class DashboardStore {
 		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
-			void this.port?.save(this.state).catch(() => {});
+			const epoch = this.epoch;
+			void this.port
+				?.save(this.state)
+				.then(() => {
+					// Saved: this session is clean again, so an idle tab's visibility
+					// flush stops re-pushing the same snapshot forever — and a later
+					// owner switch has nothing stale left to be tempted by.
+					if (epoch === this.epoch) this.dirty = false;
+				})
+				.catch(() => {});
 		}, 800);
 	}
 
@@ -477,7 +626,13 @@ class DashboardStore {
 		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = undefined;
-		void this.port.save(this.state).catch(() => {});
+		const epoch = this.epoch;
+		void this.port
+			.save(this.state)
+			.then(() => {
+				if (epoch === this.epoch) this.dirty = false;
+			})
+			.catch(() => {});
 	}
 
 	/** Awaitable {@link flushSave} for callers about to leave the page ON PURPOSE
@@ -495,10 +650,17 @@ class DashboardStore {
 		if (!this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
 		this.saveTimer = undefined;
+		const epoch = this.epoch;
 		try {
 			// Bounded too: a hung request must not hang the caller's navigation.
-			// The request itself isn't cancelled — it may still land.
-			await bounded(this.port.save(this.state), 5000);
+			// The request itself isn't cancelled — it may still land. `dirty` only
+			// clears on the save actually resolving, never on the timeout.
+			await bounded(
+				this.port.save(this.state).then(() => {
+					if (epoch === this.epoch) this.dirty = false;
+				}),
+				5000
+			);
 		} catch {
 			/* best-effort — the pagehide flush and next debounce retry */
 		}
@@ -534,7 +696,7 @@ class DashboardStore {
 		//    actually arranged never matches isUntouchedDefault, so it stays put.
 		let canSeed = false;
 		try {
-			canSeed = localStorage.getItem(SEED_KEY) !== SEED_VERSION;
+			canSeed = localStorage.getItem(this.k(SEED_KEY)) !== SEED_VERSION;
 		} catch {
 			// No storage → we can't remember we ran, so don't risk re-seeding (stays false).
 		}
@@ -545,7 +707,7 @@ class DashboardStore {
 				return { ...d, widgets: defaultWidgets(d.type) };
 			});
 			try {
-				localStorage.setItem(SEED_KEY, SEED_VERSION);
+				localStorage.setItem(this.k(SEED_KEY), SEED_VERSION);
 			} catch {
 				/* best-effort */
 			}
@@ -573,7 +735,7 @@ class DashboardStore {
 			this.state.activeId = id;
 			this.userPicked = true;
 			// The choice sticks for THIS width only; other widths keep theirs.
-			writeActivePin(deviceFactor(), id, this.state.dashboards);
+			writeActivePin(this.k(ACTIVE_KEY), deviceFactor(), id, this.state.dashboards);
 			this.persist();
 		}
 	}
@@ -592,7 +754,7 @@ class DashboardStore {
 		// rather than replace it away.
 		if (!this.serverReconciled) this.pendingLocalIds.add(id);
 		// Adding a board switches to it at this width on this device.
-		writeActivePin(deviceFactor(), id, this.state.dashboards);
+		writeActivePin(this.k(ACTIVE_KEY), deviceFactor(), id, this.state.dashboards);
 		this.persist();
 	}
 
@@ -611,11 +773,11 @@ class DashboardStore {
 		if (this.state.dashboards.length <= 1) return; // always keep one
 		this.state.dashboards = this.state.dashboards.filter((d) => d.id !== id);
 		this.pendingLocalIds.delete(id);
-		scrubPins(id, this.state.dashboards);
+		scrubPins(this.k(ACTIVE_KEY), id, this.state.dashboards);
 		if (this.state.activeId === id) {
 			this.state.activeId = resolveActiveId(
 				this.state.dashboards,
-				readActivePins(this.state.dashboards)
+				readActivePins(this.k(ACTIVE_KEY), this.state.dashboards)
 			);
 		}
 		this.persist();
