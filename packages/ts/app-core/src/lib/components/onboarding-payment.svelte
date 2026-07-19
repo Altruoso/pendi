@@ -90,9 +90,9 @@
 	// external wait so the mount-time self-skip stays the one silent path.
 	$effect(() => {
 		if (!awaitingExternal || !subscription.aiEntitled) return;
-		// An in-place redeem owns its own toast + finish — don't double up when
-		// a code is entered while the browser checkout is still open.
-		if (redeeming) return;
+		// An in-place redeem, or trial()'s own pre-flight, owns its feedback —
+		// never a second toast on top of theirs.
+		if (redeeming || doneFired) return;
 		toast.success('Pendi AI is on.');
 		subscription.celebrateOnEntitlement();
 		fireDone();
@@ -279,6 +279,19 @@
 	async function trial() {
 		starting = true;
 		try {
+			// Pre-flight: the entitlement may have landed from somewhere this screen
+			// didn't watch (another device, an admin grant, a browser checkout it
+			// missed). Never open a payment surface for someone already subscribed —
+			// say so and move on to their day.
+			await subscription.hydrate();
+			if (subscription.aiEntitled) {
+				if (!doneFired) {
+					toast.success("It looks like you're already subscribed. Pendi AI is on.");
+					subscription.celebrateOnEntitlement();
+				}
+				fireDone();
+				return;
+			}
 			if (storeClient) {
 				// Store payment sheet, in place — no navigation, no card form.
 				if (!offer) return;
@@ -348,24 +361,6 @@
 		} finally {
 			starting = false;
 		}
-	}
-
-	/** Re-open the browser checkout from the waiting card. The purchase may have
-	 *  JUST completed (this client's view lags the server by a few seconds), so
-	 *  re-read first: a paid user gets continued by the entitle-effect above,
-	 *  never a second checkout — or worse, an unrequested billing-portal tab
-	 *  (startCheckout's already-subscribed path opens the portal). */
-	async function reopen() {
-		starting = true;
-		try {
-			await subscription.hydrate();
-			if (subscription.aiEntitled) return; // the entitle-effect takes it from here
-		} catch {
-			/* stale view is fine; worst case the server 409s below */
-		} finally {
-			starting = false;
-		}
-		await trial();
 	}
 
 	/** Mandatory store affordance: reattach a sub this store account already has
@@ -610,7 +605,7 @@
 						<button
 							type="button"
 							class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
-							onclick={reopen}
+							onclick={trial}
 							disabled={starting}
 						>
 							{starting ? 'Opening checkout…' : 'Reopen checkout'}
