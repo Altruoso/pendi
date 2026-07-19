@@ -15,6 +15,8 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import TrialTimeline from '@pendi/ui/trial-timeline';
+	import PlanGlimpse from './billing/plan-glimpse.svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -22,6 +24,7 @@
 		subscription,
 		startCheckout,
 		formatBillingPrice,
+		formatPerDayPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import {
@@ -140,6 +143,12 @@
 				: ''
 	);
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
+	// The honest low anchor beside the exact recurring price (web path only: a
+	// store's localized display price can't be decomposed).
+	const perDay = $derived(!storeClient && config ? formatPerDayPrice(config.price) : '');
+	const billedEvery = $derived(
+		config?.price.interval === 'year' ? 'billed yearly' : 'billed monthly'
+	);
 	const fullTrialDays = $derived(config?.trialDays ?? 7);
 
 	// One trial per identity, EVER (server-enforced): `trialEligible` says
@@ -214,21 +223,21 @@
 		{
 			icon: Unlock,
 			title: 'Today',
-			sub: 'Pendi AI unlocks in full, free. Nothing is charged now.'
+			description: 'Pendi AI unlocks in full, free. Nothing is charged now.'
 		},
 		{
 			icon: Bell,
 			title: `In ${reminderInDays} ${reminderInDays === 1 ? 'day' : 'days'}`,
-			sub: storeClient
-				? `${storeName} reminds you before the trial ends.`
+			description: storeClient
+				? `You'll get a reminder from ${storeName} before the trial ends.`
 				: "We'll remind you the trial is ending, then daily until the last day."
 		},
 		{
 			icon: Star,
 			title: `On ${chargeDate}`,
-			sub: storeClient
-				? `You're billed ${price}/${interval} through ${storeName} unless you cancel first. Cancel anytime in your ${storeName} subscriptions.`
-				: `Your card is charged ${price}/${interval} unless you cancel first. Cancel anytime in Settings.`
+			description: storeClient
+				? `You're billed ${price}/${interval} through ${storeName} unless you cancel first.`
+				: `Your card is charged ${price}/${interval} unless you cancel first.`
 		}
 	]);
 
@@ -424,9 +433,8 @@
 {#if config?.enabled}
 	<div class="space-y-8">
 		<header class="space-y-3">
-			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
-				<Sparkles class="size-6 text-primary" />
-			</div>
+			<!-- Visual proof over abstract art: a glimpse of an actual Pendi day. -->
+			<PlanGlimpse />
 			{#if resuming && !offerPending}
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
@@ -456,8 +464,8 @@
 					Pendi AI shapes your days around you, and the rest of Pendi works either way.
 				{:else if exhausted}
 					{storeClient
-						? "A free trial isn't available here – it's one per person, and it's been used. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."
-						: "You've already used your free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
+						? "A free trial isn't available here: it's one per person, and it's been used. Turn Pendi AI back on to keep it shaping your days, and the rest of Pendi works either way."
+						: "You've already used your free trial. Turn Pendi AI back on to keep it shaping your days, and the rest of Pendi works either way."}
 				{:else if resuming}
 					Your free trial is still open – it runs until {chargeDate}. Pendi AI shapes your days
 					around you, and the rest of Pendi works either way.
@@ -513,46 +521,32 @@
 		{:else if !storeUnavailable}
 			<div class="rounded-xl border p-4 sm:p-5">
 				{#if exhausted}
-					<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
+					<p class="text-sm font-medium">{price}/{interval}</p>
 					<p class="mt-2 text-sm text-muted-foreground">
 						{#if storeClient}
-							A free trial isn't available here (it's one per person, and it's been used). Subscribe
-							to turn Pendi AI on – you're billed {price}/{interval} through
-							{storeName} and can cancel anytime in your {storeName} subscriptions.
+							A free trial isn't available here (it's one per person, and it's been used). Turn
+							Pendi AI on and you're billed {price}/{interval} through {storeName}.
 						{:else}
-							No free trial this time, it's already been used. Subscribe to turn Pendi AI back on.
-							Your card is charged {price}/{interval} and you can cancel anytime in Settings.
+							No free trial this time, it's already been used. Turn Pendi AI back on and your card
+							is charged {price}/{interval}.
 						{/if}
 					</p>
 				{:else}
 					<p class="text-sm font-medium">
 						{#if resuming}
-							{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
+							{trialDays}
+							{trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}{perDay
+								? ` (about ${perDay} a day)`
+								: ''}
 						{:else}
-							{trialDays}-day free trial, then {price}/{interval}
+							{trialDays}-day free trial, then {price}/{interval}{perDay
+								? ` (about ${perDay} a day, ${billedEvery})`
+								: ''}
 						{/if}
 					</p>
-					<ol class="mt-4">
-						{#each milestones as m, i (m.title)}
-							{@const Icon = m.icon}
-							<li class="flex gap-3.5">
-								<div class="flex flex-col items-center">
-									<span
-										class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
-									>
-										<Icon class="size-4.5" />
-									</span>
-									{#if i < milestones.length - 1}
-										<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
-									{/if}
-								</div>
-								<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
-									<p class="text-sm font-medium leading-none">{m.title}</p>
-									<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
-								</div>
-							</li>
-						{/each}
-					</ol>
+					<div class="mt-4">
+						<TrialTimeline steps={milestones} />
+					</div>
 				{/if}
 				{#if auth.user?.email}
 					<!-- OAuth signups may not know which email their provider handed us;
@@ -622,18 +616,18 @@
 						{:else if offerPending}
 							Checking the store…
 						{:else if exhausted}
-							Subscribe for {price}/{interval}
+							Turn Pendi AI on · {price}/{interval}
 						{:else if resuming}
-							Resume free trial
+							Resume my free trial
 						{:else}
-							Start {trialDays}-day free trial
+							Start my {trialDays}-day free trial
 						{/if}
 					</Button>
 					{#if !offerPending}
 						<p class="text-center text-xs text-muted-foreground">
 							{#if exhausted}
 								{storeClient
-									? `Cancel anytime in your ${storeName} subscriptions.`
+									? `Cancel anytime in your subscriptions on ${storeName}.`
 									: 'Cancel anytime in Settings.'}
 							{:else}
 								No charge today. Cancel anytime.
