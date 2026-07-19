@@ -14,6 +14,7 @@
 		projectedFinishDate,
 		pursuitRemainingMin,
 		recentPaceMinPerWeek,
+		seriesCanAutoComplete,
 		PURSUIT_TUNING
 	} from '@pendi/engine';
 	import * as Popover from '@pendi/ui/popover';
@@ -87,9 +88,16 @@
 	const structuralCount = $derived(
 		pursuit.progress.unit === 'episodes' || pursuit.progress.unit === 'chapters'
 	);
+	// The listed episode/chapter count bounds what can be MARKED, but while the
+	// linked series' run is still open it is not a finish line: reaching it is
+	// being caught up, never finishing. Only a settled run's count (or the
+	// user's own total, which always wins) may complete anything.
+	const knownCount = $derived(
+		structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined
+	);
+	const linkedSettled = $derived(!linkedMedia || seriesCanAutoComplete(linkedMedia.meta));
 	const effectiveTotal = $derived(
-		pursuit.progress.total ??
-			(structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined)
+		pursuit.progress.total ?? (linkedSettled ? knownCount : undefined)
 	);
 	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
 	// intentionally run past their estimate, so they're never capped.
@@ -107,19 +115,29 @@
 	const atFinish = $derived(
 		structuralCount && effectiveTotal != null && currentValue >= effectiveTotal
 	);
-	// The lowest episode number not yet watched (1..total) — the one a mark records next.
+	// Everything listed so far is watched but the series is still running: a
+	// resting state, not a finish. The card waits with the show.
+	const caughtUpOpenRun = $derived(
+		isEpisodeMedia && !linkedSettled && knownCount != null && (watchedFromMedia ?? 0) >= knownCount
+	);
+	// The lowest episode number not yet watched (1..count) — the one a mark
+	// records next. Bounded by the LISTED count regardless of run status: an
+	// airing show has no finish line, but episode 13 of a 12-listed run still
+	// isn't a thing to mark.
 	const nextUnwatched = $derived.by(() => {
 		if (!linkedMedia) return null;
 		const watched = new Set(linkedMedia.watchedEpisodes);
-		const cap = effectiveTotal ?? watched.size + 1;
+		const cap = effectiveTotal ?? knownCount ?? watched.size + 1;
 		for (let n = 1; n <= cap; n++) if (!watched.has(n)) return n;
 		return null;
 	});
 
-	// A caught-up media show reads as FINISHED, not a lingering "Caught up" active
-	// card: mirror the auto-completion the minute-log path already does at the total.
-	// Fires once; the server bridge handles this too the moment the last episode is
-	// marked, so this is the safety net for shows already at 100%.
+	// A fully-watched FINISHED show reads as done, not a lingering "Caught up"
+	// active card: mirror the auto-completion the minute-log path already does at
+	// the total. Fires once; the server bridge handles this too the moment the
+	// last episode is marked, so this is the safety net for shows already at
+	// 100%. Never fires for a still-running series (effectiveTotal stays open
+	// there) — being caught up with an airing show is not finishing it.
 	let reconciledDone = $state(false);
 	$effect(() => {
 		if (
@@ -554,11 +572,11 @@
 		{/if}
 
 		<div class="flex flex-wrap items-center gap-1.5">
-			{#if atFinish}
+			{#if atFinish || caughtUpOpenRun}
 				<span
 					class="rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs text-primary"
 				>
-					Caught up
+					{caughtUpOpenRun ? 'Caught up, more on the way' : 'Caught up'}
 				</span>
 			{:else if isEpisodeMedia}
 				<Button
