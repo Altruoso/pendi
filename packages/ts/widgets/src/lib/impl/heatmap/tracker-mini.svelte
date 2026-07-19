@@ -4,7 +4,7 @@
 	// stat (a gentle streak or the window total), so a pursuit card / rhythm row /
 	// chat header can show "how this has been going" with zero setup. No logging,
 	// no chrome; the same `series`/`momentum` math the full widget uses.
-	import { series, momentum, todayISO, addDays, type ISODate } from './cells.js';
+	import { series, momentum, todayISO, type ISODate } from './cells.js';
 	import MiniLine from './mini-line.svelte';
 
 	let {

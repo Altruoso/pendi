@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
@@ -145,20 +146,20 @@
 	// commitment fills automatically). Only offered on the live Life tab (`title`),
 	// never onboarding, where commitments aren't persisted yet. Additive by design —
 	// a presence Tracker folds with `any`, a "how often" one with `sum`.
-	let marking = $state<Set<string>>(new Set());
-	let markedToday = $state<Set<string>>(new Set());
+	const marking = new SvelteSet<string>();
+	const markedToday = new SvelteSet<string>();
 	async function markAttended(c: Commitment) {
 		if (marking.has(c.id)) return;
-		marking = new Set(marking).add(c.id);
+		marking.add(c.id);
 		try {
 			await api.markActivity({ system: 'commitment', ref: c.id });
 			trackerState.invalidateSignal('commitment', c.id);
-			markedToday = new Set(markedToday).add(c.id);
+			markedToday.add(c.id);
 			toast.success(`Marked ${c.label} attended today`);
 		} catch {
 			toast.error("Couldn't log that just now.");
 		} finally {
-			marking = new Set([...marking].filter((x) => x !== c.id));
+			marking.delete(c.id);
 		}
 	}
 	const daysText = (days: Weekday[]) =>

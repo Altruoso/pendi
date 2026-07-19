@@ -271,6 +271,7 @@ type GeomNode = { id?: string; x?: number; y?: number; w?: number; h?: number };
 export class DashboardStore {
 	state = $state<DashboardState>(defaultState());
 	private started = false;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive private bookkeeping, never rendered
 	private knownTypes: ReadonlySet<string> = new Set();
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
@@ -292,6 +293,7 @@ export class DashboardStore {
 	private serverReconciled = false;
 	/** Boards created BEFORE the reconcile landed — the load's wholesale replace
 	 *  unions these in (and pushes) instead of silently deleting a just-made view. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive private bookkeeping, never rendered
 	private pendingLocalIds = new Set<string>();
 	/** True once the user explicitly picked/created a board this session — the
 	 *  server load then keeps that choice instead of re-resolving it away. */

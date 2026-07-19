@@ -537,7 +537,7 @@
 		bind:open={confirmAllOpen}
 		destructive
 		title={`Remove “${block.title}” from every upcoming day?`}
-		description={`This clears every upcoming instance. If it's just this one, “Remove this day” keeps the rest.`}
+		description="This clears every upcoming instance. If it's just this one, “Remove this day” keeps the rest."
 		confirmLabel="Remove from all days"
 		cancelLabel="Keep it"
 		onConfirm={() => void removeEverywhere()}
