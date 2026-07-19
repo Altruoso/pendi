@@ -17,10 +17,13 @@
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import WeekdayPicker from '@pendi/ui/weekday-picker';
+	import DurationField from '@pendi/ui/duration-field';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Plus, Trash2, Info, Sparkles, Clock, type Icon as LucideIcon } from '@lucide/svelte';
-	import CommuteField from './commute-field.svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
 	import { subscription } from '$lib/subscription.svelte.js';
@@ -30,7 +33,7 @@
 	// Distinct URL param so this nested tab never collides with an outer
 	// useSyncedTab when hosted under the Life view's tabs.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
-	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, cadenceText } from './labels.js';
+	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
 	// 'onboarding' = the narrative "what you do" act: capture label, category,
@@ -119,11 +122,11 @@
 		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
-	function toggleNature(g: Goal, tag: NatureTag) {
-		const eff = g.natures ?? natureDefaultsForCategory(g.category);
-		const next = eff.includes(tag) ? eff.filter((t) => t !== tag) : [...eff, tag];
+	const natureOrder = (t: string) => NATURE_CHIPS.findIndex((n) => n.v === t);
+	function setNatures(g: Goal, next: NatureTag[]) {
+		const sorted = [...next].sort((a, b) => natureOrder(a) - natureOrder(b));
 		$formData.goals = $formData.goals.map((x) =>
-			x.label === g.label ? { ...x, natures: next } : x
+			x.label === g.label ? { ...x, natures: sorted } : x
 		);
 	}
 
@@ -189,37 +192,56 @@
 			g.label === label ? { ...g, preferredWindow: w } : g
 		);
 	}
+	function setDuration(label: string, n: number) {
+		$formData.goals = $formData.goals.map((g) =>
+			g.label === label ? { ...g, durationMin: n } : g
+		);
+	}
+	function setCommute(label: string, n: number) {
+		$formData.goals = $formData.goals.map((g) => (g.label === label ? { ...g, commuteMin: n } : g));
+	}
 
-	// ── Preferred days: pin a goal to exact weekdays (else Pendi spreads the
-	// cadence evenly — the engine honors byDays outright when set). ──────────
-	const WEEK: { v: Weekday; l: string; full: string }[] = [
-		{ v: 'MO', l: 'M', full: 'Monday' },
-		{ v: 'TU', l: 'T', full: 'Tuesday' },
-		{ v: 'WE', l: 'W', full: 'Wednesday' },
-		{ v: 'TH', l: 'T', full: 'Thursday' },
-		{ v: 'FR', l: 'F', full: 'Friday' },
-		{ v: 'SA', l: 'S', full: 'Saturday' },
-		{ v: 'SU', l: 'S', full: 'Sunday' }
+	// ── How often + preferred days, one legible model: a frequency means "let
+	// Pendi spread it"; pinning exact days means the days ARE the cadence (the
+	// engine honors byDays outright when set). The two can't contradict: the
+	// frequency segment always derives from the same number the days drive. ──
+	const FREQUENCIES = [
+		{ value: '7', label: 'Daily' },
+		{ value: '3', label: 'A few a week' },
+		{ value: '1', label: 'Weekly' }
 	];
-	const weekOrder = (d: Weekday) => WEEK.findIndex((w) => w.v === d);
-	function toggleDay(label: string, day: Weekday) {
+	// Bucket thresholds: 7 days is daily, 2+ reads as "a few a week", 1 weekly —
+	// so pinning e.g. Mon+Wed never highlights a frequency that contradicts it.
+	const cadenceBucket = (n: number) => (n >= 7 ? '7' : n >= 2 ? '3' : '1');
+	function setDays(label: string, days: Weekday[]) {
+		// Picked days ARE the cadence; clearing them returns to auto-spread.
 		$formData.goals = $formData.goals.map((g) => {
 			if (g.label !== label) return g;
-			const cur = g.byDays ?? [];
-			const next = cur.includes(day)
-				? cur.filter((d) => d !== day)
-				: [...cur, day].sort((a, b) => weekOrder(a) - weekOrder(b));
-			// Picked days ARE the cadence; clearing them returns to auto-spread.
-			return next.length
-				? { ...g, byDays: next, cadencePerWeek: next.length }
+			return days.length
+				? { ...g, byDays: days, cadencePerWeek: days.length }
 				: { ...g, byDays: undefined };
 		});
 	}
 	function setCadence(label: string, n: number) {
 		// Choosing a frequency means "let Pendi spread it" — explicit days clear.
+		pinned = { ...pinned, [label]: false };
 		$formData.goals = $formData.goals.map((g) =>
 			g.label === label ? { ...g, cadencePerWeek: n, byDays: undefined } : g
 		);
+	}
+	// Spread-vs-pin is a UI choice until days are actually picked (no days yet
+	// = still auto-spread in the data), so it rides local state seeded from
+	// whether the goal has pinned days.
+	let pinned = $state<Record<string, boolean>>({});
+	const isPinned = (g: Goal) => pinned[g.label] ?? Boolean(g.byDays?.length);
+	function setPinned(g: Goal, on: boolean) {
+		pinned = { ...pinned, [g.label]: on };
+		if (!on && g.byDays?.length) {
+			// Back to auto-spread: the derived per-week count survives, the pins go.
+			$formData.goals = $formData.goals.map((x) =>
+				x.label === g.label ? { ...x, byDays: undefined } : x
+			);
+		}
 	}
 
 	const catIcon = (c: GoalCategory) =>
@@ -417,45 +439,68 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						<div class="space-y-1">
-							<Label class="text-xs">How often</Label>
-							<Select.Root
-								type="single"
-								value={String(g.cadencePerWeek)}
-								onValueChange={(v) => setCadence(g.label, Number(v))}
-							>
-								<Select.Trigger class="w-full min-w-0">
-									<span class="truncate">
-										{g.byDays?.length
-											? g.byDays
-													.map((d) => WEEK.find((w) => w.v === d)?.full.slice(0, 3))
-													.join(', ')
-											: cadenceText(g.cadencePerWeek)}
-									</span>
-								</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="7" label="daily" />
-									<Select.Item value="3" label="a few times a week" />
-									<Select.Item value="1" label="weekly" />
-								</Select.Content>
-							</Select.Root>
-						</div>
 						{#if deep}
 							<div class="space-y-1">
-								<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
-								<Input
+								<Label class="text-xs" for="dur-{g.label}">Minutes per session</Label>
+								<DurationField
 									id="dur-{g.label}"
-									type="number"
-									min="5"
-									max="480"
-									step="5"
-									bind:value={g.durationMin}
+									min={5}
+									max={480}
+									step={5}
+									value={g.durationMin}
+									onValueChange={(v) => setDuration(g.label, v ?? 5)}
+									aria-label="Minutes per session"
 								/>
 							</div>
 							<div class="space-y-1">
 								<Label class="text-xs" for="commute-{g.label}">Commute</Label>
-								<CommuteField id="commute-{g.label}" bind:value={g.commuteMin} />
+								<DurationField
+									id="commute-{g.label}"
+									max={240}
+									value={g.commuteMin}
+									onValueChange={(v) => setCommute(g.label, v ?? 0)}
+									aria-label="Commute"
+								/>
 							</div>
+						{/if}
+					</div>
+					<div class="space-y-1.5">
+						<Label class="text-xs">How often</Label>
+						<SegmentedControl
+							value={cadenceBucket(g.cadencePerWeek)}
+							onValueChange={(v) => v && setCadence(g.label, Number(v))}
+							items={FREQUENCIES}
+							size="sm"
+							aria-label="How often"
+						/>
+						{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
+							<SegmentedControl
+								value={isPinned(g) ? 'pin' : 'spread'}
+								onValueChange={(v) => v && setPinned(g, v === 'pin')}
+								items={[
+									{ value: 'spread', label: 'Pendi spreads them' },
+									{ value: 'pin', label: 'Pin exact days' }
+								]}
+								size="sm"
+								aria-label="Spread across the week or pin exact days"
+							/>
+							{#if isPinned(g)}
+								<WeekdayPicker
+									value={g.byDays ?? []}
+									onValueChange={(v) => setDays(g.label, v as Weekday[])}
+									size="sm"
+									quickSets
+									aria-label="Preferred days"
+								/>
+								<p class="text-muted-foreground text-xs">
+									{#if g.byDays?.length}
+										Pinned: {g.byDays.map((d) => WEEKDAY_LABEL[d]).join(' · ')} — that's your {g
+											.byDays.length}×/week.
+									{:else}
+										Pick the days; how often follows from them.
+									{/if}
+								</p>
+							{/if}
 						{/if}
 					</div>
 					<div class="space-y-1">
@@ -467,72 +512,43 @@
 						</Label>
 						<!-- Never auto-labelled: leetcode is work for most, leisure for
 						     some. Unset shows the category's mechanical default. -->
-						<div class="flex flex-wrap gap-1.5">
+						<ToggleGroup
+							type="multiple"
+							value={[...(g.natures ?? natureDefaultsForCategory(g.category))]}
+							onValueChange={(v) => setNatures(g, v as NatureTag[])}
+							class="flex-wrap"
+							aria-label="What kind of time"
+						>
 							{#each NATURE_CHIPS as n (n.v)}
-								{@const eff = g.natures ?? natureDefaultsForCategory(g.category)}
-								{@const on = eff.includes(n.v)}
-								<button
-									type="button"
+								<ToggleGroupItem
+									value={n.v}
+									size="sm"
+									variant="outline"
 									title={n.d}
-									aria-pressed={on}
-									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-										? 'border-primary/50 bg-primary/10 font-medium'
-										: 'text-muted-foreground hover:bg-muted'}"
-									onclick={() => toggleNature(g, n.v)}
+									class="rounded-full px-3 text-xs flex-none"
 								>
 									{n.l}
-								</button>
+								</ToggleGroupItem>
 							{/each}
-						</div>
+						</ToggleGroup>
 					</div>
 					<div class="space-y-1">
 						<Label class="text-xs">
 							How it sits with you
 							<span class="text-muted-foreground font-normal">(optional)</span>
 						</Label>
-						<div class="flex flex-wrap gap-1.5">
-							{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
-								{@const on = g.appeal === a.v}
-								<button
-									type="button"
-									aria-pressed={on}
-									class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-										? 'border-primary/50 bg-primary/10 font-medium'
-										: 'text-muted-foreground hover:bg-muted'}"
-									onclick={() => toggleAppeal(g, a.v as TaskAppeal)}
-								>
-									{a.l}
-								</button>
-							{/each}
-						</div>
+						<SegmentedControl
+							value={g.appeal ?? ''}
+							onValueChange={(v) =>
+								v || g.appeal ? toggleAppeal(g, (v || g.appeal) as TaskAppeal) : undefined}
+							items={[
+								{ value: 'dread', label: 'Not my thing' },
+								{ value: 'love', label: 'Love it' }
+							]}
+							size="sm"
+							aria-label="How it sits with you"
+						/>
 					</div>
-					{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
-						<div class="space-y-1">
-							<Label class="text-xs">
-								Preferred days
-								<span class="text-muted-foreground font-normal">
-									{g.byDays?.length ? '· pinned' : '· auto, Pendi spreads them'}
-								</span>
-							</Label>
-							<div class="flex gap-1">
-								{#each WEEK as d (d.v)}
-									{@const on = g.byDays?.includes(d.v) ?? false}
-									<button
-										type="button"
-										title={d.full}
-										aria-label="{d.full}{on ? ', on' : ''}"
-										aria-pressed={on}
-										class="flex size-8 items-center justify-center rounded-full border text-xs font-medium transition-colors {on
-											? 'border-primary bg-primary/15 text-primary'
-											: 'text-muted-foreground hover:bg-muted'}"
-										onclick={() => toggleDay(g.label, d.v)}
-									>
-										{d.l}
-									</button>
-								{/each}
-							</div>
-						</div>
-					{/if}
 				</li>
 			{/each}
 		</ul>

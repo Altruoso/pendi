@@ -57,6 +57,7 @@ Analyze the user's app codebase to understand what it does and who it's for.
 ### Step 1: Read the CLAUDE.md and Codebase
 
 Look at:
+
 - CLAUDE.md, README, any marketing copy or App Store metadata
 - UI files, views, screens, components — what can the user DO in this app?
 - Models and data structures — what domain does this operate in?
@@ -66,6 +67,7 @@ Look at:
 - Permission usage — check Info.plist (iOS), AndroidManifest.xml, or equivalent for permissions the app requests (notifications, location, camera, health data, contacts, etc.)
 
 Build a mental model of:
+
 - **What the app does** (core functionality in one sentence)
 - **Who it's for** (target audience)
 - **The core loop** (the repeated action that makes the app valuable)
@@ -97,12 +99,14 @@ This is the most important conceptual step. Every great onboarding is really tel
 Work with the user to articulate:
 
 **BEFORE (without the app):**
+
 - What frustrations does the user have?
 - What are they doing instead? (the "bad alternatives")
 - What pain points drive them to search for this app?
 - What negative emotions are they feeling?
 
 **AFTER (with the app):**
+
 - What can they now do that they couldn't before?
 - What feelings replace the frustrations?
 - What tangible outcome do they get?
@@ -111,6 +115,7 @@ Work with the user to articulate:
 ### Step 2: Extract the Core Benefit Statements
 
 From the transformation, extract 3-5 benefit statements. These must:
+
 1. **Be specific and measurable where possible** — "Save 2 hours a week on meal planning" not "Save time"
 2. **Address a real pain point from the BEFORE state**
 3. **Lead with what the USER gets**, not what the app does
@@ -143,7 +148,9 @@ Now design the screen-by-screen flow. The blueprint follows a proven psychologic
 The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. Others are [RECOMMENDED] or [OPTIONAL] based on fit.
 
 #### Screen 1: WELCOME [REQUIRED]
+
 **Objective:** Hook — show the end state, create desire.
+
 - Bold headline stating the transformation outcome (not the app name)
 - Show a preview/mockup of the app in use (reference an actual app screen from the codebase)
 - "Get Started" primary CTA
@@ -153,7 +160,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Pattern:** "Welcome to your new [transformation outcome]" + device preview showing the app's best screen.
 
 #### Screen 2: GOAL QUESTION [REQUIRED]
+
 **Objective:** Get the user to self-identify their primary goal. This creates psychological investment — they've now told the app what they want, which makes them feel the app owes them a solution.
+
 - "What are you trying to achieve?" (or domain-appropriate question)
 - Single-select list of 5-7 goals relevant to the app's domain
 - Each option has an emoji icon + short label
@@ -162,7 +171,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** The options must be specific enough that users think "yes, that's exactly me" — not generic. Derive these from the app's actual feature set and target audience segments.
 
 #### Screen 3: PAIN POINTS [REQUIRED]
+
 **Objective:** Surface the user's frustrations. This does two things: (1) makes them feel understood, (2) gives you ammunition for the solution screen later.
+
 - "What prevents you from [achieving their goal]?" (reference their Screen 2 answer if possible)
 - Multi-select list of 5-7 pain points
 - Checkbox-style selection (multiple allowed)
@@ -171,7 +182,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** Pain points should be emotionally resonant and specific. "Lack of time" works. "Suboptimal workflow" does not. Use the language real users would use.
 
 #### Screen 4: SOCIAL PROOF [RECOMMENDED]
+
 **Objective:** Reduce risk perception. "Others like me have succeeded with this."
+
 - "We've helped thousands of others like you" (adapt number if the app has real stats)
 - 2-3 testimonial cards
 - Each testimonial has: name/initials, persona tag (e.g. "Busy professional", "Beginner"), review text
@@ -180,7 +193,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** If the app doesn't have real testimonials yet, suggest the user writes aspirational ones based on the transformation they want users to experience. Mark these as placeholder content to be replaced with real reviews later.
 
 #### Screen 5: PAIN AMPLIFICATION — TINDER CARDS [RECOMMENDED]
+
 **Objective:** Deepen emotional engagement through interactive self-identification.
+
 - "Which statements do you relate to?"
 - Large card with a pain/frustration statement in quotes
 - Swipe right (✓) to agree, swipe left (✗) to dismiss
@@ -190,7 +205,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** These statements should be things the user will nod along to. They're designed to make the user think "this app really gets me." Use first-person language: "I spend too much time on..." not "Users often struggle with..."
 
 #### Screen 6: PERSONALISED SOLUTION [REQUIRED]
+
 **Objective:** Mirror back their pain points and show how the app specifically solves each one. This is the "bridge" moment — "you told us your problems, here's exactly how we fix them."
+
 - "Welcome to a smarter way to [domain activity]"
 - List of 3-4 items, each showing:
   - Their stated pain point (greyed/small text)
@@ -200,14 +217,18 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** The stats should be specific and credible. "Users save an average of 25% on X" is better than "Save money." If the app is new and has no stats, use industry benchmarks or logical projections.
 
 #### Screen 7: COMPARISON TABLE [OPTIONAL]
+
 **Objective:** Make the with/without contrast visceral and obvious.
+
 - Bold stat headline: "[X]% of people struggle with [problem]"
 - Comparison table: App Name vs "Without"
 - 3-4 rows comparing outcomes (green ✓ vs red ✗)
 - Simple, scannable, no ambiguity about which side wins
 
 #### Screen 8: PREFERENCE CONFIGURATION [RECOMMENDED]
+
 **Objective:** Functional personalisation — collect preferences that make the upcoming demo relevant to them. Also deepens investment (they're customising "their" experience).
+
 - "What do you like?" or domain-appropriate preference question
 - Grid of options with images/icons (2-column grid works well)
 - Multi-select with visual highlight on selection
@@ -216,14 +237,17 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** Only ask for preferences that will visibly affect the demo in the next phase. Don't ask questions that go nowhere — users notice.
 
 #### Screen 9: PERMISSION PRIMING [AUTO-DETECTED]
+
 **Objective:** Pre-sell the user on granting permissions BEFORE the system dialog appears. A cold system prompt ("App wants to send you notifications") converts at ~40%. A primed request with context converts at 70-80%+.
 
 **How to determine which permissions to prime:**
+
 1. **Auto-detect from the codebase** — scan Info.plist (iOS), AndroidManifest.xml (Android), or framework-equivalent for declared permissions: notifications, location, camera, microphone, health data, contacts, photos, motion, tracking (ATT), etc.
 2. **If no permissions are detected**, skip this screen entirely.
 3. **If multiple permissions are needed**, show one priming screen per permission. Order them by how essential they are to the core experience — most important first.
 
 **Screen layout for each permission:**
+
 - Headline explaining the VALUE of the permission, not the permission itself
   - Notifications: "Never miss [the thing they care about]" — not "Enable notifications"
   - Location: "Find [things] near you" — not "Allow location access"
@@ -235,6 +259,7 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 - "Not now" secondary text link → skips without asking (never punish this choice)
 
 **Key principles:**
+
 - NEVER trigger the system permission dialog without priming first. You only get one shot — if the user denies, you're stuck with Settings deep-linking forever.
 - Frame every permission around the USER's benefit, never the app's need.
 - If a permission isn't essential to the core experience, consider deferring it to an in-context moment later in the app (e.g., ask for camera permission when they first tap "Scan", not during onboarding).
@@ -242,12 +267,15 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 - For notifications specifically: prime AFTER the user has experienced the app demo (Screen 11) if possible — they'll better understand what they'd be notified about. However, if the notification permission is needed for the demo itself, prime it here before the processing moment.
 
 **Platform considerations:**
+
 - iOS: Notification permission is one-shot via UNUserNotificationCenter. ATT (App Tracking Transparency) must be prompted separately and has specific Apple guidelines.
 - Android 13+: Notification permission requires runtime prompt (POST_NOTIFICATIONS). Below 13, notifications are granted by default.
 - React Native / Flutter: Use the appropriate permission library (react-native-permissions, permission_handler, etc.)
 
 #### Screen 10: PROCESSING MOMENT [REQUIRED]
+
 **Objective:** Build anticipation. Signal that personalisation is happening.
+
 - Animated loading state (simple animation — spinning icon, pulsing graphic)
 - "[Preparing/Building/Creating] [output] just for you..."
 - Brief pause (1-3 seconds) — even if nothing is actually loading
@@ -256,14 +284,17 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** This screen exists purely for psychological effect. It makes the next screen feel earned and personalised, even if the "processing" is instant.
 
 #### Screen 11: APP DEMO [REQUIRED — THIS IS THE HARDEST AND MOST IMPORTANT SCREEN]
+
 **Objective:** Let the user actually USE the core app mechanic inside the onboarding. This is not a tour or a screenshot — it's a functional mini-version of the app's primary interaction.
 
 **How to identify the demo:**
+
 1. Look at the app's core loop — what's the ONE thing users do repeatedly?
 2. Reduce it to its simplest form — pick 3 items, make 1 choice, complete 1 action
 3. The demo must produce a TANGIBLE OUTPUT the user can see/share
 
 **Examples by app type:**
+
 - Recipe app → Swipe to pick 3 recipes → generates a shopping list
 - Fitness app → Choose 3 exercises → generates a workout plan
 - Finance app → Categorise 5 transactions → shows spending summary
@@ -271,6 +302,7 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 - Task app → Add 3 tasks → shows organised daily plan
 
 **Implementation approach:**
+
 - Build this as a real, functional screen using the app's actual data models and UI components
 - Use Tinder-style swipe cards or simple tap-to-select mechanics — keep interaction dead simple
 - Show progress: "Pick 2 more" → "Pick 1 more" → "Done!"
@@ -279,7 +311,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** The user must DO something, not just watch. And they must get something back — a result, a list, a plan, a score. This creates the sunk cost that drives conversion at the paywall.
 
 #### Screen 12: VALUE DELIVERY + VIRAL MOMENT [REQUIRED]
+
 **Objective:** Show the tangible output from their demo interaction. This is the thing they created, and it should be impressive enough that they'd want to share it or keep it.
+
 - Processing animation first: "[Generating/Building] your [output]..."
 - Then reveal the output (list, plan, summary, result)
 - Include a share button or "Send to a friend" option — this is the virality hook
@@ -288,7 +322,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 **Key principle:** The output is gated behind the next screen (account creation or paywall). The user has invested time and created something — now they need to sign up to keep it. This is ethical because the app genuinely delivers this value; the onboarding just gave them a preview.
 
 #### Screen 13: ACCOUNT CREATION [OPTIONAL — based on user preference]
+
 **Objective:** Soft gate — "Create a free account to unlock [the thing you just made]"
+
 - Show thumbnails of what they created/selected
 - "Create Free Account to unlock your [output]"
 - List 1-2 additional features they get with an account
@@ -297,7 +333,9 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 - Skip option if the app allows anonymous usage
 
 #### Screen 14: PAYWALL [REQUIRED]
+
 **Objective:** Convert to paid subscriber.
+
 - App logo + headline restating the transformation: "Your [goal] sorted with [App Name]"
 - One featured testimonial/review with star rating
 - Pricing: trial period + annual price
@@ -310,6 +348,7 @@ The flow uses 11 screen archetypes. You MUST include screens marked [REQUIRED]. 
 ### Step 2: Present the Blueprint
 
 Present the full screen sequence as a numbered list, showing:
+
 - Screen number
 - Screen type (from archetypes above)
 - Specific headline/question for THIS app
@@ -335,6 +374,7 @@ For each screen in the confirmed blueprint, draft the full content:
 Present screen-by-screen. Get confirmation or iterate with the user before moving on to the next screen. Group related screens (e.g., all questionnaire screens) for efficiency.
 
 **Key content principles:**
+
 - Write like a human, not a marketer. Short sentences. No jargon.
 - Every headline should pass the "would I say this to a friend?" test
 - Options should use the user's language, not technical terms
@@ -392,6 +432,7 @@ Build the onboarding flow in the user's app.
 ### Step 1: Understand the Codebase Architecture
 
 Before writing any code, understand:
+
 - Framework and UI toolkit (SwiftUI, UIKit, React Native, Flutter, Jetpack Compose, etc.)
 - Navigation pattern (NavigationStack, UINavigationController, React Navigation, etc.)
 - Existing onboarding code (if any — extend or replace?)
@@ -441,6 +482,7 @@ This is the hardest screen. Approach:
 ## IMPORTANT GUIDELINES
 
 ### For the Questionnaire Questions
+
 - Questions must feel natural and conversational, not like a survey
 - Each question should make the user think "yes, they get me"
 - Options should cover the major user segments without being exhaustive
@@ -448,6 +490,7 @@ This is the hardest screen. Approach:
 - The order matters: start with aspiration (goals), then pain, then proof, then preference
 
 ### For the App Demo
+
 - Keep it to ONE core interaction — don't try to demo the whole app
 - The interaction should take 30-60 seconds maximum
 - It must produce a visible, tangible result
@@ -455,6 +498,7 @@ This is the hardest screen. Approach:
 - Use real data from the app's models where possible, sample data where necessary
 
 ### For Copy and Tone
+
 - Write for someone who has never heard of the app
 - Use "you" and "your" — it's their experience, not yours
 - Headlines: bold, short, transformation-focused
@@ -462,6 +506,7 @@ This is the hardest screen. Approach:
 - Stats: specific numbers feel more credible than round ones (83% > 80%)
 
 ### For the Paywall
+
 - The paywall should feel like a natural conclusion, not an ambush
 - By this point the user has: identified their goal, felt understood, seen proof, configured preferences, and used the app — the paywall is just the final step
 - Always include a trial period option
