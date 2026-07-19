@@ -2,6 +2,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Circle, FreeGap } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import * as Select from '@pendi/ui/select';
 	import { Button } from '@pendi/ui/button';
 	import { Clock, Check } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
@@ -109,18 +110,23 @@
 			</div>
 
 			{#if circles.length}
-				<label class="flex items-center gap-2 text-xs text-muted-foreground">
-					Open to
-					<select
-						class="flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-sm text-foreground"
-						bind:value={circleId}
-					>
-						<option value="">All circles</option>
-						{#each circles as c (c.id)}
-							<option value={c.id}>Only {c.emoji ? `${c.emoji} ` : ''}{c.name}</option>
-						{/each}
-					</select>
-				</label>
+				<div class="flex items-center gap-2 text-xs text-muted-foreground">
+					<span>Open to</span>
+					<Select.Root type="single" bind:value={circleId}>
+						<Select.Trigger class="flex-1">
+							{@const sel = circles.find((c) => c.id === circleId)}
+							{circleId
+								? `Only ${sel?.emoji ? sel.emoji + ' ' : ''}${sel?.name ?? ''}`
+								: 'All circles'}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Item value="" label="All circles" />
+							{#each circles as c (c.id)}
+								<Select.Item value={c.id} label={`Only ${c.emoji ? `${c.emoji} ` : ''}${c.name}`} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
 			{/if}
 
 			<div class="flex justify-end gap-2">

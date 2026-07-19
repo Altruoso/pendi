@@ -16,6 +16,7 @@ import {
 	IgdbClient,
 	OpenLibraryClient,
 	TmdbClient,
+	TvmazeClient,
 	fetchReleases,
 	mediaDetail,
 	searchMedia,
@@ -66,10 +67,14 @@ export function makeLocalMedia(
 	const anilist = new AnilistClient({ fetch: fetchImpl });
 	const openLibrary = new OpenLibraryClient({ fetch: fetchImpl });
 	const hltb = new HltbClient({ fetchImpl });
+	// Keyless TV backstop — on-device gets live-action coverage with zero keys
+	// configured (TMDB still enriches when a BYOK key is present).
+	const tvmaze = new TvmazeClient({ fetch: fetchImpl });
 	const providers = (): MediaProviders => ({
 		anilist,
 		openLibrary,
 		hltb,
+		tvmaze,
 		igdb: new IgdbClient({
 			fetch: fetchImpl,
 			clientId: byok.igdbClientId,
@@ -79,30 +84,19 @@ export function makeLocalMedia(
 	});
 
 	/**
-	 * Backfill a show's episode count (+ runtime) from provider detail. TMDB's
-	 * /search never returns `number_of_episodes` (only /tv/{id} detail does), so
-	 * a tracked TV show lands with `meta.episodes` undefined — dropping it from
-	 * the "out now, unwatched" backlog and starving a promoted pursuit's finish
-	 * line. Mirrors MediaController.healEpisodeCounts; one-time per row, best-effort.
+	 * Backfill a row's missing counts (episodes/chapters/runtime) from provider
+	 * detail. TMDB's /search never returns `number_of_episodes` (only /tv/{id}
+	 * detail does), so a tracked TV show lands with `meta.episodes` undefined —
+	 * dropping it from the "out now, unwatched" backlog and starving a promoted
+	 * pursuit's finish line. The which-kinds-and-fields rule is the shared
+	 * `@pendi/engine` heal, the same one MediaController and the chat
+	 * `track_media` tool run; one-time per row, best-effort.
 	 */
-	async function healEpisodeCounts(rows: TrackedMedia[]): Promise<TrackedMedia[]> {
-		return Promise.all(
-			rows.map(async (r) => {
-				if ((r.kind !== 'tv' && r.kind !== 'anime') || r.meta?.episodes != null) {
-					return r;
-				}
-				const detail = await mediaDetail(providers(), r.provider, r.externalId, r.kind).catch(
-					() => null
-				);
-				if (detail?.episodes == null) return r;
-				const meta = {
-					...r.meta,
-					episodes: detail.episodes,
-					...(detail.runtimeMin != null ? { runtimeMin: detail.runtimeMin } : {})
-				};
-				await repos.trackedMedia.setMeta(LOCAL_USER, r.id, meta).catch(() => undefined);
-				return { ...r, meta };
-			})
+	function healEpisodeCounts(rows: TrackedMedia[]): Promise<TrackedMedia[]> {
+		return engine.healTrackedCounts(
+			rows,
+			(provider, externalId, kind) => mediaDetail(providers(), provider, externalId, kind),
+			(row, meta) => repos.trackedMedia.setMeta(LOCAL_USER, row.id, meta)
 		);
 	}
 
@@ -186,28 +180,16 @@ export function makeLocalMedia(
 		},
 
 		/** Patch watch progress; full coverage auto-completes, explicit flag wins.
-		 *  Mirrors MediaController.updateTracked exactly. */
+		 *  Same shared rule as MediaController.updateTracked (engine helper). */
 		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
 			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
 			if (!row) throw new Error('Not tracking that');
-			const watched = input.watchedEpisodes ?? row.watchedEpisodes ?? [];
-			const epCount = row.meta?.episodes ?? undefined;
-			let completedAt: string | null;
-			if (input.completed === true) {
-				completedAt = row.completedAt ?? new Date().toISOString();
-			} else if (input.completed === false) {
-				completedAt = null;
-			} else if (epCount && watched.length >= epCount) {
-				completedAt = row.completedAt ?? new Date().toISOString();
-			} else if (epCount && row.completedAt) {
-				completedAt = null; // un-watching after auto-complete reopens it
-			} else {
-				completedAt = row.completedAt ?? null;
-			}
-			const updated = await repos.trackedMedia.updateProgress(LOCAL_USER, id, {
-				watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
-				completedAt
-			});
+			const updated = await repos.trackedMedia.updateProgress(
+				LOCAL_USER,
+				id,
+				engine.resolveWatchedPatch(row, input, new Date().toISOString()),
+				{ captureDay: core.todayStr() }
+			);
 			if (!updated) throw new Error('Not tracking that');
 			return updated;
 		},

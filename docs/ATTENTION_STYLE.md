@@ -294,7 +294,7 @@ alarm.
   battery in act 1 ("How do you tend to work?") — soft phrases, no new step,
   everything defaulted to unset.
 - **Life › You › How you focus** (`components/settings/focus-style-fields.svelte`,
-  rendered in `pages/goals.svelte`): the full set of dials with warm labels and
+  rendered in `pages/life.svelte`): the full set of dials with warm labels and
   one-line consequences; the onboarding capture stays editable here forever; the
   user's edit always wins. The AI may also fill these from chat via
   `set_focus_style` (confirm-gated).

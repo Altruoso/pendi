@@ -60,6 +60,7 @@ import { removeTodoTool } from "./remove-todo.llm.tool";
 import { updateUnderstandingTool } from "./update-understanding.llm.tool";
 import { setAboutYouTool } from "./set-about-you.llm.tool";
 import { setEssentialsTool } from "./set-essentials.llm.tool";
+import { markWatchedTool } from "./mark-watched.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -119,6 +120,7 @@ export const LLM_TOOLS: LlmTool[] = [
   updateUnderstandingTool,
   setAboutYouTool,
   setEssentialsTool,
+  markWatchedTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

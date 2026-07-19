@@ -17,11 +17,18 @@
 
 	let {
 		submitLabel = 'Create account',
-		onsubmit
+		onsubmit,
+		name = ''
 	}: {
 		submitLabel?: string;
 		onsubmit: (req: SignupRequest) => Promise<void>;
+		/** A name already collected elsewhere (the build-first wizard's act 1) —
+		 *  seeds the signup and hides the name field, so known data is never
+		 *  re-asked. Empty = show the field as before. */
+		name?: string;
 	} = $props();
+
+	const prefilledName = $derived(name.trim());
 
 	let error = $state('');
 	let discordBusy = $state(false);
@@ -129,7 +136,7 @@
 		path: ['confirmPassword']
 	});
 
-	const form = superForm(defaults(zod4(SignupForm)), {
+	const form = superForm(defaults({ name: name.trim() }, zod4(SignupForm)), {
 		SPA: true,
 		// Keep what the user typed — never snap back to the seed, even on a
 		// failed save (superforms SPA resets to defaults otherwise).
@@ -150,15 +157,17 @@
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
-	<Form.Field {form} name="name">
-		<Form.Control>
-			{#snippet children({ props })}
-				<Form.Label>Your name</Form.Label>
-				<Input {...props} bind:value={$formData.name} placeholder="Your name" />
-			{/snippet}
-		</Form.Control>
-		<Form.FieldErrors />
-	</Form.Field>
+	{#if !prefilledName}
+		<Form.Field {form} name="name">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Your name</Form.Label>
+					<Input {...props} bind:value={$formData.name} placeholder="Your name" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+	{/if}
 
 	<Form.Field {form} name="email">
 		<Form.Control>

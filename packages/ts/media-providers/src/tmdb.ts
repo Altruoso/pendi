@@ -34,16 +34,26 @@ export class TmdbClient implements TmdbPort {
     params: Record<string, string> = {},
   ): Promise<T | null> {
     if (!this.key) return null;
-    try {
-      const qs = new URLSearchParams({ api_key: this.key, ...params });
-      const res = await this.fetch(`${BASE}${path}?${qs}`, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) throw new Error(`TMDB ${res.status}`);
-      return (await res.json()) as T;
-    } catch (err) {
-      this.onWarn(`TMDB request failed: ${(err as Error).message}`);
-      return null;
+    const qs = new URLSearchParams({ api_key: this.key, ...params });
+    // One retry after a short pause: parallel fan-outs (batch title
+    // resolution, release sync) can trip transient socket failures ("fetch
+    // failed") or a momentary 429 — a single backoff turns those from silent
+    // misses into hits instead of reading as "title not on TMDB".
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await this.fetch(`${BASE}${path}?${qs}`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) throw new Error(`TMDB ${res.status}`);
+        return (await res.json()) as T;
+      } catch (err) {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        this.onWarn(`TMDB request failed: ${(err as Error).message}`);
+        return null;
+      }
     }
   }
 

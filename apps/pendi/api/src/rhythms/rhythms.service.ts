@@ -51,6 +51,15 @@ export class RhythmsService {
     return updated;
   }
 
+  /** An explicit "Did it" tick: increment the day's count (repeatable within a
+   *  day, so several doings each land) and refresh the staleness date. Distinct
+   *  from `update`, which is a metadata edit and never counts. */
+  async tick(userId: string, id: string, day?: string): Promise<Rhythm> {
+    const updated = await this.rhythms.tick(userId, id, day ?? today());
+    if (!updated) throw new NotFoundException(`Rhythm ${id} not found`);
+    return updated;
+  }
+
   async remove(userId: string, id: string): Promise<void> {
     await this.rhythms.remove(userId, id);
   }

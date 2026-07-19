@@ -102,14 +102,15 @@
 				} catch {
 					// The tab still lands; it just won't confetti.
 				}
-				await goto(withSearch(resolve('/goals'), '?tab=pendi'));
+				await goto(withSearch(resolve('/life'), '?tab=pendi'));
 				return;
 			}
 			phase = 'celebrating';
 			celebrate();
 			await new Promise((r) => setTimeout(r, 2200));
-			// Onboarding isn't finished — the trial is step 3. Re-enter the wizard,
-			// which restores the saved draft and resumes at act 2 with AI now on.
+			// Onboarding isn't finished — re-enter it. The mount restores the saved
+			// draft and resumes exactly where the user was (or finishes the save on
+			// its own when everything was already built), with AI now on.
 			await goto(resolve('/onboarding'));
 		};
 
@@ -145,7 +146,7 @@
 			clearCheckoutOrigin();
 			// Onboarding resumes the wizard (draft restore); resub lands on the tab.
 			await goto(
-				origin === 'resub' ? withSearch(resolve('/goals'), '?tab=pendi') : resolve('/onboarding')
+				origin === 'resub' ? withSearch(resolve('/life'), '?tab=pendi') : resolve('/onboarding')
 			);
 			return;
 		}

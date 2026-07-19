@@ -45,6 +45,9 @@ import {
 import { RhythmRepository } from "./repositories/rhythms.repository";
 import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { JournalRepository } from "./repositories/journal.repository";
+import { TrackerRepository } from "./repositories/tracker.repository";
+import { TrackerGroupRepository } from "./repositories/tracker-group.repository";
+import { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
 import { DeletedUserRepository } from "./repositories/deleted-user.repository";
@@ -101,6 +104,9 @@ export interface PendiRepositories {
   rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
   journals: JournalRepository;
+  trackers: TrackerRepository;
+  trackerGroups: TrackerGroupRepository;
+  activityCounters: ActivityCounterRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
   circles: CircleRepository;
@@ -161,6 +167,9 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
     journals: new JournalRepository(handle),
+    trackers: new TrackerRepository(handle),
+    trackerGroups: new TrackerGroupRepository(handle),
+    activityCounters: new ActivityCounterRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
     circles: new CircleRepository(handle),

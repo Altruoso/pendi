@@ -6,7 +6,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Goal, Sparkles, User, Focus, UtensilsCrossed } from '@lucide/svelte';
+	import { Check, Sparkles, Sprout, User, Focus, UtensilsCrossed } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -22,6 +22,7 @@
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
+	import TrackersSection from '$lib/components/goals/trackers-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import AboutYouFields from '$lib/components/settings/about-you-fields.svelte';
@@ -274,7 +275,7 @@
 >
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
-			<Goal class="size-8 text-muted-foreground" />
+			<Sprout class="size-8 text-muted-foreground" />
 			<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Your life</h1>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
 				The shape of your world — what you have, what you keep coming back to — and the pursuits and
@@ -332,6 +333,7 @@
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
 						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
+						<TrackersSection />
 
 						<p
 							class="mt-6 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60"

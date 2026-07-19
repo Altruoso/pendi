@@ -57,6 +57,7 @@
 	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import {
 		consumePendingGrowFallback,
 		consumePendingTree,
@@ -228,7 +229,7 @@
 	// optional fast path beside the manual "Add event" door. It lands on the
 	// Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
 	const planDraftHref = $derived(
-		`/goals?draft=${encodeURIComponent(
+		`/life?draft=${encodeURIComponent(
 			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
 		)}`
 	);
@@ -279,6 +280,26 @@
 			resolveTree: (id) => treeLibrary.resolve(id),
 			resolveTreeState: (id) => treeState.resolve(id),
 			updateTreeState: (id, patch) => treeState.update(id, patch),
+			// Trackers (the heatmap widget's shared data source) — one live series
+			// per tracker id across every placement.
+			resolveTracker: (id) => trackerState.resolve(id),
+			listTrackers: () => trackerState.list(),
+			createTracker: (input) => trackerState.create(input),
+			updateTracker: (id, patch) => trackerState.updateMeta(id, patch),
+			deleteTracker: (id) => trackerState.remove(id),
+			logTracker: (id, date, delta) => trackerState.bump(id, date, delta),
+			setTrackerCount: (id, date, value) => trackerState.setCount(id, date, value),
+			setTrackerData: (id, data) => trackerState.setData(id, data),
+			// Ambient-signal (derived) trackers: the series is computed on read from
+			// the tracker's signal spec; groups are reusable member collections.
+			getTrackerSeries: (id, from, to) => trackerState.series(id, from, to),
+			listTrackerSignals: () => api.listTrackerSignals(),
+			listSignalRefs: (system) => trackerState.signalRefs(system),
+			listTrackerGroups: () => trackerState.groups(),
+			createTrackerGroup: (input) => trackerState.createGroup(input),
+			updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
+			deleteTrackerGroup: (id) => trackerState.removeGroup(id),
+			getBalanceHistory: (from, to) => api.getBalanceHistory(from, to),
 			fetchAsset: (url) => runtime.assetBytes(url),
 			// The "server methodology" each widget's OWN config UI calls (the Showcase
 			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and
@@ -855,12 +876,12 @@
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
-		// Logged out → the login screen IS the root; the app never shows a
-		// logged-out landing. On-device (local) mode has no account but is still
-		// "in", so it falls through to load the local profile. Native aliases
-		// /login to its /welcome funnel.
+		// Logged out → the product demo IS the front door (first open shows the
+		// app, not a form). On-device (local) mode has no account but is still
+		// "in", so it falls through to load the local profile. Native's /welcome
+		// hub carries the same demo above its account options.
 		if (!isLoggedInOrLocal()) {
-			void goto(resolve('/login'), { replaceState: true });
+			void goto(resolve('/welcome'), { replaceState: true });
 			return;
 		}
 		if (!started) {
@@ -906,12 +927,21 @@
 	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
 	// on-device (no session) stay localStorage-only. The store casts the wire
 	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
+	// adopt() BEFORE configureSync: the board cache is per-identity, so a new
+	// signup or an account switch on this browser starts from its OWN boards
+	// (fresh defaults for a brand-new account), never the previous identity's —
+	// and the on-device profile keeps a cache of its own across account trips.
 	$effect(() => {
-		if (!auth.isLoggedIn) return;
-		dashboards.configureSync({
-			load: async () => (await api.getDashboards()) as DashboardState | null,
-			save: (s) => api.saveDashboards(s)
-		});
+		const u = auth.user;
+		if (u) {
+			dashboards.adopt(`user:${u.id}`);
+			dashboards.configureSync({
+				load: async () => (await api.getDashboards()) as DashboardState | null,
+				save: (s) => api.saveDashboards(s)
+			});
+		} else if (runtime.mode() === 'on-device') {
+			dashboards.adopt('local');
+		}
 	});
 
 	// Logging out flips auth.isLoggedIn, but this page already mounted with a

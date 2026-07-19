@@ -4,7 +4,7 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
-	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 
@@ -44,9 +44,8 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label class={skipped ? 'text-muted-foreground' : ''}>{meal.label}</Form.Label>
-						<Input
+						<TimeField
 							{...props}
-							type="time"
 							class="h-9 w-full"
 							disabled={skipped}
 							bind:value={$formData.essentials[meal.key]}

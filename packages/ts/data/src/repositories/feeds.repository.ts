@@ -297,6 +297,23 @@ export class ItemReadRepository extends BaseRepository {
       uid: userId,
     });
   }
+
+  /** Items the user MARKED READ within a UTC-ISO window — per-day tracker
+   *  derivation ("articles read/day"). `readAt` is stamped at mark time. */
+  async readBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+  ): Promise<Array<{ readAt: string }>> {
+    const [rows] = await this.db.query<[Array<{ readAt?: string }>]>(
+      `SELECT readAt FROM item_read
+        WHERE ${USER_WHERE} AND readAt >= $from AND readAt <= $to;`,
+      { uid: userId, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.readAt === "string")
+      .map((r) => ({ readAt: String(r.readAt) }));
+  }
 }
 
 export type { FeedSubscription };

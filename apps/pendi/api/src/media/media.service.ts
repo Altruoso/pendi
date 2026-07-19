@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { MediaDetail, MediaKind, MediaSearchResponse } from '@pendi/types';
 import {
+  keyedOnlyLineup,
+  keylessOnlyLineup,
   mediaDetail,
   searchMedia,
   type MediaProviders,
@@ -10,6 +12,7 @@ import { HltbProvider } from './providers/hltb.provider';
 import { AnilistProvider } from './providers/anilist.provider';
 import { TmdbProvider } from './providers/tmdb.provider';
 import { OpenLibraryProvider } from './providers/openlibrary.provider';
+import { TvmazeProvider } from './providers/tvmaze.provider';
 
 /**
  * Unified media search over the free-first provider lineup: AniList
@@ -31,6 +34,7 @@ export class MediaService {
     private readonly anilist: AnilistProvider,
     private readonly tmdb: TmdbProvider,
     private readonly openLibrary: OpenLibraryProvider,
+    private readonly tvmaze: TvmazeProvider,
   ) {
     this.providers = {
       anilist: this.anilist,
@@ -38,6 +42,7 @@ export class MediaService {
       openLibrary: this.openLibrary,
       igdb: this.igdb,
       hltb: this.hltb,
+      tvmaze: this.tvmaze,
     };
   }
 
@@ -52,5 +57,22 @@ export class MediaService {
 
   search(query: string, kind?: MediaKind): Promise<MediaSearchResponse> {
     return searchMedia(this.providers, query, kind);
+  }
+
+  /** The two halves of the hosted hybrid search: the browser runs the keyless
+   *  slice on the user's own IP, the server keeps the keyed slice — and runs
+   *  the keyless one itself only as the timeout fallback. */
+  searchKeyedOnly(
+    query: string,
+    kind?: MediaKind,
+  ): Promise<MediaSearchResponse> {
+    return searchMedia(keyedOnlyLineup(this.providers), query, kind);
+  }
+
+  searchKeylessOnly(
+    query: string,
+    kind?: MediaKind,
+  ): Promise<MediaSearchResponse> {
+    return searchMedia(keylessOnlyLineup(this.providers), query, kind);
   }
 }

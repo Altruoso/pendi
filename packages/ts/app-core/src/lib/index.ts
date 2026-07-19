@@ -75,8 +75,9 @@ export {
 	resetOnboardingStatus
 } from './profile.js';
 export { consentNow, hasPendingConsent, setPendingConsent, takePendingConsent } from './consent.js';
-// The onboarding trial-step resume draft — shared by the web onboarding page and
-// native's /welcome/profile, which both interleave the payment step mid-wizard.
+// The onboarding resume draft — shared by the web onboarding page and native's
+// /welcome/profile: it carries the in-progress form and position across
+// reloads, the OAuth/verification round trips, and checkout redirects.
 export {
 	saveOnboardingDraft,
 	peekOnboardingDraft,

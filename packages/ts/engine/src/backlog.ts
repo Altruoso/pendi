@@ -13,6 +13,39 @@ export interface SeriesBacklog {
   totalMin: number | null;
 }
 
+/**
+ * The watchlist's shared write rule: dedupe+sort the watched set and resolve
+ * `completedAt` — an explicit `completed` flag wins, full coverage of a known
+ * episode count auto-completes, and un-watching after an auto-complete
+ * reopens. The one source for every door that patches watch progress (the API
+ * controller, the on-device manual path, and the chat tool), so they can
+ * never drift.
+ */
+export function resolveWatchedPatch(
+  row: Pick<TrackedMedia, "watchedEpisodes" | "completedAt" | "meta">,
+  patch: { watchedEpisodes?: number[]; completed?: boolean },
+  nowIso: string,
+): { watchedEpisodes: number[]; completedAt: string | null } {
+  const watched = patch.watchedEpisodes ?? row.watchedEpisodes ?? [];
+  const epCount = row.meta?.episodes ?? undefined;
+  let completedAt: string | null;
+  if (patch.completed === true) {
+    completedAt = row.completedAt ?? nowIso;
+  } else if (patch.completed === false) {
+    completedAt = null;
+  } else if (epCount && watched.length >= epCount) {
+    completedAt = row.completedAt ?? nowIso;
+  } else if (epCount && row.completedAt) {
+    completedAt = null; // un-watching after auto-complete reopens it
+  } else {
+    completedAt = row.completedAt ?? null;
+  }
+  return {
+    watchedEpisodes: [...new Set(watched)].sort((a, b) => a - b),
+    completedAt,
+  };
+}
+
 const KIND_DEFAULT_MIN: Partial<Record<TrackedMedia["kind"], number>> = {
   anime: 24,
   tv: 40,

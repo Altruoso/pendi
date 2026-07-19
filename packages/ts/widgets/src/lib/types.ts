@@ -5,6 +5,8 @@ import type {
 } from '@pendi/widget-sdk';
 import type {
 	ActivityType,
+	BalanceDay,
+	CreateTrackerRequest,
 	EnergyPoint,
 	FeedItem,
 	GeneratedDayPlan,
@@ -20,7 +22,15 @@ import type {
 	TaskAppeal,
 	TimeKind,
 	Todo,
+	Tracker,
+	TrackerData,
+	TrackerGroup,
+	TrackerSignalDef,
+	TrackerSystem,
+	CreateTrackerGroupRequest,
+	UpdateTrackerGroupRequest,
 	TreeSpec,
+	UpdateTrackerRequest,
 	WeatherEvent
 } from '@pendi/types';
 import type { CycleDonutModel } from '@pendi/engine';
@@ -240,6 +250,46 @@ export interface WidgetContext {
 	 *  app-owned. The widget calls this on water / settings change instead of writing
 	 *  to its placement config, so all placements stay in sync. */
 	updateTreeState?: (id: string, patch: Partial<TreeWidgetState>) => void;
+	// ── Trackers: a shared named metric + dated series (the heatmap widget) ──
+	/** Resolve a tracker (meta + whole series) by id. App-owned, stored ON the
+	 *  tracker entity so every placement shares one live series. Loader contract:
+	 *  `undefined` → loading, `null` → missing, else the tracker. */
+	resolveTracker?: (id: string) => Tracker | null | undefined;
+	/** The user's trackers (for the widget's picker). `undefined` while loading. */
+	listTrackers?: () => Tracker[] | undefined;
+	/** Create a tracker and return it (so a placement can point its config at the
+	 *  new id). Null on failure. */
+	createTracker?: (input: CreateTrackerRequest) => Promise<Tracker | null>;
+	/** Patch tracker meta (name/unit/color/target/source…). Immediate, not debounced. */
+	updateTracker?: (id: string, patch: UpdateTrackerRequest) => Promise<void>;
+	/** Delete a tracker (and its series). */
+	deleteTracker?: (id: string) => Promise<void>;
+	/** Add `delta` (default +1) to a day's value (default today). Optimistic +
+	 *  debounced; every placement of the tracker updates live. 0 deletes the day. */
+	logTracker?: (id: string, date?: string, delta?: number) => void;
+	/** Set a day's EXACT value — the retroactive/future editor. `<= 0` deletes it. */
+	setTrackerCount?: (id: string, date: string, value: number) => void;
+	/** Replace the whole series blob (bulk edit / import). */
+	setTrackerData?: (id: string, data: TrackerData) => void;
+	/** The DERIVED per-day series for an ambient-signal (`derived`) tracker over
+	 *  [from,to]. Reactive + cached (loader contract: `undefined` while loading,
+	 *  else the counts) — the host computes it from the tracker's signal spec,
+	 *  nothing stored. Safe inside a `$derived`. */
+	getTrackerSeries?: (id: string, from: string, to: string) => Record<string, number> | undefined;
+	/** The offered ambient-signal catalog (for the config picker); the host filters
+	 *  out server-only signals in on-device mode. */
+	listTrackerSignals?: () => Promise<TrackerSignalDef[]>;
+	/** Selectable refs for a signal system's picker (which show / person / rhythm). */
+	listSignalRefs?: (system: TrackerSystem) => Promise<Array<{ id: string; label: string }>>;
+	/** The user's reusable tracker groups ("Family", "Anime"). Reactive; `undefined`
+	 *  while loading. */
+	listTrackerGroups?: () => TrackerGroup[] | undefined;
+	createTrackerGroup?: (input: CreateTrackerGroupRequest) => Promise<TrackerGroup | null>;
+	updateTrackerGroup?: (id: string, patch: UpdateTrackerGroupRequest) => Promise<void>;
+	deleteTrackerGroup?: (id: string) => Promise<void>;
+	/** Per-day plan/adherence history — the "activity" tracker source. Read-only
+	 *  (derived from the day plan), range-capped. App-owned (wraps the API). */
+	getBalanceHistory?: (from: string, to: string) => Promise<BalanceDay[]>;
 	/** Fetch a (possibly cross-origin) asset's raw bytes — app-owned so the native
 	 *  shell can route it through a CORS-bypassing transport (the WebView's own
 	 *  `fetch` can't read a presigned object-store blob). The Tree widget uses it
@@ -307,6 +357,26 @@ export interface WidgetContext {
 	 *  "Open original" action) instead of jumping straight to the publisher. */
 	openFeedItem?: (item: FeedItem) => void;
 }
+
+/** Just the tracker ports of {@link WidgetContext}. The tracker editor + group
+ *  manager only touch these, so they accept this narrow slice — a full board
+ *  `WidgetContext` satisfies it, and a standalone surface (the Life › You listing)
+ *  can build exactly these against the tracker store without faking the whole ctx. */
+export type TrackerCtx = Pick<
+	WidgetContext,
+	| 'resolveTracker'
+	| 'listTrackers'
+	| 'createTracker'
+	| 'updateTracker'
+	| 'deleteTracker'
+	| 'getTrackerSeries'
+	| 'listTrackerSignals'
+	| 'listSignalRefs'
+	| 'listTrackerGroups'
+	| 'createTrackerGroup'
+	| 'updateTrackerGroup'
+	| 'deleteTrackerGroup'
+>;
 
 /** A compact view of a day's journal for the digest tile/detail. */
 export interface JournalSummary {

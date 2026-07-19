@@ -15,12 +15,16 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import TrialTimeline from '@pendi/ui/trial-timeline';
+	import PlanGlimpse from './billing/plan-glimpse.svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { runtime } from '$lib/runtime.js';
 	import {
 		subscription,
 		startCheckout,
 		formatBillingPrice,
+		formatPerDayPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import {
@@ -38,8 +42,11 @@
 	import type { ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './billing/subscription-block.svelte';
 
-	// The onboarding Payment step (new signups only). Offers Pendi AI's free trial
-	// with the legally-required charge disclosure, plus an access-code bypass
+	// The Pendi AI trial screen. Two roads in, both post-value: onboarding's ONE
+	// post-setup slot — after every act and the account, right before the
+	// finishing save; never before the work, never mid-wizard — and the
+	// chat-fill banner's "Start the free trial" tap. Offers the trial with the
+	// legally-required charge disclosure, plus an access-code bypass
 	// (reviewers/testers) and a "Maybe later" that continues on Free. AI is a
 	// feature, never a gate: skipping loses no core capability.
 	//
@@ -51,24 +58,53 @@
 	// guideline violation, so it retries instead.
 	let {
 		onDone,
-		onBeforeCheckout,
-		stepLabels = [],
-		stepIndex = 0
+		onBeforeCheckout
 	}: {
-		/** Continue past the trial step — called on skip and on a successful code
+		/** Continue past the trial screen — called on skip and on a successful code
 		 *  redeem. (Starting the trial navigates out to hosted checkout instead.) */
 		onDone: () => void;
 		/** Called right before the checkout redirect, so the host can persist the
 		 *  in-progress onboarding to survive the full-page navigation. */
 		onBeforeCheckout?: () => void;
-		/** Full progress-bar labels (so the bar matches the wizard's), or [] to hide. */
-		stepLabels?: string[];
-		/** 0-based index of THIS (payment) step within stepLabels. */
-		stepIndex?: number;
 	} = $props();
+
+	// `onDone` must fire at most ONCE: the loading-branch escape ("Maybe later")
+	// can race the un-cancelled onMount self-skip continuation, and a double
+	// fire would run the host's finalize twice (double save, spurious errors).
+	let doneFired = false;
+	function fireDone() {
+		if (doneFired) return;
+		doneFired = true;
+		onDone();
+	}
 
 	let config = $state<PublicBillingConfig | null>(null);
 	let starting = $state(false);
+	// Checkout is running OUTSIDE this screen: the native shell opened Dodo in
+	// the SYSTEM browser and the app never navigated. The screen must not sit
+	// offering a trial the user is mid-purchase on — it waits, watches the
+	// entitlement, and continues on its own the moment it lands.
+	let awaitingExternal = $state(false);
+
+	// Continue automatically when the entitlement arrives while waiting. The
+	// stores are already wired to notice: the `subscription.changed` SSE, the
+	// focus/visibility re-hydrate (returning from the browser focuses the app),
+	// and the poll below for the window-never-refocused corner. Gated to the
+	// external wait so the mount-time self-skip stays the one silent path.
+	$effect(() => {
+		if (!awaitingExternal || !subscription.aiEntitled) return;
+		// An in-place redeem, or trial()'s own pre-flight, owns its feedback —
+		// never a second toast on top of theirs.
+		if (redeeming || doneFired) return;
+		toast.success('Pendi AI is on.');
+		subscription.celebrateOnEntitlement();
+		fireDone();
+	});
+	$effect(() => {
+		if (!awaitingExternal) return;
+		const t = setInterval(() => void subscription.hydrate(), 4000);
+		return () => clearInterval(t);
+	});
 	let codeOpen = $state(false);
 	let code = $state('');
 	let redeeming = $state(false);
@@ -107,6 +143,12 @@
 				: ''
 	);
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
+	// The honest low anchor beside the exact recurring price (web path only: a
+	// store's localized display price can't be decomposed).
+	const perDay = $derived(!storeClient && config ? formatPerDayPrice(config.price) : '');
+	const billedEvery = $derived(
+		config?.price.interval === 'year' ? 'billed yearly' : 'billed monthly'
+	);
 	const fullTrialDays = $derived(config?.trialDays ?? 7);
 
 	// One trial per identity, EVER (server-enforced): `trialEligible` says
@@ -181,21 +223,21 @@
 		{
 			icon: Unlock,
 			title: 'Today',
-			sub: 'Pendi AI unlocks in full, free. Nothing is charged now.'
+			description: 'Pendi AI unlocks in full, free. Nothing is charged now.'
 		},
 		{
 			icon: Bell,
 			title: `In ${reminderInDays} ${reminderInDays === 1 ? 'day' : 'days'}`,
-			sub: storeClient
-				? `${storeName} reminds you before the trial ends.`
+			description: storeClient
+				? `You'll get a reminder from ${storeName} before the trial ends.`
 				: "We'll remind you the trial is ending, then daily until the last day."
 		},
 		{
 			icon: Star,
 			title: `On ${chargeDate}`,
-			sub: storeClient
-				? `You're billed ${price}/${interval} through ${storeName} unless you cancel first. Cancel anytime in your ${storeName} subscriptions.`
-				: `Your card is charged ${price}/${interval} unless you cancel first. Cancel anytime in Settings.`
+			description: storeClient
+				? `You're billed ${price}/${interval} through ${storeName} unless you cancel first.`
+				: `Your card is charged ${price}/${interval} unless you cancel first.`
 		}
 	]);
 
@@ -214,7 +256,7 @@
 			// redeemed a code earlier) — per #97 §C an entitled user is never shown a
 			// paywall or a second purchase.
 			if (!config.enabled || subscription.aiEntitled) {
-				onDone();
+				fireDone();
 				return;
 			}
 			if (storeClient) {
@@ -229,7 +271,7 @@
 			}
 		} catch {
 			// If we can't resolve pricing, don't trap onboarding — let them through.
-			onDone();
+			fireDone();
 		}
 	});
 
@@ -246,6 +288,19 @@
 	async function trial() {
 		starting = true;
 		try {
+			// Pre-flight: the entitlement may have landed from somewhere this screen
+			// didn't watch (another device, an admin grant, a browser checkout it
+			// missed). Never open a payment surface for someone already subscribed —
+			// say so and move on to their day.
+			await subscription.hydrate();
+			if (subscription.aiEntitled) {
+				if (!doneFired) {
+					toast.success("It looks like you're already subscribed. Pendi AI is on.");
+					subscription.celebrateOnEntitlement();
+				}
+				fireDone();
+				return;
+			}
 			if (storeClient) {
 				// Store payment sheet, in place — no navigation, no card form.
 				if (!offer) return;
@@ -277,12 +332,12 @@
 						subscription.celebrateOnEntitlement();
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 					}
-					onDone();
+					fireDone();
 				} else if (res.outcome === 'pending') {
 					// Ask to Buy: the approval lands later via the purchase-updated
 					// listener; onboarding continues on Free in the meantime.
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
-					onDone();
+					fireDone();
 				} else if (res.outcome === 'already-subscribed') {
 					// Same store, still owning the sub — its manage sheet is the one
 					// compliant affordance; never a second charge. Continue on.
@@ -298,8 +353,11 @@
 			// `onboarding` origin → the return screen celebrates, then re-enters the
 			// wizard, never yanking a first-time user off to the Pendi tab.
 			await startCheckout('pendi', 'onboarding');
-			// startCheckout navigates to hosted checkout on success; it returns here
-			// only if nothing opened.
+			// On web, startCheckout navigates this tab to hosted checkout — nothing
+			// runs past here. On native it opened the SYSTEM browser and we're
+			// still on screen: switch to the waiting state so the CTA can't go
+			// stale (or mint a second checkout) while the purchase completes.
+			if (runtime.openExternal()) awaitingExternal = true;
 		} catch (e) {
 			if (e instanceof StorePurchaseBlockedError) {
 				// A DIFFERENT method owns the sub: purchaseFromStore hydrated before
@@ -323,7 +381,7 @@
 			if (res.entitled) {
 				toast.success('Subscription restored. Pendi AI is on.');
 				subscription.celebrateOnEntitlement();
-				onDone();
+				fireDone();
 			} else if (res.found) {
 				// The store has a purchase the server couldn't confirm just now —
 				// honest copy + arm the celebration for when it lands, rather than the
@@ -332,7 +390,7 @@
 				toast.info(
 					"We found your subscription but couldn't confirm it just now. Give it a moment, then tap Restore again."
 				);
-				onDone();
+				fireDone();
 			} else {
 				toast.message('No purchases to restore on this store account.');
 			}
@@ -355,7 +413,7 @@
 			await api.redeemCode(c);
 			await subscription.hydrate();
 			toast.success('You’re all set. Pendi AI is on.');
-			onDone();
+			fireDone();
 		} catch {
 			toast.error("That code didn't work. Check it and try again.");
 		} finally {
@@ -365,7 +423,7 @@
 
 	function later() {
 		skipping = true;
-		onDone();
+		fireDone();
 	}
 </script>
 
@@ -374,25 +432,9 @@
      continues past this step), show a neutral loader so no upsell flashes. -->
 {#if config?.enabled}
 	<div class="space-y-8">
-		{#if stepLabels.length}
-			<div class="space-y-1.5">
-				<div class="flex gap-1.5">
-					{#each stepLabels as label, i (label)}
-						<div
-							class="h-1.5 flex-1 rounded-full {i <= stepIndex ? 'bg-primary' : 'bg-muted'}"
-						></div>
-					{/each}
-				</div>
-				<p class="text-xs text-muted-foreground">
-					Step {stepIndex + 1} of {stepLabels.length} · {stepLabels[stepIndex]}
-				</p>
-			</div>
-		{/if}
-
 		<header class="space-y-3">
-			<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
-				<Sparkles class="size-6 text-primary" />
-			</div>
+			<!-- Visual proof over abstract art: a glimpse of an actual Pendi day. -->
+			<PlanGlimpse />
 			{#if resuming && !offerPending}
 				<p class="text-sm font-medium text-primary">Welcome back</p>
 			{/if}
@@ -422,8 +464,8 @@
 					Pendi AI shapes your days around you, and the rest of Pendi works either way.
 				{:else if exhausted}
 					{storeClient
-						? "A free trial isn't available here – it's one per person, and it's been used. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."
-						: "You've already used your free trial. Subscribe to keep Pendi AI shaping your days, and the rest of Pendi works either way."}
+						? "A free trial isn't available here: it's one per person, and it's been used. Turn Pendi AI back on to keep it shaping your days, and the rest of Pendi works either way."
+						: "You've already used your free trial. Turn Pendi AI back on to keep it shaping your days, and the rest of Pendi works either way."}
 				{:else if resuming}
 					Your free trial is still open – it runs until {chargeDate}. Pendi AI shapes your days
 					around you, and the rest of Pendi works either way.
@@ -471,7 +513,7 @@
 					aria-live="polite"
 				>
 					<div
-						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary"
+						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
 						aria-label="Loading the store offer"
 					></div>
 				</div>
@@ -479,46 +521,32 @@
 		{:else if !storeUnavailable}
 			<div class="rounded-xl border p-4 sm:p-5">
 				{#if exhausted}
-					<p class="text-sm font-medium">{price}/{interval}, cancel anytime</p>
+					<p class="text-sm font-medium">{price}/{interval}</p>
 					<p class="mt-2 text-sm text-muted-foreground">
 						{#if storeClient}
-							A free trial isn't available here (it's one per person, and it's been used). Subscribe
-							to turn Pendi AI on – you're billed {price}/{interval} through
-							{storeName} and can cancel anytime in your {storeName} subscriptions.
+							A free trial isn't available here (it's one per person, and it's been used). Turn
+							Pendi AI on and you're billed {price}/{interval} through {storeName}.
 						{:else}
-							No free trial this time, it's already been used. Subscribe to turn Pendi AI back on.
-							Your card is charged {price}/{interval} and you can cancel anytime in Settings.
+							No free trial this time, it's already been used. Turn Pendi AI back on and your card
+							is charged {price}/{interval}.
 						{/if}
 					</p>
 				{:else}
 					<p class="text-sm font-medium">
 						{#if resuming}
-							{trialDays} {trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}
+							{trialDays}
+							{trialDays === 1 ? 'day' : 'days'} of trial left, then {price}/{interval}{perDay
+								? ` (about ${perDay} a day)`
+								: ''}
 						{:else}
-							{trialDays}-day free trial, then {price}/{interval}
+							{trialDays}-day free trial, then {price}/{interval}{perDay
+								? ` (about ${perDay} a day, ${billedEvery})`
+								: ''}
 						{/if}
 					</p>
-					<ol class="mt-4">
-						{#each milestones as m, i (m.title)}
-							{@const Icon = m.icon}
-							<li class="flex gap-3.5">
-								<div class="flex flex-col items-center">
-									<span
-										class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
-									>
-										<Icon class="size-4.5" />
-									</span>
-									{#if i < milestones.length - 1}
-										<span class="my-1 w-px flex-1 bg-border" aria-hidden="true"></span>
-									{/if}
-								</div>
-								<div class="pt-1.5 {i < milestones.length - 1 ? 'pb-5' : ''}">
-									<p class="text-sm font-medium leading-none">{m.title}</p>
-									<p class="mt-1.5 text-sm text-muted-foreground">{m.sub}</p>
-								</div>
-							</li>
-						{/each}
-					</ol>
+					<div class="mt-4">
+						<TrialTimeline steps={milestones} />
+					</div>
 				{/if}
 				{#if auth.user?.email}
 					<!-- OAuth signups may not know which email their provider handed us;
@@ -553,33 +581,59 @@
 						<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
 					</div>
 				{/if}
-				<Button
-					class="w-full"
-					onclick={trial}
-					disabled={starting || !config || (storeClient && !offer)}
-				>
-					{#if starting}
-						{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
-					{:else if offerPending}
-						Checking the store…
-					{:else if exhausted}
-						Subscribe for {price}/{interval}
-					{:else if resuming}
-						Resume free trial
-					{:else}
-						Start {trialDays}-day free trial
-					{/if}
-				</Button>
-				{#if !offerPending}
-					<p class="text-center text-xs text-muted-foreground">
-						{#if exhausted}
-							{storeClient
-								? `Cancel anytime in your ${storeName} subscriptions.`
-								: 'Cancel anytime in Settings.'}
+				{#if awaitingExternal}
+					<!-- Checkout continues in the system browser; this screen follows
+					     the entitlement (SSE / focus re-hydrate / poll) and moves on
+					     by itself. "Maybe later" below stays live the whole time. -->
+					<div role="status" class="space-y-2 rounded-lg border p-4 text-center">
+						<div class="flex items-center justify-center gap-2.5">
+							<div
+								class="size-4 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+								aria-hidden="true"
+							></div>
+							<p class="text-sm font-medium">Finishing up in your browser</p>
+						</div>
+						<p class="text-xs text-muted-foreground">
+							Complete the checkout there. This screen continues on its own the moment it's done.
+						</p>
+						<button
+							type="button"
+							class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+							onclick={trial}
+							disabled={starting}
+						>
+							{starting ? 'Opening checkout…' : 'Reopen checkout'}
+						</button>
+					</div>
+				{:else}
+					<Button
+						class="w-full"
+						onclick={trial}
+						disabled={starting || !config || (storeClient && !offer)}
+					>
+						{#if starting}
+							{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
+						{:else if offerPending}
+							Checking the store…
+						{:else if exhausted}
+							Turn Pendi AI on · {price}/{interval}
+						{:else if resuming}
+							Resume my free trial
 						{:else}
-							No charge today. Cancel anytime.
+							Start my {trialDays}-day free trial
 						{/if}
-					</p>
+					</Button>
+					{#if !offerPending}
+						<p class="text-center text-xs text-muted-foreground">
+							{#if exhausted}
+								{storeClient
+									? `Cancel anytime in your subscriptions on ${storeName}.`
+									: 'Cancel anytime in Settings.'}
+							{:else}
+								No charge today. Cancel anytime.
+							{/if}
+						</p>
+					{/if}
 				{/if}
 				{#if storeClient}
 					<button
@@ -634,10 +688,15 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex min-h-40 items-center justify-center" aria-live="polite">
+	<!-- Loading (or about to self-skip). The escape must exist HERE too: a slow
+	     config fetch would otherwise trap the user with no back and no skip. -->
+	<div class="flex min-h-40 flex-col items-center justify-center gap-6" aria-live="polite">
 		<div
-			class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary"
+			class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
 			aria-label="Loading"
 		></div>
+		<Button type="button" variant="ghost" onclick={later} disabled={skipping}>
+			Maybe later, continue on Free
+		</Button>
 	</div>
 {/if}

@@ -13,6 +13,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import {
   ChatCommitRequest,
+  ChatLookupResult,
   HealthSnapshot,
   type ChatCapabilities,
   type ChatCommitResult,
@@ -24,6 +25,7 @@ import { AiEntitledGuard } from '../billing/guards/ai-entitled.guard';
 import { AiRateLimitGuard } from '../billing/guards/rate-limit.guard';
 import { ChatMessageRepository } from './chat.repository';
 import { ChatService } from './chat.service';
+import { ClientLookupBroker } from './client-lookup.broker';
 
 const ChatRequest = z.object({
   message: z.string().min(1).max(4000),
@@ -41,6 +43,9 @@ const ChatRequest = z.object({
   /** First-run setup: open by asking about commitments, practices, and
    *  amenities, and fill each via the tools. */
   onboarding: z.boolean().optional(),
+  /** This client can answer mid-turn `lookup` stream events (browser-side
+   *  keyless media search on the user's own IP). */
+  lookups: z.boolean().optional(),
 });
 
 @Controller('chat')
@@ -49,6 +54,7 @@ export class ChatController {
   constructor(
     private readonly chat: ChatService,
     private readonly chatMessages: ChatMessageRepository,
+    private readonly lookups: ClientLookupBroker,
     private readonly ent: EntitlementService,
   ) {}
 
@@ -77,7 +83,22 @@ export class ChatController {
       parsed.data.client,
       parsed.data.health,
       parsed.data.onboarding,
+      parsed.data.lookups,
     );
+  }
+
+  /** The browser's answer to a mid-turn `lookup` stream event — results from
+   *  the keyless providers it ran on its own IP. Auth-gated only: it carries
+   *  data the user could search by hand, scoped to their own pending turn. */
+  @Post('lookup')
+  async lookup(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: boolean }> {
+    const parsed = ChatLookupResult.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { id, results, providers } = parsed.data;
+    return { ok: this.lookups.deliver(userId, id, { results, providers }) };
   }
 
   /** Confirm ONE previewed change: re-run its exact tool with confirm forced on,

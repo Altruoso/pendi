@@ -53,13 +53,14 @@
 		"svelte": "^5.0.0"
 	},
 	"dependencies": {
-		"@floating-ui/dom": "^1.7.6",
 		"@dodopayments/better-auth": "^1.6.3",
+		"@floating-ui/dom": "^1.7.6",
 		"@internationalized/date": "^3.12.0",
 		"@lucide/svelte": "^1.17.0",
 		"@pendi/client": "workspace:*",
 		"@pendi/engine": "workspace:*",
 		"@pendi/florasynth": "workspace:*",
+		"@pendi/media-providers": "workspace:*",
 		"@pendi/presets": "workspace:*",
 		"@pendi/types": "workspace:*",
 		"@pendi/ui": "workspace:*",

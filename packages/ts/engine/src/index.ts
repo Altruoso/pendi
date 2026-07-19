@@ -30,6 +30,7 @@ export * from "./health-insights.js";
 export * from "./sleep-guidance.js";
 export * from "./pursuits.js";
 export * from "./media-pursuits.js";
+export * from "./media-heal.js";
 export * from "./exam-planner.js";
 export * from "./projects.js";
 export * from "./rhythms.js";
@@ -41,6 +42,8 @@ export * from "./cycle-donut.js";
 export * from "./pursuit-context.js";
 export * from "./health-context.js";
 export * from "./arrival.js";
+export * from "./tracker-signals.js";
+export * from "./tracker-derive.js";
 export { today, todayInTz, addDays, blockSlug } from "./time.js";
 
 /**

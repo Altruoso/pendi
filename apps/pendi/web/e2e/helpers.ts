@@ -164,10 +164,10 @@ export function firstLink(html: string, pattern: RegExp): string | null {
 }
 
 /**
- * Assert we're on the SIGNED-IN day view. Logged out, `/` redirects to /login,
- * so a silently-failed session fails the URL check below rather than lingering
- * on a landing. With `{ ready: true }`, also assert the saved profile loaded
- * into a built plan (the "Your day" cell is ready-only).
+ * Assert we're on the SIGNED-IN day view. Logged out, `/` redirects to the
+ * /welcome demo, so a silently-failed session fails the URL check below rather
+ * than lingering on a landing. With `{ ready: true }`, also assert the saved
+ * profile loaded into a built plan (the "Your day" cell is ready-only).
  */
 export async function expectDayView(page: Page, opts: { ready?: boolean } = {}): Promise<void> {
 	await expect(page).toHaveURL(`${WEB_URL}/`);

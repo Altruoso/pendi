@@ -4,6 +4,8 @@
 	import type { GoalPreset } from '@pendi/presets';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
+	import Stepper from '@pendi/ui/stepper';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
@@ -352,9 +354,9 @@
 			<div class="space-y-1.5">
 				{#each windows as w, i (i)}
 					<div class="flex items-center gap-1.5">
-						<Input type="time" bind:value={w.start} class="min-w-0" />
+						<TimeField bind:value={w.start} class="min-w-0" />
 						<span class="text-xs text-muted-foreground">–</span>
-						<Input type="time" bind:value={w.end} class="min-w-0" />
+						<TimeField bind:value={w.end} class="min-w-0" />
 						<button
 							type="button"
 							class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-30"
@@ -379,17 +381,31 @@
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
 				<Label for="exam-dur" class="text-xs">Self-study length (min)</Label>
-				<Input id="exam-dur" type="number" min="15" max="480" step="15" bind:value={durationMin} />
+				<Stepper
+					id="exam-dur"
+					min={15}
+					max={480}
+					step={15}
+					suffix="min"
+					allowEmpty={false}
+					aria-label="Self-study length in minutes"
+					value={durationMin}
+					onValueChange={(v) => (durationMin = v ?? durationMin)}
+				/>
 			</div>
 			<div class="space-y-1">
 				<Label for="exam-cad" class="text-xs">Self-study / week</Label>
-				<Input
+				<Stepper
 					id="exam-cad"
-					type="number"
-					min="1"
-					max="7"
-					bind:value={cadencePerWeek}
-					oninput={() => (trainingDays = [])}
+					min={1}
+					max={7}
+					allowEmpty={false}
+					aria-label="Self-study sessions per week"
+					value={cadencePerWeek}
+					onValueChange={(v) => {
+						cadencePerWeek = v ?? cadencePerWeek;
+						trainingDays = [];
+					}}
 				/>
 			</div>
 		</div>
@@ -455,9 +471,9 @@
 				<div class="space-y-1">
 					<Label class="text-xs">Class time</Label>
 					<div class="flex items-center gap-1.5">
-						<Input type="time" bind:value={coachingStart} class="min-w-0" />
+						<TimeField bind:value={coachingStart} class="min-w-0" />
 						<span class="text-xs text-muted-foreground">–</span>
-						<Input type="time" bind:value={coachingEnd} class="min-w-0" />
+						<TimeField bind:value={coachingEnd} class="min-w-0" />
 					</div>
 				</div>
 			{/if}

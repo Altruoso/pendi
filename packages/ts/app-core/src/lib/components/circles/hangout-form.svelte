@@ -12,8 +12,9 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import { Button } from '@pendi/ui/button';
-	import { cn } from '@pendi/ui/utils';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { api } from '$lib/api.js';
 	import { localDateStr } from '$lib/local-date.js';
 
@@ -91,11 +92,6 @@
 		$formData.startLocal = suggestion?.start ?? '17:00';
 		$formData.durationMin = 90;
 	});
-
-	function toggleDay(code: z.infer<typeof Weekday>) {
-		const days = $formData.days;
-		$formData.days = days.includes(code) ? days.filter((d) => d !== code) : [...days, code];
-	}
 </script>
 
 <form method="POST" use:enhance class="space-y-4">
@@ -139,23 +135,19 @@
 	{:else}
 		<div class="space-y-1.5">
 			<span class="text-sm font-medium">Repeats on</span>
-			<div class="flex flex-wrap gap-1">
+			<ToggleGroup
+				type="multiple"
+				value={$formData.days}
+				onValueChange={(v) => ($formData.days = v as typeof $formData.days)}
+				class="flex flex-wrap gap-1"
+				aria-label="Repeats on"
+			>
 				{#each WD as wd (wd.code)}
-					<button
-						type="button"
-						class={cn(
-							'flex size-8 items-center justify-center rounded-md text-xs font-medium transition',
-							$formData.days.includes(wd.code)
-								? 'bg-primary text-primary-foreground'
-								: 'bg-muted text-muted-foreground hover:bg-muted/70'
-						)}
-						aria-pressed={$formData.days.includes(wd.code)}
-						onclick={() => toggleDay(wd.code)}
-					>
+					<ToggleGroupItem value={wd.code} aria-label={wd.short} class="size-9 rounded-md text-xs">
 						{wd.short}
-					</button>
+					</ToggleGroupItem>
 				{/each}
-			</div>
+			</ToggleGroup>
 		</div>
 	{/if}
 
@@ -164,7 +156,7 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>Start</Form.Label>
-					<Input {...props} type="time" bind:value={$formData.startLocal} />
+					<TimeField {...props} bind:value={$formData.startLocal} />
 				{/snippet}
 			</Form.Control>
 		</Form.Field>

@@ -13,8 +13,8 @@
 		const draft = page.url.searchParams.get('draft');
 		void goto(
 			draft
-				? withSearch(resolve('/goals'), `?draft=${encodeURIComponent(draft)}`)
-				: resolve('/goals'),
+				? withSearch(resolve('/life'), `?draft=${encodeURIComponent(draft)}`)
+				: resolve('/life'),
 			{ replaceState: true }
 		);
 	});

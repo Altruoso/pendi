@@ -168,12 +168,12 @@
 		if (r.entityRef?.kind === 'exam') {
 			// Exam prep lives under Life > You (Cultivate group). Query-only deep link.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
-			void goto(`${resolve('/goals')}?tab=you`);
+			void goto(`${resolve('/life')}?tab=you`);
 		}
 	}
 
 	const slotDraft = (t: Todo): string =>
-		`/goals?draft=${encodeURIComponent(
+		`/life?draft=${encodeURIComponent(
 			`Find me a slot${t.deadline ? ` before ${t.deadline}` : ''} for "${t.title}"${t.estimatedMin ? ` (~${t.estimatedMin} min)` : ''}.`
 		)}`;
 

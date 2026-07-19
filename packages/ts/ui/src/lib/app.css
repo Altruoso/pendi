@@ -298,6 +298,46 @@
 	* {
 		border-color: var(--border);
 		outline-color: var(--ring);
+		/* Not inherited, so it rides the universal rule: every scroller thin. */
+		scrollbar-width: thin;
+	}
+	html {
+		/* Scrollbars sit on the theme everywhere: a faint foreground-tinted thumb
+		   on a transparent track, so the bar reads as part of the surface (warm on
+		   Dawn/Dusk) instead of the chunky OS grey. `scrollbar-color` inherits, so
+		   one declaration covers page, panels, dialogs, textareas alike; the few
+		   deliberately hidden scrollers (story rings, mini-bars) override at the
+		   element level and still win. */
+		--scrollbar-thumb: color-mix(in oklab, var(--foreground) 20%, transparent);
+		--scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 32%, transparent);
+		scrollbar-color: var(--scrollbar-thumb) transparent;
+	}
+	/* The high-contrast theme keeps its promise on the scrollbar too — a faint
+	   tint is coziness the a11y theme explicitly trades away. */
+	:root[data-theme='contrast'] {
+		--scrollbar-thumb: color-mix(in oklab, var(--foreground) 55%, transparent);
+		--scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 75%, transparent);
+	}
+	/* Older WebKit (WKWebView in the Tauri shell) — engines that support the
+	   standard properties above ignore these pseudo-element rules. */
+	::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+	::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	::-webkit-scrollbar-thumb {
+		background-color: var(--scrollbar-thumb);
+		border-radius: 9999px;
+		border: 2px solid transparent;
+		background-clip: content-box;
+	}
+	::-webkit-scrollbar-thumb:hover {
+		background-color: var(--scrollbar-thumb-hover);
+	}
+	::-webkit-scrollbar-corner {
+		background: transparent;
 	}
 	body {
 		background-color: var(--background);
@@ -314,9 +354,135 @@ b.bionic {
 	font-weight: 700;
 }
 
-/* Subtle, theme-aware scrollbar for scroll regions (chat thread, pickers) — a
-   thin rounded thumb that reads as a faint tint instead of the chunky default.
-   Apply with `class="scrollbar-subtle"` on the overflow container. */
+/* ── Scroll-edge fade ────────────────────────────────────────────────────────
+   Content dissolves into the surface at the edges of an overflowing scroll
+   region instead of hard-clipping — the affordance that says "there's more
+   this way". Implemented as a MASK (not a color overlay), so it works on any
+   theme and any surface without naming a background color. Tune the depth per
+   region with `[--scroll-fade:2rem]`; cancel at a breakpoint where the region
+   stops scrolling with `sm:scroll-fade-none` (e.g. a strip that becomes a
+   grid). The mask also fades the region's own scrollbar tips — intentional,
+   it reads as one surface with the thin themed bar.
+
+   The ramp is EASED (smoothstep-ish stops), not linear: a linear ramp keeps
+   content ~visible right up to the boundary and then just stops, which reads
+   as a hard edge. Easing hugs full transparency for the outer quarter of the
+   fade zone, so content is completely gone before the container ends. */
+@utility scroll-fade-x {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
+		#000 var(--scroll-fade, 1.5rem),
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+	-webkit-mask-image: linear-gradient(
+		to right,
+		transparent,
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
+		#000 var(--scroll-fade, 1.5rem),
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+}
+@utility scroll-fade-y {
+	mask-image: linear-gradient(
+		to bottom,
+		transparent,
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
+		#000 var(--scroll-fade, 1.5rem),
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+	-webkit-mask-image: linear-gradient(
+		to bottom,
+		transparent,
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
+		#000 var(--scroll-fade, 1.5rem),
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+}
+@utility scroll-fade-none {
+	mask-image: none;
+	-webkit-mask-image: none;
+}
+
+/* Viewport edge scrims — the scroll-fade's sibling for PAGE-level scroll on
+   mobile/native: content slides full-bleed under the status bar / home
+   indicator, so it fades into the surface there instead of bleeding through.
+   An overlay (not a mask) because the scroller is the viewport itself: solid
+   across the safe-area inset, then a short fade (`--edge-scrim`, 0.85rem).
+   Reads the native shell's published inset vars with the env() fallback, so
+   the same class works in any webview. Caller stacks it (e.g. `z-40`, under
+   the z-50 nav pill); non-interactive by construction. */
+@utility edge-scrim-t {
+	pointer-events: none;
+	position: fixed;
+	inset-inline: 0;
+	top: 0;
+	height: calc(
+		var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--edge-scrim, 0.85rem)
+	);
+	background: linear-gradient(
+		to bottom,
+		var(--background),
+		var(--background) calc(100% - var(--edge-scrim, 0.85rem)),
+		color-mix(in srgb, var(--background) 75%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.8),
+		color-mix(in srgb, var(--background) 35%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.55),
+		color-mix(in srgb, var(--background) 8%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.3),
+		transparent
+	);
+}
+@utility edge-scrim-b {
+	pointer-events: none;
+	position: fixed;
+	inset-inline: 0;
+	bottom: 0;
+	height: calc(
+		var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + var(--edge-scrim, 0.85rem)
+	);
+	background: linear-gradient(
+		to top,
+		var(--background),
+		var(--background) calc(100% - var(--edge-scrim, 0.85rem)),
+		color-mix(in srgb, var(--background) 75%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.8),
+		color-mix(in srgb, var(--background) 35%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.55),
+		color-mix(in srgb, var(--background) 8%, transparent)
+			calc(100% - var(--edge-scrim, 0.85rem) * 0.3),
+		transparent
+	);
+}
+
+/* Legacy alias: this treatment is now the app-wide default (see @layer base).
+   Kept so existing `scrollbar-subtle` call sites stay valid; new code needs no
+   class — every scroller inherits the themed bar. */
 @utility scrollbar-subtle {
 	scrollbar-width: thin;
 	scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent) transparent;

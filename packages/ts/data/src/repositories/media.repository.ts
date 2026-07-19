@@ -1,6 +1,7 @@
-import { MediaRelease, TrackedMedia } from "@pendi/types";
+import { MediaRelease, TrackedMedia, localDayISO } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 import type { DbHandle } from "../db-handle";
+import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, meta, watchedEpisodes, completedAt, addedAt`;
@@ -28,9 +29,32 @@ export class TrackedMediaRepository extends BaseRepository {
       { uid: userId, provider: item.provider, eid: item.externalId },
     );
     const found = this.parse(existing)[0];
-    if (found) return found;
+    if (found) {
+      // A re-track can carry counts the first write lacked (a chat-tracked row
+      // predating the meta round-trip, a provider that since learned more):
+      // backfill the missing fields instead of silently discarding them. The
+      // row's existing values always win — this only fills holes.
+      const adds = Object.fromEntries(
+        Object.entries(item.meta ?? {}).filter(
+          ([k, v]) =>
+            v != null &&
+            (found.meta as Record<string, unknown> | undefined)?.[k] == null,
+        ),
+      );
+      if (!Object.keys(adds).length) return found;
+      const meta = { ...found.meta, ...adds } as TrackedMedia["meta"];
+      await this.setMeta(userId, found.id, meta).catch(() => undefined);
+      return { ...found, meta };
+    }
+    // The one write choke for every path that tracks media (manual form, chat
+    // tool, picker-tile commit, client lookup): art and provider links persist
+    // https-only, so a javascript:/data: URI can never reach an href sink.
+    const httpsOnly = (u?: string) =>
+      u?.startsWith("https://") ? u : undefined;
     const created = await this.create({
       ...item,
+      imageUrl: httpsOnly(item.imageUrl),
+      url: httpsOnly(item.url),
       user: userId,
       watchedEpisodes: [],
       addedAt: new Date().toISOString(),
@@ -45,7 +69,24 @@ export class TrackedMediaRepository extends BaseRepository {
     userId: string,
     id: string,
     patch: { watchedEpisodes?: number[]; completedAt?: string | null },
+    opts?: { captureDay?: string },
   ): Promise<TrackedMedia | null> {
+    // Ambient capture: marking episodes IS a tracker signal ("episodes watched/day").
+    // Compute the delta vs the prior set and bump the shared per-day counter — the
+    // one write point both the server controller and native local-media share, so
+    // "episodes watched" is filled automatically with no opt-in.
+    const tracksEpisodes = Array.isArray(patch.watchedEpisodes);
+    let priorCount = 0;
+    if (tracksEpisodes) {
+      const [pr] = await this.db.query<[Array<{ watchedEpisodes?: number[] }>]>(
+        `SELECT watchedEpisodes FROM tracked_media
+          WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1;`,
+        { tid: id, uid: userId },
+      );
+      priorCount = Array.isArray(pr?.[0]?.watchedEpisodes)
+        ? pr[0].watchedEpisodes.length
+        : 0;
+    }
     await this.db.query(
       `UPDATE tracked_media MERGE $patch
         WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
@@ -56,6 +97,22 @@ export class TrackedMediaRepository extends BaseRepository {
         WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1;`,
       { tid: id, uid: userId },
     );
+    if (tracksEpisodes) {
+      const delta = (patch.watchedEpisodes as number[]).length - priorCount;
+      if (delta > 0) {
+        // ONE shared capture write (add-only, clamped) — never a hand-rolled UPSERT,
+        // so this door can't drift from the rhythm/mark doors. `captureDay` is the
+        // client's LOCAL day; the fallback is defensive (both callers supply it).
+        const day = opts?.captureDay ?? localDayISO();
+        await new ActivityCounterRepository(this.handle).record(
+          userId,
+          "media",
+          id,
+          day,
+          delta,
+        );
+      }
+    }
     return this.parse(rows)[0] ?? null;
   }
 

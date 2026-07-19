@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The embeddable Pendi AI chat — the Life tab's default surface (goals.svelte
-	// hosts it as the "Pendi" sub-tab). Extracted from the old /chat/pendi page;
+	// hosts it as the "Pendi" sub-tab). Extracted from the old /social/pendi page;
 	// the page route now redirects here. It fills whatever flex column the host
 	// gives it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -10,7 +10,9 @@
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import type { ChatToolUse } from '@pendi/types';
+	import type { ChatStreamEvent, ChatToolUse } from '@pendi/types';
+	import { detectVideoEmbeds, toChatLookupResults } from '@pendi/types';
+	import { keylessLineup, searchMedia } from '@pendi/media-providers';
 	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
 	import { Textarea } from '@pendi/ui/textarea';
@@ -43,6 +45,7 @@
 	} from '$lib/life-signal.svelte.js';
 	import { requestLifeEdit } from '$lib/life-intent.svelte.js';
 	import ToolCard from '$lib/components/pendi-cards/tool-card.svelte';
+	import MessageEmbedCard from './message-embed.svelte';
 	import { health } from '$lib/health.svelte.js';
 
 	// `active` = this panel is the visible sub-tab. The host keeps the panel
@@ -130,9 +133,37 @@
 	const render = (text: string) =>
 		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
 
+	// The page host — only matters for Twitch/Kick's `parent=` requirement; the
+	// common video providers ignore it, so the SSR fallback is harmless.
+	const embedHost = typeof location !== 'undefined' ? location.hostname : 'localhost';
+
 	async function scrollDown() {
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+	}
+
+	// The keyless, CORS-open provider slice (AniList / TVmaze / Open Library),
+	// built once on first delegated lookup. TMDB/IGDB secrets never reach here.
+	let lookupProviders: ReturnType<typeof keylessLineup> | null = null;
+
+	/** Answer a mid-turn `lookup` stream event: the server delegated a keyless
+	 *  media search to THIS browser (our IP, our rate-limit bucket). On any
+	 *  failure post an empty answer so the turn falls back server-side at once
+	 *  instead of waiting out the broker timeout. */
+	async function answerLookup(ev: Extract<ChatStreamEvent, { type: 'lookup' }>) {
+		try {
+			lookupProviders ??= keylessLineup();
+			const res = await searchMedia(lookupProviders, ev.query, ev.kind);
+			await api.postChatLookup({
+				id: ev.id,
+				// Shared sanitizer: the server REJECTS out-of-bounds rows outright,
+				// so honest results must arrive pre-shaped to the strict schema.
+				results: toChatLookupResults(res.results),
+				providers: res.providers.slice(0, 8)
+			});
+		} catch {
+			await api.postChatLookup({ id: ev.id, results: [], providers: [] }).catch(() => {});
+		}
 	}
 
 	/** Warm "limit reached" copy for a 429. The budget is a rolling window, so it
@@ -189,8 +220,13 @@
 					// so a live refresh never hinges on card emission.
 					const byName = TOOL_ANCHOR_FALLBACK[ev.name];
 					if (byName) touched.add(byName);
-					if (ev.card) touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
+					// A picker card is search RESULTS — nothing was written yet, so no
+					// list refresh (its taps bump the media signal individually).
+					if (ev.card && ev.card.kind !== 'media_picker')
+						touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown();
+				} else if (ev.type === 'lookup') {
+					void answerLookup(ev);
 				} else if (ev.type === 'plan_updated') {
 					// During first-run setup there's no Today to view yet, so skip the
 					// "view Today" link + toast (tapping it would just bounce off the gate).
@@ -284,7 +320,8 @@
 			const kinds: LifeSignalKind[] = [];
 			const byName = TOOL_ANCHOR_FALLBACK[card.commit.tool];
 			if (byName) kinds.push(byName);
-			if (res.card) kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
+			if (res.card && res.card.kind !== 'media_picker')
+				kinds.push(res.card.kind === 'media' ? 'media' : res.card.anchor);
 			return { planUpdated: res.planUpdated, kinds };
 		} catch {
 			const next = new SvelteSet(answeredCards);
@@ -361,6 +398,47 @@
 	/** Dismiss ONE preview via its card button. */
 	function cancelCard(i: number, ti: number) {
 		dismissCardCore(i, ti);
+	}
+
+	/** Add ONE picker tile: mark it Added optimistically (which also blocks a
+	 *  double-tap), then commit through the same per-card endpoint a preview's
+	 *  Confirm uses — track_media is idempotent server-side, and the server
+	 *  marks the stored tile so a reload keeps the badge. Revert on failure. */
+	async function pickMediaItem(i: number, ti: number, ii: number) {
+		const card = bubbles[i]?.tools[ti]?.card;
+		if (!card || card.kind !== 'media_picker') return;
+		const item = card.items[ii];
+		if (!item || item.added) return;
+		const setAdded = (added: boolean) => {
+			bubbles = bubbles.map((b, bi) =>
+				bi !== i
+					? b
+					: {
+							...b,
+							tools: b.tools.map((t, tj) =>
+								tj !== ti || t.card?.kind !== 'media_picker'
+									? t
+									: {
+											...t,
+											card: {
+												...t.card,
+												items: t.card.items.map((it, ik) => (ik !== ii ? it : { ...it, added }))
+											}
+										}
+							)
+						}
+			);
+		};
+		setAdded(true);
+		try {
+			const res = await api.commitToolCard(item.commit);
+			bumpLifeSignal(['media']);
+			if (res.planUpdated && !onboarding) bumpPlanSignal();
+			toast.success(`Added “${item.title}” to your library.`);
+		} catch {
+			setAdded(false);
+			toast.error(`Couldn't add “${item.title}” — try again.`);
+		}
 	}
 
 	/** Dismiss every pending preview in a turn at once. */
@@ -481,8 +559,17 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'upsell'}
-		<div class="flex flex-1 flex-col items-center justify-center px-2">
-			<AiUpsell onRedeemed={() => void loadChat()} />
+		<!-- The upsell grew taller than a phone's chat column (glimpse + trial
+		     timeline), so this branch SCROLLS: min-h-0 + overflow-y-auto with an
+		     inner my-auto (a justify-center parent would clip the top and bottom
+		     unscrollably), padded past the floating nav pill so the CTA and the
+		     microcopy under it are always reachable. -->
+		<div
+			class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 [padding-bottom:calc(var(--sysnav-inset-bottom,0px)+0.75rem)]"
+		>
+			<div class="my-auto flex flex-col items-center py-2">
+				<AiUpsell onRedeemed={() => void loadChat()} />
+			</div>
 		</div>
 	{:else if view === 'unavailable'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
@@ -510,7 +597,10 @@
 				</Button>
 			</div>
 		{/if}
-		<div bind:this={scroller} class="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4">
+		<div
+			bind:this={scroller}
+			class="scroll-fade-y min-h-0 flex-1 space-y-4 overflow-y-auto pb-4 [--scroll-fade:1rem]"
+		>
 			{#if bubbles.length === 0}
 				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
 					<Sparkles class="size-7 text-muted-foreground" />
@@ -533,22 +623,37 @@
 
 			{#each bubbles as b, i (i)}
 				{#if b.role === 'user'}
-					<div class="flex justify-end">
+					{@const embeds = b.text ? detectVideoEmbeds(b.text, embedHost) : []}
+					<div class="flex flex-col items-end gap-2">
 						<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
 							{b.text}
 						</div>
+						{#each embeds as e (e.embedUrl)}
+							<div class="w-full max-w-sm">
+								<MessageEmbedCard embed={e} />
+							</div>
+						{/each}
 					</div>
 				{:else}
 					{@const pendingPreviews = livePreviewIndices(i)}
 					<div class="flex justify-start">
 						<div class="max-w-[90%] space-y-2">
 							{#if b.text}
+								{@const embeds = detectVideoEmbeds(b.text, embedHost)}
 								<div
 									class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
 								>
 									<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
 									{@html render(b.text)}
 								</div>
+								<!-- A YouTube/video link Pendi mentions unfurls into a real player.
+								     The iframe src is an allowlist-computed embed URL (never the raw
+								     model text), so this is safe even though the prose came from the LLM. -->
+								{#each embeds as e (e.embedUrl)}
+									<div class="max-w-sm">
+										<MessageEmbedCard embed={e} />
+									</div>
+								{/each}
 							{/if}
 							{#each b.tools as t, ti (ti)}
 								<ToolCard
@@ -557,6 +662,7 @@
 									onConfirm={() => confirmCard(i, ti)}
 									onCancel={() => cancelCard(i, ti)}
 									onEditPreview={() => (draft = 'Actually, ')}
+									onPickMedia={(ii) => pickMediaItem(i, ti, ii)}
 									live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
 								/>
 							{/each}

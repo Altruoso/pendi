@@ -13,7 +13,15 @@
 	// precise place (lat/lon/timezone) so weather stops guessing — but free text
 	// still works: anything typed and committed is stored as a bare label the
 	// server geocodes, exactly as before (the picker is an accelerator, not a gate).
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	let {
+		form,
+		label = 'Where are you?'
+	}: {
+		form: SuperForm<OnboardingProfile>;
+		/** Field label — overridden where a surrounding heading already asks the
+		 *  question (the onboarding location micro-step), so it never reads twice. */
+		label?: string;
+	} = $props();
 	const { form: formData } = form;
 
 	let open = $state(false);
@@ -112,7 +120,7 @@
 <Form.Field {form} name="location.label">
 	<Form.Control>
 		{#snippet children({ props })}
-			<Form.Label>Where are you?</Form.Label>
+			<Form.Label>{label}</Form.Label>
 			{#if pickerAvailable}
 				<Popover.Root bind:open>
 					<Popover.Trigger
@@ -189,8 +197,5 @@
 			{/if}
 		{/snippet}
 	</Form.Control>
-	<Form.Description>
-		Pick your place so Pendi reads the right local weather into your day.
-	</Form.Description>
 	<Form.FieldErrors />
 </Form.Field>

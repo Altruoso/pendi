@@ -1,6 +1,6 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
-	"productName": "pendi",
+	"productName": "Pendi",
 	"version": "0.1.14",
 	"identifier": "io.pendi.app",
 	"build": {

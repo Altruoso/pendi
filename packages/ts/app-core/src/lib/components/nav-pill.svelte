@@ -5,9 +5,10 @@
 	import { goto } from '$app/navigation';
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
-	import { Goal, House, Users } from '@lucide/svelte';
+	import { House, Sprout, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
+	import PillTabs from '@pendi/ui/pill-tabs';
 	import { auth } from '$lib/auth.svelte.js';
 	import { fetchAvatarDataUrl, initialsFromName } from '$lib/avatar.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
@@ -39,9 +40,10 @@
 		ACCOUNT_ROUTES.some((r) => page.url.pathname === r || page.url.pathname.startsWith(`${r}/`))
 	);
 
-	// The active tab keeps its label; the rest collapse to icons (fits phones).
-	// `id` is the stable key the native Liquid Glass bar reports on tap; `sf`
-	// is its SF Symbol (iOS/macOS render the real symbol, not the Lucide glyph).
+	// Every tab keeps a short persistent label (recognition over recall), like
+	// the native bar's titles. `id` is the stable key the native Liquid Glass
+	// bar reports on tap; `sf` is its SF Symbol (iOS/macOS render the real
+	// symbol, not the Lucide glyph).
 	const tabs: {
 		id: string;
 		href: Pathname;
@@ -51,10 +53,10 @@
 		exact: boolean;
 	}[] = [
 		{ id: 'today', href: '/', label: 'Today', icon: House, sf: 'house.fill', exact: true },
-		{ id: 'goals', href: '/goals', label: 'Life', icon: Goal, sf: 'target', exact: false },
+		{ id: 'goals', href: '/life', label: 'Life', icon: Sprout, sf: 'leaf.fill', exact: false },
 		{
 			id: 'chat',
-			href: '/chat',
+			href: '/social',
 			label: 'Social',
 			icon: Users,
 			sf: 'person.2.fill',
@@ -200,6 +202,20 @@
 	function openAccount() {
 		accountOpen = true;
 	}
+
+	// The HTML pill's tabs, shaped for the generic PillTabs (it stays dumb: ids
+	// in, real hrefs out — anchors keep middle-click, long-press open-in-new-tab
+	// and the router's hover preloading, which a button-only pill lost). The
+	// unread-chat badge rides the Social item.
+	const pillItems = $derived(
+		tabs.map((t) => ({
+			id: t.id,
+			label: t.label,
+			icon: t.icon,
+			href: resolvePath(t.href),
+			badge: t.id === 'chat' && chatUnread ? chatUnread : undefined
+		}))
+	);
 
 	onMount(async () => {
 		console.warn(`[pendi-nav] mount: hasNativeNav=${hasNativeNav} showPill(initial)=${showPill}`);
@@ -363,61 +379,30 @@
 	});
 </script>
 
-{#snippet tabLink(t: (typeof tabs)[number])}
-	<!-- Highlight off `navSelectedId`, not raw `isActive`, so the pill shares the
-	     native bar's "default to Today" fallback — otherwise a cold launch where
-	     `page.url.pathname` isn't yet exactly "/" leaves no tab lit. -->
-	{@const active = navSelectedId === t.id}
-	{@const Icon = t.icon}
-	<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
-	<a
-		href={resolvePath(t.href)}
-		aria-label={t.label}
-		title={t.label}
-		aria-current={active ? 'page' : undefined}
-		class={cn(
-			'flex min-h-11 items-center gap-2 rounded-full text-sm font-medium transition-colors',
-			active
-				? 'bg-primary/10 px-3 text-primary min-[390px]:px-4'
-				: 'px-2.5 text-muted-foreground hover:bg-muted min-[390px]:px-3'
-		)}
-	>
-		<span class="relative flex">
-			<Icon class="size-4" />
-			<!-- Unread-chat badge: rides the Social tab's icon on every screen. -->
-			{#if t.id === 'chat' && chatUnread}
-				<span
-					class="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
-				>
-					{chatUnread > 9 ? '9+' : chatUnread}
-				</span>
-			{/if}
-		</span>
-		<!-- Three tabs + avatar: only the active tab shows its label (and even
-		     that hides on very narrow phones); aria-label/title keep the name. -->
-		{#if active}<span class="max-[389px]:hidden">{t.label}</span>{/if}
-	</a>
-	<!-- eslint-enable svelte/no-navigation-without-resolve -->
-{/snippet}
-
 {#if showPill}
 	<nav
 		aria-label="Primary"
 		inert={suppressed}
 		class={cn(
-			'fixed bottom-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+1rem)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/90 p-1 shadow-lg backdrop-blur transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
+			'fixed bottom-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+1rem)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
 			suppressed
 				? 'pointer-events-none translate-y-[calc(100%+2rem)] opacity-0'
 				: 'translate-y-0 opacity-100'
 		)}
 	>
-		{#each tabs as t (t.href)}
-			{@render tabLink(t)}
-		{/each}
+		<!-- Highlight off `navSelectedId`, not raw route matching, so the pill
+		     shares the native bar's "default to Today" fallback — otherwise a cold
+		     launch where `page.url.pathname` isn't yet exactly "/" leaves no tab
+		     lit. On account routes navSelectedId is the avatar's id, which matches
+		     no tab, so PillTabs parks its indicator (correct: the avatar lights up
+		     instead). -->
+		<PillTabs items={pillItems} activeId={navSelectedId} />
 
 		<!-- The avatar sits last (trailing), opening the account menu (AccountMenu's
 		     adaptive ResponsiveModal); it carries the waiting-reminders count now that
-		     the bell moved in. -->
+		     the bell moved in. It mirrors the tabs' anatomy — persistent label under
+		     the glyph, 44px floor, press dip — but keeps its own fill since it lives
+		     outside PillTabs' sliding indicator. -->
 		<button
 			type="button"
 			aria-label="You"
@@ -425,17 +410,19 @@
 			aria-current={onAccount ? 'page' : undefined}
 			onclick={openAccount}
 			class={cn(
-				'relative flex min-h-11 items-center rounded-full text-sm font-medium transition-colors',
-				onAccount ? 'gap-2 px-1.5 text-primary min-[390px]:pr-3' : 'justify-center px-1.5',
-				onAccount || accountOpen ? 'bg-primary/10' : 'hover:bg-muted'
+				'relative flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-2 font-medium transition-[color,background-color,scale] duration-150 ease-out motion-safe:active:scale-95 motion-reduce:transition-none',
+				onAccount
+					? 'text-primary'
+					: 'text-foreground/60 hover:bg-muted/70 hover:text-foreground/80',
+				(onAccount || accountOpen) && 'bg-primary/10'
 			)}
 		>
 			<span class="relative flex">
-				<Avatar.Root class="size-8">
+				<Avatar.Root class="size-7">
 					{#if accountAvatarUrl}
 						<Avatar.Image src={accountAvatarUrl} alt="Your profile photo" />
 					{/if}
-					<Avatar.Fallback class="text-xs font-medium">{initials}</Avatar.Fallback>
+					<Avatar.Fallback class="text-[10px] font-medium">{initials}</Avatar.Fallback>
 				</Avatar.Root>
 				{#if accountReminders}
 					<span
@@ -445,9 +432,9 @@
 					</span>
 				{/if}
 			</span>
-			<!-- Mirrors the tabs: only the selected (account) state shows its label,
-			     and even that hides on very narrow phones. -->
-			{#if onAccount}<span class="max-[389px]:hidden">You</span>{/if}
+			<span class={cn('text-[11px] leading-none whitespace-nowrap', onAccount && 'font-semibold')}
+				>You</span
+			>
 		</button>
 	</nav>
 {/if}

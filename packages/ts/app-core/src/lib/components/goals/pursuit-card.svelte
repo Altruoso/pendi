@@ -3,6 +3,7 @@
 	import {
 		formatCalendarDate,
 		formatDuration,
+		localDayISO,
 		type Pursuit,
 		type TrackedMedia
 	} from '@pendi/types';
@@ -17,9 +18,12 @@
 	} from '@pendi/engine';
 	import * as Popover from '@pendi/ui/popover';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
+	import Sparkline from '@pendi/ui/sparkline';
 	import PursuitPace from '@pendi/ui/pursuit-pace';
+	import { media } from '$lib/media-store.svelte.js';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
+	import Stepper from '@pendi/ui/stepper';
 	import {
 		Archive,
 		Armchair,
@@ -33,6 +37,7 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
 	// required pace), and the explicit one-tap log (Harkin — recording beats
@@ -46,7 +51,8 @@
 		onFinishPush,
 		onCancelPush,
 		onGrip,
-		onNudge
+		onNudge,
+		onReload
 	}: {
 		pursuit: Pursuit;
 		/** The tracked media row this pursuit was promoted from, if any. */
@@ -64,9 +70,13 @@
 		onGrip?: (e: PointerEvent) => void;
 		/** Keyboard fallback for the same affordance: move one slot up/down. */
 		onNudge?: (dir: -1 | 1) => void;
+		/** Refetch after a shared media write (episode mark) so this row reflects it. */
+		onReload?: () => void;
 	} = $props();
 
-	const today = (): string => new Date().toISOString().slice(0, 10);
+	// The user's LOCAL day — the pace/trajectory math must reckon "today" by the
+	// user's calendar, not UTC (toISOString would roll a day early west of UTC).
+	const today = (): string => localDayISO();
 
 	const d = $derived(goalDistanceOf(pursuit));
 
@@ -83,14 +93,51 @@
 	);
 	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
 	// intentionally run past their estimate, so they're never capped.
+	// A media-linked episode/chapter pursuit shares the watchlist's watched-episode
+	// set as its source of truth: the count derives from it, and marking flows the
+	// same way, so a mark in either surface shows here without a separate credit.
+	const isEpisodeMedia = $derived(pursuit.mediaId != null && structuralCount && !!linkedMedia);
+	const watchedFromMedia = $derived(isEpisodeMedia ? linkedMedia!.watchedEpisodes.length : null);
+	const currentValue = $derived(watchedFromMedia ?? pursuit.progress.current);
 	const shownCurrent = $derived(
 		structuralCount && effectiveTotal != null
-			? Math.min(pursuit.progress.current, effectiveTotal)
-			: pursuit.progress.current
+			? Math.min(currentValue, effectiveTotal)
+			: currentValue
 	);
 	const atFinish = $derived(
-		structuralCount && effectiveTotal != null && pursuit.progress.current >= effectiveTotal
+		structuralCount && effectiveTotal != null && currentValue >= effectiveTotal
 	);
+	// The lowest episode number not yet watched (1..total) — the one a mark records next.
+	const nextUnwatched = $derived.by(() => {
+		if (!linkedMedia) return null;
+		const watched = new Set(linkedMedia.watchedEpisodes);
+		const cap = effectiveTotal ?? watched.size + 1;
+		for (let n = 1; n <= cap; n++) if (!watched.has(n)) return n;
+		return null;
+	});
+
+	// A caught-up media show reads as FINISHED, not a lingering "Caught up" active
+	// card: mirror the auto-completion the minute-log path already does at the total.
+	// Fires once; the server bridge handles this too the moment the last episode is
+	// marked, so this is the safety net for shows already at 100%.
+	let reconciledDone = $state(false);
+	$effect(() => {
+		if (
+			!reconciledDone &&
+			isEpisodeMedia &&
+			pursuit.status === 'active' &&
+			effectiveTotal != null &&
+			effectiveTotal > 0 &&
+			watchedFromMedia != null &&
+			watchedFromMedia >= effectiveTotal
+		) {
+			reconciledDone = true;
+			api
+				.updatePursuit(pursuit.id, { status: 'done' })
+				.then(onChanged)
+				.catch(() => (reconciledDone = false));
+		}
+	});
 
 	const pct = $derived.by(() => {
 		if (effectiveTotal == null || effectiveTotal <= 0) return null;
@@ -208,13 +255,6 @@
 		}
 	}
 
-	/** Watchlist progress that hasn't been credited here yet (user confirms). */
-	const uncredited = $derived.by(() => {
-		if (!linkedMedia) return 0;
-		if (pursuit.progress.unit !== 'episodes' && pursuit.progress.unit !== 'chapters') return 0;
-		return Math.max(0, linkedMedia.watchedEpisodes.length - pursuit.progress.current);
-	});
-
 	const dayLabel = (iso: string): string => formatCalendarDate(iso);
 	const hoursish = (min: number): string => formatDuration(min, { roundHalfHour: true });
 
@@ -229,7 +269,7 @@
 	const step = $derived(UNIT_STEP[pursuit.progress.unit]);
 
 	let logOpen = $state(false);
-	let customAmount = $state('');
+	let customAmount = $state<number | undefined>();
 	let customNote = $state('');
 	let busy = $state(false);
 
@@ -248,11 +288,14 @@
 					: {})
 			});
 			onChanged(updated);
+			// The logged session is a point on this pursuit's ambient signal; drop its
+			// cached series so the recent-activity mini shows it right away.
+			trackerState.invalidateSignal('pursuit', pursuit.id);
 			if (updated.status === 'done') {
 				toast.success(`"${updated.title}". Finished. Savor it.`);
 			}
 			logOpen = false;
-			customAmount = '';
+			customAmount = undefined;
 			customNote = '';
 		} catch {
 			toast.error("Couldn't log that.");
@@ -261,9 +304,22 @@
 		}
 	}
 
-	async function creditWatchlist() {
-		if (!linkedMedia) return;
-		await log(uncredited, 'synced from the watchlist');
+	// Mark the next episode watched on the SHARED watchlist record (the same op the
+	// library's episode toggle calls); the server mirrors it back onto this pursuit.
+	async function markEpisode() {
+		if (busy || !pursuit.mediaId || !linkedMedia || nextUnwatched == null) return;
+		busy = true;
+		try {
+			await media.patch(pursuit.mediaId, {
+				watchedEpisodes: [...linkedMedia.watchedEpisodes, nextUnwatched]
+			});
+			trackerState.invalidateSignal('pursuit', pursuit.id);
+			onReload?.();
+		} catch {
+			toast.error("Couldn't mark that episode.");
+		} finally {
+			busy = false;
+		}
 	}
 
 	async function setStatus(status: Pursuit['status']) {
@@ -283,15 +339,35 @@
 		}
 	}
 
-	/** Cumulative points for the pace chart, derived from the log. */
+	// When time was logged, bucketed by LOCAL day over a fixed recent window. Every
+	// pursuit shows this same deterministic shape — derived straight from the log,
+	// so there is no async signal to wait on and no loading skeleton. The finish
+	// projection (below) rides on top only when the pursuit has a finish line.
+	const ACTIVITY_DAYS = 30;
+	const localDayNum = (d: Date) =>
+		Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86_400_000);
+	const activity = $derived.by(() => {
+		const out = new Array<number>(ACTIVITY_DAYS).fill(0);
+		const todayNum = localDayNum(new Date());
+		for (const e of pursuit.log) {
+			if (!(e.delta > 0)) continue;
+			const idx = ACTIVITY_DAYS - 1 - (todayNum - localDayNum(new Date(e.at)));
+			if (idx >= 0 && idx < ACTIVITY_DAYS) out[idx] += e.delta;
+		}
+		return out;
+	});
+	const hasActivity = $derived(activity.some((v) => v > 0));
+
+	// Cumulative progress from the log, for the finish-line projection that layers
+	// under the activity bars when the pursuit is finishable (and a date is projectable).
 	const pacePoints = $derived.by(() => {
 		let v = 0;
-		const pts: { at: string; value: number }[] = [];
+		const out: { at: string; value: number }[] = [];
 		for (const e of pursuit.log) {
 			v = Math.max(0, v + e.delta);
-			pts.push({ at: e.at, value: v });
+			out.push({ at: e.at, value: v });
 		}
-		return pts;
+		return out;
 	});
 </script>
 
@@ -432,12 +508,33 @@
 			</div>
 		{/if}
 
-		{#if pacePoints.length > 1 && pursuit.progress.total != null}
+		<!-- One consistent representation for every pursuit: when time was logged.
+		     Empty reads as a calm flat line, never a loading skeleton. -->
+		<div class="relative">
+			<Sparkline
+				data={activity}
+				variant="bars"
+				height={36}
+				ariaLabel={`Time logged in the last ${ACTIVITY_DAYS} days`}
+				class={hasActivity ? '' : 'opacity-40'}
+			/>
+			{#if !hasActivity}
+				<span
+					class="text-muted-foreground pointer-events-none absolute inset-0 flex items-center justify-center text-xs"
+				>
+					{pursuit.log.length ? 'No time logged lately' : 'No time logged yet'}
+				</span>
+			{/if}
+		</div>
+
+		<!-- Finish-line projection, layered under the activity base only when the
+		     pursuit is finishable and a date can be projected from the pace. -->
+		{#if pacePoints.length > 1 && effectiveTotal != null && projected}
 			<PursuitPace
 				points={pacePoints}
-				total={pursuit.progress.total}
+				total={effectiveTotal}
 				targetDate={pursuit.targetDate}
-				projectedDate={projected ?? undefined}
+				projectedDate={projected}
 			/>
 		{/if}
 
@@ -463,48 +560,48 @@
 				>
 					Caught up
 				</span>
+			{:else if isEpisodeMedia}
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={busy || nextUnwatched == null}
+					onclick={markEpisode}
+				>
+					<Plus class="size-3.5" />
+					Watch ep {nextUnwatched}
+				</Button>
 			{:else}
 				<Button variant="outline" size="sm" disabled={busy} onclick={() => log(step.delta)}>
 					<Plus class="size-3.5" />
 					{step.label}
 				</Button>
 			{/if}
-			<Popover.Root bind:open={logOpen}>
-				<Popover.Trigger
-					class="rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
-				>
-					Log…
-				</Popover.Trigger>
-				<Popover.Content class="w-64 space-y-2" align="start">
-					<p class="text-xs font-medium">Log progress ({pursuit.progress.unit})</p>
-					<Input
-						type="number"
-						step="any"
-						bind:value={customAmount}
-						placeholder={`e.g. 2 ${pursuit.progress.unit}`}
-					/>
-					<Input bind:value={customNote} placeholder="Note (optional)" />
-					<Button
-						size="sm"
-						class="w-full"
-						disabled={busy || !Number(customAmount)}
-						onclick={() => log(Number(customAmount), customNote.trim() || undefined)}
+			{#if !isEpisodeMedia}
+				<Popover.Root bind:open={logOpen}>
+					<Popover.Trigger
+						class="rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
 					>
-						Record it
-					</Button>
-				</Popover.Content>
-			</Popover.Root>
-
-			{#if uncredited > 0}
-				<!-- Auto-detected progress is offered, never auto-logged (Harkin). -->
-				<button
-					type="button"
-					class="rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
-					disabled={busy}
-					onclick={creditWatchlist}
-				>
-					Sync from your watchlist (+{uncredited})
-				</button>
+						Log…
+					</Popover.Trigger>
+					<Popover.Content class="w-64 space-y-2" align="start">
+						<p class="text-xs font-medium">Log progress ({pursuit.progress.unit})</p>
+						<Stepper
+							min={0}
+							bind:value={customAmount}
+							suffix={pursuit.progress.unit}
+							aria-label={`Amount to log in ${pursuit.progress.unit}`}
+						/>
+						<Input bind:value={customNote} placeholder="Note (optional)" />
+						<Button
+							size="sm"
+							class="w-full"
+							disabled={busy || !customAmount}
+							onclick={() => log(customAmount ?? 0, customNote.trim() || undefined)}
+						>
+							Record it
+						</Button>
+					</Popover.Content>
+				</Popover.Root>
 			{/if}
 
 			{#if pushActive}

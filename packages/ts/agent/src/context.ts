@@ -17,14 +17,11 @@ import {
   sleepGuidance,
   weekdayOf,
 } from "@pendi/engine";
-import type { ToolCtx } from "./ports.js";
+import type { ClientClock, ToolCtx } from "./ports.js";
 
-/** The browser's wall clock, shipped with each turn. */
-export interface ClientClock {
-  localTime: string; // "YYYY-MM-DD HH:MM"
-  weekday: string;
-  timezone: string;
-}
+// The clock interface lives with the other ports; re-exported here so
+// `import { ClientClock } from "@pendi/agent"` callers keep resolving.
+export type { ClientClock } from "./ports.js";
 
 /**
  * Build the per-turn context JSON. `ctx` carries the bound user, profile, and

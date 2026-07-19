@@ -67,7 +67,7 @@
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
 		<a
-			href={resolve('/chat')}
+			href={resolve('/social')}
 			aria-label="Back to chats"
 			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
 		>

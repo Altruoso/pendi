@@ -1,0 +1,97 @@
+import { Tracker, type TrackerData } from "@pendi/types";
+import { BaseRepository } from "../base.repository";
+
+const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
+
+/**
+ * User-defined trackers — a named metric plus its whole dated series in ONE
+ * `data` blob (`counts[YYYY-MM-DD] = n`). One row per tracker; every dashboard
+ * placement that points at the tracker id shares the same live series (the app
+ * layers a reactive cache on top). Same shape on the server and the embedded
+ * on-device engine (local parity).
+ *
+ * MERGE gotcha: SurrealDB MERGE recurses into nested objects and CANNOT remove a
+ * key, so a retroactive DELETE of a day would survive a naive `MERGE {data}`.
+ * The series is therefore written WHOLESALE via `SET data = $data` ({@link
+ * setData}) so a dropped date key really disappears; only the flat meta fields
+ * use MERGE ({@link patch}).
+ */
+export class TrackerRepository extends BaseRepository {
+  protected tableName = "tracker";
+
+  async createFor(userId: string, t: Omit<Tracker, "id">): Promise<Tracker> {
+    const created = await this.create({ ...t, user: userId });
+    return Tracker.parse(created);
+  }
+
+  async listByUser(userId: string): Promise<Tracker[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT *, meta::id(id) AS id FROM tracker WHERE ${USER_WHERE} ORDER BY createdAt ASC;`,
+      { uid: userId },
+    );
+    return (rows ?? [])
+      .map((r) => Tracker.safeParse(this.plain(r)))
+      .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  async get(userId: string, id: string): Promise<Tracker | null> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT *, meta::id(id) AS id FROM tracker WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1;`,
+      { tid: id, uid: userId },
+    );
+    const parsed = Tracker.safeParse(this.plain(rows?.[0]));
+    return parsed.success ? parsed.data : null;
+  }
+
+  /** Merge flat meta fields (name/unit/color/target/…). NEVER pass `data` or
+   *  `signal` here — MERGE can't delete a nested key, so a MERGEd signal would keep
+   *  a stale `groupId`/`sources` when switching source shapes. Use {@link setData}
+   *  for the series and {@link setSignal} (which SETs) for the spec. */
+  async patch(
+    userId: string,
+    id: string,
+    meta: Partial<Omit<Tracker, "id" | "data" | "signal">>,
+  ): Promise<Tracker | null> {
+    await this.db.query(
+      `UPDATE tracker MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { __data: meta, tid: id, uid: userId },
+    );
+    return this.get(userId, id);
+  }
+
+  /** Replace the WHOLE signal spec (SET, not MERGE — so switching from a group to
+   *  inline sources doesn't leave a stale `groupId`, and vice-versa). */
+  async setSignal(
+    userId: string,
+    id: string,
+    signal: unknown,
+    updatedAt: string,
+  ): Promise<Tracker | null> {
+    await this.db.query(
+      `UPDATE tracker SET signal = $signal, updatedAt = $now WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { signal, now: updatedAt, tid: id, uid: userId },
+    );
+    return this.get(userId, id);
+  }
+
+  /** Replace the WHOLE series blob (deletion-safe — dropped date keys vanish). */
+  async setData(
+    userId: string,
+    id: string,
+    data: TrackerData,
+    updatedAt: string,
+  ): Promise<Tracker | null> {
+    await this.db.query(
+      `UPDATE tracker SET data = $data, updatedAt = $now WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { data, now: updatedAt, tid: id, uid: userId },
+    );
+    return this.get(userId, id);
+  }
+
+  async remove(userId: string, id: string): Promise<void> {
+    await this.db.query(
+      `DELETE tracker WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId },
+    );
+  }
+}

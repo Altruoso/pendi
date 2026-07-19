@@ -1,30 +1,39 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile } from '@pendi/types';
-	import { cn } from '@pendi/ui';
+	import { OnboardingProfile, type GeneratedDayPlan, type PlanBlock } from '@pendi/types';
+	import * as Dialog from '@pendi/ui/dialog';
+	import { generateDayPlan } from '@pendi/engine';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Label } from '@pendi/ui/label';
+	import StepProgress from '@pendi/ui/step-progress';
+	import DayTimeline from '@pendi/ui/day-timeline';
+	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import PersonalFields from './settings/personal-fields.svelte';
 	import AboutYouFields from './settings/about-you-fields.svelte';
+	import AvatarField from './settings/avatar-field.svelte';
 	import FocusStyleQuick from './settings/focus-style-quick.svelte';
 	import CommitmentsEditor from './settings/commitments-editor.svelte';
 	import AmenitiesEditor from './settings/amenities-editor.svelte';
 	import GoalsEditor from './settings/goals-editor.svelte';
+	import { prefs, type Clock } from '$lib/prefs.svelte.js';
 	import { consentNow, hasPendingConsent, setPendingConsent } from '$lib/consent.js';
 
 	// The shared profile wizard — the three narrative acts (who you are → what you
-	// do → what you have to do it). Both the web onboarding page and the native
+	// do → what you have to do it) plus a closing "first look": a real sample day
+	// the deterministic engine builds from the in-progress form, given BEFORE any
+	// save is asked for. Both the web onboarding page and the native
 	// /welcome/profile route mount this so the act orchestration lives in ONE
-	// place. Each shell keeps only what differs: web owns the account step +
+	// place. Each shell keeps only what differs: web owns the account/save step +
 	// email-verification + saveProfile; native owns prefill + api.saveProfile.
 	//
-	// `stepLabels` is the FULL progress label list (web prepends 'Account');
-	// `stepOffset` is how many steps precede Act 1 (web: 1, native: 0), so the
-	// progress line reads correctly without the wizard knowing about the account.
+	// `stepLabels` is the FULL progress label list (web appends its save step);
+	// `stepOffset` is how many steps precede Act 1, so the progress line reads
+	// correctly without the wizard knowing about the surrounding steps.
 	let {
 		form,
 		loggedIn,
@@ -33,14 +42,15 @@
 		stepOffset = 0,
 		totalActs,
 		initialAct = 1,
-		insertedStepAfterAct,
-		pauseAfterAct,
-		onPause,
+		initialSub = 1,
 		saveError = '',
 		onExit,
 		exitLabel = 'Use a different account',
 		chatFillBanner,
-		consentSettled = false
+		consentSettled = false,
+		onFinish,
+		finishLabel,
+		onActChange
 	}: {
 		form: SuperForm<OnboardingProfile>;
 		loggedIn: boolean;
@@ -48,20 +58,13 @@
 		stepLabels: string[];
 		stepOffset?: number;
 		/** How many acts this wizard runs. Defaults to `stepLabels.length - stepOffset`
-		 *  (the contiguous case). The web shell interleaves a non-act step (the trial
-		 *  screen) into `stepLabels`, so it passes the real act count explicitly. */
+		 *  (the contiguous case). The web shell appends a non-act step (the account
+		 *  save) to `stepLabels`, so it passes the real act count explicitly. */
 		totalActs?: number;
-		/** Which act to start on (web resumes at 2 after the trial step). */
+		/** Which act to start on (a shell resumes mid-wizard after redirects). */
 		initialAct?: number;
-		/** A non-act step sits in `stepLabels` right after this act (web: the trial
-		 *  step after act 1). Acts beyond it shift one slot in the progress line, so
-		 *  Back to act 1 still reads "step 2", not the trial step. Unset = no gap. */
-		insertedStepAfterAct?: number;
-		/** After this act validates, hand control back to the shell instead of
-		 *  advancing — the web shell shows the trial screen here, then re-mounts the
-		 *  wizard at `initialAct`. Native/local leave it unset (no interruption). */
-		pauseAfterAct?: number;
-		onPause?: () => void;
+		/** Which act-1 micro-step to start on (draft resume; clamped internally). */
+		initialSub?: number;
 		saveError?: string;
 		/** Optional bail-out: leave onboarding without finishing (e.g. sign out to
 		 *  log in with a different account). Shown as a subtle header link — the
@@ -75,40 +78,88 @@
 		/** Consent is already recorded (e.g. chat-fill saved the profile early) — so
 		 *  don't re-prompt for it when the user steps Back to act 1. */
 		consentSettled?: boolean;
+		/** When set, the final act's primary button calls this instead of submitting
+		 *  the form — the web guest flow routes Finish into its account/save step. */
+		onFinish?: () => void;
+		/** Label for the final act's primary button ('Finish setup' by default). */
+		finishLabel?: string;
+		/** Reports act (and act-1 micro-step) changes so the shell can snapshot
+		 *  progress for draft resume. */
+		onActChange?: (act: number, sub?: number) => void;
 	} = $props();
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
 
-	// Act copy — each act references the one before it (progressive specificity).
+	// Act copy for acts 2+ (indexed act - 2) — each references the one before it
+	// (progressive specificity). Act 1 has no single header at all: its
+	// micro-steps below each bring their own one-line question, so the first
+	// screens never read as a wall.
 	const ACT_COPY: [string, string][] = [
 		[
-			'Let’s start with you',
-			'Pendi reads your energy from your rhythm — when you wake, when you wind down. The rest is yours to share or skip.'
-		],
-		[
 			'What fills your days?',
-			'First the things that are set, then the ones you choose — Pendi fits the chosen around the fixed.'
+			'First the things that are set, then the ones you choose. Pendi fits the chosen around the fixed.'
 		],
 		[
 			'What you have to do it',
 			'Answers to what you just told us, so even a rainy day has options. All optional.'
 		],
 		[
-			'Ready to start your days?',
-			"Pendi will build your first plan from everything you've set up. You can change any of it later from settings."
+			'A first look at your day',
+			'Built from what you told us, before you even begin. Every block stays yours to change once your days start.'
 		]
 	];
 
-	// 1..actCount; the LAST act is a review/confirm step (replaces the old dialog).
-	let act = $state(initialAct);
-	const TOTAL = $derived(stepLabels.length);
-	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
-	// Acts past an interleaved non-act step (the trial) shift one slot in the bar.
-	const globalStep = $derived(
-		stepOffset + act + (insertedStepAfterAct != null && act > insertedStepAfterAct ? 1 : 0)
-	);
+	// Act 1 broken into micro-steps — ONE topic per screen, so the user scans
+	// and adjusts instead of parsing a form. Show, don't tell (DESIGN.md): a
+	// context line exists only where it helps the user ACT — an instruction or
+	// an expectation — never to narrate what Pendi does with the answer. The
+	// clock question comes before any time question on purpose: every time
+	// shown afterwards (the dial, TimeFields, the sample day) follows it.
+	const ACT1_SUBS: {
+		title: string;
+		context?: string;
+		fields: (typeof ACT1_FIELDS)[number][];
+	}[] = [
+		{ title: 'What should we call you?', fields: ['name'] },
+		{ title: 'How do you read the clock?', fields: [] },
+		{
+			title: 'When does your day usually run?',
+			context: 'Drag the handles. Roughly right is exactly right.',
+			fields: ['wake', 'sleep']
+		},
+		{ title: 'A little about you', fields: ['dob', 'sex'] },
+		{ title: 'Where are you?', fields: ['location.label'] },
+		{
+			title: 'A bit more, if you like',
+			context: 'All optional. Skip ahead any time.',
+			fields: []
+		}
+	];
+	const SUB_COUNT = ACT1_SUBS.length;
 
-	// Consent is normally captured at the account step. A user who arrives
+	// 1..actCount; the LAST act is the sample-day preview (with a recap fallback).
+	let act = $state(initialAct);
+	let sub = $state(Math.min(Math.max(initialSub, 1), SUB_COUNT));
+	const actCount = $derived(totalActs ?? stepLabels.length - stepOffset);
+	const globalStep = $derived(stepOffset + act);
+	$effect(() => {
+		onActChange?.(act, sub);
+	});
+
+	// The clock-format example teaches the difference instead of assuming it.
+	const clockExample = $derived(prefs.current.clock === '12h' ? '2:30 PM' : '14:30');
+
+	/** "HH:mm" → the user's clock format (display only; values stay canonical). */
+	function fmtTime(t: string | undefined): string {
+		if (!t) return '';
+		if (prefs.current.clock !== '12h') return t;
+		const [h = 0, m = 0] = t.split(':').map(Number);
+		const meridiem = h < 12 ? 'AM' : 'PM';
+		const h12 = h % 12 === 0 ? 12 : h % 12;
+		return `${h12}:${String(m).padStart(2, '0')} ${meridiem}`;
+	}
+
+	// Consent is normally captured at the account/save step. A user who arrives
 	// already signed-in without one (social login, resumed signup) must accept
 	// here before finishing. Local mode has no account, so never needs it.
 	let over13 = $state(false);
@@ -122,14 +173,27 @@
 
 	// Act 1 ("Who you are") holds the only required, non-defaulted fields.
 	const ACT1_FIELDS = ['name', 'dob', 'sex', 'wake', 'sleep', 'location.label'] as const;
+	/** The 1-based micro-step that owns a field (never a magic index). */
+	const subFor = (field: (typeof ACT1_FIELDS)[number]): number =>
+		ACT1_SUBS.findIndex((s) => s.fields.includes(field)) + 1;
 	async function next() {
 		if (act === 1) {
+			// Validate just THIS micro-step's fields — one question, one answer,
+			// one gentle error at a time.
 			// `dob` is optional in the schema (legacy profiles lack it); require it
 			// explicitly here so an empty picker can't slip through.
-			if (!$formData.dob) {
+			if (ACT1_SUBS[sub - 1].fields.includes('dob') && !$formData.dob) {
 				$errors.dob = ['Please enter your date of birth.'];
 				return;
 			}
+			const subResults = await Promise.all(ACT1_SUBS[sub - 1].fields.map((f) => validate(f)));
+			if (subResults.some((errs) => errs && errs.length)) return;
+			if (sub < SUB_COUNT) {
+				sub += 1;
+				return;
+			}
+			// Leaving act 1: consent (when owed) plus a whole-act safety validate,
+			// in case a resume skipped a micro-step.
 			if (needsInlineConsent) {
 				if (!(over13 && acceptedLegal)) {
 					consentError = 'Please confirm your age and accept the Privacy Policy and Terms.';
@@ -138,69 +202,188 @@
 				// Record acceptance now; the final save picks it up via takePendingConsent().
 				setPendingConsent(consentNow());
 			}
+			if (!$formData.dob) {
+				$errors.dob = ['Please enter your date of birth.'];
+				sub = subFor('dob');
+				return;
+			}
 			const results = await Promise.all(ACT1_FIELDS.map((f) => validate(f)));
-			if (results.some((errs) => errs && errs.length)) return;
+			const failing = ACT1_FIELDS.filter((_, i) => results[i] && results[i]!.length);
+			if (failing.length) {
+				// Jump to the micro-step that OWNS the first failing field — an error
+				// rendered on a hidden screen reads as a dead Continue button.
+				sub = subFor(failing[0]);
+				return;
+			}
 		}
-		// Web trial interstitial: once this act validates, hand back to the shell
-		// (which paints the trial screen, then re-mounts the wizard at `initialAct`)
-		// instead of advancing. `pauseAfterAct` is unset everywhere else.
-		if (pauseAfterAct != null && act === pauseAfterAct) {
-			onPause?.();
-			return;
-		}
+		if (act === actCount - 1) enterFirstLook();
 		act = Math.min(act + 1, actCount);
 	}
+	// A short, HONEST processing beat entering the first-look act: the engine
+	// genuinely just built the day from their answers — the beat gives the
+	// reveal a breath instead of a teleport. Purely visual, never blocks input
+	// on any other screen, and Back skips straight out of it.
+	let shaping = $state(false);
+	let shapingTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(shapingTimer));
+	function enterFirstLook() {
+		// Only when there IS a day to reveal — the sparse-data recap must never
+		// sit behind a "shaping your day" promise it can't keep. Same rule the
+		// preview itself applies (computeSample), so the two can't drift.
+		if (!computeSample()) return;
+		shaping = true;
+		clearTimeout(shapingTimer);
+		shapingTimer = setTimeout(() => (shaping = false), 1100);
+	}
+
+	// Tapping a block on the first-look timeline opens its detail card: on a
+	// phone the blocks are too narrow to carry their title AND the warm line,
+	// so the tap is where the full text lives. A passive read-only popup — the
+	// sanctioned bare-Dialog case — never an editor (the preview isn't a plan
+	// yet; editing arrives with the real day view).
+	let detailBlock = $state<PlanBlock | null>(null);
+	const blockTime = (iso: string): string => fmtTime(iso.slice(11, 16));
+
 	function back() {
+		if (act === 1) {
+			sub = Math.max(sub - 1, 1);
+			return;
+		}
+		shaping = false;
+		clearTimeout(shapingTimer);
+		if (act === 2) {
+			// Re-enter act 1 on its LAST micro-step, mirroring where Continue left.
+			act = 1;
+			sub = SUB_COUNT;
+			return;
+		}
 		act = Math.max(act - 1, 1);
 	}
 
-	// The last act is the review/confirm step — finishing submits the profile.
-	// requestSubmit (not submit) so use:enhance intercepts and the SPA onUpdate
-	// save in the shell runs; a native submit() would bypass both.
+	// The final act submits the profile (unless the shell routed Finish elsewhere
+	// via `onFinish`). requestSubmit (not submit) so use:enhance intercepts and
+	// the SPA onUpdate save in the shell runs; a native submit() would bypass both.
 	function finish() {
 		formEl?.requestSubmit();
 	}
+
+	// ── The sample day (reciprocity: give a real result before the ask) ──────
+	// The deterministic engine builds today's plan from the in-progress form —
+	// zero AI keys, zero network. Too little/invalid data (or a surprisingly
+	// thin plan) degrades to the recap card, never an empty calendar.
+	function computeSample(): GeneratedDayPlan | null {
+		const parsed = OnboardingProfile.safeParse($formData);
+		if (!parsed.success) return null;
+		try {
+			const plan = generateDayPlan(parsed.data, today(getLocalTimeZone()).toString());
+			return plan.blocks.length >= 3 ? plan : null;
+		} catch {
+			return null;
+		}
+	}
+	const sampleDay = $derived.by((): GeneratedDayPlan | null =>
+		act === actCount ? computeSample() : null
+	);
 </script>
 
 <header class="mb-8 space-y-4">
-	<!-- Slim segmented progress: one bar per step, filled as you go. -->
-	<div class="space-y-1.5">
-		<div class="flex gap-1.5">
-			{#each stepLabels as label, i (label)}
-				<div
-					class={cn('h-1.5 flex-1 rounded-full', i < globalStep ? 'bg-primary' : 'bg-muted')}
-				></div>
-			{/each}
-		</div>
-		<div class="flex items-baseline justify-between gap-3">
-			<p class="text-xs text-muted-foreground">
-				Step {globalStep} of {TOTAL} · {stepLabels[globalStep - 1]}
-				{#if localMode}<span class="ml-1">· local, on this device</span>{/if}
-			</p>
-			{#if onExit}
-				<button
-					type="button"
-					class="shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-					onclick={onExit}
-				>
-					{exitLabel}
-				</button>
-			{/if}
-		</div>
+	<div class="flex items-end justify-between gap-3">
+		<!-- One StepProgress everywhere: minFill credits the defaulted start, and
+		     the first step reads as encouragement, not a cold counter. -->
+		<StepProgress
+			class="min-w-0 flex-1"
+			steps={stepLabels}
+			current={globalStep}
+			minFill={0.2}
+			encouraging
+			note={localMode ? 'local, on this device' : undefined}
+		/>
+		{#if onExit}
+			<button
+				type="button"
+				class="shrink-0 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+				onclick={onExit}
+			>
+				{exitLabel}
+			</button>
+		{/if}
 	</div>
 
 	<div class="space-y-2">
-		<h1 class="font-display text-3xl font-semibold tracking-tight">{ACT_COPY[act - 1][0]}</h1>
-		<p class="text-muted-foreground">{ACT_COPY[act - 1][1]}</p>
+		{#if act === 1}
+			<!-- One question per screen: the micro-step's question IS the headline,
+			     with a single line of context and quiet dots for the sub-position. -->
+			<h1 class="font-display text-3xl font-semibold tracking-tight">
+				{ACT1_SUBS[sub - 1].title}
+			</h1>
+			{#if sub === SUB_COUNT && needsInlineConsent}
+				<p class="text-muted-foreground">
+					Almost done. One quick agreement below; everything else is optional.
+				</p>
+			{:else if ACT1_SUBS[sub - 1].context}
+				<p class="text-muted-foreground">{ACT1_SUBS[sub - 1].context}</p>
+			{/if}
+			<div class="flex items-center gap-1.5 pt-1">
+				<span class="sr-only" aria-live="polite">Part {sub} of {SUB_COUNT}</span>
+				{#each ACT1_SUBS as s, i (s.title)}
+					<span
+						aria-hidden="true"
+						class="size-1.5 rounded-full transition-colors {i < sub ? 'bg-primary' : 'bg-muted'}"
+					></span>
+				{/each}
+			</div>
+		{:else}
+			<h1 class="font-display text-3xl font-semibold tracking-tight">{ACT_COPY[act - 2][0]}</h1>
+			<p class="text-muted-foreground">{ACT_COPY[act - 2][1]}</p>
+		{/if}
 	</div>
 </header>
 
 <form method="POST" use:enhance bind:this={formEl} class="space-y-8">
 	{#if act === 1}
-		<PersonalFields {form} />
-		<AboutYouFields {form} />
-		<FocusStyleQuick {form} />
-		{#if needsInlineConsent}
+		<!-- The identity act, one micro-step at a time. -->
+		{#if sub === 1}
+			<PersonalFields {form} only="name" />
+		{:else if sub === 2}
+			<!-- Clock format FIRST, so every later time reads the user's way. The
+			     example teaches the difference instead of assuming the jargon. -->
+			<div class="space-y-4">
+				<SegmentedControl
+					value={prefs.current.clock}
+					onValueChange={(v) => prefs.set('clock', v as Clock)}
+					items={[
+						{ value: '12h', label: '12-hour' },
+						{ value: '24h', label: '24-hour' }
+					]}
+					aria-label="Clock format"
+				/>
+				<p class="rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+					Half past two in the afternoon reads as
+					<span class="font-medium text-foreground">{clockExample}</span>.
+					{prefs.current.clock === '12h'
+						? 'Mornings say AM, afternoons and evenings say PM.'
+						: 'Hours count straight through to 23:59, no AM or PM.'}
+				</p>
+			</div>
+		{:else if sub === 3}
+			<AboutYouFields {form} only="rhythm" />
+		{:else if sub === 4}
+			<PersonalFields {form} only="birth" />
+		{:else if sub === 5}
+			<PersonalFields {form} only="location" />
+		{:else}
+			<!-- The optional enrichers, each its own small block — no required field
+			     hides among them, so Continue is always a fine answer. -->
+			<div class="space-y-6">
+				{#if loggedIn || localMode}
+					<AvatarField name={$formData.name} />
+				{/if}
+				<PersonalFields {form} only="cycle" />
+				<AboutYouFields {form} only="extras" />
+				<FocusStyleQuick {form} framed={false} />
+			</div>
+		{/if}
+		{#if needsInlineConsent && sub === SUB_COUNT}
 			<div class="space-y-3 rounded-xl border p-4">
 				<p class="text-sm font-medium">One quick thing</p>
 				<div class="flex items-start gap-2.5">
@@ -251,25 +434,60 @@
 		{@render chatFillBanner?.()}
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	{:else}
-		<!-- Final act — a gentle recap before Pendi builds the first plan. -->
-		<div class="rounded-xl border p-4">
-			<p class="text-sm font-medium">Here's what Pendi will plan around</p>
-			<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
-				<li>Awake roughly {$formData.wake}–{$formData.sleep}</li>
-				<li>
-					{$formData.commitments.length}
-					{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
-				</li>
-				<li>
-					{$formData.goals.length}
-					{$formData.goals.length === 1 ? 'practice' : 'practices'}
-				</li>
-				<li>
-					{$formData.amenities.length}
-					{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
-				</li>
-			</ul>
-		</div>
+		<!-- Final act — a real generated sample day (the engine's gift before any
+		     ask), or a gentle recap when there's too little to build from. -->
+		{#if shaping}
+			<div
+				class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center"
+				aria-live="polite"
+			>
+				<div
+					class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+					aria-hidden="true"
+				></div>
+				<p class="text-sm text-muted-foreground">Shaping your day from your answers…</p>
+			</div>
+		{:else if sampleDay}
+			<div class="space-y-3">
+				<div class="scroll-fade-y max-h-104 overflow-y-auto rounded-xl border p-3">
+					<DayTimeline
+						blocks={sampleDay.blocks}
+						energyCurve={sampleDay.energyCurve}
+						date={sampleDay.date}
+						wake={$formData.wake}
+						sleep={$formData.sleep}
+						hour12={prefs.current.clock === '12h'}
+						onEdit={(b) => (detailBlock = b)}
+					/>
+				</div>
+				<p class="text-sm text-muted-foreground">
+					A real plan, shaped from your answers just now. Tap any block for its full note. Save your
+					setup to keep this day.
+				</p>
+			</div>
+		{:else}
+			<div class="rounded-xl border p-4">
+				<p class="text-sm font-medium">Here's what Pendi will plan around</p>
+				<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
+					<li>Awake roughly {fmtTime($formData.wake)}–{fmtTime($formData.sleep)}</li>
+					<li>
+						{$formData.commitments.length}
+						{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
+					</li>
+					<li>
+						{$formData.goals.length}
+						{$formData.goals.length === 1 ? 'practice' : 'practices'}
+					</li>
+					<li>
+						{$formData.amenities.length}
+						{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
+					</li>
+				</ul>
+				<p class="mt-3 text-sm text-muted-foreground">
+					Save your setup and Pendi builds your first day from it.
+				</p>
+			</div>
+		{/if}
 	{/if}
 
 	{#if saveError}
@@ -277,17 +495,55 @@
 	{/if}
 
 	<div class="flex items-center justify-between border-t pt-5">
-		<Button type="button" variant="ghost" onclick={back} disabled={act === 1}>
+		<Button type="button" variant="ghost" onclick={back} disabled={act === 1 && sub === 1}>
 			<ChevronLeft class="mr-1 size-4" /> Back
 		</Button>
 		{#if act < actCount}
+			<!-- The last Continue says what it reveals (the CTA names the payoff,
+			     not the mechanism) — everywhere else stays a plain step forward. -->
 			<Button type="button" onclick={next}>
-				Continue <ChevronRight class="ml-1 size-4" />
+				{act === actCount - 1 ? 'See my first day' : 'Continue'}
+				<ChevronRight class="ml-1 size-4" />
+			</Button>
+		{:else if onFinish}
+			<Button type="button" onclick={onFinish}>
+				{finishLabel ?? 'Continue'}
+				<ChevronRight class="ml-1 size-4" />
 			</Button>
 		{:else}
 			<Button type="button" onclick={finish} disabled={$submitting}>
-				{$submitting ? 'Saving…' : 'Finish setup'}
+				{$submitting ? 'Saving…' : (finishLabel ?? 'Finish setup')}
 			</Button>
 		{/if}
 	</div>
 </form>
+
+<!-- The first-look block detail: the tapped block's full title and warm note,
+     for the screens where the block itself is too narrow to carry them. A
+     passive read-only card (the sanctioned bare-Dialog case, never an input
+     surface) — the preview isn't a plan yet, so there is nothing to edit. -->
+<Dialog.Root
+	open={!!detailBlock}
+	onOpenChange={(o) => {
+		if (!o) detailBlock = null;
+	}}
+>
+	<Dialog.Content class="max-w-sm">
+		{#if detailBlock}
+			<Dialog.Header>
+				<Dialog.Title>{detailBlock.title}</Dialog.Title>
+				<Dialog.Description>
+					{blockTime(detailBlock.start)} to {blockTime(detailBlock.end)}
+				</Dialog.Description>
+			</Dialog.Header>
+			{#if detailBlock.recommendation}
+				<p class="text-sm leading-relaxed">{detailBlock.recommendation}</p>
+			{/if}
+			{#if detailBlock.activation?.firstStep}
+				<p class="text-sm text-muted-foreground italic">
+					Start small: {detailBlock.activation.firstStep}
+				</p>
+			{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

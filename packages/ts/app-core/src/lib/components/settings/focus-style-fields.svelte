@@ -9,7 +9,7 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { FocusStyle, OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
-	import { Input } from '@pendi/ui/input';
+	import TimeField from '@pendi/ui/time-field';
 	import * as Select from '@pendi/ui/select';
 	import { Checkbox } from '@pendi/ui/checkbox';
 
@@ -172,7 +172,7 @@
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label>It starts around</Form.Label>
-							<Input {...props} type="time" bind:value={$formData.focusStyle!.focusWindow!.start} />
+							<TimeField {...props} bind:value={$formData.focusStyle!.focusWindow!.start} />
 						{/snippet}
 					</Form.Control>
 					<Form.FieldErrors />

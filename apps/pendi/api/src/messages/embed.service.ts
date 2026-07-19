@@ -4,8 +4,14 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
 import * as http from 'node:http';
 import * as https from 'node:https';
-import type { MessageEmbed } from '@pendi/types';
+import { URL_RE, resolveVideoEmbed, type MessageEmbed } from '@pendi/types';
 import { CacheService } from '../cache/cache.service';
+
+// The provider regex table + `resolveVideoEmbed` now live in @pendi/types so the
+// server (DM/circle unfurl) and the client chat renderers (AI-chat unfurl) share
+// ONE allowlist and can't drift. Re-exported here so the existing spec — and any
+// other server importer — keeps resolving it from this module.
+export { resolveVideoEmbed } from '@pendi/types';
 
 /**
  * Turns URLs in a message into link previews — OG cards (title/description/
@@ -19,50 +25,6 @@ import { CacheService } from '../cache/cache.service';
  * socket layer, it is immune to DNS-rebinding (no check-then-resolve gap) and is
  * re-applied on every redirect hop (which we follow manually, bounded).
  */
-
-/** Provider rules: a match → an embeddable iframe src. `host` is the page host
- *  the iframe is embedded on (Twitch requires it as a `parent`). */
-const VIDEO_EMBED_RULES: {
-  match: RegExp;
-  embed: (m: RegExpExecArray, host: string) => string;
-}[] = [
-  {
-    match:
-      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/,
-    embed: (m) => `https://www.youtube.com/embed/${m[1]}`,
-  },
-  {
-    match: /vimeo\.com\/(?:video\/)?(\d+)/,
-    embed: (m) => `https://player.vimeo.com/video/${m[1]}`,
-  },
-  {
-    match: /dailymotion\.com\/video\/([a-zA-Z0-9]+)/,
-    embed: (m) => `https://www.dailymotion.com/embed/video/${m[1]}`,
-  },
-  {
-    match: /clips\.twitch\.tv\/([a-zA-Z0-9_-]+)/,
-    embed: (m, host) =>
-      `https://clips.twitch.tv/embed?clip=${m[1]}&parent=${host}`,
-  },
-  {
-    match: /twitch\.tv\/videos\/(\d+)/,
-    embed: (m, host) =>
-      `https://player.twitch.tv/?video=${m[1]}&parent=${host}`,
-  },
-  {
-    match: /streamable\.com\/([a-zA-Z0-9]+)/,
-    embed: (m) => `https://streamable.com/e/${m[1]}`,
-  },
-  {
-    match: /kick\.com\/[^/]+\/clips\/([a-zA-Z0-9_-]+)/,
-    embed: (m) => `https://kick.com/embed/clip/${m[1]}`,
-  },
-  {
-    match:
-      /(?:open\.)?spotify\.com\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/,
-    embed: (m) => `https://open.spotify.com/embed/${m[1]}/${m[2]}`,
-  },
-];
 
 /** oEmbed endpoints (fixed, trusted hosts) for providers whose OG scrape is
  *  unreliable (consent walls / JS) — gives title/author/thumbnail directly. */
@@ -89,19 +51,6 @@ const OEMBED_ENDPOINTS: { match: RegExp; endpoint: (u: string) => string }[] = [
   },
 ];
 
-/** Pure: map a URL to an embeddable iframe src (or undefined). Exported for tests. */
-export function resolveVideoEmbed(
-  url: string,
-  host = 'localhost',
-): string | undefined {
-  for (const rule of VIDEO_EMBED_RULES) {
-    const m = rule.match.exec(url);
-    if (m) return rule.embed(m, host);
-  }
-  return undefined;
-}
-
-const URL_RE = /https?:\/\/[^\s<>"')]+/g;
 const MAX_URLS = 3;
 const MAX_HTML_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;

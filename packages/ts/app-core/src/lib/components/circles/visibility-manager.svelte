@@ -3,6 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { AvailabilityGrant, PublicUser } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import * as Select from '@pendi/ui/select';
 	import { Switch } from '@pendi/ui/switch';
 	import { Input } from '@pendi/ui/input';
 	import { Separator } from '@pendi/ui/separator';
@@ -136,15 +137,18 @@
 
 		{#if grantablePeople.length}
 			<div class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2">
-				<select
-					class="h-8 flex-1 rounded-md border border-input bg-transparent px-2 text-sm"
-					bind:value={pickFriend}
-				>
-					<option value="">Allow a friend…</option>
-					{#each grantablePeople as f (f.id)}
-						<option value={f.id}>{f.name}</option>
-					{/each}
-				</select>
+				<Select.Root type="single" bind:value={pickFriend}>
+					<Select.Trigger class="h-8 flex-1">
+						{@const sel = grantablePeople.find((f) => f.id === pickFriend)}
+						{sel?.name ?? 'Allow a friend…'}
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="" label="Allow a friend…" />
+						{#each grantablePeople as f (f.id)}
+							<Select.Item value={f.id} label={f.name} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 				<Input type="date" class="h-8 w-36" placeholder="until" bind:value={personUntil} />
 				<Button size="sm" disabled={busy || !pickFriend} onclick={allowPerson}>Allow</Button>
 			</div>

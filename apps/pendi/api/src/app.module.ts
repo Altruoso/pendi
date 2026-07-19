@@ -23,6 +23,7 @@ import { LibraryModule } from './library/library.module';
 import { FeedsModule } from './feeds/feeds.module';
 import { TodosModule } from './todos/todos.module';
 import { JournalModule } from './journal/journal.module';
+import { TrackerModule } from './tracker/tracker.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
 import { ProjectsModule } from './projects/projects.module';
 import { RhythmsModule } from './rhythms/rhythms.module';
@@ -74,6 +75,7 @@ import { BillingModule } from './billing/billing.module';
     FeedsModule,
     TodosModule,
     JournalModule,
+    TrackerModule,
     PursuitsModule,
     ProjectsModule,
     RhythmsModule,

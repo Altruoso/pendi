@@ -25,6 +25,7 @@
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
+	import ThemeBackdrop from '@pendi/app-core/components/theme-backdrop';
 	import VerifyEmailBanner from '@pendi/app-core/components/verify-email-banner';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
@@ -123,7 +124,7 @@
 	// there so the floating pill never sits over the composer; it returns on the
 	// chat list and everywhere else.
 	const onChat = $derived(
-		page.url.pathname.startsWith('/chat/f/') || page.url.pathname.startsWith('/chat/c/')
+		page.url.pathname.startsWith('/social/f/') || page.url.pathname.startsWith('/social/c/')
 	);
 	// Route any unconfigured state to /welcome. Run it BOTH reactively (a logout
 	// flips conn.configured without navigating) AND after every navigation: on
@@ -183,19 +184,23 @@
 			(auth.isLoggedIn || conn.mode === 'local')
 	);
 
+	// The user's app-wide background follows every post-login surface — including
+	// the immersive chat + share views the nav pill hides on — never the /welcome
+	// funnel or the link trampolines.
+	const showBackground = $derived(
+		ready && conn.configured && !onWelcome && !onLink && (auth.isLoggedIn || conn.mode === 'local')
+	);
+
 	const wide = new MediaQuery('(min-width: 640px)');
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
-<!-- Top scrim: content scrolls full-bleed under the status bar / notch, so fade
-     it into the background there instead of letting text bleed through. Opaque
-     across the safe-area inset, then a short fade. Non-interactive. -->
-<div
-	class="pointer-events-none fixed inset-x-0 top-0 z-40 h-[calc(env(safe-area-inset-top)+0.85rem)]"
-	style="background: linear-gradient(to bottom, var(--background), var(--background) calc(100% - 0.85rem), transparent);"
-	aria-hidden="true"
-></div>
+<!-- Safe-zone scrims: content scrolls full-bleed under the status bar / notch
+     and the home-indicator zone, so it fades into the surface at both — the
+     shared edge-scrim utilities (see @pendi/ui app.css). Under the z-50 pill. -->
+<div class="edge-scrim-t z-40" aria-hidden="true"></div>
+<div class="edge-scrim-b z-40" aria-hidden="true"></div>
 
 <Toaster
 	position={wide.current ? 'bottom-right' : 'top-center'}
@@ -216,7 +221,11 @@
 	</div>
 {:else if IS_MOBILE}
 	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill.
-	     (This branch bypasses AppShell, so mount the verify banner here too.) -->
+	     (This branch bypasses AppShell, so mount the verify banner AND the
+	     app-wide background backdrop here too.) -->
+	{#if showBackground}
+		<ThemeBackdrop />
+	{/if}
 	{#if showNav}
 		<VerifyEmailBanner />
 	{/if}
@@ -228,7 +237,7 @@
 	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +
 	     full-bleed content when the active dashboard is a wide type, the
 	     bottom pill otherwise — switching boards swaps the chrome live. -->
-	<AppShell {showNav}>
+	<AppShell {showNav} {showBackground}>
 		{@render children()}
 	</AppShell>
 {/if}

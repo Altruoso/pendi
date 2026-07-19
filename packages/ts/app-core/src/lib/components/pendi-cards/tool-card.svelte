@@ -9,6 +9,7 @@
 	import AnchorCard from './anchor-card.svelte';
 	import RemovedCard from './removed-card.svelte';
 	import PreviewCard from './preview-card.svelte';
+	import MediaPickerCard from './media-picker-card.svelte';
 
 	let {
 		tool,
@@ -16,6 +17,7 @@
 		onConfirm,
 		onCancel,
 		onEditPreview,
+		onPickMedia,
 		live = true
 	}: {
 		tool: ChatToolUse;
@@ -24,7 +26,9 @@
 		onConfirm?: () => void;
 		onCancel?: () => void;
 		onEditPreview?: () => void;
-		/** Only the latest unanswered preview is interactive. */
+		/** Picker-card action — add the tapped tile's title to the library. */
+		onPickMedia?: (index: number) => void;
+		/** Only the latest unanswered preview/picker is interactive. */
 		live?: boolean;
 	} = $props();
 </script>
@@ -37,6 +41,8 @@
 	<RemovedCard card={tool.card} />
 {:else if tool.card?.kind === 'preview'}
 	<PreviewCard card={tool.card} {onConfirm} {onCancel} onEdit={onEditPreview} {live} />
+{:else if tool.card?.kind === 'media_picker'}
+	<MediaPickerCard card={tool.card} onPick={onPickMedia} {live} />
 {:else}
 	<div
 		class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"

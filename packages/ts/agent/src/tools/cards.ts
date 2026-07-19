@@ -2,6 +2,8 @@ import type {
   ChatCard,
   ChatCardAnchor,
   ChatCardField,
+  MediaKind,
+  MediaSearchResult,
   TrackedMedia,
 } from "@pendi/types";
 
@@ -94,7 +96,7 @@ export function previewCard(
   };
 }
 
-/** Poster card for a tracked library item. The only `<img src>` sink in the
+/** Poster card for a tracked library item. An `<img src>` sink in the
  *  chat, so only https provider art passes; anything else drops to the icon. */
 export function mediaCard(t: TrackedMedia, subtitle?: string): ChatCard {
   const safeUrl = t.imageUrl?.startsWith("https://") ? t.imageUrl : undefined;
@@ -106,4 +108,70 @@ export function mediaCard(t: TrackedMedia, subtitle?: string): ChatCard {
     ...(subtitle ? { subtitle: subtitle.slice(0, 120) } : {}),
     entityId: t.id,
   };
+}
+
+/** Human labels for the media providers — shared by the picker tiles and the
+ *  track_media cards so the same provider never reads two ways. */
+export const MEDIA_PROVIDER_NAMES: Record<string, string> = {
+  anilist: "AniList",
+  tmdb: "TMDB",
+  igdb: "IGDB",
+  openlibrary: "Open Library",
+  tvmaze: "TVmaze",
+};
+
+/** "tv" → "TV", "manga" → "Manga". */
+export function fmtMediaKind(kind: MediaKind): string {
+  return kind === "tv" ? "TV" : kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+/** Present-only copy of a search hit's counts meta (nulls dropped) — shared by
+ *  the model-facing match shape (`search_media` flattens it on top) and the
+ *  picker tile's commit input (nested), so both round-trips carry the same
+ *  episode/runtime/hours data into `track_media`. */
+export function presentMeta(m: MediaSearchResult): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(m.meta ?? {}).filter(([, v]) => v != null),
+  ) as Record<string, number>;
+}
+
+/**
+ * Tappable poster strip for media search matches. Each tile carries the exact
+ * `track_media` call (write flag already on) that adds THAT title, so a tap
+ * commits one item through the per-card commit endpoint — a tile is a preview
+ * card's Confirm with a poster on it. Same https-only art rule as `mediaCard`.
+ */
+export function mediaPickerCard(
+  matches: MediaSearchResult[],
+): ChatCard | undefined {
+  const items = matches.slice(0, 8).map((m) => {
+    const safeUrl = m.imageUrl?.startsWith("https://") ? m.imageUrl : undefined;
+    const subtitle = [m.year, fmtMediaKind(m.kind), m.subtitle]
+      .filter(Boolean)
+      .join(" · ")
+      .slice(0, 120);
+    const meta = presentMeta(m);
+    return {
+      title: m.title.slice(0, 200),
+      ...(subtitle ? { subtitle } : {}),
+      mediaKind: m.kind,
+      ...(safeUrl ? { imageUrl: safeUrl } : {}),
+      commit: {
+        tool: "track_media",
+        input: {
+          provider: m.provider,
+          externalId: m.externalId,
+          kind: m.kind,
+          title: m.title,
+          ...(safeUrl ? { imageUrl: safeUrl } : {}),
+          ...(m.url ? { url: m.url } : {}),
+          // Counts ride the tap: the committing call carries the hit's meta so
+          // a tile-tracked title keeps its finish line (episodes/runtime/hours).
+          ...(Object.keys(meta).length ? { meta } : {}),
+          confirm: true,
+        },
+      },
+    };
+  });
+  return items.length ? { kind: "media_picker", items } : undefined;
 }

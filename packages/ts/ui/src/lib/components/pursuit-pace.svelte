@@ -46,6 +46,12 @@
 	const yMax = $derived(Math.max(total * 1.05, ...pts.map((p) => p.v), 1));
 
 	const dayLabel = (iso: string): string => formatCalendarDate(iso);
+	const isoOf = (t: number): string => new Date(t).toISOString().slice(0, 10);
+	// Three evenly-spaced timestamps across the domain, for the x-axis date ticks.
+	const xTicks = $derived.by(() => {
+		const [a, b] = xDomain;
+		return [0, 1, 2].map((i) => a + ((b - a) * i) / 2);
+	});
 </script>
 
 <div class={cn('text-primary h-24 w-full', className)}>
@@ -115,16 +121,18 @@
 						stroke-width="1"
 						opacity="0.3"
 					/>
-					<text
-						x={Math.min(tx, width - 2)}
-						y={height + 11}
-						text-anchor="end"
-						class="fill-muted-foreground text-[9px]">{dayLabel(targetDate)}</text
-					>
 				{/if}
-				<text x="0" y={height + 11} class="fill-muted-foreground text-[9px]"
-					>{dayLabel(points[0].at)}</text
-				>
+
+				<!-- X axis: evenly-spaced day/date ticks. -->
+				{#each xTicks as tick, i (i)}
+					{@const tx = Math.min(Math.max(xScale(tick), 0), width)}
+					<text
+						x={tx}
+						y={height + 11}
+						text-anchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
+						class="fill-muted-foreground text-[9px]">{dayLabel(isoOf(tick))}</text
+					>
+				{/each}
 			</Svg>
 		</LayerCake>
 	{/if}

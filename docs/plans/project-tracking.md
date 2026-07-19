@@ -10,14 +10,14 @@ re-verify anything that looks stale before you lean on it.
 ## 0. How to use this document
 
 You are building **project tracking** in Pendi: a way for a user to track a personal
-(or, on the hosted instance, a group) *project* — a goal broken into ordered steps,
+(or, on the hosted instance, a group) _project_ — a goal broken into ordered steps,
 each with an effort estimate and a timeline, that Pendi schedules into real days.
 
 Work it in **phase gates**. Do not start writing code until Phase A is done and the
 user has signed off on the domain model.
 
 - **Phase A — Research** (§4). You fetch and digest the project-management and
-  time-management literature, then write a research memo that pins down the *exact*
+  time-management literature, then write a research memo that pins down the _exact_
   formulas the engine will use. **No code in this phase.**
 - **Phase 1 — Deterministic single-user core** (§6). The floor: works on-device with
   zero AI keys and zero server.
@@ -36,7 +36,7 @@ decision that's expensive to change later.
 ## 1. Vision
 
 Pendi already has **pursuits** — single-goal or watchlist-based trackers ("finish this
-game", "read this book"). They lean casual/leisure and track *one* progress number.
+game", "read this book"). They lean casual/leisure and track _one_ progress number.
 
 **Projects are the structured, deadline-driven sibling.** An individual has personal
 projects — ship a side app, renovate a room, write a thesis — that are:
@@ -53,15 +53,15 @@ projects — ship a side app, renovate a room, write a thesis — that are:
 
 Three layers, built in order:
 
-| Layer | What it does | Where it runs |
-|---|---|---|
-| **Deterministic engine** | User defines goal → steps → order → per-step effort/timeline + a per-day time budget; the engine distributes the work across days, respects dependencies + capacity, projects a finish date, and flags risk. | Everywhere (server + on-device). Zero AI, zero server needed. |
-| **Social / group** | On the hosted instance only: set up a group project, divide tasks among members, dedicate each person's time, track shared progress. | Hosted only (server-backed). |
-| **AI optimization** | Helps decompose a goal into steps, estimate effort, infer skills/availability from natural language ("I'm specialized in programming, I can give 3h/day"), and propose a task division. It **prefills editable forms and refines the deterministic plan; it never owns the result.** | Wherever an AI key exists (hosted key or on-device BYOK). |
+| Layer                    | What it does                                                                                                                                                                                                                                                                         | Where it runs                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| **Deterministic engine** | User defines goal → steps → order → per-step effort/timeline + a per-day time budget; the engine distributes the work across days, respects dependencies + capacity, projects a finish date, and flags risk.                                                                         | Everywhere (server + on-device). Zero AI, zero server needed. |
+| **Social / group**       | On the hosted instance only: set up a group project, divide tasks among members, dedicate each person's time, track shared progress.                                                                                                                                                 | Hosted only (server-backed).                                  |
+| **AI optimization**      | Helps decompose a goal into steps, estimate effort, infer skills/availability from natural language ("I'm specialized in programming, I can give 3h/day"), and propose a task division. It **prefills editable forms and refines the deterministic plan; it never owns the result.** | Wherever an AI key exists (hosted key or on-device BYOK).     |
 
 The AI vision the user described — "divide tasks by each person's time availability,
 the project deadline, and user comfort/specialization" — is delivered as a
-**deterministic resource-constrained scheduler** that AI *feeds* (skill inference, effort
+**deterministic resource-constrained scheduler** that AI _feeds_ (skill inference, effort
 estimates, a proposed split), not as an AI that does the math. The math is the engine's;
 AI turns fuzzy human input into the structured input the engine consumes. This is how
 every existing Pendi capability is built, and it's a hard rule (§2).
@@ -73,19 +73,19 @@ every existing Pendi capability is built, and it's a hard rule (§2).
 These are enforced structurally across the codebase. Violating them will get the work
 rejected. Read `CLAUDE.md` / `AI.md` and `DESIGN.md` in full before you start.
 
-| Invariant | What it means for this feature | Reference |
-|---|---|---|
-| **AI is a feature, never a gate.** | The deterministic engine must produce a complete, useful project schedule with *zero* AI keys. Every AI tool must map 1:1 to a manual form the user could fill by hand. Prefilled step lists / effort estimates / task splits are *editable prefills*, never final answers; the user's edit always wins. | `AI.md:79-99` |
-| **Local parity via shared code.** | Domain math lives in `@pendi/engine` (pure, no I/O), persistence in `@pendi/data` (SurrealDB repos). The hosted API and the on-device Tauri app call the *same* engine functions and the *same* repos, so behavior is byte-identical. Never fork logic between server and local. | every feature |
-| **Group = hosted-only.** | The single-user project surface works on-device (gate with `isLoggedInOrLocal()`). The *group/collaboration* surface is server-backed only (gate with `serverBacked()`, stub with `serverOnly('Projects')` in the native local adapter). There is no server-side mode check; standalone clients simply never call the server. | §7, `auth.svelte.ts:511` |
-| **Engine purity.** | No `Date.now()` / `Math.random()` / `new Date()` in the engine. Inject the reference instant, `now()`, `today()`, `uuid()` as parameters/ports. Identical inputs → identical output (required for tests + resume). | `engine/index.ts:1-5` |
-| **Forms.** | Every form is `sveltekit-superforms` + shadcn `Form` with a zod schema from `@pendi/types` as the source of truth. Never hand-roll a form. | §6, `pursuit-editor.svelte` |
-| **Modals.** | Add/create/edit surfaces use the shared `ResponsiveModal` (`@pendi/ui/responsive-modal`), never a bare `Dialog`. | `DESIGN.md`, `responsive-modal.svelte` |
-| **Calendars / dates.** | User-facing dates use `@internationalized/date` + the shadcn Calendar primitives, never raw `Date` math. For a timeline view, reuse/fork `@pendi/ui/day-plan-calendar`. | `day-plan-calendar.svelte` |
-| **Component vocabulary.** | shadcn-svelte via `@pendi/ui`. Don't hand-roll what shadcn covers. Add components with `pnpm --filter @pendi/ui add <component>` (see the `adding shadcn components` note re: the CLI overwrite-prompt hang). | `DESIGN.md` |
-| **Warm tone.** | No streaks-as-pressure, no guilt, no manufactured urgency. A behind-schedule project gets an honest, kind nudge and options ("the choice is yours"), never a red-alarm. **No em dashes in UI copy** (en-dash ranges OK; comments/docs untouched). | `DESIGN.md`, user feedback |
-| **Commits.** | No AI attribution of any kind (no `Co-Authored-By`, no "generated with"). The human owns the commit. | `AI.md` |
-| **MarkItDown.** | In Phase A, every PDF/DOCX/etc. must be run through MarkItDown before you read it (`markitdown src.pdf -o src.md`); save the `.md` beside the source. | `AI.md` |
+| Invariant                          | What it means for this feature                                                                                                                                                                                                                                                                                                | Reference                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **AI is a feature, never a gate.** | The deterministic engine must produce a complete, useful project schedule with _zero_ AI keys. Every AI tool must map 1:1 to a manual form the user could fill by hand. Prefilled step lists / effort estimates / task splits are _editable prefills_, never final answers; the user's edit always wins.                      | `AI.md:79-99`                          |
+| **Local parity via shared code.**  | Domain math lives in `@pendi/engine` (pure, no I/O), persistence in `@pendi/data` (SurrealDB repos). The hosted API and the on-device Tauri app call the _same_ engine functions and the _same_ repos, so behavior is byte-identical. Never fork logic between server and local.                                              | every feature                          |
+| **Group = hosted-only.**           | The single-user project surface works on-device (gate with `isLoggedInOrLocal()`). The _group/collaboration_ surface is server-backed only (gate with `serverBacked()`, stub with `serverOnly('Projects')` in the native local adapter). There is no server-side mode check; standalone clients simply never call the server. | §7, `auth.svelte.ts:511`               |
+| **Engine purity.**                 | No `Date.now()` / `Math.random()` / `new Date()` in the engine. Inject the reference instant, `now()`, `today()`, `uuid()` as parameters/ports. Identical inputs → identical output (required for tests + resume).                                                                                                            | `engine/index.ts:1-5`                  |
+| **Forms.**                         | Every form is `sveltekit-superforms` + shadcn `Form` with a zod schema from `@pendi/types` as the source of truth. Never hand-roll a form.                                                                                                                                                                                    | §6, `pursuit-editor.svelte`            |
+| **Modals.**                        | Add/create/edit surfaces use the shared `ResponsiveModal` (`@pendi/ui/responsive-modal`), never a bare `Dialog`.                                                                                                                                                                                                              | `DESIGN.md`, `responsive-modal.svelte` |
+| **Calendars / dates.**             | User-facing dates use `@internationalized/date` + the shadcn Calendar primitives, never raw `Date` math. For a timeline view, reuse/fork `@pendi/ui/day-plan-calendar`.                                                                                                                                                       | `day-plan-calendar.svelte`             |
+| **Component vocabulary.**          | shadcn-svelte via `@pendi/ui`. Don't hand-roll what shadcn covers. Add components with `pnpm --filter @pendi/ui add <component>` (see the `adding shadcn components` note re: the CLI overwrite-prompt hang).                                                                                                                 | `DESIGN.md`                            |
+| **Warm tone.**                     | No streaks-as-pressure, no guilt, no manufactured urgency. A behind-schedule project gets an honest, kind nudge and options ("the choice is yours"), never a red-alarm. **No em dashes in UI copy** (en-dash ranges OK; comments/docs untouched).                                                                             | `DESIGN.md`, user feedback             |
+| **Commits.**                       | No AI attribution of any kind (no `Co-Authored-By`, no "generated with"). The human owns the commit.                                                                                                                                                                                                                          | `AI.md`                                |
+| **MarkItDown.**                    | In Phase A, every PDF/DOCX/etc. must be run through MarkItDown before you read it (`markitdown src.pdf -o src.md`); save the `.md` beside the source.                                                                                                                                                                         | `AI.md`                                |
 
 ---
 
@@ -95,9 +95,10 @@ You don't need to rediscover this. All paths are relative to the repo root
 `/Users/sosweetham/projs/whiff-tech/pendi`.
 
 ### 3.1 Monorepo shape
+
 - `apps/pendi/api` — NestJS API (hosted server).
 - `apps/pendi/web` — SvelteKit web shell; `apps/pendi/native` — SvelteKit + Tauri shell.
-  Both are thin: each route just mounts a shared page, e.g. `apps/pendi/{web,native}/src/routes/goals/+page.svelte` is `<Goals />` importing `@pendi/app-core/pages/goals`.
+  Both are thin: each route just mounts a shared page, e.g. `apps/pendi/{web,native}/src/routes/life/+page.svelte` is `<Life />` importing `@pendi/app-core/pages/life`.
 - `packages/ts/types` — one big barrel of zod schemas + inferred types (`src/index.ts`).
 - `packages/ts/data` — SurrealDB entities + repositories (shared by API + native).
 - `packages/ts/engine` — pure deterministic domain logic (shared server + local).
@@ -108,6 +109,7 @@ You don't need to rediscover this. All paths are relative to the repo root
 - `packages/ts/ui` — shadcn-svelte primitives + custom components (`@pendi/ui/*`).
 
 ### 3.2 Pursuits — the closest existing template (copy this slice)
+
 Pursuits are the single best analog. Study the whole vertical slice before designing:
 
 - **Types:** `packages/ts/types/src/index.ts` — `Pursuit` (`:1426`), `PursuitProgress`
@@ -122,7 +124,7 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   through the zod entity; `clearCompletion` uses `SET completedAt = NONE` because MERGE
   can't unset.
 - **Schema registration:** `packages/ts/data/src/schema.ts` — `DEFINE TABLE IF NOT
-  EXISTS pursuit SCHEMALESS;` (`:37`) + indexes (`:86`). Schemaless tables + indexes
+EXISTS pursuit SCHEMALESS;` (`:37`) + indexes (`:86`). Schemaless tables + indexes
   only; **no DEFINE EVENTs**.
 - **Repo wiring:** `packages/ts/data/src/index.ts` (export) +
   `create-repositories.ts` (add to `PendiRepositories` + `createRepositories`).
@@ -134,7 +136,7 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   (`simpleRepos` array).
 - **Client:** `packages/ts/client/src/index.ts` — the Pursuits method group (`:953-1086`),
   each method zod-validates the response.
-- **UI:** `packages/ts/app-core/src/lib/pages/goals.svelte` (the "Life" hub, three tabs);
+- **UI:** `packages/ts/app-core/src/lib/pages/life.svelte` (the "Life" hub, three tabs);
   `components/goals/pursuits-section.svelte` (the shelf, drag-reorder, LifeSection);
   `components/goals/pursuit-editor.svelte` (ResponsiveModal + superForm create/edit);
   `components/goals/pursuit-card.svelte` (one-tap log, pace feedback, finish-push).
@@ -143,10 +145,11 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   the on-device `PendiApi`.
 
 ### 3.3 The engine (deterministic scheduling primitives you'll reuse)
+
 `packages/ts/engine/src/` — barrel in `index.ts`. Key modules:
 
 - **`schedule.ts`** — the core day generator. `buildBaseSchedule(profile)` lays anchors
-  then places goals into free slots; `expandSchedule(...)` is a fixed *priority cascade*
+  then places goals into free slots; `expandSchedule(...)` is a fixed _priority cascade_
   that, per day, resolves conflicts then places blocks in order:
   `placeExamPractice` (`:1117`) → `placePursuitBlock` → `placeReleaseBlock` →
   `placePracticeReviewBlock` → `placeNapBlock`. **Your `placeProjectBlock` slots into
@@ -167,7 +170,7 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
 - **`exam-planner.ts`** — the **orchestrator/adapter pattern** to copy for a shared
   planner. `createExamPlanner(ports, presets)` (`:226`) takes an `ExamPlannerPorts`
   interface (repos + `now()/today()/uuid()` + schedule helpers, `:57-94`) so the
-  identical create/update/confirm/remove logic runs on the server *and* on-device with
+  identical create/update/confirm/remove logic runs on the server _and_ on-device with
   no forking. Also note its "extend the resolved blocks, never rebuild the base"
   contract (`persistStandingBlocks`, `:238`) — your project scheduler must follow the
   same "extend, don't replace" discipline. NB: this file is CRUD orchestration, **not**
@@ -178,11 +181,11 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   sparser toward the deadline)** using the Cepeda 2008 ridgeline `f = (i/(n-1))^1.5`.
   **It is fully implemented, exported, and tested but has ZERO callers.** It's a
   ready-made deadline-tapered date distributor — a candidate building block, though note
-  projects usually want *dependency-constrained* distribution rather than
+  projects usually want _dependency-constrained_ distribution rather than
   learning-retention spacing, so treat it as a reference, not a drop-in.
 - **`urgency.ts`** — Taskwarrior/WSJF urgency:
   `urgencyScore = priorityMultiplier(P0..P3 → 4..1) × deadlineUrgency(hyperbolic decay,
-  0.15 floor when undated)`. Pure; caller passes the reference instant. This is the
+0.15 floor when undated)`. Pure; caller passes the reference instant. This is the
   natural primitive for prioritizing competing steps/projects and for the day-plan
   "round out your day" surface.
 - **`fulfillment.ts`** — `composeFulfillment(...)` (`:169`), the keyless "round out your
@@ -196,6 +199,7 @@ Pursuits are the single best analog. Study the whole vertical slice before desig
   / `quotaReportFor` report planned vs target; `cycle-donut.ts` renders the split.
 
 ### 3.4 The AI layer (accelerators, never gates)
+
 `packages/ts/agent/src/` — one shared, transport-agnostic package used by both the
 hosted API and the on-device BYOK client.
 
@@ -208,11 +212,11 @@ hosted API and the on-device BYOK client.
   input_schema), and a `run(ctx, input)` that parses then calls only `ctx.*` ports. Best
   templates to copy: `create-pursuit.llm.tool.ts`, `create-todo.llm.tool.ts`,
   `plan-exam-prep.llm.tool.ts` (its doc literally says "Mirrors the exam form 1:1").
-- **The refine seam:** `packages/ts/agent/src/refine.ts` — *pure prompt-builders +
-  parsers* (system string, user string, parser) for the accelerators (suggestions,
+- **The refine seam:** `packages/ts/agent/src/refine.ts` — _pure prompt-builders +
+  parsers_ (system string, user string, parser) for the accelerators (suggestions,
   motivator line, amenity enrichment). No transport, so server + on-device share one copy
   and can't drift. The key idiom is **`mergeEnrich(floor, aiParsed)`**: AI is layered
-  *over* a deterministic floor, so the engine always owns the result.
+  _over_ a deterministic floor, so the engine always owns the result.
 - **The suggest service:** `apps/pendi/api/src/suggest/suggest.service.ts` — the "AI
   refines but never owns" pattern. Model = `claude-haiku-4-5` (cheap tier), a
   `client === null` guard when no key, per-call caching (`CacheService`), and **every
@@ -222,7 +226,7 @@ hosted API and the on-device BYOK client.
   re-tune).
 - **Chat orchestration:** `packages/ts/agent/src/loop.ts` (`runChatTurn`) turns natural
   language into validated tool calls (with a guardrail that forces a real tool call when
-  the model *claims* an action but ran none). Server wiring:
+  the model _claims_ an action but ran none). Server wiring:
   `apps/pendi/api/src/chat/chat.service.ts`. On-device wiring:
   `apps/pendi/native/src/lib/local/local-chat.ts` + `local-tool-ctx.ts` (routes ports
   through `LocalCore` so the chat door and the manual door can't drift).
@@ -235,6 +239,7 @@ hosted API and the on-device BYOK client.
   model ids / params — don't answer from memory.
 
 ### 3.5 Social / hosted (the group template = circles)
+
 `apps/pendi/api/src/circles/` + `packages/ts/data/src/repositories/circles.repository.ts`.
 
 - **Membership by composite id:** `circle_member` has a natural composite id
@@ -258,6 +263,7 @@ hosted API and the on-device BYOK client.
   uses `isLoggedInOrLocal()` instead so on-device isn't kicked to a guest screen.
 
 ### 3.6 The "add a feature" file checklist (from the pursuits/circles slices)
+
 1. `packages/ts/types/src/index.ts` — zod entities + request DTOs.
 2. `packages/ts/data/src/repositories/<feature>.repository.ts` — extend `BaseRepository`,
    copy the `USER_WHERE` + zod-parse idioms.
@@ -290,9 +296,10 @@ sources in code comments (Kivetz 2006, Cepeda 2008, Battig 1966, FSRS, WSJF) —
 rigor: every formula the engine ends up using should trace to a citation in the memo.
 
 ### 4.1 How to research
-- Prefer authoritative primary sources: the **PMBOK Guide**, Goldratt's *Critical Chain*,
+
+- Prefer authoritative primary sources: the **PMBOK Guide**, Goldratt's _Critical Chain_,
   the original CPM/PERT papers, peer-reviewed RCPSP surveys, and well-known practitioner
-  references (Reinertsen's *Principles of Product Development Flow* for WSJF/queueing,
+  references (Reinertsen's _Principles of Product Development Flow_ for WSJF/queueing,
   Vacanti/Actionable Agile for flow metrics + Monte Carlo).
 - **Run every PDF/DOCX/PPTX through MarkItDown first** (`markitdown src.pdf -o src.md`) and
   read the Markdown. Save the `.md` beside the source. Use `WebSearch`/`WebFetch` for
@@ -306,23 +313,23 @@ rigor: every formula the engine ends up using should trace to a citation in the 
 
 1. **Work Breakdown Structure (WBS) & decomposition.** How goals decompose into
    deliverables → work packages → tasks; the "8/80 rule" and other granularity heuristics.
-   → *Maps to:* the shape of `ProjectStep`, and the AI decomposition prefill.
+   → _Maps to:_ the shape of `ProjectStep`, and the AI decomposition prefill.
 
 2. **Estimation.**
    - **Three-point / PERT estimation:** `te = (O + 4M + P) / 6`, `σ = (P − O) / 6`,
      variance for aggregating uncertainty.
    - **Story points / velocity** (Agile) and reference-class forecasting.
-   → *Maps to:* per-step effort estimate + an uncertainty band; the AI effort-estimate
-   prefill; buffer sizing.
+     → _Maps to:_ per-step effort estimate + an uncertainty band; the AI effort-estimate
+     prefill; buffer sizing.
 
 3. **Scheduling with dependencies — CPM (Critical Path Method).** Forward pass (earliest
    start/finish), backward pass (latest start/finish), **total float / slack**, critical
-   path identification. → *Maps to:* which steps are critical (no slack, must not slip)
+   path identification. → _Maps to:_ which steps are critical (no slack, must not slip)
    vs. have slack (can flex); drives step priority in `placeProjectBlock`.
 
 4. **PERT & probabilistic finish.** Expected project duration + variance along the
    critical path; and **Monte Carlo simulation** for a completion-date distribution from
-   per-task uncertainty and/or historical throughput. → *Maps to:* an honest "you'll
+   per-task uncertainty and/or historical throughput. → _Maps to:_ an honest "you'll
    likely finish between X and Y" instead of a false-precision single date. (A small,
    seeded Monte Carlo is fine — remember engine purity: seed it, don't use `Math.random()`
    unseeded.)
@@ -330,14 +337,14 @@ rigor: every formula the engine ends up using should trace to a citation in the 
 5. **Critical Chain Project Management (CCPM, Goldratt).** Resource-constrained critical
    chain; **aggregating per-task safety into a single project buffer** (and feeding
    buffers) instead of padding every task; **buffer consumption / fever charts** as the
-   health signal; Parkinson's Law, Student Syndrome, and why multitasking hurts. → *Maps
-   to:* the on-track/at-risk signal (green/yellow/red by buffer burn), and the warm nudge
+   health signal; Parkinson's Law, Student Syndrome, and why multitasking hurts. → _Maps
+   to:_ the on-track/at-risk signal (green/yellow/red by buffer burn), and the warm nudge
    language. This is likely the **primary framework** for the individual scheduler because
    it's explicitly about limited capacity + a deadline + human behavior.
 
 6. **Flow / queueing.** **Little's Law** (`WIP = throughput × cycle time`), Kanban **WIP
    limits**, and **WSJF (Weighted Shortest Job First) / cost of delay** (Reinertsen). Pendi
-   already uses WSJF-shaped scoring (`urgency.ts`, `placePursuitBlock`). → *Maps to:*
+   already uses WSJF-shaped scoring (`urgency.ts`, `placePursuitBlock`). → _Maps to:_
    capping concurrent in-progress steps (avoid thrash), and prioritizing which step gets
    today's session.
 
@@ -345,25 +352,26 @@ rigor: every formula the engine ends up using should trace to a citation in the 
    (tasks + precedence + limited resources + skills → schedule minimizing makespan) and
    the practical **list-scheduling heuristics** (priority-rule methods: latest-start,
    most-total-successors, min-slack; serial vs parallel schedule generation schemes;
-   min-completion-time / load-balancing assignment). → *Maps to:* the **group task-division
+   min-completion-time / load-balancing assignment). → _Maps to:_ the **group task-division
    engine** (§7): assign each task to a skilled member so as to minimize the projected
    finish, respecting each member's daily capacity and time off.
 
 8. **Skill / productivity factors.** How proficiency changes effort (COCOMO-style
-   productivity multipliers; the simple "expert vs novice" factor). → *Maps to:* the
+   productivity multipliers; the simple "expert vs novice" factor). → _Maps to:_ the
    "user comfort/specialization" input the user described — a per-member, per-skill effort
    multiplier.
 
 9. **Earned Value Management (EVM).** Planned Value, Earned Value, Actual, **SPI = EV/PV**,
-   **CPI = EV/AC**. → *Maps to:* the progress-vs-plan health readout (a schedule
+   **CPI = EV/AC**. → _Maps to:_ the progress-vs-plan health readout (a schedule
    performance index the UI can show as "ahead / on track / behind").
 
 10. **Personal time management.** Time-blocking / calendar-blocking; Pomodoro (session
     sizing + breaks); Parkinson's Law and buffer discipline; deep-work session length.
-    → *Maps to:* session-length clamps, break spacing, mapping effort into calendar blocks
+    → _Maps to:_ session-length clamps, break spacing, mapping effort into calendar blocks
     (the engine already models time-blocking; align the vocabulary).
 
 ### 4.3 Phase A deliverable
+
 A research memo at `docs/research/project-management.md` (save any source `.md` files under
 `docs/research/sources/`). It must contain, for the engine's use:
 
@@ -393,6 +401,7 @@ schemas in the pursuit/circle conventions (`nature`, `status`, `sortOrder`, `log
 `USER_WHERE`, composite ids).
 
 ### 5.1 `Project` (new `project` table)
+
 - `id`, `user` (owner), `title` (1..120), `description?` (freeform, gives AI context),
 - `domain?` — a light freeform/enum label ("software", "writing", "home", …) used only to
   give the AI decomposition better context; never gates anything,
@@ -400,7 +409,7 @@ schemas in the pursuit/circle conventions (`nature`, `status`, `sortOrder`, `log
 - `status` — `active | done | shelved | archived` (reuse `PursuitStatus` shape),
 - `nature` — default `["obligation"]` (projects are obligation-leaning; sessions count
   against `obligatedCeilingFor`),
-- `dailyBudgetMin?` — the user's declared per-cycle time budget for *this* project (the
+- `dailyBudgetMin?` — the user's declared per-cycle time budget for _this_ project (the
   "x hours a day" input); when unset the engine derives a share of free capacity,
 - `workingDays?` — which weekdays to schedule this project on (default = engine's
   `spreadDays`),
@@ -411,6 +420,7 @@ schemas in the pursuit/circle conventions (`nature`, `status`, `sortOrder`, `log
   own membership is more flexible and mirrors `circle_member`).
 
 ### 5.2 `ProjectStep` (new `project_step` table — separate, not inline)
+
 Keep steps in their own table (not an inline array on the project) because they are
 individually reorderable, have dependencies, get their own realtime events, and (in group
 mode) carry an assignee. This still preserves local parity (single-user just never sets an
@@ -431,21 +441,24 @@ assignee).
 - `createdAt`, `completedAt?`.
 
 ### 5.3 `ProjectMember` (hosted only — new `project_member` table)
+
 Mirror `circle_member` exactly: composite natural id `[projectId, userId]`, fields
 `project, user, role: "owner"|"member", joinedAt`, plus the **capacity/skill profile**:
+
 - `dailyCapacityMin` — how much time this member gives the project per cycle,
 - `workingDays?`, `timeOff?: string[]` (iso dates unavailable),
 - `skills: string[]` — with optional proficiency, e.g. `{ skill, level: 1..5 }`, feeding
   the effort multiplier ("user comfort/specialization").
 
 ### 5.4 Engine output types (pure, computed — not stored)
+
 - `ProjectSchedule` — `{ perStep: Array<{ stepId, plannedStart, plannedEnd, slackDays,
-  sessions: Array<{ date, minutes }> }>, projectedFinish, projectedFinishRange?: {early,
-  late}, bufferDays, bufferConsumedPct, health: "ahead"|"on-track"|"at-risk"|"behind",
-  notes: string[] }`.
+sessions: Array<{ date, minutes }> }>, projectedFinish, projectedFinishRange?: {early,
+late}, bufferDays, bufferConsumedPct, health: "ahead"|"on-track"|"at-risk"|"behind",
+notes: string[] }`.
 - **(hosted)** `ProjectAllocation` — the group version: `{ assignments: Record<taskId,
-  userId>, perMember: Record<userId, ProjectSchedule>, projectedFinish, loadBalance,
-  notes[] }`.
+userId>, perMember: Record<userId, ProjectSchedule>, projectedFinish, loadBalance,
+notes[] }`.
 
 These are computed fresh by the engine from the stored project + steps (+ members) — like
 `generateDayPlan`, nothing about the schedule is persisted except user confirmations.
@@ -458,6 +471,7 @@ The floor. Must work on-device (Tauri) with **no server and no AI key**. Follow 
 pursuits slice end to end (§3.2, §3.6).
 
 ### 6.1 Types (`packages/ts/types/src/index.ts`)
+
 Add near the Pursuits block (`~:1333`): `Project`, `ProjectStep`, `ProjectLogEntry`,
 `ProjectStatus`, plus request DTOs — `CreateProjectRequest`, `UpdateProjectRequest`,
 `CreateProjectStepRequest`, `UpdateProjectStepRequest`, `ReorderProjectStepsRequest`,
@@ -465,6 +479,7 @@ Add near the Pursuits block (`~:1333`): `Project`, `ProjectStep`, `ProjectLogEnt
 Validate the `dependsOn` DAG is acyclic in a `.refine`.
 
 ### 6.2 Data (`packages/ts/data`)
+
 - `repositories/projects.repository.ts` — `ProjectRepository` (table `project`) and
   `ProjectStepRepository` (table `project_step`), copying `PursuitRepository`/
   `TodoRepository` idioms (`USER_WHERE`, zod `safeParse` + flatMap, `clearCompletion`
@@ -476,6 +491,7 @@ Validate the `dependsOn` DAG is acyclic in a `.refine`.
 - `index.ts` + `create-repositories.ts` — export + register both repos.
 
 ### 6.3 Engine (`packages/ts/engine/src`) — the heart
+
 Create `projects.ts` (pure, cite Phase-A sources in comments), containing:
 
 - **Pure helpers:** `sortSteps` (topological over `dependsOn`, `sortOrder` as tiebreak,
@@ -492,7 +508,7 @@ Create `projects.ts` (pure, cite Phase-A sources in comments), containing:
   3. **Forward capacity fill:** walk cycles from `refDate`. Each working cycle has
      `capacityMin = min(project.dailyBudgetMin ?? derivedShare, ceilingRoom)` where
      `ceilingRoom` comes from `obligatedCeilingFor(profile)` minus already-obligated time.
-     Fill the earliest *ready* step(s) into today's capacity, honoring a WIP limit
+     Fill the earliest _ready_ step(s) into today's capacity, honoring a WIP limit
      (Little's Law / Kanban — likely 1, at most 2 concurrent). Advance until all effort is
      placed → per-step `sessions[]` + `plannedStart/End`.
   4. **Projected finish** = last session date. Compare to `targetDate`.
@@ -505,7 +521,7 @@ Create `projects.ts` (pure, cite Phase-A sources in comments), containing:
   6. Optionally a `projectedFinishRange` from PERT variance (or a seeded Monte Carlo, if
      Phase A greenlights it — seed it; no unseeded randomness).
 - **`placeProjectBlock(blocks, profile, date, curve, effectiveSleepMin, projects, steps,
-  excluded)`** — mirror `placePursuitBlock`/`placeExamPractice`: read today's allocation
+excluded)`** — mirror `placePursuitBlock`/`placeExamPractice`: read today's allocation
   from `computeProjectSchedule`, pick the highest-priority ready step (least slack / WSJF),
   find a consolidated free window with the sweep, emit a `PlanBlock`
   (`kind:"work"`, `activityType:"focus"`, `category:"project"` (or reuse a suitable
@@ -527,6 +543,7 @@ CRUD orchestrator shared by server + local (`createProjectPlanner(ports)`), so c
 update/step mutations don't fork between the two runtimes.
 
 ### 6.4 API (`apps/pendi/api/src/projects/`)
+
 `projects.controller.ts` (`@Controller('projects')`, `@UseGuards(AuthGuard)`,
 `@CurrentUserId()`, `.safeParse` every body), `projects.service.ts` (the single mutation
 path; import all math from `@pendi/engine`), `projects.module.ts`, `projects.repository.ts`
@@ -539,9 +556,11 @@ register the module in `app.module.ts`. If any new `config.get('X')` is introduc
 to `docker-compose.prod.yml` + `.env.example` (prod uses an explicit env allowlist).
 
 ### 6.5 Client (`packages/ts/client/src/index.ts`)
+
 Add the Projects method group (zod-validate every response), following the Pursuits group.
 
 ### 6.6 Local parity (`apps/pendi/native/src/lib/local/`)
+
 - Implement the project CRUD + step mutations against `repos.projects` / `repos.projectSteps`
   with `LOCAL_USER`, in `local-core.ts` (so the chat door reuses it) and/or inline in
   `local-api.ts`'s `impl` (like the pursuits overrides). The computed schedule comes from
@@ -549,6 +568,7 @@ Add the Projects method group (zod-validate every response), following the Pursu
 - Nothing here is `serverOnly` in Phase 1 (single-user projects fully work on-device).
 
 ### 6.7 UI (`packages/ts/app-core/src/lib`)
+
 Given the complexity (steps, dependencies, a timeline, a health readout), a **dedicated
 page** is warranted, with a light entry point in the Life hub:
 
@@ -558,7 +578,7 @@ page** is warranted, with a light entry point in the Life hub:
   "log progress" affordance). Gate the page body with `isLoggedInOrLocal()`. Autosave
   (debounced `$effect`, no Save button) like `goals.svelte`.
 - `components/projects/project-editor.svelte`, `project-step-editor.svelte` — ResponsiveModal
-  + superForm + shadcn Form, mirroring `pursuit-editor.svelte`.
+  - superForm + shadcn Form, mirroring `pursuit-editor.svelte`.
 - `components/projects/project-card.svelte`, `project-timeline.svelte` (reuse/fork
   `@pendi/ui/day-plan-calendar` for the timeline; `@internationalized/date` only).
 - `components/goals/projects-section.svelte` (optional) — a `LifeSection` in the Life hub's
@@ -583,6 +603,7 @@ Model it as a sibling of **circles** (§3.5). It must be unavailable in standalo
 purely by client gating.
 
 ### 7.1 Data + types
+
 - `project_member` table with composite id `[projectId, userId]` (copy `circle_member`),
   carrying the capacity/skill profile (§5.3). Add `assignee` + `requiredSkill` to
   `project_step`.
@@ -590,24 +611,27 @@ purely by client gating.
   `project.changed{projectId}` and `project.task.changed{projectId, stepId, assigneeId?}`.
 
 ### 7.2 Engine — the group allocation
+
 Add `computeProjectAllocation(project, steps, members, refDate)` to `projects.ts` (pure).
 Recommended (confirm against Phase A §4.2 topic 7):
+
 1. Topologically order tasks; compute CPM float → priority (least-slack / most-successors
    first).
 2. **Skill-matched assignment:** for each task in priority order, among members whose
-   `skills` cover `requiredSkill`, assign to the one who can *finish it earliest* given
+   `skills` cover `requiredSkill`, assign to the one who can _finish it earliest_ given
    their current load and `dailyCapacityMin` (min-completion-time list scheduling), scaling
    effort by the member's proficiency multiplier ("comfort/specialization").
 3. Per-member forward-schedule with `computeProjectSchedule`'s capacity fill (honoring each
    member's working days / time off).
 4. Output `ProjectAllocation` (§5.4): assignments + per-member schedules + projected finish
-   + load balance + honest risk notes. The user's manual re-assignment always overrides
-   the computed one (recompute the schedule, keep the assignment).
+   - load balance + honest risk notes. The user's manual re-assignment always overrides
+     the computed one (recompute the schedule, keep the assignment).
 5. **This runs with zero AI** — it's the deterministic floor for "divide tasks by
    availability, deadline, and comfort." AI (Phase 3) only proposes skills/estimates and an
    initial split.
 
 ### 7.3 API + service
+
 Extend `ProjectsService` / controller (or a `project-members` sub-resource) with:
 `POST /projects/:id/members` (invite/add — reuse the circles invite flow if backing a
 circle), `DELETE /projects/:id/members/:userId`, `PATCH /projects/:id/members/:userId`
@@ -618,6 +642,7 @@ a `NotificationsService` push. Optionally add a `project:<projectId>` conversati
 `parseConversationId` / `audienceOf` for a project thread.
 
 ### 7.4 Gating (client only)
+
 - `local-api.ts`: stub all group methods with `serverOnly('Projects')` (actions) or
   `async () => []` (lists). The single-user Phase-1 methods stay real.
 - UI: wrap the collaboration surfaces (members, assignment, project thread) in
@@ -637,13 +662,15 @@ Everything here must degrade to the Phase-1/2 deterministic behavior with no key
 §3.4 exactly. Read the `claude-api` skill before writing any LLM code.
 
 ### 8.1 LLM tools (`packages/ts/agent/src/tools/*.llm.tool.ts`)
+
 Add a `ProjectsPort` to `ports.ts` and to `ToolCtx`; wire it in both
 `chat.service.ts` `toolCtx()` and `local-tool-ctx.ts` (route through `LocalCore`). Then add
 one file per tool, each with a zod `Input` that mirrors the manual form 1:1 and a `run`
 that calls only `ctx.projects.*`, and append to `LLM_TOOLS` in `tools/index.ts`:
+
 - `create-project.llm.tool.ts` — mirrors the project editor.
 - `add-project-steps.llm.tool.ts` — batch add steps (the WBS decomposition). The tool just
-  *creates* the steps the user could add by hand.
+  _creates_ the steps the user could add by hand.
 - `update-project-step.llm.tool.ts`, `log-project-progress.llm.tool.ts`.
 - `set-project-capacity.llm.tool.ts` — per-day budget / working days / skills (turns
   "I can give 3h a day and I'm strong at programming" into structured capacity).
@@ -654,9 +681,11 @@ that calls only `ctx.projects.*`, and append to `LLM_TOOLS` in `tools/index.ts`:
   should instruct the model to ASK when inputs are ambiguous, never invent effort/skills.
 
 ### 8.2 Refine / suggest accelerators
+
 Add pure prompt-builders + parsers to `packages/ts/agent/src/refine.ts` and haiku-backed
 methods to `SuggestService` (+ endpoints + client + local `makeLocalSuggest`), each with a
 **deterministic floor that is also the no-key fallback**, and a **merge-over-floor** step:
+
 - `suggestProjectPlan(goal, deadline, domain, context)` → a proposed WBS (steps with effort
   triples + dependencies) that **prefills the editable step list**. Floor with no key = a
   single generic "Work on <goal>" step (or a small domain template). Cache by
@@ -728,6 +757,7 @@ Bring these back once Phase A research is in — they shape the build:
 ---
 
 ### TL;DR for Fable
+
 Do the research first (§4) and write the memo. Then build the deterministic single-user
 core (§6) by cloning the pursuits slice and putting the real PM/time-management math
 (from your memo) in `@pendi/engine`, working with zero keys and zero server. Then add the

@@ -20,6 +20,7 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { RhythmsService } from './rhythms.service';
 
 const SuggestBody = z.object({ date: z.iso.date().optional() });
+const TickBody = z.object({ day: z.iso.date().optional() });
 
 @Controller('rhythms')
 @UseGuards(AuthGuard)
@@ -50,6 +51,19 @@ export class RhythmsController {
     const parsed = UpdateRhythmRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.rhythms.update(userId, id, parsed.data);
+  }
+
+  /** An explicit "Did it" tick: repeatable within a day (each press counts),
+   *  unlike a metadata patch. Feeds the ambient `rhythm` tracker signal. */
+  @Post(':id/tick')
+  async tick(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Rhythm> {
+    const parsed = TickBody.safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.rhythms.tick(userId, id, parsed.data.day);
   }
 
   @Delete(':id')

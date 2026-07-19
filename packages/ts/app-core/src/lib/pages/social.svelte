@@ -183,7 +183,7 @@
 		showCreate = false;
 		await conversations.refreshSummaries();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		void goto(`/chat/c/${c.id}`);
+		void goto(`/social/c/${c.id}`);
 	}
 
 	async function onHangoutPlanned(circleId: string) {
@@ -192,7 +192,7 @@
 		toast.success('Hangout planned — it lands on calendars as people RSVP.');
 		// Land in the circle it belongs to (freshly created or chosen).
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		void goto(`/chat/c/${circleId}`);
+		void goto(`/social/c/${circleId}`);
 	}
 
 	// The "not on Pendi yet" path inside the invite sheet: hand a warm invite link to a
@@ -437,7 +437,7 @@
 
 			<!-- My availability -->
 			<a
-				href={resolve('/chat/availability')}
+				href={resolve('/social/availability')}
 				class="mt-5 flex items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent/40"
 			>
 				<Clock class="size-5 shrink-0 text-primary" />
