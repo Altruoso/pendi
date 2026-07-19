@@ -873,12 +873,12 @@
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
-		// Logged out → the login screen IS the root; the app never shows a
-		// logged-out landing. On-device (local) mode has no account but is still
-		// "in", so it falls through to load the local profile. Native aliases
-		// /login to its /welcome funnel.
+		// Logged out → the product demo IS the front door (first open shows the
+		// app, not a form). On-device (local) mode has no account but is still
+		// "in", so it falls through to load the local profile. Native's /welcome
+		// hub carries the same demo above its account options.
 		if (!isLoggedInOrLocal()) {
-			void goto(resolve('/login'), { replaceState: true });
+			void goto(resolve('/welcome'), { replaceState: true });
 			return;
 		}
 		if (!started) {
@@ -924,12 +924,21 @@
 	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
 	// on-device (no session) stay localStorage-only. The store casts the wire
 	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
+	// adopt() BEFORE configureSync: the board cache is per-identity, so a new
+	// signup or an account switch on this browser starts from its OWN boards
+	// (fresh defaults for a brand-new account), never the previous identity's —
+	// and the on-device profile keeps a cache of its own across account trips.
 	$effect(() => {
-		if (!auth.isLoggedIn) return;
-		dashboards.configureSync({
-			load: async () => (await api.getDashboards()) as DashboardState | null,
-			save: (s) => api.saveDashboards(s)
-		});
+		const u = auth.user;
+		if (u) {
+			dashboards.adopt(`user:${u.id}`);
+			dashboards.configureSync({
+				load: async () => (await api.getDashboards()) as DashboardState | null,
+				save: (s) => api.saveDashboards(s)
+			});
+		} else if (runtime.mode() === 'on-device') {
+			dashboards.adopt('local');
+		}
 	});
 
 	// Logging out flips auth.isLoggedIn, but this page already mounted with a

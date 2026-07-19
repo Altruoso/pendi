@@ -20,6 +20,7 @@
 	import { IS_MOBILE } from '$lib/platform';
 	import { LOCAL_MODE_ENABLED } from '$lib/local-mode';
 	import AccountForm from '@pendi/app-core/components/account-form';
+	import ProductDemo from '@pendi/app-core/components/welcome/product-demo';
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
 	import GithubButton from '@pendi/app-core/components/auth/github-button';
@@ -30,6 +31,8 @@
 
 	let signup = $state(false);
 	let error = $state('');
+	let optionsCard = $state<HTMLElement>();
+	let demoTitle = $state('Become the best you.');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
@@ -133,6 +136,11 @@
 			try {
 				const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
 				const { error: err } = await authClient.signIn.email(f.data);
+				if ((err as { code?: string } | null)?.code === 'EMAIL_NOT_VERIFIED') {
+					// Not a wrong password: the blocked sign-in re-sent the link.
+					error = 'Please verify your email first. We just sent you a fresh link.';
+					return;
+				}
 				if (err || !conn.token) throw new Error(err?.message ?? 'login failed');
 				await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 				await reconfigureApi();
@@ -148,14 +156,40 @@
 	});
 	const { form: formData, enhance, submitting } = form;
 
+	// Verification-required signups (production default) return NO session: the
+	// account exists and the link is on its way, so gate on the inbox screen -
+	// never a thrown "Could not create account" for an account that WAS created.
+	let verifyEmailAddr = $state('');
+	let resending = $state(false);
+	let resent = $state(false);
 	async function onSignup(req: SignupRequest) {
 		const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
-		const { error: err } = await authClient.signUp.email(req);
-		if (err || !conn.token) throw new Error(err?.message ?? 'Could not create account');
+		const { data, error: err } = await authClient.signUp.email(req);
+		if (err) throw new Error(err.message ?? 'Could not create account');
+		if (!conn.token) {
+			if (data?.user) {
+				verifyEmailAddr = req.email;
+				return;
+			}
+			throw new Error('Could not create account');
+		}
 		await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 		await reconfigureApi();
 		await auth.completeOAuth(conn.token);
 		await goto('/');
+	}
+	async function resendVerification() {
+		resending = true;
+		resent = false;
+		try {
+			const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
+			await authClient.sendVerificationEmail({ email: verifyEmailAddr, callbackURL: '/' });
+			resent = true;
+		} catch {
+			error = "Couldn't send it just now. Please try again.";
+		} finally {
+			resending = false;
+		}
 	}
 
 	// ── Resume a local profile ────────────────────────────────────────────────
@@ -174,7 +208,41 @@
 	class="flex min-h-[100svh] flex-col px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
 >
 	<div class="mx-auto my-auto w-full max-w-4xl">
+		{#if !canResumeLocal && !signup && !customOpen}
+			<!-- First open: the product before any form (the demo shows a real
+			     engine-built day and the chat filling a library). Anyone resuming
+			     or mid-flow skips straight to their options. "Get started" flips
+			     the card below into signup, so the walk stays demo → sign up →
+			     onboarding on native (the hosted profile wizard needs an account). -->
+			<section class="mb-10 text-center">
+				<!-- Reserved two-line box: the rotating title must never reflow the page. -->
+				<div class="flex min-h-20 items-center justify-center sm:min-h-24">
+					{#key demoTitle}
+						<h1 class="demo-pop font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+							{demoTitle}
+						</h1>
+					{/key}
+				</div>
+				<p class="mt-3 text-sm text-muted-foreground">
+					The complete independent well being toolkit, Pendi.
+				</p>
+				<div class="mt-6">
+					<ProductDemo bind:title={demoTitle} />
+				</div>
+				<Button
+					size="lg"
+					class="mt-6"
+					onclick={() => {
+						signup = true;
+						optionsCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}}
+				>
+					Get started <ArrowRight class="ml-1 size-4" />
+				</Button>
+			</section>
+		{/if}
 		<div
+			bind:this={optionsCard}
 			class="relative mx-auto grid w-full gap-10 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 {IS_MOBILE
 				? 'max-w-sm'
 				: 'max-w-fit lg:grid-cols-[minmax(20rem,24rem)_auto]'}"
@@ -259,7 +327,36 @@
 					</div>
 				{/if}
 
-				{#if signup}
+				{#if verifyEmailAddr}
+					<div class="space-y-3 text-left">
+						<h2 class="font-display text-2xl font-semibold tracking-tight">Check your inbox</h2>
+						<p class="text-muted-foreground">
+							We sent a verification link to
+							<span class="font-medium text-foreground">{verifyEmailAddr}</span>. Click it to verify
+							your email, then log in here to continue.
+						</p>
+						<div class="flex flex-wrap items-center gap-3 pt-1">
+							<Button
+								type="button"
+								onclick={() => {
+									verifyEmailAddr = '';
+									signup = false;
+								}}>Go to log in</Button
+							>
+							<Button
+								type="button"
+								variant="ghost"
+								onclick={resendVerification}
+								disabled={resending}
+							>
+								{resending ? 'Sending…' : 'Resend email'}
+							</Button>
+						</div>
+						{#if resent}
+							<p class="text-sm text-muted-foreground">Sent. Check your inbox (and spam).</p>
+						{/if}
+					</div>
+				{:else if signup}
 					<AccountForm submitLabel="Create account" onsubmit={onSignup} />
 					<p class="mt-5 text-sm text-muted-foreground">
 						Already have an account?

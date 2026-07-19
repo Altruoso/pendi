@@ -68,11 +68,12 @@
 	});
 
 	// The app nav only appears once signed in, and never over the auth screens.
-	// `/onboarding/return` (the Dodo checkout landing) is here too: the trial now
-	// sits mid-wizard, so an account returning from checkout hasn't saved its
-	// profile yet — without this the onboarding gate below would bounce it away
+	// `/onboarding/return` (the Dodo checkout landing) is here too: a checkout
+	// begun from the onboarding trial screen returns before the profile is
+	// saved — without this the onboarding gate below would bounce it away
 	// before the return page can process the result and resume the wizard.
 	const authRoutes = [
+		'/welcome',
 		'/onboarding',
 		'/onboarding/return',
 		'/login',
@@ -93,6 +94,9 @@
 		page.url.pathname.startsWith('/social/f/') || page.url.pathname.startsWith('/social/c/')
 	);
 	const showNav = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname) && !onChat);
+	// The user's app-wide background follows every signed-in surface — including
+	// the immersive chat views the nav pill hides on — never the auth screens.
+	const showBackground = $derived(auth.isLoggedIn && !authRoutes.includes(page.url.pathname));
 
 	// Routes a signed-in-but-not-onboarded account may still see: the auth screens
 	// (avoid a redirect loop) and the legal docs (opened during the consent step).
@@ -126,6 +130,6 @@
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
 <Toaster position={wide.current ? 'bottom-right' : 'top-center'} />
-<AppShell {showNav}>
+<AppShell {showNav} {showBackground}>
 	{@render children()}
 </AppShell>

@@ -10,10 +10,23 @@
 	import { dashboards, KNOWN_TYPES } from '@pendi/widgets';
 	import NavPill from './nav-pill.svelte';
 	import AppSidebar from './app-sidebar.svelte';
+	import ThemeBackdrop from './theme-backdrop.svelte';
 	import VerifyEmailBanner from './verify-email-banner.svelte';
 	import { overlay } from '@pendi/ui/overlay';
 
-	let { children, showNav = true }: { children: Snippet; showNav?: boolean } = $props();
+	let {
+		children,
+		showNav = true,
+		showBackground
+	}: {
+		children: Snippet;
+		showNav?: boolean;
+		/** Render the user's app-wide background (post-login surfaces only). The
+		 *  shells pass their own auth-aware gate; defaults to following showNav. */
+		showBackground?: boolean;
+	} = $props();
+
+	const backdropOn = $derived(showBackground ?? showNav);
 
 	// Init synchronously in the script body (the web shell is client-only) so the
 	// very first paint already knows the active dashboard's type — no flash from
@@ -26,6 +39,12 @@
 	const type = $derived(dashboards.active.type);
 	const sidebar = $derived(showNav && wide.current && (type === 'desktop' || type === 'tablet'));
 </script>
+
+<!-- The user's app-wide background — one mount, pinned behind everything the
+     shell renders (the component itself is fixed + negative z-index). -->
+{#if backdropOn}
+	<ThemeBackdrop />
+{/if}
 
 <!-- The page renders in exactly ONE place; the chrome flips around it via
      classes (`contents` wrappers are layout-neutral in pill mode). Rendering

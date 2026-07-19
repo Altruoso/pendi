@@ -10,6 +10,7 @@
 		subscription,
 		openBillingPortal,
 		formatBillingPrice,
+		formatPerDayPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import { isStoreClient } from '$lib/store-purchase.js';
@@ -113,7 +114,7 @@
 	// paying — neither should show the suffix.
 	const priceSuffix = $derived(
 		subscription.tier === 'trial' && config?.enabled
-			? `, then ${formatBillingPrice(config.price)}/${billingIntervalShort(config.price)}`
+			? `, then about ${formatPerDayPrice(config.price)} a day (${formatBillingPrice(config.price)}/${billingIntervalShort(config.price)})`
 			: ''
 	);
 

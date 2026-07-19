@@ -100,7 +100,7 @@
 				// fetch error with no status) → server unreachable.
 				error =
 					code === 'EMAIL_NOT_VERIFIED'
-						? 'Please verify your email — we just sent you a fresh link.'
+						? 'Please verify your email. We just sent you a fresh link.'
 						: status === 401 || status === 403
 							? 'That email and password don’t match.'
 							: 'Couldn’t reach the server. Check your connection and try again.';
@@ -200,7 +200,7 @@
 	<p class="mt-6 text-center text-sm text-muted-foreground">
 		New to Pendi? <a
 			class="text-primary underline-offset-4 hover:underline"
-			href={resolve('/onboarding')}>Create an account</a
+			href={resolve('/onboarding')}>Start your first day</a
 		>
 	</p>
 </main>

@@ -59,11 +59,18 @@ export class PlacesService {
 
   async autocomplete(
     query: string,
-    opts: { session?: string; regionCode?: string; language?: string } = {},
+    opts: {
+      session?: string;
+      regionCode?: string;
+      language?: string;
+      /** False for anonymous callers (build-first onboarding guests): the
+       *  paid Google path is skipped and the keyless geocoder answers. */
+      allowPaid?: boolean;
+    } = {},
   ): Promise<PlacesAutocompleteResponse> {
     const q = query.trim();
     if (q.length < 3) return { candidates: [], provider: this.provider() };
-    if (this.googleKey) {
+    if (this.googleKey && opts.allowPaid !== false) {
       try {
         const candidates = await this.googleAutocomplete(q, opts);
         return { candidates, provider: 'google' };

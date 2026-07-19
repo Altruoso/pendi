@@ -44,6 +44,8 @@
 		startLabel = 'Wake',
 		endLabel = 'Sleep',
 		showSpan = true,
+		showTimes = true,
+		hour12 = false,
 		disabled = false,
 		'aria-label': ariaLabel = 'Wake and sleep times',
 		class: className
@@ -56,10 +58,26 @@
 		startLabel?: string;
 		endLabel?: string;
 		showSpan?: boolean;
+		/** Live formatted time caption under the dial, so exact times stay
+		 *  readable without a second typed control alongside. */
+		showTimes?: boolean;
+		/** Display format only — the bound values stay canonical "HH:mm" 24h. */
+		hour12?: boolean;
 		disabled?: boolean;
 		'aria-label'?: string;
 		class?: string;
 	} = $props();
+
+	/** "23:30" → "11:30 PM" when hour12 display is on; canonical otherwise. */
+	function fmtClock(t: string): string {
+		if (!hour12) return t;
+		const min = timeToMinutes(t);
+		const h = Math.floor(min / 60);
+		const m = min % 60;
+		const meridiem = h < 12 ? 'AM' : 'PM';
+		const h12 = h % 12 === 0 ? 12 : h % 12;
+		return `${h12}:${String(m).padStart(2, '0')} ${meridiem}`;
+	}
 
 	const cx = $derived(size / 2);
 	const cy = $derived(size / 2);
@@ -216,7 +234,7 @@
 			aria-valuemin={0}
 			aria-valuemax={DAY - 1}
 			aria-valuenow={startMin}
-			aria-valuetext={start}
+			aria-valuetext={fmtClock(start)}
 			class="fill-card stroke-primary cursor-grab outline-none focus-visible:ring-4 focus-visible:ring-[var(--ring)]/40"
 			stroke-width="2.5"
 			onpointerdown={(e) => onDown('start', e)}
@@ -235,7 +253,7 @@
 			aria-valuemin={0}
 			aria-valuemax={DAY - 1}
 			aria-valuenow={endMin}
-			aria-valuetext={end}
+			aria-valuetext={fmtClock(end)}
 			class="fill-card stroke-primary cursor-grab outline-none focus-visible:ring-4 focus-visible:ring-[var(--ring)]/40"
 			stroke-width="2.5"
 			onpointerdown={(e) => onDown('end', e)}
@@ -245,4 +263,15 @@
 			onkeydown={(e) => onKey('end', e)}
 		/>
 	</svg>
+	{#if showTimes}
+		<!-- The exact times, live, in the user's clock format — the dial is the
+		     one control, so its numbers must be readable without a second field. -->
+		<p class="mt-2 text-center text-sm text-muted-foreground" aria-hidden="true">
+			<span class="font-medium text-foreground">{startLabel}</span>
+			{fmtClock(start)}
+			<span class="px-1 text-border">·</span>
+			<span class="font-medium text-foreground">{endLabel}</span>
+			{fmtClock(end)}
+		</p>
+	{/if}
 </div>

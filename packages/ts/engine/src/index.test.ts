@@ -22,6 +22,7 @@ import {
   resolveSchedule,
   expandSchedule,
 } from "./index.js";
+import { daysOfRrule } from "./time.js";
 
 const workCommitment: Commitment = {
   id: "c-work",
@@ -370,11 +371,24 @@ describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
 
   it("cardio yields the cramped pre-work morning to a sane later slot", () => {
     // Wake 07:00, work 09:00: after the inertia buffer, gentle start, and
-    // breakfast there is no real morning gap — cardio must NOT be crammed
-    // before work (the old earliest-wins bug) and must respect the sleep bar.
-    const s = startOf("cardio");
-    expect(s).toBeGreaterThanOrEqual(8 * 60 + 30); // never inside the wake-up ramp
-    expect(s).toBeGreaterThanOrEqual(17 * 60); // lands after the workday here
+    // breakfast there is no real morning gap on WORK days — cardio must NOT
+    // be crammed before work (the old earliest-wins bug) and must respect the
+    // sleep bar. Free days are a different story: the morning is cardio's
+    // window, so weekend sittings are allowed (encouraged) to take it.
+    const cardios = goalBlocks.filter((g) => g.goal === "cardio");
+    expect(cardios.length).toBeGreaterThan(0);
+    // The window-first pass must not cost coverage: daily cardio still lands
+    // all 7 days (weekend sittings + a work-day sitting), never weekend-only.
+    const covered = new Set(cardios.flatMap((b) => daysOfRrule(b.rrule)));
+    expect(covered.size).toBe(7);
+    for (const b of cardios) {
+      const s = minutesOf(`2026-06-09T${b.startLocal}:00Z`);
+      expect(s).toBeGreaterThanOrEqual(8 * 60 + 30); // never inside the wake-up ramp
+      const onWorkDay = daysOfRrule(b.rrule).some((d) =>
+        workCommitment.days.includes(d),
+      );
+      if (onWorkDay) expect(s).toBeGreaterThanOrEqual(17 * 60); // after the workday
+    }
   });
 
   it("cardio takes the morning when there is a real gap before work", () => {
@@ -522,12 +536,25 @@ describe("commute buffers", () => {
       commitments: [commit],
       goals,
     });
-    const read = schedule.find((b) => b.goal === "read")!;
-    const rs = minutesOf(`2026-06-09T${read.startLocal}:00Z`);
-    // work 09:00 with 45m commute → nothing should start in [08:15, 17:45]
-    const inBuffer =
-      rs + read.durationMin > 9 * 60 - commute && rs < 17 * 60 + commute;
-    expect(inBuffer).toBe(false);
+    // Work 09:00–17:00 with a 45m commute → on WORK days nothing may start in
+    // [08:15, 17:45]. Days without the commitment have no travel window, so a
+    // weekend sitting honoring the explicit morning preference is exempt.
+    const reads = schedule.filter((b) => b.goal === "read");
+    expect(reads.length).toBeGreaterThan(0);
+    // Guard against a vacuous pass: daily reading keeps full coverage, so
+    // work-day sittings exist and the travel-window assertion below bites.
+    const covered = new Set(reads.flatMap((b) => daysOfRrule(b.rrule)));
+    expect(covered.size).toBe(7);
+    for (const b of reads) {
+      const onWorkDay = daysOfRrule(b.rrule).some((d) =>
+        commit.days.includes(d),
+      );
+      if (!onWorkDay) continue;
+      const rs = minutesOf(`2026-06-09T${b.startLocal}:00Z`);
+      const inBuffer =
+        rs + b.durationMin > 9 * 60 - commute && rs < 17 * 60 + commute;
+      expect(inBuffer).toBe(false);
+    }
   });
 });
 
@@ -695,6 +722,52 @@ describe("per-day conflict resolution (resolve-day)", () => {
         minutesOf(standup.start) < minutesOf(breakfast.end);
       expect(overlap).toBe(false); // a meeting is a meeting — meal moves
     }
+  });
+
+  it("a displaced goal's copy follows it across dayparts (no stale claims)", () => {
+    // Copy claims the daypart a block SITS in, and day resolution can shift a
+    // goal up to 3 h — the claim must be re-derived from the day's real start,
+    // not inherited from the weekly ideal (the "morning lift at 7 PM" bug).
+    const pd: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      goals: [
+        goal({
+          label: "cardio",
+          category: "exercise",
+          durationMin: 30,
+          preferredWindow: "afternoon",
+        }),
+      ],
+    };
+    const sched = buildBaseSchedule(pd);
+    const base = sched.find((b) => b.uid === "goal-cardio")!;
+    expect(base.startLocal).toBe("17:00"); // afternoon, per the window
+    expect(base.recommendation).toBe(
+      "Get moving. A session here resets the head.",
+    );
+    // A Saturday matinee shift blankets the whole afternoon window …
+    const overrides: DayOverride[] = [
+      {
+        id: "a3",
+        date: "2026-06-13",
+        uid: "evt-matinee",
+        op: "add",
+        patch: {
+          title: "Matinee shift",
+          kind: "work",
+          startLocal: "15:00",
+          durationMin: 270,
+        },
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+      },
+    ];
+    const plan = expandSchedule(sched, pd, "2026-06-13", undefined, overrides);
+    const moved = plan.blocks.find((b) => b.uid === "goal-cardio")!;
+    // … so cardio lands in the evening, and its copy says so.
+    expect(minutesOf(moved.start)).toBeGreaterThanOrEqual(18 * 60);
+    expect(moved.recommendation).toBe("Get moving. Shake the day off.");
   });
 });
 

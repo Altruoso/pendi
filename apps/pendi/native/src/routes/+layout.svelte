@@ -24,6 +24,7 @@
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
+	import ThemeBackdrop from '@pendi/app-core/components/theme-backdrop';
 	import VerifyEmailBanner from '@pendi/app-core/components/verify-email-banner';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
@@ -181,6 +182,13 @@
 			(auth.isLoggedIn || conn.mode === 'local')
 	);
 
+	// The user's app-wide background follows every post-login surface — including
+	// the immersive chat + share views the nav pill hides on — never the /welcome
+	// funnel or the link trampolines.
+	const showBackground = $derived(
+		ready && conn.configured && !onWelcome && !onLink && (auth.isLoggedIn || conn.mode === 'local')
+	);
+
 	const wide = new MediaQuery('(min-width: 640px)');
 </script>
 
@@ -211,7 +219,11 @@
 	</div>
 {:else if IS_MOBILE}
 	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill.
-	     (This branch bypasses AppShell, so mount the verify banner here too.) -->
+	     (This branch bypasses AppShell, so mount the verify banner AND the
+	     app-wide background backdrop here too.) -->
+	{#if showBackground}
+		<ThemeBackdrop />
+	{/if}
 	{#if showNav}
 		<VerifyEmailBanner />
 	{/if}
@@ -223,7 +235,7 @@
 	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +
 	     full-bleed content when the active dashboard is a wide type, the
 	     bottom pill otherwise — switching boards swaps the chrome live. -->
-	<AppShell {showNav}>
+	<AppShell {showNav} {showBackground}>
 		{@render children()}
 	</AppShell>
 {/if}

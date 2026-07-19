@@ -32,67 +32,35 @@
 			"types": "./dist/index.d.ts",
 			"svelte": "./dist/index.js"
 		},
-		"./styles": {
-			"default": "./dist/app.css"
+		"./*": {
+			"types": "./dist/components/ui/*/index.d.ts",
+			"svelte": "./dist/components/ui/*/index.js",
+			"default": "./dist/components/ui/*/index.js"
 		},
-		"./utils": {
-			"types": "./dist/utils.d.ts",
-			"svelte": "./dist/utils.js",
-			"default": "./dist/utils.js"
+		"./cadence-dots": {
+			"types": "./dist/components/cadence-dots.svelte.d.ts",
+			"svelte": "./dist/components/cadence-dots.svelte",
+			"default": "./dist/components/cadence-dots.svelte"
 		},
-		"./day-plan-calendar": {
-			"types": "./dist/components/day-plan-calendar.svelte.d.ts",
-			"svelte": "./dist/components/day-plan-calendar.svelte",
-			"default": "./dist/components/day-plan-calendar.svelte"
+		"./chip-select": {
+			"types": "./dist/components/chip-select.svelte.d.ts",
+			"svelte": "./dist/components/chip-select.svelte",
+			"default": "./dist/components/chip-select.svelte"
 		},
-		"./day-timeline": {
-			"types": "./dist/components/day-timeline.svelte.d.ts",
-			"svelte": "./dist/components/day-timeline.svelte",
-			"default": "./dist/components/day-timeline.svelte"
+		"./clock-range-dial": {
+			"types": "./dist/components/clock-range-dial.svelte.d.ts",
+			"svelte": "./dist/components/clock-range-dial.svelte",
+			"default": "./dist/components/clock-range-dial.svelte"
 		},
-		"./energy-curve": {
-			"types": "./dist/components/energy-curve.svelte.d.ts",
-			"svelte": "./dist/components/energy-curve.svelte",
-			"default": "./dist/components/energy-curve.svelte"
-		},
-		"./sleep-stages-chart": {
-			"types": "./dist/components/sleep-stages-chart.svelte.d.ts",
-			"svelte": "./dist/components/sleep-stages-chart.svelte",
-			"default": "./dist/components/sleep-stages-chart.svelte"
-		},
-		"./needs-bars": {
-			"types": "./dist/components/needs-bars.svelte.d.ts",
-			"svelte": "./dist/components/needs-bars.svelte",
-			"default": "./dist/components/needs-bars.svelte"
+		"./confirm-dialog": {
+			"types": "./dist/components/confirm-dialog.svelte.d.ts",
+			"svelte": "./dist/components/confirm-dialog.svelte",
+			"default": "./dist/components/confirm-dialog.svelte"
 		},
 		"./cycle-band-chart": {
 			"types": "./dist/components/cycle-band-chart.svelte.d.ts",
 			"svelte": "./dist/components/cycle-band-chart.svelte",
 			"default": "./dist/components/cycle-band-chart.svelte"
-		},
-		"./tally-chart": {
-			"types": "./dist/components/tally-chart.svelte.d.ts",
-			"svelte": "./dist/components/tally-chart.svelte",
-			"default": "./dist/components/tally-chart.svelte"
-		},
-		"./responsive-modal": {
-			"types": "./dist/components/responsive-modal.svelte.d.ts",
-			"svelte": "./dist/components/responsive-modal.svelte",
-			"default": "./dist/components/responsive-modal.svelte"
-		},
-		"./emoji-picker": {
-			"types": "./dist/components/emoji-picker.svelte.d.ts",
-			"svelte": "./dist/components/emoji-picker.svelte",
-			"default": "./dist/components/emoji-picker.svelte"
-		},
-		"./overlay": {
-			"types": "./dist/overlay.svelte.d.ts",
-			"svelte": "./dist/overlay.svelte.js",
-			"default": "./dist/overlay.svelte.js"
-		},
-		"./native-sheet": {
-			"types": "./dist/native-sheet.d.ts",
-			"default": "./dist/native-sheet.js"
 		},
 		"./cycle-donut": {
 			"types": "./dist/components/cycle-donut.svelte.d.ts",
@@ -104,80 +72,137 @@
 			"svelte": "./dist/components/cycle-summary.svelte",
 			"default": "./dist/components/cycle-summary.svelte"
 		},
-		"./pursuit-pace": {
-			"types": "./dist/components/pursuit-pace.svelte.d.ts",
-			"svelte": "./dist/components/pursuit-pace.svelte",
-			"default": "./dist/components/pursuit-pace.svelte"
+		"./date-field": {
+			"types": "./dist/components/date-field.svelte.d.ts",
+			"svelte": "./dist/components/date-field.svelte",
+			"default": "./dist/components/date-field.svelte"
 		},
-		"./cadence-dots": {
-			"types": "./dist/components/cadence-dots.svelte.d.ts",
-			"svelte": "./dist/components/cadence-dots.svelte",
-			"default": "./dist/components/cadence-dots.svelte"
+		"./day-plan-calendar": {
+			"types": "./dist/components/day-plan-calendar.svelte.d.ts",
+			"svelte": "./dist/components/day-plan-calendar.svelte",
+			"default": "./dist/components/day-plan-calendar.svelte"
 		},
-		"./section-header": {
-			"types": "./dist/components/section-header.svelte.d.ts",
-			"svelte": "./dist/components/section-header.svelte",
-			"default": "./dist/components/section-header.svelte"
-		},
-		"./info-hint": {
-			"types": "./dist/components/info-hint.svelte.d.ts",
-			"svelte": "./dist/components/info-hint.svelte",
-			"default": "./dist/components/info-hint.svelte"
-		},
-		"./time-field": {
-			"types": "./dist/components/time-field.svelte.d.ts",
-			"svelte": "./dist/components/time-field.svelte",
-			"default": "./dist/components/time-field.svelte"
-		},
-		"./clock-range-dial": {
-			"types": "./dist/components/clock-range-dial.svelte.d.ts",
-			"svelte": "./dist/components/clock-range-dial.svelte",
-			"default": "./dist/components/clock-range-dial.svelte"
-		},
-		"./segmented-control": {
-			"types": "./dist/components/segmented-control.svelte.d.ts",
-			"svelte": "./dist/components/segmented-control.svelte",
-			"default": "./dist/components/segmented-control.svelte"
-		},
-		"./slider": {
-			"types": "./dist/components/slider.svelte.d.ts",
-			"svelte": "./dist/components/slider.svelte",
-			"default": "./dist/components/slider.svelte"
-		},
-		"./stepper": {
-			"types": "./dist/components/stepper.svelte.d.ts",
-			"svelte": "./dist/components/stepper.svelte",
-			"default": "./dist/components/stepper.svelte"
-		},
-		"./sparkline": {
-			"types": "./dist/components/sparkline.svelte.d.ts",
-			"svelte": "./dist/components/sparkline.svelte",
-			"default": "./dist/components/sparkline.svelte"
-		},
-		"./chip-select": {
-			"types": "./dist/components/chip-select.svelte.d.ts",
-			"svelte": "./dist/components/chip-select.svelte",
-			"default": "./dist/components/chip-select.svelte"
-		},
-		"./time-range-readout": {
-			"types": "./dist/components/time-range-readout.svelte.d.ts",
-			"svelte": "./dist/components/time-range-readout.svelte",
-			"default": "./dist/components/time-range-readout.svelte"
-		},
-		"./confirm-dialog": {
-			"types": "./dist/components/confirm-dialog.svelte.d.ts",
-			"svelte": "./dist/components/confirm-dialog.svelte",
-			"default": "./dist/components/confirm-dialog.svelte"
+		"./day-timeline": {
+			"types": "./dist/components/day-timeline.svelte.d.ts",
+			"svelte": "./dist/components/day-timeline.svelte",
+			"default": "./dist/components/day-timeline.svelte"
 		},
 		"./duration-field": {
 			"types": "./dist/components/duration-field.svelte.d.ts",
 			"svelte": "./dist/components/duration-field.svelte",
 			"default": "./dist/components/duration-field.svelte"
 		},
-		"./*": {
-			"types": "./dist/components/ui/*/index.d.ts",
-			"svelte": "./dist/components/ui/*/index.js",
-			"default": "./dist/components/ui/*/index.js"
+		"./emoji-picker": {
+			"types": "./dist/components/emoji-picker.svelte.d.ts",
+			"svelte": "./dist/components/emoji-picker.svelte",
+			"default": "./dist/components/emoji-picker.svelte"
+		},
+		"./energy-curve": {
+			"types": "./dist/components/energy-curve.svelte.d.ts",
+			"svelte": "./dist/components/energy-curve.svelte",
+			"default": "./dist/components/energy-curve.svelte"
+		},
+		"./info-hint": {
+			"types": "./dist/components/info-hint.svelte.d.ts",
+			"svelte": "./dist/components/info-hint.svelte",
+			"default": "./dist/components/info-hint.svelte"
+		},
+		"./native-sheet": {
+			"types": "./dist/native-sheet.d.ts",
+			"default": "./dist/native-sheet.js"
+		},
+		"./needs-bars": {
+			"types": "./dist/components/needs-bars.svelte.d.ts",
+			"svelte": "./dist/components/needs-bars.svelte",
+			"default": "./dist/components/needs-bars.svelte"
+		},
+		"./overlay": {
+			"types": "./dist/overlay.svelte.d.ts",
+			"svelte": "./dist/overlay.svelte.js",
+			"default": "./dist/overlay.svelte.js"
+		},
+		"./pill-tabs": {
+			"types": "./dist/components/pill-tabs.svelte.d.ts",
+			"svelte": "./dist/components/pill-tabs.svelte",
+			"default": "./dist/components/pill-tabs.svelte"
+		},
+		"./pursuit-pace": {
+			"types": "./dist/components/pursuit-pace.svelte.d.ts",
+			"svelte": "./dist/components/pursuit-pace.svelte",
+			"default": "./dist/components/pursuit-pace.svelte"
+		},
+		"./responsive-modal": {
+			"types": "./dist/components/responsive-modal.svelte.d.ts",
+			"svelte": "./dist/components/responsive-modal.svelte",
+			"default": "./dist/components/responsive-modal.svelte"
+		},
+		"./section-header": {
+			"types": "./dist/components/section-header.svelte.d.ts",
+			"svelte": "./dist/components/section-header.svelte",
+			"default": "./dist/components/section-header.svelte"
+		},
+		"./segmented-control": {
+			"types": "./dist/components/segmented-control.svelte.d.ts",
+			"svelte": "./dist/components/segmented-control.svelte",
+			"default": "./dist/components/segmented-control.svelte"
+		},
+		"./sleep-stages-chart": {
+			"types": "./dist/components/sleep-stages-chart.svelte.d.ts",
+			"svelte": "./dist/components/sleep-stages-chart.svelte",
+			"default": "./dist/components/sleep-stages-chart.svelte"
+		},
+		"./slider": {
+			"types": "./dist/components/slider.svelte.d.ts",
+			"svelte": "./dist/components/slider.svelte",
+			"default": "./dist/components/slider.svelte"
+		},
+		"./sparkline": {
+			"types": "./dist/components/sparkline.svelte.d.ts",
+			"svelte": "./dist/components/sparkline.svelte",
+			"default": "./dist/components/sparkline.svelte"
+		},
+		"./step-progress": {
+			"types": "./dist/components/step-progress.svelte.d.ts",
+			"svelte": "./dist/components/step-progress.svelte",
+			"default": "./dist/components/step-progress.svelte"
+		},
+		"./stepper": {
+			"types": "./dist/components/stepper.svelte.d.ts",
+			"svelte": "./dist/components/stepper.svelte",
+			"default": "./dist/components/stepper.svelte"
+		},
+		"./styles": {
+			"default": "./dist/app.css"
+		},
+		"./tally-chart": {
+			"types": "./dist/components/tally-chart.svelte.d.ts",
+			"svelte": "./dist/components/tally-chart.svelte",
+			"default": "./dist/components/tally-chart.svelte"
+		},
+		"./theme-background": {
+			"types": "./dist/components/theme-background.svelte.d.ts",
+			"svelte": "./dist/components/theme-background.svelte",
+			"default": "./dist/components/theme-background.svelte"
+		},
+		"./time-field": {
+			"types": "./dist/components/time-field.svelte.d.ts",
+			"svelte": "./dist/components/time-field.svelte",
+			"default": "./dist/components/time-field.svelte"
+		},
+		"./time-range-readout": {
+			"types": "./dist/components/time-range-readout.svelte.d.ts",
+			"svelte": "./dist/components/time-range-readout.svelte",
+			"default": "./dist/components/time-range-readout.svelte"
+		},
+		"./trial-timeline": {
+			"types": "./dist/components/trial-timeline.svelte.d.ts",
+			"svelte": "./dist/components/trial-timeline.svelte",
+			"default": "./dist/components/trial-timeline.svelte"
+		},
+		"./utils": {
+			"types": "./dist/utils.d.ts",
+			"svelte": "./dist/utils.js",
+			"default": "./dist/utils.js"
 		}
 	},
 	"peerDependencies": {

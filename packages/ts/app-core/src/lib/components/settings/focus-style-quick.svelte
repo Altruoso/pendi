@@ -8,7 +8,9 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { FocusStyle, OnboardingProfile } from '@pendi/types';
 
-	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
+	// `framed` keeps the standalone card look; onboarding's collapsed "tell
+	// Pendi a bit more" disclosure renders it bare (framed={false}).
+	let { form, framed = true }: { form: SuperForm<OnboardingProfile>; framed?: boolean } = $props();
 	const { form: formData } = form;
 
 	type QuickKey = 'activation' | 'disengagement' | 'loadShape' | 'recharge';
@@ -29,7 +31,7 @@
 	}
 </script>
 
-<div class="mt-6 space-y-3 rounded-xl border p-4">
+<div class={framed ? 'mt-6 space-y-3 rounded-xl border p-4' : 'space-y-3'}>
 	<p class="text-sm font-medium">
 		How do you tend to work? <span class="font-normal text-muted-foreground">(optional)</span>
 	</p>
