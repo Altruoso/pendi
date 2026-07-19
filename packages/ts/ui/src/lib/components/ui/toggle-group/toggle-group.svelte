@@ -10,7 +10,11 @@
 			variant: {
 				default: 'bg-transparent',
 				outline:
-					'border-input border bg-transparent shadow-xs hover:bg-accent hover:text-accent-foreground'
+					'border-input border bg-transparent shadow-xs hover:bg-accent hover:text-accent-foreground',
+				// Pendi's tag-chip language: free-floating rounded pills for combinable
+				// tags (nature rows), selected = soft primary tint. Owned here once so
+				// no editor re-hand-rolls the selected state.
+				chip: 'border-input text-muted-foreground data-[state=on]:border-primary/50 data-[state=on]:bg-primary/10 data-[state=on]:text-foreground rounded-full border bg-transparent'
 			},
 			size: {
 				default: 'h-9 min-w-9 px-2',

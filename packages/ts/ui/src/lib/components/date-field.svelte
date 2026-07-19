@@ -26,12 +26,17 @@
 	 * popover pairs a month/year-dropdown Calendar (@internationalized/date under
 	 * the hood — never raw Date math) with a typed field, and renders identically
 	 * across iOS WebView, Android WebView, and desktop — no OS date chrome.
+	 * `quickSets` adds relative one-tap chips ("Yesterday", "In a month") that fit
+	 * a "when was/when by" question better than spinning a calendar; `clearable`
+	 * lets an optional field go back to unset.
 	 */
 	let {
 		value = $bindable(),
 		onValueChange,
 		min,
 		max,
+		quickSets,
+		clearable = false,
 		disabled = false,
 		id,
 		name,
@@ -42,11 +47,15 @@
 	}: {
 		/** ISO date "YYYY-MM-DD" (canonical; empty/undefined = unset). */
 		value?: string;
-		onValueChange?: (v: string) => void;
+		onValueChange?: (v: string | undefined) => void;
 		/** Earliest selectable ISO date (inclusive). */
 		min?: string;
 		/** Latest selectable ISO date (inclusive). */
 		max?: string;
+		/** Relative one-tap chips shown in the popover (offset from today). */
+		quickSets?: { label: string; offsetDays: number }[];
+		/** Offer a Clear chip so the value can return to unset. */
+		clearable?: boolean;
 		disabled?: boolean;
 		id?: string;
 		name?: string;
@@ -110,6 +119,18 @@
 		onType(e);
 		open = false;
 	}
+	function quickSet(offsetDays: number) {
+		const d = today(getLocalTimeZone()).add({ days: offsetDays });
+		if (!inRange(d)) return;
+		commit(d);
+		month = d;
+		open = false;
+	}
+	function clear() {
+		value = undefined;
+		onValueChange?.(undefined);
+		open = false;
+	}
 </script>
 
 <Popover.Root bind:open>
@@ -132,6 +153,30 @@
 		<input type="hidden" {name} value={value ?? ''} />
 	{/if}
 	<Popover.Content class="w-auto p-2" align="start">
+		{#if quickSets?.length || (clearable && parsed)}
+			<div class="mb-2 flex flex-wrap gap-1.5">
+				{#each quickSets ?? [] as q (q.label)}
+					{@const d = today(getLocalTimeZone()).add({ days: q.offsetDays })}
+					<button
+						type="button"
+						disabled={!inRange(d)}
+						onclick={() => quickSet(q.offsetDays)}
+						class="text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border px-2.5 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-40"
+					>
+						{q.label}
+					</button>
+				{/each}
+				{#if clearable && parsed}
+					<button
+						type="button"
+						onclick={clear}
+						class="text-muted-foreground hover:bg-muted hover:text-foreground ml-auto rounded-full border border-dashed px-2.5 py-1 text-xs transition-colors"
+					>
+						Clear
+					</button>
+				{/if}
+			</div>
+		{/if}
 		<input
 			type="text"
 			inputmode="numeric"

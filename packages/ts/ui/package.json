@@ -82,6 +82,11 @@
 			"svelte": "./dist/components/day-timeline.svelte",
 			"default": "./dist/components/day-timeline.svelte"
 		},
+		"./duration-field": {
+			"types": "./dist/components/duration-field.svelte.d.ts",
+			"svelte": "./dist/components/duration-field.svelte",
+			"default": "./dist/components/duration-field.svelte"
+		},
 		"./emoji-picker": {
 			"types": "./dist/components/emoji-picker.svelte.d.ts",
 			"svelte": "./dist/components/emoji-picker.svelte",
@@ -179,6 +184,11 @@
 			"svelte": "./dist/components/time-field.svelte",
 			"default": "./dist/components/time-field.svelte"
 		},
+		"./time-range-field": {
+			"types": "./dist/components/time-range-field.svelte.d.ts",
+			"svelte": "./dist/components/time-range-field.svelte",
+			"default": "./dist/components/time-range-field.svelte"
+		},
 		"./trial-timeline": {
 			"types": "./dist/components/trial-timeline.svelte.d.ts",
 			"svelte": "./dist/components/trial-timeline.svelte",
@@ -188,6 +198,11 @@
 			"types": "./dist/utils.d.ts",
 			"svelte": "./dist/utils.js",
 			"default": "./dist/utils.js"
+		},
+		"./weekday-picker": {
+			"types": "./dist/components/weekday-picker.svelte.d.ts",
+			"svelte": "./dist/components/weekday-picker.svelte",
+			"default": "./dist/components/weekday-picker.svelte"
 		}
 	},
 	"peerDependencies": {
