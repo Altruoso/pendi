@@ -1,10 +1,15 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
-	import Sparkline from '$lib/components/sparkline.svelte';
+	import Sparkline, { type SparklinePoint } from '$lib/components/sparkline.svelte';
 
 	// Focused minutes per day over the last two weeks: a gentle upward drift
 	// with a rest day in the middle, the shape a real fortnight tends to have.
 	const focusMinutes = [95, 110, 80, 125, 140, 60, 0, 105, 130, 150, 90, 120, 160, 145];
+	// The same fortnight as labeled points: the { value, label } arm of `data`.
+	const labeledFocus: SparklinePoint[] = focusMinutes.map((value, i) => ({
+		value,
+		label: `Day ${i + 1}`
+	}));
 	// Cups of water each day this week, against a daily goal of 8.
 	const waterCups = [5, 6, 4, 7, 8, 6, 7];
 	// Hours slept each night: hovers around the 7-9 comfort band.
@@ -72,6 +77,7 @@
 <Story
 	name="With goal line"
 	args={{
+		data: labeledFocus,
 		goal: 120,
 		markLast: true,
 		ariaLabel: 'Focused minutes each day against a 120 minute goal'
@@ -92,6 +98,19 @@
 />
 
 <Story
+	name="Open-ended band"
+	args={{
+		variant: 'area',
+		data: sleepHours,
+		band: { min: 7 },
+		height: 56,
+		color: 'var(--kind-rest)',
+		markLast: true,
+		ariaLabel: 'Hours slept each night against a floor of 7 hours with no ceiling'
+	}}
+/>
+
+<Story
 	name="Single reading"
 	args={{
 		data: [132],
@@ -105,7 +124,15 @@
 		data: [],
 		ariaLabel: 'No readings logged yet'
 	}}
-/>
+>
+	{#snippet template(args)}
+		<!-- With nothing to draw the component renders nothing; the frame proves it. -->
+		<div class="border-border bg-card max-w-xs rounded-xl border p-4">
+			<p class="text-muted-foreground mb-1 text-xs">Readings will appear once a day is logged.</p>
+			<Sparkline {...args} />
+		</div>
+	{/snippet}
+</Story>
 
 <Story name="Kind colors">
 	{#snippet template(args)}

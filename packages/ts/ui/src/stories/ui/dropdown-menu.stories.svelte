@@ -34,12 +34,13 @@
 			inset: {
 				control: 'boolean',
 				description:
-					'Item, Label, GroupHeading, SubTrigger: pads the row to align with checkbox/radio indicators. Shown in "Inset alignment".'
+					'Item, Label, GroupHeading, SubTrigger: pads the row to align with checkbox/radio indicators. Wired live in "Inset alignment"; toggle it off to see the rows hug the edge again.'
 			},
 			variant: {
 				control: 'inline-radio',
 				options: ['default', 'destructive'],
-				description: 'Item: destructive tints the row. Both values appear in the stories.'
+				description:
+					'Item: destructive tints the row. Wired to the "Plan my morning" item in "Full day menu"; the last item there stays hardcoded destructive.'
 			},
 			checked: {
 				control: false,
@@ -60,7 +61,8 @@
 		},
 		args: {
 			sideOffset: 4,
-			align: 'start'
+			align: 'start',
+			variant: 'default'
 		}
 	});
 </script>
@@ -91,7 +93,7 @@
 		docs: {
 			description: {
 				story:
-					'The whole anatomy in one menu: label, separators, a group with a heading, items with icons and shortcuts, checkbox items, a submenu, and a destructive item. A disabled item shows the muted state.'
+					'The whole anatomy in one menu: label, separators, a group with a heading, items with icons and shortcuts, checkbox items, a submenu, and a destructive item. A disabled item shows the muted state, and the variant control restyles the "Plan my morning" item.'
 			}
 		}
 	}}
@@ -108,7 +110,7 @@
 				<DropdownMenu.Separator />
 				<DropdownMenu.Group>
 					<DropdownMenu.GroupHeading>Shape the day</DropdownMenu.GroupHeading>
-					<DropdownMenu.Item>
+					<DropdownMenu.Item variant={args.variant}>
 						<Sunrise /> Plan my morning
 						<DropdownMenu.Shortcut>⌘M</DropdownMenu.Shortcut>
 					</DropdownMenu.Item>
@@ -239,16 +241,17 @@
 
 <Story
 	name="Inset alignment"
+	args={{ inset: true }}
 	parameters={{
 		docs: {
 			description: {
 				story:
-					'The inset prop on Label, GroupHeading, Item, and SubTrigger pads rows so text lines up with checkbox and radio indicators.'
+					'The inset prop on Label, GroupHeading, Item, and SubTrigger pads rows so text lines up with checkbox and radio indicators. It is wired to the inset control; toggle it off to compare. The submenu rows stay un-inset as the contrast.'
 			}
 		}
 	}}
 >
-	{#snippet template()}
+	{#snippet template(args)}
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props })}
@@ -256,16 +259,16 @@
 				{/snippet}
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content class="w-56">
-				<DropdownMenu.Label inset>Evenings</DropdownMenu.Label>
+				<DropdownMenu.Label inset={args.inset}>Evenings</DropdownMenu.Label>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Group>
-					<DropdownMenu.GroupHeading inset>Keep clear</DropdownMenu.GroupHeading>
-					<DropdownMenu.Item inset>After 9 pm</DropdownMenu.Item>
-					<DropdownMenu.Item inset>Sunday mornings</DropdownMenu.Item>
+					<DropdownMenu.GroupHeading inset={args.inset}>Keep clear</DropdownMenu.GroupHeading>
+					<DropdownMenu.Item inset={args.inset}>After 9 pm</DropdownMenu.Item>
+					<DropdownMenu.Item inset={args.inset}>Sunday mornings</DropdownMenu.Item>
 				</DropdownMenu.Group>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Sub>
-					<DropdownMenu.SubTrigger inset>More windows</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubTrigger inset={args.inset}>More windows</DropdownMenu.SubTrigger>
 					<DropdownMenu.SubContent>
 						<DropdownMenu.Item>Lunch break</DropdownMenu.Item>
 						<DropdownMenu.Item>Early mornings</DropdownMenu.Item>

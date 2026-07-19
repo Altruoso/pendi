@@ -10,7 +10,7 @@
 			docs: {
 				description: {
 					component:
-						'The shared Toaster wrapping svelte-sonner. It declares no props of its own: everything passes through, and the light or dark mode plus the surface colors come from the app theme (mode-watcher and the popover tokens), so toasts follow the toolbar theme automatically.'
+						'The shared Toaster wrapping svelte-sonner. It declares no props of its own: everything passes through. Base toast surfaces follow the toolbar theme through the popover tokens the wrapper pins, while the richColors palettes follow the explicit theme prop, which these stories compute from the toolbar theme. When no theme is passed, the wrapper itself falls back to mode-watcher, which tracks the OS color scheme rather than the toolbar. One residual quirk in Storybook: mounting the Toaster also writes the OS color scheme onto the page, so the story re-asserts the toolbar value right after mount.'
 				}
 			}
 		},
@@ -41,7 +41,8 @@
 			},
 			theme: {
 				control: false,
-				description: 'Owned by the wrapper: mode-watcher keeps it in step with the app theme'
+				description:
+					'svelte-sonner theme. These stories pass it explicitly, computed from the toolbar theme; when omitted, the wrapper falls back to mode-watcher, which follows the OS color scheme, not the toolbar.'
 			}
 		},
 		args: { position: 'bottom-right', richColors: false, closeButton: false, duration: 4000 }
@@ -51,11 +52,24 @@
 <script lang="ts">
 	import { toast } from '$lib/components/ui/sonner/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
+
+	// Mounting the Toaster evaluates mode-watcher's derived mode, which
+	// synchronously writes the OS color scheme onto <html>, stomping the value
+	// the preview decorator derived from the toolbar theme. Effects run after
+	// that synchronous write, so re-assert the decorator's value here. The
+	// decorator keeps the `dark` class in step with the toolbar, so it is the
+	// reliable source to read back.
+	$effect(() => {
+		const el = document.documentElement;
+		el.style.colorScheme = el.classList.contains('dark') ? 'dark' : 'light';
+	});
 </script>
 
 <Story name="Toast flavors">
-	{#snippet template(args)}
+	{#snippet template(args, context)}
+		{@const dark = ['dusk', 'dark'].includes(String(context.globals.theme ?? 'dawn'))}
 		<Toaster
+			theme={dark ? 'dark' : 'light'}
 			position={args.position}
 			richColors={args.richColors}
 			closeButton={args.closeButton}
@@ -65,7 +79,8 @@
 			<div>
 				<h3 class="text-foreground text-sm font-medium">A day's worth of nudges</h3>
 				<p class="text-muted-foreground text-sm">
-					The Toaster follows the theme and accent picked in the toolbar.
+					Toast surfaces ride the popover tokens, and the story hands the toolbar theme to the
+					Toaster so the tinted richColors toasts match it too.
 				</p>
 			</div>
 			<div class="flex flex-wrap gap-2">

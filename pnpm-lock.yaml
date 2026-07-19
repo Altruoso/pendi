@@ -1425,6 +1425,12 @@ importers:
       "@fontsource-variable/inter":
         specifier: ^5.2.8
         version: 5.2.8
+      "@fontsource/atkinson-hyperlegible":
+        specifier: ^5.2.8
+        version: 5.2.8
+      "@fontsource/opendyslexic":
+        specifier: ^5.2.5
+        version: 5.2.5
       "@storybook/addon-a11y":
         specifier: ^10.5.2
         version: 10.5.2(storybook@10.5.2(@types/react@19.2.17)(prettier@3.8.3)(react@19.2.7))

@@ -99,6 +99,10 @@
 {/snippet}
 
 <!-- Rotation demo: a button swaps the slide so the transition actually runs. -->
+<!-- The rotation template drives `media` itself (the button cycles SCENES), so
+     that control is hidden on the rotation stories via story-level argTypes;
+     the rest stay live. (Kept away from the Story tags: a leading HTML comment
+     plus an explicit docs description crashes addon-svelte-csf 5.1.2.) -->
 {#snippet rotation(args: Record<string, unknown>)}
 	<!-- eslint-disable-next-line @typescript-eslint/no-explicit-any -->
 	<ThemeBackground {...args as any} media={SCENES[sceneIndex % SCENES.length]} />
@@ -120,6 +124,7 @@
 <Story
 	name="Fade rotation"
 	args={{ transition: 'fade' }}
+	argTypes={{ media: { table: { disable: true } } }}
 	template={rotation}
 	parameters={{
 		docs: { description: { story: 'A media change cross-fades, the default transition.' } }
@@ -129,6 +134,7 @@
 <Story
 	name="Slide rotation"
 	args={{ transition: 'slide' }}
+	argTypes={{ media: { table: { disable: true } } }}
 	template={rotation}
 	parameters={{
 		docs: {
@@ -143,6 +149,7 @@
 <Story
 	name="Zoom rotation"
 	args={{ transition: 'zoom' }}
+	argTypes={{ media: { table: { disable: true } } }}
 	template={rotation}
 	parameters={{
 		docs: {
@@ -157,6 +164,7 @@
 <Story
 	name="Instant swap"
 	args={{ transition: 'none' }}
+	argTypes={{ media: { table: { disable: true } } }}
 	template={rotation}
 	parameters={{
 		docs: {
@@ -204,7 +212,7 @@
 		docs: {
 			description: {
 				story:
-					'With `media.isVideo` the slide mounts as a muted looping video that pauses while the tab is hidden and never autoplays under prefers-reduced-motion. Storybook bundles no video asset, so this placeholder never decodes and the theme surface shows through; in the app the url is a real library-resolved clip.'
+					'With `media.isVideo` the slide mounts as a muted looping video that pauses while the tab is hidden and never autoplays under prefers-reduced-motion. The url here is a tiny placeholder that can never decode a frame, so this story only exercises the video mount path, not playback; the theme surface shows through the empty element. In the app the url is a real library-resolved clip.'
 			}
 		}
 	}}

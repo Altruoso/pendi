@@ -37,13 +37,22 @@
 
 <script lang="ts">
 	let movementDays = $state<string[]>(['MO', 'WE', 'FR']);
+	let movementLast = $state('nothing yet');
 	let focusDays = $state<string[]>(['MO', 'TU', 'WE', 'TH', 'FR']);
 	let laundryDay = $state<string[]>(['SA']);
 </script>
 
 <Story name="Default">
 	{#snippet template(args)}
-		<WeekdayPicker {...args} bind:value={movementDays} aria-label="Movement days" />
+		<div class="space-y-2">
+			<WeekdayPicker
+				{...args}
+				bind:value={movementDays}
+				onValueChange={(v) => (movementLast = `[${v.join(', ')}]`)}
+				aria-label="Movement days"
+			/>
+			<p class="text-muted-foreground text-xs">Last onValueChange: {movementLast}</p>
+		</div>
 	{/snippet}
 </Story>
 

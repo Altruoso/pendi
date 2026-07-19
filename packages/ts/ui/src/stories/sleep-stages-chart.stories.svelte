@@ -93,10 +93,10 @@
 
 <Story name="Single night" args={{ data: [WEEK[WEEK.length - 1]] }} />
 
-<Story name="No data">
+<Story name="No data" args={{ data: [] }}>
 	{#snippet template(args)}
 		<div class="max-w-lg rounded-xl border border-dashed border-border bg-card p-3">
-			<SleepStagesChart {...args} data={[]} />
+			<SleepStagesChart {...args} />
 			<p class="text-xs text-muted-foreground">No nights recorded yet.</p>
 		</div>
 	{/snippet}

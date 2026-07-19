@@ -37,44 +37,47 @@
 
 <script lang="ts">
 	let energy = $state(6);
+	let energyLast = $state('nothing yet');
 	let sleepHours = $state(7.5);
 	let focusMinutes = $state(45);
 </script>
 
 <Story name="Default">
 	{#snippet template(args)}
-		<Slider {...args} bind:value={energy} aria-label="Morning energy" />
+		<div class="space-y-2">
+			<Slider
+				{...args}
+				bind:value={energy}
+				onValueChange={(v) => (energyLast = String(v))}
+				aria-label="Morning energy"
+			/>
+			<p class="text-muted-foreground text-xs">Last onValueChange: {energyLast}</p>
+		</div>
 	{/snippet}
 </Story>
 
-<Story name="Value bubble">
+<Story
+	name="Value bubble"
+	args={{ min: 4, max: 12, step: 0.5, showValue: true, 'aria-label': 'Hours of sleep' }}
+>
 	{#snippet template(args)}
-		<Slider
-			{...args}
-			bind:value={sleepHours}
-			min={4}
-			max={12}
-			step={0.5}
-			showValue
-			formatValue={(v) => `${v}h`}
-			aria-label="Hours of sleep"
-		/>
+		<Slider {...args} bind:value={sleepHours} formatValue={(v) => `${v}h`} />
 	{/snippet}
 </Story>
 
-<Story name="With ticks">
+<Story
+	name="With ticks"
+	args={{
+		min: 15,
+		max: 90,
+		step: 5,
+		ticks: [30, 45, 60, 75],
+		showValue: true,
+		'aria-label': 'Focus block length'
+	}}
+>
 	{#snippet template(args)}
-		<Slider
-			{...args}
-			bind:value={focusMinutes}
-			min={15}
-			max={90}
-			step={5}
-			ticks={[30, 45, 60, 75]}
-			showValue
-			formatValue={(v) => `${v} min`}
-			aria-label="Focus block length"
-		/>
+		<Slider {...args} bind:value={focusMinutes} formatValue={(v) => `${v} min`} />
 	{/snippet}
 </Story>
 

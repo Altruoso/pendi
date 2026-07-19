@@ -48,8 +48,10 @@
 <Story name="Long block" args={{ startMin: 8 * 60, durationMin: 6 * 60 + 30 }} />
 
 <!-- The strip under a real control: adjust the minutes and the arithmetic
-     follows, the way a start+duration form would use it. -->
-<Story name="Live under a form">
+     follows, the way a start+duration form would use it. durationMin is owned
+     by the bound DurationField above (its control is inert here); startMin
+     still flows from the story controls. -->
+<Story name="Live under a form" args={{ startMin: 7 * 60 + 15 }}>
 	{#snippet template(args)}
 		<div class="max-w-sm space-y-2">
 			<DurationField
@@ -59,7 +61,7 @@
 				step={5}
 				aria-label="Morning stretch length"
 			/>
-			<TimeRangeReadout {...args} startMin={7 * 60 + 15} durationMin={stretchMinutes ?? 0} />
+			<TimeRangeReadout {...args} durationMin={stretchMinutes ?? 0} />
 		</div>
 	{/snippet}
 </Story>

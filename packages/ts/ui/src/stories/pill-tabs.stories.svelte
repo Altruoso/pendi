@@ -61,18 +61,15 @@
 <script lang="ts">
 	let filterActive = $state('all');
 	let navActive = $state('today');
+	let busyActive = $state('today');
 	let quietActive = $state('life');
+	let smallActive = $state('rhythms');
 	let linkActive = $state('overview');
 </script>
 
 <Story name="Default">
 	{#snippet template(args)}
-		<PillTabs
-			{...args}
-			items={FILTER_ITEMS}
-			activeId={filterActive}
-			onselect={(id) => (filterActive = id)}
-		/>
+		<PillTabs {...args} activeId={filterActive} onselect={(id) => (filterActive = id)} />
 	{/snippet}
 </Story>
 
@@ -89,7 +86,12 @@
 
 <Story name="Badge overflow">
 	{#snippet template(args)}
-		<PillTabs {...args} items={BUSY_NAV_ITEMS} activeId="today" />
+		<PillTabs
+			{...args}
+			items={BUSY_NAV_ITEMS}
+			activeId={busyActive}
+			onselect={(id) => (busyActive = id)}
+		/>
 	{/snippet}
 </Story>
 
@@ -104,7 +106,11 @@
 	{/snippet}
 </Story>
 
-<Story name="Small" args={{ size: 'sm', activeId: 'rhythms' }} />
+<Story name="Small" args={{ size: 'sm' }}>
+	{#snippet template(args)}
+		<PillTabs {...args} activeId={smallActive} onselect={(id) => (smallActive = id)} />
+	{/snippet}
+</Story>
 
 <Story name="As links">
 	{#snippet template(args)}

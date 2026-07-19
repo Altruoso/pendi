@@ -60,7 +60,7 @@
 			docs: {
 				description: {
 					component:
-						'The one shared way a detail surface opens: the primary object rendered as an accent-tinted band with a left accent bar, an icon tile, the title at display size, and key facts beneath. Pure presentational; the accent is any CSS color, typically a kind or energy token, so it stays legible across all four themes.'
+						'The one shared way a detail surface opens: the primary object rendered as an accent-tinted band with a left accent bar, an icon tile, the title at display size, and key facts beneath. Pure presentational; the accent is any CSS color, typically a kind or energy token, so it stays legible across every theme.'
 				}
 			}
 		},
@@ -185,6 +185,9 @@
 <Story
 	name="Every kind of time"
 	parameters={{
+		// A deliberate fixed showcase: the template takes no args, so controls
+		// would all be dead. Hide the panel instead of leaving it lying.
+		controls: { disable: true },
 		docs: {
 			description: {
 				story:

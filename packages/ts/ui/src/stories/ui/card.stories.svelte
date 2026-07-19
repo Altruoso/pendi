@@ -28,6 +28,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Ellipsis } from '@lucide/svelte';
+	import { cn } from '$lib/utils.js';
 
 	const planRows = [
 		{ time: '08:30', label: 'Morning pages with coffee' },
@@ -39,7 +40,7 @@
 
 <Story name="Full anatomy">
 	{#snippet template(args)}
-		<Card.Root {...args} class="max-w-sm">
+		<Card.Root {...args} class={cn('max-w-sm', args.class)}>
 			<Card.Header>
 				<Card.Title>Tuesday, drafted</Card.Title>
 				<Card.Description>
@@ -73,7 +74,7 @@
 
 <Story name="Small size" args={{ size: 'sm' }}>
 	{#snippet template(args)}
-		<Card.Root {...args} class="max-w-xs">
+		<Card.Root {...args} class={cn('max-w-xs', args.class)}>
 			<Card.Header>
 				<Card.Title>Evening wind-down</Card.Title>
 				<Card.Description>Three small steps toward a good night.</Card.Description>
@@ -88,7 +89,7 @@
 
 <Story name="Without footer">
 	{#snippet template(args)}
-		<Card.Root {...args} class="max-w-sm">
+		<Card.Root {...args} class={cn('max-w-sm', args.class)}>
 			<Card.Header>
 				<Card.Title>Your rhythms this week</Card.Title>
 				<Card.Description>Morning pages held steady, run club made it twice.</Card.Description>
@@ -102,7 +103,7 @@
 
 <Story name="Content only">
 	{#snippet template(args)}
-		<Card.Root {...args} class="max-w-sm">
+		<Card.Root {...args} class={cn('max-w-sm', args.class)}>
 			<Card.Content>
 				Quiet afternoon ahead. Pendi kept two hours free after your last meeting.
 			</Card.Content>

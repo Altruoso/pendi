@@ -23,14 +23,14 @@
 					'Field, Fieldset, ElementField: the schema path this field binds ("label", "wins[0]", ...).'
 			},
 			errorClasses: {
-				control: 'text',
+				control: false,
 				description:
-					'FieldErrors: extra classes for each rendered error line. Shown in "Gentle wins list".'
+					'FieldErrors: extra classes for each rendered error line. Not a live control (the templates are full forms that take no args); "Gentle wins list" passes errorClasses="italic" statically.'
 			},
 			class: {
-				control: 'text',
+				control: false,
 				description:
-					'Declared on Field, ElementField, Fieldset, Label, Description, FieldErrors, Legend.'
+					'Declared on Field, ElementField, Fieldset, Label, Description, FieldErrors, Legend. Not a live control: the templates are full forms that take no args.'
 			},
 			ref: { control: false, description: 'Bindable element reference, declared on every part.' },
 			children: {
@@ -79,6 +79,8 @@
 			dataType: 'json',
 			validators: zod4Client(RhythmSchema),
 			resetForm: false,
+			/* All three story forms mount on the autodocs page; ids differ, but the shared mocked page store would still trip the duplicate-id warning. */
+			warnings: { duplicateId: false },
 			onUpdate({ form: f }) {
 				if (f.valid) saved = `Saved: ${f.data.label}, ${f.data.timesPerWeek} times a week.`;
 			}
@@ -93,7 +95,8 @@
 			id: 'rhythm-errors',
 			dataType: 'json',
 			validators: zod4Client(RhythmSchema),
-			resetForm: false
+			resetForm: false,
+			warnings: { duplicateId: false }
 		}
 	);
 	const { form: errorsData, enhance: errorsEnhance } = errorsForm;
@@ -111,6 +114,7 @@
 			dataType: 'json',
 			validators: zod4Client(WinsSchema),
 			resetForm: false,
+			warnings: { duplicateId: false },
 			onUpdate({ form: f }) {
 				if (f.valid) winsSaved = `Holding on to ${f.data.wins.length} gentle wins.`;
 			}

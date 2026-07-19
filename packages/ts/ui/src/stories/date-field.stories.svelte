@@ -42,8 +42,10 @@
 </script>
 
 <script lang="ts">
-	// Backing rune for the bound demo.
+	// Backing runes for the bound demo. lastDateChange wraps the payload so
+	// "never fired" and "cleared to undefined" stay distinguishable.
 	let examDate = $state<string | undefined>(iso(21));
+	let lastDateChange = $state<{ value: string | undefined } | null>(null);
 </script>
 
 <!-- Empty until picked; the placeholder invites, never presumes. -->
@@ -86,16 +88,30 @@
 <Story name="Disabled" args={{ value: iso(5), disabled: true }} />
 
 <!-- Two-way binding plus onValueChange; clearing sets the bound value back to
-     undefined, and the caption follows. -->
-<Story name="Bound value">
+     undefined, and both captions follow (the second shows the raw payload,
+     including the cleared undefined). -->
+<Story name="Bound value" args={{ min: iso(0), 'aria-label': 'Exam date' }}>
 	{#snippet template(args)}
 		<div class="max-w-xs space-y-2">
-			<DateField {...args} bind:value={examDate} min={iso(0)} aria-label="Exam date" />
+			<DateField
+				{...args}
+				bind:value={examDate}
+				onValueChange={(v) => (lastDateChange = { value: v })}
+			/>
 			<p class="text-sm text-muted-foreground">
 				{#if examDate}
 					Exam on <span class="font-medium text-foreground tabular-nums">{examDate}</span>
 				{:else}
 					No exam scheduled
+				{/if}
+			</p>
+			<p class="text-xs text-muted-foreground">
+				{#if lastDateChange == null}
+					No onValueChange fired yet
+				{:else if lastDateChange.value != null}
+					Last onValueChange: <span class="tabular-nums">{lastDateChange.value}</span>
+				{:else}
+					Last onValueChange: undefined (cleared)
 				{/if}
 			</p>
 		</div>

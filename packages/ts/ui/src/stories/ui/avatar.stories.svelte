@@ -32,8 +32,15 @@
 		component: Avatar.Root,
 		tags: ['autodocs'],
 		argTypes: {
-			class: { control: 'text', description: 'Extra classes on the root (e.g. a size override)' },
-			ref: { control: false, description: 'Bindable reference to the root element' },
+			class: {
+				control: 'text',
+				description:
+					'Extra classes on the root (e.g. a size override); Image and Fallback expose the same. See the Circle of friends story for an Image-level class.'
+			},
+			ref: {
+				control: false,
+				description: 'Bindable reference to the root element; Image and Fallback expose the same'
+			},
 			loadingStatus: {
 				control: false,
 				description:
@@ -117,7 +124,9 @@
 					<Avatar.Image src={warmPortrait} alt="Marisol" />
 					<Avatar.Fallback>MR</Avatar.Fallback>
 				</Avatar.Root>
+				<!-- Avatar.Image takes its own class; grayscale reads as "away this week" -->
 				<Avatar.Root class="ring-background ring-2">
+					<Avatar.Image src={warmPortrait} alt="Jordi, away this week" class="grayscale" />
 					<Avatar.Fallback>JT</Avatar.Fallback>
 				</Avatar.Root>
 				<Avatar.Root class="ring-background ring-2">

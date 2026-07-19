@@ -14,9 +14,9 @@
 		},
 		argTypes: {
 			type: {
-				control: 'inline-radio',
-				options: ['single', 'multiple'],
-				description: 'Selection mode (bits-ui discriminant). Both modes appear in the stories.'
+				control: false,
+				description:
+					'Selection mode (bits-ui discriminant). Not a live control: each template hardcodes its type because the value shape (DateValue vs DateValue[]) follows it. Single and multiple each have a dedicated story.'
 			},
 			value: {
 				control: false,
@@ -43,11 +43,13 @@
 			locale: { control: 'text' },
 			months: {
 				control: false,
-				description: 'Month list for the dropdown caption select; defaults to locale month names.'
+				description:
+					'Month list (numbers 1-12) for the dropdown caption select; defaults to locale month names. Constrain it the same way "Pick a birth year" constrains years.'
 			},
 			years: {
 				control: false,
-				description: 'Year list for the dropdown caption select; defaults to a sensible range.'
+				description:
+					'Year list for the dropdown caption select; defaults to a sensible range. A constrained list is demonstrated in "Pick a birth year" (the pattern also applies to RangeCalendar).'
 			},
 			monthFormat: {
 				control: 'select',
@@ -96,6 +98,11 @@
 	let quietEvenings = $state<DateValue[]>([todayDate.add({ days: 2 }), todayDate.add({ days: 9 })]);
 	let checkIn = $state<DateValue | undefined>();
 	let visibleMonth = $state<DateValue>(todayDate);
+	let birthday = $state<DateValue | undefined>();
+
+	/* Constrained year list for the dropdown-caption story: plausible birth years only. */
+	const birthYears = Array.from({ length: 88 }, (_, i) => todayDate.year - 13 - i);
+	const birthYearView = todayDate.subtract({ years: 30 });
 
 	/* Days that already hold a plan, for the custom day-cell story. */
 	const plannedDays = new Set(
@@ -190,6 +197,40 @@
 					<Calendar {...args} type="single" captionLayout="dropdown-years" />
 				</div>
 			</div>
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="Pick a birth year"
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'captionLayout "dropdown" with a constrained years list (a birth-year range), so the year select only offers plausible years. RangeCalendar accepts the same months/years props; this story is the reference for both wrappers.'
+			}
+		}
+	}}
+>
+	{#snippet template(args)}
+		<div class="flex flex-col items-start gap-3">
+			<div class="border-border rounded-xl border">
+				<Calendar
+					{...args}
+					type="single"
+					value={birthday}
+					onValueChange={(v) => (birthday = v as DateValue | undefined)}
+					captionLayout="dropdown"
+					years={birthYears}
+					placeholder={birthYearView}
+					maxValue={todayDate}
+				/>
+			</div>
+			<p class="text-muted-foreground text-sm">
+				{birthday
+					? `Born ${fullDate.format(birthday.toDate(tz))}.`
+					: 'Jump straight to your birth year from the dropdown.'}
+			</p>
 		</div>
 	{/snippet}
 </Story>

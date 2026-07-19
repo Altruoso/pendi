@@ -66,12 +66,20 @@
 
 <script lang="ts">
 	let comforts = $state<string[]>(['Yoga mat', 'Reading nook']);
+	let comfortsLast = $state('nothing yet');
 	let lowercaseTags = $state<string[]>(['stretching']);
 </script>
 
 <Story name="Default">
 	{#snippet template(args)}
-		<ChipSelect {...args} bind:value={comforts} />
+		<div class="space-y-2">
+			<ChipSelect
+				{...args}
+				bind:value={comforts}
+				onValueChange={(v) => (comfortsLast = `[${v.join(', ')}]`)}
+			/>
+			<p class="text-muted-foreground text-xs">Last onValueChange: {comfortsLast}</p>
+		</div>
 	{/snippet}
 </Story>
 
@@ -93,15 +101,19 @@
 	args={{ value: MANY_HOBBIES, suggestions: [], 'aria-label': 'Hobbies you enjoy' }}
 />
 
-<Story name="Normalized to lowercase">
+<Story
+	name="Normalized to lowercase"
+	args={{
+		suggestions: [],
+		placeholder: 'Typed in ANY case, kept lowercase',
+		'aria-label': 'Activity tags'
+	}}
+>
 	{#snippet template(args)}
 		<ChipSelect
 			{...args}
 			bind:value={lowercaseTags}
-			suggestions={[]}
 			normalize={(raw) => raw.trim().toLowerCase()}
-			placeholder="Typed in ANY case, kept lowercase"
-			aria-label="Activity tags"
 		/>
 	{/snippet}
 </Story>

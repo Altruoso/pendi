@@ -83,6 +83,9 @@
 <Story
 	name="Placement"
 	parameters={{
+		// Fixed side-by-side showcase; the template takes no args, so hide the
+		// otherwise dead controls panel.
+		controls: { disable: true },
 		docs: {
 			description: { story: 'All four `side` values; the popover flips when space runs out.' }
 		}
@@ -103,6 +106,7 @@
 <Story
 	name="Alignment"
 	parameters={{
+		controls: { disable: true },
 		docs: {
 			description: { story: 'All three `align` values along the bottom side.' }
 		}

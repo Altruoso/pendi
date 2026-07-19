@@ -10,7 +10,8 @@
 		argTypes: {
 			value: {
 				control: 'number',
-				description: 'Current value; pass null to mark the bar indeterminate'
+				description:
+					'Current value; null marks the bar indeterminate for assistive tech only. This wrapper has no indeterminate animation, so the track paints the same as zero.'
 			},
 			max: { control: 'number', description: 'Upper bound of the range, defaults to 100' },
 			class: { control: 'text', description: 'Extra classes on the track' },
@@ -54,7 +55,19 @@
 
 <Story name="Complete" args={{ value: 100 }} {template} />
 
-<Story name="Indeterminate" args={{ value: null }} {template} />
+<Story
+	name="Indeterminate"
+	args={{ value: null }}
+	{template}
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'value null marks the bar indeterminate in ARIA only: this wrapper draws no indeterminate animation, so the track looks identical to value 0. The readback above the bar is what tells the states apart visually.'
+			}
+		}
+	}}
+/>
 
 <Story name="Water by the glass" args={{ value: 5, max: 8 }}>
 	{#snippet template(args)}
@@ -63,12 +76,12 @@
 				<span class="text-foreground font-medium">Water today</span>
 				<span class="text-muted-foreground tabular-nums">{args.value} of {args.max} glasses</span>
 			</div>
-			<Progress value={args.value} max={args.max} />
+			<Progress value={args.value} max={args.max} class={args.class} />
 		</div>
 	{/snippet}
 </Story>
 
-<Story name="A morning that fills in">
+<Story name="A morning that fills in" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<div class="mx-auto flex w-full max-w-sm flex-col gap-3 py-6">
 			<div class="flex items-baseline justify-between text-sm">

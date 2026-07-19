@@ -37,12 +37,21 @@
 
 <script lang="ts">
 	let restEvery = $state<number | undefined>(3);
+	let restLast = $state('nothing yet');
 	let episodesTonight = $state<number | undefined>(undefined);
 </script>
 
 <Story name="Default" args={{ min: 1, max: 30, suffix: 'days' }}>
 	{#snippet template(args)}
-		<Stepper {...args} bind:value={restEvery} aria-label="Rest day cadence" />
+		<div class="space-y-2">
+			<Stepper
+				{...args}
+				bind:value={restEvery}
+				onValueChange={(v) => (restLast = String(v))}
+				aria-label="Rest day cadence"
+			/>
+			<p class="text-muted-foreground text-xs">Last onValueChange: {restLast}</p>
+		</div>
 	{/snippet}
 </Story>
 

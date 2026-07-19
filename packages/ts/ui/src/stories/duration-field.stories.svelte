@@ -32,8 +32,10 @@
 </script>
 
 <script lang="ts">
-	// Backing rune for the bound demo.
+	// Backing runes for the bound demo. lastDurationChange wraps the payload so
+	// "never fired" and "fired with undefined" stay distinguishable.
 	let napMinutes = $state<number | undefined>(25);
+	let lastDurationChange = $state<{ value: number | undefined } | null>(null);
 </script>
 
 <!-- Under an hour the raw minutes stay legible on their own: no hint. -->
@@ -59,16 +61,30 @@
 
 <Story name="Disabled" args={{ value: 60, disabled: true }} />
 
-<!-- Two-way binding plus onValueChange: the caption follows the bound minutes. -->
-<Story name="Bound value">
+<!-- Two-way binding plus onValueChange: the captions follow the bound minutes
+     and the last onValueChange payload (a cleared value reads as "empty"). -->
+<Story name="Bound value" args={{ allowEmpty: true, 'aria-label': 'Nap length' }}>
 	{#snippet template(args)}
 		<div class="max-w-sm space-y-2">
-			<DurationField {...args} bind:value={napMinutes} allowEmpty aria-label="Nap length" />
+			<DurationField
+				{...args}
+				bind:value={napMinutes}
+				onValueChange={(v) => (lastDurationChange = { value: v })}
+			/>
 			<p class="text-sm text-muted-foreground">
 				{#if napMinutes != null}
 					A {napMinutes} minute nap after lunch
 				{:else}
 					No nap planned today
+				{/if}
+			</p>
+			<p class="text-xs text-muted-foreground">
+				{#if lastDurationChange == null}
+					No onValueChange fired yet
+				{:else if lastDurationChange.value != null}
+					Last onValueChange: {lastDurationChange.value} min
+				{:else}
+					Last onValueChange: empty
 				{/if}
 			</p>
 		</div>

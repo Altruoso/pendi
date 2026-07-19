@@ -2,6 +2,7 @@
 	import { defineMeta } from '@storybook/addon-svelte-csf';
 	import type { ArgTypes } from 'storybook/internal/types';
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
+	import { cn } from '$lib/utils.js';
 
 	// Locally declared across the group: Root { ref, value, class },
 	// List { ref, variant, class }, Trigger { ref, class }, Content { ref, class }.
@@ -42,7 +43,7 @@
 
 <Story name="Life tabs">
 	{#snippet template(args: Record<string, any>)}
-		<Tabs.Root bind:value={lifeTab} class="max-w-md">
+		<Tabs.Root bind:value={lifeTab} class={cn('max-w-md', args.class)}>
 			<Tabs.List variant={args.variant ?? 'default'}>
 				<Tabs.Trigger value="pendi">Pendi</Tabs.Trigger>
 				<Tabs.Trigger value="you">You</Tabs.Trigger>
@@ -67,7 +68,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Line variant">
+<Story name="Line variant" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<Tabs.Root bind:value={lineTab} class="max-w-md">
 			<Tabs.List variant="line">

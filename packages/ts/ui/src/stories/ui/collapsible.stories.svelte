@@ -36,11 +36,15 @@
 <Story name="Playground">
 	{#snippet template(args)}
 		<Collapsible.Root {...args} class="w-80">
+			<!-- The chevron follows data-state so it stays truthful whether the
+			     collapsible is toggled by click or by the open control. -->
 			<Collapsible.Trigger
-				class="border-border hover:bg-muted flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
+				class="group border-border hover:bg-muted flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
 			>
 				Afternoon rest options
-				<ChevronDown class="text-muted-foreground size-4" />
+				<ChevronDown
+					class="text-muted-foreground size-4 transition-transform group-data-[state=open]:rotate-180"
+				/>
 			</Collapsible.Trigger>
 			<Collapsible.Content class="text-muted-foreground px-3 pt-2 text-sm">
 				A short nap, a slow tea, or ten minutes on the balcony. Whatever restores you.
@@ -78,10 +82,12 @@
 	{#snippet template(args)}
 		<Collapsible.Root {...args} class="w-80">
 			<Collapsible.Trigger
-				class="border-border hover:bg-muted flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
+				class="group border-border hover:bg-muted flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
 			>
 				Tomorrow at a glance
-				<ChevronDown class="text-muted-foreground size-4 rotate-180" />
+				<ChevronDown
+					class="text-muted-foreground size-4 transition-transform group-data-[state=open]:rotate-180"
+				/>
 			</Collapsible.Trigger>
 			<Collapsible.Content class="text-muted-foreground px-3 pt-2 text-sm">
 				A lighter day: one meeting, a long focus block, and the evening left open.

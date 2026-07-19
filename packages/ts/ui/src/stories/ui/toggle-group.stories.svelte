@@ -64,7 +64,7 @@
 <Story name="Single: energy check-in">
 	{#snippet template(args: Record<string, any>)}
 		<div class="flex flex-col gap-2">
-			<ToggleGroup.Root type="single" bind:value={energyNow}>
+			<ToggleGroup.Root type="single" bind:value={energyNow} class={args.class}>
 				<ToggleGroup.Item value="gentle" variant={args.variant} size={args.size}>
 					Gentle
 				</ToggleGroup.Item>
@@ -98,7 +98,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Outline variant">
+<Story name="Outline variant" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<ToggleGroup.Root type="single" bind:value={planDensity}>
 			<ToggleGroup.Item value="light" variant="outline">Light</ToggleGroup.Item>
@@ -108,7 +108,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Sizes">
+<Story name="Sizes" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<div class="flex flex-col items-start gap-4">
 			<ToggleGroup.Root type="single" value="walk">
@@ -130,7 +130,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Disabled">
+<Story name="Disabled" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<div class="flex flex-col items-start gap-4">
 			<ToggleGroup.Root type="single" value="morning" disabled>

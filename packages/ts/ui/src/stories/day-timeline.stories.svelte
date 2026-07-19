@@ -6,7 +6,9 @@
 
 	const tz = getLocalTimeZone();
 	const dateIso = today(tz).toString();
-	const at = (time: string) => `${dateIso}T${time}:00`;
+	// The engine's canonical wire format (engine/src/time.ts isoAt): Z-suffixed
+	// wall time, the shape PlanBlock's z.iso.datetime() contract accepts.
+	const at = (time: string) => `${dateIso}T${time}:00Z`;
 
 	let seq = 0;
 	const mkBlock = (
@@ -154,10 +156,19 @@
 		{ minutes: 1350, value: 0.2 }
 	];
 
+	// Every band kind in one day: a showcase, not a plausible forecast. Fog
+	// clears into drizzle and cloud, rain turns to showers, the wind builds,
+	// and a cold evening brings snow then a thunderstorm.
 	const weatherEvents: WeatherEvent[] = [
-		{ startLocal: '08:00', endLocal: '10:00', kind: 'drizzle', label: 'Light drizzle' },
-		{ startLocal: '14:00', endLocal: '16:30', kind: 'gusty', label: 'Gusty winds' },
-		{ startLocal: '19:30', endLocal: '21:00', kind: 'thunderstorm', label: 'Thunderstorm' }
+		{ startLocal: '06:00', endLocal: '07:30', kind: 'fog', label: 'Morning fog' },
+		{ startLocal: '08:00', endLocal: '09:30', kind: 'drizzle', label: 'Light drizzle' },
+		{ startLocal: '10:00', endLocal: '12:00', kind: 'cloudy', label: 'Overcast' },
+		{ startLocal: '12:30', endLocal: '13:30', kind: 'rain', label: 'Steady rain' },
+		{ startLocal: '14:00', endLocal: '15:30', kind: 'showers', label: 'Passing showers' },
+		{ startLocal: '15:30', endLocal: '16:30', kind: 'gusty', label: 'Gusty winds' },
+		{ startLocal: '17:00', endLocal: '18:30', kind: 'breezy', label: 'Fresh breeze' },
+		{ startLocal: '19:00', endLocal: '20:00', kind: 'snow', label: 'Wet snow' },
+		{ startLocal: '20:30', endLocal: '21:30', kind: 'thunderstorm', label: 'Thunderstorm' }
 	];
 
 	// Two engagements sharing the late morning, so the lanes pack side by side.
@@ -219,6 +230,55 @@
 		})
 	];
 
+	// A night owl's day, running past midnight on both ends so a wrapping
+	// melatonin window can show both of its halves.
+	const nightOwlDay: PlanBlock[] = [
+		mkBlock({
+			title: 'Wind-down reading',
+			start: at('00:00'),
+			end: at('00:45'),
+			kind: 'rest',
+			energy: 'low',
+			activityType: 'rest',
+			recommendation: 'A paper book, lights low.'
+		}),
+		mkBlock({
+			title: 'Slow morning',
+			start: at('10:00'),
+			end: at('11:00'),
+			kind: 'personal',
+			energy: 'low',
+			recommendation: 'No alarm, no rush.'
+		}),
+		mkBlock({
+			title: 'Studio session',
+			start: at('14:00'),
+			end: at('17:30'),
+			kind: 'work',
+			energy: 'high',
+			activityType: 'focus',
+			recommendation: 'The big canvas, while the light is good.'
+		}),
+		mkBlock({
+			title: 'Dinner',
+			start: at('19:30'),
+			end: at('20:15'),
+			kind: 'meal',
+			energy: 'low',
+			activityType: 'meal',
+			recommendation: 'Something warm and simple.'
+		}),
+		mkBlock({
+			title: 'Late film with Sam',
+			start: at('21:30'),
+			end: at('23:40'),
+			kind: 'connection',
+			energy: 'medium',
+			activityType: 'leisure',
+			recommendation: 'The film you two keep postponing.'
+		})
+	];
+
 	const { Story } = defineMeta({
 		title: 'Components/DayTimeline',
 		component: DayTimeline,
@@ -271,7 +331,18 @@
 
 <Story name="Overlapping blocks" args={{ blocks: overlappingDay, energyCurve: [] }} />
 
-<Story name="Weather bands" args={{ weatherEvents }} />
+<Story
+	name="Weather bands"
+	args={{ weatherEvents }}
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'A showcase of all nine band kinds in one day (snow beside rain would not share a real forecast): fog before wake surfaces on the early-hours toggle, then drizzle, cloud, rain, showers, gusty winds, a fresh breeze, wet snow, and an evening thunderstorm.'
+			}
+		}
+	}}
+/>
 
 <Story
 	name="Sleep guidance"
@@ -279,11 +350,50 @@
 		melatonin: { start: '21:45', end: '23:30' },
 		groggy: [{ start: '07:00', end: '07:40' }],
 		recBedtime: '22:30',
+		recWake: '06:30',
 		recWakeHint: '06:30'
+	}}
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'The melatonin band, the easing-awake band, and the suggested bedtime marker carrying its implied wake hint. `recWake` draws its own dashed suggested-wake marker (the alarm clock at 06:30), extending the visible morning so the suggestion stays on screen.'
+			}
+		}
 	}}
 />
 
-<Story name="Now line" args={{ now: true }} />
+<Story
+	name="Melatonin across midnight"
+	args={{
+		blocks: nightOwlDay,
+		energyCurve: [],
+		wake: '10:00',
+		sleep: '00:45',
+		melatonin: { start: '23:10', end: '01:10' }
+	}}
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'A night owl day: the melatonin window wraps midnight (23:10 to 01:10), so the band splits at the day boundary into a late-evening segment and an after-midnight one.'
+			}
+		}
+	}}
+/>
+
+<Story
+	name="Now line"
+	args={{ now: true }}
+	parameters={{
+		docs: {
+			description: {
+				story:
+					'The current-time line only draws when the date is today and your clock falls inside the visible window (07:00 to 23:00 here), so outside those hours this story shows no line.'
+			}
+		}
+	}}
+/>
 
 <Story name="Twelve hour clock" args={{ hour12: true }} />
 
@@ -313,11 +423,16 @@
 <Story name="Open day">
 	{#snippet template(args)}
 		<!-- No blocks yet: the empty state invites, it never scolds. -->
-		<DayTimeline
-			{...args}
-			blocks={[]}
-			energyCurve={[]}
-			onAdd={(startMin) => (lastAction = `Add a block at minute ${startMin}`)}
-		/>
+		<div class="space-y-3">
+			<p class="text-muted-foreground bg-muted rounded-lg px-3 py-2 text-xs">
+				Last action: {lastAction}
+			</p>
+			<DayTimeline
+				{...args}
+				blocks={[]}
+				energyCurve={[]}
+				onAdd={(startMin) => (lastAction = `Add a block at minute ${startMin}`)}
+			/>
+		</div>
 	{/snippet}
 </Story>

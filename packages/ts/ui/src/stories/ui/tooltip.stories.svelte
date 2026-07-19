@@ -70,6 +70,7 @@
 						side={args.side ?? 'top'}
 						sideOffset={args.sideOffset ?? 6}
 						arrowClasses={args.arrowClasses}
+						class={args.class}
 					>
 						A short walk fits nicely before your next block.
 					</Tooltip.Content>
@@ -82,7 +83,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Sides">
+<Story name="Sides" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<Tooltip.Provider>
 			<div class="grid max-w-md grid-cols-2 place-items-center gap-6 p-16">
@@ -101,7 +102,7 @@
 	{/snippet}
 </Story>
 
-<Story name="Delayed">
+<Story name="Delayed" parameters={{ controls: { disable: true } }}>
 	{#snippet template()}
 		<Tooltip.Provider delayDuration={700}>
 			<div class="py-10">

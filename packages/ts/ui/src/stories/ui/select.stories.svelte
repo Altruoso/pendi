@@ -38,7 +38,8 @@
 			},
 			open: {
 				control: false,
-				description: 'Bindable open state on Root; every story exercises it through the trigger'
+				description:
+					'Bindable open state on Root; the A supper mood story binds it and reads it back below the trigger'
 			},
 			size: {
 				control: 'inline-radio',
@@ -81,6 +82,7 @@
 
 <script lang="ts">
 	import { Time } from '@internationalized/date';
+	import { cn } from '$lib/utils.js';
 
 	type Option = { value: string; label: string; disabled?: boolean };
 
@@ -102,6 +104,7 @@
 		}
 	];
 	let supper = $state('');
+	let supperOpen = $state(false);
 	const supperLabel = $derived(
 		supperGroups.flatMap((group) => group.options).find((option) => option.value === supper)
 			?.label ?? 'Choose a supper mood'
@@ -165,7 +168,37 @@
 	</div>
 {/snippet}
 
-<Story name="A supper mood" {template} />
+<Story name="A supper mood">
+	{#snippet template(args)}
+		<div class="flex flex-col items-center gap-2 py-6">
+			<span class="text-foreground text-sm font-medium">Tonight's supper</span>
+			<Select.Root type="single" bind:value={supper} bind:open={supperOpen}>
+				<Select.Trigger size={args.size} class="w-64">{supperLabel}</Select.Trigger>
+				<Select.Content
+					sideOffset={args.sideOffset}
+					preventScroll={args.preventScroll}
+					class={args.class}
+				>
+					<Select.Label>How should tonight taste?</Select.Label>
+					{#each supperGroups as group, groupIndex (group.heading)}
+						{#if groupIndex > 0}
+							<Select.Separator />
+						{/if}
+						<Select.Group>
+							<Select.GroupHeading>{group.heading}</Select.GroupHeading>
+							{#each group.options as option (option.value)}
+								<Select.Item value={option.value} label={option.label} disabled={option.disabled} />
+							{/each}
+						</Select.Group>
+					{/each}
+				</Select.Content>
+			</Select.Root>
+			<p class="text-muted-foreground text-sm">
+				{supperOpen ? 'The supper list is open.' : 'The supper list is tucked away.'}
+			</p>
+		</div>
+	{/snippet}
+</Story>
 
 <Story name="Compact trigger" args={{ size: 'sm' }} {template} />
 
@@ -178,7 +211,7 @@
 				<Select.Content
 					sideOffset={args.sideOffset}
 					preventScroll={args.preventScroll}
-					class="max-h-60"
+					class={cn('max-h-60', args.class)}
 				>
 					<Select.Group>
 						<Select.GroupHeading>Afternoon half hours</Select.GroupHeading>
@@ -199,7 +232,11 @@
 			<span class="text-foreground text-sm font-medium">Focus rituals</span>
 			<Select.Root type="multiple" bind:value={chosenRituals}>
 				<Select.Trigger size={args.size} class="w-64">{ritualsLabel}</Select.Trigger>
-				<Select.Content sideOffset={args.sideOffset} preventScroll={args.preventScroll}>
+				<Select.Content
+					sideOffset={args.sideOffset}
+					preventScroll={args.preventScroll}
+					class={args.class}
+				>
 					<Select.Group>
 						<Select.GroupHeading>Pick as many as help</Select.GroupHeading>
 						{#each rituals as ritual (ritual.value)}

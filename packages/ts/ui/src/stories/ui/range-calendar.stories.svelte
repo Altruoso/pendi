@@ -19,7 +19,8 @@
 			},
 			placeholder: {
 				control: false,
-				description: 'Bindable month the view is showing (a DateValue).'
+				description:
+					'Bindable month the view is showing (a DateValue). Bound in "Within season" to read the visible month back.'
 			},
 			ref: { control: false, description: 'Bindable root element reference.' },
 			class: { control: 'text' },
@@ -36,11 +37,13 @@
 			locale: { control: 'text' },
 			months: {
 				control: false,
-				description: 'Month list for the dropdown caption select; defaults to locale month names.'
+				description:
+					'Month list (numbers 1-12) for the dropdown caption select; defaults to locale month names. The Calendar story "Pick a birth year" demonstrates constraining these lists; the same props work here.'
 			},
 			years: {
 				control: false,
-				description: 'Year list for the dropdown caption select; defaults to a sensible range.'
+				description:
+					'Year list for the dropdown caption select; defaults to a sensible range. The Calendar story "Pick a birth year" demonstrates a constrained list; the same prop works here.'
 			},
 			monthFormat: {
 				control: 'select',
@@ -75,18 +78,26 @@
 		RangeCalendar,
 		Day as RangeCalendarDay
 	} from '$lib/components/ui/range-calendar/index.js';
-	import { DateFormatter, getLocalTimeZone, today } from '@internationalized/date';
+	import {
+		DateFormatter,
+		getLocalTimeZone,
+		isWeekend,
+		today,
+		type DateValue
+	} from '@internationalized/date';
 	import type { DateRange } from 'bits-ui';
 
 	const tz = getLocalTimeZone();
 	const todayDate = today(tz);
 	const mediumDate = new DateFormatter('en-US', { dateStyle: 'medium' });
+	const monthLabel = new DateFormatter('en-US', { month: 'long', year: 'numeric' });
 
 	let trip = $state<DateRange | undefined>({
 		start: todayDate.add({ days: 14 }),
 		end: todayDate.add({ days: 18 })
 	});
 	let breather = $state<DateRange | undefined>();
+	let seasonMonth = $state<DateValue>(todayDate);
 
 	/* Days a friend is also free, for the custom day-cell story. */
 	const friendFreeDays = new Set(
@@ -161,7 +172,8 @@
 	parameters={{
 		docs: {
 			description: {
-				story: 'minValue/maxValue keep the breather inside the next three months.'
+				story:
+					'minValue/maxValue keep the breather inside the next three months, isDateUnavailable crosses out weekends (already yours), and the bindable placeholder reads the visible month back into the caption below.'
 			}
 		}
 	}}
@@ -172,14 +184,19 @@
 				<RangeCalendar
 					{...args}
 					bind:value={breather}
+					bind:placeholder={seasonMonth}
 					minValue={todayDate}
 					maxValue={todayDate.add({ months: 3 })}
+					isDateUnavailable={(d) => isWeekend(d, 'en-US')}
 				/>
 			</div>
 			<p class="text-muted-foreground text-sm">
 				{breather?.start && breather?.end
 					? describeRange(breather)
-					: 'Pick a few days off sometime in the next three months.'}
+					: 'Pick a few weekdays off sometime in the next three months.'}
+			</p>
+			<p class="text-muted-foreground text-xs">
+				Viewing {monthLabel.format(seasonMonth.toDate(tz))}.
 			</p>
 		</div>
 	{/snippet}

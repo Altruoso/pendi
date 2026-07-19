@@ -3,14 +3,30 @@
 	import ResponsiveModal from '$lib/components/responsive-modal.svelte';
 	import type { NativeSheetRow } from '$lib/native-sheet.js';
 
-	// Native row spec mirroring the web body below. On an iOS native build (with
-	// the bridge registered by the app shell) these render as a real liquid-glass
-	// sheet; in Storybook no bridge exists, so the web fallback renders instead.
+	// Native row spec exercising the full row vocabulary: header, text, textfield,
+	// datetime, select, toggle, action, submit. On an iOS native build (with the
+	// bridge registered by the app shell) these render as a real liquid-glass
+	// sheet; in Storybook no bridge exists, so the web fallback renders instead
+	// (its demo body below mirrors just the core fields).
 	const NATIVE_ROWS: NativeSheetRow[] = [
 		{ id: 'heading', kind: 'header', label: 'Add a rhythm' },
+		{ id: 'intro', kind: 'text', label: 'A small practice Pendi can weave into your days.' },
 		{ id: 'name', kind: 'textfield', label: 'Name', placeholder: 'Morning pages' },
 		{ id: 'cue', kind: 'textfield', label: 'Cue', placeholder: 'Right after coffee' },
+		{ id: 'first-day', kind: 'datetime', label: 'First day', value: '2026-07-20T08:30:00' },
+		{
+			id: 'cadence',
+			kind: 'select',
+			label: 'Cadence',
+			value: 'daily',
+			options: [
+				{ value: 'daily', label: 'Every day' },
+				{ value: 'weekdays', label: 'Weekdays' },
+				{ value: 'weekly', label: 'Once a week' }
+			]
+		},
 		{ id: 'gentle', kind: 'toggle', label: 'Gentle reminder', on: true },
+		{ id: 'suggest-cue', kind: 'action', label: 'Let Pendi suggest a cue', sfSymbol: 'sparkles' },
 		{ id: 'save', kind: 'submit', label: 'Add rhythm' }
 	];
 
@@ -145,7 +161,11 @@
 
 <Story
 	name="Headless body"
-	args={{ headed: false, title: 'Name this pursuit' }}
+	args={{
+		headed: false,
+		title: 'Name this pursuit',
+		description: 'Something you would say out loud.'
+	}}
 	parameters={{
 		docs: {
 			description: {

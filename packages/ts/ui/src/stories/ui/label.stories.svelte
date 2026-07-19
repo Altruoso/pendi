@@ -16,8 +16,9 @@
 		},
 		argTypes: {
 			for: {
-				control: 'text',
-				description: 'Id of the control this label names (accessible for/id wiring).'
+				control: false,
+				description:
+					'Id of the control this label names (accessible for/id wiring). Not a live control: each story pairs it with a matching input id, so editing it here would only break the pairing.'
 			},
 			class: { control: 'text' },
 			ref: { control: false, description: 'Bindable label element reference.' },

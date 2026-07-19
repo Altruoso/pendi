@@ -39,9 +39,12 @@
 </script>
 
 <script lang="ts">
+	type LastRangeChange = { which: 'onStartChange' | 'onEndChange'; value: string };
+
 	// Backing runes for the bound demo.
 	let deepWorkStart = $state('09:30');
 	let deepWorkEnd = $state('11:00');
+	let lastRangeChange = $state<LastRangeChange | null>(null);
 </script>
 
 <!-- A morning focus block: the chip between the fields does the math live. -->
@@ -117,25 +120,38 @@
 
 <Story name="Disabled" args={{ start: '09:00', end: '17:00', disabled: true }} />
 
-<!-- Two-way binding on both ends plus the change callbacks; the caption reads
-     the bound range back live. -->
-<Story name="Bound range">
+<!-- Two-way binding on both ends plus the change callbacks; the captions read
+     the bound range and the last callback payload back live. -->
+<Story
+	name="Bound range"
+	args={{
+		startId: 'deep-work-start',
+		endId: 'deep-work-end',
+		startLabel: 'Deep work start',
+		endLabel: 'Deep work end'
+	}}
+>
 	{#snippet template(args)}
 		<div class="max-w-md space-y-2">
 			<TimeRangeField
 				{...args}
 				bind:start={deepWorkStart}
 				bind:end={deepWorkEnd}
-				startId="deep-work-start"
-				endId="deep-work-end"
-				startLabel="Deep work start"
-				endLabel="Deep work end"
+				onStartChange={(v) => (lastRangeChange = { which: 'onStartChange', value: v })}
+				onEndChange={(v) => (lastRangeChange = { which: 'onEndChange', value: v })}
 			/>
 			<p class="text-sm text-muted-foreground">
 				Deep work runs
 				<span class="font-medium text-foreground tabular-nums">{deepWorkStart}</span>
 				to
 				<span class="font-medium text-foreground tabular-nums">{deepWorkEnd}</span>
+			</p>
+			<p class="text-xs text-muted-foreground tabular-nums">
+				{#if lastRangeChange}
+					Last callback: {lastRangeChange.which} with {lastRangeChange.value}
+				{:else}
+					No change callback fired yet
+				{/if}
 			</p>
 		</div>
 	{/snippet}

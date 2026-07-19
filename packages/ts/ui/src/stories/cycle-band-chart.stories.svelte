@@ -137,10 +137,10 @@
 
 <Story name="Single cycle" args={{ data: [{ date: iso(0), value: 465 }] }} />
 
-<Story name="No data">
+<Story name="No data" args={{ data: [] }}>
 	{#snippet template(args)}
 		<div class="max-w-lg rounded-xl border border-dashed border-border bg-card p-3">
-			<CycleBandChart {...args} data={[]} />
+			<CycleBandChart {...args} />
 			<p class="text-xs text-muted-foreground">Nothing recorded for this stretch yet.</p>
 		</div>
 	{/snippet}

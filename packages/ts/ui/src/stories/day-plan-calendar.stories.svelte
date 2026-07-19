@@ -31,7 +31,8 @@
 		{ date: onDay(20), time: '08:00', title: 'Farmers market', kind: 'meal', energy: 'medium' },
 		{ date: onDay(20), time: '11:00', title: 'Call grandma', kind: 'connection', energy: 'low' },
 		{ date: onDay(24), time: '17:30', title: 'Yoga class', kind: 'movement', energy: 'medium' },
-		{ date: onDay(27), title: 'Journal and plan the week', kind: 'personal', energy: 'low' }
+		// No energy given: the entry's left border falls back to transparent.
+		{ date: onDay(27), title: 'Journal and plan the week', kind: 'personal' }
 	];
 
 	// One packed Saturday, to show how a dense day stacks inside its cell.

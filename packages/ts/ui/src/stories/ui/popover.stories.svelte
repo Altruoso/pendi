@@ -129,7 +129,7 @@
 						<Button variant="outline" {...props}>Lunch window</Button>
 					{/snippet}
 				</Popover.Trigger>
-				<Popover.Content align={args.align} sideOffset={args.sideOffset}>
+				<Popover.Content align={args.align} sideOffset={args.sideOffset} class={args.class}>
 					<Popover.Header>
 						<Popover.Title>Bound to the page</Popover.Title>
 						<Popover.Description>

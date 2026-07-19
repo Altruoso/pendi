@@ -54,12 +54,16 @@
 
 <script lang="ts">
 	let pace = $state('steady');
+	let paceLast = $state('nothing yet');
 	let daypart = $state('morning');
 </script>
 
 <Story name="Default">
 	{#snippet template(args)}
-		<SegmentedControl {...args} bind:value={pace} />
+		<div class="space-y-2">
+			<SegmentedControl {...args} bind:value={pace} onValueChange={(v) => (paceLast = `'${v}'`)} />
+			<p class="text-muted-foreground text-xs">Last onValueChange: {paceLast}</p>
+		</div>
 	{/snippet}
 </Story>
 
