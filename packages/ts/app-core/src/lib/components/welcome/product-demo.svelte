@@ -26,7 +26,42 @@
 	import customizeBg from './assets/customize-bg.jpg';
 	import showcaseCat from './assets/showcase-cat.jpg';
 
-	let { title = $bindable('Become the best you.') }: { title?: string } = $props();
+	let {
+		title = $bindable('Become the best you.'),
+		heightBudget = null
+	}: {
+		title?: string;
+		/** Vertical px the host can spare for the WHOLE demo (frame + label +
+		 *  dots). When set, the frame shrinks continuously to fit — down to the
+		 *  phone baseline scale, below which the host scrolls instead (a smaller
+		 *  phone stops being readable). Unset keeps the fixed breakpoint sizes. */
+		heightBudget?: number | null;
+	} = $props();
+
+	// The marvel iphone-x frame's natural footprint, and the demo's own chrome
+	// below it (label + dots + the gaps between) that a height budget must
+	// also cover.
+	const NAT_W = 427;
+	const NAT_H = 864;
+	const CHROME_H = 84;
+	// The largest the frame ever renders: the previous fixed sizes.
+	let smUp = $state(
+		typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches
+	);
+	onMount(() => {
+		const mql = window.matchMedia('(min-width: 640px)');
+		const sync = () => (smUp = mql.matches);
+		mql.addEventListener('change', sync);
+		return () => mql.removeEventListener('change', sync);
+	});
+	const maxScale = $derived(smUp ? 0.73 : 0.61);
+	const scale = $derived.by(() => {
+		if (heightBudget == null) return maxScale;
+		const fit = (heightBudget - CHROME_H) / NAT_H;
+		// Never below the phone baseline: past that the HOST scrolls (and shows
+		// its scroll hint) rather than shrinking the demo into illegibility.
+		return Math.max(0.61, Math.min(maxScale, fit));
+	});
 
 	// A believable, fully static person. The engine is keyless and
 	// deterministic, so the day scene IS the product running — only Alex is
@@ -263,8 +298,11 @@
 	     reserves the SCALED width and height — transforms shrink pixels, not
 	     layout, so an unsized box would keep the full 427px footprint and pan
 	     the whole page sideways on phones. -->
-	<div class="h-[528px] w-[261px] overflow-hidden sm:h-[631px] sm:w-[312px]">
-		<div class="origin-top-left scale-[.61] sm:scale-[.73]">
+	<div
+		class="overflow-hidden"
+		style="height: {Math.round(NAT_H * scale)}px; width: {Math.round(NAT_W * scale)}px"
+	>
+		<div class="origin-top-left" style="transform: scale({scale})">
 			<div class="marvel-device iphone-x">
 				<div class="notch">
 					<div class="camera"></div>
