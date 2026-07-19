@@ -21,6 +21,7 @@
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
+	import MediaContinueRail from '$lib/components/goals/media-continue-rail.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import TrackersSection from '$lib/components/goals/trackers-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
@@ -267,10 +268,20 @@
 </script>
 
 <!-- Chat sub-tab active → fixed-height flex pane (the chat owns its scroll and
-     its composer clears the bottom chrome); form sub-tabs keep the page flow. -->
+     its composer clears the bottom chrome), with the page header collapsed to a
+     compact row so the conversation keeps the height; form sub-tabs keep the
+     page flow and the full header. -->
+{#snippet tabTriggers()}
+	<Tabs.Trigger value="pendi" class="gap-1.5">
+		<Sparkles class="size-3.5" /> Pendi
+	</Tabs.Trigger>
+	<Tabs.Trigger value="you">You</Tabs.Trigger>
+	<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
+{/snippet}
+
 <main
 	class={tab.value === 'pendi' && view === 'ready'
-		? 'mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col overflow-hidden px-5 pt-10'
+		? 'mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col overflow-hidden px-5 pt-[max(0.75rem,env(safe-area-inset-top))]'
 		: 'mx-auto max-w-2xl px-5 py-10 pb-28'}
 >
 	{#if view === 'guest'}
@@ -284,19 +295,27 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'ready'}
-		<header class="mb-6 space-y-1">
-			<h1 class="font-display text-3xl font-semibold tracking-tight">Life</h1>
-			<p class="text-sm text-muted-foreground">Your world, and what you're tending within it.</p>
-		</header>
+		{#if tab.value !== 'pendi'}
+			<header class="mb-6 space-y-1">
+				<h1 class="font-display text-3xl font-semibold tracking-tight">Life</h1>
+				<p class="text-sm text-muted-foreground">Your world, and what you're tending within it.</p>
+			</header>
+		{/if}
 
 		<Tabs.Root bind:value={tab.value} class="flex min-h-0 w-full flex-1 flex-col">
-			<Tabs.List class="grid w-full grid-cols-3">
-				<Tabs.Trigger value="pendi" class="gap-1.5">
-					<Sparkles class="size-3.5" /> Pendi
-				</Tabs.Trigger>
-				<Tabs.Trigger value="you">You</Tabs.Trigger>
-				<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
-			</Tabs.List>
+			{#if tab.value === 'pendi'}
+				<!-- Chat needs the vertical room: the title shrinks into the tab row. -->
+				<div class="flex shrink-0 items-center gap-3">
+					<h1 class="shrink-0 font-display text-lg font-semibold tracking-tight">Life</h1>
+					<Tabs.List class="grid min-w-0 flex-1 grid-cols-3">
+						{@render tabTriggers()}
+					</Tabs.List>
+				</div>
+			{:else}
+				<Tabs.List class="grid w-full grid-cols-3">
+					{@render tabTriggers()}
+				</Tabs.List>
+			{/if}
 
 			<!-- Quiet autosave feedback — the calm replacement for a Save button.
 			     The reserved row disappears on the chat tab (that height belongs
@@ -327,6 +346,11 @@
 			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
+						<!-- The next episode of everything mid-way through, one tap from
+						     watched — pinned above the accordion so it never hides in the
+						     collapsed Playlist. Renders nothing when there's no backlog. -->
+						<MediaContinueRail />
+
 						<p class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
 							Your world
 						</p>
