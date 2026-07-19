@@ -6,7 +6,8 @@
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
-	import { ExternalLink, Flag } from '@lucide/svelte';
+	import Stepper from '@pendi/ui/stepper';
+	import { ChevronLeft, ChevronRight, ExternalLink, Flag } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { media } from '$lib/media-store.svelte.js';
 
@@ -96,6 +97,64 @@
 	/** A game HLTB doesn't know (yet) — promotes fine, the finish line is yours. */
 	const unsizedGame = (x: TrackedMedia): boolean =>
 		x.kind === 'game' && x.meta?.hltbMainHours == null;
+
+	// ── "Caught up to N" + windowed chips (huge series stay light) ─────────────
+	// A 1000-chapter manga must never render a thousand toggle buttons, and
+	// catching up must be ONE patch, not one per chapter.
+	const CHIP_WINDOW = 24;
+
+	/** Contiguous watched prefix — the highest n with 1..n all watched. */
+	const prefixOf = (x: TrackedMedia): number => {
+		const s = new Set(x.watchedEpisodes);
+		let n = 1;
+		while (s.has(n)) n++;
+		return n - 1;
+	};
+
+	const totalEps = $derived(t ? episodeCount(t, rich) : 0);
+	const watchedPrefix = $derived(t ? prefixOf(t) : 0);
+
+	let caughtUpTo = $state<number | undefined>(undefined);
+	let chipStart = $state(1);
+
+	const clampStart = (n: number, total: number): number =>
+		Math.max(1, Math.min(n, Math.max(1, total - CHIP_WINDOW + 1)));
+
+	// Re-center the chip window on the next unwatched episode and reseed the
+	// stepper when the item (or its known total, which arrives with `rich`)
+	// changes — never per toggle, so chips don't shift under a tapping finger.
+	let centeredFor = '';
+	$effect(() => {
+		const cur = t;
+		const total = cur ? episodeCount(cur, rich) : 0;
+		const key = cur ? `${cur.id}:${total}` : '';
+		if (key === centeredFor) return;
+		centeredFor = key;
+		if (!cur || !total) {
+			chipStart = 1;
+			caughtUpTo = undefined;
+			return;
+		}
+		const prefix = prefixOf(cur);
+		chipStart = clampStart(prefix + 1 - 6, total);
+		caughtUpTo = prefix;
+	});
+
+	const chipEnd = $derived(Math.min(totalEps, chipStart + CHIP_WINDOW - 1));
+	const chipRange = $derived(
+		Array.from({ length: Math.max(0, chipEnd - chipStart + 1) }, (_, i) => chipStart + i)
+	);
+
+	async function applyCatchUp() {
+		if (!t || caughtUpTo == null || !totalEps) return;
+		const n = Math.max(0, Math.min(totalEps, Math.round(caughtUpTo)));
+		const wasComplete = Boolean(t.completedAt);
+		await patchProgress({
+			watchedEpisodes: Array.from({ length: n }, (_, k) => k + 1),
+			// Winding back below the total un-completes, same as Reset progress.
+			...(n < totalEps && wasComplete ? { completed: false } : {})
+		});
+	}
 </script>
 
 <Dialog.Root open={item !== null} onOpenChange={(v) => !v && (item = null)}>
@@ -165,14 +224,74 @@
 					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
 						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
 					</div>
-					<div class="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pt-1">
-						{#each Array(eps), idx (idx)}
-							{@const n = idx + 1}
+					<!-- Catching up is ONE save, however far behind: set where you are and
+					     everything up to it is marked together. -->
+					<div
+						class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border p-2.5"
+					>
+						<div class="min-w-0 space-y-0.5">
+							<p class="text-sm font-medium">Caught up to…</p>
+							<p class="text-xs text-muted-foreground">
+								Everything up to here is marked in one go.
+							</p>
+						</div>
+						<div class="flex items-center gap-2">
+							<Stepper
+								bind:value={caughtUpTo}
+								min={0}
+								max={eps}
+								allowEmpty={false}
+								disabled={progressBusy}
+								aria-label="Caught up to {unit === 'Ch' ? 'chapter' : 'episode'}"
+							/>
+							<Button
+								type="button"
+								class="h-11"
+								disabled={progressBusy ||
+									caughtUpTo == null ||
+									Math.round(caughtUpTo) === watchedPrefix}
+								onclick={applyCatchUp}
+							>
+								Set
+							</Button>
+						</div>
+					</div>
+					{#if eps > CHIP_WINDOW}
+						<!-- Windowed grid: only a slice around the next unwatched renders. -->
+						<div class="flex items-center justify-between gap-2 pt-1">
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="h-10 gap-1 px-2 text-xs"
+								disabled={chipStart <= 1}
+								onclick={() => (chipStart = clampStart(chipStart - CHIP_WINDOW, eps))}
+							>
+								<ChevronLeft class="size-3.5" /> Earlier
+							</Button>
+							<span class="text-xs tabular-nums text-muted-foreground">
+								{unit}
+								{chipStart}–{chipEnd} of {eps}
+							</span>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="h-10 gap-1 px-2 text-xs"
+								disabled={chipEnd >= eps}
+								onclick={() => (chipStart = clampStart(chipStart + CHIP_WINDOW, eps))}
+							>
+								Later <ChevronRight class="size-3.5" />
+							</Button>
+						</div>
+					{/if}
+					<div class="flex flex-wrap gap-1.5 pt-1">
+						{#each chipRange as n (n)}
 							<button
 								type="button"
 								disabled={progressBusy}
 								aria-pressed={watched.has(n)}
-								class={`min-w-9 rounded-md border px-2 py-1.5 text-xs tabular-nums transition-colors ${watched.has(n) ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+								class={`min-h-10 min-w-10 rounded-md border px-2 text-xs tabular-nums transition-colors ${watched.has(n) ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'}`}
 								onclick={() => toggleEpisode(n)}
 							>
 								{n}

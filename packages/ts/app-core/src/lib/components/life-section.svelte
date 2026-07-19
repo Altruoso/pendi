@@ -13,6 +13,7 @@
 		icon: Icon,
 		title,
 		subtitle,
+		summary,
 		count,
 		open = $bindable(false),
 		actions,
@@ -21,6 +22,9 @@
 		icon?: typeof LucideIcon;
 		title: string;
 		subtitle?: string;
+		/** One glanceable data line shown under the header while collapsed
+		 *  (e.g. "3 to continue") — omit for no preview. */
+		summary?: string;
 		count?: number;
 		open?: boolean;
 		actions?: Snippet;
@@ -50,6 +54,10 @@
 			<div class="shrink-0">{@render actions()}</div>
 		{/if}
 	</div>
+	{#if !open && summary}
+		<!-- Glanceable preview while collapsed; the expanded body carries the detail. -->
+		<p class="truncate pb-1 pl-[52px] text-xs text-muted-foreground">{summary}</p>
+	{/if}
 	<Collapsible.Content class="pt-2">
 		{#if subtitle}
 			<p class="mb-3 text-sm text-muted-foreground">{subtitle}</p>
