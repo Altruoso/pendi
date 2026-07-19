@@ -141,6 +141,11 @@
 			"svelte": "./dist/components/segmented-control.svelte",
 			"default": "./dist/components/segmented-control.svelte"
 		},
+		"./sleep-schedule-ring": {
+			"types": "./dist/components/sleep-schedule-ring.svelte.d.ts",
+			"svelte": "./dist/components/sleep-schedule-ring.svelte",
+			"default": "./dist/components/sleep-schedule-ring.svelte"
+		},
 		"./sleep-stages-chart": {
 			"types": "./dist/components/sleep-stages-chart.svelte.d.ts",
 			"svelte": "./dist/components/sleep-stages-chart.svelte",
