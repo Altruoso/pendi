@@ -104,17 +104,36 @@
 		}) as FocusStyle | undefined;
 	}
 	// The window edits as start→end (same surface as every other time range);
-	// the stored shape stays start+durationMin, derived both ways.
-	const windowEnd = $derived.by(() => {
+	// the stored shape stays start+durationMin, derived both ways. A WRITABLE
+	// derived: the schema bounds the window to 30 min..10 h, and when a clamp
+	// leaves the STORED duration unchanged (a second out-of-range entry at a
+	// bound) this wouldn't recompute, so a plain derived prop would keep
+	// showing the rejected entry. The setters below assign the corrected
+	// string unconditionally, keeping the field and the stored value in
+	// agreement on every edit.
+	let endDisplay = $derived.by(() => {
 		const w = $formData.focusStyle?.focusWindow;
 		if (!w) return '';
 		const s = timeToMinutes(w.start);
 		return s == null ? '' : minutesToTime(s + w.durationMin);
 	});
+	/** Bounded boost by design (docs/ATTENTION_STYLE.md): 30 min to 10 h. */
+	const clampDuration = (d: number) => Math.min(600, Math.max(30, d === 0 ? 30 : d));
 	function setWindowStart(v: string) {
 		const cur = styleOf();
 		if (!cur.focusWindow) return;
-		$formData.focusStyle = { ...cur, focusWindow: { ...cur.focusWindow, start: v } };
+		const s = timeToMinutes(v);
+		const e = timeToMinutes(endDisplay);
+		if (s == null || e == null) {
+			$formData.focusStyle = { ...cur, focusWindow: { ...cur.focusWindow, start: v } };
+			return;
+		}
+		// Moving the start keeps the end anchored (matching how the commitment
+		// range edits), so the duration re-derives from the fixed end, clamped
+		// into bounds; the display snaps along with it.
+		const durationMin = clampDuration((e - s + 1440) % 1440);
+		$formData.focusStyle = { ...cur, focusWindow: { start: v, durationMin } };
+		endDisplay = minutesToTime(s + durationMin);
 	}
 	function setWindowEnd(v: string) {
 		const cur = styleOf();
@@ -122,11 +141,12 @@
 		const s = timeToMinutes(cur.focusWindow.start);
 		const e = timeToMinutes(v);
 		if (s == null || e == null) return;
-		const d = (e - s + 1440) % 1440;
-		// A bounded boost by design (30 min to 10 h); clamping keeps the stored
-		// value and the field display in agreement.
-		const durationMin = Math.min(600, Math.max(30, d === 0 ? 30 : d));
+		const durationMin = clampDuration((e - s + 1440) % 1440);
 		$formData.focusStyle = { ...cur, focusWindow: { ...cur.focusWindow, durationMin } };
+		// Snap the display even when the clamped duration didn't change, so a
+		// repeated out-of-range entry can never leave the field disagreeing
+		// with what Pendi will actually use.
+		endDisplay = minutesToTime(s + durationMin);
 	}
 </script>
 
@@ -176,7 +196,7 @@
 							<div {...props}>
 								<TimeRangeField
 									start={$formData.focusStyle!.focusWindow!.start}
-									end={windowEnd}
+									bind:end={endDisplay}
 									onStartChange={setWindowStart}
 									onEndChange={setWindowEnd}
 									hour12={prefs.current.clock === '12h'}
@@ -184,6 +204,9 @@
 							</div>
 						{/snippet}
 					</Form.Control>
+					<Form.Description>
+						Windows run from 30 minutes up to 10 hours, so the end time snaps to fit.
+					</Form.Description>
 					<Form.FieldErrors />
 				</Form.Field>
 			</div>

@@ -232,6 +232,11 @@
 		);
 	}
 	function setDays(label: string, days: Weekday[]) {
+		// Emptying the row mid-re-pick must keep the picker open even when pin
+		// mode came from a saved profile (byDays set, no segment tap this
+		// session), so record the intent before byDays clears; only the mode
+		// segment or a frequency tap returns the goal to auto-spread.
+		if (!days.length) pinIntent.add(label);
 		$formData.goals = $formData.goals.map((g) => {
 			if (g.label !== label) return g;
 			// Picked days ARE the cadence; empty keeps the pin open on the old count.

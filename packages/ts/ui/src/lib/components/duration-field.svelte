@@ -1,13 +1,17 @@
 <script lang="ts">
+	import { Minus, Plus } from '@lucide/svelte';
 	import Slider from './slider.svelte';
 	import { cn } from '$lib/utils.js';
 
 	/**
 	 * A duration stored as minutes: a slider to feel the range (with the value
-	 * read back as "45 min" / "1h 30m", so no unit guessing) plus a typable
-	 * minutes field for exact entry — the visual control is an accelerator,
-	 * never a gate. min/max/step are enforced on commit so an out-of-range value
-	 * can't stick. Value is a plain number of minutes, bound like any input.
+	 * read back as "45 min" / "1h 30m", so no unit guessing) plus a stepper-style
+	 * typed field — tap − / + to nudge by `step` (real 44px targets, so a
+	 * 45 → 50 tweak never summons the phone keyboard), or type for exact entry.
+	 * The visual controls are accelerators, never a gate. min/max/step are
+	 * enforced on commit so an out-of-range value can't stick. Value is a plain
+	 * number of minutes, bound like any input; `id` lands on the typable field
+	 * (the labelable element), so a `<Label for>` focuses it.
 	 */
 	let {
 		value = $bindable(0),
@@ -61,11 +65,28 @@
 		if (disabled) return;
 		commit(clamp(value + dir * step));
 	}
+
+	const atMin = $derived(value <= min);
+	const atMax = $derived(value >= max);
+
+	// Press-and-hold to repeat, matching the Stepper's feel.
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	let holdInterval: ReturnType<typeof setInterval> | undefined;
+	function startHold(dir: 1 | -1) {
+		nudge(dir);
+		holdTimer = setTimeout(() => {
+			holdInterval = setInterval(() => nudge(dir), 80);
+		}, 400);
+	}
+	function stopHold() {
+		if (holdTimer) clearTimeout(holdTimer);
+		if (holdInterval) clearInterval(holdInterval);
+		holdTimer = holdInterval = undefined;
+	}
 </script>
 
-<div class={cn('flex items-end gap-2', className)}>
+<div class={cn('flex flex-wrap items-end gap-x-2 gap-y-1', className)}>
 	<Slider
-		{id}
 		{min}
 		{max}
 		{step}
@@ -75,17 +96,35 @@
 		aria-label={ariaLabel}
 		{value}
 		onValueChange={(v) => commit(v)}
-		class="min-w-0 flex-1"
+		class="min-w-24 flex-1 basis-24"
 	/>
-	<label
+	<div
 		class={cn(
-			'border-input bg-background focus-within:border-ring focus-within:ring-ring/50 mb-0.5 flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 transition-colors focus-within:ring-[3px]',
+			'border-input bg-background focus-within:border-ring focus-within:ring-ring/50 flex h-11 shrink-0 items-stretch overflow-hidden rounded-xl border transition-colors focus-within:ring-[3px]',
 			disabled && 'pointer-events-none opacity-50'
 		)}
 	>
+		<button
+			type="button"
+			tabindex="-1"
+			aria-label="Decrease"
+			class="text-muted-foreground hover:bg-muted hover:text-foreground flex w-11 items-center justify-center transition-colors disabled:opacity-40"
+			disabled={disabled || atMin}
+			onpointerdown={() => startHold(-1)}
+			onpointerup={stopHold}
+			onpointerleave={stopHold}
+			onpointercancel={stopHold}
+		>
+			<Minus class="size-4" />
+		</button>
 		<input
+			{id}
 			inputmode="numeric"
+			role="spinbutton"
 			aria-label={`${ariaLabel ?? 'Duration'} in minutes`}
+			aria-valuenow={value}
+			aria-valuemin={min}
+			aria-valuemax={max}
 			{disabled}
 			value={String(value)}
 			onchange={onType}
@@ -99,10 +138,25 @@
 					nudge(-1);
 				}
 			}}
-			class="text-foreground w-9 bg-transparent text-right text-sm tabular-nums outline-none"
+			class="text-foreground w-10 bg-transparent text-center text-sm tabular-nums outline-none"
 		/>
-		<span class="text-muted-foreground text-xs">min</span>
-	</label>
+		<span class="text-muted-foreground pointer-events-none flex items-center pr-1 text-xs">
+			min
+		</span>
+		<button
+			type="button"
+			tabindex="-1"
+			aria-label="Increase"
+			class="text-muted-foreground hover:bg-muted hover:text-foreground flex w-11 items-center justify-center transition-colors disabled:opacity-40"
+			disabled={disabled || atMax}
+			onpointerdown={() => startHold(1)}
+			onpointerup={stopHold}
+			onpointerleave={stopHold}
+			onpointercancel={stopHold}
+		>
+			<Plus class="size-4" />
+		</button>
+	</div>
 	{#if name}
 		<input type="hidden" {name} {value} />
 	{/if}

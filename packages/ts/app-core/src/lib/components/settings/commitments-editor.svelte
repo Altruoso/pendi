@@ -4,6 +4,7 @@
 		OnboardingProfile,
 		Commitment,
 		CommitmentType,
+		NatureTag,
 		Weekday,
 		TaskAppeal
 	} from '@pendi/types';
@@ -328,8 +329,17 @@
 			</Label>
 			<ToggleGroup
 				type="multiple"
-				value={(draft.natures ?? []).filter((t) => t !== 'obligation')}
-				onValueChange={(v) => (draft.natures = ['obligation', ...(v as ('social' | 'leisure')[])])}
+				value={(draft.natures ?? []).filter((t) => t === 'social' || t === 'leisure')}
+				onValueChange={(v) => {
+					// Only the rendered tags are editable here; anything else a tool
+					// stored on this commitment (e.g. 'personal') must survive the
+					// rewrite, and 'obligation' is always kept by definition.
+					const chosen = (v as NatureTag[]).filter((t) => t === 'social' || t === 'leisure');
+					const kept = (draft.natures ?? []).filter(
+						(t) => t !== 'social' && t !== 'leisure' && t !== 'obligation'
+					);
+					draft.natures = ['obligation', ...kept, ...chosen];
+				}}
 				class="w-full flex-wrap justify-start gap-1.5"
 				aria-label="Also counts as"
 			>
