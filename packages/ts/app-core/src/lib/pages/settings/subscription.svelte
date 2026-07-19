@@ -197,8 +197,25 @@
 {:else if !subscription.loaded}
 	<div class="rounded-xl border p-4 text-sm text-muted-foreground">Loading your plan…</div>
 {:else if !subscription.aiEntitled}
-	<div class="rounded-xl border p-6">
-		<AiUpsell />
+	<div class="space-y-4">
+		<!-- Where the user stands today, before any pitch — mirrors the entitled
+		     plan card's structure, in neutral tones. -->
+		<div class="rounded-xl border p-4">
+			<div class="flex items-center gap-3">
+				<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+					<CreditCard class="size-5" />
+				</span>
+				<div>
+					<p class="font-medium">Free plan</p>
+					<p class="text-sm text-muted-foreground">
+						All of Pendi's planning, no AI. Nothing is billed.
+					</p>
+				</div>
+			</div>
+		</div>
+		<div class="rounded-xl border p-6">
+			<AiUpsell />
+		</div>
 	</div>
 {:else}
 	<div class="space-y-4">
