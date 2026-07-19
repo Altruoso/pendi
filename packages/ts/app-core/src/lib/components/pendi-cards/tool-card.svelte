@@ -17,6 +17,7 @@
 		onConfirm,
 		onCancel,
 		onEditPreview,
+		onEditPreviewForm,
 		onPickMedia,
 		live = true
 	}: {
@@ -26,6 +27,8 @@
 		onConfirm?: () => void;
 		onCancel?: () => void;
 		onEditPreview?: () => void;
+		/** Preview "Edit in form" — hand the proposal to the manual editor. */
+		onEditPreviewForm?: (req: LifeEditRequest) => void;
 		/** Picker-card action — add the tapped tile's title to the library. */
 		onPickMedia?: (index: number) => void;
 		/** Only the latest unanswered preview/picker is interactive. */
@@ -40,7 +43,14 @@
 {:else if tool.card?.kind === 'removed'}
 	<RemovedCard card={tool.card} />
 {:else if tool.card?.kind === 'preview'}
-	<PreviewCard card={tool.card} {onConfirm} {onCancel} onEdit={onEditPreview} {live} />
+	<PreviewCard
+		card={tool.card}
+		{onConfirm}
+		{onCancel}
+		onAskPendi={onEditPreview}
+		onEditForm={onEditPreviewForm}
+		{live}
+	/>
 {:else if tool.card?.kind === 'media_picker'}
 	<MediaPickerCard card={tool.card} onPick={onPickMedia} {live} />
 {:else}
