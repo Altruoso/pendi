@@ -20,6 +20,7 @@
 		type Icon as LucideIcon
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { api } from '$lib/api.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';
@@ -108,20 +109,20 @@
 	// into the shared per-day counter (a Tracker over this amenity fills itself).
 	// Amenities have no id — keyed by `label` (renaming orphans history, acceptable).
 	// Only on the live Life tab (`title`), never onboarding. Additive by design.
-	let marking = $state<Set<string>>(new Set());
-	let markedToday = $state<Set<string>>(new Set());
+	const marking = new SvelteSet<string>();
+	const markedToday = new SvelteSet<string>();
 	async function markUsed(a: Amenity) {
 		if (marking.has(a.label)) return;
-		marking = new Set(marking).add(a.label);
+		marking.add(a.label);
 		try {
 			await api.markActivity({ system: 'amenity', ref: a.label });
 			trackerState.invalidateSignal('amenity', a.label);
-			markedToday = new Set(markedToday).add(a.label);
+			markedToday.add(a.label);
 			toast.success(`Marked ${a.label} used today`);
 		} catch {
 			toast.error("Couldn't log that just now.");
 		} finally {
-			marking = new Set([...marking].filter((x) => x !== a.label));
+			marking.delete(a.label);
 		}
 	}
 

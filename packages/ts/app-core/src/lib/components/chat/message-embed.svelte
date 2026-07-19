@@ -61,6 +61,7 @@
 	{#if embed.siteName || embed.title || embed.description}
 		<div class="px-2.5 py-2">
 			{#if embed.title}
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- external embed URL, opens in a new tab -->
 				<a
 					href={embed.url}
 					target="_blank"
@@ -69,6 +70,7 @@
 				>
 					{embed.title}
 				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{/if}
 			{#if embed.description && !embed.embedUrl}
 				<p class="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
