@@ -17,6 +17,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { runtime } from '$lib/runtime.js';
 	import {
 		subscription,
 		startCheckout,
@@ -76,6 +77,31 @@
 
 	let config = $state<PublicBillingConfig | null>(null);
 	let starting = $state(false);
+	// Checkout is running OUTSIDE this screen: the native shell opened Dodo in
+	// the SYSTEM browser and the app never navigated. The screen must not sit
+	// offering a trial the user is mid-purchase on — it waits, watches the
+	// entitlement, and continues on its own the moment it lands.
+	let awaitingExternal = $state(false);
+
+	// Continue automatically when the entitlement arrives while waiting. The
+	// stores are already wired to notice: the `subscription.changed` SSE, the
+	// focus/visibility re-hydrate (returning from the browser focuses the app),
+	// and the poll below for the window-never-refocused corner. Gated to the
+	// external wait so the mount-time self-skip stays the one silent path.
+	$effect(() => {
+		if (!awaitingExternal || !subscription.aiEntitled) return;
+		// An in-place redeem owns its own toast + finish — don't double up when
+		// a code is entered while the browser checkout is still open.
+		if (redeeming) return;
+		toast.success('Pendi AI is on.');
+		subscription.celebrateOnEntitlement();
+		fireDone();
+	});
+	$effect(() => {
+		if (!awaitingExternal) return;
+		const t = setInterval(() => void subscription.hydrate(), 4000);
+		return () => clearInterval(t);
+	});
 	let codeOpen = $state(false);
 	let code = $state('');
 	let redeeming = $state(false);
@@ -305,8 +331,11 @@
 			// `onboarding` origin → the return screen celebrates, then re-enters the
 			// wizard, never yanking a first-time user off to the Pendi tab.
 			await startCheckout('pendi', 'onboarding');
-			// startCheckout navigates to hosted checkout on success; it returns here
-			// only if nothing opened.
+			// On web, startCheckout navigates this tab to hosted checkout — nothing
+			// runs past here. On native it opened the SYSTEM browser and we're
+			// still on screen: switch to the waiting state so the CTA can't go
+			// stale (or mint a second checkout) while the purchase completes.
+			if (runtime.openExternal()) awaitingExternal = true;
 		} catch (e) {
 			if (e instanceof StorePurchaseBlockedError) {
 				// A DIFFERENT method owns the sub: purchaseFromStore hydrated before
@@ -319,6 +348,24 @@
 		} finally {
 			starting = false;
 		}
+	}
+
+	/** Re-open the browser checkout from the waiting card. The purchase may have
+	 *  JUST completed (this client's view lags the server by a few seconds), so
+	 *  re-read first: a paid user gets continued by the entitle-effect above,
+	 *  never a second checkout — or worse, an unrequested billing-portal tab
+	 *  (startCheckout's already-subscribed path opens the portal). */
+	async function reopen() {
+		starting = true;
+		try {
+			await subscription.hydrate();
+			if (subscription.aiEntitled) return; // the entitle-effect takes it from here
+		} catch {
+			/* stale view is fine; worst case the server 409s below */
+		} finally {
+			starting = false;
+		}
+		await trial();
 	}
 
 	/** Mandatory store affordance: reattach a sub this store account already has
@@ -545,33 +592,59 @@
 						<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
 					</div>
 				{/if}
-				<Button
-					class="w-full"
-					onclick={trial}
-					disabled={starting || !config || (storeClient && !offer)}
-				>
-					{#if starting}
-						{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
-					{:else if offerPending}
-						Checking the store…
-					{:else if exhausted}
-						Subscribe for {price}/{interval}
-					{:else if resuming}
-						Resume free trial
-					{:else}
-						Start {trialDays}-day free trial
-					{/if}
-				</Button>
-				{#if !offerPending}
-					<p class="text-center text-xs text-muted-foreground">
-						{#if exhausted}
-							{storeClient
-								? `Cancel anytime in your ${storeName} subscriptions.`
-								: 'Cancel anytime in Settings.'}
+				{#if awaitingExternal}
+					<!-- Checkout continues in the system browser; this screen follows
+					     the entitlement (SSE / focus re-hydrate / poll) and moves on
+					     by itself. "Maybe later" below stays live the whole time. -->
+					<div role="status" class="space-y-2 rounded-lg border p-4 text-center">
+						<div class="flex items-center justify-center gap-2.5">
+							<div
+								class="size-4 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+								aria-hidden="true"
+							></div>
+							<p class="text-sm font-medium">Finishing up in your browser</p>
+						</div>
+						<p class="text-xs text-muted-foreground">
+							Complete the checkout there. This screen continues on its own the moment it's done.
+						</p>
+						<button
+							type="button"
+							class="mx-auto block text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+							onclick={reopen}
+							disabled={starting}
+						>
+							{starting ? 'Opening checkout…' : 'Reopen checkout'}
+						</button>
+					</div>
+				{:else}
+					<Button
+						class="w-full"
+						onclick={trial}
+						disabled={starting || !config || (storeClient && !offer)}
+					>
+						{#if starting}
+							{storeClient ? 'Waiting for the store…' : 'Opening checkout…'}
+						{:else if offerPending}
+							Checking the store…
+						{:else if exhausted}
+							Subscribe for {price}/{interval}
+						{:else if resuming}
+							Resume free trial
 						{:else}
-							No charge today. Cancel anytime.
+							Start {trialDays}-day free trial
 						{/if}
-					</p>
+					</Button>
+					{#if !offerPending}
+						<p class="text-center text-xs text-muted-foreground">
+							{#if exhausted}
+								{storeClient
+									? `Cancel anytime in your ${storeName} subscriptions.`
+									: 'Cancel anytime in Settings.'}
+							{:else}
+								No charge today. Cancel anytime.
+							{/if}
+						</p>
+					{/if}
 				{/if}
 				{#if storeClient}
 					<button
