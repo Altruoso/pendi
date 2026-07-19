@@ -100,7 +100,11 @@
 	 *  `undefined` = still loading (a server-only signal on device folds to an
 	 *  empty series in the store — a calm empty track, never an error). */
 	function rowSeries(raw: Tracker): Record<string, number> | undefined {
-		const t = trackerWithSignal(raw);
+		// Read through the per-id cache: optimistic day logs (the dashboard
+		// widget's tap-to-log in this same session) land there first, so the
+		// row can never show an older number than the widget. list() primes
+		// the cache, so resolve() costs no extra fetch here.
+		const t = trackerWithSignal(trackerState.resolve(raw.id) ?? raw);
 		if (t.source !== 'derived') return t.data.counts;
 		const s = simpleSignal(t);
 		if (s) return trackerState.signalSeries(s.system, s.metric, s.ref, from, end);
@@ -151,12 +155,13 @@
 				{@const expanded = expandedId === t.id}
 				<div class="rounded-xl border">
 					<div class="flex items-center gap-1 p-3">
-						<!-- The row itself is the expand affordance: tap for the fuller trend. -->
+						<!-- The row itself is the expand affordance: tap for the fuller trend.
+						     Named by its own content (name, source, mini) — aria-expanded
+						     carries the open/closed state. -->
 						<button
 							type="button"
-							class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+							class="-m-1.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-accent/40 active:bg-accent/60"
 							aria-expanded={expanded}
-							aria-label="{expanded ? 'Collapse' : 'Expand'} {t.name} trend"
 							onclick={() => toggleExpand(t.id)}
 						>
 							<span class="text-lg leading-none">{t.emoji ?? '📊'}</span>

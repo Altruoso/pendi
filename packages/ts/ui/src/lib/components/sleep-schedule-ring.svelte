@@ -1,19 +1,31 @@
 <script lang="ts">
 	import { cn } from '$lib/utils.js';
-	import { timeToMinutes, minutesToTime, formatSpan } from './clock-range-dial.svelte';
-
-	const DAY = 1440;
+	import {
+		DAY,
+		wrapDay,
+		timeToMinutes,
+		minutesToTime,
+		formatSpan,
+		formatClock,
+		dialPolar,
+		dialArc,
+		dialPointerToMinutes,
+		dialKeyDelta,
+		DIAL_HANDLE_FOCUS
+	} from './dial-core.js';
+	import DialTicks from './dial-ticks.svelte';
 
 	/**
 	 * The device-free sleep graph: a 24h ring that draws the night as ONE soft
 	 * crescent from sleep to wake (overnight-aware — a night crossing midnight is
 	 * still a single continuous arc), with a live "7h 30m in bed" centre readout.
-	 * Composes the clock-range-dial's time math (canonical "HH:mm" in/out) and
-	 * mirrors its drag + keyboard slider mechanics, adding what a night needs: a
-	 * soft target band (the stretch of ring that would hold `targetMin` ending at
-	 * wake) and a warm caption comparing the night to that target. The target is
-	 * a gentle guide, never a red or failing state. Generic: the caller computes
-	 * `targetMin` however it likes; nothing here knows about profiles or engines.
+	 * Delegates all time math, geometry and drag/keyboard slider mechanics to
+	 * dial-core (shared with the clock-range-dial, so the dials never drift
+	 * apart), adding what a night needs: a soft target band (the stretch of ring
+	 * that would hold `targetMin` ending at wake) and a warm caption comparing
+	 * the night to that target. The target is a gentle guide, never a red or
+	 * failing state. Generic: the caller computes `targetMin` however it likes;
+	 * nothing here knows about profiles or engines.
 	 */
 	// 'aria-label' is renamed to ariaLabel and rendered on the svg; the rule can't see through the rename.
 	// eslint-disable-next-line svelte/no-unused-props
@@ -51,17 +63,6 @@
 		class?: string;
 	} = $props();
 
-	/** "23:30" → "11:30 PM" when hour12 display is on; canonical otherwise. */
-	function fmtClock(t: string): string {
-		if (!hour12) return t;
-		const min = timeToMinutes(t);
-		const h = Math.floor(min / 60);
-		const m = min % 60;
-		const meridiem = h < 12 ? 'AM' : 'PM';
-		const h12 = h % 12 === 0 ? 12 : h % 12;
-		return `${h12}:${String(m).padStart(2, '0')} ${meridiem}`;
-	}
-
 	const cx = $derived(size / 2);
 	const cy = $derived(size / 2);
 	const R = $derived(size / 2 - 24);
@@ -69,33 +70,13 @@
 	const sleepMin = $derived(timeToMinutes(sleep));
 	const wakeMin = $derived(timeToMinutes(wake));
 	/** The night's length: forward from sleep to wake, wrapping across midnight. */
-	const span = $derived((((wakeMin - sleepMin) % DAY) + DAY) % DAY);
+	const span = $derived(wrapDay(wakeMin - sleepMin));
 
-	function polar(r: number, min: number): [number, number] {
-		const a = (min / DAY) * Math.PI * 2 - Math.PI / 2;
-		return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-	}
-	function arc(r: number, a: number, b: number): string {
-		const [x1, y1] = polar(r, a);
-		const [x2, y2] = polar(r, b);
-		const sweep = (((b - a) % DAY) + DAY) % DAY;
-		const large = sweep > DAY / 2 ? 1 : 0;
-		return `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`;
-	}
+	const polar = (r: number, min: number) => dialPolar(size, r, min);
+	const arc = (r: number, a: number, b: number) => dialArc(size, r, a, b);
 
 	let svgEl = $state<SVGSVGElement | null>(null);
 	let dragging = $state<null | 'sleep' | 'wake'>(null);
-
-	function pointerToMinutes(e: PointerEvent): number {
-		if (!svgEl) return 0;
-		const rect = svgEl.getBoundingClientRect();
-		const x = ((e.clientX - rect.left) / rect.width) * size;
-		const y = ((e.clientY - rect.top) / rect.height) * size;
-		let a = Math.atan2(y - cy, x - cx) + Math.PI / 2;
-		if (a < 0) a += Math.PI * 2;
-		const m = Math.round(((a / (Math.PI * 2)) * DAY) / minuteStep) * minuteStep;
-		return ((m % DAY) + DAY) % DAY;
-	}
 
 	function emit(which: 'sleep' | 'wake', min: number) {
 		if (which === 'sleep') onChange?.({ sleep: minutesToTime(min), wake });
@@ -110,34 +91,37 @@
 	}
 	function onMove(e: PointerEvent) {
 		if (!dragging) return;
-		emit(dragging, pointerToMinutes(e));
+		emit(dragging, dialPointerToMinutes(svgEl, size, minuteStep, e));
 	}
 	function onUp() {
 		dragging = null;
 	}
 	function onKey(which: 'sleep' | 'wake', e: KeyboardEvent) {
 		if (!interactive) return;
+		const d = dialKeyDelta(e, minuteStep);
+		if (!d) return;
+		e.preventDefault();
 		const cur = which === 'sleep' ? sleepMin : wakeMin;
-		let d = 0;
-		if (e.key === 'ArrowUp' || e.key === 'ArrowRight') d = minuteStep;
-		else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') d = -minuteStep;
-		if (d) {
-			e.preventDefault();
-			emit(which, (((cur + d) % DAY) + DAY) % DAY);
-		}
+		emit(which, wrapDay(cur + d));
 	}
 
-	const ticks = $derived(Array.from({ length: 24 }, (_, h) => h));
 	const sleepPos = $derived(polar(R, sleepMin));
 	const wakePos = $derived(polar(R, wakeMin));
 	// The soft target band: the stretch of night that would hold `targetMin`,
 	// anchored to end at wake — so the band's far edge shows roughly where
 	// falling asleep would land the whole target. A guide, not a grade.
-	const bandStart = $derived(
-		targetMin != null ? (((wakeMin - targetMin) % DAY) + DAY) % DAY : null
-	);
+	const bandStart = $derived(targetMin != null ? wrapDay(wakeMin - targetMin) : null);
 	// A little moon riding the middle of the night, just inside the crescent.
-	const moonPos = $derived(polar(R - 26, (sleepMin + span / 2) % DAY));
+	const moonPos = $derived(polar(R - 26, wrapDay(sleepMin + span / 2)));
+
+	/** A gap as "50m" / "1h 30m" — never a stopwatch-y "0h 50m" in a caption
+	 *  meant to read like a person. */
+	function formatGap(min: number): string {
+		const h = Math.floor(min / 60);
+		const m = min % 60;
+		if (h === 0) return `${m}m`;
+		return m ? `${h}h ${m}m` : `${h}h`;
+	}
 
 	// The warm read on the night vs the target. Encouraging in every branch —
 	// more rest is never scolded and less is never a failure.
@@ -149,7 +133,7 @@
 		if (diff > 90) return `Well past your ${t}. Enjoy the slow mornings.`;
 		if (diff > 0) return `A bit past your ${t}. Rest is never wasted.`;
 		if (diff >= -45) return `Just shy of your ${t}. Close.`;
-		return `${formatSpan(-diff)} under your ${t}. More is there whenever you want it.`;
+		return `${formatGap(-diff)} under your ${t}. More is there whenever you want it.`;
 	});
 </script>
 
@@ -167,32 +151,7 @@
 	>
 		<circle {cx} {cy} r={R + 14} class="fill-card stroke-border" stroke-width="1.5" />
 
-		{#each ticks as h (h)}
-			{@const outer = R + 14}
-			{@const inner = h % 6 === 0 ? R + 6 : R + 10}
-			{@const [x1, y1] = polar(outer, h * 60)}
-			{@const [x2, y2] = polar(inner, h * 60)}
-			<line
-				{x1}
-				{y1}
-				{x2}
-				{y2}
-				class={h % 6 === 0 ? 'stroke-muted-foreground' : 'stroke-border'}
-				stroke-width={h % 6 === 0 ? 1.5 : 1}
-			/>
-			{#if h % 6 === 0}
-				{@const [lx, ly] = polar(R - 6, h * 60)}
-				<text
-					x={lx}
-					y={ly}
-					text-anchor="middle"
-					dominant-baseline="central"
-					class="fill-muted-foreground text-[9px]"
-				>
-					{h === 0 ? '0' : h}
-				</text>
-			{/if}
-		{/each}
+		<DialTicks {size} {R} />
 
 		<!-- Full ring track, the soft target band beneath, then the night. -->
 		<path
@@ -266,8 +225,8 @@
 					aria-valuemin={0}
 					aria-valuemax={DAY - 1}
 					aria-valuenow={sleepMin}
-					aria-valuetext={fmtClock(sleep)}
-					class="fill-card stroke-primary cursor-grab outline-none focus-visible:ring-4 focus-visible:ring-[var(--ring)]/40"
+					aria-valuetext={formatClock(sleep, hour12)}
+					class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
 					stroke-width="2.5"
 					onkeydown={(e) => onKey('sleep', e)}
 				/>
@@ -290,8 +249,8 @@
 					aria-valuemin={0}
 					aria-valuemax={DAY - 1}
 					aria-valuenow={wakeMin}
-					aria-valuetext={fmtClock(wake)}
-					class="fill-card stroke-primary cursor-grab outline-none focus-visible:ring-4 focus-visible:ring-[var(--ring)]/40"
+					aria-valuetext={formatClock(wake, hour12)}
+					class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
 					stroke-width="2.5"
 					onkeydown={(e) => onKey('wake', e)}
 				/>
@@ -324,10 +283,10 @@
 		aria-hidden={interactive ? 'true' : undefined}
 	>
 		<span class="font-medium text-foreground">{sleepLabel}</span>
-		{fmtClock(sleep)}
+		{formatClock(sleep, hour12)}
 		<span class="px-1 text-border">·</span>
 		<span class="font-medium text-foreground">{wakeLabel}</span>
-		{fmtClock(wake)}
+		{formatClock(wake, hour12)}
 	</p>
 	{#if targetCaption}
 		<p class="mt-1 max-w-[28ch] text-center text-xs text-muted-foreground">{targetCaption}</p>
