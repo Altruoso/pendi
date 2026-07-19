@@ -202,10 +202,11 @@ export const markWatchedTool: LlmTool = {
         summary: `"${found.title}" is no longer tracked`,
       };
     }
-    // A completed title closes its linked pursuit too (same rule the manual
-    // paths run through the engine mirror) — never a stranded active card.
-    // An un-completed mark just surfaces the active pursuit so the model
-    // keeps its counter in step.
+    // A completed title closes its linked pursuit too, and an explicit
+    // completed:false reopens a done one (same symmetric rule the manual
+    // paths run through the engine mirror) — never a stranded card either
+    // way. An un-completed mark just surfaces the active pursuit so the
+    // model keeps its counter in step.
     const pursuitRows = await ctx.pursuits.list(ctx.userId).catch(() => []);
     const linkedOpen = pursuitRows.find(
       (p) => p.mediaId === found.id && p.status !== "done",
@@ -215,11 +216,21 @@ export const markWatchedTool: LlmTool = {
         .update(ctx.userId, linkedOpen.id, { status: "done" })
         .catch(() => undefined);
     }
+    const linkedDone = pursuitRows.find(
+      (p) => p.mediaId === found.id && p.status === "done",
+    );
+    const explicitReopen =
+      req.completed === false && !!found.completedAt && !updated.completedAt;
+    if (linkedDone && explicitReopen) {
+      await ctx.pursuits
+        .update(ctx.userId, linkedDone.id, { status: "active" })
+        .catch(() => undefined);
+    }
     const linked = updated.completedAt
       ? undefined
-      : pursuitRows.find(
+      : (pursuitRows.find(
           (p) => p.mediaId === found.id && p.status === "active",
-        );
+        ) ?? (explicitReopen ? linkedDone : undefined));
     const watchedNow = updated.watchedEpisodes.length;
     const caughtUp =
       !updated.completedAt &&

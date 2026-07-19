@@ -103,10 +103,12 @@ export interface HealTrackedOptions {
   /** Injectable clock for the status TTL + settle stamps (tests). */
   nowIso?: string;
   /**
-   * Called when the heal itself resolves a row's completion: the run settled
-   * (or arrived settled) under full watched coverage, so the shared watched
-   * rule stamped `completedAt` on the row this callback receives. A caught-up
+   * Called when the heal itself resolves a row's completion: a KNOWN open
+   * run settled under full watched coverage, so the shared watched rule
+   * stamped `completedAt` on the row this callback receives. A caught-up
    * user makes no further patch, so without this the shelf never resolves.
+   * Never fires without that open-to-settled transition — a status-null
+   * fully-watched row is an explicit reopen, not a pending completion.
    * The caller persists the stamp (and keeps any linked pursuit in step).
    */
   complete?: (row: TrackedMedia) => Promise<unknown>;
@@ -149,25 +151,50 @@ export async function healTrackedCounts(
       const answer = await detail(row.provider, row.externalId, row.kind).catch(
         () => null,
       );
-      if (!answer) continue;
-      const merged = mediaMetaFromDetail(row, answer);
-      // Record the probe even when it changed nothing, so open-run re-checks
-      // are TTL-throttled instead of firing on every read.
       const stamp = STATUS_KINDS.has(row.kind)
         ? { statusCheckedAt: nowIso }
         : null;
+      if (!answer) {
+        // A failed/unanswerable probe still counts as a check: an outage or
+        // 429 window must not re-walk every pending row through the pool on
+        // each read. Accepted staleness: a run that settles behind the
+        // outage is noticed one TTL later. Count-less rows are skipped —
+        // their eager count heal ignores the stamp, so writing one would be
+        // churn without throttle.
+        if (stamp && row.meta?.episodes != null) {
+          const meta = { ...row.meta, ...stamp };
+          await persist(row, meta).catch(() => undefined);
+          out[i] = { ...row, meta };
+        }
+        continue;
+      }
+      const merged = mediaMetaFromDetail(row, answer);
+      // Record the probe even when it changed nothing, so open-run re-checks
+      // are TTL-throttled instead of firing on every read.
       if (!merged && !stamp) continue;
       const meta = { ...(merged ?? row.meta), ...(stamp ?? {}) };
       let healed: TrackedMedia = { ...row, meta };
       // The run settled while the user was already fully caught up: resolve
       // the completion right here via the shared watched rule — no further
-      // watch patch is coming to trigger it.
+      // watch patch is coming to trigger it. ONLY a genuine open-to-settled
+      // transition may do this: a status-null row that is fully watched yet
+      // un-completed is almost certainly an explicit user reopen (the write
+      // rule would have auto-completed it otherwise), and a probe that never
+      // learned a status has settled nothing — a background read must not
+      // override either.
+      const wasOpen =
+        row.meta?.releaseStatus === "ongoing" ||
+        row.meta?.releaseStatus === "upcoming";
+      const nowSettled =
+        healed.meta?.releaseStatus != null &&
+        seriesCanAutoComplete(healed.meta);
       if (
         options.complete &&
+        wasOpen &&
+        nowSettled &&
         healed.completedAt == null &&
         healed.meta?.episodes != null &&
-        healed.watchedEpisodes.length >= healed.meta.episodes &&
-        seriesCanAutoComplete(healed.meta)
+        healed.watchedEpisodes.length >= healed.meta.episodes
       ) {
         const resolved = resolveWatchedPatch(healed, {}, nowIso);
         if (resolved.completedAt) {

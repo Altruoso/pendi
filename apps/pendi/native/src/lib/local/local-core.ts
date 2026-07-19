@@ -215,10 +215,13 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		// Same rule as the server's PursuitsService: a media-linked pursuit
 		// logs against its honest finish line, so a machine-aimed open-run
 		// total (the cour count) can be caught up to but never completed at.
-		const linkedMeta = pursuit.mediaId
-			? (await repos.trackedMedia.listByUser(LOCAL_USER)).find((m) => m.id === pursuit.mediaId)
-					?.meta
-			: undefined;
+		// A total re-aimed in THIS request is the user's own word, so the
+		// heuristic stands down for it, exactly like hosted.
+		const linkedMeta =
+			input.total == null && pursuit.mediaId
+				? (await repos.trackedMedia.listByUser(LOCAL_USER)).find((m) => m.id === pursuit.mediaId)
+						?.meta
+				: undefined;
 		const delta = input.delta ?? (input.current ?? 0) - pursuit.progress.current;
 		const next = engine.applyProgressLogWithMedia(
 			pursuit,

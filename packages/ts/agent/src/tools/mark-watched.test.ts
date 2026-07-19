@@ -180,6 +180,31 @@ describe("mark_watched", () => {
     expect(out.result).not.toHaveProperty("linkedPursuit");
   });
 
+  it("explicit completed:false reactivates the linked done pursuit", async () => {
+    const { ctx, updatePursuit } = fakeCtx(
+      [
+        frieren({
+          watchedEpisodes: [1, 2, 3, 4],
+          meta: { episodes: 4 },
+          completedAt: "2026-07-10T00:00:00.000Z",
+        }),
+      ],
+      [{ id: "p1", title: "Frieren", mediaId: "m1", status: "done" }],
+    );
+    const out = await markWatchedTool.run(ctx, {
+      mediaId: "m1",
+      completed: false,
+      confirm: true,
+    });
+    expect(updatePursuit).toHaveBeenCalledWith("u1", "p1", {
+      status: "active",
+    });
+    // The reopened pursuit is surfaced so the model keeps it in step.
+    expect(out.result).toMatchObject({
+      linkedPursuit: { id: "p1", title: "Frieren" },
+    });
+  });
+
   it("never describes a settled run as still airing", async () => {
     // A finished show reopened at full coverage is just fully watched.
     const { ctx } = fakeCtx([

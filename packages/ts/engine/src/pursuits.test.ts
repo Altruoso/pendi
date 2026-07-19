@@ -360,6 +360,24 @@ describe("syncPursuitFromMedia", () => {
       syncPursuitFromMedia(p, mediaRow({ watched: [1, 2, 3, 4, 5] }), AT),
     ).toBeNull();
   });
+
+  it("an explicit reopen reactivates the linked done pursuit — and only then", () => {
+    const done = show({
+      mediaId: "m1",
+      status: "done",
+      completedAt: "2026-06-09T00:00:00Z",
+      progress: { unit: "episodes", current: 5, minPerUnit: 24 },
+    });
+    const row = mediaRow({ watched: [1, 2, 3, 4, 5], episodes: 12 });
+    const reopened = syncPursuitFromMedia(done, row, AT, {
+      explicitReopen: true,
+    });
+    expect(reopened?.status).toBe("active");
+    expect(reopened?.completedAt).toBeUndefined();
+    // Without the caller's word, a done pursuit beside an un-completed row is
+    // legitimate (a reached catch-up target) — never inferred, never undone.
+    expect(syncPursuitFromMedia(done, row, AT)).toBeNull();
+  });
 });
 
 describe("comfort games", () => {

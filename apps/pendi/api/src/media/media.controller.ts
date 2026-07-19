@@ -87,12 +87,14 @@ export class MediaController {
 
   /**
    * Mirror a media row's watched state onto its linked pursuit (if any) via
-   * the shared engine rule: episode/chapter deltas are credited, and a
-   * completed title closes the pursuit too — never a stranded active card.
+   * the shared engine rule: episode/chapter deltas are credited, a completed
+   * title closes the pursuit too — never a stranded active card — and an
+   * explicit completed:false reopens a done one (`explicitReopen`).
    */
   private async mirrorToPursuit(
     userId: string,
     media: TrackedMedia,
+    options: { explicitReopen?: boolean } = {},
   ): Promise<void> {
     const pursuit = await this.pursuitRepo.byMediaId(userId, media.id);
     if (!pursuit) return;
@@ -100,6 +102,7 @@ export class MediaController {
       pursuit,
       media,
       new Date().toISOString(),
+      options,
     );
     if (!mirrored) return;
     await this.pursuitRepo.patch(userId, pursuit.id, {
@@ -171,8 +174,14 @@ export class MediaController {
     );
     if (!updated) throw new NotFoundException('Not tracking that');
     // Mirror the shared watched state onto the linked pursuit (if any): a
-    // mark here moves its progress + log, and completing the title closes it.
-    await this.mirrorToPursuit(userId, updated);
+    // mark here moves its progress + log, completing the title closes it,
+    // and an explicit reopen reactivates it.
+    await this.mirrorToPursuit(userId, updated, {
+      explicitReopen:
+        parsed.data.completed === false &&
+        !!row.completedAt &&
+        !updated.completedAt,
+    });
     return updated;
   }
 

@@ -358,6 +358,11 @@ export function pursuitCurrentFromWatched(
  * watched-count delta (episode/chapter pursuits), and carry a completion
  * across regardless of unit — a title marked done (explicitly, or because its
  * settled run got fully watched) leaves no active pursuit stranded behind it.
+ * The mirror is symmetric for the user's word: pass `explicitReopen` when the
+ * patch carried completed:false against a completed row, and a done linked
+ * pursuit reactivates too. (Only the caller knows that transition — a done
+ * pursuit beside an un-completed row is otherwise legitimate, e.g. a reached
+ * catch-up target — so it can never be inferred from the row alone.)
  * Returns `null` when nothing changes. The one rule the REST controller, the
  * on-device media path, and the read-time settle heal all share.
  */
@@ -365,6 +370,7 @@ export function syncPursuitFromMedia(
   p: Pursuit,
   media: Pick<TrackedMedia, "watchedEpisodes" | "completedAt" | "meta">,
   at: string,
+  options: { explicitReopen?: boolean } = {},
 ): Pursuit | null {
   const synced = pursuitCurrentFromWatched(
     p,
@@ -379,6 +385,9 @@ export function syncPursuitFromMedia(
       status: "done",
       completedAt: base.completedAt ?? media.completedAt,
     };
+  }
+  if (!media.completedAt && options.explicitReopen && base.status === "done") {
+    return { ...base, status: "active", completedAt: undefined };
   }
   return synced;
 }

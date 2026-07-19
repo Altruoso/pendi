@@ -282,6 +282,79 @@ describe("healTrackedCounts", () => {
     expect(needsMediaCountHeal(behind, NOW)).toBe(false);
   });
 
+  it("never completes without a genuine open-to-settled transition", async () => {
+    // A status-null row that is fully watched yet un-completed only arises
+    // from an explicit reopen (the write rule auto-completes that state), so
+    // learning 'finished' on a background read must not undo the user's word.
+    const reopened = media({
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3 },
+    });
+    const detail = vi.fn(async () => ({
+      episodes: 3,
+      releaseStatus: "finished" as const,
+    }));
+    const persist = vi.fn(async () => undefined);
+    const complete = vi.fn(async (_row: TrackedMedia) => undefined);
+
+    const [healed] = await healTrackedCounts([reopened], detail, persist, {
+      nowIso: NOW,
+      complete,
+    });
+
+    expect(healed.meta?.releaseStatus).toBe("finished");
+    expect(healed.completedAt).toBeUndefined();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("never completes while the status is still unknown after the probe", async () => {
+    // The provider answered, but with no mappable status: nothing settled,
+    // so nothing completes — on a status-null row OR a known open run.
+    const statusNull = media({
+      id: "a",
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3 },
+    });
+    const openRun = media({
+      id: "b",
+      externalId: "x2",
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3, releaseStatus: "ongoing" },
+    });
+    const detail = vi.fn(async () => ({ episodes: 3 }));
+    const complete = vi.fn(async (_row: TrackedMedia) => undefined);
+
+    const healed = await healTrackedCounts(
+      [statusNull, openRun],
+      detail,
+      async () => undefined,
+      { nowIso: NOW, complete },
+    );
+
+    expect(complete).not.toHaveBeenCalled();
+    expect(healed[0].completedAt).toBeUndefined();
+    expect(healed[1].completedAt).toBeUndefined();
+    // Both probes were recorded, so neither re-walks the pool until the TTL.
+    expect(needsMediaCountHeal(healed[0], NOW)).toBe(false);
+    expect(needsMediaCountHeal(healed[1], NOW)).toBe(false);
+  });
+
+  it("records a FAILED status probe too, so an outage doesn't re-walk the pool", async () => {
+    const row = media({ meta: { episodes: 12 } }); // status-null probe trigger
+    const detail = vi.fn(async () => null); // outage / 429 / no detail API
+    const persist = vi.fn(async () => undefined);
+
+    const [healed] = await healTrackedCounts([row], detail, persist, {
+      nowIso: NOW,
+    });
+
+    expect(persist).toHaveBeenCalledWith(row, {
+      episodes: 12,
+      statusCheckedAt: NOW,
+    });
+    expect(needsMediaCountHeal(healed, NOW)).toBe(false);
+  });
+
   it("caps concurrent detail lookups at the pool size", async () => {
     const rows = Array.from({ length: 12 }, (_, i) =>
       media({ id: `r${i}`, externalId: `x${i}` }),

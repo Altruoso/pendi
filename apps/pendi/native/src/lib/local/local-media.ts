@@ -115,13 +115,17 @@ export function makeLocalMedia(
 	/**
 	 * Mirror a media row's watched state onto its linked pursuit (if any) via
 	 * the shared engine rule — the same sync MediaController runs, so hosted
-	 * and on-device stay in step: episode marks credit the pursuit, and a
-	 * completed title closes it instead of stranding an active card.
+	 * and on-device stay in step: episode marks credit the pursuit, a
+	 * completed title closes it instead of stranding an active card, and an
+	 * explicit completed:false reopens a done one.
 	 */
-	async function mirrorToPursuit(media: TrackedMedia): Promise<void> {
+	async function mirrorToPursuit(
+		media: TrackedMedia,
+		options: { explicitReopen?: boolean } = {}
+	): Promise<void> {
 		const pursuit = await repos.pursuits.byMediaId(LOCAL_USER, media.id);
 		if (!pursuit) return;
-		const mirrored = engine.syncPursuitFromMedia(pursuit, media, new Date().toISOString());
+		const mirrored = engine.syncPursuitFromMedia(pursuit, media, new Date().toISOString(), options);
 		if (!mirrored) return;
 		await repos.pursuits.patch(LOCAL_USER, pursuit.id, {
 			progress: mirrored.progress,
@@ -228,7 +232,9 @@ export function makeLocalMedia(
 				{ captureDay: core.todayStr() }
 			);
 			if (!updated) throw new Error('Not tracking that');
-			await mirrorToPursuit(updated);
+			await mirrorToPursuit(updated, {
+				explicitReopen: input.completed === false && !!row.completedAt && !updated.completedAt
+			});
 			return updated;
 		},
 
