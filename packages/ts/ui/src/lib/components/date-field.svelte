@@ -1,91 +1,134 @@
 <script lang="ts" module>
-	import { CalendarDate, getLocalTimeZone, parseDate, today } from '@internationalized/date';
+	import { parseDate, type CalendarDate } from '@internationalized/date';
 
-	function tryParse(v: string | undefined): CalendarDate | undefined {
-		if (!v) return undefined;
+	/** Parse an ISO "YYYY-MM-DD" string into a CalendarDate, or null. */
+	function parseISO(v: string | undefined): CalendarDate | null {
+		if (!v) return null;
 		try {
-			return parseDate(v);
+			return parseDate(v.trim());
 		} catch {
-			return undefined;
+			return null;
 		}
 	}
 </script>
 
 <script lang="ts">
-	import type { DateValue } from '@internationalized/date';
-	import { CalendarIcon, X } from '@lucide/svelte';
-	import { Calendar } from '$lib/components/ui/calendar/index.js';
+	import { DateFormatter, getLocalTimeZone, today, type DateValue } from '@internationalized/date';
+	import { CalendarDays, X } from '@lucide/svelte';
 	import * as Popover from '$lib/components/ui/popover/index.js';
+	import { Calendar } from '$lib/components/ui/calendar/index.js';
 	import { cn } from '$lib/utils.js';
 
 	/**
-	 * A themed date picker replacing bare `<input type="date">`: a trigger showing
-	 * the formatted date opens the shadcn Calendar, identical on iOS, Android, and
-	 * desktop. Optional `quickSets` chips ("Yesterday", "In a month") fill the
-	 * field in one tap for questions a calendar spin fits poorly. The canonical
-	 * value is always "YYYY-MM-DD" (or undefined — clearing is first-class), read
-	 * and written through @internationalized/date.
+	 * A themed calendar date picker that replaces bare `<input type="date">`. The
+	 * canonical bound value is always an ISO "YYYY-MM-DD" string (so superforms/
+	 * zod stay untouched); display formatting follows the browser locale. The
+	 * popover pairs a month/year-dropdown Calendar (@internationalized/date under
+	 * the hood — never raw Date math) with a typed field, and renders identically
+	 * across iOS WebView, Android WebView, and desktop — no OS date chrome.
+	 * Optional `quickSets` chips ("Yesterday", "In a month") fill the field in
+	 * one tap for questions a calendar spin fits poorly, and `clearable` keeps
+	 * unsetting an optional date first-class (value becomes undefined).
 	 */
 	let {
-		value = $bindable(undefined),
+		value = $bindable(),
 		onValueChange,
 		min,
 		max,
-		placeholder = 'Pick a date',
 		quickSets,
 		clearable = true,
 		disabled = false,
 		id,
 		name,
+		placeholder = 'Pick a date',
 		'aria-label': ariaLabel,
-		class: className
+		class: className,
+		...restProps
 	}: {
-		value?: string | undefined;
+		/** ISO date "YYYY-MM-DD" (canonical; empty/undefined = unset). */
+		value?: string;
 		onValueChange?: (v: string | undefined) => void;
-		/** "YYYY-MM-DD" bounds, inclusive. */
+		/** Earliest selectable ISO date (inclusive). */
 		min?: string;
+		/** Latest selectable ISO date (inclusive). */
 		max?: string;
-		placeholder?: string;
 		/** One-tap relative fills, offset in days from today (0 = today, -1 = yesterday). */
 		quickSets?: { label: string; offsetDays: number }[];
 		clearable?: boolean;
 		disabled?: boolean;
 		id?: string;
 		name?: string;
+		placeholder?: string;
 		'aria-label'?: string;
 		class?: string;
+		[key: string]: unknown;
 	} = $props();
 
 	let open = $state(false);
 
-	const parsed = $derived(tryParse(value));
-	const display = $derived.by(() => {
-		if (!parsed) return '';
-		const date = parsed.toDate(getLocalTimeZone());
-		const sameYear = parsed.year === today(getLocalTimeZone()).year;
-		return new Intl.DateTimeFormat(undefined, {
-			weekday: 'short',
-			month: 'short',
-			day: 'numeric',
-			...(sameYear ? {} : { year: 'numeric' })
-		}).format(date);
+	const parsed = $derived(parseISO(value));
+	const minDate = $derived(parseISO(min));
+	const maxDate = $derived(parseISO(max));
+
+	const fmt = new DateFormatter(typeof navigator !== 'undefined' ? navigator.language : 'en', {
+		dateStyle: 'medium'
+	});
+	const display = $derived(parsed ? fmt.format(parsed.toDate(getLocalTimeZone())) : '');
+
+	// Where the calendar opens when nothing is picked yet: today clamped into the
+	// allowed range, so a bounded field (e.g. a date of birth capped years back)
+	// opens at its cap instead of a decade of month taps away.
+	function initialMonth(): DateValue {
+		const set = parseISO(value);
+		if (set) return set;
+		const now = today(getLocalTimeZone());
+		const lo = parseISO(min);
+		const hi = parseISO(max);
+		if (hi && now.compare(hi) > 0) return hi;
+		if (lo && now.compare(lo) < 0) return lo;
+		return now;
+	}
+	let month = $state<DateValue>(initialMonth());
+
+	// Re-center on the picked date each time the popover opens.
+	$effect(() => {
+		if (open && parsed) month = parsed;
 	});
 
-	function commit(next: string | undefined) {
-		value = next;
-		onValueChange?.(next);
-	}
-	function onPick(d: DateValue | undefined) {
-		commit(d ? d.toString() : undefined);
-		if (d) open = false;
+	const inRange = (d: CalendarDate): boolean =>
+		!(minDate && d.compare(minDate) < 0) && !(maxDate && d.compare(maxDate) > 0);
+
+	function commit(next: DateValue | undefined) {
+		if (!next) return;
+		const v = next.toString().slice(0, 10);
+		value = v;
+		onValueChange?.(v);
 	}
 	function quickSet(offsetDays: number) {
-		commit(today(getLocalTimeZone()).add({ days: offsetDays }).toString());
+		const d = today(getLocalTimeZone()).add({ days: offsetDays });
+		if (!inRange(d)) return;
+		commit(d);
+		month = d;
 		open = false;
 	}
 	function clear(e: Event) {
 		e.stopPropagation();
-		commit(undefined);
+		value = undefined;
+		onValueChange?.(undefined);
+	}
+	function onType(e: Event) {
+		const typed = parseISO((e.currentTarget as HTMLInputElement).value);
+		// Out-of-range typed dates are rejected, never silently clamped — the
+		// calendar's disabled days say why.
+		if (!typed || !inRange(typed)) return;
+		commit(typed);
+		month = typed;
+	}
+	function onTypedKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		onType(e);
+		open = false;
 	}
 </script>
 
@@ -96,20 +139,21 @@
 			{disabled}
 			aria-label={ariaLabel}
 			class="border-input bg-background hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-ring/50 inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50"
+			{...restProps}
 		>
 			<span class={cn('truncate', !display && 'text-muted-foreground')}>
 				{display || placeholder}
 			</span>
-			<span class="flex shrink-0 items-center gap-1 {value && clearable ? 'pr-5' : ''}">
-				<CalendarIcon class="text-muted-foreground size-4" />
-			</span>
+			<CalendarDays
+				class={cn('text-muted-foreground size-4 shrink-0', value && clearable && 'mr-6')}
+			/>
 		</Popover.Trigger>
 		{#if name}
 			<input type="hidden" {name} value={value ?? ''} />
 		{/if}
 		<Popover.Content class="w-auto p-2" align="start">
 			{#if quickSets?.length}
-				<div class="mb-1 flex flex-wrap gap-1">
+				<div class="mb-1.5 flex flex-wrap gap-1">
 					{#each quickSets as q (q.label)}
 						<button
 							type="button"
@@ -121,13 +165,27 @@
 					{/each}
 				</div>
 			{/if}
+			<input
+				type="text"
+				inputmode="numeric"
+				aria-label="Type a date as YYYY-MM-DD"
+				placeholder="YYYY-MM-DD"
+				value={parsed ? parsed.toString() : ''}
+				onchange={onType}
+				onkeydown={onTypedKeydown}
+				class="border-input focus-visible:border-ring focus-visible:ring-ring/50 mb-2 h-8 w-full rounded-md border bg-transparent px-2.5 text-center text-sm tabular-nums outline-none focus-visible:ring-[3px]"
+			/>
 			<Calendar
 				type="single"
-				value={parsed}
-				onValueChange={onPick}
-				minValue={tryParse(min)}
-				maxValue={tryParse(max)}
+				bind:placeholder={month}
+				value={parsed ?? undefined}
+				minValue={minDate ?? undefined}
+				maxValue={maxDate ?? undefined}
 				captionLayout="dropdown"
+				onValueChange={(v) => {
+					commit(v as DateValue | undefined);
+					open = false;
+				}}
 			/>
 		</Popover.Content>
 	</Popover.Root>
@@ -135,7 +193,7 @@
 		<button
 			type="button"
 			aria-label="Clear date"
-			class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-1/2 right-9 grid size-5 -translate-y-1/2 place-items-center rounded-full transition-colors"
+			class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-1/2 right-8 grid size-5 -translate-y-1/2 place-items-center rounded-full transition-colors"
 			onclick={clear}
 		>
 			<X class="size-3.5" />
