@@ -20,13 +20,18 @@
 	 * recognition over recall), one tap to choose, roving focus + aria owned by the
 	 * underlying toggle-group. Purely presentational — `items` is a plain list, no
 	 * Pendi enums baked in. Deselecting is allowed (value becomes ''), so callers
-	 * that map a "middle"/absent option to `undefined` keep that behaviour.
+	 * that map a "middle"/absent option to `undefined` keep that behaviour; pass
+	 * `allowDeselect={false}` when the field must always hold a value: tapping the
+	 * selected segment keeps it AND still fires `onValueChange` with it, so a
+	 * caller whose segment only approximates the stored value (a bucketed
+	 * frequency, say) can normalize on that tap instead of it being a dead one.
 	 */
 	let {
 		value = $bindable(''),
 		onValueChange,
 		items,
 		size = 'default',
+		allowDeselect = true,
 		disabled = false,
 		class: className,
 		'aria-label': ariaLabel
@@ -35,16 +40,35 @@
 		onValueChange?: (v: string) => void;
 		items: SegmentedItem[];
 		size?: 'sm' | 'default';
+		allowDeselect?: boolean;
 		disabled?: boolean;
 		class?: string;
 		'aria-label'?: string;
 	} = $props();
+
+	// The last committed value, so a disallowed deselect can snap back.
+	let last = value;
+	$effect(() => {
+		last = value;
+	});
+
+	function handleChange(v: string | undefined) {
+		const next = v ?? '';
+		if (next === '' && !allowDeselect) {
+			// Re-assert the committed value and still notify: the tap reads as
+			// "yes, this one", never as a no-op.
+			value = last;
+			onValueChange?.(last);
+			return;
+		}
+		onValueChange?.(next);
+	}
 </script>
 
 <ToggleGroup
 	type="single"
 	bind:value
-	onValueChange={(v) => onValueChange?.((v as string | undefined) ?? '')}
+	onValueChange={(v) => handleChange(v as string | undefined)}
 	{disabled}
 	aria-label={ariaLabel}
 	class={cn(

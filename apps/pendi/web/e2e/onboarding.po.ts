@@ -299,13 +299,27 @@ export function commitmentRow(page: Page, label: string): Locator {
 }
 
 /** Start/End are TimeFields (popover with a typed entry), not raw time inputs:
- *  open the trigger, type HH:mm, Enter commits and closes. */
+ *  open the trigger, type HH:mm, Enter commits and closes. The shared
+ *  TimeRangeField names its two triggers 'Start time' / 'End time'. */
 async function fillTimeField(page: Page, trigger: Locator, hhmm: string): Promise<void> {
 	await trigger.click();
 	const typed = page.getByLabel('Type a time as HH:mm');
 	await typed.fill(hhmm);
 	await typed.press('Enter');
 }
+
+/** The shared WeekdayPicker's pills show 'Mon'..'Sun' but carry full-day
+ *  accessible names ('Monday'..) — better a11y than the three-letter text.
+ *  Tests keep passing the short labels; the map speaks the accessible name. */
+const DAY_NAME: Record<string, string> = {
+	Mon: 'Monday',
+	Tue: 'Tuesday',
+	Wed: 'Wednesday',
+	Thu: 'Thursday',
+	Fri: 'Friday',
+	Sat: 'Saturday',
+	Sun: 'Sunday'
+};
 
 async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<void> {
 	const dialog = page.getByRole('dialog');
@@ -318,10 +332,10 @@ async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<voi
 	}
 	await dialog.getByLabel('Label', { exact: true }).fill(c.label);
 	for (const day of c.days ?? []) {
-		await dialog.getByRole('button', { name: day, exact: true }).click();
+		await dialog.getByRole('button', { name: DAY_NAME[day] ?? day, exact: true }).click();
 	}
-	if (c.start) await fillTimeField(page, dialog.getByLabel('Start', { exact: true }), c.start);
-	if (c.end) await fillTimeField(page, dialog.getByLabel('End', { exact: true }), c.end);
+	if (c.start) await fillTimeField(page, dialog.getByLabel('Start time', { exact: true }), c.start);
+	if (c.end) await fillTimeField(page, dialog.getByLabel('End time', { exact: true }), c.end);
 	if (c.location) await dialog.getByLabel('Location (optional)').fill(c.location);
 }
 
