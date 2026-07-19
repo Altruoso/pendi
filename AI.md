@@ -151,6 +151,26 @@ is _who_ is filtering that slop and whether they are doing it correctly. AI is a
 tool, not a colleague you can point to and blame. The human author owns every commit
 and is accountable for it. Write commit messages as the author, full stop.
 
+## Multi-System Prompts (parallel agents + adversarial review)
+
+When the developer asks for changes to **different systems in the same prompt**, the
+master agent may parallelize instead of working through them serially:
+
+- **One agent per system, each in its own git worktree**, branched from the branch
+  under work (not from `main` unless that is the branch under work), with
+  non-overlapping file territories so the merge stays conflict-free.
+- **Adversarial review in a loop, two adversaries per change**: after implementation,
+  two independent adversary agents review each change with distinct lenses (e.g.
+  correctness/regressions vs design-system and product-rule compliance). Real findings
+  go back to the implementing agent to refine; re-review until the adversaries come
+  back clean. Cap the loop (two rounds is usually enough) and surface anything still
+  contested to the developer instead of looping forever.
+- **Merge the worktree branches into the working branch** and run the repo checks on
+  the merged result, not just per-worktree.
+- **Rebuild/restart the dev containers** (packages-watch, then api/web, per the
+  container workflow above) so the developer can review the result running live, and
+  report what changed per system.
+
 ## MarkItDown Preprocessing (required)
 
 Before reading or reasoning about any non-text source file (PDF, DOCX, PPTX, XLSX,
