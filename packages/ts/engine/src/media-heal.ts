@@ -1,5 +1,5 @@
 import type { MediaDetail, TrackedMedia } from "@pendi/types";
-import { seriesCanAutoComplete } from "./backlog.js";
+import { resolveWatchedPatch, seriesCanAutoComplete } from "./backlog.js";
 
 /**
  * The tracked-media count heal — the one rule for backfilling a row's
@@ -14,25 +14,49 @@ import { seriesCanAutoComplete } from "./backlog.js";
  * heal, so rows tracked before it existed gain it with no migration.
  */
 
+/** Kinds whose detail source can answer a run status. */
+const STATUS_KINDS = new Set<TrackedMedia["kind"]>(["tv", "anime", "manga"]);
+
+/** How long a probed run status stays fresh. Open runs re-check no more than
+ *  this often, and a probe that changed nothing still counts as a check. */
+export const STATUS_RECHECK_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** How many provider detail lookups a single heal pass runs at once — a
+ *  legacy shelf must not burst-fan into a provider's rate limit. */
+export const HEAL_CONCURRENCY = 4;
+
+const statusFresh = (meta: TrackedMedia["meta"], nowIso: string): boolean => {
+  const at = meta?.statusCheckedAt;
+  return (
+    at != null && Date.parse(nowIso) - Date.parse(at) < STATUS_RECHECK_TTL_MS
+  );
+};
+
 /**
  * Does this row still miss what its kind needs? Shows want an episode count
  * and a run status, manga a chapter count (AniList folds chapters into
  * `episodes`), movies a runtime. A caught-up row on an open run re-checks
- * too: the run may since have ended (the status is what lets full coverage
- * complete the title) or grown a new season's episodes. Kinds with no detail
- * source (games heal HLTB hours on the pursuit surfaces; books/webtoons/
- * fiction have no detail API) never need it.
+ * too — the run may since have ended (the status is what lets full coverage
+ * complete the title) or grown a new season's episodes — but no more often
+ * than the status TTL, and a probe is recorded even when it changes nothing.
+ * Kinds with no detail source (games heal HLTB hours on the pursuit
+ * surfaces; books/webtoons/fiction have no detail API) never need it.
  */
-export function needsMediaCountHeal(row: TrackedMedia): boolean {
+export function needsMediaCountHeal(
+  row: TrackedMedia,
+  nowIso: string = new Date().toISOString(),
+): boolean {
   if (row.kind === "movie") return row.meta?.runtimeMin == null;
-  if (row.kind === "tv" || row.kind === "anime" || row.kind === "manga") {
-    if (row.meta?.episodes == null || row.meta.releaseStatus == null) {
-      return true;
-    }
+  if (STATUS_KINDS.has(row.kind)) {
+    // The count heal keeps its long-standing eagerness; the status probes
+    // are the TTL-throttled ones.
+    if (row.meta?.episodes == null) return true;
+    if (row.meta.releaseStatus == null) return !statusFresh(row.meta, nowIso);
     return (
       !seriesCanAutoComplete(row.meta) &&
       !row.completedAt &&
-      row.watchedEpisodes.length >= row.meta.episodes
+      row.watchedEpisodes.length >= row.meta.episodes &&
+      !statusFresh(row.meta, nowIso)
     );
   }
   return false;
@@ -75,11 +99,26 @@ export function mediaMetaFromDetail(
   return { ...row.meta, ...adds };
 }
 
+export interface HealTrackedOptions {
+  /** Injectable clock for the status TTL + settle stamps (tests). */
+  nowIso?: string;
+  /**
+   * Called when the heal itself resolves a row's completion: the run settled
+   * (or arrived settled) under full watched coverage, so the shared watched
+   * rule stamped `completedAt` on the row this callback receives. A caught-up
+   * user makes no further patch, so without this the shelf never resolves.
+   * The caller persists the stamp (and keeps any linked pursuit in step).
+   */
+  complete?: (row: TrackedMedia) => Promise<unknown>;
+}
+
 /**
- * Backfill missing counts across a set of rows. `detail` is the runtime's
- * provider lookup (it answers null for providers/kinds without a detail API —
- * those rows pass through untouched) and `persist` writes the merged meta
- * (best-effort: a persist hiccup still returns the healed row for this read).
+ * Backfill missing counts/status across a set of rows. `detail` is the
+ * runtime's provider lookup (it answers null for providers/kinds without a
+ * detail API — those rows pass through untouched) and `persist` writes the
+ * merged meta (best-effort: a persist hiccup still returns the healed row
+ * for this read). Lookups run through a small worker pool, never an
+ * unbounded fan-out.
  */
 export async function healTrackedCounts(
   rows: TrackedMedia[],
@@ -95,18 +134,55 @@ export async function healTrackedCounts(
     row: TrackedMedia,
     meta: NonNullable<TrackedMedia["meta"]>,
   ) => Promise<unknown>,
+  options: HealTrackedOptions = {},
 ): Promise<TrackedMedia[]> {
-  return Promise.all(
-    rows.map(async (row) => {
-      if (!needsMediaCountHeal(row)) return row;
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const out = [...rows];
+  const jobs = rows
+    .map((row, i) => ({ row, i }))
+    .filter(({ row }) => needsMediaCountHeal(row, nowIso));
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const job = jobs.shift();
+      if (!job) return;
+      const { row, i } = job;
       const answer = await detail(row.provider, row.externalId, row.kind).catch(
         () => null,
       );
-      if (!answer) return row;
-      const meta = mediaMetaFromDetail(row, answer);
-      if (!meta) return row;
+      if (!answer) continue;
+      const merged = mediaMetaFromDetail(row, answer);
+      // Record the probe even when it changed nothing, so open-run re-checks
+      // are TTL-throttled instead of firing on every read.
+      const stamp = STATUS_KINDS.has(row.kind)
+        ? { statusCheckedAt: nowIso }
+        : null;
+      if (!merged && !stamp) continue;
+      const meta = { ...(merged ?? row.meta), ...(stamp ?? {}) };
+      let healed: TrackedMedia = { ...row, meta };
+      // The run settled while the user was already fully caught up: resolve
+      // the completion right here via the shared watched rule — no further
+      // watch patch is coming to trigger it.
+      if (
+        options.complete &&
+        healed.completedAt == null &&
+        healed.meta?.episodes != null &&
+        healed.watchedEpisodes.length >= healed.meta.episodes &&
+        seriesCanAutoComplete(healed.meta)
+      ) {
+        const resolved = resolveWatchedPatch(healed, {}, nowIso);
+        if (resolved.completedAt) {
+          healed = { ...healed, completedAt: resolved.completedAt };
+        }
+      }
       await persist(row, meta).catch(() => undefined);
-      return { ...row, meta };
-    }),
+      if (options.complete && healed.completedAt && row.completedAt == null) {
+        await options.complete(healed).catch(() => undefined);
+      }
+      out[i] = healed;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(HEAL_CONCURRENCY, jobs.length) }, worker),
   );
+  return out;
 }

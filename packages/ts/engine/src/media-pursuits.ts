@@ -156,12 +156,12 @@ export function buildSuggestions(
       // a listed count is a journey, not a finish line.
       blurb:
         SERIAL_KINDS.has(m.kind) && !seriesCanAutoComplete(m.meta)
-          ? `Still airing and you're with it — keep the journey logged?`
+          ? `Still airing and you're with it. Keep the journey logged?`
           : !finite(m)
             ? m.kind === "game"
               ? `No playtime estimate yet — set your own finish line and pace it.`
               : SERIAL_KINDS.has(m.kind)
-                ? `Still airing and you're with it — keep the journey logged?`
+                ? `Still airing and you're with it. Keep the journey logged?`
                 : `You're already partway in — make finishing it official?`
             : m.watchedEpisodes.length > 0
               ? `You're already partway in — make finishing it official?`

@@ -162,10 +162,13 @@
 		if (!t || caughtUpTo == null || !totalEps) return;
 		const n = Math.max(0, Math.min(totalEps, Math.round(caughtUpTo)));
 		const wasComplete = Boolean(t.completedAt);
+		// Winding BACK (dropping previously watched marks) un-completes, same as
+		// Reset progress. Catching further forward on a title completed mid-run
+		// must never quietly undo that choice.
+		const windsBack = t.watchedEpisodes.some((e) => e > n);
 		await patchProgress({
 			watchedEpisodes: Array.from({ length: n }, (_, k) => k + 1),
-			// Winding back below the total un-completes, same as Reset progress.
-			...(n < totalEps && wasComplete ? { completed: false } : {})
+			...(windsBack && wasComplete ? { completed: false } : {})
 		});
 	}
 </script>
@@ -238,12 +241,18 @@
 						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
 					</div>
 					{#if caughtUp && stillComing}
-						<!-- All out episodes watched, run still open: caught up, not done. -->
+						<!-- All out episodes watched, run still open: caught up, not done.
+						     The timeline promise only holds where a release source exists
+						     (anime airing schedules, TV next-episodes); page media has no
+						     chapter feed, so it gets a warm line with no promise. -->
 						<p
 							class="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary"
 						>
-							You're all caught up. New {unit === 'Ch' ? 'chapters' : 'episodes'} will land on your timeline
-							when they arrive.
+							{#if t.kind === 'anime' || t.kind === 'tv'}
+								You're all caught up. New episodes will land on your timeline when they air.
+							{:else}
+								You're all caught up. More {unit === 'Ch' ? 'chapters' : 'episodes'} are on the way.
+							{/if}
 						</p>
 					{/if}
 					<!-- Catching up is ONE save, however far behind: set where you are and
@@ -341,10 +350,11 @@
 								Reset progress
 							</Button>
 						{/if}
-						{#if !t.completedAt && (stillComing || t.watchedEpisodes.length >= eps)}
-							<!-- The explicit door: while a run is open, watching everything only
-							     catches you up, so completing is its own clearly named choice
-							     (dropping a show mid-run counts too). Always wins over status. -->
+						{#if !t.completedAt}
+							<!-- The explicit door, for EVERY episodic row: watching everything
+							     only catches you up on an open run, and dropping a show mid-run
+							     counts as done too, whatever its status. Always available by
+							     hand; never chat-only. -->
 							<Button
 								variant="outline"
 								size="sm"

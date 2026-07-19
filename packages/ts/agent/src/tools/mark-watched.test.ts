@@ -38,6 +38,10 @@ function fakeCtx(tracked: TrackedMedia[], pursuits: unknown[] = []) {
       };
     },
   );
+  const updatePursuit = vi.fn(async (_u: string, id: string, req: unknown) => ({
+    id,
+    ...(req as object),
+  }));
   const ctx = {
     userId: "u1",
     clock: {
@@ -49,9 +53,9 @@ function fakeCtx(tracked: TrackedMedia[], pursuits: unknown[] = []) {
       listByUser: vi.fn(async () => tracked),
       updateProgress,
     },
-    pursuits: { list: vi.fn(async () => pursuits) },
+    pursuits: { list: vi.fn(async () => pursuits), update: updatePursuit },
   } as unknown as ToolCtx;
-  return { ctx, updateProgress };
+  return { ctx, updateProgress, updatePursuit };
 }
 
 describe("mark_watched", () => {
@@ -159,6 +163,39 @@ describe("mark_watched", () => {
       confirm: true,
     });
     expect(updateProgress.mock.calls[0][2].completedAt).not.toBeNull();
+  });
+
+  it("a completed title closes its linked pursuit instead of stranding it", async () => {
+    const { ctx, updatePursuit } = fakeCtx(
+      [frieren({ meta: { episodes: 28, releaseStatus: "ongoing" } })],
+      [{ id: "p1", title: "Frieren", mediaId: "m1", status: "active" }],
+    );
+    const out = await markWatchedTool.run(ctx, {
+      mediaId: "m1",
+      completed: true,
+      confirm: true,
+    });
+    expect(updatePursuit).toHaveBeenCalledWith("u1", "p1", { status: "done" });
+    // Nothing left for the model to keep in step.
+    expect(out.result).not.toHaveProperty("linkedPursuit");
+  });
+
+  it("never describes a settled run as still airing", async () => {
+    // A finished show reopened at full coverage is just fully watched.
+    const { ctx } = fakeCtx([
+      frieren({
+        watchedEpisodes: [1, 2, 3, 4],
+        meta: { episodes: 4, releaseStatus: "finished" },
+        completedAt: "2026-07-10T00:00:00.000Z",
+      }),
+    ]);
+    const out = await markWatchedTool.run(ctx, {
+      mediaId: "m1",
+      completed: false,
+      confirm: true,
+    });
+    expect(out.summary).not.toContain("airing");
+    expect(out.summary).not.toContain("caught up");
   });
 
   it("lists matches when a title is ambiguous", async () => {

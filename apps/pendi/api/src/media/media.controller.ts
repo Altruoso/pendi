@@ -22,8 +22,8 @@ import {
 } from '@pendi/types';
 import {
   healTrackedCounts,
-  pursuitCurrentFromWatched,
   resolveWatchedPatch,
+  syncPursuitFromMedia,
 } from '@pendi/engine';
 import { PursuitRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -70,7 +70,48 @@ export class MediaController {
       (provider, externalId, kind) =>
         this.media.detail(provider, externalId, kind),
       (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
+      {
+        // The run settled while the user was already caught up: the heal
+        // resolved the completion (shared watched rule) — persist the stamp
+        // and keep any linked pursuit in step, since no watch patch is coming.
+        complete: async (row) => {
+          await this.trackedRepo.updateProgress(userId, row.id, {
+            watchedEpisodes: row.watchedEpisodes,
+            completedAt: row.completedAt ?? null,
+          });
+          await this.mirrorToPursuit(userId, row);
+        },
+      },
     );
+  }
+
+  /**
+   * Mirror a media row's watched state onto its linked pursuit (if any) via
+   * the shared engine rule: episode/chapter deltas are credited, and a
+   * completed title closes the pursuit too — never a stranded active card.
+   */
+  private async mirrorToPursuit(
+    userId: string,
+    media: TrackedMedia,
+  ): Promise<void> {
+    const pursuit = await this.pursuitRepo.byMediaId(userId, media.id);
+    if (!pursuit) return;
+    const mirrored = syncPursuitFromMedia(
+      pursuit,
+      media,
+      new Date().toISOString(),
+    );
+    if (!mirrored) return;
+    await this.pursuitRepo.patch(userId, pursuit.id, {
+      progress: mirrored.progress,
+      log: mirrored.log,
+      status: mirrored.status,
+      completedAt: mirrored.completedAt,
+    });
+    // A shrink reopened it — MERGE ignores undefined, so clear explicitly.
+    if (pursuit.completedAt && !mirrored.completedAt) {
+      await this.pursuitRepo.clearCompletion(userId, pursuit.id);
+    }
   }
 
   /** Search games/anime/movies/… across whichever providers have keys. */
@@ -129,25 +170,9 @@ export class MediaController {
       { captureDay: parsed.data.captureDay },
     );
     if (!updated) throw new NotFoundException('Not tracking that');
-    // Mirror the shared watched-episode count onto the linked pursuit (if any),
-    // so marking an episode here also moves that pursuit's progress + log.
-    const pursuit = await this.pursuitRepo.byMediaId(userId, id);
-    if (pursuit) {
-      const mirrored = pursuitCurrentFromWatched(
-        pursuit,
-        updated.watchedEpisodes.length,
-        new Date().toISOString(),
-        updated.meta,
-      );
-      if (mirrored) {
-        await this.pursuitRepo.patch(userId, pursuit.id, {
-          progress: mirrored.progress,
-          log: mirrored.log,
-          status: mirrored.status,
-          completedAt: mirrored.completedAt,
-        });
-      }
-    }
+    // Mirror the shared watched state onto the linked pursuit (if any): a
+    // mark here moves its progress + log, and completing the title closes it.
+    await this.mirrorToPursuit(userId, updated);
     return updated;
   }
 

@@ -240,8 +240,10 @@ const STRUCTURAL_UNITS: ReadonlySet<Pursuit["progress"]["unit"]> = new Set([
 /**
  * Apply one explicit progress recording. Structural units clamp to
  * [0, total], auto-complete at the total, and re-open when a correction
- * drops back under; hour-based progress runs past its estimate freely (see
- * `isComfortGame`). Pure — server and local mode call this same function.
+ * SHRINKS progress back under it — growth never reopens, so a pursuit
+ * closed early stays closed while more of it is logged. Hour-based progress
+ * runs past its estimate freely (see `isComfortGame`). Pure — server and
+ * local mode call this same function.
  */
 export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
   const total = p.progress.total;
@@ -256,21 +258,60 @@ export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
       : Math.max(0, raw);
   const log = [...p.log, entry].slice(-PURSUIT_TUNING.logCap);
   const finished = structural && total != null && current >= total;
+  const reopens =
+    structural && p.status === "done" && !finished && entry.delta < 0;
   return {
     ...p,
     progress: { ...p.progress, current },
     log,
-    status: finished
-      ? "done"
-      : structural && p.status === "done"
-        ? "active"
-        : p.status,
+    status: finished ? "done" : reopens ? "active" : p.status,
     completedAt: finished
       ? (p.completedAt ?? entry.at)
-      : structural && p.status === "done"
+      : reopens
         ? undefined
         : p.completedAt,
   };
+}
+
+/**
+ * The pursuit's honest finish line against its linked media. Legacy promotes
+ * wrote `total` = the listed episode count before the run status existed, so
+ * a stored total that merely mirrors an OPEN run's listed count is machine-
+ * aimed — a bookmark at the cour, not a finish line — and must not complete
+ * anything. A total that differs from the listed count is the user's own
+ * target and always wins; on a settled (or unlinked) row the stored total
+ * stands as-is.
+ */
+export function pursuitFinishTotal(
+  p: Pick<Pursuit, "progress">,
+  meta: TrackedMedia["meta"] | undefined,
+): number | undefined {
+  const total = p.progress.total;
+  if (total == null || seriesCanAutoComplete(meta)) return total ?? undefined;
+  return total === meta?.episodes ? undefined : total;
+}
+
+/**
+ * Apply a progress log against the pursuit's HONEST finish line (see
+ * `pursuitFinishTotal`): a machine-aimed open-run total is set aside for the
+ * clamp/completion decision and restored on the result, so logging against a
+ * still-airing show can catch up but never finish at the cour. The shared
+ * door for every log path that knows the linked media row.
+ */
+export function applyProgressLogWithMedia(
+  p: Pursuit,
+  entry: PursuitLogEntry,
+  meta: TrackedMedia["meta"] | undefined,
+): Pursuit {
+  const finishTotal = pursuitFinishTotal(p, meta);
+  if (finishTotal === p.progress.total) return applyProgressLog(p, entry);
+  const next = applyProgressLog(
+    { ...p, progress: { ...p.progress, total: finishTotal } },
+    entry,
+  );
+  // The stored total stays on the row (it may be a target the user set that
+  // happens to equal the listed count) — only the completion math ignored it.
+  return { ...next, progress: { ...next.progress, total: p.progress.total } };
 }
 
 /**
@@ -300,12 +341,46 @@ export function pursuitCurrentFromWatched(
     seriesCanAutoComplete(meta)
       ? { ...p, progress: { ...p.progress, total: meta.episodes } }
       : p;
-  return applyProgressLog(base, {
+  return applyProgressLogWithMedia(
+    base,
+    {
+      at,
+      delta,
+      note: "synced from the watchlist",
+      source: "media-sync",
+    },
+    meta,
+  );
+}
+
+/**
+ * Mirror a media row's full watched state onto its linked pursuit: credit the
+ * watched-count delta (episode/chapter pursuits), and carry a completion
+ * across regardless of unit — a title marked done (explicitly, or because its
+ * settled run got fully watched) leaves no active pursuit stranded behind it.
+ * Returns `null` when nothing changes. The one rule the REST controller, the
+ * on-device media path, and the read-time settle heal all share.
+ */
+export function syncPursuitFromMedia(
+  p: Pursuit,
+  media: Pick<TrackedMedia, "watchedEpisodes" | "completedAt" | "meta">,
+  at: string,
+): Pursuit | null {
+  const synced = pursuitCurrentFromWatched(
+    p,
+    media.watchedEpisodes.length,
     at,
-    delta,
-    note: "synced from the watchlist",
-    source: "media-sync",
-  });
+    media.meta,
+  );
+  const base = synced ?? p;
+  if (media.completedAt && base.status !== "done") {
+    return {
+      ...base,
+      status: "done",
+      completedAt: base.completedAt ?? media.completedAt,
+    };
+  }
+  return synced;
 }
 
 /**

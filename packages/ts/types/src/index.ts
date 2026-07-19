@@ -1428,6 +1428,9 @@ const MediaMeta = z.object({
    *  the title (a caught-up airing show is not finished). Absent on legacy
    *  rows and kinds with no airing dimension. */
   releaseStatus: nullish(MediaReleaseStatus),
+  /** When the run status was last probed from the provider — throttles the
+   *  open-run re-check (a probe that changes nothing still records here). */
+  statusCheckedAt: nullish(z.iso.datetime()),
 });
 
 export const MediaSearchResult = z.object({

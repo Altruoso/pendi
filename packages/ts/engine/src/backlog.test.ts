@@ -130,6 +130,24 @@ describe("resolveWatchedPatch — the watchlist's shared write rule", () => {
     expect(out.completedAt).toBe(NOW);
   });
 
+  it("forward marks never reopen a title completed mid-run", () => {
+    // Dropped at 5/12, explicitly completed, then episode 6 gets marked: the
+    // set GREW, so the completion stands (with or without a run status).
+    for (const releaseStatus of [undefined, "ongoing" as const]) {
+      const out = resolveWatchedPatch(
+        row({
+          episodes: 12,
+          releaseStatus,
+          watchedEpisodes: [1, 2, 3, 4, 5],
+          completedAt: STAMP,
+        }),
+        { watchedEpisodes: [1, 2, 3, 4, 5, 6] },
+        NOW,
+      );
+      expect(out.completedAt).toBe(STAMP);
+    }
+  });
+
   it("keeps an explicit completion on an airing series at full coverage", () => {
     // Marking more episodes must not silently reopen a title the user chose
     // to call done while its run was still open.

@@ -96,8 +96,43 @@ export function makeLocalMedia(
 		return engine.healTrackedCounts(
 			rows,
 			(provider, externalId, kind) => mediaDetail(providers(), provider, externalId, kind),
-			(row, meta) => repos.trackedMedia.setMeta(LOCAL_USER, row.id, meta)
+			(row, meta) => repos.trackedMedia.setMeta(LOCAL_USER, row.id, meta),
+			{
+				// The run settled while the user was already caught up: persist the
+				// completion the heal resolved and keep any linked pursuit in step —
+				// no further watch patch is coming to trigger the shared rule.
+				complete: async (row) => {
+					await repos.trackedMedia.updateProgress(LOCAL_USER, row.id, {
+						watchedEpisodes: row.watchedEpisodes,
+						completedAt: row.completedAt ?? null
+					});
+					await mirrorToPursuit(row);
+				}
+			}
 		);
+	}
+
+	/**
+	 * Mirror a media row's watched state onto its linked pursuit (if any) via
+	 * the shared engine rule — the same sync MediaController runs, so hosted
+	 * and on-device stay in step: episode marks credit the pursuit, and a
+	 * completed title closes it instead of stranding an active card.
+	 */
+	async function mirrorToPursuit(media: TrackedMedia): Promise<void> {
+		const pursuit = await repos.pursuits.byMediaId(LOCAL_USER, media.id);
+		if (!pursuit) return;
+		const mirrored = engine.syncPursuitFromMedia(pursuit, media, new Date().toISOString());
+		if (!mirrored) return;
+		await repos.pursuits.patch(LOCAL_USER, pursuit.id, {
+			progress: mirrored.progress,
+			log: mirrored.log,
+			status: mirrored.status,
+			completedAt: mirrored.completedAt
+		});
+		// A shrink reopened it — MERGE ignores undefined, so clear explicitly.
+		if (pursuit.completedAt && !mirrored.completedAt) {
+			await repos.pursuits.clearCompletion(LOCAL_USER, pursuit.id);
+		}
 	}
 
 	/**
@@ -179,8 +214,10 @@ export function makeLocalMedia(
 			await repos.trackedMedia.untrack(LOCAL_USER, id);
 		},
 
-		/** Patch watch progress; full coverage auto-completes, explicit flag wins.
-		 *  Same shared rule as MediaController.updateTracked (engine helper). */
+		/** Patch watch progress; full coverage auto-completes (settled runs
+		 *  only), explicit flag wins. Same shared rule as
+		 *  MediaController.updateTracked (engine helper), including the
+		 *  pursuit mirror so a mark or completion moves the linked card. */
 		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
 			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
 			if (!row) throw new Error('Not tracking that');
@@ -191,6 +228,7 @@ export function makeLocalMedia(
 				{ captureDay: core.todayStr() }
 			);
 			if (!updated) throw new Error('Not tracking that');
+			await mirrorToPursuit(updated);
 			return updated;
 		},
 

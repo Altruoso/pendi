@@ -67,6 +67,26 @@ describe("needsMediaCountHeal", () => {
     ).toBe(false);
   });
 
+  it("throttles status probes by the recorded check time (TTL)", () => {
+    const NOW = "2026-07-16T12:00:00.000Z";
+    const FRESH = "2026-07-16T06:00:00.000Z"; // 6h ago — inside the 12h TTL
+    const STALE = "2026-07-15T00:00:00.000Z"; // 36h ago — well past it
+    const caughtUp = (statusCheckedAt?: string) =>
+      media({
+        watchedEpisodes: [1, 2, 3],
+        meta: { episodes: 3, releaseStatus: "ongoing", statusCheckedAt },
+      });
+    expect(needsMediaCountHeal(caughtUp(FRESH), NOW)).toBe(false);
+    expect(needsMediaCountHeal(caughtUp(STALE), NOW)).toBe(true);
+    expect(needsMediaCountHeal(caughtUp(undefined), NOW)).toBe(true);
+    // The missing-status probe (legacy rows) throttles on the same stamp, so
+    // a provider that can't answer isn't hammered on every read.
+    const statusless = (statusCheckedAt?: string) =>
+      media({ meta: { episodes: 12, statusCheckedAt } });
+    expect(needsMediaCountHeal(statusless(FRESH), NOW)).toBe(false);
+    expect(needsMediaCountHeal(statusless(STALE), NOW)).toBe(true);
+  });
+
   it("wants a runtime for movies, never an episode count", () => {
     expect(needsMediaCountHeal(media({ kind: "movie" }))).toBe(true);
     expect(
@@ -142,6 +162,8 @@ describe("mediaMetaFromDetail", () => {
 });
 
 describe("healTrackedCounts", () => {
+  const NOW = "2026-07-16T12:00:00.000Z";
+
   it("heals count-less rows via detail and persists the merged meta", async () => {
     const rows = [
       media({ id: "a", kind: "tv" }),
@@ -155,16 +177,24 @@ describe("healTrackedCounts", () => {
     const detail = vi.fn(async () => ({ episodes: 62, runtimeMin: 45 }));
     const persist = vi.fn(async () => undefined);
 
-    const healed = await healTrackedCounts(rows, detail, persist);
+    const healed = await healTrackedCounts(rows, detail, persist, {
+      nowIso: NOW,
+    });
 
-    // Only the count-less row looked anything up.
+    // Only the count-less row looked anything up; the probe is recorded on
+    // its meta so the next status check waits out the TTL.
     expect(detail).toHaveBeenCalledTimes(1);
     expect(detail).toHaveBeenCalledWith("tmdb", "x1", "tv");
     expect(persist).toHaveBeenCalledWith(rows[0], {
       episodes: 62,
       runtimeMin: 45,
+      statusCheckedAt: NOW,
     });
-    expect(healed[0].meta).toEqual({ episodes: 62, runtimeMin: 45 });
+    expect(healed[0].meta).toEqual({
+      episodes: 62,
+      runtimeMin: 45,
+      statusCheckedAt: NOW,
+    });
     expect(healed[1]).toBe(rows[1]);
   });
 
@@ -188,8 +218,87 @@ describe("healTrackedCounts", () => {
       throw new Error("db");
     });
 
-    const [healed] = await healTrackedCounts([media()], detail, persist);
+    const [healed] = await healTrackedCounts([media()], detail, persist, {
+      nowIso: NOW,
+    });
 
-    expect(healed.meta).toEqual({ episodes: 8 });
+    expect(healed.meta).toEqual({ episodes: 8, statusCheckedAt: NOW });
+  });
+
+  it("records a probe that changed nothing, so re-checks stop firing", async () => {
+    // Caught-up open run; the provider answers the SAME status and count.
+    const row = media({
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3, releaseStatus: "ongoing" },
+    });
+    const detail = vi.fn(async () => ({
+      episodes: 3,
+      releaseStatus: "ongoing" as const,
+    }));
+    const persist = vi.fn(async () => undefined);
+
+    const [healed] = await healTrackedCounts([row], detail, persist, {
+      nowIso: NOW,
+    });
+
+    expect(persist).toHaveBeenCalledWith(row, {
+      episodes: 3,
+      releaseStatus: "ongoing",
+      statusCheckedAt: NOW,
+    });
+    // With the stamp on, the same read stops probing until the TTL passes.
+    expect(needsMediaCountHeal(healed, NOW)).toBe(false);
+  });
+
+  it("completes a caught-up row when its run settles, via the callback", async () => {
+    const row = media({
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3, releaseStatus: "ongoing" },
+    });
+    const detail = vi.fn(async () => ({
+      episodes: 3,
+      releaseStatus: "finished" as const,
+    }));
+    const persist = vi.fn(async () => undefined);
+    const complete = vi.fn(async (_row: TrackedMedia) => undefined);
+
+    const [healed] = await healTrackedCounts([row], detail, persist, {
+      nowIso: NOW,
+      complete,
+    });
+
+    expect(healed.meta?.releaseStatus).toBe("finished");
+    expect(healed.completedAt).toBe(NOW);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0][0]).toMatchObject({
+      id: "m1",
+      completedAt: NOW,
+    });
+    // A partially-watched settle never completes.
+    const behind = media({
+      watchedEpisodes: [1],
+      meta: { episodes: 3, releaseStatus: "ongoing", statusCheckedAt: NOW },
+    });
+    expect(needsMediaCountHeal(behind, NOW)).toBe(false);
+  });
+
+  it("caps concurrent detail lookups at the pool size", async () => {
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      media({ id: `r${i}`, externalId: `x${i}` }),
+    );
+    let inFlight = 0;
+    let peak = 0;
+    const detail = vi.fn(async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      // A few microtask yields let every worker reach its probe before any
+      // finishes — an unbounded fan-out would peak at the row count here.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      inFlight -= 1;
+      return null;
+    });
+    await healTrackedCounts(rows, detail, async () => undefined);
+    expect(detail).toHaveBeenCalledTimes(12);
+    expect(peak).toBeLessThanOrEqual(4);
   });
 });

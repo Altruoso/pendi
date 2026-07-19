@@ -12,6 +12,7 @@
 		isComfortGame,
 		paceNeededMinPerWeek,
 		projectedFinishDate,
+		pursuitFinishTotal,
 		pursuitRemainingMin,
 		recentPaceMinPerWeek,
 		seriesCanAutoComplete,
@@ -91,13 +92,17 @@
 	// The listed episode/chapter count bounds what can be MARKED, but while the
 	// linked series' run is still open it is not a finish line: reaching it is
 	// being caught up, never finishing. Only a settled run's count (or the
-	// user's own total, which always wins) may complete anything.
+	// user's own total) may complete anything — and a STORED total that merely
+	// mirrors an open run's listed count is machine-aimed (legacy promotes
+	// wrote it before the run status existed), so pursuitFinishTotal sets it
+	// aside; a total that differs from the listed count is the user's own and
+	// always wins.
 	const knownCount = $derived(
 		structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined
 	);
 	const linkedSettled = $derived(!linkedMedia || seriesCanAutoComplete(linkedMedia.meta));
 	const effectiveTotal = $derived(
-		pursuit.progress.total ?? (linkedSettled ? knownCount : undefined)
+		pursuitFinishTotal(pursuit, linkedMedia?.meta) ?? (linkedSettled ? knownCount : undefined)
 	);
 	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
 	// intentionally run past their estimate, so they're never capped.
@@ -411,8 +416,9 @@
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}{natureTag}
 				{:else}
 					<!-- Open finish line (an airing show, an unsized game/book) — the
-					     journey logs all the same; edit to set a target anytime. -->
-					{pursuit.progress.current}
+					     journey logs all the same; edit to set a target anytime. The
+					     shared watchlist count leads for media-linked shows. -->
+					{shownCurrent}
 					{pursuit.progress.unit} so far{natureTag}{openTag}
 				{/if}
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
@@ -462,7 +468,9 @@
 		</DropdownMenu.Root>
 	</div>
 
-	{#if pursuit.progress.total != null}
+	<!-- Keyed on the HONEST finish line: a machine-aimed open-run total would
+	     read as a full bar over a finish line that doesn't exist. -->
+	{#if effectiveTotal != null}
 		<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
 			<div class="bg-primary transition-all" style="width:{Math.min(100, pct ?? 0)}%"></div>
 		</div>

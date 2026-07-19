@@ -81,15 +81,9 @@ export function makeLocalToolCtx(
 		pursuits: {
 			list: (_userId) => repos.pursuits.listByUser(LOCAL_USER),
 			create: (_userId, req) => core.createPursuit(req),
-			update: async (_userId, id, req) => {
-				// Mirrors the server's PursuitsService.update closely enough for the
-				// appeal/status patches the chat tools send (completedAt stamping on
-				// done transitions lives in the manual path; set_task_appeal never
-				// touches status).
-				const updated = await repos.pursuits.patch(LOCAL_USER, id, req as never);
-				if (!updated) throw new Error('No such pursuit');
-				return updated;
-			},
+			// The same shared door the manual path uses, so a done transition
+			// from a chat tool stamps completedAt on-device too.
+			update: (_userId, id, req) => core.updatePursuit(id, req),
 			logProgress: (_userId, id, req, source) => core.logPursuitProgress(id, req, source),
 			planFinishPush: (_userId, id, req, source) => core.planFinishPush(id, req, source),
 			cancelFinishPush: (_userId, id) => core.cancelFinishPush(id),

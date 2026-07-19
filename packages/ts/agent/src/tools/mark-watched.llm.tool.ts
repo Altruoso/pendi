@@ -1,4 +1,8 @@
-import { resolveWatchedPatch, today } from "@pendi/engine";
+import {
+  resolveWatchedPatch,
+  seriesCanAutoComplete,
+  today,
+} from "@pendi/engine";
 import { MediaKind } from "@pendi/types";
 import { z } from "zod";
 import { mediaCard, previewCard, row } from "./cards";
@@ -144,9 +148,15 @@ export const markWatchedTool: LlmTool = {
     const completesNow = !found.completedAt && resolved.completedAt != null;
     const reopensNow = !!found.completedAt && resolved.completedAt == null;
     // Full coverage of a still-running series is caught up, not completed —
-    // the show stays on the tracking shelf until its run actually ends.
+    // the show stays on the tracking shelf until its run actually ends. Only
+    // an OPEN run reads as "still airing" (a reopened finished show is just
+    // fully watched).
+    const stillOpenRun = !seriesCanAutoComplete(found.meta);
     const caughtUpNow =
-      resolved.completedAt == null && epCount != null && after >= epCount;
+      resolved.completedAt == null &&
+      epCount != null &&
+      after >= epCount &&
+      stillOpenRun;
     const asked: string[] = [];
     if (req.upTo != null) asked.push(`through ${unit} ${req.upTo}`);
     if (req.episodes?.length) asked.push(`${unit} ${req.episodes.join(", ")}`);
@@ -192,13 +202,30 @@ export const markWatchedTool: LlmTool = {
         summary: `"${found.title}" is no longer tracked`,
       };
     }
-    // Surface a linked pursuit so the model keeps its counter in step.
-    const linked = (await ctx.pursuits.list(ctx.userId).catch(() => [])).find(
-      (p) => p.mediaId === found.id && p.status === "active",
+    // A completed title closes its linked pursuit too (same rule the manual
+    // paths run through the engine mirror) — never a stranded active card.
+    // An un-completed mark just surfaces the active pursuit so the model
+    // keeps its counter in step.
+    const pursuitRows = await ctx.pursuits.list(ctx.userId).catch(() => []);
+    const linkedOpen = pursuitRows.find(
+      (p) => p.mediaId === found.id && p.status !== "done",
     );
+    if (linkedOpen && updated.completedAt) {
+      await ctx.pursuits
+        .update(ctx.userId, linkedOpen.id, { status: "done" })
+        .catch(() => undefined);
+    }
+    const linked = updated.completedAt
+      ? undefined
+      : pursuitRows.find(
+          (p) => p.mediaId === found.id && p.status === "active",
+        );
     const watchedNow = updated.watchedEpisodes.length;
     const caughtUp =
-      !updated.completedAt && epCount != null && watchedNow >= epCount;
+      !updated.completedAt &&
+      epCount != null &&
+      watchedNow >= epCount &&
+      !seriesCanAutoComplete(updated.meta);
     const summary = updated.completedAt
       ? epCount
         ? `"${updated.title}" is all watched — marked done`
