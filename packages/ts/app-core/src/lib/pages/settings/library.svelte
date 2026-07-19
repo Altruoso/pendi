@@ -15,6 +15,7 @@
 	import { Input } from '@pendi/ui/input';
 	import ChipSelect from '@pendi/ui/chip-select';
 	import { Button } from '@pendi/ui/button';
+	import { Skeleton, SkeletonRow } from '@pendi/ui/skeleton';
 	import { cn } from '@pendi/ui/utils';
 	import {
 		Trash2,
@@ -392,8 +393,26 @@
 	{/snippet}
 
 	{#if loading}
-		<div class="flex justify-center py-10 text-muted-foreground">
-			<LoaderCircle class="size-5 animate-spin" />
+		<!-- Skeletons shaped like the settled sections: a row list, then tile grids. -->
+		<div class="space-y-8" aria-busy="true">
+			{#if !onDevice}
+				<section class="space-y-3">
+					<Skeleton class="h-3 w-28" />
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+						<SkeletonRow class="border" />
+						<SkeletonRow class="border" />
+						<SkeletonRow class="border" />
+					</div>
+				</section>
+			{/if}
+			<section class="space-y-3">
+				<Skeleton class="h-3 w-24" />
+				<div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
+					{#each [0, 1, 2, 3] as i (i)}
+						<Skeleton class="aspect-square rounded-lg" />
+					{/each}
+				</div>
+			</section>
 		</div>
 	{:else}
 		<div class="space-y-8">
