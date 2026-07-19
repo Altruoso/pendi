@@ -1,3 +1,12 @@
+<script lang="ts" module>
+	// The posts pane's scroll position, kept across navigations. SvelteKit's
+	// history restore only covers window scroll, and on wide layouts the pane,
+	// not the window, is the reader's scroller — without this, opening an
+	// article's original link and coming back would snap the list to the top.
+	// Module scope on purpose: it survives the component, not the app session.
+	let savedPaneScroll = 0;
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
@@ -51,7 +60,12 @@
 	// On the wide sidebar layout (desktop/tablet dashboard + wide viewport) the
 	// content area is full-bleed, so let the two-pane reader use it instead of
 	// staying capped in a centered column. Mirrors the Today board's `boardWide`.
-	const wideVp = new MediaQuery('(min-width: 768px)');
+	// 48rem, not 768px: Tailwind's md: breakpoint is rem-based (it tracks the
+	// browser's font size), and this query gates functional behavior — the
+	// infinite-scroll observer root below — that must flip in lockstep with the
+	// md: classes that make the pane scroll. A px query would open a window
+	// under a raised default font size where the two disagree.
+	const wideVp = new MediaQuery('(min-width: 48rem)');
 	const boardWide = $derived(
 		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
 	);
@@ -208,6 +222,25 @@
 	// handed to the sentinel observer as its root so the preload margin tracks
 	// whichever container actually scrolls the list.
 	let listPane = $state<HTMLElement | null>(null);
+
+	// One-shot restore of the pane's position, captured at init (the live var
+	// keeps tracking below): wait for the first page of items to render so the
+	// pane has the height to scroll back to, then hand control to the user.
+	// On the narrow layout the section doesn't scroll, so this is a no-op.
+	let restorePaneScroll = savedPaneScroll;
+	$effect(() => {
+		const el = listPane;
+		if (!el || !restorePaneScroll || !scopedItems.length) return;
+		el.scrollTop = restorePaneScroll;
+		restorePaneScroll = 0;
+	});
+	$effect(() => {
+		const el = listPane;
+		if (!el) return;
+		const onScroll = () => (savedPaneScroll = el.scrollTop);
+		el.addEventListener('scroll', onScroll, { passive: true });
+		return () => el.removeEventListener('scroll', onScroll);
+	});
 
 	/** Sentinel action: load the next page as the bottom of the list nears.
 	 *  `rootEl` is the scroll container to observe against — the posts pane on
@@ -654,13 +687,14 @@
 				<FolderPlus class="size-3.5" /> Folder
 			</Button>
 		</div>
-		<!-- In the desktop pane this list is height-capped and scrolls on its own,
-		     so it dissolves at the edges per the scrolling rules (mask on the
-		     inner scroller — the aside owns no background) and pads its tail
-		     clear of the floating nav pill. In the mobile Sheet the drawer keeps
-		     its own scroll behavior untouched. -->
+		<!-- Both homes cap this list (the desktop pane by the pane row, the mobile
+		     drawer by the Sheet), so it dissolves at the edges per the scrolling
+		     rules — mask on the inner scroller; the wrappers own the background.
+		     The top/bottom padding clears the fade zone so the resting first row
+		     (the selected "All items" pill) and the last row stay fully opaque;
+		     the pane's tail padding also clears the floating nav pill. -->
 		<div
-			class={`flex-1 space-y-0.5 overflow-y-auto ${inPane ? 'scroll-fade-y pt-1 pb-[max(2rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))] [--scroll-fade:0.75rem]' : ''}`}
+			class={`scroll-fade-y flex-1 space-y-0.5 overflow-y-auto pt-3 [--scroll-fade:0.75rem] ${inPane ? 'pb-[max(2rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))]' : 'pb-3'}`}
 		>
 			<button
 				type="button"
@@ -774,10 +808,13 @@
      scroll: the chrome above stays, the pane row below fills what's left, and
      each pane scrolls independently. The bottom clearance that normally pads
      the page end moves INSIDE the scrolling panes (md:pb-0 here), so the last
-     card still clears the floating nav pill where it exists. Narrow layouts
-     keep the single-column page scroll exactly as before. -->
+     card still clears the floating nav pill where it exists. The height
+     subtracts the top safe-area inset because the native shell's body already
+     pads it (the Life chat pane's precedent), and a min height keeps very
+     short windows on document scroll instead of crushing the panes to zero.
+     Narrow layouts keep the single-column page scroll exactly as before. -->
 <main
-	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:h-dvh md:flex-col md:overflow-hidden md:pb-0' : ''}`}
+	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:min-h-96 md:flex-col md:overflow-hidden md:pb-0 md:h-[calc(100dvh-env(safe-area-inset-top))]' : ''}`}
 >
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
@@ -797,7 +834,10 @@
 			<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
 			<div class="space-y-1">
 				<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
-				<p class="text-sm text-muted-foreground">
+				<!-- In viewport-fit pane mode every line of chrome costs list height,
+				     so the tagline yields there; it still greets the narrow layout
+				     and the guest/empty states. -->
+				<p class={`text-sm text-muted-foreground ${paneFit ? 'md:hidden' : ''}`}>
 					The things you follow, without opening five other apps. Your feeds follow your account.
 				</p>
 			</div>
