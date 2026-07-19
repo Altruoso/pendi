@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import { dmConversationId, type FriendEdge, type MutualFreeWindow } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import TimeField from '@pendi/ui/time-field';
@@ -141,6 +142,9 @@
 			planning = false;
 		}
 	}
+
+	// Removing a friend is one tap from irreversible — confirm it first.
+	let removeOpen = $state(false);
 
 	async function remove() {
 		try {
@@ -310,7 +314,7 @@
 		<Separator class="my-6" />
 
 		<section class="flex flex-col items-start gap-1">
-			<Button variant="ghost" class="gap-1.5" onclick={remove}>
+			<Button variant="ghost" class="gap-1.5" onclick={() => (removeOpen = true)}>
 				<UserMinus class="size-4" /> Remove friend
 			</Button>
 			<Button variant="ghost" class="gap-1.5" onclick={() => (reportOpen = true)}>
@@ -329,6 +333,17 @@
 		kind="user"
 		targetId={id}
 		title="Report {firstName(friend.user.name)}"
+	/>
+
+	<!-- Remove-friend confirmation -->
+	<ConfirmDialog
+		bind:open={removeOpen}
+		destructive
+		title={`Remove ${firstName(friend.user.name)} as a friend?`}
+		description="You'll be disconnected and won't see each other's free time. You can add each other again any time."
+		confirmLabel="Remove friend"
+		cancelLabel="Keep them"
+		onConfirm={() => void remove()}
 	/>
 {/if}
 
