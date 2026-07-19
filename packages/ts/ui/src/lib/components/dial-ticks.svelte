@@ -25,12 +25,17 @@
 	/>
 	{#if h % 6 === 0}
 		{@const [lx, ly] = dialPolar(size, R - 6, h * 60)}
+		<!-- The numerals ride the arc radius, so a card-colored halo (painted
+		     under the glyph via paint-order) keeps them legible over the ring. -->
 		<text
 			x={lx}
 			y={ly}
 			text-anchor="middle"
 			dominant-baseline="central"
-			class="fill-muted-foreground text-[9px]"
+			paint-order="stroke"
+			stroke-linejoin="round"
+			stroke-width="3"
+			class="fill-muted-foreground stroke-card text-[9px]"
 		>
 			{h === 0 ? '0' : h}
 		</text>

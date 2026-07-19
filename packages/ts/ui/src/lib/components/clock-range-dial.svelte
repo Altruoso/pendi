@@ -123,8 +123,6 @@
 	>
 		<circle {cx} {cy} r={R + 14} class="fill-card stroke-border" stroke-width="1.5" />
 
-		<DialTicks {size} {R} />
-
 		<!-- Full ring track + the shaded span arc. -->
 		<path
 			d={arc(R, 0, DAY - 0.01)}
@@ -140,6 +138,11 @@
 			stroke-width="12"
 			stroke-linecap="round"
 		/>
+
+		<!-- Ticks after the arcs: SVG paints in document order, and the 12px
+		     strokes sit right on the tick/numeral radius, so drawn earlier the
+		     dashes and hour numbers vanish under the ring. -->
+		<DialTicks {size} {R} />
 
 		{#if showSpan}
 			<text

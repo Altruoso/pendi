@@ -151,8 +151,6 @@
 	>
 		<circle {cx} {cy} r={R + 14} class="fill-card stroke-border" stroke-width="1.5" />
 
-		<DialTicks {size} {R} />
-
 		<!-- Full ring track, the soft target band beneath, then the night. -->
 		<path
 			d={arc(R, 0, DAY - 0.01)}
@@ -183,6 +181,11 @@
 				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="var(--primary)" opacity="0.45" />
 			</g>
 		{/if}
+
+		<!-- Ticks after the arcs: SVG paints in document order, and the 13px
+		     crescent sits right on the tick/numeral radius, so drawn earlier the
+		     dashes and hour numbers vanish under the night. -->
+		<DialTicks {size} {R} />
 
 		<!-- Centre readout: the night's length, no math left to the user. -->
 		<text
