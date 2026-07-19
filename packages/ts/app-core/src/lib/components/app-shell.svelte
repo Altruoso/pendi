@@ -38,6 +38,45 @@
 	const wide = new MediaQuery('(min-width: 768px)');
 	const type = $derived(dashboards.active.type);
 	const sidebar = $derived(showNav && wide.current && (type === 'desktop' || type === 'tablet'));
+
+	// Scroll-aware pill: reading down tucks it out of the way, scrolling up (or
+	// pausing, or nearing either end of the page) brings it back. Driven here so
+	// the pill stays dumb — it just receives `tucked` and slides, while STILL
+	// publishing --sysnav-inset-bottom (a tucked pill returns any moment, so page
+	// padding must not jump). Under prefers-reduced-motion it never tucks.
+	let navTucked = $state(false);
+	$effect(() => {
+		if (sidebar || !showNav) {
+			navTucked = false;
+			return;
+		}
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+		let lastY = window.scrollY;
+		let idle: ReturnType<typeof setTimeout> | undefined;
+		const onScroll = () => {
+			if (reduced.matches) {
+				navTucked = false;
+				return;
+			}
+			const y = window.scrollY;
+			const dy = y - lastY;
+			lastY = y;
+			// Idle reveal keeps the nav reachable for keyboard/switch users too
+			// (the tucked pill is inert until it returns).
+			if (idle) clearTimeout(idle);
+			idle = setTimeout(() => (navTucked = false), 1500);
+			const max = document.documentElement.scrollHeight - window.innerHeight;
+			if (y <= 48 || y >= max - 8) navTucked = false;
+			else if (dy > 4) navTucked = true;
+			else if (dy < -4) navTucked = false;
+		};
+		window.addEventListener('scroll', onScroll, { passive: true });
+		return () => {
+			window.removeEventListener('scroll', onScroll);
+			if (idle) clearTimeout(idle);
+			navTucked = false;
+		};
+	});
 </script>
 
 <!-- The user's app-wide background — one mount, pinned behind everything the
@@ -65,5 +104,5 @@
 	</div>
 </div>
 {#if !sidebar && showNav}
-	<NavPill suppressed={overlay.open} />
+	<NavPill suppressed={overlay.open} tucked={navTucked} />
 {/if}
