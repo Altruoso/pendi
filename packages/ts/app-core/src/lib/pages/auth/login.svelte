@@ -100,7 +100,7 @@
 				// fetch error with no status) → server unreachable.
 				error =
 					code === 'EMAIL_NOT_VERIFIED'
-						? 'Please verify your email — we just sent you a fresh link.'
+						? 'Please verify your email. We just sent you a fresh link.'
 						: status === 401 || status === 403
 							? 'That email and password don’t match.'
 							: 'Couldn’t reach the server. Check your connection and try again.';

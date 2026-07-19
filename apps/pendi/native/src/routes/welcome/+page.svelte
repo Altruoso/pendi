@@ -136,6 +136,11 @@
 			try {
 				const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
 				const { error: err } = await authClient.signIn.email(f.data);
+				if ((err as { code?: string } | null)?.code === 'EMAIL_NOT_VERIFIED') {
+					// Not a wrong password: the blocked sign-in re-sent the link.
+					error = 'Please verify your email first. We just sent you a fresh link.';
+					return;
+				}
 				if (err || !conn.token) throw new Error(err?.message ?? 'login failed');
 				await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 				await reconfigureApi();
@@ -151,14 +156,40 @@
 	});
 	const { form: formData, enhance, submitting } = form;
 
+	// Verification-required signups (production default) return NO session: the
+	// account exists and the link is on its way, so gate on the inbox screen -
+	// never a thrown "Could not create account" for an account that WAS created.
+	let verifyEmailAddr = $state('');
+	let resending = $state(false);
+	let resent = $state(false);
 	async function onSignup(req: SignupRequest) {
 		const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
-		const { error: err } = await authClient.signUp.email(req);
-		if (err || !conn.token) throw new Error(err?.message ?? 'Could not create account');
+		const { data, error: err } = await authClient.signUp.email(req);
+		if (err) throw new Error(err.message ?? 'Could not create account');
+		if (!conn.token) {
+			if (data?.user) {
+				verifyEmailAddr = req.email;
+				return;
+			}
+			throw new Error('Could not create account');
+		}
 		await conn.connectRemote(activeMode, activeApiUrl, conn.token);
 		await reconfigureApi();
 		await auth.completeOAuth(conn.token);
 		await goto('/');
+	}
+	async function resendVerification() {
+		resending = true;
+		resent = false;
+		try {
+			const authClient = makeAuthClient(activeApiUrl, await nativeFetch());
+			await authClient.sendVerificationEmail({ email: verifyEmailAddr, callbackURL: '/' });
+			resent = true;
+		} catch {
+			error = "Couldn't send it just now. Please try again.";
+		} finally {
+			resending = false;
+		}
 	}
 
 	// ── Resume a local profile ────────────────────────────────────────────────
@@ -296,7 +327,36 @@
 					</div>
 				{/if}
 
-				{#if signup}
+				{#if verifyEmailAddr}
+					<div class="space-y-3 text-left">
+						<h2 class="font-display text-2xl font-semibold tracking-tight">Check your inbox</h2>
+						<p class="text-muted-foreground">
+							We sent a verification link to
+							<span class="font-medium text-foreground">{verifyEmailAddr}</span>. Click it to verify
+							your email, then log in here to continue.
+						</p>
+						<div class="flex flex-wrap items-center gap-3 pt-1">
+							<Button
+								type="button"
+								onclick={() => {
+									verifyEmailAddr = '';
+									signup = false;
+								}}>Go to log in</Button
+							>
+							<Button
+								type="button"
+								variant="ghost"
+								onclick={resendVerification}
+								disabled={resending}
+							>
+								{resending ? 'Sending…' : 'Resend email'}
+							</Button>
+						</div>
+						{#if resent}
+							<p class="text-sm text-muted-foreground">Sent. Check your inbox (and spam).</p>
+						{/if}
+					</div>
+				{:else if signup}
 					<AccountForm submitLabel="Create account" onsubmit={onSignup} />
 					<p class="mt-5 text-sm text-muted-foreground">
 						Already have an account?

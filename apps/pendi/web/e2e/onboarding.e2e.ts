@@ -275,7 +275,7 @@ test.describe('onboarding — one post-setup trial slot, never before the work',
 		await ob.buildActs(page, { name: 'Guest Chatter', location: 'Lisbon' });
 		// Act 2 as a GUEST: the chat-fill teaser is there, locked.
 		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
-		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await page.getByRole('button', { name: 'Set it up with Pendi AI' }).click();
 		// The detour: the account step, framed mid-flow — the progress bar stays
 		// on the act they left, never "step 5".
 		await expect(
@@ -286,7 +286,7 @@ test.describe('onboarding — one post-setup trial slot, never before the work',
 		await page.getByRole('button', { name: 'Back' }).click();
 		await ob.expectGuestStep(page, 2);
 		// Again, and through this time: account → the trial screen.
-		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await page.getByRole('button', { name: 'Set it up with Pendi AI' }).click();
 		await page.getByLabel('Email').fill(uniqueEmail('e2e-chat-detour'));
 		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
 		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
@@ -308,7 +308,7 @@ test.describe('onboarding — one post-setup trial slot, never before the work',
 		await ob.buildActs(page, { name: 'Guest Chatter Pro', location: 'Lisbon' });
 		// Entitlement is mocked ON, but a guest has no session to know it by —
 		// the teaser still shows and the tap starts the same detour.
-		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await page.getByRole('button', { name: 'Set it up with Pendi AI' }).click();
 		await page.getByLabel('Email').fill(uniqueEmail('e2e-chat-pro'));
 		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
 		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);

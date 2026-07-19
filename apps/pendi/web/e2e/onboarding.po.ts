@@ -166,10 +166,22 @@ export async function saveStep(page: Page, acc: Account): Promise<void> {
  *  the suite run on either stack: wait for the skip button OR the day view,
  *  click skip only if shown. */
 export async function passPostSetupTrial(page: Page): Promise<void> {
+	// Poll for the skip button SPECIFICALLY: an or() race against the day view
+	// can be satisfied by transient day chrome painted during the gate bounce,
+	// after which the skip is never clicked and the suite strands on the trial
+	// screen (bit the verify-email spec on billing-ON stacks). No skip within
+	// the window means the slot self-skipped; the caller asserts the day view.
 	const skip = page.getByRole('button', { name: 'Maybe later, continue on Free' });
-	const day = page.getByRole('button', { name: 'Previous day' });
-	await expect(skip.or(day).first()).toBeVisible();
-	if (await skip.isVisible()) await skip.click();
+	try {
+		await skip.waitFor({ state: 'visible', timeout: 5000 });
+	} catch {
+		return;
+	}
+	try {
+		await skip.click({ timeout: 2000 });
+	} catch {
+		/* self-skipped between the wait and the click — already moving on */
+	}
 }
 
 /** Complete the whole guest flow from the current act (2-4) through the save

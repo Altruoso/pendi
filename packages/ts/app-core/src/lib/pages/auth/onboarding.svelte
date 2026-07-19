@@ -565,7 +565,9 @@
 			await auth.resendVerification(signupEmail);
 			resent = true;
 		} catch {
-			/* non-critical — the blocked sign-in also re-sends */
+			// Visible failure: with the original email lost, this button is the
+			// user's one sure path to a fresh link.
+			toast.error("Couldn't send it just now. Please try again.");
 		} finally {
 			resending = false;
 		}

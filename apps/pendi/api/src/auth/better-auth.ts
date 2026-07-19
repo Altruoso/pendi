@@ -329,6 +329,10 @@ export function createAuth(deps: AuthDeps) {
     },
     emailVerification: {
       sendOnSignUp: true,
+      // A blocked sign-in re-sends the link: the login page tells the user a
+      // fresh one is on the way, and without this flag that would be a lie —
+      // better-auth only re-sends on sign-in when asked to.
+      sendOnSignIn: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
         await deps.mail.send({
