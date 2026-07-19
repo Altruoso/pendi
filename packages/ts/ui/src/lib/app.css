@@ -487,6 +487,29 @@ b.bionic {
 		transparent
 	);
 }
+/* One-sided variant for scrollers whose start edge is anchored content (a
+   Gantt's label column, a right-anchored chart): fading the resting labels
+   would read as a defect, so only the far edge dissolves. */
+@utility scroll-fade-r {
+	mask-image: linear-gradient(
+		to right,
+		#000,
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+	-webkit-mask-image: linear-gradient(
+		to right,
+		#000,
+		#000 calc(100% - var(--scroll-fade, 1.5rem)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		transparent
+	);
+}
 @utility scroll-fade-none {
 	mask-image: none;
 	-webkit-mask-image: none;
@@ -541,30 +564,6 @@ b.bionic {
 			calc(100% - var(--edge-scrim, 0.85rem) * 0.3),
 		transparent
 	);
-}
-
-/* Legacy alias: this treatment is now the app-wide default (see @layer base).
-   Kept so existing `scrollbar-subtle` call sites stay valid; new code needs no
-   class — every scroller inherits the themed bar. */
-@utility scrollbar-subtle {
-	scrollbar-width: thin;
-	scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent) transparent;
-	&::-webkit-scrollbar {
-		width: 8px;
-		height: 8px;
-	}
-	&::-webkit-scrollbar-track {
-		background: transparent;
-	}
-	&::-webkit-scrollbar-thumb {
-		background-color: color-mix(in oklab, var(--foreground) 16%, transparent);
-		border-radius: 9999px;
-		border: 2px solid transparent;
-		background-clip: content-box;
-	}
-	&::-webkit-scrollbar-thumb:hover {
-		background-color: color-mix(in oklab, var(--foreground) 30%, transparent);
-	}
 }
 
 /* ── Chat message prose (inline Markdown rendered via {@html}) ──────────────

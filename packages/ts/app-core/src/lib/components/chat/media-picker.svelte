@@ -263,9 +263,7 @@
 		sideOffset={8}
 	>
 		<!-- Tabs: Klipy kinds + the library-backed Emoji & Saved tabs -->
-		<div
-			class="scrollbar-subtle scroll-fade-x flex shrink-0 gap-1 overflow-x-auto border-b p-2 [--scroll-fade:8px]"
-		>
+		<div class="scroll-fade-x flex shrink-0 gap-1 overflow-x-auto border-b p-2 [--scroll-fade:8px]">
 			{#each visibleKinds as t (t.kind)}
 				<button
 					type="button"
@@ -337,7 +335,7 @@
 			<!-- Results -->
 			<div
 				bind:this={scroller}
-				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 py-2 [--scroll-fade:8px]"
+				class="scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 py-2 [--scroll-fade:8px]"
 				onscroll={onScroll}
 			>
 				{#if clips.unavailable}
@@ -463,7 +461,7 @@
 				</div>
 			</div>
 			<div
-				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 py-2 [--scroll-fade:8px]"
+				class="scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] px-2 py-2 [--scroll-fade:8px]"
 			>
 				{#if myEmoji.unavailable}
 					{@render teach(
@@ -510,7 +508,7 @@
 		{:else}
 			<!-- Saved gifs (Klipy-saved urls + self-uploaded, server-side WebP) -->
 			<div
-				class="scrollbar-subtle scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2 [--scroll-fade:8px]"
+				class="scroll-fade-y max-h-[46vh] min-h-40 overflow-y-auto [scrollbar-gutter:stable] p-2 [--scroll-fade:8px]"
 			>
 				{#if savedUnavailable}
 					{@render teach(

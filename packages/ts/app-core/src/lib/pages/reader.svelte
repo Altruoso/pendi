@@ -855,34 +855,39 @@
 										</span>
 									</button>
 								{/snippet}
-								<div
-									class="flex gap-1 overflow-x-auto bg-background px-5 pb-1 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
-									role="group"
-									aria-label="Reader scope"
-								>
-									{@render scopeChip(
-										'All items',
-										scope.kind === 'all',
-										unreadOf(reader.subs.map((s) => s.url)),
-										() => selectScope({ kind: 'all' })
-									)}
-									{#each reader.folders as folder (folder.id)}
+								<!-- Opaque wrapper carries the sticky background; the inner scroller
+								     carries the mask (a mask on the bg-owning element would let the
+								     content behind the sticky header bleed through the faded edges). -->
+								<div class="bg-background md:hidden">
+									<div
+										class="scroll-fade-x flex gap-1 overflow-x-auto px-5 pb-1 [--scroll-fade:1rem] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+										role="group"
+										aria-label="Reader scope"
+									>
 										{@render scopeChip(
-											folder.name,
-											scope.kind === 'folder' && scope.id === folder.id,
-											unreadOf(subsOfFolder(folder.id).map((s) => s.url)),
-											() => selectScope({ kind: 'folder', id: folder.id }),
-											true
+											'All items',
+											scope.kind === 'all',
+											unreadOf(reader.subs.map((s) => s.url)),
+											() => selectScope({ kind: 'all' })
 										)}
-									{/each}
-									{#each reader.subs as sub (sub.url)}
-										{@render scopeChip(
-											sub.title,
-											scope.kind === 'feed' && scope.url === sub.url,
-											unreadByUrl[sub.url] ?? 0,
-											() => selectScope({ kind: 'feed', url: sub.url })
-										)}
-									{/each}
+										{#each reader.folders as folder (folder.id)}
+											{@render scopeChip(
+												folder.name,
+												scope.kind === 'folder' && scope.id === folder.id,
+												unreadOf(subsOfFolder(folder.id).map((s) => s.url)),
+												() => selectScope({ kind: 'folder', id: folder.id }),
+												true
+											)}
+										{/each}
+										{#each reader.subs as sub (sub.url)}
+											{@render scopeChip(
+												sub.title,
+												scope.kind === 'feed' && scope.url === sub.url,
+												unreadByUrl[sub.url] ?? 0,
+												() => selectScope({ kind: 'feed', url: sub.url })
+											)}
+										{/each}
+									</div>
 								</div>
 							{/if}
 						</div>
@@ -993,8 +998,8 @@
 						<Sparkles class="mx-auto size-6 text-muted-foreground" />
 						<p class="mt-2 font-medium">Build your reader</p>
 						<p class="mt-1 text-sm text-muted-foreground">
-							Based on your goals and hobbies, you might like these. Pick a few and their new
-							posts gather here, on every device you use.
+							Based on your goals and hobbies, you might like these. Pick a few and their new posts
+							gather here, on every device you use.
 						</p>
 					</div>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">

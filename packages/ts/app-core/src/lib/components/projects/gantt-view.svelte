@@ -806,7 +806,7 @@
 		     FIXED width and every dated layer (gridlines, markers, axis) starts
 		     after it, so a date's x-position is identical in the header and in
 		     the bar rows — "today" can never drift into the titles. ── -->
-		<div class="overflow-x-auto" bind:this={hscroll}>
+		<div class="scroll-fade-r overflow-x-auto [--scroll-fade:1rem]" bind:this={hscroll}>
 			<div class="relative" style="min-width: max(100%, calc({LABEL_W} + {domain.span * 14}px))">
 				<!-- Full-height markers behind the rows. -->
 				<div

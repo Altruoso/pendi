@@ -81,7 +81,7 @@
 		</div>
 
 		<!-- Browse / search results -->
-		<div class="scrollbar-subtle max-h-72 overflow-y-auto px-2 pb-2">
+		<div class="scroll-fade-y max-h-72 overflow-y-auto px-2 pb-2 [--scroll-fade:8px]">
 			{#if filteredCustom.length}
 				<p
 					class="mb-1 px-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"
