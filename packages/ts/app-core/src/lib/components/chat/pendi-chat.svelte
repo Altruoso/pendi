@@ -25,7 +25,9 @@
 		CalendarCheck,
 		CheckCheck,
 		Mic,
-		Clock3
+		Clock3,
+		ArrowDown,
+		X
 	} from '@lucide/svelte';
 	import { createDictation, type DictationController } from '$lib/voice/dictation.svelte.js';
 	import DictationErrorDialog from '$lib/voice/dictation-error-dialog.svelte';
@@ -121,13 +123,39 @@
 	const DEFAULT_SUGGESTIONS = [
 		'Add a gym commitment Mon and Wed, 7 to 8am',
 		'Track a show I want to watch',
-		'My class runs 9–11 tonight — fix my evening',
+		'My class runs 9–11 tonight, fix my evening',
 		'Set up prep for an exam I have coming',
 		"It's pouring outside, what about my run?"
 	];
 	const shownSuggestions = $derived(suggestions ?? DEFAULT_SUGGESTIONS);
 	const shownHint = $derived(
 		emptyHint ?? "Your life, one conversation away. Say it like you'd tell a friend."
+	);
+
+	// ── Suggestion rail ──────────────────────────────────────────────────────
+	// Discovery shouldn't end after the first message: once a conversation is
+	// going, a slim dismissible rail keeps a few doors visible above the
+	// composer. While a preview awaits a decision it swaps to tweak-shaped
+	// prompts. Dismissal is per-session — the rail returns next visit.
+	const ONGOING_SUGGESTIONS = [
+		'What does the rest of my day look like?',
+		'Find me a calm 20 minutes',
+		'Add a reminder for tomorrow',
+		'Track a show I want to watch',
+		'Help me wind down tonight'
+	];
+	const PREVIEW_SUGGESTIONS = [
+		'Move it a little earlier',
+		'Make it shorter',
+		'Change the days',
+		'How does this fit my day?'
+	];
+	let railDismissed = $state(false);
+	const pendingPreviewCount = $derived(
+		bubbles.length ? livePreviewIndices(bubbles.length - 1).length : 0
+	);
+	const railSuggestions = $derived(
+		pendingPreviewCount ? PREVIEW_SUGGESTIONS : (suggestions ?? ONGOING_SUGGESTIONS)
 	);
 
 	const render = (text: string) =>
@@ -137,7 +165,56 @@
 	// common video providers ignore it, so the SSR fallback is harmless.
 	const embedHost = typeof location !== 'undefined' ? location.hostname : 'localhost';
 
-	async function scrollDown() {
+	// ── Scroll anchoring ─────────────────────────────────────────────────────
+	// A stream appends several times a second; yanking the view down each time
+	// makes re-reading impossible. Auto-follow only while the reader is pinned
+	// near the bottom; when they scroll up, new content raises a quiet
+	// "New reply" pill instead of stealing their place.
+	let pinned = $state(true);
+	let unseen = $state(false);
+	let lastScrollTop = 0;
+
+	function nearBottom(): boolean {
+		const el = scroller;
+		if (!el) return true;
+		return el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+	}
+
+	// Only an UPWARD move unpins: a smooth auto-scroll can lag a fast stream
+	// past the threshold, and content growth alone must never count as the
+	// reader leaving the bottom.
+	function onScrollerScroll() {
+		const el = scroller;
+		if (!el) return;
+		const up = el.scrollTop < lastScrollTop - 1;
+		lastScrollTop = el.scrollTop;
+		if (nearBottom()) {
+			pinned = true;
+			unseen = false;
+		} else if (up) {
+			pinned = false;
+		}
+	}
+
+	/** Focusing the composer re-pins: scroll now, and once more after the
+	 *  keyboard inset settles (its animation shrinks the scroller AFTER the
+	 *  focus event, which would otherwise leave the newest message hidden). */
+	function onComposerFocus() {
+		void scrollDown({ force: true });
+		setTimeout(() => void scrollDown({ force: true }), 350);
+	}
+
+	/** Follow the newest message. `force` re-pins first (a user action asked
+	 *  for the bottom); `arrived` marks genuinely new content, which surfaces
+	 *  the pill while the reader is scrolled up re-reading. */
+	async function scrollDown(opts: { force?: boolean; arrived?: boolean } = {}) {
+		if (opts.force) {
+			pinned = true;
+			unseen = false;
+		} else if (!pinned) {
+			if (opts.arrived) unseen = true;
+			return;
+		}
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
@@ -185,7 +262,7 @@
 			{ role: 'user', text: message, tools: [] },
 			{ role: 'assistant', text: '', tools: [], pendingTool: null }
 		];
-		void scrollDown();
+		void scrollDown({ force: true });
 		streaming = true;
 		abort = new AbortController();
 		const patch = (fn: (b: Bubble) => Bubble) => {
@@ -203,7 +280,7 @@
 			)) {
 				if (ev.type === 'text') {
 					patch((b) => ({ ...b, text: b.text + ev.delta }));
-					void scrollDown();
+					void scrollDown({ arrived: true });
 				} else if (ev.type === 'tool_start') {
 					patch((b) => ({ ...b, pendingTool: ev.name }));
 				} else if (ev.type === 'tool_result') {
@@ -224,7 +301,7 @@
 					// list refresh (its taps bump the media signal individually).
 					if (ev.card && ev.card.kind !== 'media_picker')
 						touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
-					void scrollDown();
+					void scrollDown({ arrived: true });
 				} else if (ev.type === 'lookup') {
 					void answerLookup(ev);
 				} else if (ev.type === 'plan_updated') {
@@ -233,7 +310,7 @@
 					if (!onboarding) {
 						patch((b) => ({ ...b, planUpdated: true }));
 						bumpPlanSignal();
-						toast.success('Plan updated — Today reflects the change.');
+						toast.success('Plan updated. Today reflects the change.');
 					}
 				} else if (ev.type === 'error') {
 					patch((b) => ({ ...b, text: b.text || ev.message }));
@@ -260,7 +337,7 @@
 			abort = null;
 			patch((b) => ({ ...b, pendingTool: null }));
 			bumpLifeSignal([...touched]);
-			void scrollDown();
+			void scrollDown({ arrived: true });
 		}
 	}
 
@@ -340,12 +417,12 @@
 		);
 		if (!onboarding && ok.some((r) => r.planUpdated)) {
 			bumpPlanSignal();
-			toast.success('Plan updated — Today reflects the change.');
+			toast.success('Plan updated. Today reflects the change.');
 		}
 		const kinds = new SvelteSet<LifeSignalKind>();
 		for (const r of ok) for (const k of r.kinds) kinds.add(k);
 		if (kinds.size) bumpLifeSignal([...kinds]);
-		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added — try again.");
+		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added. Try again.");
 	}
 
 	/** Confirm ONE preview via its card button. */
@@ -479,6 +556,8 @@
 	// scroller is unmeasurable — re-pin to the newest message when it shows.
 	$effect(() => {
 		if (!active || view !== 'ready') return;
+		pinned = true;
+		unseen = false;
 		void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' }));
 	});
 
@@ -537,7 +616,7 @@
 				tools: m.tools
 			}));
 			view = 'ready';
-			void scrollDown();
+			void scrollDown({ force: true });
 		} catch {
 			view = 'unavailable';
 		}
@@ -554,7 +633,7 @@
 			<Sparkles class="size-8 text-muted-foreground" />
 			<h2 class="mt-3 font-display text-xl font-semibold tracking-tight">Chat with Pendi</h2>
 			<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-				Tell Pendi what changed — it adjusts your day and keeps your life in one place.
+				Tell Pendi what changed. It adjusts your day and keeps your life in one place.
 			</p>
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
@@ -577,13 +656,13 @@
 			<h2 class="mt-3 font-display text-xl font-semibold tracking-tight">Chat with Pendi</h2>
 			{#if runtime.mode() === 'on-device'}
 				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-					On-device chat needs your own Anthropic key — the deterministic planner already works
+					On-device chat needs your own Anthropic key. The deterministic planner already works
 					without it. Add a key under Advanced settings to turn the chat on.
 				</p>
 				<Button class="mt-6" href="/settings/advanced">Open Advanced settings</Button>
 			{:else}
 				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-					This server doesn't have an AI key configured yet — the deterministic planner still works
+					This server doesn't have an AI key configured yet. The deterministic planner still works
 					everywhere else. Set <code class="rounded bg-muted px-1">ANTHROPIC_API_KEY</code> to turn the
 					chat on.
 				</p>
@@ -597,131 +676,182 @@
 				</Button>
 			</div>
 		{/if}
-		<div
-			bind:this={scroller}
-			class="scroll-fade-y min-h-0 flex-1 space-y-4 overflow-y-auto pb-4 [--scroll-fade:1rem]"
-		>
-			{#if bubbles.length === 0}
-				<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
-					<Sparkles class="size-7 text-muted-foreground" />
-					<p class="max-w-xs text-sm text-muted-foreground">
-						{shownHint}
-					</p>
-					<div class="flex max-w-md flex-wrap justify-center gap-2">
-						{#each shownSuggestions as s (s)}
-							<button
-								type="button"
-								class="rounded-full border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-								onclick={() => send(s)}
-							>
-								{s}
-							</button>
-						{/each}
-					</div>
-				</div>
-			{/if}
-
-			{#each bubbles as b, i (i)}
-				{#if b.role === 'user'}
-					{@const embeds = b.text ? detectVideoEmbeds(b.text, embedHost) : []}
-					<div class="flex flex-col items-end gap-2">
-						<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
-							{b.text}
-						</div>
-						{#each embeds as e (e.embedUrl)}
-							<div class="w-full max-w-sm">
-								<MessageEmbedCard embed={e} />
-							</div>
-						{/each}
-					</div>
-				{:else}
-					{@const pendingPreviews = livePreviewIndices(i)}
-					<div class="flex justify-start">
-						<div class="max-w-[90%] space-y-2">
-							{#if b.text}
-								{@const embeds = detectVideoEmbeds(b.text, embedHost)}
-								<div
-									class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
+		<!-- The pill anchors to this wrapper, so it always floats just above
+		     whatever sits below (rail, quota notice, composer) — including the
+		     keyboard, whose inset grows the composer's padding. -->
+		<div class="relative min-h-0 flex-1">
+			<div
+				bind:this={scroller}
+				onscroll={onScrollerScroll}
+				class="scroll-fade-y h-full space-y-4 overflow-y-auto pb-4 [--scroll-fade:1rem]"
+			>
+				{#if bubbles.length === 0}
+					<div class="flex h-full flex-col items-center justify-center gap-4 text-center">
+						<Sparkles class="size-7 text-muted-foreground" />
+						<p class="max-w-xs text-sm text-muted-foreground">
+							{shownHint}
+						</p>
+						<div class="flex max-w-md flex-wrap justify-center gap-2">
+							{#each shownSuggestions as s (s)}
+								<button
+									type="button"
+									class="inline-flex min-h-10 items-center rounded-full border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+									onclick={() => send(s)}
 								>
-									<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
-									{@html render(b.text)}
-								</div>
-								<!-- A YouTube/video link Pendi mentions unfurls into a real player.
-								     The iframe src is an allowlist-computed embed URL (never the raw
-								     model text), so this is safe even though the prose came from the LLM. -->
-								{#each embeds as e (e.embedUrl)}
-									<div class="max-w-sm">
-										<MessageEmbedCard embed={e} />
-									</div>
-								{/each}
-							{/if}
-							{#each b.tools as t, ti (ti)}
-								<ToolCard
-									tool={t}
-									onEdit={requestLifeEdit}
-									onConfirm={() => confirmCard(i, ti)}
-									onCancel={() => cancelCard(i, ti)}
-									onEditPreview={() => (draft = 'Actually, ')}
-									onPickMedia={(ii) => pickMediaItem(i, ti, ii)}
-									live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
-								/>
+									{s}
+								</button>
 							{/each}
-							{#if pendingPreviews.length >= 2}
-								<!-- Only when a turn left several previews pending: confirm/dismiss the
-								     whole batch in one tap (each still commits as its own form). -->
-								<div class="flex flex-wrap items-center gap-2 pt-0.5">
-									<Button
-										size="sm"
-										class="h-7 gap-1.5 px-2.5 text-xs"
-										onclick={() => confirmAll(i)}
-									>
-										<CheckCheck class="size-3" /> Confirm all ({pendingPreviews.length})
-									</Button>
-									<Button
-										size="sm"
-										variant="ghost"
-										class="h-7 px-2 text-xs text-muted-foreground"
-										onclick={() => dismissAll(i)}
-									>
-										Dismiss all
-									</Button>
-								</div>
-							{/if}
-							{#if b.pendingTool}
-								<div
-									class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
-								>
-									<Wrench class="size-3 animate-pulse" />
-									Working on it…
-								</div>
-							{/if}
-							{#if b.planUpdated}
-								<a
-									href={resolve('/')}
-									class="flex w-fit items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"
-								>
-									<CalendarCheck class="size-3" /> Plan updated — view Today
-								</a>
-							{/if}
-							{#if !b.text && !b.tools.length && !b.pendingTool && streaming && i === bubbles.length - 1}
-								<div class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5">
-									<span class="inline-flex gap-1">
-										<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"
-										></span>
-										<span
-											class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:120ms]"
-										></span>
-										<span
-											class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:240ms]"
-										></span>
-									</span>
-								</div>
-							{/if}
 						</div>
 					</div>
 				{/if}
-			{/each}
+
+				{#each bubbles as b, i (i)}
+					{#if b.role === 'user'}
+						{@const embeds = b.text ? detectVideoEmbeds(b.text, embedHost) : []}
+						<div class="flex flex-col items-end gap-2">
+							<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
+								{b.text}
+							</div>
+							{#each embeds as e (e.embedUrl)}
+								<div class="w-full max-w-sm">
+									<MessageEmbedCard embed={e} />
+								</div>
+							{/each}
+						</div>
+					{:else}
+						{@const pendingPreviews = livePreviewIndices(i)}
+						<div class="flex justify-start">
+							<div class="max-w-[90%] space-y-2">
+								{#if b.text}
+									{@const embeds = detectVideoEmbeds(b.text, embedHost)}
+									<div
+										class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
+									>
+										<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
+										{@html render(b.text)}
+									</div>
+									<!-- A YouTube/video link Pendi mentions unfurls into a real player.
+									     The iframe src is an allowlist-computed embed URL (never the raw
+									     model text), so this is safe even though the prose came from the LLM. -->
+									{#each embeds as e (e.embedUrl)}
+										<div class="max-w-sm">
+											<MessageEmbedCard embed={e} />
+										</div>
+									{/each}
+								{/if}
+								{#each b.tools as t, ti (ti)}
+									<ToolCard
+										tool={t}
+										onEdit={requestLifeEdit}
+										onConfirm={() => confirmCard(i, ti)}
+										onCancel={() => cancelCard(i, ti)}
+										onEditPreview={() => (draft = 'Actually, ')}
+										onEditPreviewForm={(req) => {
+											// The manual form takes over: settle the proposal so a
+											// later Confirm can't overwrite the user's hand edits.
+											dismissCardCore(i, ti);
+											requestLifeEdit(req);
+										}}
+										onPickMedia={(ii) => pickMediaItem(i, ti, ii)}
+										live={i > lastUserIndex && !answeredCards.has(`${i}:${ti}`)}
+									/>
+								{/each}
+								{#if pendingPreviews.length >= 2}
+									<!-- Only when a turn left several previews pending: confirm/dismiss the
+									     whole batch in one tap (each still commits as its own form). -->
+									<div class="flex flex-wrap items-center gap-2 pt-0.5">
+										<Button
+											size="sm"
+											class="h-10 gap-1.5 px-3.5 text-xs"
+											onclick={() => confirmAll(i)}
+										>
+											<CheckCheck class="size-3.5" /> Confirm all ({pendingPreviews.length})
+										</Button>
+										<Button
+											size="sm"
+											variant="ghost"
+											class="h-10 px-3 text-xs text-muted-foreground"
+											onclick={() => dismissAll(i)}
+										>
+											Dismiss all
+										</Button>
+									</div>
+								{/if}
+								{#if b.pendingTool}
+									<div
+										class="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+									>
+										<Wrench class="size-3 animate-pulse" />
+										Working on it…
+									</div>
+								{/if}
+								{#if b.planUpdated}
+									<a
+										href={resolve('/')}
+										class="flex w-fit items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"
+									>
+										<CalendarCheck class="size-3" /> Plan updated, view Today
+									</a>
+								{/if}
+								{#if !b.text && !b.tools.length && !b.pendingTool && streaming && i === bubbles.length - 1}
+									<div class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5">
+										<span class="inline-flex gap-1">
+											<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"
+											></span>
+											<span
+												class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:120ms]"
+											></span>
+											<span
+												class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:240ms]"
+											></span>
+										</span>
+									</div>
+								{/if}
+							</div>
+						</div>
+					{/if}
+				{/each}
+			</div>
+
+			{#if unseen}
+				<button
+					type="button"
+					class="absolute right-3 bottom-2 inline-flex min-h-10 items-center gap-1.5 rounded-full border bg-card px-3.5 text-xs font-medium shadow-md transition-colors hover:border-primary/40"
+					onclick={() => void scrollDown({ force: true })}
+				>
+					<ArrowDown class="size-3.5 text-primary" /> New reply
+				</button>
+			{/if}
 		</div>
+
+		{#if bubbles.length && !streaming && !railDismissed}
+			<!-- The rail scrolls sideways in one snap row; the x tucks it away for
+			     the session. Hidden while a reply streams so it never competes. -->
+			<div class="flex items-center gap-1 pt-1.5">
+				<div
+					class="scroll-fade-x flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto py-0.5 [--scroll-fade:1rem] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				>
+					{#each railSuggestions as s (s)}
+						<button
+							type="button"
+							class="inline-flex min-h-10 shrink-0 snap-start items-center rounded-full border px-3.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+							onclick={() => send(s)}
+						>
+							{s}
+						</button>
+					{/each}
+				</div>
+				<Button
+					variant="ghost"
+					size="icon"
+					class="size-10 shrink-0 text-muted-foreground"
+					onclick={() => (railDismissed = true)}
+					aria-label="Hide suggestions"
+				>
+					<X class="size-3.5" />
+				</Button>
+			</div>
+		{/if}
 
 		{#if quotaNotice}
 			<div
@@ -760,6 +890,7 @@
 				rows={1}
 				class="max-h-32 min-h-11 flex-1 resize-none"
 				disabled={streaming}
+				onfocus={onComposerFocus}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && !e.shiftKey) {
 						e.preventDefault();
