@@ -30,7 +30,8 @@
 	--energy-medium: oklch(0.75 0.05 95);
 	--energy-high: oklch(0.72 0.13 55);
 
-	/* Kinds of time — all visually equal in legitimacy (holistic, not work-first). */
+	/* Kinds of time — all visually equal in legitimacy (holistic, not work-first).
+	   Theme-aware like energy: overridden in the dark families and contrast. */
 	--kind-work: oklch(0.62 0.11 235);
 	--kind-rest: oklch(0.64 0.08 300);
 	--kind-movement: oklch(0.66 0.12 150);
@@ -110,6 +111,16 @@
 	--energy-low: oklch(0.62 0.07 230);
 	--energy-medium: oklch(0.68 0.06 95);
 	--energy-high: oklch(0.68 0.14 55);
+
+	/* Kind/lens hues lifted (~+0.07 L) so 11px chips stay AA on the dark surface. */
+	--kind-work: oklch(0.7 0.12 235);
+	--kind-rest: oklch(0.72 0.09 300);
+	--kind-movement: oklch(0.73 0.12 150);
+	--kind-meal: oklch(0.76 0.12 55);
+	--kind-connection: oklch(0.75 0.13 20);
+	--kind-personal: oklch(0.73 0.1 110);
+	--leisure: oklch(0.75 0.12 330);
+	--mind: oklch(0.75 0.11 195);
 }
 
 /* ── Theme: Light (clean shadcn slate) ── */
@@ -159,6 +170,20 @@
 	--success-foreground: oklch(0.2 0.05 150);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
+
+	/* Same dark-family lift as Dusk: energy + kind/lens hues brightened so the
+	   color language keeps AA at chip size on the near-black slate surface. */
+	--energy-low: oklch(0.62 0.07 230);
+	--energy-medium: oklch(0.68 0.06 95);
+	--energy-high: oklch(0.68 0.14 55);
+	--kind-work: oklch(0.7 0.12 235);
+	--kind-rest: oklch(0.72 0.09 300);
+	--kind-movement: oklch(0.73 0.12 150);
+	--kind-meal: oklch(0.76 0.12 55);
+	--kind-connection: oklch(0.75 0.13 20);
+	--kind-personal: oklch(0.73 0.1 110);
+	--leisure: oklch(0.75 0.12 330);
+	--mind: oklch(0.75 0.11 195);
 }
 
 /* ── Theme: High contrast (accessibility) — near-white paper, near-black ink,
@@ -184,6 +209,20 @@
 	--success-foreground: oklch(0.99 0.005 90);
 	--border: oklch(0.42 0.018 60);
 	--input: oklch(0.42 0.018 60);
+
+	/* The color language keeps its promise here too: darker, higher-chroma
+	   energy/kind hues so even 11px chips clear AA on the near-white paper. */
+	--energy-low: oklch(0.5 0.09 230);
+	--energy-medium: oklch(0.52 0.09 95);
+	--energy-high: oklch(0.52 0.15 55);
+	--kind-work: oklch(0.48 0.13 235);
+	--kind-rest: oklch(0.5 0.12 300);
+	--kind-movement: oklch(0.48 0.13 150);
+	--kind-meal: oklch(0.52 0.13 55);
+	--kind-connection: oklch(0.5 0.15 20);
+	--kind-personal: oklch(0.48 0.11 110);
+	--leisure: oklch(0.5 0.14 330);
+	--mind: oklch(0.48 0.12 195);
 }
 
 /* ── App font axis (accessibility) — swaps BOTH body and display faces so the
