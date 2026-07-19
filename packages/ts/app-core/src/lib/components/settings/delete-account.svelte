@@ -11,6 +11,7 @@
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -187,27 +188,24 @@
 		{#if storeBilled}
 			<!-- Warns, never blocks (Apple 5.1.1(v)): we cannot cancel a store sub
 			     for the user, so say it plainly before the account disappears. -->
-			<div class="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-				<TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-600" />
-				<div class="min-w-0 space-y-2">
-					<p class="text-sm">
-						Your Pendi AI subscription is billed through {storeName}. Deleting your Pendi account
-						does not cancel it – {storeName} will keep charging you. Cancel it in your {storeName}
-						subscriptions first.
-					</p>
-					{#if devicePlatform === storeBilled}
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onclick={manageInStore}
-							disabled={managing}
-						>
-							{managing ? 'Opening…' : `Manage in ${storeName}`}
-						</Button>
-					{/if}
-				</div>
-			</div>
+			<Notice variant="warning">
+				<p class="text-sm">
+					Your Pendi AI subscription is billed through {storeName}. Deleting your Pendi account does
+					not cancel it – {storeName} will keep charging you. Cancel it in your {storeName}
+					subscriptions first.
+				</p>
+				{#if devicePlatform === storeBilled}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onclick={manageInStore}
+						disabled={managing}
+					>
+						{managing ? 'Opening…' : `Manage in ${storeName}`}
+					</Button>
+				{/if}
+			</Notice>
 		{/if}
 
 		{#await passwordCheck}

@@ -133,6 +133,11 @@
 			"svelte": "./dist/components/needs-bars.svelte",
 			"default": "./dist/components/needs-bars.svelte"
 		},
+		"./notice": {
+			"types": "./dist/components/notice.svelte.d.ts",
+			"svelte": "./dist/components/notice.svelte",
+			"default": "./dist/components/notice.svelte"
+		},
 		"./overlay": {
 			"types": "./dist/overlay.svelte.d.ts",
 			"svelte": "./dist/overlay.svelte.js",
