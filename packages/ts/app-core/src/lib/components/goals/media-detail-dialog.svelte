@@ -93,7 +93,10 @@
 	 *  can be ongoing. A game or book without a total just lacks an estimate. */
 	const SERIAL_KINDS = new Set<MediaKind>(['anime', 'tv', 'manga', 'webtoon', 'fiction']);
 	const ongoing = (x: TrackedMedia): boolean =>
-		SERIAL_KINDS.has(x.kind) && x.meta?.episodes == null;
+		SERIAL_KINDS.has(x.kind) &&
+		(x.meta?.releaseStatus === 'ongoing' ||
+			x.meta?.releaseStatus === 'upcoming' ||
+			x.meta?.episodes == null);
 	/** A game HLTB doesn't know (yet) — promotes fine, the finish line is yours. */
 	const unsizedGame = (x: TrackedMedia): boolean =>
 		x.kind === 'game' && x.meta?.hltbMainHours == null;
@@ -113,6 +116,16 @@
 
 	const totalEps = $derived(t ? episodeCount(t, rich) : 0);
 	const watchedPrefix = $derived(t ? prefixOf(t) : 0);
+
+	// The series' run, normalized (rich detail is freshest; the tracked row's
+	// healed meta covers providers that can't answer). While the run is open,
+	// full coverage means "caught up", never "completed" — the server applies
+	// the same rule, this just keeps the dialog honest about it.
+	const runStatus = $derived(rich?.releaseStatus ?? t?.meta?.releaseStatus ?? undefined);
+	const stillComing = $derived(runStatus === 'ongoing' || runStatus === 'upcoming');
+	const caughtUp = $derived(
+		!!t && totalEps > 0 && !t.completedAt && t.watchedEpisodes.length >= totalEps
+	);
 
 	let caughtUpTo = $state<number | undefined>(undefined);
 	let chipStart = $state(1);
@@ -149,10 +162,13 @@
 		if (!t || caughtUpTo == null || !totalEps) return;
 		const n = Math.max(0, Math.min(totalEps, Math.round(caughtUpTo)));
 		const wasComplete = Boolean(t.completedAt);
+		// Winding BACK (dropping previously watched marks) un-completes, same as
+		// Reset progress. Catching further forward on a title completed mid-run
+		// must never quietly undo that choice.
+		const windsBack = t.watchedEpisodes.some((e) => e > n);
 		await patchProgress({
 			watchedEpisodes: Array.from({ length: n }, (_, k) => k + 1),
-			// Winding back below the total un-completes, same as Reset progress.
-			...(n < totalEps && wasComplete ? { completed: false } : {})
+			...(windsBack && wasComplete ? { completed: false } : {})
 		});
 	}
 </script>
@@ -224,6 +240,21 @@
 					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
 						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
 					</div>
+					{#if caughtUp && stillComing}
+						<!-- All out episodes watched, run still open: caught up, not done.
+						     The timeline promise only holds where a release source exists
+						     (anime airing schedules, TV next-episodes); page media has no
+						     chapter feed, so it gets a warm line with no promise. -->
+						<p
+							class="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary"
+						>
+							{#if t.kind === 'anime' || t.kind === 'tv'}
+								You're all caught up. New episodes will land on your timeline when they air.
+							{:else}
+								You're all caught up. More {unit === 'Ch' ? 'chapters' : 'episodes'} are on the way.
+							{/if}
+						</p>
+					{/if}
 					<!-- Catching up is ONE save, however far behind: set where you are and
 					     everything up to it is marked together. -->
 					<div
@@ -298,7 +329,7 @@
 							</button>
 						{/each}
 					</div>
-					<div class="flex justify-end gap-2 pt-1">
+					<div class="flex flex-wrap justify-end gap-2 pt-1">
 						{#if t.watchedEpisodes.length < eps}
 							<Button
 								variant="ghost"
@@ -317,6 +348,20 @@
 								onclick={() => patchProgress({ watchedEpisodes: [], completed: false })}
 							>
 								Reset progress
+							</Button>
+						{/if}
+						{#if !t.completedAt}
+							<!-- The explicit door, for EVERY episodic row: watching everything
+							     only catches you up on an open run, and dropping a show mid-run
+							     counts as done too, whatever its status. Always available by
+							     hand; never chat-only. -->
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={progressBusy}
+								onclick={() => patchProgress({ completed: true })}
+							>
+								Mark as completed
 							</Button>
 						{/if}
 					</div>

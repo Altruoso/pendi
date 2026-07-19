@@ -64,8 +64,10 @@ describe("track_media — count round-trip + heal", () => {
       "u1",
       expect.objectContaining({ meta: { episodes: 28, runtimeMin: 24 } }),
     );
-    // Counts arrived at track time — nothing left for the heal to look up.
-    expect(detail).not.toHaveBeenCalled();
+    // Counts arrived at track time; the heal still probes once for the run
+    // status (the model's flattened echo can't carry it). A null answer
+    // leaves the row exactly as tracked.
+    expect(detail).toHaveBeenCalledTimes(1);
     expect(out.result).toMatchObject({ ok: true, id: "m1", episodes: 28 });
     expect(out.card).toMatchObject({
       kind: "media",
@@ -100,14 +102,18 @@ describe("track_media — count round-trip + heal", () => {
     });
 
     expect(detail).toHaveBeenCalledWith("tmdb", "x1", "tv");
-    expect(setMeta).toHaveBeenCalledWith("u1", "m1", {
-      episodes: 62,
-      runtimeMin: 45,
-    });
+    // The heal also records the probe time (statusCheckedAt) on the meta.
+    expect(setMeta).toHaveBeenCalledWith(
+      "u1",
+      "m1",
+      expect.objectContaining({ episodes: 62, runtimeMin: 45 }),
+    );
     // The first release sync sees the HEALED row and is awaited, so the
     // client's life-signal refetch finds both counts and "Coming up".
     expect(syncFor).toHaveBeenCalledWith([
-      expect.objectContaining({ meta: { episodes: 62, runtimeMin: 45 } }),
+      expect.objectContaining({
+        meta: expect.objectContaining({ episodes: 62, runtimeMin: 45 }),
+      }),
     ]);
     expect(wasSynced()).toBe(true);
     expect(out.result).toMatchObject({ ok: true, episodes: 62 });

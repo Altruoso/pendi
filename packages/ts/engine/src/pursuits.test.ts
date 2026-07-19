@@ -9,6 +9,7 @@ import type {
 import { Pursuit as PursuitSchema } from "@pendi/types";
 import {
   applyProgressLog,
+  applyProgressLogWithMedia,
   kindForNatures,
   buildBaseSchedule,
   classifyGameHeuristic,
@@ -19,12 +20,15 @@ import {
   needMinFor,
   paceNeededMinPerWeek,
   projectedFinishDate,
+  pursuitCurrentFromWatched,
+  pursuitFinishTotal,
   pursuitPushUid,
   pursuitRemainingMin,
   pursuitSuggestUid,
   isComfortGame,
   recentPaceMinPerWeek,
   sortPursuits,
+  syncPursuitFromMedia,
   quotaReportFor,
   PURSUIT_TUNING,
   QUOTA_TUNING,
@@ -149,6 +153,21 @@ describe("applyProgressLog", () => {
     expect(reopened.completedAt).toBeUndefined();
   });
 
+  it("growth never reopens a pursuit closed early", () => {
+    // Closed at 20 with no finish line (an open-run show, or a shelved-done
+    // choice): logging MORE of it is not a correction and must not quietly
+    // reactivate the card.
+    const closedEarly = show({
+      status: "done",
+      completedAt: "2026-06-09T21:00:00Z",
+      progress: { unit: "episodes", current: 20, minPerUnit: 24 },
+    });
+    const next = applyProgressLog(closedEarly, entry(1));
+    expect(next.progress.current).toBe(21);
+    expect(next.status).toBe("done");
+    expect(next.completedAt).toBe("2026-06-09T21:00:00Z");
+  });
+
   it("hours are an ESTIMATE: no clamp, no auto-complete — finishing a game is explicit", () => {
     // 40/50h + 15h → 55h logged, still active (HLTB said ~50; runs differ).
     const over = applyProgressLog(rdr2(), entry(15));
@@ -177,6 +196,187 @@ describe("applyProgressLog", () => {
       );
     }
     expect(p.log.length).toBe(PURSUIT_TUNING.logCap);
+  });
+});
+
+describe("pursuitCurrentFromWatched", () => {
+  const AT = "2026-06-10T20:00:00Z";
+  const open = (over: Partial<Pursuit> = {}): Pursuit =>
+    show({
+      progress: { unit: "episodes", current: 3, minPerUnit: 24 },
+      mediaId: "m1",
+      ...over,
+    });
+
+  it("aims the finish line at a finished run's count and completes there", () => {
+    const done = pursuitCurrentFromWatched(open(), 12, AT, {
+      episodes: 12,
+      releaseStatus: "finished",
+    });
+    expect(done?.progress.total).toBe(12);
+    expect(done?.status).toBe("done");
+    expect(done?.completedAt).toBe(AT);
+  });
+
+  it("keeps the finish line open while the run is still airing", () => {
+    // Catching up to everything listed so far is not finishing the show.
+    const caughtUp = pursuitCurrentFromWatched(open(), 12, AT, {
+      episodes: 12,
+      releaseStatus: "ongoing",
+    });
+    expect(caughtUp?.progress.total).toBeUndefined();
+    expect(caughtUp?.progress.current).toBe(12);
+    expect(caughtUp?.status).toBe("active");
+    expect(caughtUp?.completedAt).toBeUndefined();
+  });
+
+  it("a status-less count keeps its long-standing auto-complete", () => {
+    const done = pursuitCurrentFromWatched(open(), 12, AT, { episodes: 12 });
+    expect(done?.progress.total).toBe(12);
+    expect(done?.status).toBe("done");
+  });
+
+  it("still honors a user-set total regardless of run status", () => {
+    // A catch-up target the user chose IS a finish line; reaching it counts.
+    const target = open({
+      progress: { unit: "episodes", current: 3, total: 12, minPerUnit: 24 },
+    });
+    const done = pursuitCurrentFromWatched(target, 12, AT, {
+      episodes: 24,
+      releaseStatus: "ongoing",
+    });
+    expect(done?.status).toBe("done");
+  });
+
+  it("a stored total mirroring an open run's count is machine-aimed: caught up, not done", () => {
+    // Legacy promote wrote total = the cour count before the run status
+    // existed. Catching up to it must not complete the pursuit, and the
+    // stored total survives untouched (it may be a target the user set).
+    const legacy = open({
+      progress: { unit: "episodes", current: 3, total: 12, minPerUnit: 24 },
+    });
+    const caughtUp = pursuitCurrentFromWatched(legacy, 12, AT, {
+      episodes: 12,
+      releaseStatus: "ongoing",
+    });
+    expect(caughtUp?.progress.current).toBe(12);
+    expect(caughtUp?.progress.total).toBe(12);
+    expect(caughtUp?.status).toBe("active");
+    expect(caughtUp?.completedAt).toBeUndefined();
+  });
+});
+
+describe("pursuitFinishTotal", () => {
+  const p = (total?: number) =>
+    show({ progress: { unit: "episodes", current: 3, total, minPerUnit: 24 } });
+
+  it("stands aside only for an open-run total equal to the listed count", () => {
+    const openRun = { episodes: 12, releaseStatus: "ongoing" as const };
+    expect(pursuitFinishTotal(p(12), openRun)).toBeUndefined();
+    expect(pursuitFinishTotal(p(20), openRun)).toBe(20); // user's own target
+    expect(
+      pursuitFinishTotal(p(12), { episodes: 12, releaseStatus: "finished" }),
+    ).toBe(12);
+    expect(pursuitFinishTotal(p(12), undefined)).toBe(12); // unlinked/legacy
+    expect(pursuitFinishTotal(p(undefined), openRun)).toBeUndefined();
+  });
+});
+
+describe("applyProgressLogWithMedia", () => {
+  const AT = "2026-06-10T20:00:00Z";
+
+  it("logs against the honest finish line and restores the stored total", () => {
+    const legacy = show({
+      mediaId: "m1",
+      progress: { unit: "episodes", current: 11, total: 12, minPerUnit: 24 },
+    });
+    const next = applyProgressLogWithMedia(legacy, entry(1, AT), {
+      episodes: 12,
+      releaseStatus: "ongoing",
+    });
+    expect(next.progress.current).toBe(12);
+    expect(next.progress.total).toBe(12); // restored, never silently dropped
+    expect(next.status).toBe("active");
+    expect(next.completedAt).toBeUndefined();
+  });
+
+  it("behaves exactly like applyProgressLog when the total is honest", () => {
+    const settled = show({
+      progress: { unit: "episodes", current: 27, total: 28, minPerUnit: 24 },
+    });
+    const next = applyProgressLogWithMedia(settled, entry(1, AT), {
+      episodes: 28,
+      releaseStatus: "finished",
+    });
+    expect(next.status).toBe("done");
+    expect(next.completedAt).toBe(AT);
+  });
+});
+
+describe("syncPursuitFromMedia", () => {
+  const AT = "2026-06-10T20:00:00Z";
+  const mediaRow = (over: {
+    watched?: number[];
+    completedAt?: string;
+    episodes?: number;
+  }) => ({
+    watchedEpisodes: over.watched ?? [],
+    completedAt: over.completedAt,
+    meta: over.episodes ? { episodes: over.episodes } : undefined,
+  });
+
+  it("closes the linked pursuit when the title was completed with no new marks", () => {
+    // Explicit "mark as completed" moves no episode count (delta 0), yet the
+    // pursuit must not stay stranded as an active card.
+    const p = show({
+      mediaId: "m1",
+      progress: { unit: "episodes", current: 5, minPerUnit: 24 },
+    });
+    const closed = syncPursuitFromMedia(
+      p,
+      mediaRow({
+        watched: [1, 2, 3, 4, 5],
+        completedAt: "2026-06-09T00:00:00Z",
+        episodes: 12,
+      }),
+      AT,
+    );
+    expect(closed?.status).toBe("done");
+    expect(closed?.completedAt).toBe("2026-06-09T00:00:00Z");
+  });
+
+  it("credits deltas as before, and answers null when nothing changed", () => {
+    const p = show({
+      mediaId: "m1",
+      progress: { unit: "episodes", current: 5, minPerUnit: 24 },
+    });
+    const synced = syncPursuitFromMedia(
+      p,
+      mediaRow({ watched: [1, 2, 3, 4, 5, 6] }),
+      AT,
+    );
+    expect(synced?.progress.current).toBe(6);
+    expect(
+      syncPursuitFromMedia(p, mediaRow({ watched: [1, 2, 3, 4, 5] }), AT),
+    ).toBeNull();
+  });
+
+  it("an explicit reopen reactivates the linked done pursuit — and only then", () => {
+    const done = show({
+      mediaId: "m1",
+      status: "done",
+      completedAt: "2026-06-09T00:00:00Z",
+      progress: { unit: "episodes", current: 5, minPerUnit: 24 },
+    });
+    const row = mediaRow({ watched: [1, 2, 3, 4, 5], episodes: 12 });
+    const reopened = syncPursuitFromMedia(done, row, AT, {
+      explicitReopen: true,
+    });
+    expect(reopened?.status).toBe("active");
+    expect(reopened?.completedAt).toBeUndefined();
+    // Without the caller's word, a done pursuit beside an un-completed row is
+    // legitimate (a reached catch-up target) — never inferred, never undone.
+    expect(syncPursuitFromMedia(done, row, AT)).toBeNull();
   });
 });
 

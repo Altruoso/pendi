@@ -16,7 +16,7 @@ import type {
   UpdatePursuitRequest,
 } from '@pendi/types';
 import {
-  applyProgressLog,
+  applyProgressLogWithMedia,
   buildSuggestions,
   classifyGameHeuristic,
   composeFinishPush,
@@ -184,13 +184,27 @@ export class PursuitsService {
         progress: { ...pursuit.progress, total: req.total },
       };
     }
+    // A media-linked pursuit logs against its HONEST finish line: a stored
+    // total that merely mirrors an open run's listed count is machine-aimed
+    // and must not complete at the cour. A total re-aimed in THIS request is
+    // the user's own word, so the heuristic stands down for it.
+    const linkedMeta =
+      req.total == null && pursuit.mediaId
+        ? (await this.trackedMedia.listByUser(userId)).find(
+            (m) => m.id === pursuit.mediaId,
+          )?.meta
+        : undefined;
     const delta = req.delta ?? (req.current ?? 0) - pursuit.progress.current;
-    const next = applyProgressLog(pursuit, {
-      at: new Date().toISOString(),
-      delta,
-      note: req.note,
-      source,
-    });
+    const next = applyProgressLogWithMedia(
+      pursuit,
+      {
+        at: new Date().toISOString(),
+        delta,
+        note: req.note,
+        source,
+      },
+      linkedMeta,
+    );
     const updated = await this.pursuits.patch(userId, id, {
       progress: next.progress,
       log: next.log,

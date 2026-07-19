@@ -814,20 +814,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER));
 		},
 		createPursuit: (input: CreatePursuitRequest) => core.createPursuit(input),
-		updatePursuit: async (id: string, patch: UpdatePursuitRequest) => {
-			const existing = await repos.pursuits.get(LOCAL_USER, id);
-			if (!existing) throw new Error('No such pursuit');
-			const updated = await repos.pursuits.patch(LOCAL_USER, id, {
-				...patch,
-				...(patch.status === 'done' && existing.status !== 'done' ? { completedAt: nowIso() } : {})
-			});
-			if (!updated) throw new Error('No such pursuit');
-			if (patch.status && patch.status !== 'done' && existing.completedAt) {
-				await repos.pursuits.clearCompletion(LOCAL_USER, id);
-				return { ...updated, completedAt: undefined };
-			}
-			return updated;
-		},
+		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
 		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),

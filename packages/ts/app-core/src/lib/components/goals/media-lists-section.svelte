@@ -248,12 +248,15 @@
 	const trackingTiles = $derived<PosterTile[]>(
 		tracking.map((t) => {
 			const eps = episodesOf(t);
+			// Every out episode watched while the run is still open: the show stays
+			// on this shelf (it isn't finished, there's just nothing to watch yet).
+			const caughtUp = eps > 0 && t.watchedEpisodes.length >= eps;
 			return {
 				key: t.id,
 				imageUrl: t.imageUrl,
 				title: t.title,
 				caption: `${t.kind}${eps ? ` · ${t.watchedEpisodes.length}/${eps}` : ''}`,
-				accent: pursuitMediaIds.has(t.id) ? 'pursuit' : undefined,
+				accent: pursuitMediaIds.has(t.id) ? 'pursuit' : caughtUp ? 'caught up' : undefined,
 				progress: eps ? t.watchedEpisodes.length / eps : null,
 				onOpen: () => (detailItem = t)
 			};
@@ -395,9 +398,8 @@
 		{#if tile.accent || tile.caption}
 			<p class="mt-0.5 truncate text-[10px] text-muted-foreground">
 				{#if tile.accent}<span class="font-medium text-primary">{tile.accent}</span
-					>{#if tile.caption}&nbsp;· {/if}{/if}{#if tile.caption}<span class="capitalize"
-						>{tile.caption}</span
-					>{/if}
+					>{#if tile.caption}&nbsp;·
+					{/if}{/if}{#if tile.caption}<span class="capitalize">{tile.caption}</span>{/if}
 			</p>
 		{/if}
 	</button>

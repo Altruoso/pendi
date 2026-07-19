@@ -13,7 +13,8 @@ import type {
 	PursuitLogEntry,
 	SaveOverrideRequest,
 	ScheduleUpdateRequest,
-	ScheduleVersion
+	ScheduleVersion,
+	UpdatePursuitRequest
 } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 
@@ -211,13 +212,27 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	): Promise<Pursuit> {
 		const pursuit = await repos.pursuits.get(LOCAL_USER, id);
 		if (!pursuit) throw new Error('No such pursuit');
+		// Same rule as the server's PursuitsService: a media-linked pursuit
+		// logs against its honest finish line, so a machine-aimed open-run
+		// total (the cour count) can be caught up to but never completed at.
+		// A total re-aimed in THIS request is the user's own word, so the
+		// heuristic stands down for it, exactly like hosted.
+		const linkedMeta =
+			input.total == null && pursuit.mediaId
+				? (await repos.trackedMedia.listByUser(LOCAL_USER)).find((m) => m.id === pursuit.mediaId)
+						?.meta
+				: undefined;
 		const delta = input.delta ?? (input.current ?? 0) - pursuit.progress.current;
-		const next = engine.applyProgressLog(pursuit, {
-			at: nowIso(),
-			delta,
-			note: input.note,
-			source
-		});
+		const next = engine.applyProgressLogWithMedia(
+			pursuit,
+			{
+				at: nowIso(),
+				delta,
+				note: input.note,
+				source
+			},
+			linkedMeta
+		);
 		const updated = await repos.pursuits.patch(LOCAL_USER, id, {
 			progress: next.progress,
 			log: next.log,
@@ -226,6 +241,26 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		});
 		if (!updated) throw new Error('No such pursuit');
 		if (pursuit.completedAt && !next.completedAt) {
+			await repos.pursuits.clearCompletion(LOCAL_USER, id);
+			return { ...updated, completedAt: undefined };
+		}
+		return updated;
+	}
+
+	/**
+	 * Patch a pursuit — the shared status/appeal door for both entry points
+	 * (manual api + chat tools), mirroring the server's PursuitsService.update:
+	 * a transition INTO done stamps `completedAt`, a transition out clears it.
+	 */
+	async function updatePursuit(id: string, patch: UpdatePursuitRequest): Promise<Pursuit> {
+		const existing = await repos.pursuits.get(LOCAL_USER, id);
+		if (!existing) throw new Error('No such pursuit');
+		const updated = await repos.pursuits.patch(LOCAL_USER, id, {
+			...patch,
+			...(patch.status === 'done' && existing.status !== 'done' ? { completedAt: nowIso() } : {})
+		});
+		if (!updated) throw new Error('No such pursuit');
+		if (patch.status && patch.status !== 'done' && existing.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, id);
 			return { ...updated, completedAt: undefined };
 		}
@@ -323,6 +358,7 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		updateSchedule,
 		createPursuit,
 		logPursuitProgress,
+		updatePursuit,
 		planFinishPush,
 		cancelFinishPush
 	};
