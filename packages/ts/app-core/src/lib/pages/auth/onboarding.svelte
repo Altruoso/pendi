@@ -61,6 +61,15 @@
 	let atAccount = $state(false);
 	// The trial screen opened by the user's own tap on the chat-fill banner.
 	let showTrial = $state(false);
+	// The chat-fill banner is where this journey began: a GUEST's tap detours
+	// through the account save (chat needs somewhere to write) and the trial,
+	// then RESUMES the act they left and opens the chat — never the finishing
+	// save; the acts aren't done. Persisted in the draft so the OAuth /
+	// verification round trip remembers why it left.
+	let chatIntent = $state(false);
+	// Open the chat right after the mount restore (a chat-intent return whose
+	// trial was already decided on the way, e.g. the checkout round trip).
+	let autoChat = false;
 	// The POST-SETUP trial slot: after every act and the account, right before
 	// the finishing save — the one place the flow itself offers the trial
 	// (skippable; self-skips when billing is off or the user is entitled).
@@ -200,7 +209,28 @@
 			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
 			resumeSub = draft.sub ?? 1;
 			trialSettled = draft.trialDone ?? false;
-			if (auth.isLoggedIn && draft.readyToSave && hasPendingConsent()) {
+			// The chatIntent branches come FIRST: a draft can carry BOTH intents
+			// (a failed finish, then a banner tap kept readyToSave in memory), and
+			// the chat tap is the later-expressed one — resume their act with the
+			// chat journey; Finish is still one act away, nothing is lost.
+			if (auth.isLoggedIn && draft.chatIntent && hasPendingConsent()) {
+				// The account hop began at the chat-fill banner mid-acts: resume the
+				// act they left and pick the journey back up — the trial screen if
+				// it wasn't decided on the way, else straight to opening the chat
+				// (entitlement permitting) once the restore settles.
+				resumeAct = clampAct(draft.act ?? 2);
+				if (trialSettled) autoChat = true;
+				else {
+					chatIntent = true;
+					showTrial = true;
+				}
+			} else if (auth.isLoggedIn && draft.chatIntent) {
+				// Chat intent but a plain log in (no consent for THIS account): the
+				// consent micro-step first — the chat's early save would be
+				// rejected consent-less. The banner is one tap away after.
+				resumeAct = 1;
+				resumeSub = 99;
+			} else if (auth.isLoggedIn && draft.readyToSave && hasPendingConsent()) {
 				// They built everything as a guest, then account CREATION took them
 				// away (OAuth hand-off, or the email-verification round trip) — the
 				// pending consent stamped at the save step is the signup-in-progress
@@ -229,6 +259,12 @@
 			} else {
 				resumeAct = clampAct(draft.act ?? 1);
 				if (draft.readyToSave) atAccount = true;
+				else if (draft.chatIntent) {
+					// A reload at the chat-detour account step: keep the detour, same
+					// as the end-of-flow save step keeps its.
+					chatIntent = true;
+					atAccount = true;
+				}
 			}
 			// Keep the writer honest from the first debounce: the wizard reports
 			// its act only after the remount, and while the SAVE step is showing
@@ -239,6 +275,15 @@
 		}
 		restored = true;
 		hydrated = true;
+		// A chat-intent return whose trial was decided on the way: re-read the
+		// entitlement (the checkout's webhook may have just landed) and open the
+		// chat they left to get. Not entitled (they skipped) → the resumed act's
+		// banner carries on; nothing is owed.
+		if (autoChat) {
+			autoChat = false;
+			await subscription.hydrate();
+			if (subscription.aiEntitled) void enterChatFill();
+		}
 	});
 
 	// The restore above awaits network (session, profile) with no timeout of its
@@ -269,7 +314,10 @@
 			act: currentAct,
 			sub: currentSub,
 			trialDone: trialSettled,
-			readyToSave: atAccount || readyToSave
+			chatIntent,
+			// A chat-intent stop at the account step is NOT the end-of-flow save:
+			// its return resumes the acts, never the finishing auto-save.
+			readyToSave: (atAccount && !chatIntent) || readyToSave
 		};
 		if (!hydrated || finished || profileSaved) return;
 		clearTimeout(draftTimer);
@@ -283,10 +331,15 @@
 	// ── The trial screen from the chat-fill banner (mid-wizard, by choice) ───
 	// On a decision without a redirect (skip / code) the wizard re-mounts where
 	// the user was (`resumeAct`/`resumeSub` stay fresh via onActChange); the
-	// decision settles the trial so the end-of-flow slot never asks again.
+	// decision settles the trial so the end-of-flow slot never asks again. A
+	// chat-intent decision that ends ENTITLED opens the chat the tap asked for.
 	function resumeAfterTrial() {
 		showTrial = false;
 		trialSettled = true;
+		if (chatIntent) {
+			chatIntent = false;
+			if (subscription.aiEntitled) void enterChatFill();
+		}
 	}
 	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
@@ -294,7 +347,8 @@
 			act: currentAct,
 			sub: currentSub,
 			trialDone: true,
-			readyToSave: atAccount || readyToSave
+			chatIntent,
+			readyToSave: (atAccount && !chatIntent) || readyToSave
 		});
 	}
 
@@ -304,9 +358,24 @@
 		atAccount = true;
 		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: trialSettled, readyToSave: true });
 	}
+	// A guest's chat-fill tap: the chat needs an account to write to, so stop at
+	// the account step FIRST — framed as a mid-flow detour (the progress bar
+	// stays on their act), never the end-of-flow save. The draft remembers the
+	// act and the why, so even an OAuth round trip comes back to the chat.
+	function goToAccountForChat() {
+		chatIntent = true;
+		atAccount = true;
+		saveOnboardingDraft($formData, {
+			act: currentAct,
+			sub: currentSub,
+			trialDone: trialSettled,
+			chatIntent: true
+		});
+	}
 	function backToWizard() {
 		// In-memory answers live in the shell's superForm — nothing is lost.
 		atAccount = false;
+		chatIntent = false;
 	}
 	// ── The post-setup trial, then the one finishing save ────────────────────
 	// Runs the moment the built setup and the account coexist: right after email
@@ -338,6 +407,8 @@
 		if (finalizing) return;
 		postAccountTrial = false;
 		trialSettled = true;
+		// Finishing supersedes any in-flight chat detour.
+		chatIntent = false;
 		finalizing = true;
 		try {
 			const result = await form.validateForm({ update: true });
@@ -393,11 +464,18 @@
 		profileSaved = true;
 	}
 
-	// Open the docked chat. A Free user is routed (back) to the trial screen
-	// without losing anything ($formData is untouched); an entitled user gets the
-	// floating chat once their profile row exists.
+	// Open the docked chat. A GUEST detours through the account save first (the
+	// chat needs somewhere to write); a Free member is routed to the trial
+	// screen — both without losing anything ($formData is untouched), and both
+	// come back HERE once entitled. An entitled member gets the floating chat
+	// the moment their profile row exists.
 	async function enterChatFill() {
+		if (!auth.isLoggedIn) {
+			goToAccountForChat();
+			return;
+		}
 		if (!subscription.aiEntitled) {
+			chatIntent = true;
 			showTrial = true;
 			return;
 		}
@@ -463,10 +541,17 @@
 		if (signedIn) {
 			accountDone = true;
 			atAccount = false;
-			readyToSave = true;
-			// Account made → the post-setup trial slot (skippable, self-skipping),
-			// then the finishing save and the app.
-			runEndTrial();
+			if (chatIntent) {
+				// A chat-fill detour: the trial next (chat rides the entitlement),
+				// then back to the act they left — the acts aren't done, so never
+				// the finishing save.
+				showTrial = true;
+			} else {
+				readyToSave = true;
+				// Account made → the post-setup trial slot (skippable,
+				// self-skipping), then the finishing save and the app.
+				runEndTrial();
+			}
 		} else {
 			signupEmail = req.email;
 			awaitingVerification = true;
@@ -500,7 +585,14 @@
 	}
 </script>
 
-<main class="mx-auto max-w-2xl px-5 pt-12 {chatOpen ? 'pb-[62dvh] sm:pb-28' : 'pb-28'}">
+<!-- While the chat pane is open: clear the bottom sheet below lg, and from lg
+     up reserve the side pane's width (margin-right) so the column sits beside
+     it instead of underneath — every control stays reachable at any width. -->
+<main
+	class="mx-auto max-w-2xl px-5 pt-12 {chatOpen
+		? 'pb-[62dvh] lg:mr-[26.5rem] lg:ml-auto lg:pb-28'
+		: 'pb-28'}"
+>
 	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
@@ -554,18 +646,32 @@
 			<span class="sr-only">Loading your setup</span>
 		</div>
 	{:else if atAccount && !accountDone}
-		<!-- The save step: the LAST step. The user has already built their setup;
-		     this just gives it a home. Consent (13+ / Terms) is captured here,
-		     before the account is created. -->
+		<!-- The save step. Normally the LAST step (the user has built everything;
+		     this just gives it a home) — or a mid-flow DETOUR when the chat-fill
+		     banner sent them (chat needs an account to write to): the progress
+		     bar then stays on their act, and the return goes back into it.
+		     Consent (13+ / Terms) is captured here, before the account exists. -->
 		<header class="mb-8 space-y-4">
-			<StepProgress steps={GUEST_STEPS} current={GUEST_STEPS.length} minFill={0.2} encouraging />
+			<StepProgress
+				steps={GUEST_STEPS}
+				current={chatIntent ? currentAct : GUEST_STEPS.length}
+				minFill={0.2}
+				encouraging
+			/>
 			<div class="space-y-2">
 				<h1 class="font-display text-3xl font-semibold tracking-tight">
-					Save your setup so your days sync everywhere
+					{chatIntent
+						? 'First, a home for what you build together'
+						: 'Save your setup so your days sync everywhere'}
 				</h1>
 				<p class="text-muted-foreground">
-					Your answers are kept, this just gives them a home. Pendi will build
-					{$formData.name ? `${$formData.name}'s` : 'your'} first day the moment you're in.
+					{#if chatIntent}
+						Pendi fills these forms with you in chat and keeps every answer as you go. Everything
+						you've entered so far comes along.
+					{:else}
+						Your answers are kept, this just gives them a home. Pendi will build
+						{$formData.name ? `${$formData.name}'s` : 'your'} first day the moment you're in.
+					{/if}
 				</p>
 			</div>
 		</header>
@@ -619,7 +725,7 @@
 					onExit={accountDone ? switchAccount : goLogin}
 					exitLabel={accountDone ? 'Log in with a different account' : 'Have an account? Log in'}
 					consentSettled={profileSaved}
-					chatFillBanner={accountDone ? chatFillBanner : undefined}
+					{chatFillBanner}
 					onFinish={!accountDone ? goToAccount : runEndTrial}
 					finishLabel={!accountDone ? 'Continue' : 'Finish setup'}
 					onActChange={(a, s) => {
@@ -637,11 +743,13 @@
 </main>
 
 {#if chatOpen}
-	<!-- The chat docks alongside the wizard (bottom-right on desktop, a bottom
-	     sheet on phones) so the form stays visible and updates live as Pendi fills
-	     it. Non-modal on purpose: the user watches details land in the form. -->
+	<!-- The chat docks alongside the wizard: a bottom sheet through TABLET
+	     widths (a fixed side pane would occlude the very controls it fills at
+	     those widths), a true side pane from lg up — where <main> above clears
+	     its full width, so the form column sits BESIDE it and stays visible as
+	     Pendi fills it. Non-modal on purpose: the user watches details land. -->
 	<section
-		class="fixed inset-x-0 bottom-0 z-50 flex h-[58dvh] flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:h-[70vh] sm:max-h-[640px] sm:w-[400px] sm:rounded-2xl"
+		class="fixed inset-x-0 bottom-0 z-50 flex h-[58dvh] flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl lg:inset-x-auto lg:bottom-4 lg:right-4 lg:h-[70vh] lg:max-h-[640px] lg:w-[400px] lg:rounded-2xl"
 		aria-label="Set up with Pendi"
 	>
 		<header class="flex items-center justify-between gap-2 border-b px-4 py-3">
@@ -665,12 +773,14 @@
 {/if}
 
 {#snippet chatFillBanner()}
-	<!-- Sits atop acts 2-3. Entitled → open the chat; Free → a locked teaser that
-	     routes to the trial (manual progress is never lost). AI is an accelerator
-	     on the same fields, never the only door. Held until entitlement is known,
-	     so a just-paid user never flashes the locked variant. Hidden while the
-	     chat pane is open (the offer is already taken). -->
-	{#if subscription.loaded && !chatOpen}
+	<!-- Sits atop acts 2-3, for GUESTS too. Entitled → open the chat; guest /
+	     Free → a locked teaser that routes through the account save and the
+	     trial, then comes back to this act with the chat open (manual progress
+	     is never lost). AI is an accelerator on the same fields, never the only
+	     door. For members it's held until entitlement is known, so a just-paid
+	     user never flashes the locked variant; a guest has no entitlement to
+	     wait on. Hidden while the chat pane is open (the offer is taken). -->
+	{#if (subscription.loaded || !accountDone) && !chatOpen}
 		<div class="rounded-xl border bg-primary/[0.04] p-4">
 			<div class="flex items-start gap-3">
 				<span
@@ -691,7 +801,9 @@
 					<p class="mt-0.5 text-sm text-muted-foreground">
 						{subscription.aiEntitled
 							? 'Tell Pendi about your days in a quick chat and it fills these in for you.'
-							: 'Pendi AI can interview you and fill these in. It comes with the free trial.'}
+							: accountDone
+								? 'Pendi AI can interview you and fill these in. It comes with the free trial.'
+								: 'Pendi AI can interview you and fill these in with you.'}
 					</p>
 					<Button
 						variant={subscription.aiEntitled ? 'secondary' : 'outline'}
@@ -702,8 +814,10 @@
 					>
 						{#if subscription.aiEntitled}
 							{enteringChat ? 'Opening…' : 'Set it up with Pendi'}
-						{:else}
+						{:else if accountDone}
 							Start the free trial
+						{:else}
+							Set it up with Pendi AI
 						{/if}
 					</Button>
 				</div>

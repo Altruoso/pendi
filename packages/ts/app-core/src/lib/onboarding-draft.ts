@@ -26,6 +26,10 @@ export interface OnboardingDraftMeta {
 	/** The trial has been decided (started, redeemed, or skipped) — the
 	 *  post-setup slot won't ask again after a checkout hop or reload. */
 	trialDone?: boolean;
+	/** The account hop began at the CHAT-FILL banner mid-acts (not the end-of-
+	 *  flow save): the return resumes the act the user left — through the trial
+	 *  if undecided — and opens the chat, never the finishing save. */
+	chatIntent?: boolean;
 	/** Every act was completed and the account/save step was reached — resume at
 	 *  the finish, not back inside the acts. */
 	readyToSave?: boolean;
@@ -79,7 +83,8 @@ export function peekOnboardingDraft(): OnboardingDraft | null {
 				act: typeof obj.act === 'number' ? obj.act : undefined,
 				sub: typeof obj.sub === 'number' ? obj.sub : undefined,
 				trialDone: typeof obj.trialDone === 'boolean' ? obj.trialDone : undefined,
-				readyToSave: typeof obj.readyToSave === 'boolean' ? obj.readyToSave : undefined
+				readyToSave: typeof obj.readyToSave === 'boolean' ? obj.readyToSave : undefined,
+				chatIntent: typeof obj.chatIntent === 'boolean' ? obj.chatIntent : undefined
 			};
 		}
 		// v1: the raw form object itself; presence meant "trial decided, resume at 2".

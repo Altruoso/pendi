@@ -60,7 +60,7 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		// assertions below auto-wait through it.
 		await ob.expectGuestStep(page, 4);
 		await expect(page.getByRole('heading', { name: 'A first look at your day' })).toBeVisible();
-		await expect(page.getByText(/Save your setup to keep this day/)).toBeVisible();
+		await expect(page.getByText(/Save your\s+setup to keep this day/)).toBeVisible();
 		// Tapping a block opens its read-only detail card — the full title and
 		// warm note, for the screens where the block is too narrow to carry them.
 		await page.getByText('Lunch', { exact: true }).first().click();
@@ -264,6 +264,65 @@ test.describe('onboarding — one post-setup trial slot, never before the work',
 		// saved row already knows who they are).
 		await page.goto('/');
 		await page.waitForURL('**/onboarding');
+		await ob.expectMemberStep(page, 2);
+	});
+
+	test('Guest chat-fill: the banner detours through account + trial, then resumes the act', async ({
+		page
+	}) => {
+		await ob.mockBilling(page, { entitled: false });
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Guest Chatter', location: 'Lisbon' });
+		// Act 2 as a GUEST: the chat-fill teaser is there, locked.
+		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
+		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		// The detour: the account step, framed mid-flow — the progress bar stays
+		// on the act they left, never "step 5".
+		await expect(
+			page.getByRole('heading', { name: 'First, a home for what you build together' })
+		).toBeVisible();
+		await expect(page.getByText(`Step 2 of 5 · ${ob.GUEST_STEPS[1]}`)).toBeVisible();
+		// Back keeps everything: straight back onto act 2.
+		await page.getByRole('button', { name: 'Back' }).click();
+		await ob.expectGuestStep(page, 2);
+		// Again, and through this time: account → the trial screen.
+		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await page.getByLabel('Email').fill(uniqueEmail('e2e-chat-detour'));
+		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
+		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
+		await page.getByRole('checkbox', { name: /13 or older/ }).check();
+		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		await expect(page.getByRole('heading', { name: /Try Pendi AI free/ })).toBeVisible();
+		// Continue on Free → back on the SAME act (now a member), banner locked.
+		await page.getByRole('button', { name: 'Maybe later, continue on Free' }).click();
+		await ob.expectMemberStep(page, 2);
+		await expect(page.getByText('Let Pendi set this up for you')).toBeVisible();
+	});
+
+	test('Guest chat-fill: an entitled decision opens the chat on the resumed act', async ({
+		page
+	}) => {
+		await ob.mockBilling(page, { entitled: true, chatAvailable: true });
+		await ob.gotoOnboarding(page);
+		await ob.buildActs(page, { name: 'Guest Chatter Pro', location: 'Lisbon' });
+		// Entitlement is mocked ON, but a guest has no session to know it by —
+		// the teaser still shows and the tap starts the same detour.
+		await page.getByRole('button', { name: 'Start the free trial' }).click();
+		await page.getByLabel('Email').fill(uniqueEmail('e2e-chat-pro'));
+		await page.getByLabel('Password', { exact: true }).fill(MOCK_PASSWORD);
+		await page.getByLabel('Confirm password').fill(MOCK_PASSWORD);
+		await page.getByRole('checkbox', { name: /13 or older/ }).check();
+		await page.getByRole('checkbox', { name: /Privacy Policy/ }).check();
+		await page.getByRole('button', { name: 'Continue', exact: true }).click();
+		// Entitled → the trial self-skips and the chat pane opens over the act
+		// they left, ready to fill the forms together.
+		const pane = page.getByRole('region', { name: 'Set up with Pendi' });
+		await expect(pane).toBeVisible({ timeout: 15000 });
+		await ob.expectMemberStep(page, 2);
+		// Done closes the pane; the wizard is right where they were.
+		await pane.getByRole('button', { name: 'Done' }).click();
+		await expect(pane).toHaveCount(0);
 		await ob.expectMemberStep(page, 2);
 	});
 
