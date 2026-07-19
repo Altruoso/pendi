@@ -12,7 +12,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Textarea } from '@pendi/ui/textarea';
-	import TimeField from '@pendi/ui/time-field';
+	import TimeRangeField from '@pendi/ui/time-range-field';
 	import SleepScheduleRing from '@pendi/ui/sleep-schedule-ring';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ChevronDown } from '@lucide/svelte';
@@ -88,24 +88,33 @@
 					<ChevronDown class="size-3.5 transition-transform {typedOpen ? 'rotate-180' : ''}" />
 				</Collapsible.Trigger>
 				<Collapsible.Content>
-					<div class="grid gap-4 pt-3 sm:grid-cols-2">
-						<Form.Field {form} name="wake">
-							<Form.Control>
-								{#snippet children({ props })}
-									<Form.Label>Usually wake at</Form.Label>
-									<TimeField {...props} {hour12} bind:value={$formData.wake} />
-								{/snippet}
-							</Form.Control>
+					<!-- The same coupled range surface the commitment editor uses: the two
+					     times with the night's length reading back live between them. The
+					     inputs carry the aria names; this label row is visual only. The
+					     overnight hint is off — a night ending the next day is the normal
+					     case here, and the ring's caption already narrates the night. -->
+					<div class="space-y-1 pt-3">
+						<div
+							class="flex items-center justify-between text-xs font-medium text-muted-foreground"
+							aria-hidden="true"
+						>
+							<span>Usually asleep by</span>
+							<span>Usually up at</span>
+						</div>
+						<TimeRangeField
+							start={$formData.sleep ?? ''}
+							end={$formData.wake ?? ''}
+							onStartChange={(v) => ($formData.sleep = v)}
+							onEndChange={(v) => ($formData.wake = v)}
+							startLabel="Usually asleep by"
+							endLabel="Usually up at"
+							hints={false}
+							{hour12}
+						/>
+						<Form.Field {form} name="sleep">
 							<Form.FieldErrors />
 						</Form.Field>
-
-						<Form.Field {form} name="sleep">
-							<Form.Control>
-								{#snippet children({ props })}
-									<Form.Label>Usually sleep at</Form.Label>
-									<TimeField {...props} {hour12} bind:value={$formData.sleep} />
-								{/snippet}
-							</Form.Control>
+						<Form.Field {form} name="wake">
 							<Form.FieldErrors />
 						</Form.Field>
 					</div>
