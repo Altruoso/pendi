@@ -585,14 +585,11 @@
 	}
 </script>
 
-<!-- While the chat pane is open: clear the bottom sheet below lg, and from lg
-     up reserve the side pane's width (margin-right) so the column sits beside
-     it instead of underneath — every control stays reachable at any width. -->
-<main
-	class="mx-auto max-w-2xl px-5 pt-12 {chatOpen
-		? 'pb-[62dvh] lg:mr-[26.5rem] lg:ml-auto lg:pb-28'
-		: 'pb-28'}"
->
+<!-- While the chat pane is open the COLUMN NEVER MOVES: below 2xl the chat
+     is a bottom sheet (cleared by padding), and from 2xl the side pane lives
+     entirely in the right gutter beside the centered column - the one width
+     range where it truly fits without occluding or displacing anything. -->
+<main class="mx-auto max-w-2xl px-5 pt-12 {chatOpen ? 'pb-[62dvh] 2xl:pb-28' : 'pb-28'}">
 	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
@@ -743,13 +740,13 @@
 </main>
 
 {#if chatOpen}
-	<!-- The chat docks alongside the wizard: a bottom sheet through TABLET
-	     widths (a fixed side pane would occlude the very controls it fills at
-	     those widths), a true side pane from lg up — where <main> above clears
-	     its full width, so the form column sits BESIDE it and stays visible as
-	     Pendi fills it. Non-modal on purpose: the user watches details land. -->
+	<!-- The chat docks WITHOUT ever moving the layout: a bottom sheet by
+	     default (full-width on phones, a centered width-capped dock on wider
+	     screens), and a true side pane only from 2xl - the width where the
+	     right gutter beside the centered column can hold it whole, occluding
+	     nothing. Non-modal on purpose: the user watches details land. -->
 	<section
-		class="fixed inset-x-0 bottom-0 z-50 flex h-[58dvh] flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl lg:inset-x-auto lg:bottom-4 lg:right-4 lg:h-[70vh] lg:max-h-[640px] lg:w-[400px] lg:rounded-2xl"
+		class="fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[58dvh] w-full flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl sm:max-w-xl 2xl:right-4 2xl:bottom-4 2xl:mr-0 2xl:h-[70vh] 2xl:max-h-[640px] 2xl:w-[400px] 2xl:max-w-none 2xl:rounded-2xl 2xl:inset-x-auto"
 		aria-label="Set up with Pendi"
 	>
 		<header class="flex items-center justify-between gap-2 border-b px-4 py-3">
