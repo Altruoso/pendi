@@ -56,6 +56,13 @@
 		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
 	);
 
+	// Wide (md+, where the sidebar column shows) two-pane mode fits the viewport:
+	// the page itself stops scrolling and each pane scrolls on its own, so the
+	// feed sidebar stays put while the posts list moves. Only when the pane
+	// layout actually renders — the guest/empty states keep normal page flow,
+	// and narrow layouts keep the single-column page scroll unchanged.
+	const paneFit = $derived(view === 'ready' && reader.subs.length > 0);
+
 	// ── Articles state ─────────────────────────────────────────────────────────
 	// Subscriptions/folders/read marks live in the local reader store; the API
 	// only proxies the actual feed fetches. Items are session state.
@@ -197,16 +204,31 @@
 		}
 	}
 
-	/** Sentinel action: load the next page as the bottom of the list nears. */
-	function infiniteScroll(node: HTMLElement) {
-		const io = new IntersectionObserver(
-			(entries) => {
-				if (entries[0]?.isIntersecting) void loadItems();
-			},
-			{ rootMargin: '800px' }
-		);
-		io.observe(node);
-		return { destroy: () => io.disconnect() };
+	// The posts pane element — the scroll container on md+ (viewport-fit panes),
+	// handed to the sentinel observer as its root so the preload margin tracks
+	// whichever container actually scrolls the list.
+	let listPane = $state<HTMLElement | null>(null);
+
+	/** Sentinel action: load the next page as the bottom of the list nears.
+	 *  `rootEl` is the scroll container to observe against — the posts pane on
+	 *  wide layouts, or null (the viewport) where the page itself scrolls. */
+	function infiniteScroll(node: HTMLElement, rootEl: HTMLElement | null) {
+		let io: IntersectionObserver | undefined;
+		const observe = (root: HTMLElement | null) => {
+			io?.disconnect();
+			io = new IntersectionObserver(
+				(entries) => {
+					if (entries[0]?.isIntersecting) void loadItems();
+				},
+				{ root, rootMargin: '800px' }
+			);
+			io.observe(node);
+		};
+		observe(rootEl);
+		return {
+			update: observe,
+			destroy: () => io?.disconnect()
+		};
 	}
 
 	async function refreshAll() {
@@ -615,9 +637,10 @@
 	</div>
 {/snippet}
 
-{#snippet sidebar()}
+{#snippet sidebar(inPane: boolean)}
 	<nav class="flex h-full flex-col">
-		<!-- Add actions live up top, next to the rest of the page's controls. -->
+		<!-- Add actions live up top, next to the rest of the page's controls —
+		     outside the scroller, so managing feeds never needs a scroll. -->
 		<div class="mb-2 flex shrink-0 gap-1 border-b pb-2">
 			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
 				<Plus class="size-3.5" /> Feed
@@ -631,7 +654,14 @@
 				<FolderPlus class="size-3.5" /> Folder
 			</Button>
 		</div>
-		<div class="flex-1 space-y-0.5 overflow-y-auto">
+		<!-- In the desktop pane this list is height-capped and scrolls on its own,
+		     so it dissolves at the edges per the scrolling rules (mask on the
+		     inner scroller — the aside owns no background) and pads its tail
+		     clear of the floating nav pill. In the mobile Sheet the drawer keeps
+		     its own scroll behavior untouched. -->
+		<div
+			class={`flex-1 space-y-0.5 overflow-y-auto ${inPane ? 'scroll-fade-y pt-1 pb-[max(2rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))] [--scroll-fade:0.75rem]' : ''}`}
+		>
 			<button
 				type="button"
 				class={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${scope.kind === 'all' ? 'bg-primary/10 text-primary' : ''}`}
@@ -740,10 +770,14 @@
 	</nav>
 {/snippet}
 
+<!-- Two-pane mode (md+) caps the page at the viewport (dvh) and turns off page
+     scroll: the chrome above stays, the pane row below fills what's left, and
+     each pane scrolls independently. The bottom clearance that normally pads
+     the page end moves INSIDE the scrolling panes (md:pb-0 here), so the last
+     card still clears the floating nav pill where it exists. Narrow layouts
+     keep the single-column page scroll exactly as before. -->
 <main
-	class={boardWide
-		? 'max-w-none px-6 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]'
-		: 'mx-auto max-w-5xl px-5 py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]'}
+	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:h-dvh md:flex-col md:overflow-hidden md:pb-0' : ''}`}
 >
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
@@ -758,7 +792,7 @@
 		<!-- Header keeps a readable 2xl measure; it centers like every other page
 		     in the narrow layout, but left-aligns with the two-pane area below when
 		     the wide sidebar layout gives us the full width. -->
-		<header class={boardWide ? 'mb-6 max-w-2xl' : 'mx-auto mb-6 max-w-2xl'}>
+		<header class={boardWide ? 'mb-6 max-w-2xl md:shrink-0' : 'mx-auto mb-6 max-w-2xl md:shrink-0'}>
 			<!-- Reached from the account menu, so give it a way back out. -->
 			<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
 			<div class="space-y-1">
@@ -769,22 +803,34 @@
 			</div>
 		</header>
 
-		<div class="pt-1">
+		<div class={`pt-1 ${paneFit ? 'md:flex md:min-h-0 md:flex-1 md:flex-col' : ''}`}>
 			{#if reader.subs.length}
-				<div class="flex gap-6">
-					<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. -->
-					<aside class="hidden w-60 shrink-0 md:block">
-						{@render sidebar()}
+				<div class="flex gap-6 md:min-h-0 md:flex-1">
+					<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. On md+ it
+					     is height-capped by the pane row and scrolls on its own, so it
+					     stays put while the posts pane moves. -->
+					<aside class="hidden w-60 shrink-0 md:block md:min-h-0">
+						{@render sidebar(true)}
 					</aside>
 
-					<section class="min-w-0 flex-1 space-y-3">
+					<!-- On md+ this section IS the scroll container for the posts list
+					     (the sticky scope header and day labels pin against it); its
+					     tail padding keeps the last card clear of the nav pill. -->
+					<section
+						bind:this={listPane}
+						class="min-w-0 flex-1 space-y-3 md:min-h-0 md:overflow-y-auto md:pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]"
+					>
 						<!-- The scope title + controls stay pinned at the top; each day label
 						     (Today / Yesterday / …) pins just beneath them so the current day
-						     stays visible while its items scroll under it. Top padding clears the
-						     device notch on native. -->
-						<div class="sticky top-0 z-30 -mx-5">
+						     stays visible while its items scroll under it. Sticky is relative
+						     to the nearest scroll container: the page on narrow layouts (the
+						     -mx-5/px-5 dance bleeds the bg over the page padding, and top
+						     padding clears the device notch on native), the posts pane on md+
+						     (flush with the pane, no notch to clear mid-page, and a negative
+						     margin would put a horizontal scrollbar on the pane). -->
+						<div class="sticky top-0 z-30 -mx-5 md:mx-0">
 							<div
-								class="flex items-center justify-between gap-2 bg-background px-5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2"
+								class="flex items-center justify-between gap-2 bg-background px-5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-0 md:pt-2"
 							>
 								<div class="flex min-w-0 items-center gap-2">
 									<Button
@@ -910,10 +956,13 @@
 							{#each dayGroups as group (group.label)}
 								<div class="space-y-2">
 									<!-- The chip row (mobile-only, 3rem) sits inside the sticky
-									     header, so day labels pin lower there; md+ keeps the
-									     original offset. -->
+									     header, so day labels pin lower there. On md+ the labels
+									     pin inside the posts pane, whose scope header is a flat
+									     3rem (pt-2 + 2rem row + pb-2, no notch inset), so the
+									     offset is a plain top-12 — and the -mx-1 bleed goes
+									     (it would widen the pane's scroll area). -->
 									<p
-										class={`sticky z-20 -mx-1 bg-background/95 px-1 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur ${hasScopeChips ? 'top-[max(6rem,calc(env(safe-area-inset-top)+5.5rem))] md:top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))]' : 'top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))]'}`}
+										class={`sticky z-20 -mx-1 bg-background/95 px-1 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur md:mx-0 md:px-0 ${hasScopeChips ? 'top-[max(6rem,calc(env(safe-area-inset-top)+5.5rem))] md:top-12' : 'top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))] md:top-12'}`}
 									>
 										{group.label}
 									</p>
@@ -980,9 +1029,12 @@
 						<!-- Infinite scroll: the sentinel sits below the fold (rootMargin) and
 						     pulls the next page in before it's reached. Rendered whenever more
 						     pages remain — including under a sparse scope, so it keeps paging
-						     the global timeline until the scope fills or the stream runs dry. -->
+						     the global timeline until the scope fills or the stream runs dry.
+						     On md+ the pane (not the viewport) is the scroll container, so it
+						     becomes the observer root; otherwise the pane's clip rect would
+						     swallow the 800px preload margin. -->
 						{#if hasMore}
-							<div use:infiniteScroll aria-hidden="true"></div>
+							<div use:infiniteScroll={wideVp.current ? listPane : null} aria-hidden="true"></div>
 							{#if loadingMore && scopedItems.length}
 								<div class="flex justify-center py-4">
 									<RefreshCw class="size-4 animate-spin text-muted-foreground" />
@@ -1038,7 +1090,7 @@
 		showCloseButton={false}
 		class="flex w-72 flex-col overflow-y-auto py-4 pr-4 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1rem))] pb-[max(1rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] pl-[max(1rem,env(safe-area-inset-left))]"
 	>
-		{@render sidebar()}
+		{@render sidebar(false)}
 	</Sheet.Content>
 </Sheet.Root>
 
