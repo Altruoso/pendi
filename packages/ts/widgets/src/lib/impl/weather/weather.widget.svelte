@@ -104,7 +104,7 @@
 	{#if ctx.refreshPlan && weather && !tiny}
 		<button
 			type="button"
-			class="absolute top-1.5 right-1.5 z-10 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 disabled:opacity-100"
+			class="absolute top-1.5 right-1.5 z-10 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity pointer-coarse:size-9 pointer-coarse:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-100"
 			title="Refresh the weather"
 			aria-label="Refresh the weather"
 			disabled={refreshing || editing}
