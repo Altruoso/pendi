@@ -44,6 +44,7 @@
 	import { reader } from '$lib/reader-store.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { applyBionic, bionicText } from '$lib/bionic.js';
+	import BackButton from '$lib/components/back-button.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -125,6 +126,21 @@
 		}
 		return groups;
 	});
+
+	// Unread counts over the loaded items (cheap: they're already in memory) —
+	// they light the scope chips so a glance says where the new posts are.
+	const unreadByUrl = $derived.by(() => {
+		const counts: Record<string, number> = {};
+		for (const [url, items] of Object.entries(itemsByFeed)) {
+			let n = 0;
+			for (const i of items) if (!reader.isRead(i.feedId, i.guid)) n++;
+			counts[url] = n;
+		}
+		return counts;
+	});
+	const unreadOf = (urls: string[]) => urls.reduce((n, u) => n + (unreadByUrl[u] ?? 0), 0);
+	// The chip row earns its space only when there is a scope to switch to.
+	const hasScopeChips = $derived(reader.folders.length > 0 || reader.subs.length > 1);
 
 	// ── Fetching ───────────────────────────────────────────────────────────────
 
@@ -742,11 +758,15 @@
 		<!-- Header keeps a readable 2xl measure; it centers like every other page
 		     in the narrow layout, but left-aligns with the two-pane area below when
 		     the wide sidebar layout gives us the full width. -->
-		<header class={boardWide ? 'mb-6 max-w-2xl space-y-1' : 'mx-auto mb-6 max-w-2xl space-y-1'}>
-			<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
-			<p class="text-sm text-muted-foreground">
-				The things you follow, without opening five other apps. Your feeds follow your account.
-			</p>
+		<header class={boardWide ? 'mb-6 max-w-2xl' : 'mx-auto mb-6 max-w-2xl'}>
+			<!-- Reached from the account menu, so give it a way back out. -->
+			<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
+			<div class="space-y-1">
+				<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
+				<p class="text-sm text-muted-foreground">
+					The things you follow, without opening five other apps. Your feeds follow your account.
+				</p>
+			</div>
 		</header>
 
 		<div class="pt-1">
@@ -805,6 +825,66 @@
 									</Button>
 								</div>
 							</div>
+							{#if hasScopeChips}
+								<!-- Scope chips (phones, where the sidebar lives behind a drawer):
+								     one swipe-and-tap switches All / a folder / a feed without
+								     opening the sheet. Same scope state the drawer sets; the
+								     drawer stays for managing feeds. A dot marks unread. -->
+								{#snippet scopeChip(
+									chipLabel: string,
+									active: boolean,
+									unread: number,
+									pick: () => void,
+									isFolder?: boolean
+								)}
+									<button
+										type="button"
+										class="flex min-h-11 shrink-0 items-center"
+										aria-pressed={active}
+										onclick={pick}
+									>
+										<span
+											class={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors ${active ? 'border-primary/40 bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+										>
+											{#if isFolder}<Folder class="size-3 shrink-0" />{/if}
+											<span class="max-w-40 truncate">{chipLabel}</span>
+											{#if unread}
+												<span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true"
+												></span>
+											{/if}
+										</span>
+									</button>
+								{/snippet}
+								<div
+									class="flex gap-1 overflow-x-auto bg-background px-5 pb-1 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+									role="group"
+									aria-label="Reader scope"
+								>
+									{@render scopeChip(
+										'All items',
+										scope.kind === 'all',
+										unreadOf(reader.subs.map((s) => s.url)),
+										() => selectScope({ kind: 'all' })
+									)}
+									{#each reader.folders as folder (folder.id)}
+										{@render scopeChip(
+											folder.name,
+											scope.kind === 'folder' && scope.id === folder.id,
+											unreadOf(subsOfFolder(folder.id).map((s) => s.url)),
+											() => selectScope({ kind: 'folder', id: folder.id }),
+											true
+										)}
+									{/each}
+									{#each reader.subs as sub (sub.url)}
+										{@render scopeChip(
+											sub.title,
+											scope.kind === 'feed' && scope.url === sub.url,
+											unreadByUrl[sub.url] ?? 0,
+											() => selectScope({ kind: 'feed', url: sub.url })
+										)}
+									{/each}
+								</div>
+							{/if}
 						</div>
 
 						{#if failedFeeds.length}
@@ -824,8 +904,11 @@
 						{:else if dayGroups.length}
 							{#each dayGroups as group (group.label)}
 								<div class="space-y-2">
+									<!-- The chip row (mobile-only, 3rem) sits inside the sticky
+									     header, so day labels pin lower there; md+ keeps the
+									     original offset. -->
 									<p
-										class="sticky top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))] z-20 -mx-1 bg-background/95 px-1 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur"
+										class={`sticky z-20 -mx-1 bg-background/95 px-1 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase backdrop-blur ${hasScopeChips ? 'top-[max(6rem,calc(env(safe-area-inset-top)+5.5rem))] md:top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))]' : 'top-[max(3rem,calc(env(safe-area-inset-top)+2.5rem))]'}`}
 									>
 										{group.label}
 									</p>
@@ -910,8 +993,8 @@
 						<Sparkles class="mx-auto size-6 text-muted-foreground" />
 						<p class="mt-2 font-medium">Build your reader</p>
 						<p class="mt-1 text-sm text-muted-foreground">
-							Based on your goals and hobbies, you might like these. Subscriptions live on this
-							device — nothing is stored on the server.
+							Based on your goals and hobbies, you might like these. Pick a few and their new
+							posts gather here, on every device you use.
 						</p>
 					</div>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
