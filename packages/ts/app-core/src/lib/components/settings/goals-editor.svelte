@@ -210,7 +210,8 @@
 	 *  bucket normalizes the cadence to it (SegmentedControl re-fires on a
 	 *  kept selection). Pinned: only an exact 7/3/1 match — any other day
 	 *  count leaves the segment blank and the pinned line below carries the
-	 *  true count, so the control can never contradict the days. */
+	 *  true count, so the control can never contradict the days; re-tapping
+	 *  that exact match is a no-op (setCadence guards it), never a wipe. */
 	function freqValue(g: Goal): string {
 		if (g.byDays?.length) {
 			const n = String(g.byDays.length);
@@ -219,6 +220,12 @@
 		return g.cadencePerWeek >= 7 ? '7' : g.cadencePerWeek >= 3 ? '3' : '1';
 	}
 	function setCadence(label: string, n: number) {
+		// A re-tap of the highlighted bucket while the pinned days already match
+		// it changes nothing meaningful, so keep the user's exact day picks —
+		// the deselect re-fire exists to normalize an off-bucket SPREAD cadence
+		// (5 → 3), not to quietly throw away pinned days.
+		const cur = $formData.goals.find((g) => g.label === label);
+		if (cur?.byDays?.length === n) return;
 		// Choosing a frequency means "let Pendi spread it" — explicit days clear.
 		pinIntent.delete(label);
 		$formData.goals = $formData.goals.map((g) =>

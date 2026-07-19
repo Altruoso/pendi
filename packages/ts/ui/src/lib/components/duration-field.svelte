@@ -52,13 +52,19 @@
 	}
 
 	function onType(ev: Event) {
-		const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+		const el = ev.currentTarget as HTMLInputElement;
+		const raw = el.value.trim();
 		if (raw === '') {
 			// Leave the last committed value; the field re-syncs on blur.
 			return;
 		}
 		const n = Number(raw);
 		if (!Number.isNaN(n)) commit(clamp(n));
+		// Snap the visible text to the committed value here too, not only on
+		// blur: when the clamp lands on the value already held (typing 999 at a
+		// 240 max), state doesn't change, so the reactive attribute alone would
+		// leave the rejected text on screen until blur.
+		el.value = String(value);
 	}
 
 	function nudge(dir: 1 | -1) {
