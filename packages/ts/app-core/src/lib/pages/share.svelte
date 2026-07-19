@@ -6,6 +6,7 @@
 	import { ChevronLeft, Send, Users, UserRound, Image, FileText, Loader2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Skeleton, SkeletonBlock, SkeletonRow } from '@pendi/ui/skeleton';
 	import * as Tabs from '@pendi/ui/tabs';
 	import type { Circle, FriendEdge, SendAttachment } from '@pendi/types';
 	import type { SharedItem } from '$lib/share-bridge.js';
@@ -234,8 +235,18 @@
 			<Button variant="outline" onclick={cancel}>Back to Pendi</Button>
 		</div>
 	{:else if loading}
-		<div class="flex flex-1 items-center justify-center p-8">
-			<Loader2 class="size-5 animate-spin text-muted-foreground" />
+		<!-- Skeletons shaped like the settled page (preview block + recipient rows). -->
+		<div class="flex-1 space-y-5 p-4" aria-busy="true">
+			<div class="space-y-2">
+				<Skeleton class="h-4 w-20" />
+				<SkeletonBlock class="h-20" />
+			</div>
+			<div class="space-y-2">
+				<Skeleton class="h-4 w-16" />
+				<SkeletonRow />
+				<SkeletonRow />
+				<SkeletonRow />
+			</div>
 		</div>
 	{:else if items.length === 0}
 		<div class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
