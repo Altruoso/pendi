@@ -37,6 +37,7 @@
 	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
+	import BackButton from '$lib/components/back-button.svelte';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
 	import StepEditor from '$lib/components/projects/step-editor.svelte';
 	import HealthChip from '$lib/components/projects/health-chip.svelte';
@@ -621,11 +622,15 @@
 		</div>
 	{:else}
 		<header class="mb-6 flex items-start justify-between gap-3">
-			<div class="space-y-1">
-				<h1 class="font-display text-3xl font-semibold tracking-tight">Projects</h1>
-				<p class="text-sm text-muted-foreground">
-					Big things, broken into steps Pendi can find time for.
-				</p>
+			<div>
+				<!-- A way back out — this page has no tab of its own. -->
+				<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
+				<div class="space-y-1">
+					<h1 class="font-display text-3xl font-semibold tracking-tight">Projects</h1>
+					<p class="text-sm text-muted-foreground">
+						Big things, broken into steps Pendi can find time for.
+					</p>
+				</div>
 			</div>
 			<Button size="sm" onclick={openCreate} aria-label="New project">
 				<Plus class="size-4" /> New project

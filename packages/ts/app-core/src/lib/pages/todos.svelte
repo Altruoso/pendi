@@ -4,6 +4,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
+	import BackButton from '$lib/components/back-button.svelte';
 	import PlateSection from '$lib/components/goals/plate-section.svelte';
 
 	// The plate — errands, promises to yourself, and reminders. Reached from the
@@ -40,9 +41,15 @@
 				<Button class="mt-6" href="/login">Log in</Button>
 			</div>
 		{:else}
-			<header class="mb-6 space-y-1">
-				<h1 class="font-display text-3xl font-semibold tracking-tight">To-dos</h1>
-				<p class="text-sm text-muted-foreground">Your plate — errands, promises, and reminders.</p>
+			<header class="mb-6">
+				<!-- Reached from the account menu, so give it a way back out. -->
+				<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
+				<div class="space-y-1">
+					<h1 class="font-display text-3xl font-semibold tracking-tight">To-dos</h1>
+					<p class="text-sm text-muted-foreground">
+						Your plate — errands, promises, and reminders.
+					</p>
+				</div>
 			</header>
 			{#if state.profile}
 				<PlateSection profile={state.profile} />

@@ -2,14 +2,12 @@
 	import type { OnboardingProfile } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
-	import { ChevronLeft } from '@lucide/svelte';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import BackButton from '$lib/components/back-button.svelte';
 	import { setSettingsCtx } from '$lib/components/settings/context.js';
 
 	let { children } = $props();
@@ -70,14 +68,9 @@
 		</div>
 	{:else if profile}
 		{#if !isHub}
-			<Button
-				variant="ghost"
-				size="sm"
-				class="mb-4 -ml-2"
-				onclick={() => goto(resolve('/settings'))}
-			>
-				<ChevronLeft class="mr-1 size-4" /> Settings
-			</Button>
+			<!-- Real back (history when we arrived in-app, the hub on a cold entry)
+			     so Android hardware-back never re-enters this page. -->
+			<BackButton fallback="/settings" text="Back" class="mb-4 -ml-2" />
 		{/if}
 		{@render children()}
 	{:else}
