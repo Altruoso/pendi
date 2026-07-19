@@ -37,7 +37,9 @@
 			error = '';
 			try {
 				await auth.resetPassword(f.data.password, token);
-				await goto(resolve('/login'));
+				// ?reset=1 → the login screen greets the save ("Password saved. Log
+				// in with it now.") instead of landing there without a word.
+				await goto(`${resolve('/login')}?reset=1`);
 			} catch {
 				error = 'That reset link is invalid or has expired. Request a new one.';
 			}

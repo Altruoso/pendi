@@ -56,10 +56,11 @@ export interface Account {
 	password: string;
 }
 
-/** Act 1's micro-step questions, in walking order (one topic per screen). */
+/** Act 1's micro-step questions, in walking order (one topic per screen).
+ *  Clock format is no longer a question: it defaults from the locale and rides
+ *  the rhythm screen as a small inline toggle. */
 export const ACT1_QUESTIONS = [
 	'What should we call you?',
-	'How do you read the clock?',
 	'When does your day usually run?',
 	'A little about you',
 	'Where are you?',
@@ -73,8 +74,9 @@ export function expectAct1Question(page: Page, q: (typeof ACT1_QUESTIONS)[number
 
 /** Walk act 1's micro-steps — one question per screen — filling the required
  *  fields, ending ON the final optional step WITHOUT leaving the act (so a
- *  test can assert what the act-level Continue lands on). The clock-format and
- *  rhythm steps ride their smart defaults: scanning, not filling. */
+ *  test can assert what the act-level Continue lands on). The rhythm step
+ *  rides its smart defaults (dial AND locale-derived clock format): scanning,
+ *  not filling. */
 export async function fillAboutYou(
 	page: Page,
 	opts: { name: string; location: string; sex?: string; dob?: string }
@@ -82,12 +84,10 @@ export async function fillAboutYou(
 	await expectAct1Question(page, 'What should we call you?');
 	await page.getByLabel('Your name').fill(opts.name);
 	await clickContinue(page);
-	// Clock format — the default is locale-derived; the example teaches AM/PM.
-	await expectAct1Question(page, 'How do you read the clock?');
-	await expect(page.getByText(/Half past two in the afternoon reads as/)).toBeVisible();
-	await clickContinue(page);
 	// Rhythm — the dial's 07:00-23:00 default is a fine day; nothing to type.
+	// The clock format rides along as a small inline toggle (locale default).
 	await expectAct1Question(page, 'When does your day usually run?');
+	await expect(page.getByText(/Times read as/)).toBeVisible();
 	await clickContinue(page);
 	await expectAct1Question(page, 'A little about you');
 	// Date of birth drives the (derived) age — required for new signups.

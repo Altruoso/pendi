@@ -60,6 +60,8 @@
 						<Input
 							{...props}
 							type="email"
+							autocomplete="email"
+							inputmode="email"
 							bind:value={$formData.email}
 							placeholder="you@example.com"
 						/>

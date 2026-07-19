@@ -819,6 +819,13 @@
 							Set it up with Pendi AI
 						{/if}
 					</Button>
+					{#if !subscription.aiEntitled && !accountDone}
+						<!-- Honest about the detour BEFORE the tap: the guest path runs
+						     through account creation and the AI trial offer. -->
+						<p class="mt-2 text-xs text-muted-foreground">
+							Takes a free account and the AI trial. Your answers so far come along.
+						</p>
+					{/if}
 				</div>
 			</div>
 		</div>

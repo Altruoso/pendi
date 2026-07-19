@@ -162,7 +162,13 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>Your name</Form.Label>
-					<Input {...props} bind:value={$formData.name} placeholder="Your name" />
+					<Input
+						{...props}
+						autocomplete="name"
+						autocapitalize="words"
+						bind:value={$formData.name}
+						placeholder="Your name"
+					/>
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />
@@ -173,7 +179,14 @@
 		<Form.Control>
 			{#snippet children({ props })}
 				<Form.Label>Email</Form.Label>
-				<Input {...props} type="email" bind:value={$formData.email} placeholder="you@example.com" />
+				<Input
+					{...props}
+					type="email"
+					autocomplete="email"
+					inputmode="email"
+					bind:value={$formData.email}
+					placeholder="you@example.com"
+				/>
 			{/snippet}
 		</Form.Control>
 		<Form.FieldErrors />

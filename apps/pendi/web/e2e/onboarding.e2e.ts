@@ -17,7 +17,7 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		await ob.gotoOnboarding(page);
 
 		// Act 1 opens as ONE question — a name, nothing else on screen. Every
-		// other topic (clock, rhythm, birth, location, extras) gets its own
+		// other topic (rhythm, birth, location, extras) gets its own
 		// micro-step, so no screen ever reads as a form dump.
 		await expect(page.getByLabel('Your name')).toBeVisible();
 		await expect(page.getByLabel('Date of birth')).toHaveCount(0);
@@ -126,7 +126,7 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		// Act 1 re-enters on its LAST micro-step; walk Back through each question
 		// to the first one — the typed name is still there.
 		await ob.expectAct1Question(page, 'A bit more, if you like');
-		for (let i = 0; i < 5; i += 1) {
+		for (let i = 0; i < 4; i += 1) {
 			await page.getByRole('button', { name: 'Back', exact: true }).click();
 		}
 		await ob.expectAct1Question(page, 'What should we call you?');
@@ -167,11 +167,12 @@ test.describe('onboarding — validation gates', () => {
 	test('the location micro-step requires a place before continuing', async ({ page }) => {
 		await ob.gotoOnboarding(page);
 
-		// Walk the earlier micro-steps (name, clock, rhythm, birth) so location
-		// is the only thing missing.
+		// Walk the earlier micro-steps (name, rhythm, birth) so location is the
+		// only thing missing. Enter in the lone name input advances the
+		// micro-step (never an implicit whole-form submit).
 		await page.getByLabel('Your name').fill('Edith Clarke');
-		await ob.clickContinue(page);
-		await ob.clickContinue(page); // clock format keeps its locale default
+		await page.getByLabel('Your name').press('Enter');
+		await ob.expectAct1Question(page, 'When does your day usually run?');
 		await ob.clickContinue(page); // rhythm keeps the dial's defaults
 		await ob.fillDob(page, '1990-01-15');
 		await ob.clickContinue(page);
