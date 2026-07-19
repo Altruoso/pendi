@@ -20,7 +20,7 @@
 	import CommitmentsEditor from './settings/commitments-editor.svelte';
 	import AmenitiesEditor from './settings/amenities-editor.svelte';
 	import GoalsEditor from './settings/goals-editor.svelte';
-	import { prefs, type Clock } from '$lib/prefs.svelte.js';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import { consentNow, hasPendingConsent, setPendingConsent } from '$lib/consent.js';
 
 	// The shared profile wizard — the three narrative acts (who you are → what you
@@ -112,16 +112,15 @@
 	// Act 1 broken into micro-steps — ONE topic per screen, so the user scans
 	// and adjusts instead of parsing a form. Show, don't tell (DESIGN.md): a
 	// context line exists only where it helps the user ACT — an instruction or
-	// an expectation — never to narrate what Pendi does with the answer. The
-	// clock question comes before any time question on purpose: every time
-	// shown afterwards (the dial, TimeFields, the sample day) follows it.
+	// an expectation — never to narrate what Pendi does with the answer. Clock
+	// format is no question at all: it defaults from the locale (prefs) and
+	// rides the rhythm screen as a small toggle, right where times are visible.
 	const ACT1_SUBS: {
 		title: string;
 		context?: string;
 		fields: (typeof ACT1_FIELDS)[number][];
 	}[] = [
 		{ title: 'What should we call you?', fields: ['name'] },
-		{ title: 'How do you read the clock?', fields: [] },
 		{
 			title: 'When does your day usually run?',
 			context: 'Drag the handles. Roughly right is exactly right.',
@@ -267,6 +266,22 @@
 		formEl?.requestSubmit();
 	}
 
+	// Act 1's micro-steps have no submit button, so Enter in a lone text input
+	// would fire the browser's IMPLICIT whole-form submission (superforms would
+	// then validate everything at once). Catch it and do what Continue does —
+	// advance one micro-step. Only plain text-like inputs qualify: pickers,
+	// toggles, and textareas keep their own keys, and portaled surfaces (the
+	// location search) never bubble through this form anyway.
+	function onFormKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter' || e.isComposing || act !== 1) return;
+		const el = e.target;
+		if (!(el instanceof HTMLInputElement)) return;
+		if (['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range'].includes(el.type))
+			return;
+		e.preventDefault();
+		void next();
+	}
+
 	// ── The sample day (reciprocity: give a real result before the ask) ──────
 	// The deterministic engine builds today's plan from the in-progress form —
 	// zero AI keys, zero network. Too little/invalid data (or a surprisingly
@@ -339,37 +354,41 @@
 	</div>
 </header>
 
-<form method="POST" use:enhance bind:this={formEl} class="space-y-8">
+<form method="POST" use:enhance bind:this={formEl} onkeydown={onFormKeydown} class="space-y-8">
 	{#if act === 1}
 		<!-- The identity act, one micro-step at a time. -->
 		{#if sub === 1}
 			<PersonalFields {form} only="name" />
 		{:else if sub === 2}
-			<!-- Clock format FIRST, so every later time reads the user's way. The
-			     example teaches the difference instead of assuming the jargon. -->
-			<div class="space-y-4">
-				<SegmentedControl
-					value={prefs.current.clock}
-					onValueChange={(v) => prefs.set('clock', v as Clock)}
-					items={[
-						{ value: '12h', label: '12-hour' },
-						{ value: '24h', label: '24-hour' }
-					]}
-					aria-label="Clock format"
-				/>
-				<p class="rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-					Half past two in the afternoon reads as
-					<span class="font-medium text-foreground">{clockExample}</span>.
-					{prefs.current.clock === '12h'
-						? 'Mornings say AM, afternoons and evenings say PM.'
-						: 'Hours count straight through to 23:59, no AM or PM.'}
-				</p>
+			<div class="space-y-5">
+				<AboutYouFields {form} only="rhythm" />
+				<!-- Clock format lives here, where times are on screen: it defaults
+				     from the locale (a saved choice always wins — prefs), and flipping
+				     it re-reads every time shown, so no screen ever asks about it. -->
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/40 px-4 py-3"
+				>
+					<span class="text-sm text-muted-foreground">
+						Times read as <span class="font-medium text-foreground">{clockExample}</span>
+					</span>
+					<SegmentedControl
+						size="sm"
+						class="w-auto"
+						value={prefs.current.clock}
+						onValueChange={(v) => {
+							if (v === '12h' || v === '24h') prefs.set('clock', v);
+						}}
+						items={[
+							{ value: '12h', label: '12-hour' },
+							{ value: '24h', label: '24-hour' }
+						]}
+						aria-label="Clock format"
+					/>
+				</div>
 			</div>
 		{:else if sub === 3}
-			<AboutYouFields {form} only="rhythm" />
-		{:else if sub === 4}
 			<PersonalFields {form} only="birth" />
-		{:else if sub === 5}
+		{:else if sub === 4}
 			<PersonalFields {form} only="location" />
 		{:else}
 			<!-- The optional enrichers, each its own small block — no required field
@@ -466,26 +485,50 @@
 				</p>
 			</div>
 		{:else}
+			<!-- The gentle recap: only what EXISTS gets a line (a skipped act never
+			     reads back as a row of zeros), and starting light is framed as
+			     exactly enough — the rhythm alone is a real starting point. -->
 			<div class="rounded-xl border p-4">
 				<p class="text-sm font-medium">Here's what Pendi will plan around</p>
-				<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
-					<li>Awake roughly {fmtTime($formData.wake)}–{fmtTime($formData.sleep)}</li>
-					<li>
-						{$formData.commitments.length}
-						{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
-					</li>
-					<li>
-						{$formData.goals.length}
-						{$formData.goals.length === 1 ? 'practice' : 'practices'}
-					</li>
-					<li>
-						{$formData.amenities.length}
-						{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
-					</li>
-				</ul>
+				<p class="mt-2 text-sm text-muted-foreground">
+					Pendi will start with your rhythm, awake {fmtTime($formData.wake)} to {fmtTime(
+						$formData.sleep
+					)}, and learn the rest as you go.
+				</p>
+				{#if $formData.commitments.length || $formData.goals.length || $formData.amenities.length}
+					<ul class="mt-2 space-y-1.5 text-sm text-muted-foreground">
+						{#if $formData.commitments.length}
+							<li>
+								{$formData.commitments.length}
+								{$formData.commitments.length === 1 ? 'commitment' : 'commitments'}
+							</li>
+						{/if}
+						{#if $formData.goals.length}
+							<li>
+								{$formData.goals.length}
+								{$formData.goals.length === 1 ? 'practice' : 'practices'}
+							</li>
+						{/if}
+						{#if $formData.amenities.length}
+							<li>
+								{$formData.amenities.length}
+								{$formData.amenities.length === 1 ? 'thing you have' : 'things you have'}
+							</li>
+						{/if}
+					</ul>
+				{/if}
 				<p class="mt-3 text-sm text-muted-foreground">
 					Save your setup and Pendi builds your first day from it.
 				</p>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					class="-ml-2 mt-2"
+					onclick={() => (act = 2)}
+				>
+					<ChevronLeft class="mr-1 size-4" /> Add one thing first
+				</Button>
 			</div>
 		{/if}
 	{/if}
