@@ -21,8 +21,10 @@
 	 * underlying toggle-group. Purely presentational — `items` is a plain list, no
 	 * Pendi enums baked in. Deselecting is allowed (value becomes ''), so callers
 	 * that map a "middle"/absent option to `undefined` keep that behaviour; pass
-	 * `allowDeselect={false}` when the field must always hold a value (tapping the
-	 * selected segment then simply keeps it).
+	 * `allowDeselect={false}` when the field must always hold a value: tapping the
+	 * selected segment keeps it AND still fires `onValueChange` with it, so a
+	 * caller whose segment only approximates the stored value (a bucketed
+	 * frequency, say) can normalize on that tap instead of it being a dead one.
 	 */
 	let {
 		value = $bindable(''),
@@ -53,7 +55,10 @@
 	function handleChange(v: string | undefined) {
 		const next = v ?? '';
 		if (next === '' && !allowDeselect) {
+			// Re-assert the committed value and still notify: the tap reads as
+			// "yes, this one", never as a no-op.
 			value = last;
+			onValueChange?.(last);
 			return;
 		}
 		onValueChange?.(next);

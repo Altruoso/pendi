@@ -178,6 +178,9 @@
 		}
 	}
 	function remove(label: string) {
+		// Drop the pin intent with the goal, so a later practice re-added under
+		// the same label never ghost-inherits a pin mode it was never given.
+		pinIntent.delete(label);
 		$formData.goals = $formData.goals.filter((g) => g.label !== label);
 	}
 	function setCat(label: string, c: GoalCategory) {
@@ -202,10 +205,12 @@
 		{ value: '3', label: 'A few a week' },
 		{ value: '1', label: 'Weekly' }
 	];
-	/** What the frequency segment shows. Spreading: the nearest bucket. Pinned:
-	 *  only an exact 7/3/1 match — any other day count leaves the segment blank
-	 *  and the pinned line below carries the true count, so the control can
-	 *  never contradict the days. */
+	/** What the frequency segment shows. Spreading: the nearest bucket — the
+	 *  spread line below carries the true count, and tapping the highlighted
+	 *  bucket normalizes the cadence to it (SegmentedControl re-fires on a
+	 *  kept selection). Pinned: only an exact 7/3/1 match — any other day
+	 *  count leaves the segment blank and the pinned line below carries the
+	 *  true count, so the control can never contradict the days. */
 	function freqValue(g: Goal): string {
 		if (g.byDays?.length) {
 			const n = String(g.byDays.length);
@@ -460,16 +465,59 @@
 							</div>
 						{/if}
 					</div>
-					<div class="space-y-1">
-						<Label class="text-xs">How often</Label>
-						<SegmentedControl
-							value={freqValue(g)}
-							onValueChange={(v) => v && setCadence(g.label, Number(v))}
-							allowDeselect={false}
-							items={FREQS}
-							size="sm"
-							aria-label="How often"
-						/>
+					<!-- Frequency and days are one model (picked days ARE the cadence), so
+					     they sit together: switching frequency changes this block in place,
+					     never something below the fold. -->
+					<div class="space-y-2">
+						<div class="space-y-1">
+							<Label class="text-xs">How often</Label>
+							<SegmentedControl
+								value={freqValue(g)}
+								onValueChange={(v) => v && setCadence(g.label, Number(v))}
+								allowDeselect={false}
+								items={FREQS}
+								size="sm"
+								aria-label="How often"
+							/>
+						</div>
+						{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length || pinIntent.has(g.label))}
+							<div class="space-y-1.5">
+								<Label class="text-xs">Which days</Label>
+								<SegmentedControl
+									value={pinned(g) ? 'pin' : 'spread'}
+									onValueChange={(v) => v && setMode(g.label, v)}
+									allowDeselect={false}
+									items={[
+										{ value: 'spread', label: 'Let Pendi spread them' },
+										{ value: 'pin', label: 'Pin exact days' }
+									]}
+									size="sm"
+									aria-label="Spread or pin the days"
+								/>
+								{#if pinned(g)}
+									<WeekdayPicker
+										value={g.byDays ?? []}
+										onValueChange={(v) => setDays(g.label, v as Weekday[])}
+										quickSets
+										aria-label="Pinned days"
+									/>
+									<p class="text-muted-foreground text-xs">
+										{#if g.byDays?.length}
+											Pinned: {g.byDays.map(weekdayShort).join(' · ')}. That's
+											{g.byDays.length === 1 ? 'once' : `${g.byDays.length} times`} a week.
+										{:else}
+											Tap the days you want. The count becomes how often.
+										{/if}
+									</p>
+								{:else}
+									<p class="text-muted-foreground text-xs">
+										{g.cadencePerWeek === 1
+											? 'Pendi picks a day that fits each week.'
+											: `Pendi picks ${g.cadencePerWeek} days that fit each week.`}
+									</p>
+								{/if}
+							</div>
+						{/if}
 					</div>
 					<div class="space-y-1">
 						<Label class="text-xs">
@@ -510,42 +558,6 @@
 							aria-label="How it sits with you"
 						/>
 					</div>
-					{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length || pinIntent.has(g.label))}
-						<div class="space-y-1.5">
-							<Label class="text-xs">Which days</Label>
-							<SegmentedControl
-								value={pinned(g) ? 'pin' : 'spread'}
-								onValueChange={(v) => v && setMode(g.label, v)}
-								allowDeselect={false}
-								items={[
-									{ value: 'spread', label: 'Let Pendi spread them' },
-									{ value: 'pin', label: 'Pin exact days' }
-								]}
-								size="sm"
-								aria-label="Spread or pin the days"
-							/>
-							{#if pinned(g)}
-								<WeekdayPicker
-									value={g.byDays ?? []}
-									onValueChange={(v) => setDays(g.label, v as Weekday[])}
-									quickSets
-									aria-label="Pinned days"
-								/>
-								<p class="text-muted-foreground text-xs">
-									{#if g.byDays?.length}
-										Pinned: {g.byDays.map(weekdayShort).join(' · ')}. That's
-										{g.byDays.length === 1 ? 'once' : `${g.byDays.length} times`} a week.
-									{:else}
-										Tap the days you want. The count becomes how often.
-									{/if}
-								</p>
-							{:else}
-								<p class="text-muted-foreground text-xs">
-									Pendi picks the days that fit each week.
-								</p>
-							{/if}
-						</div>
-					{/if}
 				</li>
 			{/each}
 		</ul>
