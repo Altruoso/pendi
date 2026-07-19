@@ -61,6 +61,14 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		await ob.expectGuestStep(page, 4);
 		await expect(page.getByRole('heading', { name: 'A first look at your day' })).toBeVisible();
 		await expect(page.getByText(/Save your setup to keep this day/)).toBeVisible();
+		// Tapping a block opens its read-only detail card — the full title and
+		// warm note, for the screens where the block is too narrow to carry them.
+		await page.getByText('Lunch', { exact: true }).first().click();
+		const detail = page.getByRole('dialog');
+		await expect(detail.getByRole('heading', { name: 'Lunch' })).toBeVisible();
+		await expect(detail.getByText(/A proper lunch/)).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(detail).toHaveCount(0);
 		await ob.clickContinue(page);
 
 		// The save step is the LAST step; the post-setup trial slot follows, then

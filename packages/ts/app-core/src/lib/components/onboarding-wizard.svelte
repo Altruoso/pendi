@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
-	import { OnboardingProfile, type GeneratedDayPlan } from '@pendi/types';
+	import { OnboardingProfile, type GeneratedDayPlan, type PlanBlock } from '@pendi/types';
+	import * as Dialog from '@pendi/ui/dialog';
 	import { generateDayPlan } from '@pendi/engine';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { Button } from '@pendi/ui/button';
@@ -235,6 +236,14 @@
 		shapingTimer = setTimeout(() => (shaping = false), 1100);
 	}
 
+	// Tapping a block on the first-look timeline opens its detail card: on a
+	// phone the blocks are too narrow to carry their title AND the warm line,
+	// so the tap is where the full text lives. A passive read-only popup — the
+	// sanctioned bare-Dialog case — never an editor (the preview isn't a plan
+	// yet; editing arrives with the real day view).
+	let detailBlock = $state<PlanBlock | null>(null);
+	const blockTime = (iso: string): string => fmtTime(iso.slice(11, 16));
+
 	function back() {
 		if (act === 1) {
 			sub = Math.max(sub - 1, 1);
@@ -440,7 +449,7 @@
 			</div>
 		{:else if sampleDay}
 			<div class="space-y-3">
-				<div class="max-h-104 overflow-y-auto rounded-xl border p-3">
+				<div class="scroll-fade-y max-h-104 overflow-y-auto rounded-xl border p-3">
 					<DayTimeline
 						blocks={sampleDay.blocks}
 						energyCurve={sampleDay.energyCurve}
@@ -448,10 +457,12 @@
 						wake={$formData.wake}
 						sleep={$formData.sleep}
 						hour12={prefs.current.clock === '12h'}
+						onEdit={(b) => (detailBlock = b)}
 					/>
 				</div>
 				<p class="text-sm text-muted-foreground">
-					A real plan, shaped from your answers just now. Save your setup to keep this day.
+					A real plan, shaped from your answers just now. Tap any block for its full note. Save your
+					setup to keep this day.
 				</p>
 			</div>
 		{:else}
@@ -506,3 +517,33 @@
 		{/if}
 	</div>
 </form>
+
+<!-- The first-look block detail: the tapped block's full title and warm note,
+     for the screens where the block itself is too narrow to carry them. A
+     passive read-only card (the sanctioned bare-Dialog case, never an input
+     surface) — the preview isn't a plan yet, so there is nothing to edit. -->
+<Dialog.Root
+	open={!!detailBlock}
+	onOpenChange={(o) => {
+		if (!o) detailBlock = null;
+	}}
+>
+	<Dialog.Content class="max-w-sm">
+		{#if detailBlock}
+			<Dialog.Header>
+				<Dialog.Title>{detailBlock.title}</Dialog.Title>
+				<Dialog.Description>
+					{blockTime(detailBlock.start)} to {blockTime(detailBlock.end)}
+				</Dialog.Description>
+			</Dialog.Header>
+			{#if detailBlock.recommendation}
+				<p class="text-sm leading-relaxed">{detailBlock.recommendation}</p>
+			{/if}
+			{#if detailBlock.activation?.firstStep}
+				<p class="text-sm text-muted-foreground italic">
+					Start small: {detailBlock.activation.firstStep}
+				</p>
+			{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
