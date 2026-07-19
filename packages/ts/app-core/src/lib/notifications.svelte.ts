@@ -10,10 +10,39 @@ const serverBacked = () => {
 
 const SW_URL = '/service-worker.js';
 
+/** Honest result of a native push registration attempt, so the settings UI can
+ *  say what actually happened instead of assuming success. */
+export type PushRegisterOutcome = 'registered' | 'denied' | 'unsupported' | 'error';
+
+/** localStorage key remembering that the user turned native push ON from
+ *  settings. The bridge has no permission-state query, so this stored opt-in is
+ *  the only signal that the OS prompt was already answered — login auto-
+ *  registration keys off it and never shows a first-time prompt. */
+const PUSH_PREF_KEY = 'pendi_push_enabled';
+
+function readPushPref(): boolean {
+	if (typeof localStorage === 'undefined') return false;
+	try {
+		return localStorage.getItem(PUSH_PREF_KEY) === '1';
+	} catch {
+		return false;
+	}
+}
+
+function writePushPref(on: boolean): void {
+	if (typeof localStorage === 'undefined') return;
+	try {
+		if (on) localStorage.setItem(PUSH_PREF_KEY, '1');
+		else localStorage.removeItem(PUSH_PREF_KEY);
+	} catch {
+		/* blocked storage just means no auto-registration next launch */
+	}
+}
+
 /**
  * Owns push registration for both transports:
- *  - native (mobile): FCM/APNs token via the native bridge, registered
- *    automatically after auth.
+ *  - native (mobile): FCM/APNs token via the native bridge — opt-in via the
+ *    settings toggle; after that, re-registered quietly on login.
  *  - web: Web Push (VAPID + service worker), strictly opt-in via a settings
  *    toggle — never prompted on load.
  * On standalone (on-device) there's no server to push from, so everything is a
@@ -22,20 +51,39 @@ const SW_URL = '/service-worker.js';
 class Notifications {
 	/** Whether a Web Push subscription is currently active (reactive for settings). */
 	webEnabled = $state(false);
+	/** Whether native push is on for this device (reactive for settings).
+	 *  Seeded from the stored opt-in; confirmed by each registration outcome. */
+	nativeEnabled = $state(readPushPref());
 
 	#foregroundUnsub: (() => void) | null = null;
 	#tapUnsub: (() => void) | null = null;
 	#nativeToken: string | null = null;
 
-	/** Native auto-registration after auth. No-op on web/desktop/on-device. */
+	/** Native re-registration after auth. Only runs when the user already turned
+	 *  push on in settings (the stored opt-in) — a first login never triggers the
+	 *  OS permission prompt out of nowhere. No-op on web/desktop/on-device. */
 	async registerIfEnabled(): Promise<void> {
-		if (!serverBacked()) return;
+		if (!this.nativeEnabled) return;
+		await this.enableNativePush();
+	}
+
+	/** Turn native push ON for this device — the explicit settings action (this
+	 *  is where the OS permission prompt may appear). Returns what actually
+	 *  happened so the UI can be honest about it. */
+	async enableNativePush(): Promise<PushRegisterOutcome> {
+		if (!serverBacked()) return 'unsupported';
 		const native = runtime.notifications();
-		if (!native) return; // web uses opt-in enableWebPush(); desktop has none
+		if (!native) return 'unsupported'; // web uses opt-in enableWebPush(); desktop has none
 		try {
-			if (!(await native.requestPermission())) return;
+			if (!(await native.requestPermission())) {
+				// The OS said no (denied prompt, or turned off in system settings).
+				// Drop the opt-in so login stops retrying until the user re-enables.
+				this.nativeEnabled = false;
+				writePushPref(false);
+				return 'denied';
+			}
 			const reg = await native.registerForPush();
-			if (!reg) return;
+			if (!reg) return 'error';
 			this.#nativeToken = reg.token;
 			await api.registerDevice({
 				transport: reg.platform === 'ios' ? 'apns' : 'fcm',
@@ -57,8 +105,34 @@ class Notifications {
 					if (path) void goto(path);
 				});
 			}
+			this.nativeEnabled = true;
+			writePushPref(true);
+			return 'registered';
 		} catch {
-			/* best-effort — a denied prompt or transient error just means no push */
+			// Transient failure — keep the stored opt-in so a later login retries.
+			return 'error';
+		}
+	}
+
+	/** Turn native push OFF for this device: drop the token, the listeners, and
+	 *  the stored opt-in (so login stops re-registering). */
+	async disableNativePush(): Promise<void> {
+		this.nativeEnabled = false;
+		writePushPref(false);
+		if (this.#foregroundUnsub) {
+			this.#foregroundUnsub();
+			this.#foregroundUnsub = null;
+		}
+		if (this.#tapUnsub) {
+			this.#tapUnsub();
+			this.#tapUnsub = null;
+		}
+		const token = this.#nativeToken;
+		this.#nativeToken = null;
+		try {
+			if (token) await api.unregisterDevice({ token });
+		} catch {
+			/* best-effort */
 		}
 	}
 

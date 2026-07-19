@@ -2,7 +2,6 @@
 	import { onMount } from 'svelte';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
-	import { Button } from '@pendi/ui/button';
 	import { toast } from 'svelte-sonner';
 	import type { NotificationPrefs } from '@pendi/types';
 	import { api } from '$lib/api.js';
@@ -60,11 +59,15 @@
 	});
 
 	async function toggle(key: keyof NotificationPrefs, value: boolean) {
+		const prev = prefs[key];
 		const next = { ...prefs, [key]: value };
 		prefs = next;
 		try {
 			await api.setNotificationPrefs(next);
 		} catch {
+			// Put the switch back where it really is — a failed save must not
+			// leave the flipped state on screen.
+			prefs = { ...prefs, [key]: prev };
 			toast.error("Couldn't save that. Try again.");
 		}
 	}
@@ -85,11 +88,27 @@
 		}
 	}
 
-	async function enableNative() {
+	// The OS declined the last attempt (denied prompt, or turned off in system
+	// settings) — drives the quiet guidance line under the switch.
+	let nativeDenied = $state(false);
+
+	async function toggleNative(value: boolean) {
 		nativeBusy = true;
 		try {
-			await notifications.registerIfEnabled();
-			toast.success('Notifications are on for this device.');
+			if (value) {
+				const outcome = await notifications.enableNativePush();
+				if (outcome === 'registered') {
+					nativeDenied = false;
+					toast.success('Notifications are on for this device.');
+				} else if (outcome === 'denied') {
+					nativeDenied = true;
+				} else {
+					toast.error("Couldn't turn on notifications right now. Try again.");
+				}
+			} else {
+				await notifications.disableNativePush();
+				nativeDenied = false;
+			}
 		} finally {
 			nativeBusy = false;
 		}
@@ -135,7 +154,7 @@
 	<section class="mb-8 space-y-3">
 		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">This device</h2>
 		{#if isNative}
-			<div
+			<label
 				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
 			>
 				<div class="min-w-0">
@@ -143,17 +162,19 @@
 					<p class="text-sm text-muted-foreground">
 						Get notified on this device even when Pendi is closed.
 					</p>
+					{#if nativeDenied}
+						<p class="mt-1 text-sm text-muted-foreground">
+							Notifications are turned off in your device's system settings. Turn them on there,
+							then try again here.
+						</p>
+					{/if}
 				</div>
-				<Button
-					size="sm"
-					variant="outline"
-					class="w-full sm:w-auto"
+				<Switch
+					checked={notifications.nativeEnabled}
 					disabled={nativeBusy}
-					onclick={enableNative}
-				>
-					{nativeBusy ? 'Enabling…' : 'Enable'}
-				</Button>
-			</div>
+					onCheckedChange={(v) => toggleNative(v === true)}
+				/>
+			</label>
 		{:else if canWebPush}
 			<label
 				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
