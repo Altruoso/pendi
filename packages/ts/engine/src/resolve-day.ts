@@ -23,7 +23,7 @@ import type { PlanBlock } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
 import { energyAt, awakeWindow } from "./energy-model.js";
 import { hyperfocusProne } from "./focus-style.js";
-import { GOAL_CONFIG } from "./goal-config.js";
+import { GOAL_CONFIG, daypartOf } from "./goal-config.js";
 import {
   bandFor,
   clock,
@@ -165,6 +165,18 @@ export function resolveDayConflicts(
       start: isoAt(date, s),
       end: isoAt(date, Math.min(s + dur, s < 1440 ? 1439 : endMin)),
       energy: bandFor(energyAt(baseline, s % 1440)),
+      // A relocation can shift a goal across a daypart boundary, and its copy
+      // claims the daypart it sits in — re-derive from the day's REAL start.
+      // Raw `s` on purpose: a past-midnight start stays "evening", which is
+      // what daypartOf's else-branch yields for ≥1440.
+      ...(span.block.category
+        ? {
+            recommendation: GOAL_CONFIG[span.block.category].copy(
+              span.block.interest ?? span.block.title,
+              daypartOf(s),
+            ),
+          }
+        : {}),
     });
   };
 

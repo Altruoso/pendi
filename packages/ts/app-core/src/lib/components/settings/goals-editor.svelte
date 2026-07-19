@@ -36,9 +36,10 @@
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
-	// 'onboarding' = the narrative "what you do" act: capture only label, category
-	// and a coarse cadence (+ nature chips); the engine fills sensible defaults and
-	// the deep scheduling is deferred to the Life tab ('manage', the full editor).
+	// 'onboarding' = the narrative "what you do" act: capture label, category,
+	// a coarse cadence and an OPTIONAL preferred time (+ nature chips); the
+	// engine fills sensible defaults and the deep scheduling (days, minutes,
+	// commute) is deferred to the Life tab ('manage', the full editor).
 	// `title` makes the editor own a collapsible section header (the Life tab):
 	// your practices show on their own, and every way to ADD (quick-add, the
 	// suggestions catalog) lives behind the header's `+ Add` in a sheet/dialog.
@@ -394,7 +395,13 @@
 							<Trash2 class="size-4" />
 						</Button>
 					</div>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+					<!-- Onboarding shows exactly 3 cells → a clean 3-up from sm; the deep
+					     editor's 5 cells keep the 2-then-3 responsive wrap. -->
+					<div
+						class={deep
+							? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+							: 'grid grid-cols-1 gap-3 sm:grid-cols-3'}
+					>
 						<div class="space-y-1">
 							<Label class="text-xs">Category</Label>
 							<Select.Root
@@ -412,25 +419,26 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						{#if deep}
-							<div class="space-y-1">
-								<Label class="text-xs">Preferred time</Label>
-								<Select.Root
-									type="single"
-									value={g.preferredWindow}
-									onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
-								>
-									<Select.Trigger class="w-full min-w-0">
-										<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
-									</Select.Trigger>
-									<Select.Content>
-										{#each WINDOWS as w (w.v)}
-											<Select.Item value={w.v} label={w.l} />
-										{/each}
-									</Select.Content>
-								</Select.Root>
-							</div>
-						{/if}
+						<!-- Shown in BOTH variants: auto-placement without ever asking "when
+						     do you prefer this?" reads as the engine deciding for you. It
+						     defaults to "anytime" so it stays optional, never a question. -->
+						<div class="space-y-1">
+							<Label class="text-xs">Preferred time</Label>
+							<Select.Root
+								type="single"
+								value={g.preferredWindow}
+								onValueChange={(v) => setWindow(g.label, v as TimeWindow)}
+							>
+								<Select.Trigger class="w-full min-w-0">
+									<span class="truncate">{WINDOW_LABEL[g.preferredWindow]}</span>
+								</Select.Trigger>
+								<Select.Content>
+									{#each WINDOWS as w (w.v)}
+										<Select.Item value={w.v} label={w.l} />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
 						{#if deep}
 							<div class="space-y-1">
 								<Label class="text-xs" for="dur-{g.label}">Minutes per session</Label>

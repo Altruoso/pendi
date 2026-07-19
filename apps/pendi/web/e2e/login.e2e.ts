@@ -28,11 +28,27 @@ test.describe('login — email + password', () => {
 		await expect(page).toHaveURL(/\/login$/);
 	});
 
-	test('a logged-out visit to the root redirects to the login page', async ({ page }) => {
-		// The login screen IS the root when signed out — no marketing landing, no
-		// "Get started" that could quietly start a local profile.
+	test('a logged-out visit to the root lands on the product demo', async ({ page }) => {
+		// The demo IS the front door when signed out: the app shown in a phone
+		// frame, "Get started" walking into the build-first onboarding, and the
+		// login link one tap away for returning people.
 		await page.goto('/');
-		await expect(page).toHaveURL(/\/login(\?|\/|$)/);
-		await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+		await expect(page).toHaveURL(/\/welcome(\?|\/|$)/);
+		await expect(page.getByRole('link', { name: /Get started/ })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+		// ALL FIVE demo scenes exist (their dots carry the scene names): the
+		// engine day actually generated — a schema-refused demo profile once
+		// silently dropped the flagship scene, and this pins each from ever
+		// regressing. Take control via a dot FIRST (that stops the 6.5s
+		// auto-advance for good), so the headline assertions can't race it.
+		await expect(page.getByRole('button', { name: 'Your day' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Your library' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Your playlist' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Your people' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Make it yours' })).toBeVisible();
+		await page.getByRole('button', { name: 'Your day' }).click();
+		await expect(page.getByRole('heading', { name: 'Become the best you.' })).toBeVisible();
+		await page.getByRole('button', { name: 'Your people' }).click();
+		await expect(page.getByRole('heading', { name: 'Stay connected' })).toBeVisible();
 	});
 });

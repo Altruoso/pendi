@@ -40,7 +40,7 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
-	import { formatClock } from '$lib/time-format.js';
+	import { formatClock, formatDuration } from '$lib/time-format.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
@@ -119,6 +119,15 @@
 				.filter((b) => blockMin(b.start) > nowMin)
 				.sort((a, b) => blockMin(a.start) - blockMin(b.start))[0] ?? null
 		);
+	});
+	// "in 40 min" / "in 2h" — the arithmetic the user would otherwise do at every
+	// glance. Rides nowMin, so the minute tick keeps it honest; null under a
+	// minute out (the absolute clock alone beats "in 0 min").
+	const upNextIn = $derived.by(() => {
+		if (!upNextBlock) return null;
+		const d = blockMin(upNextBlock.start) - nowMin;
+		if (d < 1) return null;
+		return d < 60 ? `in ${d} min` : `in ${formatDuration(d)}`;
 	});
 
 	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
@@ -383,7 +392,8 @@
 							? {
 									uid: upNextBlock.uid,
 									title: upNextBlock.title,
-									startLabel: clockOf(upNextBlock.start)
+									startLabel: clockOf(upNextBlock.start),
+									inLabel: upNextIn
 								}
 							: null,
 					planDraftHref,
@@ -873,12 +883,12 @@
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
-		// Logged out → the login screen IS the root; the app never shows a
-		// logged-out landing. On-device (local) mode has no account but is still
-		// "in", so it falls through to load the local profile. Native aliases
-		// /login to its /welcome funnel.
+		// Logged out → the product demo IS the front door (first open shows the
+		// app, not a form). On-device (local) mode has no account but is still
+		// "in", so it falls through to load the local profile. Native's /welcome
+		// hub carries the same demo above its account options.
 		if (!isLoggedInOrLocal()) {
-			void goto(resolve('/login'), { replaceState: true });
+			void goto(resolve('/welcome'), { replaceState: true });
 			return;
 		}
 		if (!started) {
@@ -924,12 +934,21 @@
 	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
 	// on-device (no session) stay localStorage-only. The store casts the wire
 	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
+	// adopt() BEFORE configureSync: the board cache is per-identity, so a new
+	// signup or an account switch on this browser starts from its OWN boards
+	// (fresh defaults for a brand-new account), never the previous identity's —
+	// and the on-device profile keeps a cache of its own across account trips.
 	$effect(() => {
-		if (!auth.isLoggedIn) return;
-		dashboards.configureSync({
-			load: async () => (await api.getDashboards()) as DashboardState | null,
-			save: (s) => api.saveDashboards(s)
-		});
+		const u = auth.user;
+		if (u) {
+			dashboards.adopt(`user:${u.id}`);
+			dashboards.configureSync({
+				load: async () => (await api.getDashboards()) as DashboardState | null,
+				save: (s) => api.saveDashboards(s)
+			});
+		} else if (runtime.mode() === 'on-device') {
+			dashboards.adopt('local');
+		}
 	});
 
 	// Logging out flips auth.isLoggedIn, but this page already mounted with a
@@ -1223,6 +1242,8 @@
 				block={editorBlock}
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
+				sleep={profile?.sleep}
+				onRemove={commitRemove}
 				onsaved={buildDay}
 				onEdited={async (block, fields) => {
 					// A project block's edited MINUTES flow back to the step's

@@ -4,6 +4,7 @@ import {
   fmtClock,
   formatCalendarDate,
   formatClock,
+  formatClockRange,
   formatDuration,
   relativeDayLabel,
   timeAgo,
@@ -26,6 +27,23 @@ describe("fmtClock / formatClock", () => {
   });
   it("returns the raw string when unparseable", () => {
     expect(formatClock("not-a-time", false)).toBe("not-a-time");
+  });
+});
+
+describe("formatClockRange", () => {
+  it("collapses a period shared by both ends (12h)", () => {
+    expect(formatClockRange(9 * 60, 10 * 60 + 30, true)).toBe(
+      "9:00 → 10:30 AM",
+    );
+    expect(formatClockRange(13 * 60, 14 * 60 + 15, true)).toBe(
+      "1:00 → 2:15 PM",
+    );
+  });
+  it("keeps both periods across noon/midnight (12h)", () => {
+    expect(formatClockRange(11 * 60, 13 * 60, true)).toBe("11:00 AM → 1:00 PM");
+  });
+  it("24h stays plain", () => {
+    expect(formatClockRange(9 * 60, 10 * 60 + 30, false)).toBe("09:00 → 10:30");
   });
 });
 

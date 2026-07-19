@@ -89,6 +89,14 @@
 		const p = parse(raw);
 		if (p) set(p.h, p.m);
 	}
+	// Enter commits the typed time and closes the popover (it must never bubble
+	// into a surrounding form submit).
+	function onTypedKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		onType(e);
+		open = false;
+	}
 
 	// Centre the current selection when the popover opens.
 	$effect(() => {
@@ -127,6 +135,7 @@
 			placeholder="HH:mm"
 			value={parsed ? `${pad(curH)}:${pad(curM)}` : ''}
 			onchange={onType}
+			onkeydown={onTypedKeydown}
 			class="border-input focus-visible:border-ring focus-visible:ring-ring/50 mb-2 h-8 w-full rounded-md border bg-transparent px-2.5 text-center text-sm tabular-nums outline-none focus-visible:ring-[3px]"
 		/>
 		<div class="flex gap-1.5">

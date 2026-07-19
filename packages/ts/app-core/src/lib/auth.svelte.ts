@@ -5,6 +5,7 @@ import { runtime } from './runtime.js';
 import { notifications } from './notifications.svelte.js';
 import { subscription } from './subscription.svelte.js';
 import { clearOnboardingDraft } from './onboarding-draft.js';
+import { clearPendingConsent } from './consent.js';
 
 export interface SignupInput {
 	name: string;
@@ -223,10 +224,14 @@ class AuthStore {
 			this.emailVerified = null;
 			// Drop the entitlement so the next account starts fail-closed.
 			subscription.reset();
-			// Drop any onboarding draft too — its mere PRESENCE makes the next
-			// onboarding on this device skip the trial/subscribe step, so a draft
-			// left by THIS user must never leak into the next account's flow.
+			// Drop any onboarding draft too — a leftover `readyToSave` draft would
+			// resume (or even auto-finish) THIS user's built answers into the next
+			// account's flow on this device, so it must never leak across.
 			clearOnboardingDraft();
+			// And any un-consumed consent stamp: it is THIS user's agreement, and
+			// left behind it would silently attach to the next account's profile
+			// save without that person ever ticking the boxes.
+			clearPendingConsent();
 			// Drop any buffered store receipts too — the buffer is module-level and
 			// logout navigates via SPA goto (no reload), so a receipt buffered under
 			// THIS user would otherwise flush under the NEXT login and transfer the
@@ -245,8 +250,9 @@ class AuthStore {
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to skip the next account's trial step.
+		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
+		clearPendingConsent();
 	}
 
 	/**
@@ -282,8 +288,9 @@ class AuthStore {
 		// Same cross-account hazard as logout: never leave this account's store
 		// receipts buffered for the next session to flush.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to skip the next account's trial step.
+		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
+		clearPendingConsent();
 	}
 
 	/** Send a password-reset email (link lands on /reset with a token). */

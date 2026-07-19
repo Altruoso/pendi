@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { Amenity, Goal, OnboardingProfile } from '@pendi/types';
 	import { filterAmenityPresets, seedResourceGroups, type AmenityPreset } from '@pendi/presets';
@@ -20,7 +21,6 @@
 		type Icon as LucideIcon
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { SvelteSet } from 'svelte/reactivity';
 	import { api } from '$lib/api.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { subscription } from '$lib/subscription.svelte.js';

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
@@ -28,13 +29,12 @@
 		type Icon as LucideIcon
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { SvelteSet } from 'svelte/reactivity';
 	import { api } from '$lib/api.js';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import Time from '$lib/components/time.svelte';
-	import { prefs } from '$lib/prefs.svelte.js';
 
 	// Passing `title` makes the editor own its section header (the Life tab): the
 	// `+ Add` lives in that header's actions, the one place every section opens an
@@ -118,8 +118,29 @@
 			: [...list, c];
 		open = false;
 	}
+	// A commitment is "the fixed anchors your day is built around" — its removal
+	// is the highest-consequence delete on this tab, so it gets an Undo toast
+	// (the warm pattern; never a blocking dialog). The removed row + its list
+	// position are held by the toast; tapping Undo re-inserts it and the Life
+	// tab's autosave re-persists the reversal the same way it persisted the
+	// removal.
 	function remove(id: string) {
-		$formData.commitments = $formData.commitments.filter((x) => x.id !== id);
+		const list = $formData.commitments;
+		const idx = list.findIndex((x) => x.id === id);
+		if (idx === -1) return;
+		const removed = $state.snapshot(list[idx]) as Commitment;
+		$formData.commitments = list.filter((x) => x.id !== id);
+		toast.success(`Removed “${removed.label}”`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					const cur = [...$formData.commitments];
+					if (cur.some((x) => x.id === removed.id)) return;
+					cur.splice(Math.min(idx, cur.length), 0, removed);
+					$formData.commitments = cur;
+				}
+			}
+		});
 	}
 
 	// Ambient capture, the SOLE explicit mark in the tracker system: a commitment

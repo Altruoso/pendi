@@ -35,6 +35,7 @@ declare module 'unicode-emoji-json/data-by-group.json' {
 type AppCorePathname =
 	| '/'
 	| '/login'
+	| '/welcome'
 	| '/onboarding'
 	| '/forgot-password'
 	| '/reset'

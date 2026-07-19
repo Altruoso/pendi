@@ -9,6 +9,9 @@ export * from './sizes.js';
 export * from './dashboards.svelte.js';
 export * from './registry.js';
 export { default as WidgetBoard } from './board.svelte';
+// The shared library-media picker (strip + grid + upload), reused by the
+// Showcase config AND the app's Settings › Appearance background picker.
+export { default as MediaLibraryPicker } from './media-library-picker.svelte';
 // The "This day" digest body + its pure filter, shared with the app's journal page.
 export { default as DayContext } from './impl/day-digest/day-context.svelte';
 export { default as TrackerMini } from './impl/heatmap/tracker-mini.svelte';

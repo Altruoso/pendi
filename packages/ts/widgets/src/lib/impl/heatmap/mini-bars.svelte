@@ -34,8 +34,9 @@
 	let scroller = $state<HTMLElement | null>(null);
 	// Keep the newest (left-most) bucket in view whenever the data changes.
 	$effect(() => {
+		void series;
 		const el = scroller;
-		if (el && series) el.scrollLeft = 0;
+		if (el) el.scrollLeft = 0;
 	});
 
 	const tip = createTip();

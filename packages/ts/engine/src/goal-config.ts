@@ -12,6 +12,17 @@ import type {
   TimeWindow,
 } from "@pendi/types";
 
+/** Coarse time-of-day of the slot a goal actually LANDED in — copy reads it so
+ *  a block can never claim a morning (or an evening) it didn't get. Evening
+ *  starts at 18:00: a 17:05 block before a 19:00 class is late afternoon, and
+ *  "shake the day off" there would claim an end-of-day that hasn't happened. */
+export type Daypart = "morning" | "afternoon" | "evening";
+export function daypartOf(startMin: number): Daypart {
+  if (startMin < 12 * 60) return "morning";
+  if (startMin < 18 * 60) return "afternoon";
+  return "evening";
+}
+
 export interface GoalConfig {
   /** Energy-effect type (drives the §3 kernel + colour). */
   activityType: ActivityType;
@@ -33,8 +44,12 @@ export interface GoalConfig {
   avoidBeforeSleepMin: number;
   /** Block colour kind (icon is category-driven in the UI). */
   kind: TimeKind;
-  /** Warm one-liner for the block. */
-  copy: (label: string) => string;
+  /** Warm one-liner for the block — SHORT (it renders inside the event block,
+   *  clamped to two lines) and true for the daypart the block was actually
+   *  placed in. The block's TITLE already carries the goal's label, so copy
+   *  mostly leaves the label out: free-text labels ("Cook something new",
+   *  "Practice an instrument") break any sentence that embeds them. */
+  copy: (label: string, daypart: Daypart) => string;
 }
 
 export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
@@ -47,10 +62,17 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "high",
     avoidBeforeSleepMin: 90,
     kind: "movement",
-    copy: (l) =>
-      `Get moving — ${l}. A morning lift sets the tone, and you'll sleep better for it.`,
+    copy: (_l, d) =>
+      d === "morning"
+        ? "Get moving. It sets up the whole day."
+        : d === "afternoon"
+          ? "Get moving. A session here resets the head."
+          : "Get moving. Shake the day off.",
   },
-  // Skill practice/learning — sharper hours; consolidates with afternoon/sleep (§6).
+  // Skill practice/learning — consolidates with afternoon/sleep (§6). The copy
+  // makes no claim about WHICH hours it got: placement decides that, and a
+  // "sharper hours" line on a valley slot reads as the engine contradicting
+  // itself.
   practice: {
     activityType: "focus",
     energyReq: 0.8,
@@ -58,8 +80,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "high",
     avoidBeforeSleepMin: 0,
     kind: "personal",
-    copy: (l) =>
-      `Focused practice on ${l} — give it your sharper hours; it sticks with sleep after.`,
+    copy: () => "One focused, unhurried stretch.",
   },
   // Create — insight problems are solved BETTER at off-peak hours (the
   // synchrony effect, Wieth & Zacks 2011), and creative work wants loose,
@@ -71,8 +92,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "creative",
     avoidBeforeSleepMin: 0,
     kind: "personal",
-    copy: (l) =>
-      `Make something — ${l}. Off-peak hours are when ideas arrive sideways; let it be loose.`,
+    copy: () => "Make something. Loose is fine.",
   },
   play: {
     activityType: "leisure",
@@ -81,8 +101,10 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "flex",
     avoidBeforeSleepMin: 0,
     kind: "personal",
-    copy: (l) =>
-      `Switch off and enjoy ${l} — play that satisfies actually restores you.`,
+    copy: (_l, d) =>
+      d === "evening"
+        ? "Switch off and enjoy it."
+        : "Play that satisfies restores you.",
   },
   // Read/learn — evening, pre-sleep consolidation (§6).
   read: {
@@ -92,7 +114,8 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "low",
     avoidBeforeSleepMin: 0,
     kind: "personal",
-    copy: (l) => `Settle in with ${l} — winding toward sleep helps it land.`,
+    copy: (_l, d) =>
+      d === "evening" ? "Settle in for the night." : "A quiet stretch.",
   },
   social: {
     activityType: "leisure",
@@ -101,7 +124,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "flex",
     avoidBeforeSleepMin: 0,
     kind: "connection",
-    copy: (l) => `Make time for ${l} — connection is the point, not an extra.`,
+    copy: (l) => `Make time for ${l}. Connection is the point.`,
   },
   relax: {
     activityType: "rest",
@@ -110,7 +133,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "low",
     avoidBeforeSleepMin: 0,
     kind: "rest",
-    copy: (l) => `Ease off with ${l} — rest is doing something, not nothing.`,
+    copy: (l) => `Ease off with ${l}. Rest is doing something.`,
   },
   chores: {
     activityType: "other",
@@ -119,8 +142,7 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     energyBias: "flex",
     avoidBeforeSleepMin: 0,
     kind: "personal",
-    copy: (l) =>
-      `Knock out ${l} while it's quick — a clear deck clears the mind.`,
+    copy: (l) => `Knock out ${l}. A clear deck clears the mind.`,
   },
   other: {
     activityType: "other",

@@ -408,6 +408,25 @@ export function formatBillingPrice(price: BillingPrice): string {
 	}
 }
 
+/** The recurring price decomposed to a per-day figure (month / 30.4, year /
+ *  365) — the honest low anchor beside the exact recurring amount, never a
+ *  replacement for it and never applied to the free-trial period. Sub-$1
+ *  amounts keep their cents via the same Intl formatting. */
+export function formatPerDayPrice(price: BillingPrice): string {
+	const days = price.interval === 'year' ? 365 : 30.4;
+	const perDay = price.amount / 100 / days;
+	try {
+		return new Intl.NumberFormat(undefined, {
+			style: 'currency',
+			currency: price.currency || 'USD',
+			minimumFractionDigits: perDay >= 1 && Number.isInteger(perDay) ? 0 : 2,
+			maximumFractionDigits: 2
+		}).format(perDay);
+	} catch {
+		return `${perDay.toFixed(2)} ${price.currency || 'USD'}`;
+	}
+}
+
 /** "month" | "year" for the billing interval (used after the price: "$10/mo"). */
 export function billingIntervalLabel(price: BillingPrice): 'month' | 'year' {
 	return price.interval === 'year' ? 'year' : 'month';
