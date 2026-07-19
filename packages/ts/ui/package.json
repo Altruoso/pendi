@@ -102,6 +102,16 @@
 			"svelte": "./dist/components/energy-curve.svelte",
 			"default": "./dist/components/energy-curve.svelte"
 		},
+		"./detail-hero": {
+			"types": "./dist/components/detail-hero.svelte.d.ts",
+			"svelte": "./dist/components/detail-hero.svelte",
+			"default": "./dist/components/detail-hero.svelte"
+		},
+		"./activity-style": {
+			"types": "./dist/internal/activity-style.d.ts",
+			"svelte": "./dist/internal/activity-style.js",
+			"default": "./dist/internal/activity-style.js"
+		},
 		"./info-hint": {
 			"types": "./dist/components/info-hint.svelte.d.ts",
 			"svelte": "./dist/components/info-hint.svelte",

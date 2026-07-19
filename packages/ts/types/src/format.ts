@@ -62,6 +62,25 @@ export function formatClock(
   return fmtClock(h, m, hour12);
 }
 
+/**
+ * A clock range "9:00 → 10:30 AM" (12h, a period shared by both ends renders
+ * once) / "09:00 → 10:30" (24h), from minutes-since-midnight. The arrow reads
+ * as travel from start to end — detail heroes and booking readouts share it.
+ */
+export function formatClockRange(
+  startMin: number,
+  endMin: number,
+  hour12: boolean,
+): string {
+  const start = formatClock(startMin, hour12);
+  const end = formatClock(endMin, hour12);
+  if (hour12) {
+    const period = (s: string) => s.slice(-2);
+    if (period(start) === period(end)) return `${start.slice(0, -3)} → ${end}`;
+  }
+  return `${start} → ${end}`;
+}
+
 export interface DurationOptions {
   /**
    * Round to the nearest half-hour and render spaced ("1.5 h" / "45 min").
