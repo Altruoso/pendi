@@ -1,16 +1,20 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { DateFormatter, getLocalTimeZone, today } from '@internationalized/date';
 	import { toast } from 'svelte-sonner';
 	import type { PublicBillingConfig } from '@pendi/types';
-	import { Sparkles, KeyRound } from '@lucide/svelte';
+	import { Bell, KeyRound, Star, Unlock } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import TrialTimeline from '@pendi/ui/trial-timeline';
+	import PlanGlimpse from './plan-glimpse.svelte';
 	import { api } from '$lib/api.js';
 	import {
 		subscription,
 		startCheckout,
 		formatBillingPrice,
+		formatPerDayPrice,
 		billingIntervalShort
 	} from '$lib/subscription.svelte.js';
 	import {
@@ -59,6 +63,7 @@
 	// intro-offer eligibility drive the copy, and the CTA runs the payment sheet.
 	const storeClient = isStoreClient();
 	let offer = $state<StoreOffer | null>(null);
+	let offerFailed = $state(false);
 	// A store client whose store can't sell here at all (e.g. Android before
 	// Play Billing ships) — an honest steady state: no purchase CTA, no retry
 	// lie, and NEVER a web-checkout fallback (anti-steering). The access-code
@@ -98,19 +103,84 @@
 	const trialSpent = $derived(
 		(subscription.loaded && !eligible) || (storeClient && !!offer && !offer.introEligible)
 	);
-	const ctaLabel = $derived(canTrial ? 'Start free trial' : 'Subscribe');
 	const storeName = $derived(storeDisplayName(offer?.platform ?? devicePlatform ?? 'ios'));
-	const priceLine = $derived.by(() => {
+	// Store client, verdict unknown (offer not loaded, store not ruled out):
+	// render a neutral checking state - never the paid CTA for a possibly
+	// trial-eligible first-timer (onboarding's offerPending guard, adopted).
+	const offerPending = $derived(storeClient && !offer && !storeUnavailable && !blocked);
+	const price = $derived.by(() => {
 		if (!config?.enabled) return '';
-		const p = storeClient ? offer?.product.displayPrice : formatBillingPrice(config.price);
-		if (!p) return '';
-		const per = billingIntervalShort(config.price);
-		if (!canTrial) return `${p}/${per}. Cancel anytime.`;
-		return windowEndsAt
-			? `Your free trial runs until ${fmtDate(windowEndsAt)}, then ${p}/${per}. Cancel anytime.`
-			: `${config.trialDays}-day free trial, then ${p}/${per}. Cancel anytime.`;
+		return (storeClient ? offer?.product.displayPrice : formatBillingPrice(config.price)) ?? '';
 	});
+	const per = $derived(config ? billingIntervalShort(config.price) : 'mo');
+	// The honest low anchor beside the exact recurring price (web path only:
+	// a store's localized display price can't be decomposed).
+	const perDay = $derived(!storeClient && config?.enabled ? formatPerDayPrice(config.price) : '');
+	// First-person, outcome-first labels: the trial CTA states the user's own
+	// intent; the paid CTA names the gain and the exact price, never
+	// "Subscribe" (the two words a hesitant user fears are the charge and the
+	// signing up).
+	const ctaLabel = $derived.by(() => {
+		if (offerPending) return offerFailed ? 'Try the store again' : 'Checking the store…';
+		if (canTrial)
+			return windowEndsAt
+				? 'Resume my free trial'
+				: `Start my ${config?.trialDays ?? 7}-day free trial`;
+		return price ? `Turn Pendi AI on · ${price}/${per}` : 'Turn Pendi AI on';
+	});
+	const priceLine = $derived.by(() => {
+		if (!config?.enabled || !price) return '';
+		if (!canTrial) return `${price}/${per}${perDay ? ` (about ${perDay} a day)` : ''}.`;
+		return windowEndsAt
+			? `Your free trial runs until ${fmtDate(windowEndsAt)}, then ${price}/${per}${
+					perDay ? ` (about ${perDay} a day)` : ''
+				}.`
+			: `${config.trialDays}-day free trial, then ${price}/${per}${
+					perDay ? ` (about ${perDay} a day)` : ''
+				}.`;
+	});
+	// The safety-net timeline, HERE where users actually convert (chat +
+	// Settings), not only in onboarding: what unlocks now, the reminder before
+	// any charge, and exactly when and what is charged. Mirrors
+	// onboarding-payment's derivations; resume keeps the ORIGINAL end date.
+	const trialDays = $derived.by(() => {
+		const full = config?.trialDays ?? 7;
+		if (!windowEndsAt) return full;
+		const left = Math.round((Date.parse(windowEndsAt) - Date.now()) / 86_400_000);
+		return Math.min(full, Math.max(1, left));
+	});
+	const reminderInDays = $derived(Math.max(1, trialDays - 3));
+	// Calendar math, never raw ms (a DST boundary would state the wrong charge
+	// day on a legal disclosure) - the same derivation and format onboarding's
+	// timeline uses, so the two surfaces can never disagree.
+	const chargeDate = $derived.by(() => {
+		if (windowEndsAt) return df.format(new Date(Date.parse(windowEndsAt)));
+		const d = today(getLocalTimeZone()).add({ days: trialDays });
+		return df.format(d.toDate(getLocalTimeZone()));
+	});
+	const timelineSteps = $derived([
+		{
+			icon: Unlock,
+			title: 'Today',
+			description: 'Pendi AI unlocks in full, free. Nothing is charged now.'
+		},
+		{
+			icon: Bell,
+			title: `In ${reminderInDays} ${reminderInDays === 1 ? 'day' : 'days'}`,
+			description: storeClient
+				? `You'll get a reminder from ${storeName} before the trial ends.`
+				: "We'll remind you the trial is ending, then daily until the last day."
+		},
+		{
+			icon: Star,
+			title: `On ${chargeDate}`,
+			description: storeClient
+				? `You're billed ${price}/${per} through ${storeName} unless you cancel first.`
+				: `Your card is charged ${price}/${per} unless you cancel first.`
+		}
+	]);
 
+	const df = new DateFormatter('en', { month: 'long', day: 'numeric', year: 'numeric' });
 	function fmtDate(iso: string): string {
 		return new Intl.DateTimeFormat(undefined, {
 			month: 'long',
@@ -127,7 +197,12 @@
 			if (storeClient && config) {
 				if ((await storeAvailability()) === 'ready') {
 					devicePlatform = await storeDevicePlatform();
-					offer = await loadStoreOffer(config);
+					try {
+						offer = await loadStoreOffer(config);
+					} catch {
+						offerFailed = true;
+					}
+					if (!offer) offerFailed = true;
 				} else {
 					storeUnavailable = true;
 				}
@@ -253,9 +328,8 @@
 </script>
 
 <div class="flex flex-col items-center text-center">
-	<div class="flex size-12 items-center justify-center rounded-full bg-primary/10">
-		<Sparkles class="size-6 text-primary" />
-	</div>
+	<!-- Visual proof over abstract art: a glimpse of an actual Pendi day. -->
+	<PlanGlimpse />
 	<h2 class="mt-3 font-display text-xl font-semibold tracking-tight">{title}</h2>
 	<p class="mt-2 max-w-sm text-sm text-muted-foreground">{blurb}</p>
 
@@ -279,15 +353,38 @@
 		{#if trialSpent}
 			<!-- The one-per-identity verdict, stated BEFORE any payment sheet: a
 			     store "free" period would grant no Pendi AI access to a spent
-			     identity, so the CTA reads Subscribe and nothing promises free. -->
+			     identity, so nothing here promises free. -->
 			<p class="mt-2 max-w-sm text-xs text-muted-foreground">
-				No free trial this time – it's one per person, and it's been used.
+				No free trial this time: it's one per person, and it's been used.
 			</p>
+		{/if}
+		{#if canTrial && config?.enabled && price}
+			<!-- The reassurance belongs at the moment of intent: the same 3-step
+			     disclosure onboarding shows, for the surface people convert from. -->
+			<div class="mt-4 w-full max-w-sm">
+				<TrialTimeline heading="How your free trial works" steps={timelineSteps} />
+			</div>
 		{/if}
 
 		<Button class="mt-5" onclick={trial} disabled={starting}>
 			{starting ? (storeClient ? 'Waiting for the store…' : 'Opening…') : ctaLabel}
 		</Button>
+		<!-- The uncertainty-killer sits UNDER the button, where the hesitation
+		     happens; the price line above stops asserting "cancel anytime" so
+		     nothing is said twice. -->
+		{#if !offerPending}
+			<p class="mt-2 max-w-sm text-xs text-muted-foreground">
+				{#if canTrial}
+					{storeClient
+						? 'No charge today. Cancel anytime.'
+						: "No charge today. Cancel anytime, and we'll remind you before the trial ends."}
+				{:else}
+					{storeClient
+						? `Cancel anytime in your subscriptions on ${storeName}.`
+						: 'Cancel anytime in Settings.'}
+				{/if}
+			</p>
+		{/if}
 
 		{#if storeClient}
 			<button

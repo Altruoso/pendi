@@ -559,8 +559,17 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'upsell'}
-		<div class="flex flex-1 flex-col items-center justify-center px-2">
-			<AiUpsell onRedeemed={() => void loadChat()} />
+		<!-- The upsell grew taller than a phone's chat column (glimpse + trial
+		     timeline), so this branch SCROLLS: min-h-0 + overflow-y-auto with an
+		     inner my-auto (a justify-center parent would clip the top and bottom
+		     unscrollably), padded past the floating nav pill so the CTA and the
+		     microcopy under it are always reachable. -->
+		<div
+			class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 [padding-bottom:calc(var(--sysnav-inset-bottom,0px)+0.75rem)]"
+		>
+			<div class="my-auto flex flex-col items-center py-2">
+				<AiUpsell onRedeemed={() => void loadChat()} />
+			</div>
 		</div>
 	{:else if view === 'unavailable'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">
