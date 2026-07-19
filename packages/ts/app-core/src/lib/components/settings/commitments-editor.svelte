@@ -1,23 +1,23 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
 		Commitment,
 		CommitmentType,
-		NatureTag,
 		Weekday,
 		TaskAppeal
 	} from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
+	import TimeRangeField from '@pendi/ui/time-range-field';
+	import WeekdayPicker from '@pendi/ui/weekday-picker';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import DurationField from '@pendi/ui/duration-field';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
-	import SegmentedControl from '@pendi/ui/segmented-control';
-	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
-	import WeekdayPicker, { weekdayShort } from '@pendi/ui/weekday-picker';
-	import TimeRangeField from '@pendi/ui/time-range-field';
-	import DurationField from '@pendi/ui/duration-field';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import {
 		Plus,
@@ -33,7 +33,7 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
-	import { COMMITMENT_TYPES, COMMITMENT_LABEL } from './labels.js';
+	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import Time from '$lib/components/time.svelte';
 
 	// Passing `title` makes the editor own its section header (the Life tab): the
@@ -103,6 +103,13 @@
 		{ v: 'social', l: 'With people', d: 'counts toward connection too' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative, not a grind' }
 	];
+	const extraNatures = $derived(
+		(draft.natures ?? ['obligation']).filter((t) => t === 'social' || t === 'leisure')
+	);
+	function setExtraNatures(tags: string[]) {
+		const kept = (draft.natures ?? ['obligation']).filter((t) => t !== 'social' && t !== 'leisure');
+		draft.natures = [...kept, ...(tags as ('social' | 'leisure')[])];
+	}
 	function save() {
 		const c: Commitment = { ...draft, location: draft.location?.trim() || undefined };
 		const list = $formData.commitments;
@@ -111,8 +118,29 @@
 			: [...list, c];
 		open = false;
 	}
+	// A commitment is "the fixed anchors your day is built around" — its removal
+	// is the highest-consequence delete on this tab, so it gets an Undo toast
+	// (the warm pattern; never a blocking dialog). The removed row + its list
+	// position are held by the toast; tapping Undo re-inserts it and the Life
+	// tab's autosave re-persists the reversal the same way it persisted the
+	// removal.
 	function remove(id: string) {
-		$formData.commitments = $formData.commitments.filter((x) => x.id !== id);
+		const list = $formData.commitments;
+		const idx = list.findIndex((x) => x.id === id);
+		if (idx === -1) return;
+		const removed = $state.snapshot(list[idx]) as Commitment;
+		$formData.commitments = list.filter((x) => x.id !== id);
+		toast.success(`Removed “${removed.label}”`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					const cur = [...$formData.commitments];
+					if (cur.some((x) => x.id === removed.id)) return;
+					cur.splice(Math.min(idx, cur.length), 0, removed);
+					$formData.commitments = cur;
+				}
+			}
+		});
 	}
 
 	// Ambient capture, the SOLE explicit mark in the tracker system: a commitment
@@ -121,20 +149,20 @@
 	// commitment fills automatically). Only offered on the live Life tab (`title`),
 	// never onboarding, where commitments aren't persisted yet. Additive by design —
 	// a presence Tracker folds with `any`, a "how often" one with `sum`.
-	let marking = $state<Set<string>>(new Set());
-	let markedToday = $state<Set<string>>(new Set());
+	const marking = new SvelteSet<string>();
+	const markedToday = new SvelteSet<string>();
 	async function markAttended(c: Commitment) {
 		if (marking.has(c.id)) return;
-		marking = new Set(marking).add(c.id);
+		marking.add(c.id);
 		try {
 			await api.markActivity({ system: 'commitment', ref: c.id });
 			trackerState.invalidateSignal('commitment', c.id);
-			markedToday = new Set(markedToday).add(c.id);
+			markedToday.add(c.id);
 			toast.success(`Marked ${c.label} attended today`);
 		} catch {
 			toast.error("Couldn't log that just now.");
 		} finally {
-			marking = new Set([...marking].filter((x) => x !== c.id));
+			marking.delete(c.id);
 		}
 	}
 	const daysText = (days: Weekday[]) =>
@@ -142,7 +170,7 @@
 			? 'Every day'
 			: days.length === 0
 				? 'No set days'
-				: days.map(weekdayShort).join(' · ');
+				: days.map((d) => WEEKDAY_LABEL[d]).join(' · ');
 	const typeMeta = (t: CommitmentType) =>
 		COMMITMENT_TYPES.find((x) => x.v === t) ?? COMMITMENT_TYPES[0];
 </script>
@@ -296,14 +324,15 @@
 		</div>
 
 		<div class="space-y-1">
-			<Label for="commit-start">When?</Label>
+			<Label>When?</Label>
 			<TimeRangeField
-				id="commit-start"
+				startId="commit-start"
 				bind:start={draft.start}
 				bind:end={draft.end}
-				hour12={prefs.current.clock === '12h'}
 				minMinutes={15}
-				maxMinutes={960}
+				hour12={prefs.current.clock === '12h'}
+				startLabel="Starts at"
+				endLabel="Ends at"
 			/>
 		</div>
 
@@ -314,12 +343,7 @@
 			</div>
 			<div class="space-y-1">
 				<Label for="commit-commute">Commute</Label>
-				<DurationField
-					id="commit-commute"
-					max={240}
-					bind:value={draft.commuteMin}
-					aria-label="Commute"
-				/>
+				<DurationField id="commit-commute" max={240} bind:value={draft.commuteMin} />
 			</div>
 		</div>
 
@@ -329,22 +353,18 @@
 			</Label>
 			<ToggleGroup
 				type="multiple"
-				value={(draft.natures ?? []).filter((t) => t === 'social' || t === 'leisure')}
-				onValueChange={(v) => {
-					// Only the rendered tags are editable here; anything else a tool
-					// stored on this commitment (e.g. 'personal') must survive the
-					// rewrite, and 'obligation' is always kept by definition.
-					const chosen = (v as NatureTag[]).filter((t) => t === 'social' || t === 'leisure');
-					const kept = (draft.natures ?? []).filter(
-						(t) => t !== 'social' && t !== 'leisure' && t !== 'obligation'
-					);
-					draft.natures = ['obligation', ...kept, ...chosen];
-				}}
-				class="w-full flex-wrap justify-start gap-1.5"
+				value={extraNatures}
+				onValueChange={(v) => setExtraNatures(v as string[])}
 				aria-label="Also counts as"
 			>
 				{#each EXTRA_NATURES as n (n.v)}
-					<ToggleGroupItem value={n.v} variant="chip" title={n.d} class="flex-none">
+					<ToggleGroupItem
+						value={n.v}
+						size="sm"
+						variant="outline"
+						title={n.d}
+						class="rounded-full px-3 text-xs flex-none"
+					>
 						{n.l}
 					</ToggleGroupItem>
 				{/each}
@@ -361,11 +381,12 @@
 			</Label>
 			<SegmentedControl
 				value={draft.appeal ?? ''}
-				onValueChange={(v) => (draft.appeal = v ? (v as TaskAppeal) : undefined)}
+				onValueChange={(v) => (draft.appeal = (v || undefined) as TaskAppeal | undefined)}
 				items={[
 					{ value: 'dread', label: 'Not my thing' },
 					{ value: 'love', label: 'Love it' }
 				]}
+				size="sm"
 				aria-label="How is it for you"
 			/>
 			<p class="text-xs text-muted-foreground">

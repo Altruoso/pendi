@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
@@ -19,9 +18,9 @@
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import SegmentedControl from '@pendi/ui/segmented-control';
-	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
-	import WeekdayPicker, { weekdayShort } from '@pendi/ui/weekday-picker';
+	import WeekdayPicker from '@pendi/ui/weekday-picker';
 	import DurationField from '@pendi/ui/duration-field';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Plus, Trash2, Info, Sparkles, Clock, type Icon as LucideIcon } from '@lucide/svelte';
@@ -34,7 +33,7 @@
 	// Distinct URL param so this nested tab never collides with an outer
 	// useSyncedTab when hosted under the Life view's tabs.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
-	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL } from './labels.js';
+	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
 	// 'onboarding' = the narrative "what you do" act: capture label, category,
@@ -123,15 +122,20 @@
 		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
-	function setNatures(label: string, tags: NatureTag[]) {
-		$formData.goals = $formData.goals.map((x) => (x.label === label ? { ...x, natures: tags } : x));
+	const natureOrder = (t: string) => NATURE_CHIPS.findIndex((n) => n.v === t);
+	function setNatures(g: Goal, next: NatureTag[]) {
+		const sorted = [...next].sort((a, b) => natureOrder(a) - natureOrder(b));
+		$formData.goals = $formData.goals.map((x) =>
+			x.label === g.label ? { ...x, natures: sorted } : x
+		);
 	}
 
-	// Per-practice appeal — the person's own call on THIS practice; the segment
-	// clears on re-tap (docs/ATTENTION_STYLE.md: never assumed from the category).
-	function setAppeal(label: string, v: string) {
+	// Per-practice appeal — the person's own call on THIS practice; tap again
+	// to clear (docs/ATTENTION_STYLE.md: never assumed from the category).
+	function toggleAppeal(g: Goal, v: TaskAppeal) {
+		const next = g.appeal === v ? undefined : v;
 		$formData.goals = $formData.goals.map((x) =>
-			x.label === label ? { ...x, appeal: v ? (v as TaskAppeal) : undefined } : x
+			x.label === g.label ? { ...x, appeal: next } : x
 		);
 	}
 
@@ -178,9 +182,6 @@
 		}
 	}
 	function remove(label: string) {
-		// Drop the pin intent with the goal, so a later practice re-added under
-		// the same label never ghost-inherits a pin mode it was never given.
-		pinIntent.delete(label);
 		$formData.goals = $formData.goals.filter((g) => g.label !== label);
 	}
 	function setCat(label: string, c: GoalCategory) {
@@ -191,71 +192,56 @@
 			g.label === label ? { ...g, preferredWindow: w } : g
 		);
 	}
+	function setDuration(label: string, n: number) {
+		$formData.goals = $formData.goals.map((g) =>
+			g.label === label ? { ...g, durationMin: n } : g
+		);
+	}
+	function setCommute(label: string, n: number) {
+		$formData.goals = $formData.goals.map((g) => (g.label === label ? { ...g, commuteMin: n } : g));
+	}
 
-	// ── How often + which days: one explicit model, no silent overwrites.
-	// `byDays` present = the days are pinned and ARE the cadence; absent =
-	// Pendi spreads `cadencePerWeek` (the engine honors byDays outright when
-	// set). A goal the user just switched to "pin" but hasn't picked days for
-	// yet lives in `pinIntent`, so the picker can show without fabricating days.
-	const pinIntent = new SvelteSet<string>();
-	const pinned = (g: Goal) => Boolean(g.byDays?.length) || pinIntent.has(g.label);
-
-	const FREQS = [
+	// ── How often + preferred days, one legible model: a frequency means "let
+	// Pendi spread it"; pinning exact days means the days ARE the cadence (the
+	// engine honors byDays outright when set). The two can't contradict: the
+	// frequency segment always derives from the same number the days drive. ──
+	const FREQUENCIES = [
 		{ value: '7', label: 'Daily' },
 		{ value: '3', label: 'A few a week' },
 		{ value: '1', label: 'Weekly' }
 	];
-	/** What the frequency segment shows. Spreading: the nearest bucket — the
-	 *  spread line below carries the true count, and tapping the highlighted
-	 *  bucket normalizes the cadence to it (SegmentedControl re-fires on a
-	 *  kept selection). Pinned: only an exact 7/3/1 match — any other day
-	 *  count leaves the segment blank and the pinned line below carries the
-	 *  true count, so the control can never contradict the days; re-tapping
-	 *  that exact match is a no-op (setCadence guards it), never a wipe. */
-	function freqValue(g: Goal): string {
-		if (g.byDays?.length) {
-			const n = String(g.byDays.length);
-			return n === '7' || n === '3' || n === '1' ? n : '';
-		}
-		return g.cadencePerWeek >= 7 ? '7' : g.cadencePerWeek >= 3 ? '3' : '1';
-	}
-	function setCadence(label: string, n: number) {
-		// A re-tap of the highlighted bucket while the pinned days already match
-		// it changes nothing meaningful, so keep the user's exact day picks —
-		// the deselect re-fire exists to normalize an off-bucket SPREAD cadence
-		// (5 → 3), not to quietly throw away pinned days.
-		const cur = $formData.goals.find((g) => g.label === label);
-		if (cur?.byDays?.length === n) return;
-		// Choosing a frequency means "let Pendi spread it" — explicit days clear.
-		pinIntent.delete(label);
-		$formData.goals = $formData.goals.map((g) =>
-			g.label === label ? { ...g, cadencePerWeek: n, byDays: undefined } : g
-		);
-	}
-	function setMode(label: string, mode: string) {
-		if (mode === 'pin') {
-			pinIntent.add(label);
-			return;
-		}
-		// Back to auto-spread: the days clear, the cadence keeps its count.
-		pinIntent.delete(label);
-		$formData.goals = $formData.goals.map((g) =>
-			g.label === label ? { ...g, byDays: undefined } : g
-		);
-	}
+	// Bucket thresholds: 7 days is daily, 2+ reads as "a few a week", 1 weekly —
+	// so pinning e.g. Mon+Wed never highlights a frequency that contradicts it.
+	const cadenceBucket = (n: number) => (n >= 7 ? '7' : n >= 2 ? '3' : '1');
 	function setDays(label: string, days: Weekday[]) {
-		// Emptying the row mid-re-pick must keep the picker open even when pin
-		// mode came from a saved profile (byDays set, no segment tap this
-		// session), so record the intent before byDays clears; only the mode
-		// segment or a frequency tap returns the goal to auto-spread.
-		if (!days.length) pinIntent.add(label);
+		// Picked days ARE the cadence; clearing them returns to auto-spread.
 		$formData.goals = $formData.goals.map((g) => {
 			if (g.label !== label) return g;
-			// Picked days ARE the cadence; empty keeps the pin open on the old count.
 			return days.length
 				? { ...g, byDays: days, cadencePerWeek: days.length }
 				: { ...g, byDays: undefined };
 		});
+	}
+	function setCadence(label: string, n: number) {
+		// Choosing a frequency means "let Pendi spread it" — explicit days clear.
+		pinned = { ...pinned, [label]: false };
+		$formData.goals = $formData.goals.map((g) =>
+			g.label === label ? { ...g, cadencePerWeek: n, byDays: undefined } : g
+		);
+	}
+	// Spread-vs-pin is a UI choice until days are actually picked (no days yet
+	// = still auto-spread in the data), so it rides local state seeded from
+	// whether the goal has pinned days.
+	let pinned = $state<Record<string, boolean>>({});
+	const isPinned = (g: Goal) => pinned[g.label] ?? Boolean(g.byDays?.length);
+	function setPinned(g: Goal, on: boolean) {
+		pinned = { ...pinned, [g.label]: on };
+		if (!on && g.byDays?.length) {
+			// Back to auto-spread: the derived per-week count survives, the pins go.
+			$formData.goals = $formData.goals.map((x) =>
+				x.label === g.label ? { ...x, byDays: undefined } : x
+			);
+		}
 	}
 
 	const catIcon = (c: GoalCategory) =>
@@ -409,9 +395,13 @@
 							<Trash2 class="size-4" />
 						</Button>
 					</div>
-					<!-- Category + timing details; "How often" gets its own full-width row
-					     below the grid so all three frequencies stay visible at once. -->
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+					<!-- Onboarding shows exactly 3 cells → a clean 3-up from sm; the deep
+					     editor's 5 cells keep the 2-then-3 responsive wrap. -->
+					<div
+						class={deep
+							? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+							: 'grid grid-cols-1 gap-3 sm:grid-cols-3'}
+					>
 						<div class="space-y-1">
 							<Label class="text-xs">Category</Label>
 							<Select.Root
@@ -451,13 +441,14 @@
 						</div>
 						{#if deep}
 							<div class="space-y-1">
-								<Label class="text-xs" for="dur-{g.label}">Minutes</Label>
+								<Label class="text-xs" for="dur-{g.label}">Minutes per session</Label>
 								<DurationField
 									id="dur-{g.label}"
 									min={5}
 									max={480}
 									step={5}
-									bind:value={g.durationMin}
+									value={g.durationMin}
+									onValueChange={(v) => setDuration(g.label, v ?? 5)}
 									aria-label="Minutes per session"
 								/>
 							</div>
@@ -466,64 +457,50 @@
 								<DurationField
 									id="commute-{g.label}"
 									max={240}
-									bind:value={g.commuteMin}
+									value={g.commuteMin}
+									onValueChange={(v) => setCommute(g.label, v ?? 0)}
 									aria-label="Commute"
 								/>
 							</div>
 						{/if}
 					</div>
-					<!-- Frequency and days are one model (picked days ARE the cadence), so
-					     they sit together: switching frequency changes this block in place,
-					     never something below the fold. -->
-					<div class="space-y-2">
-						<div class="space-y-1">
-							<Label class="text-xs">How often</Label>
+					<div class="space-y-1.5">
+						<Label class="text-xs">How often</Label>
+						<SegmentedControl
+							value={cadenceBucket(g.cadencePerWeek)}
+							onValueChange={(v) => v && setCadence(g.label, Number(v))}
+							items={FREQUENCIES}
+							size="sm"
+							aria-label="How often"
+						/>
+						{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length)}
 							<SegmentedControl
-								value={freqValue(g)}
-								onValueChange={(v) => v && setCadence(g.label, Number(v))}
-								allowDeselect={false}
-								items={FREQS}
+								value={isPinned(g) ? 'pin' : 'spread'}
+								onValueChange={(v) => v && setPinned(g, v === 'pin')}
+								items={[
+									{ value: 'spread', label: 'Pendi spreads them' },
+									{ value: 'pin', label: 'Pin exact days' }
+								]}
 								size="sm"
-								aria-label="How often"
+								aria-label="Spread across the week or pin exact days"
 							/>
-						</div>
-						{#if deep && (g.cadencePerWeek < 7 || g.byDays?.length || pinIntent.has(g.label))}
-							<div class="space-y-1.5">
-								<Label class="text-xs">Which days</Label>
-								<SegmentedControl
-									value={pinned(g) ? 'pin' : 'spread'}
-									onValueChange={(v) => v && setMode(g.label, v)}
-									allowDeselect={false}
-									items={[
-										{ value: 'spread', label: 'Let Pendi spread them' },
-										{ value: 'pin', label: 'Pin exact days' }
-									]}
+							{#if isPinned(g)}
+								<WeekdayPicker
+									value={g.byDays ?? []}
+									onValueChange={(v) => setDays(g.label, v as Weekday[])}
 									size="sm"
-									aria-label="Spread or pin the days"
+									quickSets
+									aria-label="Preferred days"
 								/>
-								{#if pinned(g)}
-									<WeekdayPicker
-										value={g.byDays ?? []}
-										onValueChange={(v) => setDays(g.label, v as Weekday[])}
-										quickSets
-										aria-label="Pinned days"
-									/>
-									<p class="text-muted-foreground text-xs">
-										{#if g.byDays?.length}
-											Pinned: {g.byDays.map(weekdayShort).join(' · ')}. That's
-											{g.byDays.length === 1 ? 'once' : `${g.byDays.length} times`} a week.
-										{:else}
-											Tap the days you want. The count becomes how often.
-										{/if}
-									</p>
-								{:else}
-									<p class="text-muted-foreground text-xs">
-										{g.cadencePerWeek === 1
-											? 'Pendi picks a day that fits each week.'
-											: `Pendi picks ${g.cadencePerWeek} days that fit each week.`}
-									</p>
-								{/if}
-							</div>
+								<p class="text-muted-foreground text-xs">
+									{#if g.byDays?.length}
+										Pinned: {g.byDays.map((d) => WEEKDAY_LABEL[d]).join(' · ')} — that's your {g
+											.byDays.length}×/week.
+									{:else}
+										Pick the days; how often follows from them.
+									{/if}
+								</p>
+							{/if}
 						{/if}
 					</div>
 					<div class="space-y-1">
@@ -537,13 +514,19 @@
 						     some. Unset shows the category's mechanical default. -->
 						<ToggleGroup
 							type="multiple"
-							value={g.natures ?? natureDefaultsForCategory(g.category)}
-							onValueChange={(v) => setNatures(g.label, v as NatureTag[])}
-							class="w-full flex-wrap justify-start gap-1.5"
+							value={[...(g.natures ?? natureDefaultsForCategory(g.category))]}
+							onValueChange={(v) => setNatures(g, v as NatureTag[])}
+							class="flex-wrap"
 							aria-label="What kind of time"
 						>
 							{#each NATURE_CHIPS as n (n.v)}
-								<ToggleGroupItem value={n.v} variant="chip" title={n.d} class="flex-none">
+								<ToggleGroupItem
+									value={n.v}
+									size="sm"
+									variant="outline"
+									title={n.d}
+									class="rounded-full px-3 text-xs flex-none"
+								>
 									{n.l}
 								</ToggleGroupItem>
 							{/each}
@@ -556,7 +539,8 @@
 						</Label>
 						<SegmentedControl
 							value={g.appeal ?? ''}
-							onValueChange={(v) => setAppeal(g.label, v)}
+							onValueChange={(v) =>
+								v || g.appeal ? toggleAppeal(g, (v || g.appeal) as TaskAppeal) : undefined}
 							items={[
 								{ value: 'dread', label: 'Not my thing' },
 								{ value: 'love', label: 'Love it' }

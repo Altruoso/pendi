@@ -34,7 +34,7 @@
 	let scroller = $state<HTMLElement | null>(null);
 	// Keep the newest (left-most) bucket in view whenever the data changes.
 	$effect(() => {
-		series;
+		void series;
 		const el = scroller;
 		if (el) el.scrollLeft = 0;
 	});

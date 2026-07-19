@@ -14,7 +14,7 @@
 
 <script lang="ts">
 	import { DateFormatter, getLocalTimeZone, today, type DateValue } from '@internationalized/date';
-	import { CalendarDays } from '@lucide/svelte';
+	import { CalendarDays, X } from '@lucide/svelte';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { Calendar } from '$lib/components/ui/calendar/index.js';
 	import { cn } from '$lib/utils.js';
@@ -26,9 +26,9 @@
 	 * popover pairs a month/year-dropdown Calendar (@internationalized/date under
 	 * the hood — never raw Date math) with a typed field, and renders identically
 	 * across iOS WebView, Android WebView, and desktop — no OS date chrome.
-	 * `quickSets` adds relative one-tap chips ("Yesterday", "In a month") that fit
-	 * a "when was/when by" question better than spinning a calendar; `clearable`
-	 * lets an optional field go back to unset.
+	 * Optional `quickSets` chips ("Yesterday", "In a month") fill the field in
+	 * one tap for questions a calendar spin fits poorly, and `clearable` keeps
+	 * unsetting an optional date first-class (value becomes undefined).
 	 */
 	let {
 		value = $bindable(),
@@ -36,7 +36,7 @@
 		min,
 		max,
 		quickSets,
-		clearable = false,
+		clearable = true,
 		disabled = false,
 		id,
 		name,
@@ -52,9 +52,8 @@
 		min?: string;
 		/** Latest selectable ISO date (inclusive). */
 		max?: string;
-		/** Relative one-tap chips shown in the popover (offset from today). */
+		/** One-tap relative fills, offset in days from today (0 = today, -1 = yesterday). */
 		quickSets?: { label: string; offsetDays: number }[];
-		/** Offer a Clear chip so the value can return to unset. */
 		clearable?: boolean;
 		disabled?: boolean;
 		id?: string;
@@ -105,6 +104,18 @@
 		value = v;
 		onValueChange?.(v);
 	}
+	function quickSet(offsetDays: number) {
+		const d = today(getLocalTimeZone()).add({ days: offsetDays });
+		if (!inRange(d)) return;
+		commit(d);
+		month = d;
+		open = false;
+	}
+	function clear(e: Event) {
+		e.stopPropagation();
+		value = undefined;
+		onValueChange?.(undefined);
+	}
 	function onType(e: Event) {
 		const typed = parseISO((e.currentTarget as HTMLInputElement).value);
 		// Out-of-range typed dates are rejected, never silently clamped — the
@@ -119,85 +130,73 @@
 		onType(e);
 		open = false;
 	}
-	function quickSet(offsetDays: number) {
-		const d = today(getLocalTimeZone()).add({ days: offsetDays });
-		if (!inRange(d)) return;
-		commit(d);
-		month = d;
-		open = false;
-	}
-	function clear() {
-		value = undefined;
-		onValueChange?.(undefined);
-		open = false;
-	}
 </script>
 
-<Popover.Root bind:open>
-	<Popover.Trigger
-		{id}
-		{disabled}
-		aria-label={ariaLabel}
-		class={cn(
-			'border-input bg-background hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-ring/50 inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50',
-			className
-		)}
-		{...restProps}
-	>
-		<span class={cn('truncate', !display && 'text-muted-foreground')}>
-			{display || placeholder}
-		</span>
-		<CalendarDays class="text-muted-foreground size-4 shrink-0" />
-	</Popover.Trigger>
-	{#if name}
-		<input type="hidden" {name} value={value ?? ''} />
-	{/if}
-	<Popover.Content class="w-auto p-2" align="start">
-		{#if quickSets?.length || (clearable && parsed)}
-			<div class="mb-2 flex flex-wrap gap-1.5">
-				{#each quickSets ?? [] as q (q.label)}
-					{@const d = today(getLocalTimeZone()).add({ days: q.offsetDays })}
-					<button
-						type="button"
-						disabled={!inRange(d)}
-						onclick={() => quickSet(q.offsetDays)}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border px-2.5 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-40"
-					>
-						{q.label}
-					</button>
-				{/each}
-				{#if clearable && parsed}
-					<button
-						type="button"
-						onclick={clear}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground ml-auto rounded-full border border-dashed px-2.5 py-1 text-xs transition-colors"
-					>
-						Clear
-					</button>
-				{/if}
-			</div>
+<div class={cn('relative', className)}>
+	<Popover.Root bind:open>
+		<Popover.Trigger
+			{id}
+			{disabled}
+			aria-label={ariaLabel}
+			class="border-input bg-background hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-ring/50 inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50"
+			{...restProps}
+		>
+			<span class={cn('truncate', !display && 'text-muted-foreground')}>
+				{display || placeholder}
+			</span>
+			<CalendarDays
+				class={cn('text-muted-foreground size-4 shrink-0', value && clearable && 'mr-6')}
+			/>
+		</Popover.Trigger>
+		{#if name}
+			<input type="hidden" {name} value={value ?? ''} />
 		{/if}
-		<input
-			type="text"
-			inputmode="numeric"
-			aria-label="Type a date as YYYY-MM-DD"
-			placeholder="YYYY-MM-DD"
-			value={parsed ? parsed.toString() : ''}
-			onchange={onType}
-			onkeydown={onTypedKeydown}
-			class="border-input focus-visible:border-ring focus-visible:ring-ring/50 mb-2 h-8 w-full rounded-md border bg-transparent px-2.5 text-center text-sm tabular-nums outline-none focus-visible:ring-[3px]"
-		/>
-		<Calendar
-			type="single"
-			bind:placeholder={month}
-			value={parsed ?? undefined}
-			minValue={minDate ?? undefined}
-			maxValue={maxDate ?? undefined}
-			captionLayout="dropdown"
-			onValueChange={(v) => {
-				commit(v as DateValue | undefined);
-				open = false;
-			}}
-		/>
-	</Popover.Content>
-</Popover.Root>
+		<Popover.Content class="w-auto p-2" align="start">
+			{#if quickSets?.length}
+				<div class="mb-1.5 flex flex-wrap gap-1">
+					{#each quickSets as q (q.label)}
+						<button
+							type="button"
+							class="text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border px-2.5 py-1 text-xs transition-colors"
+							onclick={() => quickSet(q.offsetDays)}
+						>
+							{q.label}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			<input
+				type="text"
+				inputmode="numeric"
+				aria-label="Type a date as YYYY-MM-DD"
+				placeholder="YYYY-MM-DD"
+				value={parsed ? parsed.toString() : ''}
+				onchange={onType}
+				onkeydown={onTypedKeydown}
+				class="border-input focus-visible:border-ring focus-visible:ring-ring/50 mb-2 h-8 w-full rounded-md border bg-transparent px-2.5 text-center text-sm tabular-nums outline-none focus-visible:ring-[3px]"
+			/>
+			<Calendar
+				type="single"
+				bind:placeholder={month}
+				value={parsed ?? undefined}
+				minValue={minDate ?? undefined}
+				maxValue={maxDate ?? undefined}
+				captionLayout="dropdown"
+				onValueChange={(v) => {
+					commit(v as DateValue | undefined);
+					open = false;
+				}}
+			/>
+		</Popover.Content>
+	</Popover.Root>
+	{#if value && clearable && !disabled}
+		<button
+			type="button"
+			aria-label="Clear date"
+			class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-1/2 right-8 grid size-5 -translate-y-1/2 place-items-center rounded-full transition-colors"
+			onclick={clear}
+		>
+			<X class="size-3.5" />
+		</button>
+	{/if}
+</div>

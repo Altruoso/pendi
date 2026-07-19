@@ -3,7 +3,6 @@
 	import { CreateRhythmRequest, type Rhythm, type RhythmCategory } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { getLocalTimeZone, today } from '@internationalized/date';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
@@ -122,15 +121,16 @@
 					{#snippet children({ props })}
 						<Form.Label>Last done <span class="text-muted-foreground">(optional)</span></Form.Label>
 						<DateField
-							{...props}
+							id={props.id}
+							name={props.name}
 							bind:value={$formData.lastDoneAt}
-							max={today(getLocalTimeZone()).toString()}
-							clearable
+							placeholder="Whenever it was"
 							quickSets={[
 								{ label: 'Today', offsetDays: 0 },
 								{ label: 'Yesterday', offsetDays: -1 },
 								{ label: 'A week ago', offsetDays: -7 }
 							]}
+							aria-label="Last done"
 						/>
 					{/snippet}
 				</Form.Control>

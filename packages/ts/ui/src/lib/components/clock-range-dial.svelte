@@ -32,8 +32,7 @@
 	 * canonical "HH:mm" values in, `onChange` out; fully keyboard operable. All
 	 * geometry + drag mechanics come from dial-core, shared with every dial.
 	 */
-	// 'aria-label' is renamed to ariaLabel and rendered on the svg; the rule can't see through the rename.
-	// eslint-disable-next-line svelte/no-unused-props
+	// eslint-disable-next-line svelte/no-unused-props -- false positive on the quoted 'aria-label' key (used as ariaLabel below)
 	let {
 		start,
 		end,
@@ -46,7 +45,7 @@
 		showTimes = true,
 		hour12 = false,
 		disabled = false,
-		'aria-label': ariaLabel = 'Wake and sleep times',
+		'aria-label': ariaLabel,
 		class: className
 	}: {
 		start: string;
@@ -119,7 +118,7 @@
 		width={size}
 		height={size}
 		role="group"
-		aria-label={ariaLabel}
+		aria-label={ariaLabel ?? 'Wake and sleep times'}
 		class="max-w-full overflow-visible"
 	>
 		<circle {cx} {cy} r={R + 14} class="fill-card stroke-border" stroke-width="1.5" />

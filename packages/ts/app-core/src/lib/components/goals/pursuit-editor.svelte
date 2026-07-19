@@ -18,9 +18,9 @@
 	import { Input } from '@pendi/ui/input';
 	import Stepper from '@pendi/ui/stepper';
 	import Slider from '@pendi/ui/slider';
+	import DateField from '@pendi/ui/date-field';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
-	import DateField from '@pendi/ui/date-field';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -51,6 +51,7 @@
 		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
+	const natureOrder = (t: string) => NATURES.findIndex((n) => n.v === t);
 
 	const KINDS: { v: PursuitKind; l: string }[] = [
 		{ v: 'finish-game', l: 'Finish a game' },
@@ -124,10 +125,6 @@
 			? Math.min(100, Math.round(($formData.progress.current / $formData.progress.total) * 100))
 			: null
 	);
-	// With a finish line set, "where are you already?" becomes a draggable
-	// slider whose fill IS the progress bar (goal-gradient made touchable);
-	// without one there is no max, so the stepper stays.
-	const hasSlider = $derived($formData.kind !== 'eternal' && ($formData.progress.total ?? 0) > 0);
 </script>
 
 <ResponsiveModal
@@ -201,13 +198,22 @@
 					<div {...props}>
 						<ToggleGroup
 							type="multiple"
-							value={$formData.nature ?? []}
-							onValueChange={(v) => ($formData.nature = v as NatureTag[])}
-							class="w-full flex-wrap justify-start gap-1.5"
+							value={[...($formData.nature ?? [])]}
+							onValueChange={(v) =>
+								($formData.nature = [...(v as NatureTag[])].sort(
+									(a, b) => natureOrder(a) - natureOrder(b)
+								))}
+							class="flex-wrap"
 							aria-label="What kind of time is it"
 						>
 							{#each NATURES as n (n.v)}
-								<ToggleGroupItem value={n.v} variant="chip" title={n.d} class="flex-none">
+								<ToggleGroupItem
+									value={n.v}
+									size="sm"
+									variant="outline"
+									title={n.d}
+									class="rounded-full px-3 text-xs flex-none"
+								>
 									{n.l}
 								</ToggleGroupItem>
 							{/each}
@@ -239,11 +245,12 @@
 					<div {...props}>
 						<SegmentedControl
 							value={$formData.appeal ?? ''}
-							onValueChange={(v) => ($formData.appeal = v ? (v as TaskAppeal) : undefined)}
+							onValueChange={(v) => ($formData.appeal = (v || undefined) as TaskAppeal | undefined)}
 							items={[
 								{ value: 'dread', label: 'Not my thing' },
 								{ value: 'love', label: 'Love it' }
 							]}
+							size="sm"
 							aria-label="How is it for you"
 						/>
 					</div>
@@ -279,74 +286,53 @@
 				</Form.Field>
 			{/if}
 
-			{#if !hasSlider}
-				<Form.Field
-					{form}
-					name="progress.current"
-					class={$formData.kind === 'eternal' ? 'col-span-2' : ''}
-				>
-					<Form.Control>
-						{#snippet children({ props })}
-							<Form.Label>
-								{$formData.kind === 'eternal'
-									? 'How much is already behind you?'
-									: 'Where are you already?'}
-							</Form.Label>
-							<Stepper
-								id={props.id}
-								name={props.name}
-								min={0}
-								allowEmpty={false}
-								value={$formData.progress.current}
-								onValueChange={(v) => ($formData.progress.current = v ?? 0)}
-								suffix={$formData.progress.unit}
-								aria-label="Where are you already"
-							/>
-						{/snippet}
-					</Form.Control>
-					<Form.FieldErrors />
-				</Form.Field>
-			{/if}
-		</div>
-
-		{#if hasSlider}
-			<!-- The endowed-progress hook made touchable: the slider's fill IS the
-			     progress bar, and the typed field stays for exact numbers. -->
-			<Form.Field {form} name="progress.current">
+			<Form.Field
+				{form}
+				name="progress.current"
+				class={$formData.kind === 'eternal' ? 'col-span-2' : ''}
+			>
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Where are you already?</Form.Label>
-						<div class="flex items-end gap-3">
-							<Slider
-								id={props.id}
-								min={0}
-								max={$formData.progress.total ?? 100}
-								step={1}
-								showValue
-								formatValue={(v) => `${v} ${$formData.progress.unit}`}
-								value={$formData.progress.current}
-								onValueChange={(v) => ($formData.progress.current = v)}
-								aria-label="Where are you already"
-								class="min-w-0 flex-1"
-							/>
-							<Input
-								type="number"
-								inputmode="decimal"
-								min="0"
-								step="any"
-								name={props.name}
-								class="h-9 w-20 shrink-0 text-right tabular-nums"
-								aria-label="Exact progress, {$formData.progress.unit}"
-								bind:value={$formData.progress.current}
-							/>
-						</div>
+						<Form.Label>
+							{$formData.kind === 'eternal'
+								? 'How much is already behind you?'
+								: 'Where are you already?'}
+						</Form.Label>
+						<Stepper
+							id={props.id}
+							name={props.name}
+							min={0}
+							allowEmpty={false}
+							value={$formData.progress.current}
+							onValueChange={(v) => ($formData.progress.current = v ?? 0)}
+							suffix={$formData.progress.unit}
+							aria-label="Where are you already"
+						/>
 					{/snippet}
 				</Form.Control>
-				{#if pct != null && pct > 0}
-					<Form.Description>Already {pct}% there. A nice head start.</Form.Description>
-				{/if}
 				<Form.FieldErrors />
 			</Form.Field>
+		</div>
+
+		{#if $formData.kind !== 'eternal' && $formData.progress.total}
+			<!-- The endowed-progress lever (docs/GOALS.md): the bar IS the control.
+			     Dragging it edits `current`; the steppers above stay the typed door. -->
+			<div class="space-y-1">
+				<Slider
+					min={0}
+					max={$formData.progress.total}
+					step={1}
+					showValue
+					formatValue={(v) =>
+						`${v} ${$formData.progress.unit} · ${Math.min(100, Math.round((v / ($formData.progress.total || 1)) * 100))}%`}
+					value={$formData.progress.current}
+					onValueChange={(v) => ($formData.progress.current = v)}
+					aria-label="Where are you already"
+				/>
+				{#if pct != null && pct > 0}
+					<p class="text-xs text-muted-foreground">Already {pct}% in — nice head start.</p>
+				{/if}
+			</div>
 		{/if}
 
 		{#if $formData.kind === 'eternal'}
@@ -362,13 +348,15 @@
 							>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
 						>
 						<DateField
-							{...props}
+							id={props.id}
+							name={props.name}
 							bind:value={$formData.targetDate}
-							clearable
+							placeholder="Someday is fine too"
 							quickSets={[
 								{ label: 'In a month', offsetDays: 30 },
 								{ label: 'In 3 months', offsetDays: 90 }
 							]}
+							aria-label="Target date"
 						/>
 					{/snippet}
 				</Form.Control>
