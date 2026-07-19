@@ -330,7 +330,7 @@
 					aria-label="Where are you already"
 				/>
 				{#if pct != null && pct > 0}
-					<p class="text-xs text-muted-foreground">Already {pct}% in — nice head start.</p>
+					<p class="text-xs text-muted-foreground">Already {pct}% in. A nice head start.</p>
 				{/if}
 			</div>
 		{/if}

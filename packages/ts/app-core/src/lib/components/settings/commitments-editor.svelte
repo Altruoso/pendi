@@ -330,6 +330,7 @@
 				bind:start={draft.start}
 				bind:end={draft.end}
 				minMinutes={15}
+				maxMinutes={960}
 				hour12={prefs.current.clock === '12h'}
 				startLabel="Starts at"
 				endLabel="Ends at"

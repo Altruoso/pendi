@@ -70,20 +70,29 @@
 		if (value != null) commit(clamp(value));
 	}
 
-	// Press-and-hold to repeat, matching a real stepper's feel.
+	// Press-and-hold to repeat, matching a real stepper's feel. The button
+	// disables itself when the hold reaches min/max, and disabled controls stop
+	// receiving pointer events in some browsers, so the release is caught at the
+	// window rather than trusted to the button's own handlers.
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
 	let holdInterval: ReturnType<typeof setInterval> | undefined;
 	function startHold(dir: 1 | -1) {
 		nudge(dir);
+		window.addEventListener('pointerup', stopHold);
+		window.addEventListener('pointercancel', stopHold);
 		holdTimer = setTimeout(() => {
 			holdInterval = setInterval(() => nudge(dir), 80);
 		}, 400);
 	}
 	function stopHold() {
+		window.removeEventListener('pointerup', stopHold);
+		window.removeEventListener('pointercancel', stopHold);
 		if (holdTimer) clearTimeout(holdTimer);
 		if (holdInterval) clearInterval(holdInterval);
 		holdTimer = holdInterval = undefined;
 	}
+	// Never leave a repeat timer running past unmount (client-only teardown).
+	$effect(() => () => stopHold());
 </script>
 
 <div

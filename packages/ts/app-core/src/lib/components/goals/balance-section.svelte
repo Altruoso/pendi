@@ -4,6 +4,7 @@
 	import { obligatedCeilingFor, sleepNeedMin, socialTargetFor, QUOTA_TUNING } from '@pendi/engine';
 	import CycleBandChart from '@pendi/ui/cycle-band-chart';
 	import SleepStagesChart from '@pendi/ui/sleep-stages-chart';
+	import SleepScheduleRing from '@pendi/ui/sleep-schedule-ring';
 	import CadenceDots from '@pendi/ui/cadence-dots';
 	import { Button } from '@pendi/ui/button';
 	import * as Tabs from '@pendi/ui/tabs';
@@ -11,6 +12,7 @@
 	import { Scale, SlidersHorizontal } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { health } from '$lib/health.svelte.js';
+	import { prefs } from '$lib/prefs.svelte.js';
 	import QuotasForm from './quotas-form.svelte';
 	import QuotaDayDialog, { type QuotaMetric } from './quota-day-dialog.svelte';
 
@@ -303,8 +305,21 @@
 				Measured by your device against your {hoursish(sleepTarget)} target, with an hour of grace.
 			</p>
 		{:else}
-			<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-				Sleep charts appear once your phone syncs health data.
+			<!-- No device data: the schedule ring still gives a sleep picture from
+			     the two stored times alone — never a dead end. Read-only here; the
+			     editable ring lives in Life › You. -->
+			<SleepScheduleRing
+				sleep={profile.sleep}
+				wake={profile.wake}
+				targetMin={sleepTarget}
+				interactive={false}
+				hour12={prefs.current.clock === '12h'}
+				size={200}
+				class="mx-auto flex"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Your usual night, from your sleep and wake times. Device-measured charts join in once your
+				phone syncs health data.
 			</p>
 		{/if}
 	</div>

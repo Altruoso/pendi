@@ -67,7 +67,7 @@
 				onSaved(saved);
 				toast.success(rhythm ? 'Saved.' : `Now tracking "${saved.label}".`);
 			} catch {
-				toast.error("Couldn't save that just now — try again.");
+				toast.error("Couldn't save that just now. Try again.");
 			}
 		}
 	});
@@ -156,7 +156,7 @@
 				{/snippet}
 			</Form.Control>
 			<Form.Description>
-				How often you'd ideally come back to it. Blank is fine — Pendi uses a gentle default.
+				How often you'd ideally come back to it. Blank is fine. Pendi uses a gentle default.
 			</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>

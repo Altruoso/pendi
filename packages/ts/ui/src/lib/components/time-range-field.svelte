@@ -18,8 +18,8 @@
 	 * Two coupled time inputs with the length read back live between them, so a
 	 * fat-fingered 22-hour block announces itself instead of sailing through.
 	 * End before start reads as an overnight window (with a hint) when `overnight`
-	 * is allowed, never a negative or blank duration. `minMinutes` flags a
-	 * suspiciously short block without ever blocking entry.
+	 * is allowed, never a negative or blank duration. `minMinutes` / `maxMinutes`
+	 * flag a suspiciously short or long block without ever blocking entry.
 	 */
 	let {
 		start = $bindable(''),
@@ -30,6 +30,8 @@
 		showDuration = true,
 		overnight = true,
 		minMinutes,
+		maxMinutes,
+		hints = true,
 		hour12 = false,
 		disabled = false,
 		startId,
@@ -49,6 +51,12 @@
 		overnight?: boolean;
 		/** Durations shorter than this get a gentle flag (never a block). */
 		minMinutes?: number;
+		/** Durations longer than this get a gentle flag (never a block). */
+		maxMinutes?: number;
+		/** Hide the caption row (overnight/short/long) where the surrounding form
+		 *  already narrates the range — e.g. a sleep window, where "ends the next
+		 *  day" is the normal case, not news. The duration chip stays. */
+		hints?: boolean;
 		hour12?: boolean;
 		disabled?: boolean;
 		startId?: string;
@@ -70,6 +78,9 @@
 	const tooShort = $derived(
 		minMinutes != null && range != null && !range.overnight && range.minutes < minMinutes
 	);
+	// The fat-finger case is a too-long block (09:00–07:00 meant as –17:00), which
+	// usually reads as overnight, so the long flag applies there too.
+	const tooLong = $derived(maxMinutes != null && range != null && range.minutes > maxMinutes);
 </script>
 
 <div class={cn('space-y-1', className)}>
@@ -109,11 +120,16 @@
 			class="min-w-0 flex-1"
 		/>
 	</div>
-	{#if range?.overnight}
-		<p class="text-muted-foreground text-xs">Ends the next day.</p>
-	{:else if tooShort}
+	{#if hints && tooLong && range}
 		<p class="text-muted-foreground text-xs">
-			That's under {formatDuration(minMinutes ?? 0)} — just checking it's what you meant.
+			That's {formatDuration(range.minutes)}{range.overnight ? ', ending the next day' : ''}. Worth
+			a second look.
+		</p>
+	{:else if hints && range?.overnight}
+		<p class="text-muted-foreground text-xs">Ends the next day.</p>
+	{:else if hints && tooShort}
+		<p class="text-muted-foreground text-xs">
+			That's under {formatDuration(minMinutes ?? 0)}. Just checking it's what you meant.
 		</p>
 	{/if}
 </div>
