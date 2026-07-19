@@ -11,6 +11,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -21,6 +22,7 @@
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
+	import { ChevronDown } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { isHour12 } from '$lib/time-format.js';
 	import Time from '$lib/components/time.svelte';
@@ -127,6 +129,22 @@
 	let days = $state<Weekday[]>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
 	let busy = $state(false);
 
+	// The quick path is title → time → save; category, character, tags, appeal, and
+	// goal live one tap away in "More about this time" (the Life-tab collapsible
+	// pattern), with a compact readback on the trigger so what's set stays legible.
+	let moreOpen = $state(false);
+	const moreSummary = $derived.by(() => {
+		const parts: string[] = [];
+		const kind = KINDS.find((k) => k.v === $formData.kind)?.l;
+		if (kind) parts.push(kind);
+		const act = ACTS.find((a) => a.v === $formData.activityType)?.l.split(' — ')[0];
+		if (act) parts.push(act);
+		if (natures.length) parts.push(`+${natures.length} tag${natures.length > 1 ? 's' : ''}`);
+		if (appeal) parts.push(APPEALS.find((a) => a.v === appeal)?.l ?? '');
+		if ($formData.goal) parts.push('goal');
+		return parts.join(' · ');
+	});
+
 	// Do-the-math (issue #157): the form performs the start+duration arithmetic
 	// and surfaces it live — between the inputs and on the CTA — instead of
 	// leaving "when does this end?" to mental reconstruction.
@@ -226,6 +244,7 @@
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+		moreOpen = false;
 	});
 
 	function toggleDay(d: Weekday) {
@@ -348,102 +367,115 @@
 			{/if}
 		{/if}
 
-		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1">
-				<Label>Counts as</Label>
-				<Select.Root type="single" bind:value={$formData.kind}>
-					<Select.Trigger class="w-full min-w-0">
-						<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
-					</Select.Trigger>
-					<Select.Content>
-						{#each KINDS as k (k.v)}
-							<Select.Item value={k.v} label={k.l} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-			<div class="space-y-1">
-				<Label>Its character</Label>
-				<Select.Root type="single" bind:value={$formData.activityType}>
-					<Select.Trigger class="w-full min-w-0">
-						<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
-					</Select.Trigger>
-					<Select.Content>
-						{#each ACTS as a (a.v)}
-							<Select.Item value={a.v} label={a.l} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-		</div>
+		<Collapsible.Root bind:open={moreOpen} class="rounded-lg border">
+			<Collapsible.Trigger class="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left">
+				<ChevronDown
+					class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 {moreOpen
+						? ''
+						: '-rotate-90'}"
+				/>
+				<span class="shrink-0 text-sm font-medium">More about this time</span>
+				{#if moreSummary}
+					<span class="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
+						{moreSummary}
+					</span>
+				{/if}
+			</Collapsible.Trigger>
+			<Collapsible.Content class="space-y-4 px-3 pb-3 pt-1">
+				<div class="grid grid-cols-2 gap-3">
+					<div class="space-y-1">
+						<Label>Counts as</Label>
+						<Select.Root type="single" bind:value={$formData.kind}>
+							<Select.Trigger class="w-full min-w-0">
+								<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each KINDS as k (k.v)}
+									<Select.Item value={k.v} label={k.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					<div class="space-y-1">
+						<Label>Its character</Label>
+						<Select.Root type="single" bind:value={$formData.activityType}>
+							<Select.Trigger class="w-full min-w-0">
+								<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each ACTS as a (a.v)}
+									<Select.Item value={a.v} label={a.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+				</div>
 
-		<div class="space-y-1">
-			<Label>
-				Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
-			</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each NATURES as n (n.v)}
-					{@const on = natures.includes(n.v)}
-					<button
-						type="button"
-						title={n.d}
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => toggleNature(n.v)}
+				<div class="space-y-1">
+					<Label
+						title="A funeral is with people plus an obligation; a watch party adds leisure. The balance lenses read these."
 					>
-						{n.l}
-					</button>
-				{/each}
-			</div>
-			<p class="text-xs text-muted-foreground">
-				A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
-				read these.
-			</p>
-		</div>
+						Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
+					</Label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each NATURES as n (n.v)}
+							{@const on = natures.includes(n.v)}
+							<button
+								type="button"
+								title={n.d}
+								aria-pressed={on}
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								onclick={() => toggleNature(n.v)}
+							>
+								{n.l}
+							</button>
+						{/each}
+					</div>
+				</div>
 
-		<div class="space-y-1">
-			<Label>
-				How is this one for you? <span class="font-normal text-muted-foreground">(optional)</span>
-			</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each APPEALS as a (a.v)}
-					{@const on = appeal === a.v}
-					<button
-						type="button"
-						title={a.d}
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => toggleAppeal(a.v)}
+				<div class="space-y-1">
+					<Label
+						title="Unset means Pendi reads the task's own signals (interest, tags) instead of assuming."
 					>
-						{a.l}
-					</button>
-				{/each}
-			</div>
-			{#if appeal === 'dread'}
-				<p class="text-xs text-muted-foreground">
-					It gets a tiny first step and, when a deadline nears, no nudge at all: urgency does its
-					own starting. Never treated as something you'd get lost in.
-				</p>
-			{:else if appeal === 'love'}
-				<p class="text-xs text-muted-foreground">
-					When your stopping dial is on, Pendi leaves landing room after it and guards the meals and
-					wind-down behind it.
-				</p>
-			{:else}
-				<p class="text-xs text-muted-foreground">
-					Unset means Pendi reads the task's own signals (interest, tags) instead of assuming.
-				</p>
-			{/if}
-		</div>
+						How is this one for you? <span class="font-normal text-muted-foreground"
+							>(optional)</span
+						>
+					</Label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each APPEALS as a (a.v)}
+							{@const on = appeal === a.v}
+							<button
+								type="button"
+								title={a.d}
+								aria-pressed={on}
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								onclick={() => toggleAppeal(a.v)}
+							>
+								{a.l}
+							</button>
+						{/each}
+					</div>
+					{#if appeal === 'dread'}
+						<p class="text-xs text-muted-foreground">
+							Gets a tiny first step and honest padding; near a deadline, no nudge at all.
+						</p>
+					{:else if appeal === 'love'}
+						<p class="text-xs text-muted-foreground">
+							Gets landing room after it, with the meals and wind-down behind it guarded.
+						</p>
+					{/if}
+				</div>
 
-		<div class="space-y-1">
-			<Label>Goal (optional)</Label>
-			<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
-		</div>
+				<div class="space-y-1">
+					<Label>Goal (optional)</Label>
+					<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
+				</div>
+			</Collapsible.Content>
+		</Collapsible.Root>
 
 		<!-- Repeat (add) / scope (edit a recurring event) -->
 		{#if !block}

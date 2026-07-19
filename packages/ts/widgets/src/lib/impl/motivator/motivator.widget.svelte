@@ -224,10 +224,13 @@
 				{:else}
 					<span></span>
 				{/if}
+				<!-- Hover reveals the full hint on fine pointers; a coarse pointer keeps a
+				     small persistent refresh glyph so the tap affordance is discoverable. -->
 				<span
-					class="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+					class="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100"
 				>
-					<RefreshCw class="size-3" /> tap for another
+					<RefreshCw class="size-3" />
+					<span class="pointer-coarse:hidden">tap for another</span>
 				</span>
 			</div>
 		</div>

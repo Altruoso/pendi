@@ -35,8 +35,9 @@ const ACTIVE_KEY = 'pendi_dashboards_active';
 const SEED_KEY = 'pendi_dashboards_seeded';
 // Bump when defaultWidgets() changes so empty boards get one fresh top-up pass —
 // and boards still holding an UNTOUCHED older default get reflowed to it once
-// (see seedEmptyBoards). v3: dense desktop/tablet homes; v4: 7-column desktop.
-const SEED_VERSION = '4';
+// (see seedEmptyBoards). v3: dense desktop/tablet homes; v4: 7-column desktop;
+// v5: mobile morning-glance stack (wellbeing strip, digest above the motivator).
+const SEED_VERSION = '5';
 // Every device factor gets its own Home board; the store always intends all three.
 const DEVICE_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
 const newId = () => crypto.randomUUID().slice(0, 8);
@@ -171,14 +172,16 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 			w('day-digest', 'block', 0, 3, 2, 2),
 			w('media', 'block', 2, 3, 2, 2)
 		];
-	// mobile — 2 cols: a comfortable stack with one glanceable tile pair.
+	// mobile — 2 cols: the morning glance up top (your day, the weather/todos tile
+	// pair, the wellbeing strip, the digest) so it fits about two viewports; the
+	// motivator closes the stack as a small tile.
 	return [
 		w('your-day', 'wide', 0, 0, 2, 1),
 		w('weather', 'tile', 0, 1, 1, 1),
 		w('todos', 'tile', 1, 1, 1, 1),
-		w('wellbeing', 'block', 0, 2, 2, 2),
-		w('motivator', 'wide', 0, 4, 2, 1),
-		w('day-digest', 'block', 0, 5, 2, 2)
+		w('wellbeing', 'wide', 0, 2, 2, 1),
+		w('day-digest', 'block', 0, 3, 2, 2),
+		w('motivator', 'tile', 0, 5, 1, 1)
 	];
 }
 
@@ -218,11 +221,21 @@ function legacyDefaultWidgets(type: DashboardType): PlacedWidget[][] {
 			]
 		];
 	return [
+		// pre-v3: the original four-widget stack.
 		[
 			w('your-day', 'wide', 0, 0, 2, 1),
 			w('motivator', 'wide', 0, 1, 2, 1),
 			w('wellbeing', 'block', 0, 2, 2, 2),
 			w('day-digest', 'block', 0, 4, 2, 2)
+		],
+		// v3/v4: the tile-pair stack, superseded by the v5 morning-glance layout.
+		[
+			w('your-day', 'wide', 0, 0, 2, 1),
+			w('weather', 'tile', 0, 1, 1, 1),
+			w('todos', 'tile', 1, 1, 1, 1),
+			w('wellbeing', 'block', 0, 2, 2, 2),
+			w('motivator', 'wide', 0, 4, 2, 1),
+			w('day-digest', 'block', 0, 5, 2, 2)
 		]
 	];
 }
