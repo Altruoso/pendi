@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { resolve } from '$app/paths';
-	import { ChevronLeft, Info } from '@lucide/svelte';
+	import { Info } from '@lucide/svelte';
 	import type { Circle, PublicUser } from '@pendi/types';
 	import { dmConversationId, circleConversationId } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -10,6 +9,7 @@
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import BackButton from '$lib/components/back-button.svelte';
 	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 	import MessageThread from '$lib/components/chat/message-thread.svelte';
 
@@ -66,13 +66,9 @@
 	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
-		<a
-			href={resolve('/social')}
-			aria-label="Back to chats"
-			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
-		>
-			<ChevronLeft class="size-5" />
-		</a>
+		<!-- Real back: pops history when we arrived in-app (so hardware back
+		     agrees), forward to the chat list only on a cold entry. -->
+		<BackButton fallback="/social" label="Back to chats" class="-ml-1" />
 		{#if view === 'ready'}
 			<a
 				href={infoHref}
