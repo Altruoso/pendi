@@ -24,9 +24,11 @@
 		stroke-width={h % 6 === 0 ? 1.5 : 1}
 	/>
 	{#if h % 6 === 0}
-		{@const [lx, ly] = dialPolar(size, R - 6, h * 60)}
-		<!-- The numerals ride the arc radius, so a card-colored halo (painted
-		     under the glyph via paint-order) keeps them legible over the ring. -->
+		{@const [lx, ly] = dialPolar(size, R - 22, h * 60)}
+		<!-- The numerals sit well inside the ring, clear of the 12-13px arcs AND
+		     the r=11 drag handles that both ride radius R — nothing on the ring
+		     can cover them. The card-colored halo (painted under the glyph via
+		     paint-order) keeps them legible over anything decorative inside. -->
 		<text
 			x={lx}
 			y={ly}
