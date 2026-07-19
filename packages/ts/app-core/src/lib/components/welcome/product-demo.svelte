@@ -264,12 +264,16 @@
 									     the morning (gym) down to the afternoon meetup instead of
 									     hard-cutting at lunch. The pan lives inside ITS OWN clipped
 									     box below the heading, so the sliding timeline can never
-									     ride under the day name. Non-interactive on purpose (a demo,
+									     ride under the day name, wearing the shared scroll-edge fade
+									     so the day dissolves at both ends instead of hard-clipping
+									     mid-row. Non-interactive on purpose (a demo,
 									     not a prototype); inert, not just pointer-dead, so the
 									     timeline's window toggles are never tab-reachable either
 									     (Enter would re-window the axis and de-anchor the chip).
 									     Reduced motion parks on the meetup, the scene's point. -->
-										<div class="mt-4 min-h-0 flex-1 overflow-hidden">
+										<div
+											class="scroll-fade-y mt-4 min-h-0 flex-1 overflow-hidden [--scroll-fade:2rem]"
+										>
 											<div
 												inert
 												class="pointer-events-none relative {active === i ? 'demo-pan' : ''}"
