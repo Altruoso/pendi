@@ -14,6 +14,7 @@ import type {
   PursuitSuggestion,
   TrackedMedia,
 } from "@pendi/types";
+import { seriesCanAutoComplete } from "./backlog.js";
 
 /** Default minutes-per-unit when the media metadata doesn't say. */
 export const EPISODE_FALLBACK_MIN = 24;
@@ -42,9 +43,15 @@ export function kindOf(m: TrackedMedia): Pursuit["kind"] {
   return "finish-show";
 }
 
-/** Unit/total/minPerUnit derived from media metadata; watch progress credited. */
+/** Unit/total/minPerUnit derived from media metadata; watch progress credited.
+ *  A serial still running keeps an OPEN total: the count on file is only what
+ *  has been listed so far, not the ending — the finish line arrives when the
+ *  run does (or the user sets a catch-up target on the card). */
 export function derivedProgress(m: TrackedMedia): Pursuit["progress"] {
   const watched = m.watchedEpisodes.length;
+  const settledCount = seriesCanAutoComplete(m.meta)
+    ? (m.meta?.episodes ?? undefined)
+    : undefined;
   if (m.kind === "game") {
     return {
       unit: "hours",
@@ -64,7 +71,7 @@ export function derivedProgress(m: TrackedMedia): Pursuit["progress"] {
     return {
       unit: "chapters",
       current: watched,
-      total: m.meta?.episodes ?? undefined,
+      total: settledCount,
       minPerUnit: CHAPTER_MIN,
     };
   }
@@ -74,7 +81,7 @@ export function derivedProgress(m: TrackedMedia): Pursuit["progress"] {
   return {
     unit: "episodes",
     current: watched,
-    total: m.meta?.episodes ?? undefined,
+    total: settledCount,
     minPerUnit: m.meta?.runtimeMin ?? EPISODE_FALLBACK_MIN,
   };
 }
@@ -145,15 +152,20 @@ export function buildSuggestions(
       mediaId: m.id,
       imageUrl: m.imageUrl,
       progress: derivedProgress(m),
-      blurb: !finite(m)
-        ? m.kind === "game"
-          ? `No playtime estimate yet — set your own finish line and pace it.`
-          : SERIAL_KINDS.has(m.kind)
-            ? `Still airing and you're with it — keep the journey logged?`
-            : `You're already partway in — make finishing it official?`
-        : m.watchedEpisodes.length > 0
-          ? `You're already partway in — make finishing it official?`
-          : `It has a real ending — track the journey there?`,
+      // An open run never promises "a real ending" — a still-airing show with
+      // a listed count is a journey, not a finish line.
+      blurb:
+        SERIAL_KINDS.has(m.kind) && !seriesCanAutoComplete(m.meta)
+          ? `Still airing and you're with it — keep the journey logged?`
+          : !finite(m)
+            ? m.kind === "game"
+              ? `No playtime estimate yet — set your own finish line and pace it.`
+              : SERIAL_KINDS.has(m.kind)
+                ? `Still airing and you're with it — keep the journey logged?`
+                : `You're already partway in — make finishing it official?`
+            : m.watchedEpisodes.length > 0
+              ? `You're already partway in — make finishing it official?`
+              : `It has a real ending — track the journey there?`,
     }));
 
   // Game amenities that look finishable (mislabeled stories) get a gentle

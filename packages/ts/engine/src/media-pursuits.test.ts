@@ -147,6 +147,35 @@ describe("derivedProgress", () => {
     const p = derivedProgress(media({ kind: "book" }));
     expect(p).toEqual({ unit: "pages", current: 0, minPerUnit: PAGE_MIN });
   });
+
+  it("keeps the total OPEN for a serial whose run is still going", () => {
+    // The listed count of a still-airing show is what's out so far, not the
+    // ending: promoting it must not manufacture a finish line at the cour.
+    const p = derivedProgress(
+      media({
+        kind: "anime",
+        watchedEpisodes: [1, 2],
+        meta: { episodes: 12, releaseStatus: "ongoing" },
+      }),
+    );
+    expect(p.total).toBeUndefined();
+    expect(p.current).toBe(2);
+    const ch = derivedProgress(
+      media({
+        kind: "manga",
+        meta: { episodes: 100, releaseStatus: "ongoing" },
+      }),
+    );
+    expect(ch.total).toBeUndefined();
+    // A finished run's count is a real finish line.
+    const done = derivedProgress(
+      media({
+        kind: "anime",
+        meta: { episodes: 12, releaseStatus: "finished" },
+      }),
+    );
+    expect(done.total).toBe(12);
+  });
 });
 
 // ── isFiniteMedia ─────────────────────────────────────────────────────────────
@@ -287,5 +316,27 @@ describe("buildSuggestions", () => {
     );
     const out = buildSuggestions(tracked, [], profile(), classify);
     expect(out).toHaveLength(12);
+  });
+
+  it("never promises 'a real ending' for a counted show still airing", () => {
+    const tracked = [
+      media({
+        id: "airing",
+        kind: "anime",
+        meta: { episodes: 12, releaseStatus: "ongoing" },
+      }),
+      media({
+        id: "done-run",
+        kind: "anime",
+        meta: { episodes: 12, releaseStatus: "finished" },
+      }),
+    ];
+    const out = buildSuggestions(tracked, [], profile(), classify);
+    const airing = out.find((s) => s.mediaId === "airing");
+    const settled = out.find((s) => s.mediaId === "done-run");
+    expect(airing?.blurb).toContain("Still airing");
+    expect(airing?.progress.total).toBeUndefined();
+    expect(settled?.blurb).toContain("real ending");
+    expect(settled?.progress.total).toBe(12);
   });
 });

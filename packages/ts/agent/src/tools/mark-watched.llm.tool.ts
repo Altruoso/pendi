@@ -38,7 +38,7 @@ export const markWatchedTool: LlmTool = {
   declaration: {
     name: "mark_watched",
     description:
-      "Mark a TRACKED library title's episodes/chapters watched or unwatched — the chat twin of the watchlist's episode checkboxes. ALWAYS call when the user reports watching a tracked show ('watched ep 5 and 6 of Frieren', 'caught up through ep 8', 'finished Dune') — never just acknowledge it in words. `episodes` marks exact numbers, `upTo` marks everything through N, `unwatch` un-marks, `completed` marks the whole title done (movies/one-offs, or force-finish; false reopens). Resolve by mediaId (get_watch_backlog's trackedId) or by title. Full coverage of the known episode count auto-completes the title. This updates ONLY the library's watched state; when the result names a linked pursuit, ALSO call log_pursuit_progress so its counter keeps step.",
+      "Mark a TRACKED library title's episodes/chapters watched or unwatched — the chat twin of the watchlist's episode checkboxes. ALWAYS call when the user reports watching a tracked show ('watched ep 5 and 6 of Frieren', 'caught up through ep 8', 'finished Dune') — never just acknowledge it in words. `episodes` marks exact numbers, `upTo` marks everything through N, `unwatch` un-marks, `completed` marks the whole title done (movies/one-offs, or force-finish; false reopens). Resolve by mediaId (get_watch_backlog's trackedId) or by title. Full coverage of the known episode count auto-completes the title once its run is over; a still-airing/on-hiatus series just becomes caught up and stays tracked (pass completed:true only if the user explicitly wants it marked done anyway). This updates ONLY the library's watched state; when the result names a linked pursuit, ALSO call log_pursuit_progress so its counter keeps step.",
     input_schema: {
       type: "object",
       properties: {
@@ -143,6 +143,10 @@ export const markWatchedTool: LlmTool = {
     const after = resolved.watchedEpisodes.length;
     const completesNow = !found.completedAt && resolved.completedAt != null;
     const reopensNow = !!found.completedAt && resolved.completedAt == null;
+    // Full coverage of a still-running series is caught up, not completed —
+    // the show stays on the tracking shelf until its run actually ends.
+    const caughtUpNow =
+      resolved.completedAt == null && epCount != null && after >= epCount;
     const asked: string[] = [];
     if (req.upTo != null) asked.push(`through ${unit} ${req.upTo}`);
     if (req.episodes?.length) asked.push(`${unit} ${req.episodes.join(", ")}`);
@@ -160,7 +164,13 @@ export const markWatchedTool: LlmTool = {
       ...row("Watched", progress),
       ...row(
         "Status",
-        completesNow ? "Completed" : reopensNow ? "Reopened" : undefined,
+        completesNow
+          ? "Completed"
+          : reopensNow
+            ? "Reopened"
+            : caughtUpNow
+              ? "Caught up, still airing"
+              : undefined,
       ),
     ];
     if (!req.confirm) {
@@ -187,11 +197,15 @@ export const markWatchedTool: LlmTool = {
       (p) => p.mediaId === found.id && p.status === "active",
     );
     const watchedNow = updated.watchedEpisodes.length;
+    const caughtUp =
+      !updated.completedAt && epCount != null && watchedNow >= epCount;
     const summary = updated.completedAt
       ? epCount
         ? `"${updated.title}" is all watched — marked done`
         : `Marked "${updated.title}" watched`
-      : `Marked "${updated.title}" ${watchedNow}${epCount ? `/${epCount}` : ""} ${unit}s watched`;
+      : caughtUp
+        ? `"${updated.title}" is caught up (${watchedNow}/${epCount} ${unit}s), still airing so it stays on the tracking shelf`
+        : `Marked "${updated.title}" ${watchedNow}${epCount ? `/${epCount}` : ""} ${unit}s watched`;
     return {
       result: {
         ok: true,
@@ -207,7 +221,9 @@ export const markWatchedTool: LlmTool = {
         updated,
         updated.completedAt
           ? "Completed"
-          : `${watchedNow}${epCount ? `/${epCount}` : ""} ${unit}s watched`,
+          : caughtUp
+            ? `Caught up · ${watchedNow}/${epCount} ${unit}s`
+            : `${watchedNow}${epCount ? `/${epCount}` : ""} ${unit}s watched`,
       ),
     };
   },

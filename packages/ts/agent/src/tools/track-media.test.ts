@@ -64,8 +64,10 @@ describe("track_media — count round-trip + heal", () => {
       "u1",
       expect.objectContaining({ meta: { episodes: 28, runtimeMin: 24 } }),
     );
-    // Counts arrived at track time — nothing left for the heal to look up.
-    expect(detail).not.toHaveBeenCalled();
+    // Counts arrived at track time; the heal still probes once for the run
+    // status (the model's flattened echo can't carry it). A null answer
+    // leaves the row exactly as tracked.
+    expect(detail).toHaveBeenCalledTimes(1);
     expect(out.result).toMatchObject({ ok: true, id: "m1", episodes: 28 });
     expect(out.card).toMatchObject({
       kind: "media",

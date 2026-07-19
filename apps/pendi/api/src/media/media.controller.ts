@@ -137,7 +137,7 @@ export class MediaController {
         pursuit,
         updated.watchedEpisodes.length,
         new Date().toISOString(),
-        updated.meta?.episodes,
+        updated.meta,
       );
       if (mirrored) {
         await this.pursuitRepo.patch(userId, pursuit.id, {

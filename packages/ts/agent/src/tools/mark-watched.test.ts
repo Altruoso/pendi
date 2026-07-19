@@ -129,6 +129,38 @@ describe("mark_watched", () => {
     expect(out.result).toMatchObject({ ok: true, completed: false });
   });
 
+  it("full coverage of a still-airing series is caught up, never completed", async () => {
+    const { ctx, updateProgress } = fakeCtx([
+      frieren({
+        watchedEpisodes: [1, 2, 3],
+        meta: { episodes: 4, releaseStatus: "ongoing" },
+      }),
+    ]);
+    const out = await markWatchedTool.run(ctx, {
+      mediaId: "m1",
+      upTo: 4,
+      confirm: true,
+    });
+    expect(updateProgress.mock.calls[0][2]).toMatchObject({
+      watchedEpisodes: [1, 2, 3, 4],
+      completedAt: null,
+    });
+    expect(out.result).toMatchObject({ ok: true, completed: false });
+    expect(out.summary).toContain("caught up");
+  });
+
+  it("explicit completed:true still force-finishes a still-airing series", async () => {
+    const { ctx, updateProgress } = fakeCtx([
+      frieren({ meta: { episodes: 28, releaseStatus: "ongoing" } }),
+    ]);
+    await markWatchedTool.run(ctx, {
+      mediaId: "m1",
+      completed: true,
+      confirm: true,
+    });
+    expect(updateProgress.mock.calls[0][2].completedAt).not.toBeNull();
+  });
+
   it("lists matches when a title is ambiguous", async () => {
     const { ctx, updateProgress } = fakeCtx([
       frieren(),

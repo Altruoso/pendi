@@ -14,9 +14,22 @@ export interface SeriesBacklog {
 }
 
 /**
+ * Can full coverage of the known episode count mean "the series is finished"?
+ * Only when no more episodes are coming: a finished or cancelled run, or no
+ * status at all (legacy rows, and kinds with no airing dimension — movies,
+ * games, books — keep their long-standing behavior). Fully covering an
+ * ongoing or upcoming run is merely being caught up, never completion.
+ */
+export function seriesCanAutoComplete(meta: TrackedMedia["meta"]): boolean {
+  const s = meta?.releaseStatus;
+  return s == null || s === "finished" || s === "cancelled";
+}
+
+/**
  * The watchlist's shared write rule: dedupe+sort the watched set and resolve
  * `completedAt` — an explicit `completed` flag wins, full coverage of a known
- * episode count auto-completes, and un-watching after an auto-complete
+ * episode count auto-completes (only once the run itself is over — a
+ * caught-up airing show stays open), and un-watching after an auto-complete
  * reopens. The one source for every door that patches watch progress (the API
  * controller, the on-device manual path, and the chat tool), so they can
  * never drift.
@@ -33,11 +46,17 @@ export function resolveWatchedPatch(
     completedAt = row.completedAt ?? nowIso;
   } else if (patch.completed === false) {
     completedAt = null;
-  } else if (epCount && watched.length >= epCount) {
+  } else if (
+    epCount &&
+    watched.length >= epCount &&
+    seriesCanAutoComplete(row.meta)
+  ) {
     completedAt = row.completedAt ?? nowIso;
-  } else if (epCount && row.completedAt) {
+  } else if (epCount && watched.length < epCount && row.completedAt) {
     completedAt = null; // un-watching after auto-complete reopens it
   } else {
+    // Full coverage of an open run keeps whatever stamp exists: never
+    // auto-complete it, never undo an explicit completion either.
     completedAt = row.completedAt ?? null;
   }
   return {

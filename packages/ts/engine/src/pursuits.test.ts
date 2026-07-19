@@ -19,6 +19,7 @@ import {
   needMinFor,
   paceNeededMinPerWeek,
   projectedFinishDate,
+  pursuitCurrentFromWatched,
   pursuitPushUid,
   pursuitRemainingMin,
   pursuitSuggestUid,
@@ -177,6 +178,56 @@ describe("applyProgressLog", () => {
       );
     }
     expect(p.log.length).toBe(PURSUIT_TUNING.logCap);
+  });
+});
+
+describe("pursuitCurrentFromWatched", () => {
+  const AT = "2026-06-10T20:00:00Z";
+  const open = (over: Partial<Pursuit> = {}): Pursuit =>
+    show({
+      progress: { unit: "episodes", current: 3, minPerUnit: 24 },
+      mediaId: "m1",
+      ...over,
+    });
+
+  it("aims the finish line at a finished run's count and completes there", () => {
+    const done = pursuitCurrentFromWatched(open(), 12, AT, {
+      episodes: 12,
+      releaseStatus: "finished",
+    });
+    expect(done?.progress.total).toBe(12);
+    expect(done?.status).toBe("done");
+    expect(done?.completedAt).toBe(AT);
+  });
+
+  it("keeps the finish line open while the run is still airing", () => {
+    // Catching up to everything listed so far is not finishing the show.
+    const caughtUp = pursuitCurrentFromWatched(open(), 12, AT, {
+      episodes: 12,
+      releaseStatus: "ongoing",
+    });
+    expect(caughtUp?.progress.total).toBeUndefined();
+    expect(caughtUp?.progress.current).toBe(12);
+    expect(caughtUp?.status).toBe("active");
+    expect(caughtUp?.completedAt).toBeUndefined();
+  });
+
+  it("a status-less count keeps its long-standing auto-complete", () => {
+    const done = pursuitCurrentFromWatched(open(), 12, AT, { episodes: 12 });
+    expect(done?.progress.total).toBe(12);
+    expect(done?.status).toBe("done");
+  });
+
+  it("still honors a user-set total regardless of run status", () => {
+    // A catch-up target the user chose IS a finish line; reaching it counts.
+    const target = open({
+      progress: { unit: "episodes", current: 3, total: 12, minPerUnit: 24 },
+    });
+    const done = pursuitCurrentFromWatched(target, 12, AT, {
+      episodes: 24,
+      releaseStatus: "ongoing",
+    });
+    expect(done?.status).toBe("done");
   });
 });
 

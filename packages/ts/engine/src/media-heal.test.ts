@@ -24,7 +24,47 @@ describe("needsMediaCountHeal", () => {
     expect(needsMediaCountHeal(media({ kind: "tv" }))).toBe(true);
     expect(needsMediaCountHeal(media({ kind: "anime" }))).toBe(true);
     expect(needsMediaCountHeal(media({ kind: "manga" }))).toBe(true);
-    expect(needsMediaCountHeal(media({ meta: { episodes: 12 } }))).toBe(false);
+  });
+
+  it("wants a run status for rows that predate it, then settles", () => {
+    // Counted but status-less (legacy row) → one more heal fetches the status.
+    expect(needsMediaCountHeal(media({ meta: { episodes: 12 } }))).toBe(true);
+    expect(
+      needsMediaCountHeal(
+        media({ meta: { episodes: 12, releaseStatus: "finished" } }),
+      ),
+    ).toBe(false);
+    expect(
+      needsMediaCountHeal(
+        media({ meta: { episodes: 12, releaseStatus: "ongoing" } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("re-checks a caught-up row on an open run (it may have settled)", () => {
+    const caughtUp = media({
+      watchedEpisodes: [1, 2, 3],
+      meta: { episodes: 3, releaseStatus: "ongoing" },
+    });
+    expect(needsMediaCountHeal(caughtUp)).toBe(true);
+    // Behind on episodes, or already completed explicitly → nothing to ask.
+    expect(
+      needsMediaCountHeal(
+        media({
+          watchedEpisodes: [1],
+          meta: { episodes: 3, releaseStatus: "ongoing" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      needsMediaCountHeal(
+        media({
+          watchedEpisodes: [1, 2, 3],
+          completedAt: "2026-07-01T00:00:00Z",
+          meta: { episodes: 3, releaseStatus: "ongoing" },
+        }),
+      ),
+    ).toBe(false);
   });
 
   it("wants a runtime for movies, never an episode count", () => {
@@ -64,6 +104,41 @@ describe("mediaMetaFromDetail", () => {
     // Ongoing show: the provider can't answer counts yet either.
     expect(mediaMetaFromDetail(media(), {})).toBeNull();
   });
+
+  it("adopts a run status the row is missing", () => {
+    const row = media({ meta: { episodes: 12, runtimeMin: 24 } });
+    expect(
+      mediaMetaFromDetail(row, {
+        episodes: 12,
+        runtimeMin: 24,
+        releaseStatus: "ongoing",
+      }),
+    ).toEqual({ episodes: 12, runtimeMin: 24, releaseStatus: "ongoing" });
+  });
+
+  it("lets an open run settle, and follows its growing episode count", () => {
+    // A "returning series" ended since we last looked: the status flips and
+    // the full count replaces the mid-run one.
+    const row = media({
+      meta: { episodes: 12, releaseStatus: "ongoing" },
+    });
+    expect(
+      mediaMetaFromDetail(row, { episodes: 22, releaseStatus: "finished" }),
+    ).toEqual({ episodes: 22, releaseStatus: "finished" });
+  });
+
+  it("never moves a settled status or its count", () => {
+    const row = media({
+      meta: { episodes: 12, runtimeMin: 24, releaseStatus: "finished" },
+    });
+    expect(
+      mediaMetaFromDetail(row, {
+        episodes: 24,
+        runtimeMin: 24,
+        releaseStatus: "ongoing",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("healTrackedCounts", () => {
@@ -74,7 +149,7 @@ describe("healTrackedCounts", () => {
         id: "b",
         kind: "anime",
         provider: "anilist",
-        meta: { episodes: 12 },
+        meta: { episodes: 12, releaseStatus: "finished" },
       }),
     ];
     const detail = vi.fn(async () => ({ episodes: 62, runtimeMin: 45 }));

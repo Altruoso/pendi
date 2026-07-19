@@ -26,6 +26,7 @@ import type {
   QuotaReport,
   RecurringBlock,
   TimeKind,
+  TrackedMedia,
   Weekday,
 } from "@pendi/types";
 import {
@@ -37,6 +38,7 @@ import {
 import { energyAt } from "./energy-model.js";
 import { awakeWindow, parseClock } from "./energy-model.js";
 import { defaultDelta } from "./activities.js";
+import { seriesCanAutoComplete } from "./backlog.js";
 import { sleepNeedMin } from "./health.js";
 import {
   addDaysISO,
@@ -282,17 +284,21 @@ export function pursuitCurrentFromWatched(
   p: Pursuit,
   watchedCount: number,
   at: string,
-  metaEpisodes?: number,
+  meta?: TrackedMedia["meta"],
 ): Pursuit | null {
   if (p.progress.unit !== "episodes" && p.progress.unit !== "chapters")
     return null;
   const delta = watchedCount - p.progress.current;
   if (delta === 0) return null;
-  // Aim the finish line at the show's real length the first time we know it, so
-  // applyProgressLog's structural clamp/auto-complete can fire.
+  // Aim the finish line at the show's real length the first time we know it,
+  // so applyProgressLog's structural clamp/auto-complete can fire — but only
+  // once the run is over: an airing show's listed count is how much is out so
+  // far, not an ending, and catching up must never read as finishing.
   const base =
-    p.progress.total == null && metaEpisodes != null
-      ? { ...p, progress: { ...p.progress, total: metaEpisodes } }
+    p.progress.total == null &&
+    meta?.episodes != null &&
+    seriesCanAutoComplete(meta)
+      ? { ...p, progress: { ...p.progress, total: meta.episodes } }
       : p;
   return applyProgressLog(base, {
     at,

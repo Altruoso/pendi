@@ -1,7 +1,21 @@
-import type { MediaRelease, MediaSearchResult } from "@pendi/types";
+import type {
+  MediaRelease,
+  MediaReleaseStatus,
+  MediaSearchResult,
+} from "@pendi/types";
 import type { ProviderClientOptions, TvmazePort } from "./ports.js";
 
 const BASE = "https://api.tvmaze.com";
+
+/** TVmaze's dialect → the normalized run state. "To Be Determined" is a run
+ *  whose future is open — treat it as ongoing, never as finished. Captured at
+ *  search time: TVmaze has no detail port, so this is the one chance. */
+const RELEASE_STATUS: Record<string, MediaReleaseStatus> = {
+  Running: "ongoing",
+  "To Be Determined": "ongoing",
+  "In Development": "upcoming",
+  Ended: "finished",
+};
 
 /** TVmaze — live-action TV, fully keyless (the "chill API" of the TV world:
  *  ~20 req/10s per IP, no registration). Always available, so it both fills
@@ -50,6 +64,7 @@ export class TvmazeClient implements TvmazePort {
         image?: { medium?: string; original?: string } | null;
         url?: string;
         genres?: string[];
+        status?: string | null;
         network?: { name?: string } | null;
         webChannel?: { name?: string } | null;
       };
@@ -71,6 +86,9 @@ export class TvmazeClient implements TvmazePort {
         imageUrl: show.image?.medium ?? undefined,
         url: show.url,
         subtitle: subtitle || undefined,
+        ...(show.status && RELEASE_STATUS[show.status]
+          ? { meta: { releaseStatus: RELEASE_STATUS[show.status] } }
+          : {}),
       };
     });
   }

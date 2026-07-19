@@ -1404,6 +1404,18 @@ export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
 const nullish = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === null ? undefined : v), schema.optional());
 
+/** Normalized run state of a serialized title — is more of it still coming?
+ *  Provider dialects (a "returning series", RELEASING, HIATUS…) map into this
+ *  at the adapter edge, so a new provider is a new mapping, never a schema
+ *  change. `ongoing` covers pauses too: a run on hold is still an open run. */
+export const MediaReleaseStatus = z.enum([
+  "ongoing",
+  "finished",
+  "upcoming",
+  "cancelled",
+]);
+export type MediaReleaseStatus = z.infer<typeof MediaReleaseStatus>;
+
 /** Provider metadata for a media item (playtime estimates, counts). Shared by
  *  the search hit, the tracked item, and the track request so they can't drift. */
 const MediaMeta = z.object({
@@ -1412,6 +1424,10 @@ const MediaMeta = z.object({
   hltbCompletionistHours: nullish(z.number()),
   episodes: nullish(z.number().int()),
   runtimeMin: nullish(z.number().int()),
+  /** Whether the series' run is still open — gates "all watched" completing
+   *  the title (a caught-up airing show is not finished). Absent on legacy
+   *  rows and kinds with no airing dimension. */
+  releaseStatus: nullish(MediaReleaseStatus),
 });
 
 export const MediaSearchResult = z.object({
@@ -1475,7 +1491,10 @@ export const MediaDetail = z.object({
   bannerUrl: nullish(z.string()),
   url: nullish(z.string()),
   year: nullish(z.number().int()),
+  /** The provider's own status wording, for display ("releasing", "ended"…). */
   status: nullish(z.string()),
+  /** The same state normalized — what the completion rules read. */
+  releaseStatus: nullish(MediaReleaseStatus),
   genres: z.array(z.string()).default([]),
   episodes: nullish(z.number().int()),
   runtimeMin: nullish(z.number().int()),
