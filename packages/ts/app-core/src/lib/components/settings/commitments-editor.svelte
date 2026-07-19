@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		OnboardingProfile,
@@ -114,8 +115,29 @@
 			: [...list, c];
 		open = false;
 	}
+	// A commitment is "the fixed anchors your day is built around" — its removal
+	// is the highest-consequence delete on this tab, so it gets an Undo toast
+	// (the warm pattern; never a blocking dialog). The removed row + its list
+	// position are held by the toast; tapping Undo re-inserts it and the Life
+	// tab's autosave re-persists the reversal the same way it persisted the
+	// removal.
 	function remove(id: string) {
-		$formData.commitments = $formData.commitments.filter((x) => x.id !== id);
+		const list = $formData.commitments;
+		const idx = list.findIndex((x) => x.id === id);
+		if (idx === -1) return;
+		const removed = $state.snapshot(list[idx]) as Commitment;
+		$formData.commitments = list.filter((x) => x.id !== id);
+		toast.success(`Removed “${removed.label}”`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					const cur = [...$formData.commitments];
+					if (cur.some((x) => x.id === removed.id)) return;
+					cur.splice(Math.min(idx, cur.length), 0, removed);
+					$formData.commitments = cur;
+				}
+			}
+		});
 	}
 
 	// Ambient capture, the SOLE explicit mark in the tracker system: a commitment
@@ -124,20 +146,20 @@
 	// commitment fills automatically). Only offered on the live Life tab (`title`),
 	// never onboarding, where commitments aren't persisted yet. Additive by design —
 	// a presence Tracker folds with `any`, a "how often" one with `sum`.
-	let marking = $state<Set<string>>(new Set());
-	let markedToday = $state<Set<string>>(new Set());
+	const marking = new SvelteSet<string>();
+	const markedToday = new SvelteSet<string>();
 	async function markAttended(c: Commitment) {
 		if (marking.has(c.id)) return;
-		marking = new Set(marking).add(c.id);
+		marking.add(c.id);
 		try {
 			await api.markActivity({ system: 'commitment', ref: c.id });
 			trackerState.invalidateSignal('commitment', c.id);
-			markedToday = new Set(markedToday).add(c.id);
+			markedToday.add(c.id);
 			toast.success(`Marked ${c.label} attended today`);
 		} catch {
 			toast.error("Couldn't log that just now.");
 		} finally {
-			marking = new Set([...marking].filter((x) => x !== c.id));
+			marking.delete(c.id);
 		}
 	}
 	const daysText = (days: Weekday[]) =>

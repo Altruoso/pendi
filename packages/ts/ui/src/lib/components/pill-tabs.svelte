@@ -108,6 +108,10 @@
 	});
 </script>
 
+<!-- Item hrefs arrive pre-resolved from the caller (this generic component has
+     no knowledge of app routes), so resolve() doesn't apply — false positive. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
+
 <div bind:this={row} class={cn('relative flex items-center gap-1', className)}>
 	<!-- The one indicator: painted below the items (they are positioned, so they
 	     stack above), moved by transform + width so selection glides instead of

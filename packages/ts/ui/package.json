@@ -52,6 +52,11 @@
 			"svelte": "./dist/components/clock-range-dial.svelte",
 			"default": "./dist/components/clock-range-dial.svelte"
 		},
+		"./confirm-dialog": {
+			"types": "./dist/components/confirm-dialog.svelte.d.ts",
+			"svelte": "./dist/components/confirm-dialog.svelte",
+			"default": "./dist/components/confirm-dialog.svelte"
+		},
 		"./cycle-band-chart": {
 			"types": "./dist/components/cycle-band-chart.svelte.d.ts",
 			"svelte": "./dist/components/cycle-band-chart.svelte",
@@ -81,6 +86,11 @@
 			"types": "./dist/components/day-timeline.svelte.d.ts",
 			"svelte": "./dist/components/day-timeline.svelte",
 			"default": "./dist/components/day-timeline.svelte"
+		},
+		"./duration-field": {
+			"types": "./dist/components/duration-field.svelte.d.ts",
+			"svelte": "./dist/components/duration-field.svelte",
+			"default": "./dist/components/duration-field.svelte"
 		},
 		"./emoji-picker": {
 			"types": "./dist/components/emoji-picker.svelte.d.ts",
@@ -178,6 +188,11 @@
 			"types": "./dist/components/time-field.svelte.d.ts",
 			"svelte": "./dist/components/time-field.svelte",
 			"default": "./dist/components/time-field.svelte"
+		},
+		"./time-range-readout": {
+			"types": "./dist/components/time-range-readout.svelte.d.ts",
+			"svelte": "./dist/components/time-range-readout.svelte",
+			"default": "./dist/components/time-range-readout.svelte"
 		},
 		"./trial-timeline": {
 			"types": "./dist/components/trial-timeline.svelte.d.ts",

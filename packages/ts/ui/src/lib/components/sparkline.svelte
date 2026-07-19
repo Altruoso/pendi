@@ -70,7 +70,6 @@
 			let:xScale
 			let:yScale
 			let:width
-			let:height={h}
 		>
 			<Svg>
 				<!-- Comfort band: a soft shaded zone, never a threshold to fail. -->

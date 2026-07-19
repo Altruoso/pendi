@@ -1232,6 +1232,8 @@
 				block={editorBlock}
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
+				sleep={profile?.sleep}
+				onRemove={commitRemove}
 				onsaved={buildDay}
 				onEdited={async (block, fields) => {
 					// A project block's edited MINUTES flow back to the step's

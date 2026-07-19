@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { Amenity, Goal, OnboardingProfile } from '@pendi/types';
 	import { filterAmenityPresets, seedResourceGroups, type AmenityPreset } from '@pendi/presets';
@@ -108,20 +109,20 @@
 	// into the shared per-day counter (a Tracker over this amenity fills itself).
 	// Amenities have no id — keyed by `label` (renaming orphans history, acceptable).
 	// Only on the live Life tab (`title`), never onboarding. Additive by design.
-	let marking = $state<Set<string>>(new Set());
-	let markedToday = $state<Set<string>>(new Set());
+	const marking = new SvelteSet<string>();
+	const markedToday = new SvelteSet<string>();
 	async function markUsed(a: Amenity) {
 		if (marking.has(a.label)) return;
-		marking = new Set(marking).add(a.label);
+		marking.add(a.label);
 		try {
 			await api.markActivity({ system: 'amenity', ref: a.label });
 			trackerState.invalidateSignal('amenity', a.label);
-			markedToday = new Set(markedToday).add(a.label);
+			markedToday.add(a.label);
 			toast.success(`Marked ${a.label} used today`);
 		} catch {
 			toast.error("Couldn't log that just now.");
 		} finally {
-			marking = new Set([...marking].filter((x) => x !== a.label));
+			marking.delete(a.label);
 		}
 	}
 

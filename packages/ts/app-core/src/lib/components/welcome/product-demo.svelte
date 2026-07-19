@@ -27,6 +27,7 @@
 	import showcaseCat from './assets/showcase-cat.jpg';
 
 	let {
+		// eslint-disable-next-line no-useless-assignment -- $bindable: the parent reads it via bind:title
 		title = $bindable('Become the best you.'),
 		heightBudget = null
 	}: {

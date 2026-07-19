@@ -91,7 +91,13 @@ export class TrackerDeriveService {
     to: string,
     tzOffsetMin: number,
   ): Promise<Record<string, number>> {
-    return deriveTrackerSpec(this.portsFor(userId), spec, from, to, tzOffsetMin);
+    return deriveTrackerSpec(
+      this.portsFor(userId),
+      spec,
+      from,
+      to,
+      tzOffsetMin,
+    );
   }
 
   /** The offered ambient-signal catalog (server-authoritative). */
