@@ -6,9 +6,15 @@
 	// own tracker editor in `manage` mode (no view/span chrome) and the group manager,
 	// both fed a small ctx wired straight to the shared tracker store.
 	import { Button } from '@pendi/ui/button';
-	import { BarChart3, Plus, Pencil, Trash2, Users } from '@lucide/svelte';
-	import { TrackerConfig, GroupManager, type TrackerCtx } from '@pendi/widgets';
-	import type { Tracker } from '@pendi/types';
+	import { BarChart3, ChevronDown, Plus, Pencil, Users } from '@lucide/svelte';
+	import {
+		TrackerConfig,
+		TrackerMini,
+		TrackerTrend,
+		GroupManager,
+		type TrackerCtx
+	} from '@pendi/widgets';
+	import { trackerWithSignal, type Tracker, type TrackerSystem } from '@pendi/types';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { api } from '$lib/api.js';
 	import LifeSection from '$lib/components/life-section.svelte';
@@ -17,6 +23,8 @@
 	let editorOpen = $state(false);
 	let editingId = $state<string | undefined>(undefined);
 	let groupsOpen = $state(false);
+	// Which row is expanded into its fuller trend chart (one at a time).
+	let expandedId = $state<string | undefined>(undefined);
 
 	// The reactive list of the user's trackers (undefined while first loading).
 	const trackers = $derived(trackerState.list());
@@ -46,6 +54,57 @@
 		const spec = t.signal;
 		const many = spec?.groupId || (spec?.sources?.length ?? 0) > 1;
 		return `From your activity${many ? ' · combined' : ''}${unit}`;
+	}
+
+	// ── The row minis: each tracker shows its own last-30-days shape ─────────
+	const WINDOW_DAYS = 30;
+	const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+	// LOCAL calendar day (never toISOString — that's UTC and rolls a day early),
+	// the tracker-wide day convention.
+	function localToday(): string {
+		const d = new Date();
+		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+	}
+	function shiftDay(iso: string, n: number): string {
+		const [y, m, d] = iso.split('-').map(Number);
+		const dt = new Date(y, m - 1, d + n);
+		return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+	}
+	const end = localToday();
+	const from = shiftDay(end, -(WINDOW_DAYS - 1));
+
+	/** A derived tracker whose spec is one plain signal (no group, no filter,
+	 *  at most one source) — servable from the SAME signal-series cache the
+	 *  reverse mini-views (rhythm rows, pursuit cards) already share. */
+	function simpleSignal(
+		t: Tracker
+	): { system: TrackerSystem; metric: string; ref?: string } | null {
+		const spec = t.signal;
+		if (!spec || spec.groupId) return null;
+		const srcs = spec.sources ?? [];
+		if (srcs.length === 0) return { system: spec.system, metric: spec.metric };
+		if (srcs.length === 1 && !srcs[0].filter)
+			return { system: srcs[0].system, metric: srcs[0].metric, ref: srcs[0].ref };
+		return null;
+	}
+
+	/** The row's day→count series over the window, straight from the shared
+	 *  trackerState caches — no new fetch plumbing. Manual/external trackers
+	 *  carry their counts on the row itself; a simple derived signal reads the
+	 *  shared signal cache; an aggregated/grouped one reads the per-tracker
+	 *  derived-series cache, whose fold the server computes from the spec.
+	 *  `undefined` = still loading (a server-only signal on device folds to an
+	 *  empty series in the store — a calm empty track, never an error). */
+	function rowSeries(raw: Tracker): Record<string, number> | undefined {
+		const t = trackerWithSignal(raw);
+		if (t.source !== 'derived') return t.data.counts;
+		const s = simpleSignal(t);
+		if (s) return trackerState.signalSeries(s.system, s.metric, s.ref, from, end);
+		return trackerState.series(t.id, from, end);
+	}
+
+	function toggleExpand(id: string) {
+		expandedId = expandedId === id ? undefined : id;
 	}
 
 	function openCreate() {
@@ -84,22 +143,63 @@
 	{:else if trackers.length}
 		<div class="space-y-2">
 			{#each trackers as t (t.id)}
-				<div class="flex items-center gap-2.5 rounded-xl border p-3">
-					<span class="text-lg leading-none">{t.emoji ?? '📊'}</span>
-					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-medium">{t.name}</p>
-						<p class="truncate text-xs text-muted-foreground">{sourceLabel(t)}</p>
+				{@const counts = rowSeries(t)}
+				{@const expanded = expandedId === t.id}
+				<div class="rounded-xl border">
+					<div class="flex items-center gap-1 p-3">
+						<!-- The row itself is the expand affordance: tap for the fuller trend. -->
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+							aria-expanded={expanded}
+							aria-label="{expanded ? 'Collapse' : 'Expand'} {t.name} trend"
+							onclick={() => toggleExpand(t.id)}
+						>
+							<span class="text-lg leading-none">{t.emoji ?? '📊'}</span>
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">{t.name}</p>
+								<p class="truncate text-xs text-muted-foreground">{sourceLabel(t)}</p>
+								<div class="mt-1.5 max-w-[12rem]">
+									<TrackerMini
+										counts={counts ?? {}}
+										colorKey={t.color}
+										unit={t.unit}
+										windowDays={WINDOW_DAYS}
+										{end}
+										loading={counts === undefined}
+									/>
+								</div>
+							</div>
+							<ChevronDown
+								class="size-4 shrink-0 text-muted-foreground transition-transform {expanded
+									? 'rotate-180'
+									: ''}"
+							/>
+						</button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							class="shrink-0 text-muted-foreground hover:text-foreground"
+							aria-label="Edit {t.name}"
+							onclick={() => openEdit(t.id)}
+						>
+							<Pencil class="size-4" />
+						</Button>
 					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="shrink-0 text-muted-foreground hover:text-foreground"
-						aria-label="Edit {t.name}"
-						onclick={() => openEdit(t.id)}
-					>
-						<Pencil class="size-4" />
-					</Button>
+					{#if expanded}
+						<div class="border-t px-3 pt-2.5 pb-3">
+							<TrackerTrend
+								counts={counts ?? {}}
+								colorKey={t.color}
+								unit={t.unit}
+								target={t.target}
+								windowDays={WINDOW_DAYS}
+								{end}
+								loading={counts === undefined}
+							/>
+						</div>
+					{/if}
 				</div>
 			{/each}
 		</div>
