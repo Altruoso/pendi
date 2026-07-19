@@ -494,7 +494,7 @@
 								/>
 								<p class="text-muted-foreground text-xs">
 									{#if g.byDays?.length}
-										Pinned: {g.byDays.map((d) => WEEKDAY_LABEL[d]).join(' · ')} — that's your {g
+										Pinned: {g.byDays.map((d) => WEEKDAY_LABEL[d]).join(' · ')}. That's your {g
 											.byDays.length}×/week.
 									{:else}
 										Pick the days; how often follows from them.
