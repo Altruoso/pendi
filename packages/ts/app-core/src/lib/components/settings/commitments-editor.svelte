@@ -10,9 +10,13 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
-	import TimeField from '@pendi/ui/time-field';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
+	import WeekdayPicker, { weekdayShort } from '@pendi/ui/weekday-picker';
+	import TimeRangeField from '@pendi/ui/time-range-field';
+	import DurationField from '@pendi/ui/duration-field';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import {
 		Plus,
@@ -28,9 +32,8 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
-	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAYS } from './labels.js';
+	import { COMMITMENT_TYPES, COMMITMENT_LABEL } from './labels.js';
 	import Time from '$lib/components/time.svelte';
-	import CommuteField from './commute-field.svelte';
 
 	// Passing `title` makes the editor own its section header (the Life tab): the
 	// `+ Add` lives in that header's actions, the one place every section opens an
@@ -92,9 +95,6 @@
 		);
 		if (match) openEdit(match);
 	});
-	function toggleDay(d: Weekday) {
-		draft.days = draft.days.includes(d) ? draft.days.filter((x) => x !== d) : [...draft.days, d];
-	}
 	// Extra nature tags — a commitment is obligated by definition, but the
 	// weekly team dinner is also social+leisure, community service social.
 	// The tags color the balance lens; the minutes stay under the ceiling.
@@ -102,10 +102,6 @@
 		{ v: 'social', l: 'With people', d: 'counts toward connection too' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative, not a grind' }
 	];
-	function toggleNature(tag: 'social' | 'leisure') {
-		const cur = draft.natures ?? ['obligation'];
-		draft.natures = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
-	}
 	function save() {
 		const c: Commitment = { ...draft, location: draft.location?.trim() || undefined };
 		const list = $formData.commitments;
@@ -141,7 +137,11 @@
 		}
 	}
 	const daysText = (days: Weekday[]) =>
-		days.length >= 7 ? 'Every day' : days.length === 0 ? 'No set days' : days.join(' · ');
+		days.length >= 7
+			? 'Every day'
+			: days.length === 0
+				? 'No set days'
+				: days.map(weekdayShort).join(' · ');
 	const typeMeta = (t: CommitmentType) =>
 		COMMITMENT_TYPES.find((x) => x.v === t) ?? COMMITMENT_TYPES[0];
 </script>
@@ -286,35 +286,24 @@
 
 		<div class="space-y-1">
 			<Label>Which days?</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each WEEKDAYS as d (d.v)}
-					<button
-						type="button"
-						onclick={() => toggleDay(d.v)}
-						class={'rounded-full border px-3 py-1 text-xs transition-colors ' +
-							(draft.days.includes(d.v)
-								? 'border-primary bg-primary text-primary-foreground'
-								: 'bg-muted text-muted-foreground hover:bg-muted/70')}
-					>
-						{d.l}
-					</button>
-				{/each}
-			</div>
+			<WeekdayPicker
+				value={draft.days}
+				onValueChange={(v) => (draft.days = v as Weekday[])}
+				quickSets
+				aria-label="Which days"
+			/>
 		</div>
 
-		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1">
-				<Label for="commit-start">Start</Label>
-				<TimeField
-					id="commit-start"
-					hour12={prefs.current.clock === '12h'}
-					bind:value={draft.start}
-				/>
-			</div>
-			<div class="space-y-1">
-				<Label for="commit-end">End</Label>
-				<TimeField id="commit-end" hour12={prefs.current.clock === '12h'} bind:value={draft.end} />
-			</div>
+		<div class="space-y-1">
+			<Label for="commit-start">When?</Label>
+			<TimeRangeField
+				id="commit-start"
+				bind:start={draft.start}
+				bind:end={draft.end}
+				hour12={prefs.current.clock === '12h'}
+				minMinutes={15}
+				maxMinutes={960}
+			/>
 		</div>
 
 		<div class="grid grid-cols-2 gap-3">
@@ -324,7 +313,12 @@
 			</div>
 			<div class="space-y-1">
 				<Label for="commit-commute">Commute</Label>
-				<CommuteField id="commit-commute" bind:value={draft.commuteMin} />
+				<DurationField
+					id="commit-commute"
+					max={240}
+					bind:value={draft.commuteMin}
+					aria-label="Commute"
+				/>
 			</div>
 		</div>
 
@@ -332,22 +326,19 @@
 			<Label class="text-xs">
 				Also counts as <span class="font-normal text-muted-foreground">(optional)</span>
 			</Label>
-			<div class="flex flex-wrap gap-1.5">
+			<ToggleGroup
+				type="multiple"
+				value={(draft.natures ?? []).filter((t) => t !== 'obligation')}
+				onValueChange={(v) => (draft.natures = ['obligation', ...(v as ('social' | 'leisure')[])])}
+				class="w-full flex-wrap justify-start gap-1.5"
+				aria-label="Also counts as"
+			>
 				{#each EXTRA_NATURES as n (n.v)}
-					{@const on = (draft.natures ?? []).includes(n.v)}
-					<button
-						type="button"
-						title={n.d}
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => toggleNature(n.v)}
-					>
+					<ToggleGroupItem value={n.v} variant="chip" title={n.d} class="flex-none">
 						{n.l}
-					</button>
+					</ToggleGroupItem>
 				{/each}
-			</div>
+			</ToggleGroup>
 			<p class="text-xs text-muted-foreground">
 				Obligated either way, but a team dinner or volunteer shift can feed your social and leisure
 				needs too, and the balance view will see it.
@@ -358,21 +349,15 @@
 			<Label class="text-xs">
 				How is it for you? <span class="font-normal text-muted-foreground">(optional)</span>
 			</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
-					{@const on = draft.appeal === a.v}
-					<button
-						type="button"
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => (draft.appeal = on ? undefined : (a.v as TaskAppeal))}
-					>
-						{a.l}
-					</button>
-				{/each}
-			</div>
+			<SegmentedControl
+				value={draft.appeal ?? ''}
+				onValueChange={(v) => (draft.appeal = v ? (v as TaskAppeal) : undefined)}
+				items={[
+					{ value: 'dread', label: 'Not my thing' },
+					{ value: 'love', label: 'Love it' }
+				]}
+				aria-label="How is it for you"
+			/>
 			<p class="text-xs text-muted-foreground">
 				Still happens either way. A dreaded class gets extra runway into it and a tiny first step;
 				leaving it needs no wind-down, so the time right after stays free.

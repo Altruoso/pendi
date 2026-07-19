@@ -3,6 +3,7 @@
 	import { CreateRhythmRequest, type Rhythm, type RhythmCategory } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
@@ -10,6 +11,7 @@
 	import { Textarea } from '@pendi/ui/textarea';
 	import Stepper from '@pendi/ui/stepper';
 	import ChipSelect from '@pendi/ui/chip-select';
+	import DateField from '@pendi/ui/date-field';
 	import { api } from '$lib/api.js';
 
 	// Track / edit a rhythm — something you like coming back to, by when you last
@@ -119,7 +121,17 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Last done <span class="text-muted-foreground">(optional)</span></Form.Label>
-						<Input {...props} type="date" bind:value={$formData.lastDoneAt} />
+						<DateField
+							{...props}
+							bind:value={$formData.lastDoneAt}
+							max={today(getLocalTimeZone()).toString()}
+							clearable
+							quickSets={[
+								{ label: 'Today', offsetDays: 0 },
+								{ label: 'Yesterday', offsetDays: -1 },
+								{ label: 'A week ago', offsetDays: -7 }
+							]}
+						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
