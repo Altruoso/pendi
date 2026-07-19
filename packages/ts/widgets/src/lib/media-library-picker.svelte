@@ -15,7 +15,8 @@
 		ImageIcon,
 		X,
 		ChevronLeft,
-		ChevronRight
+		ChevronRight,
+		Play
 	} from '@lucide/svelte';
 	import type { LibraryItem } from '@pendi/types';
 	import type { WidgetLibrary } from './types.js';
@@ -242,15 +243,20 @@
 						aria-label={pos >= 0 ? `Remove from ${noun}` : `Add to ${noun}`}
 					>
 						{#if item.mimeType.startsWith('video/')}
+							<!-- A still first frame + play glyph, like the strip above — a grid of
+							     simultaneously autoplaying videos is heavy and distracting. -->
 							<video
 								src={item.url}
 								muted
-								loop
-								autoplay
 								playsinline
 								preload="metadata"
 								class="aspect-square w-full object-cover"
 							></video>
+							<span class="pointer-events-none absolute inset-0 flex items-center justify-center">
+								<span class="rounded-full bg-foreground/50 p-1.5 text-background">
+									<Play class="size-4" />
+								</span>
+							</span>
 						{:else}
 							<img src={item.url} alt="" class="aspect-square w-full object-cover" />
 						{/if}
