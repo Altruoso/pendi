@@ -157,11 +157,31 @@
 	let active = $state(0);
 	let paused = $state(false);
 	let timer: ReturnType<typeof setInterval> | undefined;
+	// The scene strip is a REAL horizontal scroller (snap-mandatory pages), so
+	// touch gets native drag-follow, momentum, and flick for free; trackpads
+	// scroll it; mouse gets the drag/flick shim below. `active` is derived FROM
+	// the scroll position, so every input converges on one source of truth.
+	let strip = $state<HTMLElement | null>(null);
+	const reducedMotion = () =>
+		typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	function scrollToScene(i: number) {
+		const el = strip;
+		if (!el || el.clientWidth === 0) {
+			active = i;
+			return;
+		}
+		el.scrollTo({ left: i * el.clientWidth, behavior: reducedMotion() ? 'auto' : 'smooth' });
+	}
+	function onStripScroll() {
+		const el = strip;
+		if (!el || el.clientWidth === 0) return;
+		const i = Math.max(0, Math.min(scenes.length - 1, Math.round(el.scrollLeft / el.clientWidth)));
+		if (i !== active) active = i;
+	}
 	onMount(() => {
-		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		if (!reduced && scenes.length > 1) {
+		if (!reducedMotion() && scenes.length > 1) {
 			timer = setInterval(() => {
-				if (!paused) active = (active + 1) % scenes.length;
+				if (!paused) scrollToScene((active + 1) % scenes.length);
 			}, 6500);
 		}
 		return () => clearInterval(timer);
@@ -170,27 +190,59 @@
 		title = scenes[active].title;
 	});
 	function pick(i: number) {
-		active = i;
 		paused = true;
+		scrollToScene(i);
 	}
-	// A horizontal swipe on the frame moves scenes and hands over control —
-	// touch and pen only: a desktop mouse drag is far more often an accident
-	// than an intent, and mouse users have the dots.
-	let swipeX: number | null = null;
-	function swipeStart(e: PointerEvent) {
-		if (e.pointerType === 'mouse') return;
-		swipeX = e.clientX;
+	// Mouse drag-to-scroll + flick. Touch and pen ride the native scroller and
+	// only hand over control here; a mouse drag moves the strip 1:1 (corrected
+	// for the frame's scale transform — scrollLeft is layout px, the pointer is
+	// visual px) and a fast release advances in the flick's direction. Snap is
+	// suspended during the drag (browsers re-snap programmatic scrolls) and
+	// restored once the release settles.
+	let dragging = $state(false);
+	let snapOff = $state(false);
+	let dragPointer: number | null = null;
+	let lastX = 0;
+	let lastT = 0;
+	let velocity = 0; // layout px per ms, smoothed
+	let snapTimer: ReturnType<typeof setTimeout> | undefined;
+	function dragStart(e: PointerEvent) {
+		paused = true; // ANY pointer on the strip hands over control for good
+		if (e.pointerType !== 'mouse' || !strip) return;
+		e.preventDefault(); // no text selection / image ghost-drag mid-swipe
+		dragging = true;
+		snapOff = true;
+		clearTimeout(snapTimer);
+		dragPointer = e.pointerId;
+		strip.setPointerCapture(e.pointerId);
+		lastX = e.clientX;
+		lastT = e.timeStamp;
+		velocity = 0;
 	}
-	function swipeEnd(e: PointerEvent) {
-		if (swipeX === null) return;
-		const dx = e.clientX - swipeX;
-		swipeX = null;
-		if (Math.abs(dx) < 40) return;
-		active = (active + (dx < 0 ? 1 : -1) + scenes.length) % scenes.length;
-		paused = true;
+	function dragMove(e: PointerEvent) {
+		if (!dragging || e.pointerId !== dragPointer || !strip) return;
+		const scale = strip.getBoundingClientRect().width / strip.clientWidth || 1;
+		const dx = (e.clientX - lastX) / scale;
+		const dt = Math.max(1, e.timeStamp - lastT);
+		velocity = 0.8 * velocity + 0.2 * (dx / dt);
+		lastX = e.clientX;
+		lastT = e.timeStamp;
+		strip.scrollLeft -= dx;
 	}
-	function swipeCancel() {
-		swipeX = null;
+	function dragEnd(e: PointerEvent) {
+		if (!dragging || e.pointerId !== dragPointer || !strip) return;
+		dragging = false;
+		dragPointer = null;
+		const raw = strip.scrollLeft / strip.clientWidth;
+		// A flick (fast release) advances even from a small displacement; a slow
+		// release settles on the nearest page.
+		let i = Math.round(raw);
+		if (velocity < -0.4) i = Math.ceil(raw);
+		else if (velocity > 0.4) i = Math.floor(raw);
+		scrollToScene(Math.max(0, Math.min(scenes.length - 1, i)));
+		// Re-arm snapping once the settle scroll has landed.
+		clearTimeout(snapTimer);
+		snapTimer = setTimeout(() => (snapOff = false), 450);
 	}
 
 	const hour12 = $derived(prefs.current.clock === '12h');
@@ -233,25 +285,30 @@
 				     higher specificity than any utility class, which reads broken in
 				     the dark themes — the style attribute outranks it. -->
 				<div class="screen text-left text-foreground" style="background: var(--background)">
-					<!-- Swipe is a pointer nicety over the dots (the accessible control);
-					     the group role satisfies ARIA without implying interactivity. -->
+					<!-- The scene strip: a real snap-paged horizontal scroller. Touch
+					     drags/flicks natively, trackpads scroll it, a mouse drags it via
+					     the shim (grab cursor says so); the dots below stay the
+					     accessible control. Scrollbar hidden: the dots are the
+					     position indicator. -->
 					<div
-						class="relative h-full w-full touch-pan-y overflow-hidden"
+						bind:this={strip}
+						class="flex h-full w-full overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden {snapOff
+							? ''
+							: 'snap-x snap-mandatory'} {dragging ? 'cursor-grabbing select-none' : 'cursor-grab'}"
 						role="group"
 						aria-label="Feature demo"
-						onpointerdown={swipeStart}
-						onpointerup={swipeEnd}
-						onpointercancel={swipeCancel}
-						onpointerleave={swipeCancel}
+						aria-roledescription="carousel"
+						onscroll={onStripScroll}
+						onpointerdown={dragStart}
+						onpointermove={dragMove}
+						onpointerup={dragEnd}
+						onpointercancel={dragEnd}
 					>
 						{#each scenes as scene, i (scene.id)}
-							<!-- `inert` on hidden scenes: real components (the timeline's own
-							     buttons) must never stay keyboard-reachable behind opacity-0. -->
+							<!-- `inert` on off-screen scenes: real components (the timeline's
+							     own buttons) must never stay keyboard-reachable off-viewport. -->
 							<section
-								class="absolute inset-0 overflow-hidden px-5 pt-14 pb-6 transition-opacity duration-200 ease-out motion-reduce:transition-none {active ===
-								i
-									? 'opacity-100'
-									: 'pointer-events-none opacity-0'}"
+								class="relative h-full w-full shrink-0 snap-start overflow-hidden px-5 pt-14 pb-6"
 								aria-hidden={active !== i}
 								inert={active !== i}
 							>
