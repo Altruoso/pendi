@@ -64,6 +64,8 @@ describe('notification categories', () => {
         listForUsers: jest.fn(async (ids: string[]) =>
           ids.map((id) => ({ transport: 'fcm', token: `tok-${id}` })),
         ),
+        // Quiet hours resolves a zone per recipient before deciding to hold.
+        timezonesForUsers: jest.fn(async () => new Map<string, string>()),
         deleteByToken: jest.fn(async () => undefined),
       };
       const notifications = {
@@ -126,6 +128,8 @@ describe('notification categories', () => {
         listForUsers: jest.fn(async (ids: string[]) =>
           ids.map((id) => ({ transport: 'fcm', token: `tok-${id}` })),
         ),
+        // Quiet hours resolves a zone per recipient before deciding to hold.
+        timezonesForUsers: jest.fn(async () => new Map<string, string>()),
         deleteByToken: jest.fn(async () => undefined),
       };
       const notifications = {
