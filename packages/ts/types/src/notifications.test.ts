@@ -6,14 +6,18 @@ import {
 } from "./index.js";
 
 describe("mediaReleases notification wiring", () => {
-  it("is a suppressible category with an ON-by-default preference", () => {
+  it("is opt-IN: absent prefs must never enrol an existing user", () => {
     expect(NotificationCategory.options).toContain("mediaReleases");
-    // Explicit-tracking consent justifies default ON; unset prefs → all-on.
-    expect(NotificationPrefs.parse({}).mediaReleases).toBe(true);
-    // ...and it is genuinely suppressible (unlike `billing`, which has no key).
-    expect(
-      NotificationPrefs.parse({ mediaReleases: false }).mediaReleases,
-    ).toBe(false);
+    // A prefs row written before this category existed lacks the key, so the
+    // schema default IS the retroactive-consent decision. It must be false:
+    // unlike the person-to-person categories, this is a content broadcast.
+    expect(NotificationPrefs.parse({}).mediaReleases).toBe(false);
+    // The person-to-person categories keep their default-on behaviour.
+    expect(NotificationPrefs.parse({}).messages).toBe(true);
+    // Opting in is an explicit, stored choice.
+    expect(NotificationPrefs.parse({ mediaReleases: true }).mediaReleases).toBe(
+      true,
+    );
   });
 
   it("accepts the mediaRelease push kind with a collapseKey", () => {

@@ -21,7 +21,7 @@
 		{
 			key: 'mediaReleases',
 			title: 'New releases',
-			desc: 'New episodes and releases for titles you track.'
+			desc: 'A daily heads-up when titles you track have something new.'
 		}
 	];
 
@@ -30,7 +30,7 @@
 		friendRequests: true,
 		circleInvites: true,
 		stories: true,
-		mediaReleases: true
+		mediaReleases: false
 	});
 	let loaded = $state(false);
 	let vapidAvailable = $state(false);

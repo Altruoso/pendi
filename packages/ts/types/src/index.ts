@@ -5012,6 +5012,12 @@ export const RegisterDeviceRequest = z
     deviceId: z.string().optional(),
     token: z.string().optional(),
     subscription: WebPushSubscription.optional(),
+    /** The device's IANA zone (`Intl…resolvedOptions().timeZone`). The one
+     *  reliable way to know a user's wall clock: the profile location's
+     *  `timezone` is only populated on the Open-Meteo geocoding path, so on a
+     *  Google-Places deployment it is absent for nearly everyone. Time-of-day
+     *  sensitive sends (release roll-ups) resolve the user's clock from here. */
+    timezone: z.string().optional(),
   })
   .refine((v) => (v.transport === "webpush" ? !!v.subscription : !!v.token), {
     message: "token required for fcm/apns; subscription required for webpush",
@@ -5035,9 +5041,9 @@ export const NotificationCategory = z.enum([
   "friendRequests",
   "circleInvites",
   "stories",
-  // New-release roll-ups for media the user explicitly tracks. Tracking a
-  // title IS the wish to hear when something new lands, so this defaults on
-  // (and stays fully suppressible below).
+  // New-release roll-ups for media the user explicitly tracks. Unlike the four
+  // above (another PERSON acting toward the user), this is a content
+  // broadcast — so it is opt-IN, invited in context from the Playlist.
   "mediaReleases",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
@@ -5051,7 +5057,10 @@ export const NotificationPrefs = z.object({
   friendRequests: z.boolean().default(true),
   circleInvites: z.boolean().default(true),
   stories: z.boolean().default(true),
-  mediaReleases: z.boolean().default(true),
+  /** Opt-IN (default false): a content broadcast, not another person reaching
+   *  out, so existing users are never retroactively enrolled by a schema
+   *  default. The Playlist invites it in context; Settings can flip it anytime. */
+  mediaReleases: z.boolean().default(false),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 

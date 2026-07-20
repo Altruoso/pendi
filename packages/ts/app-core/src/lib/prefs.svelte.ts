@@ -42,6 +42,9 @@ export interface Prefs {
 	voiceNoiseSuppression: boolean;
 	/** App-wide background image(s) from the media library; null = plain theme. */
 	background: BackgroundPrefs | null;
+	/** The Playlist's one-time "want a heads-up for new releases?" invitation has
+	 *  been answered (either way). Client-side so the ask never repeats. */
+	releaseNudgeAnswered: boolean;
 }
 
 /** Selectable voice-note quality presets (kbps). Opus is efficient, so even the
@@ -111,7 +114,8 @@ function defaults(): Prefs {
 		voiceBitrate: 32,
 		voiceEchoCancellation: false,
 		voiceNoiseSuppression: false,
-		background: null
+		background: null,
+		releaseNudgeAnswered: false
 	};
 }
 
