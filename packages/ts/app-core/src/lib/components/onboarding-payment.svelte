@@ -13,6 +13,7 @@
 		HeartPulse
 	} from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import TrialTimeline from '@pendi/ui/trial-timeline';
@@ -576,10 +577,10 @@
 				{#if storeClient && offerFailed}
 					<!-- A store client NEVER falls back to web checkout (anti-steering) —
 					     the store being unreachable gets a retry, and skip/code remain. -->
-					<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
-						<p class="text-sm">We couldn't reach {storeName} just now.</p>
-						<Button class="mt-2" variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
-					</div>
+					<Notice variant="warning">
+						<p>We couldn't reach {storeName} just now.</p>
+						<Button variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
+					</Notice>
 				{/if}
 				{#if awaitingExternal}
 					<!-- Checkout continues in the system browser; this screen follows
