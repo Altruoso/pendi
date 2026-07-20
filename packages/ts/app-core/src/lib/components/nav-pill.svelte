@@ -203,9 +203,12 @@
 
 	function onNativeSelect(id: string) {
 		if (id === QUICK_ID) {
+			// No corrective select() here: UIKit has already animated the selection
+			// onto "Add" before the delegate fires, and opening the sheet tears the
+			// bar down in the same flush — so a select() would be a webview round
+			// trip that lands after the bar is gone. The re-tint effect's configure()
+			// restores the right selectedId when the sheet closes.
 			quickOpen = true;
-			// Not a tab; keep the page's current tab lit.
-			void nativeNav?.select(navSelectedId);
 			return;
 		}
 		if (id === ACCOUNT_ID) {

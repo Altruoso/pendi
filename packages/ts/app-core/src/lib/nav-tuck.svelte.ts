@@ -16,9 +16,14 @@
  * The scroller is the window in both shells: the native shell's `body` is the
  * scroll container (see the native `layout.css` — safe-area padding plus
  * `min-height: 100dvh`, no inner viewport-height overflow wrapper), exactly like
- * the web. Pages that DO scroll internally (Reader, Share) either hide the nav
- * or already pad by `--sysnav-inset-bottom`, so they read as "not scrolling" here
- * and simply leave the pill at rest — the same as on web today.
+ * the web. That covers the phone surfaces, including Reader, whose inner-scroller
+ * layout is `md:`-gated and so is a plain window scroller wherever the pill shows.
+ *
+ * Two surfaces are at rest, for different reasons. `/share` never tucks because
+ * the shells drop `showNav` there, which disables this outright. Life's Pendi
+ * sub-tab is a genuine `overflow-hidden` viewport-fit surface WITH the nav shown;
+ * it degrades correctly rather than by design — the window emits no scroll events,
+ * and `max` is ~0, so the bottom-of-page branch pins `tucked` false.
  *
  * Call it once during component init and read `.tucked`; the `$effect` it
  * registers is owned by the calling component, so teardown is automatic.

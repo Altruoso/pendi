@@ -160,7 +160,27 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	// container/tabBar components.
 	const PROFILE_ID = 'pendi-profile';
 	return {
-		configure: (config) => lg.configureTabBar(config),
+		// configureTabBar takes page tabs only, so fold the quick-capture action in
+		// as a trailing segment — otherwise macOS is the one native chrome with no
+		// quick-add door at all (the HTML pill's "+" is absent once the native bar
+		// is up). Its tap arrives through onTabSelected like any segment and is
+		// intercepted by id in NavPill, which opens the shared sheet instead of
+		// navigating; the capsule's highlight is restored by the reconfigure that
+		// follows the sheet closing.
+		configure: (config) =>
+			lg.configureTabBar({
+				...config,
+				items: config.action
+					? [
+							...config.items,
+							{
+								id: config.action.id,
+								title: config.action.title ?? '',
+								sfSymbol: config.action.sfSymbol
+							}
+						]
+					: config.items
+			}),
 		onSelected: async (handler) => {
 			const sub = await lg.onTabSelected((e) => handler(e.id));
 			return () => void sub.unregister();
