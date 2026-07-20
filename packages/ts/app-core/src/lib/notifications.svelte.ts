@@ -296,6 +296,9 @@ function deepLinkForPush(data?: Record<string, string>): string | null {
 		case 'circleInvite':
 		case 'story':
 			return '/social';
+		case 'mediaRelease':
+			// Land on Life › You, where the Playlist + Continue rail live.
+			return '/life?tab=you';
 		default:
 			return null;
 	}
