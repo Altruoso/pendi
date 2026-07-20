@@ -90,7 +90,7 @@
 				{
 					key: 'planBlocks',
 					title: 'Block start times',
-					desc: "A nudge as a block on today's plan begins. Also needs turning on for the block itself, so nothing nags by default."
+					desc: "A nudge as a block on today's plan begins. Also needs turning on for the block itself, so nothing nags by default. Quiet hours never hold these back, since you picked the block and the lead time."
 				},
 				{
 					key: 'dayBrief',
@@ -416,7 +416,8 @@
 					</p>
 				{:else}
 					<p class="mt-3 text-sm text-muted-foreground">
-						Reminders you set yourself still come through, and so do billing notices.
+						Things you asked for by name still come through: reminders you set, blocks you flagged
+						for a nudge, and billing notices.
 					</p>
 				{/if}
 				{#if quiet.zone}

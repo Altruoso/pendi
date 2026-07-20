@@ -114,7 +114,14 @@ describe("quiet hours", () => {
     // instant they chose, so holding it is the app overruling them.
     expect(isQuietHoursExempt("billing")).toBe(true);
     expect(isQuietHoursExempt("reminders")).toBe(true);
+    // A block nudge takes three deliberate acts (category, per-block switch,
+    // chosen lead time), so an 05:00 departure was asked for three times.
+    expect(isQuietHoursExempt("planBlocks")).toBe(true);
     expect(isQuietHoursExempt("messages")).toBe(false);
     expect(isQuietHoursExempt("mediaReleases")).toBe(false);
+    // The exemption list is a consent argument, not a convenience: anything
+    // Pendi or another person chooses the moment for stays quietable.
+    expect(isQuietHoursExempt("dayBrief")).toBe(false);
+    expect(isQuietHoursExempt("circleMessages")).toBe(false);
   });
 });

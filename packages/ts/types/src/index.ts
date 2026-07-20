@@ -5166,12 +5166,23 @@ export type NotificationQuietHoursState = z.infer<
  * `billing` because a pre-charge notice is legally required, and `reminders`
  * because the user wrote it and picked its instant — holding back a 3am alarm
  * someone deliberately set is the app overruling them about their own night.
+ *
+ * `planBlocks` for the same reason, only more so: a block nudge takes THREE
+ * deliberate acts — the category on, the per-block switch, and an explicitly
+ * chosen lead time — which is strictly more consent than a reminder. Someone
+ * who flags an 05:00 departure asked for that nudge three times, and this is
+ * why the sender drops its own sleep-window filter rather than second-guessing
+ * them. The exemption is safe here specifically because every row in that queue
+ * is individually flagged by construction: there is no "notify me for all
+ * blocks" path that could turn it into a nightly firehose.
+ *
  * Everything else is Pendi or another person choosing the moment, which is
  * exactly what a quiet window exists to defer.
  */
 export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
   "billing",
   "reminders",
+  "planBlocks",
 ];
 
 export function isQuietHoursExempt(category: NotificationCategory): boolean {
