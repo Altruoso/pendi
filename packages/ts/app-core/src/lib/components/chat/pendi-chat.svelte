@@ -5,6 +5,7 @@
 	// gives it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { SvelteSet, SvelteURLSearchParams } from 'svelte/reactivity';
+	import { wheelScrollX } from '$lib/wheel-scroll-x.js';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { marked } from 'marked';
@@ -829,6 +830,7 @@
 			     the session. Hidden while a reply streams so it never competes. -->
 			<div class="flex items-center gap-1 pt-1.5">
 				<div
+					use:wheelScrollX
 					class="scroll-fade-x flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto py-0.5 [--scroll-fade:1rem] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 				>
 					{#each railSuggestions as s (s)}
