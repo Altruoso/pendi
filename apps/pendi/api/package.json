@@ -93,20 +93,54 @@
     "typescript": "^6.0.2"
   },
   "jest": {
-    "moduleFileExtensions": [
-      "js",
-      "json",
-      "ts"
-    ],
-    "rootDir": "src",
-    "testRegex": ".*\\.spec\\.ts$",
-    "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
-    },
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "projects": [
+      {
+        "displayName": "unit",
+        "moduleFileExtensions": [
+          "js",
+          "json",
+          "ts"
+        ],
+        "rootDir": "src",
+        "testRegex": ".*\\.spec\\.ts$",
+        "testPathIgnorePatterns": [
+          "\\.esm\\.spec\\.ts$"
+        ],
+        "transform": {
+          "^.+\\.(t|j)s$": "ts-jest"
+        },
+        "testEnvironment": "node"
+      },
+      {
+        "displayName": "esm",
+        "moduleFileExtensions": [
+          "js",
+          "mjs",
+          "json",
+          "ts"
+        ],
+        "rootDir": "src",
+        "testRegex": ".*\\.esm\\.spec\\.ts$",
+        "transform": {
+          "^.+\\.ts$": "ts-jest",
+          "^.+\\.m?js$": [
+            "ts-jest",
+            {
+              "tsconfig": {
+                "allowJs": true,
+                "module": "commonjs",
+                "target": "ES2023"
+              }
+            }
+          ]
+        },
+        "transformIgnorePatterns": [],
+        "testEnvironment": "node"
+      }
+    ]
   }
 }
