@@ -8,14 +8,18 @@
 		toCalendarDate,
 		today
 	} from '@internationalized/date';
+	import { z } from 'zod';
+	import { superForm, defaults, setError } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import type {
 		CalendarSource,
 		CalendarSourceKind,
 		CalendarSyncResult,
 		ConnectivityMode
 	} from '@pendi/types';
-	import { isPollableCalendarSource } from '@pendi/types';
+	import { CreateCalendarSourceRequest, isPollableCalendarSource } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Form from '@pendi/ui/form';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
@@ -79,18 +83,118 @@
 
 	let open = $state(false);
 	let editing = $state<CalendarSource | null>(null);
-	let draftName = $state('');
-	let draftKind = $state<CalendarSourceKind>(defaultKind);
-	/** The one axis the form actually branches on: can this kind be polled (so
-	 *  it needs a link) or not (so it needs a file)? Never `kind === 'ics_url'`
-	 *  — a future pollable kind must be a data change, never a code change. */
-	const draftPollable = $derived(isPollableCalendarSource(draftKind));
-	let draftUrl = $state('');
-	let draftEnabled = $state(true);
-	let pickedFile = $state<File | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
-	let busy = $state(false);
 	let refreshing = $state<string | null>(null);
+
+	// The form schema EXTENDS the shared request schema rather than restating it,
+	// so the wire contract and the form can't drift. The extra keys are the two
+	// things the request pair carries separately: the edit target (`sourceId`,
+	// which is also `ImportCalendarFileRequest`'s import target) and the picked
+	// file's text (`ics`, that request's payload).
+	const CalendarSourceForm = CreateCalendarSourceRequest.extend({
+		name: z
+			.string()
+			.trim()
+			.min(1, 'Give it a name you’ll recognise — anything you like.')
+			.max(120, 'A shorter name will be easier to spot.'),
+		url: z.string().optional(),
+		enabled: z.boolean(),
+		sourceId: z.string().optional(),
+		ics: z.string().optional(),
+		fileName: z.string().optional()
+	}).superRefine((v, ctx) => {
+		// The one axis this form branches on: can this kind be polled (so it needs
+		// a link) or not (so it needs a file)? Never `kind === 'ics_url'` — a new
+		// pollable kind must be a data change, never a code change.
+		if (isPollableCalendarSource(v.kind)) {
+			const url = v.url?.trim() ?? '';
+			if (!url) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['url'],
+					message: 'Paste the .ics address your other calendar gives you.'
+				});
+			} else if (!z.url().safeParse(url).success) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['url'],
+					message: 'That doesn’t look like a web address yet — it usually starts with https://.'
+				});
+			}
+		} else if (!v.sourceId && !v.ics) {
+			// Replacing the file of an existing calendar is optional; the first
+			// import has nothing to import without one.
+			ctx.addIssue({
+				code: 'custom',
+				path: ['ics'],
+				message: 'Choose a .ics file to bring in.'
+			});
+		}
+	});
+	type CalendarSourceForm = z.infer<typeof CalendarSourceForm>;
+
+	const seed = (s: CalendarSource | null): CalendarSourceForm => ({
+		sourceId: s?.id,
+		kind: s?.kind ?? defaultKind,
+		name: s?.name ?? '',
+		url: s?.url ?? '',
+		enabled: s?.enabled ?? true
+	});
+
+	const form = superForm(defaults(seed(null), zod4(CalendarSourceForm)), {
+		SPA: true,
+		dataType: 'json',
+		validators: zod4Client(CalendarSourceForm),
+		resetForm: false,
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			const d = f.data;
+			const name = d.name.trim();
+			const url = d.url?.trim() ?? '';
+			const target = editing;
+			try {
+				if (target) {
+					upsertLocal(
+						await api.updateCalendarSource(target.id, {
+							name,
+							enabled: d.enabled,
+							...(isPollableCalendarSource(target.kind) ? { url } : {})
+						})
+					);
+					// A replacement file re-imports over the same source, so its events
+					// swap in place instead of arriving as a second calendar.
+					if (d.ics) {
+						applyResult(await api.importCalendarFile({ sourceId: target.id, ics: d.ics }));
+					}
+				} else if (!isPollableCalendarSource(d.kind)) {
+					applyResult(await api.importCalendarFile({ name, ics: d.ics ?? '' }));
+				} else {
+					const created = await api.createCalendarSource({
+						kind: d.kind,
+						name,
+						url,
+						enabled: d.enabled
+					});
+					upsertLocal(created);
+					applyResult(await api.syncCalendarSource(created.id));
+				}
+				open = false;
+			} catch (e) {
+				// Say it where the problem is. A subscription link in a standalone
+				// mode is a fact about the link field, not a mystery about the form.
+				if (e instanceof ServerRequiredError) {
+					setError(
+						f,
+						'url',
+						'Subscription links need a server connection. A file import works right here.'
+					);
+				} else {
+					setError(f, 'That didn’t go through. Have another go in a moment.');
+				}
+			}
+		}
+	});
+	const { form: formData, enhance, submitting, reset } = form;
 
 	async function load() {
 		loading = true;
@@ -107,30 +211,27 @@
 
 	function openAdd() {
 		editing = null;
-		draftName = '';
-		draftKind = defaultKind;
-		draftUrl = '';
-		draftEnabled = true;
-		pickedFile = null;
+		reset({ data: seed(null) });
 		open = true;
 	}
 	function openEdit(s: CalendarSource) {
 		editing = s;
-		draftName = s.name;
-		draftKind = s.kind;
-		draftUrl = s.url ?? '';
-		draftEnabled = s.enabled;
-		pickedFile = null;
+		reset({ data: seed(s) });
 		open = true;
 	}
 
-	function onFilePicked(e: Event) {
+	async function onFilePicked(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
-		pickedFile = input.files?.[0] ?? null;
+		const file = input.files?.[0];
+		if (!file) return;
+		// The file's TEXT is the form value — that is what `importCalendarFile`
+		// takes, and holding it here means submit never has to re-read the disk.
+		$formData.ics = await file.text();
+		$formData.fileName = file.name;
 		// Name the calendar after the file the first time, so the common path is
 		// pick-and-done; anything the user typed always wins.
-		if (pickedFile && !draftName.trim()) {
-			draftName = pickedFile.name.replace(/\.ics$/i, '').slice(0, 120);
+		if (!$formData.name.trim()) {
+			$formData.name = file.name.replace(/\.ics$/i, '').slice(0, 120);
 		}
 	}
 
@@ -153,51 +254,6 @@
 		sources = sources.some((x) => x.id === s.id)
 			? sources.map((x) => (x.id === s.id ? s : x))
 			: [...sources, s];
-	}
-
-	async function save() {
-		if (busy) return;
-		const name = draftName.trim();
-		if (!name) return;
-		busy = true;
-		try {
-			if (editing) {
-				const updated = await api.updateCalendarSource(editing.id, {
-					name,
-					enabled: draftEnabled,
-					...(isPollableCalendarSource(editing.kind) ? { url: draftUrl.trim() } : {})
-				});
-				upsertLocal(updated);
-				// A replacement file re-imports over the same source, so its events
-				// swap in place instead of arriving as a second calendar.
-				if (pickedFile) {
-					applyResult(
-						await api.importCalendarFile({ sourceId: editing.id, ics: await pickedFile.text() })
-					);
-				}
-			} else if (!draftPollable) {
-				if (!pickedFile) return;
-				applyResult(await api.importCalendarFile({ name, ics: await pickedFile.text() }));
-			} else {
-				const created = await api.createCalendarSource({
-					kind: draftKind,
-					name,
-					url: draftUrl.trim(),
-					enabled: draftEnabled
-				});
-				upsertLocal(created);
-				applyResult(await api.syncCalendarSource(created.id));
-			}
-			open = false;
-		} catch (e) {
-			toast.error(
-				e instanceof ServerRequiredError
-					? 'Subscription links need a server connection. A file import works right here.'
-					: "That didn't go through. Have another go in a moment."
-			);
-		} finally {
-			busy = false;
-		}
 	}
 
 	async function refresh(s: CalendarSource) {
@@ -300,11 +356,6 @@
 	};
 	const kindLabel = (k: CalendarSourceKind) =>
 		isPollableCalendarSource(k) ? 'Subscription link' : 'Imported file';
-
-	const canSave = $derived(
-		!!draftName.trim() &&
-			(editing != null || (draftPollable ? draftUrl.trim().length > 0 : pickedFile != null))
-	);
 </script>
 
 {#snippet addBtn()}
@@ -432,86 +483,115 @@
 		: 'Bring in what is already booked. Pendi reads it, and only ever reads it.'}
 	contentClass="sm:max-w-md"
 >
-	<div class="space-y-4">
+	<form method="POST" use:enhance class="space-y-4">
 		{#if !editing && KIND_ITEMS.length > 1}
-			<div class="space-y-1">
-				<Label>How would you like to add it?</Label>
-				<SegmentedControl
-					value={draftKind}
-					onValueChange={(v) => (draftKind = (v as CalendarSourceKind) || defaultKind)}
-					items={KIND_ITEMS}
-					aria-label="How would you like to add it"
-				/>
-			</div>
+			<Form.Field {form} name="kind">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>How would you like to add it?</Form.Label>
+						<SegmentedControl
+							{...props}
+							value={$formData.kind}
+							onValueChange={(v) => ($formData.kind = (v as CalendarSourceKind) || defaultKind)}
+							items={KIND_ITEMS}
+							aria-label="How would you like to add it"
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		{/if}
 
-		<div class="space-y-1">
-			<Label for="cal-name">Name</Label>
-			<Input id="cal-name" bind:value={draftName} placeholder="e.g. Work, Family" maxlength={120} />
-			<p class="text-xs text-muted-foreground">Yours to recognise it by — anything you like.</p>
-		</div>
+		<Form.Field {form} name="name">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label>Name</Form.Label>
+					<Input {...props} bind:value={$formData.name} placeholder="e.g. Work, Family" />
+				{/snippet}
+			</Form.Control>
+			<Form.Description>Yours to recognise it by — anything you like.</Form.Description>
+			<Form.FieldErrors />
+		</Form.Field>
 
-		{#if !editing && draftPollable}
-			<div class="space-y-1">
-				<Label for="cal-url">Subscription link</Label>
-				<Input
-					id="cal-url"
-					type="url"
-					bind:value={draftUrl}
-					placeholder="https://…/basic.ics"
-					autocomplete="off"
-				/>
-				<p class="text-xs text-muted-foreground">
+		{#if isPollableCalendarSource(editing?.kind ?? $formData.kind)}
+			<Form.Field {form} name="url">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Subscription link</Form.Label>
+						<Input
+							{...props}
+							type="url"
+							bind:value={$formData.url}
+							placeholder="https://…/basic.ics"
+							autocomplete="off"
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
 					The secret .ics address your other calendar offers under sharing or export. Pendi checks
 					it for you now and then.
-				</p>
-			</div>
-		{:else if editing && isPollableCalendarSource(editing.kind)}
-			<div class="space-y-1">
-				<Label for="cal-url-edit">Subscription link</Label>
-				<Input id="cal-url-edit" type="url" bind:value={draftUrl} autocomplete="off" />
-			</div>
-		{/if}
-
-		{#if !isPollableCalendarSource(editing?.kind ?? draftKind)}
-			<div class="space-y-1">
-				<Label>{editing ? 'Replace the file' : 'Calendar file'}</Label>
-				<input
-					bind:this={fileInput}
-					type="file"
-					accept=".ics,text/calendar"
-					class="hidden"
-					onchange={onFilePicked}
-				/>
-				<div class="flex items-center gap-2">
-					<Button type="button" variant="outline" size="sm" onclick={() => fileInput?.click()}>
-						<FileUp class="size-4" />
-						{pickedFile ? 'Choose another' : 'Choose a .ics file'}
-					</Button>
-					{#if pickedFile}
-						<span class="min-w-0 truncate text-xs text-muted-foreground">{pickedFile.name}</span>
-					{/if}
-				</div>
-				<p class="text-xs text-muted-foreground">
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+		{:else}
+			<Form.Field {form} name="ics">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>{editing ? 'Replace the file' : 'Calendar file'}</Form.Label>
+						<input
+							bind:this={fileInput}
+							type="file"
+							accept=".ics,text/calendar"
+							class="hidden"
+							onchange={onFilePicked}
+						/>
+						<div class="flex items-center gap-2">
+							<Button
+								{...props}
+								type="button"
+								variant="outline"
+								size="sm"
+								onclick={() => fileInput?.click()}
+							>
+								<FileUp class="size-4" />
+								{$formData.fileName ? 'Choose another' : 'Choose a .ics file'}
+							</Button>
+							{#if $formData.fileName}
+								<span class="min-w-0 truncate text-xs text-muted-foreground"
+									>{$formData.fileName}</span
+								>
+							{/if}
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
 					{#if editing}
 						Optional. A new file replaces this calendar's events.
 					{:else}
 						Export from your other calendar app, then pick the file here.
 					{/if}
-				</p>
-			</div>
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
 		{/if}
 
 		{#if editing}
-			<div class="flex items-center justify-between gap-3 rounded-xl border p-3">
-				<div class="min-w-0">
-					<Label for="cal-enabled">Plan around it</Label>
-					<p class="text-xs text-muted-foreground">
-						Off keeps the calendar here but leaves your days free of it.
-					</p>
-				</div>
-				<Switch id="cal-enabled" bind:checked={draftEnabled} />
-			</div>
+			<Form.Field {form} name="enabled">
+				<Form.Control>
+					{#snippet children({ props })}
+						<div class="flex items-center justify-between gap-3 rounded-xl border p-3">
+							<div class="min-w-0">
+								<Form.Label>Plan around it</Form.Label>
+								<p class="text-xs text-muted-foreground">
+									Off keeps the calendar here but leaves your days free of it.
+								</p>
+							</div>
+							<Switch {...props} bind:checked={$formData.enabled} />
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 			{#if editing.lastSyncStatus === 'error' && editing.lastSyncError}
 				<p class="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
 					Last time Pendi looked: {editing.lastSyncError}
@@ -519,11 +599,11 @@
 			{/if}
 		{/if}
 
-		<Button type="button" class="w-full" onclick={save} disabled={!canSave || busy}>
-			{#if busy}
+		<Form.Button class="w-full" disabled={$submitting}>
+			{#if $submitting}
 				<Loader2 class="size-4 animate-spin" />
 			{/if}
 			{editing ? 'Save calendar' : 'Add calendar'}
-		</Button>
-	</div>
+		</Form.Button>
+	</form>
 </ResponsiveModal>

@@ -131,19 +131,24 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	 * empty modify removes the override entirely. Returns the upserted override
 	 * (or the input echo when it cleared — callers that need a value, like the
 	 * chat tool port, never read the cleared case).
+	 *
+	 * Also mirrors the server's imported-anchor rule: an `extcal-` uid never gets
+	 * a persisted `add` (its add is in-memory, and a stored one would duplicate
+	 * the block on the day forever), so a this-day edit lands as the `modify`
+	 * that `expandSchedule` layers onto it.
 	 */
 	async function saveOverride(
 		input: SaveOverrideRequest,
 		source: 'user' | 'llm' = 'user'
 	): Promise<DayOverride> {
-		let op = input.op;
+		let op = engine.isExternalEventUid(input.uid) && input.op === 'add' ? 'modify' : input.op;
 		let patch = input.patch;
-		if (input.op === 'modify' || input.op === 'add') {
+		if (op === 'modify' || op === 'add') {
 			const existing = (await repos.overrides.byDate(LOCAL_USER, input.date)).find(
 				(o) => o.uid === input.uid && o.op !== 'exclude'
 			);
 			if (existing) {
-				op = existing.op === 'add' ? 'add' : input.op;
+				op = existing.op === 'add' ? 'add' : op;
 				patch = { ...existing.patch, ...input.patch };
 			}
 			patch = Object.fromEntries(
@@ -174,7 +179,20 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		return override;
 	}
 
+	/** Imported calendar anchors have no stored row to delete, so taking one off
+	 *  the day is an `exclude` — the only thing `externalEventOverrides` reads. */
 	async function removeOverride(date: string, uid: string): Promise<void> {
+		if (engine.isExternalEventUid(uid)) {
+			await repos.overrides.upsert(LOCAL_USER, {
+				id: `${date}:${uid}`,
+				date,
+				uid,
+				op: 'exclude',
+				source: 'user',
+				createdAt: nowIso()
+			});
+			return;
+		}
 		await repos.overrides.remove(LOCAL_USER, date, uid);
 	}
 

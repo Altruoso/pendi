@@ -22,6 +22,7 @@ import {
   buildBaseSchedule,
   computeProjectAllocation,
   externalEventOverrides,
+  isExternalEventUid,
   resolveSchedule,
   expandSchedule,
   effectiveAssignee,
@@ -599,14 +600,24 @@ export class PlansService {
     // a moved block done must never un-move it — and an explicit `null`
     // clears that key ("unmark it"). Nulls are transient request markers:
     // they are stripped here and never persisted.
-    let op = req.op;
+    //
+    // AN IMPORTED CALENDAR ANCHOR IS NEVER PERSISTED AS AN `add`. Its `add`
+    // lives only in memory (`externalEventOverrides`), so the client — which
+    // sees `recurring: false` and therefore sends `op: 'add'` for any this-day
+    // edit — would write a SECOND add for the same uid: the day would render
+    // the meeting twice forever, and the stored add would flow straight into
+    // the outbound feed, the exact echo the `extcal-` prefix exists to stop.
+    // A `modify` says the same thing correctly: `expandSchedule` layers it onto
+    // the in-memory add, and no add row is ever written for the uid.
+    const external = isExternalEventUid(req.uid);
+    let op = external && req.op === 'add' ? 'modify' : req.op;
     let patch = req.patch;
-    if (req.op === 'modify' || req.op === 'add') {
+    if (op === 'modify' || op === 'add') {
       const existing = (await this.overrides.byDate(userId, req.date)).find(
         (o) => o.uid === req.uid && o.op !== 'exclude',
       );
       if (existing) {
-        op = existing.op === 'add' ? 'add' : req.op;
+        op = existing.op === 'add' ? 'add' : op;
         patch = { ...existing.patch, ...req.patch };
       }
       patch = Object.fromEntries(
@@ -643,12 +654,31 @@ export class PlansService {
     return override;
   }
 
-  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
+  /** Remove a per-day override (undo a one-time add / revert a this-day change).
+   *
+   *  For an imported calendar anchor there is no row to remove — its `add` is
+   *  in-memory — so "take this off my day" is an `exclude`, which is what
+   *  `externalEventOverrides` reads and the only thing that can keep the anchor
+   *  off the day. Deleting nothing and reporting success would let the block
+   *  reappear behind a "Removed" toast. */
   async removeOverride(
     userId: string,
     date: string,
     uid: string,
   ): Promise<void> {
+    if (isExternalEventUid(uid)) {
+      await this.overrides.upsert(userId, {
+        id: `${date}:${uid}`,
+        date,
+        uid,
+        op: 'exclude',
+        source: 'user',
+        createdAt: new Date().toISOString(),
+      });
+      void this.availabilityNotifier.availabilityChanged(userId);
+      this.planChanges.dayChanged(userId, date);
+      return;
+    }
     await this.overrides.remove(userId, date, uid);
     void this.availabilityNotifier.availabilityChanged(userId);
     this.planChanges.dayChanged(userId, date);
