@@ -101,6 +101,8 @@ import {
   InAppNotification,
   MediaConfig,
   NotificationPrefs,
+  NotificationQuietHours,
+  NotificationQuietHoursState,
   SupportConfig,
   VapidKeyResponse,
   type RegisterDeviceRequest,
@@ -753,6 +755,22 @@ export class PendiClient {
   ): Promise<NotificationPrefs> {
     return NotificationPrefs.parse(
       await this.put(`/notifications/prefs`, prefs),
+    );
+  }
+
+  /** The nightly window where nothing buzzes — separate from the per-category
+   *  prefs blob, because it cuts across every category. */
+  async getQuietHours(): Promise<NotificationQuietHoursState> {
+    return NotificationQuietHoursState.parse(
+      await this.json(`/notifications/quiet-hours`),
+    );
+  }
+
+  async setQuietHours(
+    quietHours: NotificationQuietHours,
+  ): Promise<NotificationQuietHoursState> {
+    return NotificationQuietHoursState.parse(
+      await this.put(`/notifications/quiet-hours`, quietHours),
     );
   }
 

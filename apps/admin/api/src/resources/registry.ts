@@ -960,6 +960,20 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
+    // When someone sleeps. Registered so the belt-and-braces purge sweep can
+    // SEE it: an unregistered table is one the sweep cannot catch.
+    table: 'notification_quiet_hours',
+    label: 'Quiet hours',
+    group: 'Notifications',
+    owner: { kind: 'idKey' },
+    searchFields: [],
+    columns: [{ key: 'quietHours', label: 'Window', type: 'json' }],
+    heavy: [],
+    secret: [],
+    defaultSort: { field: 'id', dir: 'asc' },
+    caps: { create: false, update: true, delete: true },
+  },
+  {
     // Registered push targets — the "why isn't push arriving" debugging view.
     table: 'device_token',
     label: 'Push devices',

@@ -13,6 +13,8 @@ import {
 import {
   InAppNotification,
   NotificationPrefs,
+  NotificationQuietHours,
+  type NotificationQuietHoursState,
   RegisterDeviceRequest,
   UnregisterDeviceRequest,
   type VapidKeyResponse,
@@ -60,6 +62,25 @@ export class NotificationsController {
     const parsed = NotificationPrefs.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.notifications.setPrefs(userId, parsed.data);
+  }
+
+  /** The nightly window where nothing buzzes. Its own route rather than a field
+   *  on `prefs`: it cuts across every category instead of naming one. */
+  @Get('quiet-hours')
+  getQuietHours(
+    @CurrentUserId() userId: string,
+  ): Promise<NotificationQuietHoursState> {
+    return this.notifications.getQuietHoursState(userId);
+  }
+
+  @Put('quiet-hours')
+  async setQuietHours(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<NotificationQuietHoursState> {
+    const parsed = NotificationQuietHours.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.notifications.setQuietHours(userId, parsed.data);
   }
 
   /** The server's VAPID public key for web-push subscription (null = disabled). */

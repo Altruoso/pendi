@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   DeviceTokenRepository,
   NotificationRepository,
@@ -6,6 +6,10 @@ import {
 } from '@pendi/data';
 import {
   NotificationPrefs,
+  NotificationQuietHours,
+  type NotificationQuietHoursState,
+  isQuietHoursExempt,
+  isWithinQuietHours,
   resolveNotificationPrefs,
   type InAppNotification,
   type NotificationCategory,
@@ -41,6 +45,8 @@ export class NotificationsService {
   ) {
     this.senders = { fcm, apns, webpush: web };
   }
+
+  private readonly log = new Logger(NotificationsService.name);
 
   get vapidPublicKey(): string | null {
     return (this.senders.webpush as WebPushSender).publicKey;
@@ -98,6 +104,38 @@ export class NotificationsService {
     return prefs;
   }
 
+  async getQuietHours(userId: string): Promise<NotificationQuietHours> {
+    const raw = await this.notifications.getQuietHours(userId);
+    return NotificationQuietHours.parse(raw ?? {});
+  }
+
+  async setQuietHours(
+    userId: string,
+    quietHours: NotificationQuietHours,
+  ): Promise<NotificationQuietHoursState> {
+    await this.notifications.setQuietHours(userId, quietHours);
+    return { ...quietHours, zone: await this.zoneFor(userId) };
+  }
+
+  /** Quiet hours plus the zone they are judged in, so the settings screen can
+   *  name the clock it is actually using. */
+  async getQuietHoursState(
+    userId: string,
+  ): Promise<NotificationQuietHoursState> {
+    const [quietHours, zone] = await Promise.all([
+      this.getQuietHours(userId),
+      this.zoneFor(userId),
+    ]);
+    return { ...quietHours, zone };
+  }
+
+  private async zoneFor(userId: string): Promise<string | null> {
+    const zones = await this.deviceTokens
+      .timezonesForUsers([userId])
+      .catch(() => new Map<string, string>());
+    return zones.get(userId) ?? null;
+  }
+
   inbox(userId: string, limit = 50): Promise<InAppNotification[]> {
     return this.notifications.listForUser(userId, limit) as Promise<
       InAppNotification[]
@@ -120,12 +158,18 @@ export class NotificationsService {
 
   /**
    * Broadcast a notification to many users across all their devices. Per-user
-   * preference is honored; a best-effort inbox record is written; permanently
-   * failed tokens are pruned. Never throws into the caller's request path —
-   * which is exactly why it reports a {@link DeliveryOutcome}: a caller that
-   * records "told them" (the release queue) must be able to tell a real
-   * delivery from "no devices" or "every transport failed", neither of which
-   * would ever surface as an exception.
+   * preference and quiet hours are honored; a best-effort inbox record is
+   * written; permanently failed tokens are pruned. Never throws into the
+   * caller's request path — which is exactly why it reports a
+   * {@link DeliveryOutcome}: a caller that records "told them" (the release
+   * queue) must be able to tell a real delivery from "no devices" or "every
+   * transport failed", neither of which would ever surface as an exception.
+   *
+   * Quiet hours holds the BUZZ, not the record: a held user still gets the
+   * inbox row (so it's waiting for them in the morning) but no push, and counts
+   * as `suppressed`. Senders that retry on `delivered === 0` will therefore
+   * re-attempt after the window closes — correct for delivery, but they must
+   * dedupe their own inbox writes if they retry within the same night.
    */
   async notifyUsers(
     userIds: string[],
@@ -135,26 +179,55 @@ export class NotificationsService {
     const recipients = [...new Set(userIds)];
     if (!recipients.length) return { delivered: 0, suppressed: 0, failed: 0 };
 
+    // Only pay for the zone lookup when the category is actually quietable.
+    const quietable = !isQuietHoursExempt(category);
+    const zones = quietable
+      ? await this.deviceTokens
+          .timezonesForUsers(recipients)
+          .catch(() => new Map<string, string>())
+      : new Map<string, string>();
+
     const allowed: string[] = [];
     let suppressed = 0;
+    let zoneless = 0;
     const now = new Date().toISOString();
+    const collapseKey = payload.data.collapseKey;
     for (const userId of recipients) {
       const prefs = await this.getPrefs(userId).catch(() => null);
       if (prefs && prefs[category] === false) {
         suppressed += 1;
         continue;
       }
-      allowed.push(userId);
-      void this.notifications
-        .append({
-          user: userId,
-          type: payload.data.kind,
-          title: payload.title,
-          body: payload.body,
-          data: flattenData(payload.data),
-          createdAt: now,
-        })
-        .catch(() => undefined);
+      if (quietable && !zones.has(userId)) zoneless += 1;
+      const held = quietable && (await this.isQuietNow(userId, zones));
+      if (!held) allowed.push(userId);
+      else suppressed += 1;
+      const row = {
+        user: userId,
+        type: payload.data.kind,
+        title: payload.title,
+        body: payload.body,
+        data: flattenData(payload.data),
+        createdAt: now,
+      };
+      // A held send reports zero delivered, so retrying senders come back for
+      // the same logical event. `collapseKey` is the sender saying "this is the
+      // same notification", so it doubles as the inbox dedupe key and stops a
+      // held notice stacking one identical row per attempt.
+      void (
+        collapseKey
+          ? this.notifications.appendOnce(row, collapseKey)
+          : this.notifications.append(row)
+      ).catch(() => undefined);
+    }
+    // Fail-open is invisible unless it is counted. Unlike the release sweep,
+    // which holds a zoneless user and retries later, this path is the LAST word
+    // for senders that never retry: failing closed here would permanently drop
+    // a DM rather than delay it. So we send, and log the population instead.
+    if (zoneless) {
+      this.log.warn(
+        `Quiet hours: ${zoneless} of ${recipients.length} recipient(s) had no resolvable timezone; sent regardless.`,
+      );
     }
     if (!allowed.length) return { delivered: 0, suppressed, failed: 0 };
 
@@ -183,6 +256,56 @@ export class NotificationsService {
       }),
     );
     return { delivered, suppressed, failed };
+  }
+
+  /**
+   * Whether this user is inside their quiet window right now.
+   *
+   * Fails OPEN at every step — unreadable prefs, an unknown zone, a bad zone id
+   * all mean "send".
+   *
+   * The release sweep makes the opposite call for the same question, and the
+   * difference is retry: it HOLDS a zoneless user and comes back later, so
+   * failing closed there costs a delay. Here there is no later. A held DM is
+   * dropped, not deferred, because the sender never asks again. Callers count
+   * the zoneless population per batch so this stays measurable rather than
+   * silently benign.
+   */
+  private async isQuietNow(
+    userId: string,
+    zones: Map<string, string>,
+  ): Promise<boolean> {
+    // Zone first: it's already in memory from the batched lookup, and no zone
+    // means the answer is "send" regardless of what the window says — so this
+    // spares a per-recipient read for every user without a registered device.
+    const zone = zones.get(userId);
+    if (!zone) return false;
+    const minutes = localMinutes(zone, Date.now());
+    if (minutes === null) return false;
+    const quiet = await this.getQuietHours(userId).catch(() => null);
+    if (!quiet?.enabled) return false;
+    return isWithinQuietHours(quiet, minutes);
+  }
+}
+
+/** Minutes since local midnight in an IANA zone, or null when the zone id is
+ *  unusable (so the caller can fail open rather than guess). */
+function localMinutes(timeZone: string, now: number): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(now));
+    const at = (type: string) => parts.find((p) => p.type === type)?.value;
+    const h = Number(at('hour'));
+    const m = Number(at('minute'));
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+    // `en-GB` renders midnight as 24 in some runtimes; normalize to 0.
+    return (h % 24) * 60 + m;
+  } catch {
+    return null;
   }
 }
 
