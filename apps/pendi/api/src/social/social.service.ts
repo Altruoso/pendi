@@ -23,6 +23,10 @@ import { AvailabilityService } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import {
+  notifyFriendChange,
+  type FriendNoticeKind,
+} from '../notifications/friend-notice';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -93,34 +97,20 @@ export class SocialService {
     return { ok: true };
   }
 
-  /** Notify the other party of a friend request / acceptance (best-effort). */
-  private async pushFriend(
+  /** Notify the other party of a friend request / acceptance (best-effort).
+   *  Shared with the circles invite flow, which opens the same friendship. */
+  private pushFriend(
     recipientId: string,
     actorId: string,
-    kind: 'friendRequest' | 'friendAccepted',
+    kind: FriendNoticeKind,
   ): Promise<void> {
-    if (!this.notifications) return;
-    try {
-      const actor = await this.users.publicById(actorId);
-      const who = actor?.name || 'Someone';
-      await this.notifications.notifyUsers(
-        [recipientId],
-        {
-          title:
-            kind === 'friendAccepted'
-              ? `${who} accepted your request`
-              : `${who} wants to connect`,
-          body:
-            kind === 'friendAccepted'
-              ? "You're connected on Pendi 🧡"
-              : 'Tap to see their request.',
-          data: { kind, actorId },
-        },
-        'friendRequests',
-      );
-    } catch {
-      /* best-effort */
-    }
+    return notifyFriendChange(
+      this.notifications,
+      this.users,
+      recipientId,
+      actorId,
+      kind,
+    );
   }
 
   async friends(userId: string): Promise<FriendEdge[]> {
@@ -270,7 +260,45 @@ export class SocialService {
     this.realtime?.emitToUsers([userId, req.friendUserId], {
       type: 'meetups.changed',
     });
+    void this.pushMeetup(req.friendUserId, userId, meetup.id, {
+      title: (who) => `${who} would like to plan something`,
+      body: `${req.title} on ${req.date}, ${req.start}. Yours to answer.`,
+    });
     return wire;
+  }
+
+  /**
+   * A plan being made with another person: proposed, or answered. Rides the
+   * `planTogether` category with the `planTogether` kind, carrying the meetup
+   * id as `entityId` so a tap opens the invite itself, and collapsing per
+   * meetup so a fast back-and-forth leaves one notice.
+   */
+  private async pushMeetup(
+    recipientId: string,
+    actorId: string,
+    meetupId: string,
+    copy: { title: (who: string) => string; body: string },
+  ): Promise<void> {
+    if (!this.notifications || recipientId === actorId) return;
+    try {
+      const actor = await this.users.publicById(actorId);
+      await this.notifications.notifyUsers(
+        [recipientId],
+        {
+          title: copy.title(actor?.name || 'Someone'),
+          body: copy.body,
+          data: {
+            kind: 'planTogether',
+            actorId,
+            entityId: meetupId,
+            collapseKey: `meetup-${meetupId}`,
+          },
+        },
+        'planTogether',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async meetups(userId: string): Promise<Meetup[]> {
@@ -321,6 +349,12 @@ export class SocialService {
     if (!wire) throw new NotFoundException('Friend account missing');
     this.realtime?.emitToUsers([row.proposer, row.invitee], {
       type: 'meetups.changed',
+    });
+    void this.pushMeetup(row.proposer, userId, row.id, {
+      title: (who) => (accept ? `${who} is in` : `${who} cannot make that one`),
+      body: accept
+        ? `${row.title} is on your ${row.date} plan.`
+        : `Another time for ${row.title}.`,
     });
     return wire;
   }
