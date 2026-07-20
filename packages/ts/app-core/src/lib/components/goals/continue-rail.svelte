@@ -2,19 +2,24 @@
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import type { Pursuit, Rhythm, RhythmCategory, TrackedMedia } from '@pendi/types';
+	import type { Pursuit, PursuitKind, Rhythm, RhythmCategory, TrackedMedia } from '@pendi/types';
 	import { rankRhythms } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
 	import {
+		BookOpen,
 		Check,
+		CircleCheck,
 		Clapperboard,
 		Footprints,
 		Gamepad2,
+		GraduationCap,
 		Heart,
 		Home,
+		Infinity as InfinityIcon,
 		Palette,
 		Plus,
 		Sparkles,
+		Target,
 		TreePine,
 		Users
 	} from '@lucide/svelte';
@@ -24,15 +29,26 @@
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { computeBacklog, unitOf } from './media-backlog.js';
 
-	// The "Pick back up" rail: the open threads of a whole life, one small card
-	// each — a rhythm that has room today, a pursuit mid-way, the next episode
-	// of a show. Life first, media last and capped, so the top of the You tab
-	// reads as a day-and-wellbeing companion rather than a watchlist. Renders
-	// nothing at all when there's nothing to pick up (no empty chrome).
+	// The "Pick back up" rail: every open thread of a whole life, one small
+	// card each — each due rhythm, every pursuit that's underway (games and
+	// books included), the next episode of each tracked series, with a tail
+	// card into the Playlist when the backlog runs long. Life first, media
+	// last, so the top of the You tab reads as a day-and-wellbeing companion
+	// rather than a watchlist. Renders nothing at all when there's nothing to
+	// pick up (no empty chrome).
 
-	const RHYTHM_LIMIT = 2;
-	const PURSUIT_LIMIT = 2;
-	const MEDIA_LIMIT = 4;
+	let {
+		onMoreMedia
+	}: {
+		/** Opens the Playlist section below when the backlog overflows the rail. */
+		onMoreMedia?: () => void;
+	} = $props();
+
+	// Generous lane caps — DOM sanity, not curation. Media stays tighter so it
+	// can't crowd the first viewport; the tail "+N more" card is its doorway.
+	const RHYTHM_LIMIT = 24;
+	const PURSUIT_LIMIT = 24;
+	const MEDIA_LIMIT = 8;
 
 	let rhythms = $state<Rhythm[]>([]);
 	let pursuits = $state<Pursuit[]>([]);
@@ -52,26 +68,40 @@
 			.catch(() => {});
 	});
 
-	// Rhythms: the engine's canonical staleness ranking (due and near-due only);
-	// seeded suggestions carry no id and belong to the Rhythms section, not here.
+	// Rhythms: the engine's canonical staleness ranking (due and near-due
+	// only), asked for explicitly more than its default so a rich life is
+	// never silently sampled; seeded suggestions carry no id and belong to
+	// the Rhythms section, not here.
 	const rhythmCards = $derived(
-		rankRhythms(rhythms, localDateStr(), { limit: RHYTHM_LIMIT + 2 })
-			.filter((s) => s.rhythmId)
-			.slice(0, RHYTHM_LIMIT)
+		rankRhythms(rhythms, localDateStr(), { limit: RHYTHM_LIMIT }).filter((s) => s.rhythmId)
 	);
 
-	// Pursuits: active, mid-way, standalone. Media-linked ones are excluded
-	// (their next step is the episode card) and exams have their own cadence.
+	const backlog = $derived(
+		media.unavailable ? [] : computeBacklog(media.tracked, media.releases, media.pastReleases)
+	);
+	const mediaCards = $derived(backlog.slice(0, MEDIA_LIMIT));
+	const mediaOverflow = $derived(backlog.length - mediaCards.length);
+
+	// Units the watchlist mirrors one-way onto a linked pursuit (media →
+	// pursuit): a raw +1 here would be snapped back by the next episode or
+	// chapter toggle, and a caught-up series has nothing real to log. Those
+	// threads are represented by the media lane's backlog cards instead.
+	// Pages is NOT mirrored (the engine snaps episodes/chapters only), so a
+	// pages-unit book pursuit keeps its rail card even when media-linked.
+	const MIRRORED_UNITS: ReadonlySet<string> = new Set(['episodes', 'chapters']);
+
+	// Pursuits: every active one that's underway — standalone (any unit),
+	// plus media-linked ones whose unit the watchlist never mirrors (hours,
+	// percent, sessions: games and misc), exam practice alike.
 	const pursuitCards = $derived(
 		pursuits
-			.filter((p) => p.status === 'active' && !p.mediaId && !p.exam && p.progress.current > 0)
+			.filter(
+				(p) =>
+					p.status === 'active' &&
+					p.progress.current > 0 &&
+					(!p.mediaId || !MIRRORED_UNITS.has(p.progress.unit))
+			)
 			.slice(0, PURSUIT_LIMIT)
-	);
-
-	const mediaCards = $derived(
-		media.unavailable
-			? []
-			: computeBacklog(media.tracked, media.releases, media.pastReleases).slice(0, MEDIA_LIMIT)
 	);
 
 	const CATEGORY_ICON: Record<RhythmCategory, typeof Sparkles> = {
@@ -85,12 +115,28 @@
 		other: Sparkles
 	};
 
-	const lastDoneLine = (daysSince: number | undefined): string => {
-		if (daysSince == null) return 'Ready when you are';
-		if (daysSince === 0) return 'Done today';
-		if (daysSince === 1) return 'Last done yesterday';
-		if (daysSince < 14) return `Last done ${daysSince} days ago`;
-		return `Last done ${Math.round(daysSince / 7)} weeks ago`;
+	const KIND_ICON: Record<PursuitKind, typeof Sparkles> = {
+		'finish-game': Gamepad2,
+		'finish-show': Clapperboard,
+		'finish-book': BookOpen,
+		milestone: Target,
+		'one-off': CircleCheck,
+		eternal: InfinityIcon
+	};
+
+	/** Exam practice reads as study, whichever kind carries it. */
+	const pursuitIcon = (p: Pursuit): typeof Sparkles => (p.exam ? GraduationCap : KIND_ICON[p.kind]);
+
+	// The engine's `reason` is the canonical warm line (fact + category CTA,
+	// months tier included), but it leads with the label the card title
+	// already shows, joined by an em dash the interface never renders. Strip
+	// that known prefix by LENGTH, not by searching: a user label can itself
+	// contain " — ", and cutting at the first match would leak a label
+	// fragment plus an em dash into the subline.
+	const rhythmSubline = (reason: string, label: string): string => {
+		const prefix = `${label} — `;
+		const rest = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
+		return rest.charAt(0).toUpperCase() + rest.slice(1);
 	};
 
 	// One in-flight write per card, so a double-tap can't record twice.
@@ -174,39 +220,36 @@
 	imageUrl: string | undefined,
 	Icon: typeof Sparkles
 )}
-	<div class="flex w-44 shrink-0 snap-start flex-col rounded-xl border bg-card p-2">
-		<div class="flex min-w-0 items-center gap-2">
-			{#if imageUrl}
-				<img
-					src={imageUrl}
-					alt=""
-					loading="lazy"
-					class="size-9 shrink-0 rounded-md border object-cover"
-				/>
-			{:else}
-				<div
-					class="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground"
-				>
-					<Icon class="size-4" />
-				</div>
-			{/if}
+	<div class="flex w-40 shrink-0 snap-start flex-col overflow-hidden rounded-xl border bg-card">
+		{#if imageUrl}
+			<img src={imageUrl} alt="" loading="lazy" class="h-24 w-full border-b object-cover" />
+		{:else}
+			<div
+				class="flex h-24 w-full items-center justify-center border-b bg-muted text-muted-foreground"
+			>
+				<Icon class="size-8" strokeWidth={1.5} />
+			</div>
+		{/if}
+		<div class="flex min-w-0 flex-1 flex-col gap-2 p-2">
 			<div class="min-w-0">
 				<p class="line-clamp-1 text-xs leading-tight font-medium" {title}>{title}</p>
-				<p class="mt-0.5 truncate text-[10px] text-muted-foreground">{subline}</p>
+				<p class="mt-0.5 line-clamp-2 text-[10px] text-muted-foreground" title={subline}>
+					{subline}
+				</p>
 			</div>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				class="mt-auto h-10 w-full gap-1 text-xs"
+				{disabled}
+				aria-label={actionLabel}
+				{onclick}
+			>
+				{#if action === '+1'}<Plus class="size-3.5" />{:else}<Check class="size-3.5" />{/if}
+				{action}
+			</Button>
 		</div>
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			class="mt-2 h-9 w-full gap-1 text-xs"
-			{disabled}
-			aria-label={actionLabel}
-			{onclick}
-		>
-			{#if action === '+1'}<Plus class="size-3.5" />{:else}<Check class="size-3.5" />{/if}
-			{action}
-		</Button>
 	</div>
 {/snippet}
 
@@ -221,7 +264,7 @@
 			{#each rhythmCards as s (s.rhythmId)}
 				{@render card(
 					s.label,
-					lastDoneLine(s.daysSince),
+					rhythmSubline(s.reason, s.label),
 					'Did it',
 					`Mark ${s.label} done today`,
 					busy.has(s.rhythmId ?? ''),
@@ -239,7 +282,7 @@
 					busy.has(p.id),
 					() => void logPursuitUnit(p),
 					p.imageUrl,
-					Sparkles
+					pursuitIcon(p)
 				)}
 			{/each}
 			{#each mediaCards as item (item.t.id)}
@@ -254,9 +297,22 @@
 					busy.has(item.t.id),
 					() => void markNextEpisode(item.t, next),
 					item.t.imageUrl,
-					Clapperboard
+					unit === 'Ch' ? BookOpen : Clapperboard
 				)}
 			{/each}
+			{#if mediaOverflow > 0 && onMoreMedia}
+				<Button
+					type="button"
+					variant="outline"
+					class="flex h-auto w-40 shrink-0 snap-start flex-col items-center justify-center gap-1 self-stretch rounded-xl border-dashed bg-card text-muted-foreground hover:text-foreground"
+					aria-label={`Show ${mediaOverflow} more in your playlist`}
+					onclick={onMoreMedia}
+				>
+					<Plus class="size-5" />
+					<span class="text-xs font-medium">{mediaOverflow} more</span>
+					<span class="text-[10px]">In your playlist</span>
+				</Button>
+			{/if}
 		</div>
 	</div>
 {/if}
