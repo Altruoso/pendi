@@ -26,8 +26,7 @@
 	// container's scroll-aware hint (reading direction, not modality): the pill
 	// slides out the same way but KEEPS publishing --sysnav-inset-bottom, so page
 	// padding never jumps while it's merely tucked.
-	let { suppressed = false, tucked = false }: { suppressed?: boolean; tucked?: boolean } =
-		$props();
+	let { suppressed = false, tucked = false }: { suppressed?: boolean; tucked?: boolean } = $props();
 
 	// The account menu's open state + the values its trigger needs. The rich menu
 	// (body, native rows, handlers) lives in AccountMenu — the same component the

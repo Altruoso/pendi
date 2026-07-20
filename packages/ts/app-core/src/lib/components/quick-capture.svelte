@@ -113,9 +113,7 @@
 				<Input id="quick-capture-remind-at" type="datetime-local" bind:value={remindAt} />
 			</div>
 		{:else if kind === 'event'}
-			<p class="text-xs text-muted-foreground">
-				Opens today's plan with this ready to place.
-			</p>
+			<p class="text-xs text-muted-foreground">Opens today's plan with this ready to place.</p>
 		{/if}
 
 		<div class="flex justify-end gap-2">
