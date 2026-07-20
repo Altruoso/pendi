@@ -20,7 +20,8 @@
 		disconnectLive,
 		ensureOnboarded,
 		resetOnboardingStatus,
-		initStorePurchaseSync
+		initStorePurchaseSync,
+		createNavTuck
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
@@ -190,6 +191,14 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 640px)');
+
+	// Scroll-aware pill, same as the web/desktop AppShell — this mobile branch
+	// mounts its own NavPill (bypassing AppShell to keep the platform nav), so it
+	// has to opt in explicitly. It only ever moves the HTML pill: where the nav is
+	// the iOS 26 glass bar, NavPill renders no pill at all and simply ignores
+	// `tucked` — correct, since that bar is platform chrome drawn over the webview
+	// and stays put.
+	const navTuck = createNavTuck(() => IS_MOBILE && showNav);
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
@@ -229,7 +238,7 @@
 	{/if}
 	{@render children()}
 	{#if showNav}
-		<NavPill suppressed={overlay.open} />
+		<NavPill suppressed={overlay.open} tucked={navTuck.tucked} />
 	{/if}
 {:else}
 	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +
