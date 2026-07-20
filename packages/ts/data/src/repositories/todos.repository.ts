@@ -1,10 +1,44 @@
 import { ExamPlan, FocusSession, Reminder, Todo } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import type { DbHandle } from "../db-handle";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
+/** Just the slice of {@link ReminderRepository} the todo lifecycle needs. */
+export interface TodoLinkedReminders {
+  listByUser(userId: string): Promise<Reminder[]>;
+  createFor(userId: string, reminder: Omit<Reminder, "id">): Promise<Reminder>;
+  removeByEntity(
+    userId: string,
+    kind: NonNullable<Reminder["entityRef"]>["kind"],
+    id: string,
+  ): Promise<void>;
+}
+
+/**
+ * A todo patch, plus the one field that must be able to say "cleared".
+ * `remindAt` is re-declared rather than intersected: an intersection would
+ * narrow `string | null` back to `string`, which is the whole bug.
+ */
+export type TodoPatch = Omit<Partial<Omit<Todo, "id">>, "remindAt"> & {
+  /** `null` = the user cleared the time (drop the cue); absent = unchanged. */
+  remindAt?: string | null;
+};
+
 export class TodoRepository extends BaseRepository {
   protected tableName = "todo";
+
+  /**
+   * The linked-reminder collaborator. Optional so a caller that only reads
+   * todos need not wire it, but every WRITE path in the product passes it —
+   * see the lifecycle note on {@link syncReminder}.
+   */
+  constructor(
+    handle: DbHandle,
+    private readonly reminders?: TodoLinkedReminders,
+  ) {
+    super(handle);
+  }
 
   async createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo> {
     const created = await this.create({ ...todo, user: userId });
@@ -14,7 +48,8 @@ export class TodoRepository extends BaseRepository {
   async patch(
     userId: string,
     id: string,
-    data: Partial<Omit<Todo, "id">>,
+    data: TodoPatch,
+    opts?: { emailReminder?: boolean },
   ): Promise<Todo | null> {
     await this.db.query(
       `UPDATE todo MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
@@ -25,7 +60,9 @@ export class TodoRepository extends BaseRepository {
       { tid: id, uid: userId },
     );
     const parsed = Todo.safeParse(this.plain(rows?.[0]));
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) return null;
+    await this.syncReminder(userId, parsed.data, data, opts?.emailReminder);
+    return parsed.data;
   }
 
   async remove(userId: string, id: string): Promise<void> {
@@ -33,6 +70,60 @@ export class TodoRepository extends BaseRepository {
       `DELETE todo WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       { tid: id, uid: userId },
     );
+    // A deleted todo's reminder has nothing left to point at, and would fire
+    // naming something that no longer exists.
+    await this.reminders?.removeByEntity(userId, "todo", id);
+  }
+
+  /**
+   * Keep a todo's linked reminder honest. This lives HERE, in the data layer,
+   * rather than in the HTTP controller, because the controller is only one of
+   * the doors: the AI chat tools (`update_todo` / `remove_todo`) write straight
+   * through this repository, so a lifecycle enforced one level up would be
+   * bypassed entirely by "Pendi, I paid that bill" — the reminder would stay
+   * pending and buzz hours later for finished work. One crossing point, one
+   * rule, so the manual form and the tool cannot drift (see AI.md).
+   *
+   * Three transitions matter:
+   * - completed → drop the cue; there is nothing left to remind about.
+   * - `remindAt` cleared (explicit null) → drop the cue; the user removed it.
+   * - `remindAt` moved → replace the cue, so it fires at the new instant and
+   *   not the old one. The message is rebuilt too, in case the title or
+   *   deadline moved with it.
+   *
+   * Re-opening a todo does NOT resurrect a cue: its instant has passed, and
+   * choosing a new one would be inventing a time the user never picked.
+   */
+  private async syncReminder(
+    userId: string,
+    todo: Todo,
+    patch: TodoPatch,
+    emailReminder?: boolean,
+  ): Promise<void> {
+    if (!this.reminders) return;
+    if (patch.status === "done" || patch.remindAt === null) {
+      await this.reminders.removeByEntity(userId, "todo", todo.id);
+      return;
+    }
+    if (!patch.remindAt) return;
+    // The email choice carries forward unless this patch restates it, so
+    // moving a time never silently downgrades how the reminder reaches you.
+    const existing = (await this.reminders.listByUser(userId)).find(
+      (r) => r.entityRef?.kind === "todo" && r.entityRef.id === todo.id,
+    );
+    await this.reminders.removeByEntity(userId, "todo", todo.id);
+    await this.reminders.createFor(userId, {
+      message:
+        todo.ifThen ??
+        (todo.deadline ? `${todo.title}, due ${todo.deadline}.` : todo.title),
+      dueAt: patch.remindAt,
+      email: emailReminder ?? existing?.email ?? false,
+      status: "pending",
+      priority: todo.priority,
+      notBefore: todo.notBefore,
+      entityRef: { kind: "todo", id: todo.id },
+      createdAt: new Date().toISOString(),
+    });
   }
 
   async listByUser(userId: string): Promise<Todo[]> {

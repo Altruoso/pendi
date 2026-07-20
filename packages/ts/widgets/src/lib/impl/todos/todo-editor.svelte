@@ -29,7 +29,10 @@
 			data: {
 				title: string;
 				deadline?: string;
-				remindAt?: string;
+				/** `null` = the user CLEARED the time. Distinct from absent, which
+				 *  means unchanged: sending undefined for a cleared field left the
+				 *  reminder standing and it fired anyway. */
+				remindAt?: string | null;
 				priority: number;
 				notBefore?: string;
 				emailReminder: boolean;
@@ -126,7 +129,9 @@
 			{
 				title: t,
 				deadline: deadline || undefined,
-				remindAt: remindAt ? new Date(remindAt).toISOString() : undefined,
+				// Editing an existing to-do with the field emptied is an explicit
+				// clear; on a NEW to-do there is nothing to clear, so leave it absent.
+				remindAt: remindAt ? new Date(remindAt).toISOString() : todo ? null : undefined,
 				priority,
 				notBefore: notBefore ? new Date(notBefore).toISOString() : undefined,
 				emailReminder: email,

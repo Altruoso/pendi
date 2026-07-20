@@ -11,16 +11,21 @@ jest.mock('../auth/auth.guard', () => ({
   CurrentUserId: () => () => undefined,
 }));
 
+import { TodoRepository } from '@pendi/data';
 import { TodosController } from './todos.controller';
 import { RemindersService } from './reminders.service';
 
 /**
- * A reminder must never outlive the thing it points at. Both of these used to
- * drift, and both turn a cue the user asked for into a nag: an edited time left
- * the old reminder standing, and finishing a to-do left its reminder pending,
- * so it fired for work already done.
+ * A reminder must never outlive the thing it points at.
+ *
+ * These target the REPOSITORY, not the controller, because that is where the
+ * rule lives — and it lives there precisely because the HTTP form is only one
+ * door. The AI chat tools (`update_todo` / `remove_todo`) write straight
+ * through this repository, so a lifecycle enforced in the controller would be
+ * bypassed by "Pendi, I paid that bill" and the reminder would buzz hours
+ * later for finished work. One crossing point, one rule.
  */
-describe('todo → reminder lifecycle', () => {
+describe('TodoRepository linked-reminder lifecycle', () => {
   const TODO = {
     id: 't1',
     title: 'Call the dentist',
@@ -32,7 +37,7 @@ describe('todo → reminder lifecycle', () => {
   function build(existing: Record<string, unknown>[] = []) {
     const created: Record<string, unknown>[] = [];
     const removed: [string, string, string][] = [];
-    const remindersRepo = {
+    const reminders = {
       listByUser: jest.fn(async () => existing),
       createFor: jest.fn(async (_u: string, r: Record<string, unknown>) => {
         created.push(r);
@@ -41,28 +46,30 @@ describe('todo → reminder lifecycle', () => {
       removeByEntity: jest.fn(async (u: string, kind: string, id: string) => {
         removed.push([u, kind, id]);
       }),
-      setStatus: jest.fn(async () => undefined),
     };
-    const todosRepo = {
-      patch: jest.fn(async (_u: string, _id: string, p: object) => ({
-        ...TODO,
-        ...p,
-      })),
-      remove: jest.fn(async () => undefined),
-    };
-    const ctrl = new TodosController(
-      todosRepo as never,
-      remindersRepo as never,
-      {} as never, // focus
-      {} as never, // examPlans
-      {} as never, // exams
+    // Every read of the todo row answers with the patch already applied, which
+    // is what the real SELECT-after-MERGE returns.
+    let patched: Record<string, unknown> = { ...TODO };
+    const query = jest.fn(
+      async (sql: string, vars: Record<string, unknown>) => {
+        if (sql.includes('MERGE')) {
+          patched = { ...patched, ...(vars.__data as object) };
+          return [[]];
+        }
+        if (sql.startsWith('SELECT')) return [[patched]];
+        return [[]];
+      },
     );
-    return { ctrl, created, removed, remindersRepo, todosRepo };
+    const repo = new TodoRepository(
+      { getDb: () => ({ query }) } as never,
+      reminders as never,
+    );
+    return { repo, created, removed, reminders };
   }
 
   it('rewrites the linked reminder when remindAt moves', async () => {
-    const { ctrl, created, removed } = build();
-    await ctrl.updateTodo('t1', { remindAt: '2026-07-30T09:00:00.000Z' }, 'u1');
+    const { repo, created, removed } = build();
+    await repo.patch('u1', 't1', { remindAt: '2026-07-30T09:00:00.000Z' });
     // Old cue gone, one new cue at the new instant. Not two.
     expect(removed).toEqual([['u1', 'todo', 't1']]);
     expect(created).toHaveLength(1);
@@ -72,54 +79,137 @@ describe('todo → reminder lifecycle', () => {
   });
 
   it('drops the pending reminder when the to-do is completed', async () => {
-    const { ctrl, created, removed } = build();
-    await ctrl.updateTodo('t1', { status: 'done' }, 'u1');
+    // The AI path: "Pendi, I paid the bill" reaches exactly this call.
+    const { repo, created, removed } = build();
+    await repo.patch('u1', 't1', { status: 'done' });
     expect(removed).toEqual([['u1', 'todo', 't1']]);
-    // Nothing re-created: the work is finished, so there is nothing to cue.
+    expect(created).toHaveLength(0);
+  });
+
+  it('drops the reminder when remindAt is explicitly CLEARED', async () => {
+    // `null` is the whole point of widening the field: absent means unchanged,
+    // so a cleared time used to be invisible on the wire and the cue survived.
+    const { repo, created, removed } = build();
+    await repo.patch('u1', 't1', { remindAt: null });
+    expect(removed).toEqual([['u1', 'todo', 't1']]);
     expect(created).toHaveLength(0);
   });
 
   it('does not resurrect a reminder when a to-do is re-opened', async () => {
     // The chosen instant has passed. Inventing a new one would be us picking a
     // time the user never picked.
-    const { ctrl, created } = build();
-    await ctrl.updateTodo('t1', { status: 'open' }, 'u1');
+    const { repo, created } = build();
+    await repo.patch('u1', 't1', { status: 'open' });
     expect(created).toHaveLength(0);
   });
 
   it('drops the reminder when the to-do is deleted', async () => {
-    const { ctrl, removed, todosRepo } = build();
-    await ctrl.deleteTodo('t1', 'u1');
-    expect(todosRepo.remove).toHaveBeenCalled();
+    const { repo, removed } = build();
+    await repo.remove('u1', 't1');
     expect(removed).toEqual([['u1', 'todo', 't1']]);
   });
 
   it('carries the email choice forward across a time change', async () => {
     // Moving a time is not a decision about how the reminder reaches you.
-    const { ctrl, created } = build([
+    const { repo, created } = build([
       { id: 'r-old', email: true, entityRef: { kind: 'todo', id: 't1' } },
     ]);
-    await ctrl.updateTodo('t1', { remindAt: '2026-07-30T09:00:00.000Z' }, 'u1');
+    await repo.patch('u1', 't1', { remindAt: '2026-07-30T09:00:00.000Z' });
     expect(created[0].email).toBe(true);
   });
 
-  it('lets an explicit emailReminder on the patch win', async () => {
-    const { ctrl, created } = build([
+  it('lets an explicit emailReminder win over the carried choice', async () => {
+    const { repo, created } = build([
       { id: 'r-old', email: true, entityRef: { kind: 'todo', id: 't1' } },
     ]);
-    await ctrl.updateTodo(
-      't1',
-      { remindAt: '2026-07-30T09:00:00.000Z', emailReminder: false },
+    await repo.patch(
       'u1',
+      't1',
+      { remindAt: '2026-07-30T09:00:00.000Z' },
+      { emailReminder: false },
     );
     expect(created[0].email).toBe(false);
   });
 
   it('leaves reminders alone on an unrelated edit', async () => {
-    const { ctrl, created, removed } = build();
-    await ctrl.updateTodo('t1', { title: 'Call the dentist back' }, 'u1');
+    const { repo, created, removed } = build();
+    await repo.patch('u1', 't1', { title: 'Call the dentist back' });
     expect(created).toHaveLength(0);
     expect(removed).toHaveLength(0);
+  });
+
+  it('is inert when no reminder collaborator is wired', async () => {
+    // A read-only construction must not explode on a write.
+    const query = jest.fn(async (sql: string) =>
+      sql.startsWith('SELECT') ? [[TODO]] : [[]],
+    );
+    const repo = new TodoRepository({ getDb: () => ({ query }) } as never);
+    await expect(
+      repo.patch('u1', 't1', { status: 'done' }),
+    ).resolves.toBeTruthy();
+    await expect(repo.remove('u1', 't1')).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * The controller keeps no lifecycle of its own; it forwards the two things the
+ * repository cannot infer from the row: the cleared-vs-unchanged distinction,
+ * and whether this request restated the email choice.
+ */
+describe('TodosController delegates the lifecycle', () => {
+  function build() {
+    const patch = jest.fn(
+      async (
+        _u: string,
+        _id: string,
+        _p: Record<string, unknown>,
+        _opts?: { emailReminder?: boolean },
+      ) => ({
+        id: 't1',
+        title: 'X',
+        status: 'open',
+        createdAt: '2026-07-01T00:00:00Z',
+      }),
+    );
+    const remove = jest.fn(async () => undefined);
+    const ctrl = new TodosController(
+      { patch, remove } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    return { ctrl, patch, remove };
+  }
+
+  it('passes an explicit null through so a cleared time clears the cue', async () => {
+    const { ctrl, patch } = build();
+    await ctrl.updateTodo('t1', { remindAt: null }, 'u1');
+    expect(patch.mock.calls[0][2]).toMatchObject({ remindAt: null });
+  });
+
+  it('reports no email decision when the request did not mention it', async () => {
+    // `emailReminder` has a schema default, so it is never absent after parsing
+    // — only the raw body can say whether the user actually restated it.
+    const { ctrl, patch } = build();
+    await ctrl.updateTodo('t1', { remindAt: '2026-07-30T09:00:00.000Z' }, 'u1');
+    expect(patch.mock.calls[0][3]).toEqual({ emailReminder: undefined });
+  });
+
+  it('forwards an email decision the request did make', async () => {
+    const { ctrl, patch } = build();
+    await ctrl.updateTodo(
+      't1',
+      { remindAt: '2026-07-30T09:00:00.000Z', emailReminder: true },
+      'u1',
+    );
+    expect(patch.mock.calls[0][3]).toEqual({ emailReminder: true });
+  });
+
+  it('deletes through the repository, which drops the cue', async () => {
+    const { ctrl, remove } = build();
+    await ctrl.deleteTodo('t1', 'u1');
+    expect(remove).toHaveBeenCalledWith('u1', 't1');
   });
 });
 

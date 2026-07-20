@@ -40,6 +40,8 @@ export {
   ReminderRepository,
   FocusSessionRepository,
   ExamPlanRepository,
+  type TodoLinkedReminders,
+  type TodoPatch,
 } from "./repositories/todos.repository";
 export {
   FriendshipRepository,

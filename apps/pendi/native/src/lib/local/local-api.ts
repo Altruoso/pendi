@@ -647,8 +647,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		updateTodo: async (id: string, patch: Record<string, unknown>) => {
 			const p = patch as {
 				subtasks?: { id?: string; title: string; done: boolean }[];
-				remindAt?: string;
-				status?: 'open' | 'done';
 				emailReminder?: boolean;
 			} & Record<string, unknown>;
 			const { emailReminder, ...fields } = p;
@@ -658,45 +656,17 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 						subtasks: fields.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
 					}
 				: fields;
-			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never);
+			// The linked reminder's lifecycle (complete/clear/move the cue) lives in
+			// TodoRepository, so it holds for this path, the hosted API, and the AI
+			// chat tools alike — nobody has to remember to mirror it.
+			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never, {
+				emailReminder
+			});
 			if (!updated) throw new Error('Todo not found');
-			// Mirror the hosted API's reminder lifecycle: finishing a to-do drops
-			// its pending cue (so it can't fire for done work), and moving remindAt
-			// rewrites the linked reminder rather than leaving it on the old
-			// instant. Re-opening does not resurrect a cue whose time has passed.
-			const t = updated as {
-				id: string;
-				title: string;
-				deadline?: string;
-				ifThen?: string;
-				priority?: number;
-				notBefore?: string;
-			};
-			if (p.status === 'done') {
-				await repos.reminders.removeByEntity(LOCAL_USER, 'todo', id);
-			} else if (p.remindAt) {
-				const existing = (await repos.reminders.listByUser(LOCAL_USER)).find(
-					(r) => r.entityRef?.kind === 'todo' && r.entityRef.id === id
-				);
-				await repos.reminders.removeByEntity(LOCAL_USER, 'todo', id);
-				await repos.reminders.createFor(LOCAL_USER, {
-					message: t.ifThen ?? (t.deadline ? `${t.title}, due ${t.deadline}.` : t.title),
-					dueAt: p.remindAt,
-					email: emailReminder ?? existing?.email ?? false,
-					status: 'pending',
-					priority: t.priority,
-					notBefore: t.notBefore,
-					entityRef: { kind: 'todo', id },
-					createdAt: nowIso()
-				} as never);
-			}
 			return updated;
 		},
-		deleteTodo: async (id: string) => {
-			await repos.todos.remove(LOCAL_USER, id);
-			// A deleted to-do's reminder has nothing left to point at.
-			await repos.reminders.removeByEntity(LOCAL_USER, 'todo', id);
-		},
+		// Drops the linked reminder too (repository-owned lifecycle).
+		deleteTodo: (id: string) => repos.todos.remove(LOCAL_USER, id),
 		getReminders: () => repos.reminders.listByUser(LOCAL_USER),
 		createReminder: (input: Record<string, unknown>) =>
 			repos.reminders.createFor(LOCAL_USER, {
