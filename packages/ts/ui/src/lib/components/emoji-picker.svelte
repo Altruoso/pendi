@@ -7,7 +7,6 @@
 	import { Search } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import * as Popover from '$lib/components/ui/popover/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
 	import { unicodeEmoji } from '$lib/unicode-emoji.svelte.js';
 
 	let {

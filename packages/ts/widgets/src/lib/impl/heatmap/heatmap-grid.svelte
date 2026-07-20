@@ -87,7 +87,7 @@
 
 	function onGridKey(e: KeyboardEvent) {
 		if (!onPick || flatCells.length === 0) return;
-		let next = activeIdx;
+		let next: number;
 		switch (e.key) {
 			case 'ArrowUp':
 				next = activeIdx - 1;
