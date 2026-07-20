@@ -29,6 +29,7 @@
 		peekOnboardingDraft,
 		clearOnboardingDraft
 	} from '$lib/onboarding-draft.js';
+	import { pollVerificationClaim } from '$lib/verification-claim.js';
 
 	// Build first, save later. A fresh visitor walks the narrative acts (who you
 	// are → what you do → what you have → a first look at a REAL generated day)
@@ -529,34 +530,81 @@
 
 	// When email verification is required (prod), signup creates no session, so
 	// we can't finish the save yet — gate on a verify-email screen instead. The
-	// draft keeps everything built; verifying then logging in resumes at the end.
+	// draft keeps everything built either way.
+	//
+	// That screen used to be the end of the road: verify, come back, log in, and
+	// only then finish — three context switches and a re-auth at the moment
+	// someone has just built their whole setup. So while it's up we quietly poll
+	// the claim the signup handed back (see verification-claim.ts). The moment
+	// the link is opened, on this device or their phone, the session lands here
+	// and the finishing save runs itself. Nothing is retyped.
+	//
+	// The manual path is untouched and always visible: verifying and logging in
+	// resumes at the finish exactly as before. If polling times out or can't
+	// reach the server we say so plainly and hand it back.
 	let awaitingVerification = $state(false);
 	let signupEmail = $state('');
 	let resending = $state(false);
 	let resent = $state(false);
+	// The poll stopped without a session (timed out, claim lapsed, or the server
+	// was unreachable). Purely a copy switch: the manual path was already there.
+	let verificationPollStopped = $state(false);
+
+	// The account now exists and a session is in hand — from a signup that signed
+	// us straight in, or from the verification poll landing. Same continuation
+	// either way, so both callers share it.
+	function onAccountEstablished() {
+		accountDone = true;
+		atAccount = false;
+		if (chatIntent) {
+			// A chat-fill detour: the trial next (chat rides the entitlement),
+			// then back to the act they left — the acts aren't done, so never
+			// the finishing save.
+			showTrial = true;
+		} else {
+			readyToSave = true;
+			// Account made → the post-setup trial slot (skippable,
+			// self-skipping), then the finishing save and the app.
+			runEndTrial();
+		}
+	}
 
 	async function onAccount(req: SignupRequest) {
 		// throws (e.g. email taken) → surfaced by AccountForm
 		const signedIn = await auth.signup(req);
 		if (signedIn) {
-			accountDone = true;
-			atAccount = false;
-			if (chatIntent) {
-				// A chat-fill detour: the trial next (chat rides the entitlement),
-				// then back to the act they left — the acts aren't done, so never
-				// the finishing save.
-				showTrial = true;
-			} else {
-				readyToSave = true;
-				// Account made → the post-setup trial slot (skippable,
-				// self-skipping), then the finishing save and the app.
-				runEndTrial();
-			}
+			onAccountEstablished();
 		} else {
 			signupEmail = req.email;
+			verificationPollStopped = false;
 			awaitingVerification = true;
 		}
 	}
+
+	// Wait for the verification click. Cancelled on unmount (or if the screen is
+	// left any other way) so a departed page never keeps polling.
+	$effect(() => {
+		if (!awaitingVerification) return;
+		const signal = { aborted: false };
+		void (async () => {
+			const outcome = await pollVerificationClaim({
+				signal,
+				redeem: (claim) => auth.redeemVerificationClaim(claim)
+			});
+			if (signal.aborted) return;
+			if (outcome === 'verified') {
+				awaitingVerification = false;
+				onAccountEstablished();
+			} else {
+				// timeout / expired / unavailable all mean the same thing to the
+				// person reading the screen: this tab stopped waiting.
+				verificationPollStopped = true;
+			}
+		})();
+		return () => {
+			signal.aborted = true;
+		};
+	});
 
 	async function resend() {
 		resending = true;
@@ -597,14 +645,31 @@
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
 			<p class="text-muted-foreground">
 				We sent a verification link to <span class="font-medium text-foreground">{signupEmail}</span
-				>. Click it to verify your email, then log in to finish saving your setup.
+				>. Open it on any device and we'll pick things up from here.
 			</p>
+			{#if verificationPollStopped}
+				<!-- The wait ended without a session. Never a failure to apologise
+				     for: the link still works, and the manual path was always here. -->
+				<p class="text-sm text-muted-foreground">
+					We've stopped watching for it on this page. Verify whenever you're ready, then log in and
+					your setup will be waiting.
+				</p>
+			{:else}
+				<p class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+					<span
+						class="size-3 shrink-0 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+						aria-hidden="true"
+					></span>
+					Waiting for that link. You can leave this page open.
+				</p>
+			{/if}
 			<p class="text-sm text-muted-foreground">
-				Everything you built is kept safe on this device. Log in after verifying and you'll pick up
-				right where you left off.
+				Everything you built is kept safe on this device either way.
 			</p>
 			<div class="flex flex-wrap items-center gap-3 pt-2">
-				<Button href={resolve('/login')}>Go to log in</Button>
+				<Button variant={verificationPollStopped ? 'default' : 'outline'} href={resolve('/login')}>
+					Go to log in
+				</Button>
 				<Button variant="ghost" onclick={resend} disabled={resending}>
 					{resending ? 'Sending…' : 'Resend email'}
 				</Button>
