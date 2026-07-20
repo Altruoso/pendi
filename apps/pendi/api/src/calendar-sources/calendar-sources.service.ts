@@ -198,11 +198,11 @@ export class CalendarSourcesService {
    * Parse + replace the stored occurrences for one source, then stamp the
    * outcome so the settings row can be honest about what happened.
    *
-   * Replace-then-write (rather than a diff) is what makes "an event deleted
-   * upstream disappears here too" true: `upsertMany` alone can only add or
-   * update, so a stale row would survive forever. The window between the delete
-   * and the writes is the accepted cost — a re-sync is a background refresh, not
-   * a read path, and the next successful round restores everything.
+   * Replace (rather than a diff) is what makes "an event deleted upstream
+   * disappears here too" true: an upsert alone can only add or update, so a
+   * stale row would survive forever. `replaceForSource` does the delete and
+   * the write in ONE transaction, so there is no window where the calendar
+   * reads as empty — a failed refresh leaves the previous import standing.
    */
   private async ingest(
     userId: string,
@@ -228,23 +228,21 @@ export class CalendarSourcesService {
       );
     }
 
-    // The replace is not atomic — `upsertMany` issues one UPSERT per occurrence
-    // — so a DB error partway through leaves the stored occurrences deleted or
-    // half-written. If we let that throw past here, `stampSync` below never runs
-    // and the row keeps advertising the LAST round's `ok`/`eventCount` over data
-    // that is now empty: the settings surface would insist everything is fine
-    // while the user's calendar is blank. Stamp the failure instead, with an
-    // event count that matches what actually survived (nothing we can vouch for).
+    // `replaceForSource` swaps the whole set in ONE transaction, so a failure
+    // here leaves the PREVIOUS occurrences intact rather than a blank or
+    // half-written calendar — which matters most for an `ics_file` upload,
+    // since it has no next poll to heal it. We still stamp the failure: the
+    // stored events are stale but real, and saying so is the honest reading.
+    // `eventCount` stays at whatever the row already claimed, because that is
+    // what is actually in the database after a rolled-back write.
     try {
-      await this.events.deleteBySource(userId, source.id);
-      await this.events.upsertMany(userId, parsed);
+      await this.events.replaceForSource(userId, source.id, parsed);
     } catch (err) {
       return this.stampFailure(
         userId,
         source,
         'We read that calendar, but couldn’t save it just now — we’ll try again shortly.',
         err,
-        0,
       );
     }
 
@@ -270,10 +268,6 @@ export class CalendarSourcesService {
     source: CalendarSource,
     message: string,
     cause?: unknown,
-    /** Pass 0 when the failure happened DURING the write, so the row stops
-     *  claiming a count for occurrences that are no longer there. Omit when the
-     *  failure was upstream (fetch/parse) and the previous import is intact. */
-    eventCount?: number,
   ): Promise<CalendarSyncResult> {
     if (cause) {
       this.logger.warn(
@@ -285,13 +279,14 @@ export class CalendarSourcesService {
       lastSyncedAt: new Date().toISOString(),
       lastSyncStatus: 'error',
       lastSyncError: error,
-      ...(eventCount === undefined ? {} : { eventCount }),
     });
     return {
       source: stamped ?? { ...source, lastSyncStatus: 'error' },
-      // A failure upstream of the write leaves the previous import in place — a
-      // failed refresh should not empty the user's day.
-      eventCount: eventCount ?? stamped?.eventCount ?? source.eventCount ?? 0,
+      // Every failure path now leaves the previous import intact: fetch/parse
+      // errors never reach the write, and the write itself is a transaction
+      // that rolls back. So the stored count is still accurate — a failed
+      // refresh must not empty the user's day, nor claim it did.
+      eventCount: stamped?.eventCount ?? source.eventCount ?? 0,
       status: 'error',
       error,
     };

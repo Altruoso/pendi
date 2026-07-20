@@ -4,6 +4,7 @@ import {
   ExternalEvent,
   type CalendarSyncStatus,
 } from "@pendi/types";
+import { RecordId } from "surrealdb";
 import { BaseRepository } from "../base.repository";
 import { bytesToBase64 } from "../internal/base64";
 
@@ -259,6 +260,43 @@ export class ExternalEventRepository extends BaseRepository {
     return (rows ?? [])
       .map((r) => ExternalEvent.safeParse(this.plain(r)))
       .flatMap((p) => (p.success ? [p.data] : []));
+  }
+
+  /**
+   * ATOMIC re-sync: swap a source's whole occurrence set in one transaction.
+   *
+   * The obvious spelling — `deleteBySource` then `upsertMany` — is two round
+   * trips with a hole between them: a crash or DB error after the delete
+   * leaves the calendar empty or half-written. For a polled `ics_url` the next
+   * round heals it, but an `ics_file` upload has no next round, so the user's
+   * imported events would be silently gone until they re-uploaded. Folding
+   * both into one transaction means a reader either sees the entire previous
+   * set or the entire new one, never neither.
+   *
+   * The DELETE runs first *inside* the transaction, so a plain INSERT cannot
+   * collide on the composite id and no ON DUPLICATE clause is needed. Sending
+   * the rows as a single array param also collapses what `upsertMany` did in
+   * N round trips into one statement — at the 5k-per-source cap that is the
+   * difference between a long chatty write and a single one.
+   */
+  async replaceForSource(
+    userId: string,
+    sourceId: string,
+    events: Omit<ExternalEvent, "id">[],
+  ): Promise<number> {
+    const rows = events.map((e) => ({
+      ...e,
+      user: userId,
+      id: new RecordId("external_event", [e.sourceId, e.uid]),
+    }));
+    await this.db.query(
+      `BEGIN TRANSACTION;
+       DELETE external_event WHERE sourceId = $sid AND ${USER_WHERE};
+       ${rows.length ? "INSERT INTO external_event $rows;" : ""}
+       COMMIT TRANSACTION;`,
+      { sid: sourceId, uid: userId, rows },
+    );
+    return events.length;
   }
 
   /** Drop every occurrence of one source — the re-sync reset and the
