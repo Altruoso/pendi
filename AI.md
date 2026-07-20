@@ -101,7 +101,10 @@ professional. Follow them for any UI change. In short:
   viewport so the page stops scrolling) must subtract it, e.g.
   `h-[calc(100dvh-var(--app-chrome-top,0px)-env(safe-area-inset-top))]`; it is 0 when
   nothing is showing and unset where the shell drops the chrome, so the fallback is the
-  no-chrome height to the pixel.
+  no-chrome height to the pixel. Subtract it unconditionally: "the shell hides the chrome
+  on this route" is never a reason to skip it, because the two shells gate chrome
+  differently (web matches an EXACT `authRoutes` list, native matches path prefixes), so a
+  route exempt on one is often not exempt on the other.
   The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
   conversations `/social/f|c/*`) and the app shell suppresses it while a modal is open
   (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the pill component
