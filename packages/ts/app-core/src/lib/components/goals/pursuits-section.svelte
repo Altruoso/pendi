@@ -343,7 +343,7 @@
 					<EmptyState
 						icon={Flag}
 						title="Pick something you'd love to finish"
-						description="A show, a game, a book, and Pendi will pace it with you. No streaks, no guilt, just a finish line worth reaching."
+						description="A show, a game, a book. Pendi will pace it with you. No streaks, no guilt, just a finish line worth reaching."
 					/>
 				{/if}
 

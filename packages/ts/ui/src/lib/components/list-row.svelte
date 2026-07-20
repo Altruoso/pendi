@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { HTMLAnchorAttributes } from 'svelte/elements';
+	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 	import { cn } from '$lib/utils.js';
 
 	// The one shared list-row anatomy used across the app: a leading
@@ -37,7 +37,11 @@
 		 */
 		wrap?: boolean;
 		class?: string;
-	} & Omit<HTMLAnchorAttributes, 'href' | 'onclick' | 'class' | 'title' | 'children'> = $props();
+		// `disabled` is picked in explicitly: the anchor attributes cover aria/data
+		// and a link's target/rel, but a row rendered as a button is the one case
+		// that needs to be switchable off, and they don't declare it.
+	} & Omit<HTMLAnchorAttributes, 'href' | 'onclick' | 'class' | 'title' | 'children'> &
+		Pick<HTMLButtonAttributes, 'disabled'> = $props();
 
 	const interactive = $derived(!!href || !!onclick);
 	const clamp = $derived(wrap ? '' : 'truncate');
@@ -54,7 +58,7 @@
 		// `border-color` is in the transition list because call sites tint the
 		// border on hover; without it the border snaps while the background fades.
 		interactive &&
-			'cursor-pointer transition-[background-color,border-color,transform] hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
+			'cursor-pointer transition-[background-color,border-color,transform] hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none motion-reduce:active:scale-100',
 		className
 	)}
 >
