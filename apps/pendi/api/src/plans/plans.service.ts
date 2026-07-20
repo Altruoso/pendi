@@ -2,6 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   BalanceDay,
+  CalendarSource,
   CycleActuals,
   GeneratedDayPlan,
   HealthSnapshot,
@@ -14,11 +15,14 @@ import type {
   ScheduleUpdateRequest,
   ScheduleVersion,
   DayOverride,
+  ExternalEvent,
 } from '@pendi/types';
 import {
   blockSlug,
   buildBaseSchedule,
   computeProjectAllocation,
+  externalEventOverrides,
+  isExternalEventUid,
   resolveSchedule,
   expandSchedule,
   effectiveAssignee,
@@ -31,6 +35,8 @@ import { ProfileRepository } from '../profile/profile.repository';
 import {
   CycleLogRepository,
   DayCopyRepository,
+  CalendarSourceRepository,
+  ExternalEventRepository,
   HealthSnapshotRepository,
   ProjectRepository,
   ProjectStepRepository,
@@ -88,6 +94,8 @@ export class PlansService {
     private readonly projectSteps: ProjectStepRepository,
     private readonly projectMembers: ProjectMemberRepository,
     private readonly cycleLogs: CycleLogRepository,
+    private readonly externalEvents: ExternalEventRepository,
+    private readonly calendarSources: CalendarSourceRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly planChanges: PlanChangeNotifier,
@@ -163,6 +171,22 @@ export class PlansService {
   }
 
   /**
+   * Ids of the calendars the user has switched ON. Events from a disabled
+   * source stay stored (re-enabling is instant and costs no re-sync) but must
+   * stop shaping the day — the Life-tab toggle promises exactly that, and the
+   * per-day event query keys only on `(user, date)`, so the filter has to
+   * happen here. A read failure yields an empty set, i.e. no imported anchors:
+   * a broken calendar read may quietly cost the day its meetings, never
+   * quietly reinstate a calendar the user turned off.
+   */
+  private async enabledCalendarSourceIds(userId: string): Promise<Set<string>> {
+    const sources = await this.calendarSources
+      .listByUser(userId)
+      .catch(() => [] as CalendarSource[]);
+    return new Set(sources.filter((s) => s.enabled !== false).map((s) => s.id));
+  }
+
+  /**
    * Resolve + expand one day (schedule + overrides → blocks + energy curve).
    * `refine` runs the copy generator (Claude when configured); skip it for
    * internal consumers (chat tools, free/busy intersection) that only need
@@ -205,6 +229,28 @@ export class PlansService {
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.overrides.byDate(userId, date);
+    // Imported external-calendar events become this day's FIXED ANCHORS — the
+    // same role commitments play (docs/SCHEDULING.md). They ride in as
+    // IN-MEMORY `add` overrides that are never written back: persisting them
+    // would feed them into the outbound .ics and echo every imported event
+    // straight back out of Pendi. `externalEventOverrides` also stamps the
+    // `extcal-` uid prefix the feed filters on, and honours the user's own
+    // `exclude` overrides so "not on my day today" still wins. Best-effort: a
+    // calendar read must never be able to break the day.
+    const externalOverrides = await this.externalEvents
+      .byUserAndDate(userId, date)
+      .then(async (events) =>
+        externalEventOverrides(events, {
+          excludedUids: new Set(
+            overrides.filter((o) => o.op === 'exclude').map((o) => o.uid),
+          ),
+          enabledSourceIds: await this.enabledCalendarSourceIds(userId),
+        }),
+      )
+      .catch(() => [] as DayOverride[]);
+    const dayOverrides = externalOverrides.length
+      ? [...overrides, ...externalOverrides]
+      : overrides;
     // Tomorrow's explicit wake (if any) lets tonight's bedtime back-plan.
     const nextWakeOverride = wakeOverrideOf(
       await this.overrides.byDate(userId, addDays(date, 1)).catch(() => []),
@@ -304,7 +350,7 @@ export class PlansService {
     const actuals = (
       await this.cycleLogs.byRange(userId, date, date).catch(() => [])
     ).find((a) => a.date === date);
-    const plan = expandSchedule(blocks, profile, date, weather, overrides, {
+    const plan = expandSchedule(blocks, profile, date, weather, dayOverrides, {
       releases,
       health,
       nextWakeOverride,
@@ -475,6 +521,33 @@ export class PlansService {
     for (const o of allOverrides) {
       byDate.set(o.date, [...(byDate.get(o.date) ?? []), o]);
     }
+    // Imported calendar time is real obligated time, so the balance lens must
+    // see it too — otherwise a week spent in meetings reads as wide open. One
+    // range read, then the same in-memory injection the single-day path uses.
+    const externalByDate = new Map<string, ExternalEvent[]>();
+    for (const e of await this.externalEvents
+      .byUserAndDateRange(userId, from, addDays(from, days - 1))
+      .catch(() => [] as ExternalEvent[])) {
+      externalByDate.set(e.date, [...(externalByDate.get(e.date) ?? []), e]);
+    }
+    // Same enabled-source gate as the single-day path: a calendar the user
+    // switched off must not shape the balance lens either, or the history
+    // would disagree with the days it summarizes.
+    const enabledSourceIds = await this.enabledCalendarSourceIds(userId);
+    const overridesFor = (date: string): DayOverride[] => {
+      const own = byDate.get(date) ?? [];
+      const ext = externalByDate.get(date);
+      if (!ext?.length) return own;
+      return [
+        ...own,
+        ...externalEventOverrides(ext, {
+          excludedUids: new Set(
+            own.filter((o) => o.op === 'exclude').map((o) => o.uid),
+          ),
+          enabledSourceIds,
+        }),
+      ];
+    };
     const out: BalanceDay[] = [];
     for (let i = 0; i < days; i++) {
       const date = addDays(from, i);
@@ -485,7 +558,7 @@ export class PlansService {
         profile,
         date,
         undefined,
-        byDate.get(date) ?? [],
+        overridesFor(date),
         { actuals: actualsByDate.get(date) },
       );
       if (plan.balance) {
@@ -531,14 +604,24 @@ export class PlansService {
     // a moved block done must never un-move it — and an explicit `null`
     // clears that key ("unmark it"). Nulls are transient request markers:
     // they are stripped here and never persisted.
-    let op = req.op;
+    //
+    // AN IMPORTED CALENDAR ANCHOR IS NEVER PERSISTED AS AN `add`. Its `add`
+    // lives only in memory (`externalEventOverrides`), so the client — which
+    // sees `recurring: false` and therefore sends `op: 'add'` for any this-day
+    // edit — would write a SECOND add for the same uid: the day would render
+    // the meeting twice forever, and the stored add would flow straight into
+    // the outbound feed, the exact echo the `extcal-` prefix exists to stop.
+    // A `modify` says the same thing correctly: `expandSchedule` layers it onto
+    // the in-memory add, and no add row is ever written for the uid.
+    const external = isExternalEventUid(req.uid);
+    let op = external && req.op === 'add' ? 'modify' : req.op;
     let patch = req.patch;
-    if (req.op === 'modify' || req.op === 'add') {
+    if (op === 'modify' || op === 'add') {
       const existing = (await this.overrides.byDate(userId, req.date)).find(
         (o) => o.uid === req.uid && o.op !== 'exclude',
       );
       if (existing) {
-        op = existing.op === 'add' ? 'add' : req.op;
+        op = existing.op === 'add' ? 'add' : op;
         patch = { ...existing.patch, ...req.patch };
       }
       patch = Object.fromEntries(
@@ -575,12 +658,31 @@ export class PlansService {
     return override;
   }
 
-  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
+  /** Remove a per-day override (undo a one-time add / revert a this-day change).
+   *
+   *  For an imported calendar anchor there is no row to remove — its `add` is
+   *  in-memory — so "take this off my day" is an `exclude`, which is what
+   *  `externalEventOverrides` reads and the only thing that can keep the anchor
+   *  off the day. Deleting nothing and reporting success would let the block
+   *  reappear behind a "Removed" toast. */
   async removeOverride(
     userId: string,
     date: string,
     uid: string,
   ): Promise<void> {
+    if (isExternalEventUid(uid)) {
+      await this.overrides.upsert(userId, {
+        id: `${date}:${uid}`,
+        date,
+        uid,
+        op: 'exclude',
+        source: 'user',
+        createdAt: new Date().toISOString(),
+      });
+      void this.availabilityNotifier.availabilityChanged(userId);
+      this.planChanges.dayChanged(userId, date);
+      return;
+    }
     await this.overrides.remove(userId, date, uid);
     void this.availabilityNotifier.availabilityChanged(userId);
     this.planChanges.dayChanged(userId, date);

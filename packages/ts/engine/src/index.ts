@@ -43,6 +43,7 @@ export * from "./pursuit-context.js";
 export * from "./health-context.js";
 export * from "./tracker-signals.js";
 export * from "./tracker-derive.js";
+export * from "./ics-parse.js";
 export { today, todayInTz, addDays, blockSlug } from "./time.js";
 
 /**

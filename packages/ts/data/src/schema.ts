@@ -69,6 +69,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS tracker SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS tracker_group SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS activity_counter SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS calendar_feed SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS calendar_source SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS external_event SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS plan_block_notice SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS plan_notice_run SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS availability_mark SCHEMALESS;
@@ -144,5 +147,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS tracker_group_user ON tracker_group FIELDS user;
     DEFINE INDEX IF NOT EXISTS activity_counter_key ON activity_counter FIELDS user, kind, ref, day;
     DEFINE INDEX IF NOT EXISTS activity_counter_user_kind_day ON activity_counter FIELDS user, kind, day;
+    DEFINE INDEX IF NOT EXISTS calendar_feed_token ON calendar_feed FIELDS token UNIQUE;
+    DEFINE INDEX IF NOT EXISTS calendar_source_user ON calendar_source FIELDS user;
+    DEFINE INDEX IF NOT EXISTS external_event_source_uid ON external_event FIELDS sourceId, uid UNIQUE;
+    DEFINE INDEX IF NOT EXISTS external_event_user_date ON external_event FIELDS user, date;
   `);
 }

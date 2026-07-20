@@ -82,6 +82,12 @@ const STATEMENTS: readonly string[] = [
   `DELETE meetup WHERE proposer = $uid OR invitee = $uid;`,
   `DELETE type::record('subscription', $uid);`,
   `DELETE ai_usage WHERE ${USER_WHERE};`,
+  // Calendar interop: drop the imported events first, then the sources they
+  // point at, then the outbound feed token (deleting the token is what revokes
+  // any calendar still subscribed to the departing user's plan).
+  `DELETE external_event WHERE ${USER_WHERE};`,
+  `DELETE calendar_source WHERE ${USER_WHERE};`,
+  `DELETE type::record('calendar_feed', $uid);`,
 ];
 
 /** All `$uid`-parameterized statements, ready to join into one query() call. */
@@ -144,4 +150,7 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "meetup",
   "subscription",
   "ai_usage",
+  "external_event",
+  "calendar_source",
+  "calendar_feed",
 ]);

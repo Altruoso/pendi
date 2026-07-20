@@ -1,6 +1,9 @@
 import type {
 	BalanceDay,
+	CreateCalendarSourceRequest,
 	CreatePursuitRequest,
+	ImportCalendarFileRequest,
+	UpdateCalendarSourceRequest,
 	FinishPushRequest,
 	HealthSnapshot,
 	LibraryItem,
@@ -103,6 +106,11 @@ export async function wipeLocalData(): Promise<void> {
 	await ensureNsDb(db, 'pendi', 'pendi');
 	await db.query('REMOVE DATABASE IF EXISTS pendi;');
 }
+
+/** ICS expansion horizon for an on-device import: enough past that today's plan
+ *  and recent reflection have their real anchors, a year ahead for planning. */
+const LOCAL_IMPORT_PAST_DAYS = 45;
+const LOCAL_IMPORT_FUTURE_DAYS = 400;
 
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
 	const [{ createRepositories, ensureNsDb, defineCoreSchema, bytesToBase64 }, engine] =
@@ -289,6 +297,108 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getFriends: async () => [],
 		getMeetups: async () => [],
 		calendarIcsUrl: () => serverOnly('Calendar feeds'),
+		// Calendar interop, local mode. Publishing a feed and polling a
+		// subscription URL both need a reachable server, so they stay serverOnly.
+		// FILE IMPORT DOES NOT: a user-picked .ics is parsed on-device with the
+		// shared `parseIcs` from @pendi/engine and written to the local
+		// external_event table, so local mode keeps the full import capability.
+		// Do NOT wrap importCalendarFile in serverOnly.
+		getCalendarFeed: () => serverOnly('Calendar feeds'),
+		rotateCalendarFeed: () => serverOnly('Calendar feeds'),
+		calendarFeedUrl: () => serverOnly('Calendar feeds'),
+		syncCalendarSource: () => serverOnly('Calendar subscription URLs'),
+		getCalendarSources: () => repos.calendarSources.listByUser(LOCAL_USER),
+		getExternalEvents: (from: string, to?: string) =>
+			repos.externalEvents.byUserAndDateRange(LOCAL_USER, from, to ?? from),
+		createCalendarSource: async (input: CreateCalendarSourceRequest) =>
+			repos.calendarSources.createFor(LOCAL_USER, {
+				kind: input.kind,
+				name: input.name,
+				enabled: input.enabled ?? true,
+				...(input.url ? { url: input.url } : {}),
+				...(input.timeZone ? { timeZone: input.timeZone } : {}),
+				createdAt: nowIso()
+			}),
+		updateCalendarSource: async (id: string, input: UpdateCalendarSourceRequest) => {
+			const updated = await repos.calendarSources.patch(LOCAL_USER, id, input);
+			if (!updated) throw new Error('Calendar not found');
+			return updated;
+		},
+		deleteCalendarSource: async (id: string) => {
+			// Events first: a source row that vanishes before its occurrences do
+			// would strand them as un-deletable anchors on every future day.
+			await repos.externalEvents.deleteBySource(LOCAL_USER, id);
+			await repos.calendarSources.remove(LOCAL_USER, id);
+		},
+		importCalendarFile: async (input: ImportCalendarFileRequest) => {
+			// The on-device import path, and the reason `parseIcs` lives in
+			// @pendi/engine rather than the API: a picked .ics must import with no
+			// server at all (AI.md — a capability is never gated on connectivity
+			// any more than on an LLM). Same parser, same repositories, same
+			// horizon the server uses.
+			const source = input.sourceId
+				? await repos.calendarSources.get(LOCAL_USER, input.sourceId)
+				: await repos.calendarSources.createFor(LOCAL_USER, {
+						kind: 'ics_file',
+						name: input.name?.trim() || 'Imported calendar',
+						enabled: true,
+						...(input.timeZone ? { timeZone: input.timeZone } : {}),
+						createdAt: nowIso()
+					});
+			if (!source) throw new Error('Calendar not found');
+			const profile = await repos.profiles.get(LOCAL_USER);
+			const today = todayStr();
+			try {
+				// On device the client zone (input.timeZone) is the device's own,
+				// and the source may already carry one from create; either beats the
+				// profile city, which is often un-geocoded. parseIcs falls back to the
+				// device host zone when all are absent — also correct here.
+				const timeZone = input.timeZone ?? source.timeZone ?? profile?.location?.timezone;
+				const events = engine.parseIcs(input.ics, {
+					sourceId: source.id,
+					// Recent past (so today's plan and the last month of reflection
+					// both have their real anchors) through a year ahead. An
+					// unbounded rule is infinite; expansion must always be bounded.
+					from: engine.addDays(today, -LOCAL_IMPORT_PAST_DAYS),
+					to: engine.addDays(today, LOCAL_IMPORT_FUTURE_DAYS),
+					...(timeZone ? { timeZone } : {})
+				});
+				// A file import REPLACES that source's occurrences: the picked file
+				// is the whole truth for it, so an event deleted upstream must
+				// disappear here rather than linger from the previous import.
+				await repos.externalEvents.deleteBySource(LOCAL_USER, source.id);
+				await repos.externalEvents.upsertMany(LOCAL_USER, events);
+				const stamped = await repos.calendarSources.stampSync(LOCAL_USER, source.id, {
+					lastSyncedAt: nowIso(),
+					lastSyncStatus: 'ok',
+					lastSyncError: '',
+					eventCount: events.length
+				});
+				return {
+					source: stamped ?? source,
+					eventCount: events.length,
+					status: 'ok' as const
+				};
+			} catch (e) {
+				// A malformed file is the user's calendar app being odd, not the
+				// user failing. Record it honestly on the source and hand the
+				// message back so the editor can say what happened, calmly.
+				const message = e instanceof Error ? e.message : 'That file could not be read.';
+				const stamped = await repos.calendarSources
+					.stampSync(LOCAL_USER, source.id, {
+						lastSyncedAt: nowIso(),
+						lastSyncStatus: 'error',
+						lastSyncError: message
+					})
+					.catch(() => null);
+				return {
+					source: stamped ?? source,
+					eventCount: 0,
+					status: 'error' as const,
+					error: message
+				};
+			}
+		},
 		// Deterministic re-tune judge: the same conflict-note heuristic the server
 		// floors to without a key — a manual edit that introduces a conflict is
 		// worth an AI re-tune. Resolves the day locally (no server round-trip).

@@ -1,5 +1,13 @@
 import { z } from "zod";
 import {
+  CalendarFeedResponse,
+  CalendarSource,
+  CalendarSourceList,
+  CalendarSyncResult,
+  ExternalEvent,
+  type CreateCalendarSourceRequest,
+  type ImportCalendarFileRequest,
+  type UpdateCalendarSourceRequest,
   AssessPlanResponse,
   AvatarUrlResponse,
   BalanceDay,
@@ -907,6 +915,90 @@ export class PendiClient {
   /** URL for the subscribable recurring calendar (fetch with the bearer token). */
   calendarIcsUrl(): string {
     return `${this.resolveBaseUrl()}/plans/calendar.ics`;
+  }
+
+  // ── Calendar interop: outbound feed ──────────────────────────────────────
+
+  /** Token-authenticated subscription URL for the user's plan — the value the
+   *  user pastes into another calendar app. Unlike {@link calendarIcsUrl} it
+   *  needs no bearer token (external clients can't send one); the token IS the
+   *  credential, so treat it as a secret and revoke by rotating. */
+  calendarFeedUrl(token: string): string {
+    return `${this.resolveBaseUrl()}/calendar/feed/${encodeURIComponent(token)}.ics`;
+  }
+
+  /** The user's feed token + ready-to-paste URL (minted on first read). */
+  async getCalendarFeed(): Promise<CalendarFeedResponse> {
+    return CalendarFeedResponse.parse(await this.json(`/calendar/feed`));
+  }
+
+  /** Mint a fresh token, instantly invalidating every existing subscriber. */
+  async rotateCalendarFeed(): Promise<CalendarFeedResponse> {
+    return CalendarFeedResponse.parse(
+      await this.post(`/calendar/feed/rotate`, {}),
+    );
+  }
+
+  // ── Calendar interop: inbound sources ────────────────────────────────────
+
+  /** The user's connected external calendars. */
+  async getCalendarSources(): Promise<CalendarSource[]> {
+    return CalendarSourceList.parse(await this.json(`/calendar-sources`))
+      .sources;
+  }
+
+  async createCalendarSource(
+    input: CreateCalendarSourceRequest,
+  ): Promise<CalendarSource> {
+    return CalendarSource.parse(await this.post(`/calendar-sources`, input));
+  }
+
+  async updateCalendarSource(
+    id: string,
+    input: UpdateCalendarSourceRequest,
+  ): Promise<CalendarSource> {
+    return CalendarSource.parse(
+      await this.patch(`/calendar-sources/${encodeURIComponent(id)}`, input),
+    );
+  }
+
+  async deleteCalendarSource(id: string): Promise<void> {
+    await this.del(`/calendar-sources/${encodeURIComponent(id)}`, {
+      allow404: true,
+    });
+  }
+
+  /** Import raw ICS text (a user-picked `.ics` file). Sends the document text
+   *  rather than multipart so the identical call works on-device with no
+   *  server — the local implementation parses it with the same
+   *  `parseIcs` from `@pendi/engine`. */
+  async importCalendarFile(
+    input: ImportCalendarFileRequest,
+  ): Promise<CalendarSyncResult> {
+    return CalendarSyncResult.parse(
+      await this.post(`/calendar-sources/import`, input),
+    );
+  }
+
+  /** Re-fetch a pollable source now. */
+  async syncCalendarSource(
+    id: string,
+    timeZone?: string,
+  ): Promise<CalendarSyncResult> {
+    return CalendarSyncResult.parse(
+      await this.post(
+        `/calendar-sources/${encodeURIComponent(id)}/sync`,
+        timeZone ? { timeZone } : {},
+      ),
+    );
+  }
+
+  /** Imported occurrences for a day (or an inclusive `from`..`to` range). */
+  async getExternalEvents(from: string, to?: string): Promise<ExternalEvent[]> {
+    const q = to ? `?from=${from}&to=${to}` : `?date=${from}`;
+    return z
+      .array(ExternalEvent)
+      .parse(await this.json(`/calendar-sources/events${q}`));
   }
 
   // ── Suggestions & media search ───────────────────────────────────────────

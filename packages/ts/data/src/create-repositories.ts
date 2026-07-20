@@ -84,6 +84,11 @@ import {
   SubscriptionRepository,
   TrialLedgerRepository,
 } from "./repositories/billing.repository";
+import {
+  CalendarFeedRepository,
+  CalendarSourceRepository,
+  ExternalEventRepository,
+} from "./repositories/calendar.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -146,6 +151,9 @@ export interface PendiRepositories {
   aiUsage: AiUsageRepository;
   accessCodes: AccessCodeRepository;
   billingConfig: BillingConfigRepository;
+  calendarFeeds: CalendarFeedRepository;
+  calendarSources: CalendarSourceRepository;
+  externalEvents: ExternalEventRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -213,5 +221,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     aiUsage: new AiUsageRepository(handle),
     accessCodes: new AccessCodeRepository(handle),
     billingConfig: new BillingConfigRepository(handle),
+    calendarFeeds: new CalendarFeedRepository(handle),
+    calendarSources: new CalendarSourceRepository(handle),
+    externalEvents: new ExternalEventRepository(handle),
   };
 }

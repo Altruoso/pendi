@@ -176,4 +176,10 @@ export {
   type TrialIncarnation,
   type TrialLedgerRow,
 } from "./repositories/billing.repository";
+export {
+  CalendarFeedRepository,
+  CalendarSourceRepository,
+  ExternalEventRepository,
+  type CalendarSyncStamp,
+} from "./repositories/calendar.repository";
 export { canonicalizeEmail } from "./canonical-email";

@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@pendi/types": "workspace:*",
+    "ical.js": "^2.2.1",
     "zod": "catalog:"
   },
   "devDependencies": {
