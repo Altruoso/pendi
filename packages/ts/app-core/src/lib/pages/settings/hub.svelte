@@ -9,7 +9,6 @@
 	import {
 		User,
 		HeartPulse,
-		CalendarDays,
 		Info,
 		KeyRound,
 		Palette,
@@ -21,8 +20,8 @@
 		Sunrise
 	} from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
-	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
+	import CalendarFeedRow from '$lib/components/settings/calendar-feed-row.svelte';
 	import { health } from '$lib/health.svelte.js';
 	import { notifications } from '$lib/notifications.svelte.js';
 	import { prefs, THEME_LABELS } from '$lib/prefs.svelte.js';
@@ -187,19 +186,9 @@
 	{/each}
 
 	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a
-	     server. On-device (no server, no pollable URL) it's hidden — and calling
-	     calendarIcsUrl() there throws, so this guard must wrap the href too. -->
+	     server. On-device (no server, no pollable URL) it's hidden — and the
+	     feed calls throw there, so this guard must wrap the row entirely. -->
 	{#if runtime.mode() !== 'on-device'}
-		<a
-			href={api.calendarIcsUrl()}
-			rel="external"
-			class="flex w-full items-center gap-3.5 p-3.5 text-left transition-colors hover:bg-muted/50"
-		>
-			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-				<CalendarDays class="size-[18px]" />
-			</span>
-			<p class="min-w-0 flex-1 truncate font-medium">Subscribe to your calendar</p>
-			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
-		</a>
+		<CalendarFeedRow />
 	{/if}
 </div>

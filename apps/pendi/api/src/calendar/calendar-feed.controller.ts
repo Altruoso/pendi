@@ -1,0 +1,100 @@
+import {
+  Controller,
+  Get,
+  HttpException,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import type { CalendarFeedResponse } from '@pendi/types';
+import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
+import {
+  CalendarFeedService,
+  FeedRateLimited,
+  feedUrlFrom,
+} from './calendar-feed.service';
+
+/**
+ * PUBLIC, DELIBERATELY UNGUARDED. Google's and Apple's subscription fetchers
+ * poll anonymously — they cannot send a bearer token or carry a session cookie —
+ * so a URL behind `AuthGuard` is subscribable in name only (it 401s the moment
+ * it leaves the browser). The per-user feed token IS the credential here.
+ *
+ * TWO RULES FOR ANYONE EDITING THIS FILE:
+ *  1. Never add `@CurrentUserId()` to this controller. It reads `req.userId`,
+ *     which only `AuthGuard` sets, and returns `''` — silently — when the guard
+ *     did not run. The user comes from the token, via the service, or nowhere.
+ *  2. An unknown or rotated-away token answers 404, never 401 and never a
+ *     distinct "expired". Any difference between "never existed" and "used to"
+ *     is an oracle for someone walking the token space.
+ */
+@Controller('calendar/feed')
+export class CalendarFeedPublicController {
+  constructor(private readonly feeds: CalendarFeedService) {}
+
+  @Get(':token.ics')
+  async feed(
+    @Param('token') token: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    let ics: string | null;
+    try {
+      ics = await this.feeds.renderByToken(token);
+    } catch (err) {
+      if (err instanceof FeedRateLimited) {
+        throw new HttpException(
+          'Slow down a little.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw err;
+    }
+    if (ics === null) throw new NotFoundException();
+
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    // INLINE, not attachment: subscription clients read the body in place, and
+    // `attachment` makes a browser download the file instead of previewing it.
+    res.setHeader('Content-Disposition', 'inline; filename="pendi.ics"');
+    // The URL is a capability. Keep it out of shared caches and search indexes.
+    res.setHeader('Cache-Control', 'private, max-age=900');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return ics;
+  }
+}
+
+/**
+ * Managing the feed — reading the URL to paste, and rotating it. These DO
+ * require a session; they hand out and revoke the capability the public route
+ * above honours.
+ */
+@Controller('calendar/feed')
+@UseGuards(AuthGuard)
+export class CalendarFeedController {
+  constructor(private readonly feeds: CalendarFeedService) {}
+
+  /** The user's token + ready-to-paste subscription URL (minted on first read). */
+  @Get()
+  async current(
+    @CurrentUserId() userId: string,
+    @Req() req: Request,
+  ): Promise<CalendarFeedResponse> {
+    const feed = await this.feeds.getOrCreate(userId);
+    return { ...feed, url: feedUrlFrom(req, feed.token) };
+  }
+
+  /** Mint a fresh token. Existing subscriptions stop resolving immediately —
+   *  this is the revoke button, so the UI confirms before calling it. */
+  @Post('rotate')
+  async rotate(
+    @CurrentUserId() userId: string,
+    @Req() req: Request,
+  ): Promise<CalendarFeedResponse> {
+    const feed = await this.feeds.rotate(userId);
+    return { ...feed, url: feedUrlFrom(req, feed.token, '/rotate') };
+  }
+}
