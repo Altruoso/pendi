@@ -63,6 +63,9 @@ import {
   AiUsageRepository,
   AccessCodeRepository,
   BillingConfigRepository,
+  CalendarFeedRepository,
+  CalendarSourceRepository,
+  ExternalEventRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -131,6 +134,9 @@ const simpleRepos = [
   AiUsageRepository,
   AccessCodeRepository,
   BillingConfigRepository,
+  CalendarFeedRepository,
+  CalendarSourceRepository,
+  ExternalEventRepository,
 ] as const;
 
 /**

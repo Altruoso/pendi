@@ -288,6 +288,19 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getFriends: async () => [],
 		getMeetups: async () => [],
 		calendarIcsUrl: () => serverOnly('Calendar feeds'),
+		// Calendar interop, local mode. Publishing a feed and polling a
+		// subscription URL both need a reachable server, so they stay serverOnly.
+		// FILE IMPORT DOES NOT: a user-picked .ics is parsed on-device with the
+		// shared `parseIcs` from @pendi/engine and written to the local
+		// external_event table, so local mode keeps the full import capability.
+		// Do NOT wrap importCalendarFile in serverOnly.
+		getCalendarFeed: () => serverOnly('Calendar feeds'),
+		rotateCalendarFeed: () => serverOnly('Calendar feeds'),
+		calendarFeedUrl: () => serverOnly('Calendar feeds'),
+		syncCalendarSource: () => serverOnly('Calendar subscription URLs'),
+		// Implemented locally by the calendar-sources agent (repositories +
+		// parseIcs are already wired for the embedded engine).
+		getCalendarSources: async () => [],
 		// Deterministic re-tune judge: the same conflict-note heuristic the server
 		// floors to without a key — a manual edit that introduces a conflict is
 		// worth an AI re-tune. Resolves the day locally (no server round-trip).
