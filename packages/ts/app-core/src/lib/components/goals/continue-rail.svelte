@@ -86,7 +86,9 @@
 	// pursuit): a raw +1 here would be snapped back by the next episode or
 	// chapter toggle, and a caught-up series has nothing real to log. Those
 	// threads are represented by the media lane's backlog cards instead.
-	const MIRRORED_UNITS: ReadonlySet<string> = new Set(['episodes', 'chapters', 'pages']);
+	// Pages is NOT mirrored (the engine snaps episodes/chapters only), so a
+	// pages-unit book pursuit keeps its rail card even when media-linked.
+	const MIRRORED_UNITS: ReadonlySet<string> = new Set(['episodes', 'chapters']);
 
 	// Pursuits: every active one that's underway — standalone (any unit),
 	// plus media-linked ones whose unit the watchlist never mirrors (hours,
@@ -127,11 +129,13 @@
 
 	// The engine's `reason` is the canonical warm line (fact + category CTA,
 	// months tier included), but it leads with the label the card title
-	// already shows, joined by an em dash the interface never renders; keep
-	// only the sentence after it.
-	const rhythmSubline = (reason: string): string => {
-		const i = reason.indexOf(' — ');
-		const rest = i >= 0 ? reason.slice(i + 3) : reason;
+	// already shows, joined by an em dash the interface never renders. Strip
+	// that known prefix by LENGTH, not by searching: a user label can itself
+	// contain " — ", and cutting at the first match would leak a label
+	// fragment plus an em dash into the subline.
+	const rhythmSubline = (reason: string, label: string): string => {
+		const prefix = `${label} — `;
+		const rest = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
 		return rest.charAt(0).toUpperCase() + rest.slice(1);
 	};
 
@@ -260,7 +264,7 @@
 			{#each rhythmCards as s (s.rhythmId)}
 				{@render card(
 					s.label,
-					rhythmSubline(s.reason),
+					rhythmSubline(s.reason, s.label),
 					'Did it',
 					`Mark ${s.label} done today`,
 					busy.has(s.rhythmId ?? ''),
@@ -297,16 +301,17 @@
 				)}
 			{/each}
 			{#if mediaOverflow > 0 && onMoreMedia}
-				<button
+				<Button
 					type="button"
-					class="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+					variant="outline"
+					class="flex h-auto w-40 shrink-0 snap-start flex-col items-center justify-center gap-1 self-stretch rounded-xl border-dashed bg-card text-muted-foreground hover:text-foreground"
 					aria-label={`Show ${mediaOverflow} more in your playlist`}
 					onclick={onMoreMedia}
 				>
 					<Plus class="size-5" />
 					<span class="text-xs font-medium">{mediaOverflow} more</span>
 					<span class="text-[10px]">In your playlist</span>
-				</button>
+				</Button>
 			{/if}
 		</div>
 	</div>
