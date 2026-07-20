@@ -28,6 +28,9 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { notifications } from '$lib/notifications.svelte.js';
+	import { prefs } from '$lib/prefs.svelte.js';
+	import { runtime } from '$lib/runtime.js';
 	import { consumeLifeIntent, lifeIntent, type LifeEditRequest } from '$lib/life-intent.svelte.js';
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
 	import { media } from '$lib/media-store.svelte.js';
@@ -101,6 +104,88 @@
 	const releases = $derived(
 		media.releases.filter((r) => group === 'all' || GROUP_KINDS[group].includes(r.kind))
 	);
+
+	// ── New-release heads-up invitation (opt-IN, asked once, in context) ───────
+	// Release pushes default OFF: a content broadcast should never arrive because
+	// of a schema default. The ask lives HERE, where tracking actually happens,
+	// and only once someone tracks something episodic (a movie you added years
+	// ago is not a reason to ask about new episodes).
+	const serverBacked = () => {
+		const m = runtime.mode();
+		return m === 'hosted' || m === 'self-hosted';
+	};
+	const EPISODIC_KINDS: MediaKind[] = ['anime', 'tv', 'manga', 'webtoon', 'fiction'];
+	const hasEpisodic = $derived(
+		media.tracked.some((t) => !t.completedAt && EPISODIC_KINDS.includes(t.kind))
+	);
+	let releaseNudgeOpen = $state(false);
+	let releaseNudgeBusy = $state(false);
+
+	const nudgeAnswered = $derived(
+		!!auth.user && prefs.current.releaseNudgeAnsweredFor.includes(auth.user.id)
+	);
+
+	function markNudgeAnswered() {
+		const id = auth.user?.id;
+		if (!id) return;
+		const seen = prefs.current.releaseNudgeAnsweredFor;
+		if (!seen.includes(id)) prefs.set('releaseNudgeAnsweredFor', [...seen, id]);
+	}
+
+	$effect(() => {
+		if (!hasEpisodic || nudgeAnswered || !serverBacked() || !auth.user) return;
+		// Someone who already switched this on in Settings should never be asked.
+		void (async () => {
+			try {
+				const p = await api.getNotificationPrefs();
+				if (p.mediaReleases) markNudgeAnswered();
+				else releaseNudgeOpen = true;
+			} catch {
+				/* offline or not signed in: just don't ask */
+			}
+		})();
+	});
+
+	async function answerReleaseNudge(enable: boolean) {
+		releaseNudgeBusy = true;
+		try {
+			if (!enable) {
+				markNudgeAnswered();
+				releaseNudgeOpen = false;
+				return;
+			}
+			const current = await api.getNotificationPrefs();
+			await api.setNotificationPrefs({ ...current, mediaReleases: true });
+			// The pref is saved from here on, so nothing below may claim the SAVE
+			// failed. A pref with no OS permission is a silent no-op, though, so ask
+			// for permission too and report what actually happened.
+			let granted = true;
+			try {
+				if (runtime.notifications()) {
+					granted = (await notifications.enableNativePush()) === 'registered';
+				} else if (notifications.webPushSupported() && !notifications.webEnabled) {
+					granted = await notifications.enableWebPush();
+				}
+			} catch {
+				granted = false;
+			}
+			if (granted) {
+				toast.success("You'll get a heads-up when something new lands.");
+				markNudgeAnswered();
+				releaseNudgeOpen = false;
+				return;
+			}
+			// Permission was declined or unavailable. Say so plainly, and leave the
+			// invitation UNANSWERED so it is still here once they allow it.
+			toast.info(
+				"Saved. Notifications are off in your device's system settings, so turn them on there to get it."
+			);
+		} catch {
+			toast.error("Couldn't save that. Try again.");
+		} finally {
+			releaseNudgeBusy = false;
+		}
+	}
 
 	// ── Game↔amenity cross-suggestion (one quiet chip, dismiss leaves no trace) ─
 	let amenitySuggestion = $state<{ title: string; tags: string[]; imageUrl?: string } | null>(null);
@@ -582,6 +667,38 @@
 			{/snippet}
 
 			<div class="space-y-5">
+				{#if releaseNudgeOpen}
+					<div
+						class="flex flex-col gap-3 rounded-xl border border-dashed p-4 sm:flex-row sm:items-center sm:justify-between"
+					>
+						<div class="min-w-0">
+							<p class="font-medium">Want a heads-up when something new lands?</p>
+							<p class="text-sm text-muted-foreground">
+								At most one note a day for titles you track. Nothing else changes.
+							</p>
+						</div>
+						<div class="flex shrink-0 gap-2">
+							<Button
+								type="button"
+								variant="ghost"
+								class="h-10"
+								disabled={releaseNudgeBusy}
+								onclick={() => answerReleaseNudge(false)}
+							>
+								No thanks
+							</Button>
+							<Button
+								type="button"
+								class="h-10"
+								disabled={releaseNudgeBusy}
+								onclick={() => answerReleaseNudge(true)}
+							>
+								Enable
+							</Button>
+						</div>
+					</div>
+				{/if}
+
 				{#if media.tracked.length}
 					<SegmentedControl
 						value={group}

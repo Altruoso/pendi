@@ -59,6 +59,7 @@ export class NotificationsService {
         p256dh: req.subscription.p256dh,
         auth: req.subscription.auth,
         deviceId: req.deviceId,
+        timezone: req.timezone,
       });
       return;
     }
@@ -68,6 +69,7 @@ export class NotificationsService {
         platform: req.platform,
         token: req.token,
         deviceId: req.deviceId,
+        timezone: req.timezone,
       });
     }
   }
@@ -108,28 +110,36 @@ export class NotificationsService {
     userId: string,
     payload: PushPayload,
     category: NotificationCategory,
-  ): Promise<void> {
+  ): Promise<DeliveryOutcome> {
     return this.notifyUsers([userId], payload, category);
   }
 
   /**
    * Broadcast a notification to many users across all their devices. Per-user
    * preference is honored; a best-effort inbox record is written; permanently
-   * failed tokens are pruned. Never throws into the caller's request path.
+   * failed tokens are pruned. Never throws into the caller's request path —
+   * which is exactly why it reports a {@link DeliveryOutcome}: a caller that
+   * records "told them" (the release queue) must be able to tell a real
+   * delivery from "no devices" or "every transport failed", neither of which
+   * would ever surface as an exception.
    */
   async notifyUsers(
     userIds: string[],
     payload: PushPayload,
     category: NotificationCategory,
-  ): Promise<void> {
+  ): Promise<DeliveryOutcome> {
     const recipients = [...new Set(userIds)];
-    if (!recipients.length) return;
+    if (!recipients.length) return { delivered: 0, suppressed: 0, failed: 0 };
 
     const allowed: string[] = [];
+    let suppressed = 0;
     const now = new Date().toISOString();
     for (const userId of recipients) {
       const prefs = await this.getPrefs(userId).catch(() => null);
-      if (prefs && prefs[category] === false) continue;
+      if (prefs && prefs[category] === false) {
+        suppressed += 1;
+        continue;
+      }
       allowed.push(userId);
       void this.notifications
         .append({
@@ -142,21 +152,41 @@ export class NotificationsService {
         })
         .catch(() => undefined);
     }
-    if (!allowed.length) return;
+    if (!allowed.length) return { delivered: 0, suppressed, failed: 0 };
 
     const tokens = await this.deviceTokens.listForUsers(allowed);
-    if (!tokens.length) return;
+    if (!tokens.length) return { delivered: 0, suppressed, failed: 0 };
 
+    let delivered = 0;
+    let failed = 0;
     await Promise.allSettled(
       tokens.map(async (row: DeviceTokenRow) => {
         const sender = this.senders[row.transport];
         if (!sender?.enabled) return;
-        const { prune } = await sender.send(row, payload);
-        if (prune)
-          await this.deviceTokens
-            .deleteByToken(row.token)
-            .catch(() => undefined);
+        try {
+          const { prune } = await sender.send(row, payload);
+          if (prune) {
+            failed += 1;
+            await this.deviceTokens
+              .deleteByToken(row.token)
+              .catch(() => undefined);
+            return;
+          }
+          delivered += 1;
+        } catch {
+          failed += 1;
+        }
       }),
     );
+    return { delivered, suppressed, failed };
   }
+}
+
+/** What actually happened to a broadcast. `delivered` counts devices a
+ *  transport accepted the push for — the only signal that means "they were
+ *  told". Zero delivered with a non-empty audience means nobody heard it. */
+export interface DeliveryOutcome {
+  delivered: number;
+  suppressed: number;
+  failed: number;
 }

@@ -17,14 +17,20 @@
 			desc: 'When someone wants to connect, or accepts you.'
 		},
 		{ key: 'circleInvites', title: 'Circle invites', desc: "When you're invited to a circle." },
-		{ key: 'stories', title: 'New stories', desc: 'When a connection shares a story.' }
+		{ key: 'stories', title: 'New stories', desc: 'When a connection shares a story.' },
+		{
+			key: 'mediaReleases',
+			title: 'New releases',
+			desc: 'A daily heads-up when titles you track have something new.'
+		}
 	];
 
 	let prefs = $state<NotificationPrefs>({
 		messages: true,
 		friendRequests: true,
 		circleInvites: true,
-		stories: true
+		stories: true,
+		mediaReleases: false
 	});
 	let loaded = $state(false);
 	let vapidAvailable = $state(false);

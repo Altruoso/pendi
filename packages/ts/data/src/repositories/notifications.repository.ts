@@ -11,6 +11,10 @@ export interface DeviceTokenRow {
   p256dh?: string;
   auth?: string;
   deviceId?: string;
+  /** The device's IANA zone, captured at registration — the reliable source for
+   *  "what time is it for this user" (profile location zones are only set on
+   *  the Open-Meteo geocoding path). */
+  timezone?: string;
   createdAt: string;
   lastSeenAt: string;
 }
@@ -19,7 +23,7 @@ export type RegisterDeviceInput = Pick<
   DeviceTokenRow,
   "transport" | "platform" | "token"
 > &
-  Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId">>;
+  Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId" | "timezone">>;
 
 /** Per-user device push tokens. The `token` column is UNIQUE; registration is
  *  a single atomic UPSERT keyed on it — updating (and re-homing to a new
@@ -50,6 +54,7 @@ export class DeviceTokenRepository extends BaseRepository {
         p256dh = $p256 ?? NONE,
         auth = $authKey ?? NONE,
         deviceId = $devId ?? NONE,
+        timezone = $tz ?? NONE,
         createdAt = createdAt ?? $now,
         lastSeenAt = $now
       WHERE token = $tok;`;
@@ -61,6 +66,7 @@ export class DeviceTokenRepository extends BaseRepository {
       p256: input.p256dh ?? null,
       authKey: input.auth ?? null,
       devId: input.deviceId ?? null,
+      tz: input.timezone ?? null,
       now,
     };
     // Concurrent same-token registrations can still trip SurrealDB's optimistic
@@ -101,6 +107,32 @@ export class DeviceTokenRepository extends BaseRepository {
       const row = this.toRow(r);
       return row ? [row] : [];
     });
+  }
+
+  /**
+   * Most-recently-seen device IANA zone per user (batched). Time-of-day
+   * sensitive sends resolve a user's wall clock from this when the profile
+   * location carries no `timezone` — which, on a Google-Places deployment, is
+   * nearly everyone. Users with no zone-carrying device are simply absent.
+   */
+  async timezonesForUsers(userIds: string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, timezone, lastSeenAt FROM device_token
+        WHERE user IN $ids AND timezone != NONE
+        ORDER BY lastSeenAt ASC;`,
+      { ids: userIds },
+    );
+    // Ascending order means the newest write per user lands last and wins.
+    const out = new Map<string, string>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.user !== "string" || typeof p.timezone !== "string") {
+        continue;
+      }
+      out.set(p.user, p.timezone);
+    }
+    return out;
   }
 
   /** Drop a single token (stale-token pruning). */

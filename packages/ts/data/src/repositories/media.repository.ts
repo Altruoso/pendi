@@ -1,4 +1,5 @@
 import { MediaRelease, TrackedMedia, localDayISO } from "@pendi/types";
+import { RecordId } from "surrealdb";
 import { BaseRepository } from "../base.repository";
 import type { DbHandle } from "../db-handle";
 import { ActivityCounterRepository } from "./activity-counter.repository";
@@ -201,6 +202,295 @@ export class TrackedMediaRepository extends BaseRepository {
       seen.set(`${t.provider}:${t.externalId}`, t);
     }
     return [...seen.values()];
+  }
+
+  /**
+   * Reverse lookup for the release-notification sweep: which users track each
+   * of these titles, with just enough state to decide whether to tell them.
+   * Batched — one query covers a whole sweep window.
+   *
+   * The WHERE matches the RAW columns (`provider IN … AND externalId IN …`) so
+   * the `tracked_media_unique` index can serve it; an earlier
+   * `string::concat(provider, ':', externalId) INSIDE $keys` was index-blind and
+   * forced a full table scan. That predicate is a cross-product superset, so the
+   * exact pairs are re-checked here. Completed rows are excluded in SQL to keep
+   * the payload small.
+   */
+  async usersTracking(
+    keys: Array<{ provider: string; externalId: string }>,
+  ): Promise<Map<string, TrackerOfMedia[]>> {
+    if (!keys.length) return new Map();
+    const wanted = new Set(keys.map((k) => `${k.provider}:${k.externalId}`));
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, provider, externalId, watchedEpisodes, completedAt, addedAt
+         FROM tracked_media
+        WHERE provider IN $providers AND externalId IN $eids
+          AND completedAt = NONE;`,
+      {
+        providers: [...new Set(keys.map((k) => k.provider))],
+        eids: [...new Set(keys.map((k) => k.externalId))],
+      },
+    );
+    const out = new Map<string, TrackerOfMedia[]>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.user !== "string") continue;
+      const key = `${String(p.provider)}:${String(p.externalId)}`;
+      if (!wanted.has(key)) continue; // cross-product leftover
+      const entry: TrackerOfMedia = {
+        userId: p.user,
+        watchedEpisodes: Array.isArray(p.watchedEpisodes)
+          ? p.watchedEpisodes.filter((n): n is number => typeof n === "number")
+          : [],
+        ...(typeof p.completedAt === "string"
+          ? { completedAt: p.completedAt }
+          : {}),
+        ...(typeof p.addedAt === "string" ? { addedAt: p.addedAt } : {}),
+      };
+      const list = out.get(key);
+      if (list) list.push(entry);
+      else out.set(key, [entry]);
+    }
+    return out;
+  }
+}
+
+/** One user's stake in a tracked title, as the release sweep needs it. */
+export interface TrackerOfMedia {
+  userId: string;
+  watchedEpisodes: number[];
+  completedAt?: string;
+  /** When they started tracking — a release that aired BEFORE this is old news
+   *  they opted into knowingly, never a notification. */
+  addedAt?: string;
+}
+
+/**
+ * One queued "tell this user about this release" delivery.
+ *
+ * NOTE there is deliberately no `id` field. This table is the first to use a
+ * COMPOSITE (array) record id, and the house `meta::id(id) AS id` idiom does not
+ * round-trip one: SurrealDB returns the id as an ARRAY, `BaseRepository.plain`
+ * joins it into `"u1:anilist:1:ep:5"`, and feeding that string back into
+ * `WHERE meta::id(id) IN $ids` matches nothing — silently, so a write appears to
+ * succeed while updating zero rows. (The join is also lossy: `releaseKey` itself
+ * contains a colon, so the string cannot even be parsed back apart.) Every query
+ * here therefore addresses rows by a RECONSTRUCTED {@link RecordId} built from
+ * the four identity columns, which round-trips exactly.
+ */
+export interface ReleaseNoticeRow {
+  user: string;
+  provider: string;
+  externalId: string;
+  /** Stable per-release discriminator (`ep:5`, `s1e5`, `release`) — NOT the
+   *  human label, which providers refine in place. */
+  releaseKey: string;
+  title: string;
+  label: string;
+  releaseAt: string;
+  status: "pending" | "sent";
+  createdAt: string;
+  sentAt?: string;
+  /** Failed/undeliverable attempts so far — drives the backoff that keeps
+   *  permanently-stuck rows from squatting at the head of the work-list. */
+  attempts?: number;
+  /** Not eligible for delivery before this instant (backoff parking). */
+  nextAttemptAt?: string;
+}
+
+/** The four columns that ARE the record id. */
+export type ReleaseNoticeKey = Pick<
+  ReleaseNoticeRow,
+  "user" | "provider" | "externalId" | "releaseKey"
+>;
+
+export type ReleaseNoticeInput = Omit<
+  ReleaseNoticeRow,
+  "status" | "createdAt" | "sentAt" | "attempts" | "nextAttemptAt"
+>;
+
+/**
+ * The durable delivery queue for new-release notifications. This is the source
+ * of truth for both "have we told this user" and "do we still owe them a
+ * telling" — deliberately NOT the cache: CacheService returns null on any
+ * Valkey error, silently drops failed writes, and degrades to a per-process Map
+ * when VALKEY_URL is unset, so cache-held markers would mean duplicate pushes
+ * on every replica and a full re-broadcast after any blip. Valkey stays the
+ * cross-replica TICK LOCK only (the billing reminders pattern).
+ *
+ * Rows are enqueued when a release goes live and flipped to `sent` only after a
+ * push is actually delivered, so a quiet-hours hold or a delivery failure can
+ * never drop a release the way a discovery-window re-scan could.
+ */
+export class ReleaseNoticeRepository extends BaseRepository {
+  protected tableName = "release_notice";
+
+  /** The identity columns, always selected explicitly — never `meta::id(id)`,
+   *  which cannot round-trip a composite id (see {@link ReleaseNoticeRow}). */
+  private static readonly FIELDS =
+    "user, provider, externalId, releaseKey, title, label, releaseAt, status, createdAt, sentAt, attempts, nextAttemptAt";
+
+  private toRow(row: unknown): ReleaseNoticeRow | null {
+    const p = this.plain(row);
+    if (!p || typeof p.user !== "string") return null;
+    return p as unknown as ReleaseNoticeRow;
+  }
+
+  /** Natural composite id: one notice per user per release, forever. Rebuilt
+   *  from the identity columns wherever a row must be addressed. */
+  private ridFor(n: ReleaseNoticeKey): RecordId {
+    return new RecordId(this.tableName, [
+      n.user,
+      n.provider,
+      n.externalId,
+      n.releaseKey,
+    ]);
+  }
+
+  /**
+   * Enqueue pending notices, skipping any that already exist in ANY status (an
+   * existing `sent` row IS the durable dedupe; an existing `pending` row is
+   * already owed). One read to find what's already there, then one INSERT for
+   * the genuinely new.
+   *
+   * The read is only an optimisation, never the safety net: two replicas can
+   * race between the SELECT and the INSERT (and the Valkey tick lock degrades to
+   * per-process when VALKEY_URL is unset). A batch INSERT that hits one
+   * duplicate aborts the WHOLE statement, losing the genuinely-new rows beside
+   * it, so a failed batch retries row by row and swallows only duplicates.
+   */
+  async enqueueMany(notices: ReleaseNoticeInput[]): Promise<void> {
+    if (!notices.length) return;
+    const byId = new Map<string, ReleaseNoticeInput>();
+    for (const n of notices) byId.set(String(this.ridFor(n)), n);
+    const rids = [...byId.values()].map((n) => this.ridFor(n));
+    const [existing] = await this.db.query<[Array<{ id: unknown }>]>(
+      `SELECT id FROM release_notice WHERE id IN $rids;`,
+      { rids },
+    );
+    for (const row of existing ?? []) byId.delete(String(row.id));
+    if (!byId.size) return;
+    const now = new Date().toISOString();
+    const fresh = [...byId.values()].map((n) => ({
+      id: this.ridFor(n),
+      ...n,
+      status: "pending" as const,
+      createdAt: now,
+      attempts: 0,
+    }));
+    try {
+      await this.db.query(`INSERT INTO release_notice $rows;`, { rows: fresh });
+    } catch {
+      for (const row of fresh) {
+        try {
+          await this.db.query(`INSERT INTO release_notice $row;`, { row });
+        } catch {
+          /* already there — that's the whole point of the guard */
+        }
+      }
+    }
+  }
+
+  /**
+   * Everything owed AND currently eligible, oldest first. Rows parked by
+   * {@link deferMany} are excluded until their backoff expires, so a user who
+   * can never be reached (no device, zone still unknown) cannot squat at the
+   * head of the ordering and starve everyone behind them.
+   */
+  async listPending(
+    limit = 5000,
+    now = new Date(),
+  ): Promise<ReleaseNoticeRow[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT ${ReleaseNoticeRepository.FIELDS} FROM release_notice
+        WHERE status = 'pending'
+          AND (nextAttemptAt = NONE OR nextAttemptAt <= $now)
+        ORDER BY createdAt ASC LIMIT $lim;`,
+      { lim: Math.max(1, Math.floor(limit)), now: now.toISOString() },
+    );
+    return (rows ?? []).flatMap((r) => {
+      const row = this.toRow(r);
+      return row ? [row] : [];
+    });
+  }
+
+  /**
+   * Flip a delivered batch to `sent` (only ever called after a real delivery).
+   * Addresses rows by reconstructed RecordId: the earlier
+   * `WHERE meta::id(id) IN $ids` form matched ZERO rows against a composite id,
+   * so nothing ever left `pending` and the same roll-up re-sent every sweep.
+   */
+  async markSent(keys: ReleaseNoticeKey[], sentAt: string): Promise<void> {
+    if (!keys.length) return;
+    await this.db.query(
+      `UPDATE $rids SET status = 'sent', sentAt = $sentAt, nextAttemptAt = NONE;`,
+      { rids: keys.map((k) => this.ridFor(k)), sentAt },
+    );
+  }
+
+  /** Park rows that could not be delivered this sweep, so they stop crowding
+   *  the head of the work-list. Same RecordId addressing as {@link markSent}. */
+  async deferMany(
+    keys: ReleaseNoticeKey[],
+    nextAttemptAt: string,
+    bumpAttempts: boolean,
+  ): Promise<void> {
+    if (!keys.length) return;
+    const set = bumpAttempts
+      ? "attempts = (attempts ?? 0) + 1, nextAttemptAt = $next"
+      : "nextAttemptAt = $next";
+    await this.db.query(`UPDATE $rids SET ${set};`, {
+      rids: keys.map((k) => this.ridFor(k)),
+      next: nextAttemptAt,
+    });
+  }
+
+  /** Drop rows we should never have owed (the user opted out after enqueue). */
+  async deleteMany(keys: ReleaseNoticeKey[]): Promise<void> {
+    if (!keys.length) return;
+    await this.db.query(`DELETE $rids;`, {
+      rids: keys.map((k) => this.ridFor(k)),
+    });
+  }
+
+  /** Most recent delivery instant per user (batched) — the cap's input. */
+  async lastSentAtForUsers(userIds: string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, sentAt FROM release_notice
+        WHERE user IN $ids AND status = 'sent'
+        ORDER BY sentAt ASC;`,
+      { ids: userIds },
+    );
+    // Ascending, so the newest per user lands last and wins.
+    const out = new Map<string, string>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.user !== "string" || typeof p.sentAt !== "string") {
+        continue;
+      }
+      out.set(p.user, p.sentAt);
+    }
+    return out;
+  }
+
+  /**
+   * Drop pending notices older than `days` (and long-settled sent ones). News
+   * nobody could be told (push off, no device, category disabled) stops being
+   * news; without this the queue would grow without bound.
+   */
+  async prune(days = 7, sentDays = 60): Promise<number> {
+    const staleP = new Date(Date.now() - days * 86_400_000).toISOString();
+    const staleS = new Date(Date.now() - sentDays * 86_400_000).toISOString();
+    // RETURN BEFORE so the caller can SEE undeliverable news being thrown away
+    // (a user stuck without a resolvable timezone loses their releases here, and
+    // that must not happen silently).
+    const [dropped] = await this.db.query<[unknown[]]>(
+      `DELETE release_notice WHERE status = 'pending' AND createdAt < $staleP RETURN BEFORE;
+       DELETE release_notice WHERE status = 'sent' AND sentAt < $staleS;`,
+      { staleP, staleS },
+    );
+    return (dropped ?? []).length;
   }
 }
 

@@ -88,7 +88,8 @@ class Notifications {
 			await api.registerDevice({
 				transport: reg.platform === 'ios' ? 'apns' : 'fcm',
 				platform: reg.platform,
-				token: reg.token
+				token: reg.token,
+				timezone: deviceTimezone()
 			});
 			if (!this.#foregroundUnsub) {
 				this.#foregroundUnsub = await native.onForeground((n) => {
@@ -217,7 +218,8 @@ class Notifications {
 				endpoint: json.endpoint,
 				p256dh: json.keys.p256dh,
 				auth: json.keys.auth
-			}
+			},
+			timezone: deviceTimezone()
 		});
 		this.webEnabled = true;
 		return true;
@@ -248,6 +250,18 @@ class Notifications {
 }
 
 export const notifications = new Notifications();
+
+/** This device's IANA zone. Sent with every registration so the server can tell
+ *  what time it is for this user: the profile location only carries a `timezone`
+ *  on the Open-Meteo geocoding path, so time-of-day sensitive sends (the release
+ *  roll-up) would otherwise be flying blind for most accounts. */
+function deviceTimezone(): string | undefined {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /** Whether an existing subscription was created with this VAPID key (so we can
  *  reuse it) — else it's stale and must be replaced (Chrome/Firefox reject a
@@ -296,6 +310,9 @@ function deepLinkForPush(data?: Record<string, string>): string | null {
 		case 'circleInvite':
 		case 'story':
 			return '/social';
+		case 'mediaRelease':
+			// Land on Life › You, where the Playlist + Continue rail live.
+			return '/life?tab=you';
 		default:
 			return null;
 	}

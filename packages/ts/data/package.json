@@ -25,6 +25,8 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
     "format": "biome format --write .",
     "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
     "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
@@ -40,6 +42,7 @@
     "@biomejs/biome": "2.5.0",
     "surrealdb": "^2.0.3",
     "typescript": "^6.0.2",
-    "tsdown": "^0.22.3"
+    "tsdown": "^0.22.3",
+    "vitest": "^4.0.18"
   }
 }
