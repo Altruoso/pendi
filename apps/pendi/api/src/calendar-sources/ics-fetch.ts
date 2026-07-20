@@ -183,8 +183,26 @@ function hop(
   pinned: { address: string; family: number },
   deadline: number,
 ): Promise<HopResult> {
-  return new Promise<HopResult>((resolve, reject) => {
+  return new Promise<HopResult>((rawResolve, rawReject) => {
     const isHttps = url.protocol === 'https:';
+
+    // `timeout` below is Node's SOCKET timeout: it is an IDLE timer that resets
+    // on every byte. A server that answers 200 and then drips one byte every
+    // few seconds never trips it and never reaches MAX_ICS_BYTES in bounded
+    // time, so the promise would simply never settle — wedging the serial
+    // poller (and its 55-minute lock) for every other user. This timer is the
+    // real wall-clock abort for the whole hop, armed once and cleared on settle.
+    let settled = false;
+    let abortTimer: NodeJS.Timeout | undefined;
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (abortTimer) clearTimeout(abortTimer);
+      fn();
+    };
+    const resolve = (v: HopResult) => settle(() => rawResolve(v));
+    const reject = (e: unknown) => settle(() => rawReject(e));
+
     const req = (isHttps ? httpsRequest : httpRequest)(
       {
         protocol: url.protocol,
@@ -257,6 +275,14 @@ function hop(
           reject(new IcsFetchError('The calendar stopped responding.')),
         );
       },
+    );
+
+    abortTimer = setTimeout(
+      () => {
+        reject(new IcsFetchError('The calendar took too long to respond.'));
+        req.destroy();
+      },
+      Math.max(1, deadline - Date.now()),
     );
 
     req.on('timeout', () => {

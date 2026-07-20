@@ -56,6 +56,20 @@ const MAX_COMPONENTS = 20_000;
  */
 const MAX_EXPANSION_STEPS = 100_000;
 
+/**
+ * Ceiling on RecurExpansion steps across the WHOLE document.
+ *
+ * The per-series cap alone is not a defence: `out.length` only advances for
+ * occurrences that land inside the window, so a document of N series whose
+ * occurrences all fall *before* the window burns N × `MAX_EXPANSION_STEPS`
+ * while emitting nothing, and the emit-budget break never fires. 20k components
+ * × 100k steps is hours of blocking CPU for a few kB of input. This budget is
+ * shared by every series, so total work is bounded by the document, not by the
+ * component count. Exhausting it returns what was found so far — a hostile
+ * feed degrades to partial results rather than wedging the poller.
+ */
+const MAX_TOTAL_EXPANSION_STEPS = 500_000;
+
 /** Longest window we will expand, whatever the caller asks for. */
 const MAX_WINDOW_DAYS = 400;
 
@@ -190,26 +204,31 @@ interface Occurrence {
   description?: string;
 }
 
-/**
- * Register a document's own VTIMEZONE definitions so TZID-bearing DTSTARTs
- * resolve instead of silently degrading to floating.
+/*
+ * NOTE ON TIMEZONES — deliberately nothing is registered globally.
  *
- * `ICAL.TimezoneService` is a process-wide singleton, so we only ever ADD a
- * zone nobody has registered yet — a malformed calendar must not be able to
- * redefine `Europe/Paris` for every other user's import.
+ * A document's own VTIMEZONE blocks already resolve without our help: ical.js
+ * resolves a TZID-bearing DTSTART through `prop.parent.getTimeZoneByID(...)`,
+ * which walks up to the VCALENDAR and finds the in-document definition, and
+ * only falls back to the process-global `ICAL.TimezoneService` when the
+ * document defines no such zone.
+ *
+ * So registering into `TimezoneService` buys nothing and costs two things.
+ * (1) It is a module-global map with no eviction, and the VTIMEZONE list is
+ * unbounded — a 5 MB upload of ~45-byte stub VTIMEZONEs permanently adds ~100k
+ * zone objects to the process, and every later import adds more, until the API
+ * OOMs. (2) It is cross-tenant state: nothing pre-seeds the IANA zones, so a
+ * "only register what nobody registered yet" guard does not protect real zone
+ * ids — it just makes the FIRST definition sticky. One user importing a
+ * calendar that declares `America/New_York` with a forged `TZOFFSETTO` would
+ * then shift every later user's events that reference that zone without
+ * shipping their own VTIMEZONE (exactly the non-compliant case a fallback is
+ * supposed to serve).
+ *
+ * A TZID we cannot resolve from the document falls through to floating, which
+ * `toWall` reads as wall clock in the target zone. That is a bounded, per-import
+ * inaccuracy — never a wrong answer imported from a stranger's file.
  */
-function registerTimezones(root: IcalComponent): void {
-  for (const vtz of root.getAllSubcomponents("vtimezone")) {
-    try {
-      const tzid = vtz.getFirstPropertyValue("tzid");
-      if (typeof tzid !== "string" || !tzid) continue;
-      if (ICAL.TimezoneService.has(tzid)) continue;
-      ICAL.TimezoneService.register(vtz);
-    } catch {
-      // A broken VTIMEZONE just means its events fall back to floating.
-    }
-  }
-}
 
 function readText(
   comp: IcalComponent,
@@ -277,8 +296,6 @@ export function parseIcs(
       `parseIcs: not a readable iCalendar document (${(err as Error).message})`,
     );
   }
-
-  registerTimezones(root);
 
   const vevents = root.getAllSubcomponents("vevent").slice(0, MAX_COMPONENTS);
 
@@ -421,8 +438,11 @@ export function parseIcs(
     };
   };
 
+  // Shared across every series — see MAX_TOTAL_EXPANSION_STEPS.
+  let stepBudget = MAX_TOTAL_EXPANSION_STEPS;
+
   for (let i = 0; i < masters.length; i++) {
-    if (out.length >= maxEvents) break;
+    if (out.length >= maxEvents || stepBudget <= 0) break;
     const comp = masters[i];
     try {
       const rawUid = comp.getFirstPropertyValue("uid");
@@ -432,7 +452,8 @@ export function parseIcs(
           : `_i${i}`;
 
       const event: IcalEvent = new ICAL.Event(comp);
-      for (const ov of overridesByUid.get(baseUid) ?? []) {
+      const seriesOverrides = overridesByUid.get(baseUid) ?? [];
+      for (const ov of seriesOverrides) {
         try {
           event.relateException(ov);
         } catch {
@@ -450,14 +471,46 @@ export function parseIcs(
         continue;
       }
 
+      // How far past its start one occurrence of THIS series can reach, used to
+      // skip pre-window occurrences without paying for full materialization.
+      // Only safe when the series has no RECURRENCE-ID overrides, since an
+      // override may move an instance to a start the master's slot doesn't
+      // predict; with overrides present we fall back to materializing each one.
+      let cheapSkipSpanMs: number | null = null;
+      if (!seriesOverrides.length) {
+        let span = 0;
+        try {
+          span = (event.duration?.toSeconds() ?? 0) * 1000;
+        } catch {
+          span = 0;
+        }
+        cheapSkipSpanMs =
+          Number.isFinite(span) && span >= 0
+            ? Math.min(span, MAX_ALLDAY_SPAN_DAYS * DAY_MS)
+            : null;
+      }
+
       // Recurring: RecurExpansion honours RRULE, RDATE and EXDATE for us.
       const iter = event.iterator();
       let steps = 0;
       let stop = false;
-      while (steps++ < MAX_EXPANSION_STEPS && !iter.complete) {
+      while (
+        steps++ < MAX_EXPANSION_STEPS &&
+        stepBudget-- > 0 &&
+        !iter.complete
+      ) {
         const next: IcalTime | null = iter.next();
         if (!next) break;
-        if (instantOf(next) > windowEndMs) break;
+        const nextMs = instantOf(next);
+        if (nextMs > windowEndMs) break;
+        // Cheap pre-window prune. Without it, walking a decade of a MINUTELY
+        // rule up to the window costs a `getOccurrenceDetails` + two
+        // `Intl.formatToParts` per step for a row that is then discarded.
+        if (
+          cheapSkipSpanMs !== null &&
+          nextMs + cheapSkipSpanMs < windowStartMs
+        )
+          continue;
 
         // `getOccurrenceDetails` swaps in the RECURRENCE-ID override when one
         // exists, including a moved start/end.

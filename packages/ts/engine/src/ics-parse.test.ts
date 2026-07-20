@@ -282,4 +282,99 @@ describe("parseIcs", () => {
     );
     expect(out).toHaveLength(0);
   });
+
+  it("bounds total expansion work across many zero-yield series", () => {
+    // Every series is high-frequency and starts long before the window, so no
+    // occurrence is ever emitted and the emit budget can never break the loop.
+    // Without a budget shared across series this blocks for hours; the point of
+    // the assertion is that the cost does not scale with the component count.
+    const series = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        vevent(
+          `UID:u${i}@x`,
+          "DTSTART:20100101T000000Z",
+          "DTEND:20100101T001000Z",
+          `SUMMARY:s${i}`,
+          "RRULE:FREQ=MINUTELY",
+        ),
+      );
+
+    const small = Date.now();
+    expect(parseIcs(cal(...series(20)), OPTS)).toHaveLength(0);
+    const smallMs = Date.now() - small;
+
+    const large = Date.now();
+    expect(parseIcs(cal(...series(2_000)), OPTS)).toHaveLength(0);
+    const largeMs = Date.now() - large;
+
+    // 100x the series must not cost meaningfully more than the budget itself.
+    expect(largeMs).toBeLessThan(Math.max(smallMs * 4, 15_000));
+  });
+
+  it("still expands an old low-frequency series into the window", () => {
+    // The pre-window prune that makes the budget affordable must not skip
+    // occurrences that legitimately land inside the window.
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:standup@x",
+          "DTSTART:20100104T090000Z",
+          "DTEND:20100104T100000Z",
+          "SUMMARY:Standup",
+          "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        ),
+      ),
+      { ...OPTS, from: "2026-03-02", to: "2026-03-23" },
+    );
+    expect(out.map((e) => e.date)).toEqual([
+      "2026-03-02",
+      "2026-03-09",
+      "2026-03-16",
+      "2026-03-23",
+    ]);
+  });
+
+  it("does not let one document's VTIMEZONE leak into a later parse", () => {
+    // A forged definition of a real IANA zone must not become process-global
+    // state that shifts a different document's events.
+    const forged = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//test//EN",
+      "BEGIN:VTIMEZONE",
+      "TZID:America/New_York",
+      "BEGIN:STANDARD",
+      "DTSTART:19700101T000000",
+      "TZOFFSETFROM:+1400",
+      "TZOFFSETTO:+1400",
+      "TZNAME:EVIL",
+      "END:STANDARD",
+      "END:VTIMEZONE",
+      vevent(
+        "UID:evil@x",
+        "DTSTART;TZID=America/New_York:20260310T090000",
+        "DTEND;TZID=America/New_York:20260310T100000",
+        "SUMMARY:Evil",
+      ),
+      "END:VCALENDAR",
+    ].join("\r\n");
+    parseIcs(forged, OPTS);
+
+    // Second document references the same TZID but ships no VTIMEZONE.
+    const victim = parseIcs(
+      cal(
+        vevent(
+          "UID:victim@x",
+          "DTSTART;TZID=America/New_York:20260310T090000",
+          "DTEND;TZID=America/New_York:20260310T100000",
+          "SUMMARY:Victim",
+        ),
+      ),
+      OPTS,
+    );
+    expect(victim).toHaveLength(1);
+    // A +14:00 forgery would land this on 2026-03-09T19:00.
+    expect(victim[0].start).toBe("2026-03-10T09:00:00");
+    expect(victim[0].date).toBe("2026-03-10");
+  });
 });
